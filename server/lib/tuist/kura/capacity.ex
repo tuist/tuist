@@ -706,14 +706,48 @@ defmodule Tuist.Kura.Capacity do
   def placeable?(%Regions{} = region, %Server{} = server) do
     with handle when is_binary(handle) <- account_handle(server),
          %{request: request} = sizing when request > 0 <- replica_sizing(region, server),
-         %{nodes: [_ | _] = nodes, accounts_off_pool: %MapSet{} = off_pool} <- node_headroom(region),
+         %{nodes: [_ | _] = nodes, accounts_off_pool: %MapSet{} = off_pool} = pool <- node_headroom(region),
          false <- MapSet.member?(off_pool, handle) do
       nodes
       |> Enum.filter(&(&1.thin_ready? or not sizing.thin?))
-      |> fits?(handle, sizing, replicas(region))
+      |> host_topology(host_spread?(region, server))
+      |> fits?(
+        handle,
+        Map.put(
+          sizing,
+          :spread?,
+          not is_nil(Regions.replica_spread_topology_key(region)) or host_spread?(region, server)
+        ),
+        replicas(region),
+        new_replica_request(region, server, pool, sizing)
+      )
     else
       _ -> nil
     end
+  end
+
+  # An account the `kura_replica_spread` flag spreads in a co-locating region
+  # holds one replica per host, so each node is its own value of the spread
+  # label: a box with room for both replicas places only one of them.
+  defp host_topology(nodes, true), do: Enum.map(nodes, &%{&1 | topology: &1.name})
+  defp host_topology(nodes, false), do: nodes
+
+  defp host_spread?(region, %Server{account: %Account{} = account}), do: Regions.host_spread?(region, account)
+
+  defp host_spread?(region, %Server{account_id: account_id}) when is_integer(account_id),
+    do: Regions.host_spread?(region, %Account{id: account_id})
+
+  defp host_spread?(_region, %Server{}), do: false
+
+  # What a replica with nothing placed yet asks the scheduler for: every
+  # resource `room_for?/3` reads, at the instance's own claim. Disk alone is not
+  # what binds on every pool; a small storage node runs out of memory first.
+  defp new_replica_request(region, server, pool, %{thin?: thin?, disk: disk, request: disk_request}) do
+    plan = if match?(%Server{account: %Account{}}, server), do: AccountPolicies.sizing_plan(server.account)
+
+    region
+    |> pod_request(plan, pool, thin?)
+    |> Map.put(disk, disk_request)
   end
 
   # A thin replica asks for its virtual device on `tuist.dev/kura-disk` and,
@@ -730,10 +764,10 @@ defmodule Tuist.Kura.Capacity do
 
   # `request` is what each replica asks the scheduler for on `disk`; `claim` is
   # what its data volume asks for, which decides whether a replica is rebuilt.
-  defp fits?(nodes, handle, %{disk: disk, request: request} = sizing, replicas) do
+  defp fits?(nodes, handle, sizing, replicas, new_request) do
     case placed_replicas(nodes, handle) do
       [] ->
-        nodes |> Enum.map(&div(max(disk_available(&1, disk), 0), request)) |> Enum.sum() >= replicas
+        placements(nodes, &replicas_fitting(&1, new_request)) >= replicas
 
       placed ->
         with %{} = volumes <- data_volume_bytes(placed) do
@@ -756,7 +790,7 @@ defmodule Tuist.Kura.Capacity do
     |> Enum.reduce_while(Map.new(nodes, &{&1.name, &1}), fn {kind, replica}, nodes ->
       nodes = release(nodes, handle, replica)
 
-      case landing(kind, replica, nodes, handle, request, disk) do
+      case landing(kind, replica, nodes, handle, request, disk, sizing.spread?) do
         nil -> {:halt, :unplaceable}
         name -> {:cont, charge(nodes, name, handle, request)}
       end
@@ -833,14 +867,22 @@ defmodule Tuist.Kura.Capacity do
   # goes where the scheduler puts it: beside the account's other replicas when
   # that node has room, as the controller's affinity prefers, and otherwise on
   # the node with the most disk left.
-  defp landing(:kept, %{node: name}, nodes, _handle, request, _disk) do
+  defp landing(:kept, %{node: name}, nodes, _handle, request, _disk, _spread?) do
     if replicas_fitting(Map.fetch!(nodes, name), request) >= 1, do: name
   end
 
-  defp landing(:rebuilt, _replica, nodes, handle, request, disk) do
+  # In a region that spreads replicas across a node label, a rebuilt replica
+  # may only land where no other replica of the account holds that label's
+  # value.
+  defp landing(:rebuilt, _replica, nodes, handle, request, disk, spread?) do
+    occupied =
+      for %{topology: topology, kura_replicas: replicas} <- Map.values(nodes),
+          spread? and Map.get(replicas, handle, []) != [],
+          do: topology
+
     nodes
     |> Map.values()
-    |> Enum.filter(&(replicas_fitting(&1, request) >= 1))
+    |> Enum.filter(&(replicas_fitting(&1, request) >= 1 and &1.topology not in occupied))
     |> Enum.sort_by(&{Map.get(&1.kura_replicas, handle, []) == [], -disk_available(&1, disk), &1.name})
     |> case do
       [%{name: name} | _] -> name
@@ -995,7 +1037,8 @@ defmodule Tuist.Kura.Capacity do
   def room_for?(region_id, plan, account \\ nil) do
     with {:ok, region} <- Regions.fetch(region_id),
          thin = not is_nil(account) and Regions.thin_volumes?(region, account),
-         schedulable when schedulable != false <- schedulable_room?(region, plan, thin),
+         spread = Regions.host_spread?(region, account),
+         schedulable when schedulable != false <- schedulable_room?(region, plan, thin, spread),
          admissible when admissible != false <- admissible_room?(region, plan, thin) do
       schedulable && admissible
     else
@@ -1004,13 +1047,15 @@ defmodule Tuist.Kura.Capacity do
     end
   end
 
-  defp schedulable_room?(region, plan, thin) do
+  defp schedulable_room?(region, plan, thin, spread) do
     case node_headroom(region) do
       %{nodes: [_ | _] = nodes} = pool ->
         request = pod_request(region, plan, pool, thin)
 
-        nodes |> Enum.filter(&(&1.thin_ready? or not thin)) |> Enum.map(&replicas_fitting(&1, request)) |> Enum.sum() >=
-          replicas(region)
+        nodes
+        |> Enum.filter(&(&1.thin_ready? or not thin))
+        |> host_topology(spread)
+        |> placements(&replicas_fitting(&1, request)) >= replicas(region)
 
       _ ->
         nil
@@ -1038,6 +1083,19 @@ defmodule Tuist.Kura.Capacity do
     end
   end
 
+  # How many replicas the nodes take at once, given how many each takes alone.
+  # A region that spreads its replicas across a node label takes at most one
+  # per value of it, so larch's spare disk cannot stand in for ber1's.
+  defp placements(nodes, fitting) do
+    nodes
+    |> Enum.group_by(&(&1.topology || {:node, &1.name}))
+    |> Enum.map(fn
+      {{:node, _name}, [node]} -> fitting.(node)
+      {_value, group} -> group |> Enum.map(fitting) |> Enum.sum() |> min(1)
+    end)
+    |> Enum.sum()
+  end
+
   # How many replicas the node's free resources cover, bound by whichever
   # resource covers fewest.
   defp replicas_fitting(%{allocatable: allocatable, reserved: reserved}, request) do
@@ -1050,7 +1108,10 @@ defmodule Tuist.Kura.Capacity do
   end
 
   # One replica's requests, as the controller renders them for the plan in this
-  # region.
+  # region. Only a replica with nothing placed is sized here, and it starts on
+  # the plan floor; a floor the controller has since raised
+  # (`memory_autosize.go`) is on the live pods, which the node reservations
+  # and `grows?/6` read instead.
   defp pod_request(%Regions{} = region, plan, pool, thin) do
     memory = memory_profile(region, plan)
     disk = if thin, do: @kura_disk, else: Regions.disk_resource(region)
@@ -1162,11 +1223,20 @@ defmodule Tuist.Kura.Capacity do
         name: name,
         allocatable: allocatable,
         thin_ready?: get_in(node, ["metadata", "labels", @thin_ready_label]) == "true",
+        topology: node_topology(node, region),
         reserved: pods |> pods_requested() |> Map.update!(disk, &(&1 + Map.get(retained, name, 0))),
         kura_replicas: kura_replicas(pods, region_id)
       }
     else
       _ -> nil
+    end
+  end
+
+  # The value of the label the region spreads replicas across, or nil.
+  defp node_topology(node, region) do
+    case Regions.replica_spread_topology_key(region) do
+      nil -> nil
+      key -> get_in(node, ["metadata", "labels", key])
     end
   end
 

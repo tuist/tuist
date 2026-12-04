@@ -384,8 +384,11 @@ enum HTTPClient {
             retryAfter = Self.retryAfter(from: httpResponse, now: now)
         }
 
+        /// GitHub's release-asset CDN answers 618 when github.com served a cached redirect whose
+        /// signed link already expired. Retrying re-requests the original URL, which gets a fresh
+        /// redirect.
         var isRetryable: Bool {
-            statusCode == 408 || statusCode == 429 || (500 ..< 600).contains(statusCode)
+            statusCode == 408 || statusCode == 429 || (500 ..< 600).contains(statusCode) || statusCode == 618
         }
 
         var description: String {

@@ -366,15 +366,13 @@ defmodule TuistWeb.OnceRunsLive do
           label={@analytics_environment_label}
           secondary_text={dgettext("dashboard_tests", "Environment:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={environment <- ~w(any local ci)}
             value={environment}
             label={analytics_environment_label(environment)}
             patch={"?#{Query.put(@uri.query, "analytics-environment", environment)}"}
-            data-selected={@analytics_environment == environment}
-          >
-            <:right_icon :if={@analytics_environment == environment}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@analytics_environment == environment}
+          />
         </.dropdown>
         <.build_status_dropdown
           :if={@once_resource_kind != :tests}
@@ -392,15 +390,6 @@ defmodule TuistWeb.OnceRunsLive do
           max={Date.utc_today()}
         >
           <:actions>
-            <.button
-              label={dgettext("dashboard_projects", "Cancel")}
-              variant="secondary"
-              phx-click={
-                JS.dispatch("phx:date-picker-cancel",
-                  detail: %{id: "once-invocations-date-range-picker"}
-                )
-              }
-            />
             <.button
               label={dgettext("dashboard_projects", "Apply")}
               phx-click={
@@ -561,7 +550,7 @@ defmodule TuistWeb.OnceRunsLive do
             chart_type_event="select_duration_chart_type"
             group_by_options={[
               %{value: "host", label: dgettext("dashboard_projects", "Host")},
-              %{value: "version", label: dgettext("dashboard_projects", "Once version")}
+              %{value: "version", label: dgettext("dashboard_projects", "Struo version")}
             ]}
             selected_group_by={@duration_scatter_group_by}
             group_by_query_param="build-duration-scatter-group-by"
@@ -650,15 +639,13 @@ defmodule TuistWeb.OnceRunsLive do
             label={insights_dimension_label(@configuration_insights_dimension)}
             secondary_text={dgettext("dashboard_builds", "Type:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={dimension <- ~w(version host environment)}
               value={dimension}
               label={insights_dimension_label(dimension)}
               patch={"?#{Query.put(@uri.query, "configuration-insights-type", dimension)}"}
-              data-selected={@configuration_insights_dimension == dimension}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@configuration_insights_dimension == dimension}
+            />
           </.dropdown>
         </:actions>
         <.card_section
@@ -845,15 +832,13 @@ defmodule TuistWeb.OnceRunsLive do
               label={invocations_sort_label(@invocations_sort_by)}
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={column <- ~w(duration ran-at failure-category)}
                 value={column}
                 label={invocations_sort_label(column)}
                 patch={column_patch_sort(assigns, column)}
-                data-selected={@invocations_sort_by == column}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@invocations_sort_by == column}
+              />
             </.dropdown>
             <.filter_dropdown
               id="once-invocations-filter-dropdown"
@@ -1009,7 +994,7 @@ defmodule TuistWeb.OnceRunsLive do
 
   defp insights_dimension_label("host"), do: dgettext("dashboard_projects", "Host")
   defp insights_dimension_label("environment"), do: dgettext("dashboard_projects", "Environment")
-  defp insights_dimension_label(_version), do: dgettext("dashboard_projects", "Once version")
+  defp insights_dimension_label(_version), do: dgettext("dashboard_projects", "Struo version")
 
   # The summary card shows only the latest handful, the way the Xcode Recent
   # Builds card takes 7 and sends the rest to its own listing page.

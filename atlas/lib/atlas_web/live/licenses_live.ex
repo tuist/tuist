@@ -272,22 +272,17 @@ defmodule AtlasWeb.LicensesLive do
                         role="listbox"
                         aria-label={gettext("Accounts")}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :for={customer <- matching_customers(@customers, @customer_filter)}
                           id={"new-license-account-option-#{customer.id}"}
                           value={customer.id}
                           label={customer_option_label(customer)}
                           on_click="select_license_customer"
+                          phx-value-data={customer.id}
                           role="option"
                           aria-selected={customer.id == Form.input_value(@license_form, :account_id)}
-                          data-selected={customer.id == Form.input_value(@license_form, :account_id)}
-                        >
-                          <:right_icon :if={
-                            customer.id == Form.input_value(@license_form, :account_id)
-                          }>
-                            <.check />
-                          </:right_icon>
-                        </.dropdown_item>
+                          selected={customer.id == Form.input_value(@license_form, :account_id)}
+                        />
                         <span
                           :if={matching_customers(@customers, @customer_filter) == []}
                           data-part="license-create-customer-empty"
@@ -487,14 +482,14 @@ defmodule AtlasWeb.LicensesLive do
                       phx-click="open_extend_license"
                       phx-value-id={license.id}
                     >
-                      <.dropdown_item
+                      <.menu_item
                         id={"air-gapped-checkout-#{license.id}"}
                         value={"air-gapped-checkout-#{license.id}"}
                         label={gettext("Check out air-gapped")}
                         href={~p"/commercial/sales/licenses/#{license.id}/air-gapped"}
                       >
-                        <:left_icon><.download /></:left_icon>
-                      </.dropdown_item>
+                        <:icon><.download /></:icon>
+                      </.menu_item>
                     </.button_dropdown>
                   </div>
                 </:button>

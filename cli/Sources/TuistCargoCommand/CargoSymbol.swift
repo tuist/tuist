@@ -113,6 +113,8 @@ enum CargoSymbol {
         }
 
         private mutating func decimal() throws -> Int {
+            // A number never has a leading zero: `0` ends it, so the empty names of nested closures (`00`) are two.
+            if eat("0") { return 0 }
             var value = 0
             var digits = 0
             while let byte = peek(), (48 ... 57).contains(byte) {

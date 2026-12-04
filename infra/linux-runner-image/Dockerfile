@@ -20,6 +20,10 @@
 # Global scope: `FROM base-${OS_VERSION}` below only sees ARGs declared
 # before the first FROM.
 ARG OS_VERSION=ubuntu-24.04
+# The actions/runner release the `agent` and `runner` stages install.
+# renovate: datasource=github-releases depName=actions/runner
+ARG RUNNER_VERSION=2.337.0
+ARG RUNNER_ARCH=x64
 
 FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm AS runner-shell-agent-builder
 
@@ -160,6 +164,63 @@ ENV ImageOS=ubuntu24
 
 FROM ubuntu:22.04@sha256:e0f80c829509ef4df9e76bd8944eb7b8ec25cbb379b112a7f9448b2c77a77c9b AS base-ubuntu-22.04
 ENV ImageOS=ubuntu22
+
+# Trusted sidecar image (`--target sidecar`). The poller, metrics and shell
+# containers hold the pool's dispatch token, so they run this Tuist-owned
+# image rather than the job's image, which a custom image may replace. It
+# carries only what those three containers execute. Keep this stage ahead
+# of `runner` so the default target stays the runner image.
+FROM base-ubuntu-24.04 AS sidecar
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl jq \
+    && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
+    && update-ca-certificates \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,from=certificate-trust,target=/certificate-trust bash /certificate-trust/pem-store.sh check /etc/ssl/certs/ca-certificates.crt
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+COPY --from=runner-shell-agent-builder /out/runner-shell-agent /usr/local/bin/runner-shell-agent
+COPY --chmod=0755 dispatch-poll.sh metrics-sampler.sh /usr/local/bin/
+CMD ["/usr/local/bin/dispatch-poll.sh"]
+
+# Tuist's runner agent for job images Tuist did not build (`--target agent`,
+# released as `<version>-agent`). With a pool's `agentImage` set, the
+# runners-controller copies /opt/tuist-agent into a volume the job's image
+# mounts at TUIST_AGENT_ROOT, and stages the dind sidecar's externals from this
+# image rather than the job's, so dockerd never runs a file the job image
+# supplied. The image itself runs unchanged. It covers GitHub Actions, GitLab
+# and API jobs; Buildkite and Bitrise jobs still need the `runner` image. Keep
+# this stage ahead of `runner` so the default target stays the runner image.
+FROM base-ubuntu-24.04 AS agent
+ARG RUNNER_VERSION
+ARG RUNNER_ARCH
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/tuist-agent/actions-runner
+# The same release and node renames as the `runner` stage.
+RUN curl -fSL "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-${RUNNER_ARCH}-${RUNNER_VERSION}.tar.gz" \
+        -o /tmp/actions-runner.tar.gz \
+    && tar xzf /tmp/actions-runner.tar.gz \
+    && for node in node20 node20_alpine node24 node24_alpine; do \
+         mv "externals/${node}/bin/node" "externals/${node}/bin/node.real" || exit 1; \
+       done \
+    && rm /tmp/actions-runner.tar.gz \
+    && mkdir -p /opt/tuist-agent/state
+COPY --from=gitlab-runner-builder /out/tuist-gitlab-runner /opt/tuist-agent/bin/tuist-gitlab-runner
+COPY --from=job-runner-builder /out/tuist-job-runner /opt/tuist-agent/bin/tuist-job-runner
+COPY --from=runner-shell-agent-builder /out/runner-shell-agent /opt/tuist-agent/bin/runner-shell-agent
+COPY --from=runner-shell-agent-builder /out/tuist-cache-volume /opt/tuist-agent/bin/tuist-cache-volume
+COPY --from=runner-shell-agent-builder /out/tuist-cache-volume /opt/tuist-agent/actions-runner/externals/tuist-cache-volume
+COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/actions-runner/externals/node20/bin/node
+COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/actions-runner/externals/node20_alpine/bin/node
+COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/actions-runner/externals/node24/bin/node
+COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/actions-runner/externals/node24_alpine/bin/node
+COPY --chmod=0755 run-job.sh vitals.sh memory-report.sh /opt/tuist-agent/bin/
+# The sidecar's CA bundle, already filtered by the certificate policy, for
+# job images without one (stock ubuntu:24.04 has none); see run-job.sh.
+COPY --from=sidecar /etc/ssl/certs/ca-certificates.crt /opt/tuist-agent/share/ca-certificates.crt
 
 FROM base-${OS_VERSION} AS runner
 
@@ -339,7 +400,14 @@ RUN install -m 0755 -d /etc/apt/keyrings \
         docker-buildx-plugin \
         docker-compose-plugin \
     && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    # The base image's docker-clean apt config, dropped now that the image's
+    # own installs are done. It disables pkgcache.bin, so every apt command
+    # in a job re-parses all lists (0.35 s against 0.01 s per `apt-cache`,
+    # 0.56 s against 0.20 s for a no-op `apt-get install`). Keep
+    # docker-gzip-indexes: uncompressed lists are 2.5 times the bytes, and
+    # writing them to the virtio-fs rootfs adds 0.6 s to `apt-get update`.
+    && rm -f /etc/apt/apt.conf.d/docker-clean
 
 # Android SDK, resolved in the `android-sdk` stage above. Gradle
 # cannot configure an Android project without a platform + build-tools:
@@ -450,9 +518,10 @@ RUN set -eux; \
 USER runner
 WORKDIR /home/runner/actions-runner
 
-# renovate: datasource=github-releases depName=actions/runner
-ARG RUNNER_VERSION=2.337.0
-ARG RUNNER_ARCH=x64
+# Declared in global scope so the `agent` and `runner` stages install the
+# same runner release.
+ARG RUNNER_VERSION
+ARG RUNNER_ARCH
 
 # Download + extract the actions/runner tarball. Sha checksum is
 # published by GitHub at the release URL; if the bump ever
@@ -470,6 +539,18 @@ RUN curl -fSL "https://github.com/actions/runner/releases/download/v${RUNNER_VER
     && rm /tmp/actions-runner.tar.gz
 
 USER root
+
+# Jobs fetch Ubuntu packages from OVH's mirror, on the runners' own network.
+# Two of the IPs behind archive.ubuntu.com (91.189.92.22 and .24) served the
+# runners at under 1 MB/s or timed out, so a job's `apt-get update` took up to
+# 95 s instead of 2 s, depending on the IP it drew. security.ubuntu.com stays,
+# since mirrors trail security updates by hours. A separate layer, after the
+# image's own installs, so only the small layers below it change.
+RUN for f in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do \
+      if [ -f "$f" ]; then sed -i 's#http://archive\.ubuntu\.com/ubuntu#http://ubuntu.mirrors.ovh.net/ubuntu#g' "$f"; fi; \
+    done \
+    && grep -rqs '^[^#]*http://ubuntu\.mirrors\.ovh\.net/ubuntu' /etc/apt/sources.list /etc/apt/sources.list.d/ \
+    && ! grep -rqs 'archive\.ubuntu\.com' /etc/apt/sources.list /etc/apt/sources.list.d/
 
 # Compiled clients precede scripts so a shell-only release leaves their layers
 # untouched, including the copy exposed to Docker job containers via /__e.

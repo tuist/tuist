@@ -77,7 +77,7 @@ extension PBXTarget {
         case .app, .stickerPackExtension, .appClip, .appExtension:
             return Platform.iOS.destinations
         case .framework, .staticLibrary, .dynamicLibrary, .commandLineTool, .macro, .xpc,
-             .systemExtension:
+             .systemExtension, .loginItem:
             return Platform.macOS.destinations
         case .tvTopShelfExtension:
             return Platform.tvOS.destinations

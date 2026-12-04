@@ -17,9 +17,10 @@ defmodule Tuist.Runners.GitLab do
   import Ecto.Query
 
   alias Tuist.Accounts
-  alias Tuist.FeatureFlags
+  alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
+  alias Tuist.Runners.Claim
   alias Tuist.Runners.Claims
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.Dispatch
@@ -123,7 +124,7 @@ defmodule Tuist.Runners.GitLab do
 
     with %Connection{enabled: true} = current <- connection,
          {:ok, account} <- Accounts.get_account_by_id(current.account_id),
-         true <- FeatureFlags.runners_enabled?(account),
+         true <- Environment.runners_available?(),
          false <- Allowance.exhausted?(account) do
       if length(waiting) < @max_waiting_jobs and headroom_left?(current.account_id, waiting) do
         case Client.request_job(current) do
@@ -135,7 +136,6 @@ defmodule Tuist.Runners.GitLab do
         {:ok, 0}
       end
     else
-      nil -> {:ok, 0}
       false -> {:ok, :inactive}
       true -> {:ok, :inactive}
       %Connection{} -> {:ok, 0}
@@ -164,9 +164,9 @@ defmodule Tuist.Runners.GitLab do
         Client.write_trace(job.url, payload, waiting_trace(job, payload, resolved))
         {:ok, 1}
 
-      {{:ok, job}, {:error, _}} ->
+      {{:ok, job}, {:error, reason}} ->
         settle_rejected(job, payload)
-        {:error, :invalid_job_tags}
+        {:error, reason}
 
       {{:error, _}, _} ->
         Client.update_job(connection.url, payload, "failed", "runner_system_failure")
@@ -235,8 +235,9 @@ defmodule Tuist.Runners.GitLab do
          true <- Enum.all?(tags, &is_binary/1),
          [label] <-
            tags |> Enum.map(&String.downcase/1) |> Enum.filter(&String.starts_with?(&1, Profile.prefix())) |> Enum.uniq(),
-         {:ok, profile} <- Profiles.match_for_dispatch(account, [label]) do
-      Dispatch.resolve_dispatch_target(account, [Profile.dispatch_label(profile)])
+         {:ok, profile} <- Profiles.match_for_dispatch(account, [label]),
+         {:ok, target} <- Dispatch.resolve_dispatch_target(account, [Profile.dispatch_label(profile)]) do
+      {:ok, target}
     else
       _ -> {:error, :invalid_job_tags}
     end
@@ -310,7 +311,7 @@ defmodule Tuist.Runners.GitLab do
         on: w.workflow_job_id == j.workflow_job_id,
         where:
           j.connection_id == ^connection.id and not is_nil(j.payload) and
-            (w.status in @waiting_statuses or not is_nil(j.routing_error)),
+            (w.status in @waiting_statuses or not is_nil(w.completed_at) or not is_nil(j.routing_error)),
         select: {j, w}
       )
     )
@@ -339,14 +340,15 @@ defmodule Tuist.Runners.GitLab do
   end
 
   defp settle_waiting(connection, disconnecting) do
-    Enum.reject(waiting_jobs(connection), fn {job, _workflow_job} ->
+    Enum.reject(waiting_jobs(connection), fn {job, workflow_job} ->
       payload = JSON.decode!(job.payload)
 
       result =
-        if job.routing_error do
-          settle_rejected(job, payload)
-        else
-          settle_unstarted(job, payload, disconnecting)
+        cond do
+          job.routing_error -> settle_rejected(job, payload)
+          payload["tuist_settlement_pending"] == true -> settle_pending(job, payload)
+          workflow_job.completed_at -> settle_payload(job.workflow_job_id)
+          true -> settle_unstarted(job, payload, disconnecting)
         end
 
       result == :settled
@@ -354,15 +356,73 @@ defmodule Tuist.Runners.GitLab do
   end
 
   defp settle_unstarted(job, payload, disconnecting) do
-    timed_out = DateTime.diff(DateTime.utc_now(), job.inserted_at) >= max_wait_seconds(payload)
-    state = if disconnecting or timed_out, do: "failed", else: "running"
+    action =
+      with_waiting_job(job, fn claim ->
+        timed_out = DateTime.diff(DateTime.utc_now(), job.inserted_at) >= max_wait_seconds(payload)
 
-    case Client.update_job(job.url, payload, state, if(state == "failed", do: "runner_system_failure")) do
-      {:ok, _} when state == "failed" -> complete_unstarted(job, "failure")
-      {:error, :cancelled} -> complete_unstarted(job, "cancelled")
-      {:error, reason} when reason in [:unauthorized, :not_found] -> complete_unstarted(job, "failure")
+        if disconnecting or timed_out or payload["tuist_dispatched"] == true do
+          # Commit the no-replay decision and the retryable upstream report
+          # together. No database connection or row lock spans the HTTP wait.
+          pending = payload |> strip_execution_payload() |> Map.put("tuist_settlement_pending", true)
+          complete_unstarted(job, "failure", claim)
+
+          Repo.update_all(from(j in Job, where: j.workflow_job_id == ^job.workflow_job_id),
+            set: [payload: JSON.encode!(pending)]
+          )
+
+          {:pending, pending}
+        else
+          :keepalive
+        end
+      end)
+
+    case action do
+      {:pending, pending} -> settle_pending(job, pending)
+      :keepalive -> keep_waiting_alive(job, payload)
       _ -> :ok
     end
+  end
+
+  defp settle_pending(job, payload) do
+    case Client.update_job(job.url, payload, "failed", "runner_system_failure") do
+      {:ok, _} -> settle_payload(job.workflow_job_id)
+      {:error, reason} when reason in [:cancelled, :unauthorized, :not_found] -> settle_payload(job.workflow_job_id)
+      _ -> :ok
+    end
+  end
+
+  defp keep_waiting_alive(job, payload) do
+    conclusion =
+      case Client.update_job(job.url, payload, "running", nil) do
+        {:error, :cancelled} -> "cancelled"
+        {:error, reason} when reason in [:unauthorized, :not_found] -> "failure"
+        _ -> nil
+      end
+
+    if conclusion do
+      with_waiting_job(job, fn claim ->
+        complete_unstarted(job, conclusion, claim)
+        settle_payload(job.workflow_job_id)
+      end)
+    else
+      :ok
+    end
+  end
+
+  defp with_waiting_job(job, callback) do
+    Jobs.with_workflow_job_ordering_lock(job.workflow_job_id, fn ->
+      # Match Claims' lock order. A poll's waiting snapshot is not proof the
+      # job is still unstarted; another dispatcher may have started it.
+      claim = Repo.one(from(c in Claim, where: c.workflow_job_id == ^job.workflow_job_id, lock: "FOR UPDATE"))
+
+      workflow_job =
+        Repo.one(from(w in WorkflowJob, where: w.workflow_job_id == ^job.workflow_job_id, lock: "FOR UPDATE"))
+
+      case workflow_job do
+        %WorkflowJob{status: status, completed_at: nil} when status in @waiting_statuses -> callback.(claim)
+        _ -> :ok
+      end
+    end)
   end
 
   # GitLab drops a running job once its timeout has passed since assignment,
@@ -373,19 +433,18 @@ defmodule Tuist.Runners.GitLab do
 
   defp max_wait_seconds(_payload), do: @payload_retention_seconds
 
-  defp complete_unstarted(job, conclusion) do
-    Jobs.with_workflow_job_ordering_lock(job.workflow_job_id, fn ->
-      Claims.complete(job.workflow_job_id)
-      Jobs.complete(job.workflow_job_id, conclusion)
-    end)
-
-    settle_payload(job.workflow_job_id)
+  defp complete_unstarted(job, conclusion, claim) do
+    # If no claim was locked, do not delete one inserted meanwhile: its attempt
+    # will observe the terminal lifecycle before dispatching instead.
+    if claim, do: Claims.complete(job.workflow_job_id)
+    Jobs.complete(job.workflow_job_id, conclusion)
   end
 
   def mint_acquisition(account_id, workflow_job_id) do
     with {%Job{account_id: ^account_id, payload: encoded} = job, workflow_job} when is_binary(encoded) <-
            get_job_with_workflow_job(workflow_job_id),
          payload = JSON.decode!(encoded),
+         :ok <- ensure_not_dispatched(payload),
          {:ok, _} <- Client.update_job(job.url, payload, "running", nil) do
       {:ok,
        %{
@@ -395,10 +454,26 @@ defmodule Tuist.Runners.GitLab do
          waiting_trace: waiting_trace(job, payload, workflow_job)
        }}
     else
-      {:error, _} = error -> error
-      _ -> {:error, :not_found}
+      {%Job{account_id: ^account_id, payload: nil} = job, %WorkflowJob{status: status}}
+      when status in @waiting_statuses ->
+        with_waiting_job(job, &complete_unstarted(job, "failure", &1))
+        {:error, :not_found}
+
+      {:error, _} = error ->
+        error
+
+      _ ->
+        {:error, :not_found}
     end
   end
+
+  defp ensure_not_dispatched(%{"tuist_dispatched" => true}) do
+    # Acquisition may belong to a stale claim. Never settle here: the poller
+    # checks the authoritative waiting state before reporting failure upstream.
+    {:error, :not_found}
+  end
+
+  defp ensure_not_dispatched(_payload), do: :ok
 
   defp get_job_with_workflow_job(workflow_job_id) do
     Repo.one(
@@ -480,6 +555,45 @@ defmodule Tuist.Runners.GitLab do
     :ok
   end
 
+  @doc """
+  Drops what only the executor needed once a dispatch commits the assignment to
+  a machine: CI variables (customer secrets), scripts, steps, artifacts,
+  dependencies and the credentialed clone URL. A committed dispatch is never
+  minted again. What stays is what later readers use: the job ID and token
+  that settlement reports to GitLab with, and the job and git info that cache
+  volume identity checks. Completion and the expiry sweep clear the rest.
+  """
+  def strip_dispatched_payload(id) do
+    {:ok, _} =
+      Repo.transaction(fn ->
+        encoded =
+          Repo.one(
+            from(j in Job,
+              where: j.workflow_job_id == ^id and not is_nil(j.payload),
+              lock: "FOR UPDATE",
+              select: j.payload
+            )
+          )
+
+        if encoded do
+          payload = JSON.decode!(encoded)
+
+          stripped = strip_execution_payload(payload)
+
+          Repo.update_all(from(j in Job, where: j.workflow_job_id == ^id), set: [payload: JSON.encode!(stripped)])
+        end
+      end)
+
+    :ok
+  end
+
+  defp strip_execution_payload(payload) do
+    payload
+    |> Map.take(["id", "token", "job_info", "runner_info", "tuist_settlement_pending"])
+    |> Map.put("tuist_dispatched", true)
+    |> Map.put("git_info", Map.take(payload["git_info"] || %{}, ["ref", "sha", "protected"]))
+  end
+
   # Settlement clears the payloads of assignments still waiting for a machine.
   def purge_expired_payloads do
     threshold = DateTime.add(DateTime.utc_now(), -@payload_retention_seconds)
@@ -507,7 +621,13 @@ defmodule Tuist.Runners.GitLab do
         where: c.id == ^connection.id,
         update: [
           set: [
-            last_error: fragment("CASE WHEN ? = ? THEN ? ELSE NULL END", c.last_error, ^@routing_poll_error, c.last_error)
+            last_error:
+              fragment(
+                "CASE WHEN ? = ? THEN ? ELSE NULL END",
+                c.last_error,
+                ^@routing_poll_error,
+                c.last_error
+              )
           ]
         ]
       ),

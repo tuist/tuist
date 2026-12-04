@@ -80,9 +80,10 @@ struct BuildableFolderExceptionManifestMapperTests {
             fileSystem: fileSystem
         )
 
-        let excludedSet = Set(got.excluded)
-        #expect(excludedSet.contains(buildableFolder.appending(components: "Sources", "data.json")))
-        #expect(excludedSet.contains(buildableFolder.appending(components: "Sources", "config.json")))
-        #expect(!excludedSet.contains(buildableFolder.appending(components: "Sources", "File.swift")))
+        // Sorted, so generated projects don't depend on the glob's order.
+        #expect(got.excluded == [
+            buildableFolder.appending(components: "Sources", "config.json"),
+            buildableFolder.appending(components: "Sources", "data.json"),
+        ])
     }
 }

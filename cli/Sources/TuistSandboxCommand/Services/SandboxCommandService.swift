@@ -5,6 +5,7 @@ import Path
 import TuistConfigLoader
 import TuistEnvironment
 import TuistHTTP
+import TuistNooraExtension
 import TuistProcess
 import TuistServer
 
@@ -15,6 +16,10 @@ enum SandboxCommandError: LocalizedError, Equatable {
     case commandEnded(String)
     case stepFailed(String, String)
     case notAGitRepository(String)
+    case notMacOS
+    case noBootedSimulator(String?)
+    case portsUnsupported
+    case prebuildFailed(String, String?)
 
     var errorDescription: String? {
         switch self {
@@ -31,31 +36,58 @@ enum SandboxCommandError: LocalizedError, Equatable {
             return output.isEmpty ? "\(step) failed." : "\(step) failed:\n\(output.suffix(4000))"
         case let .notAGitRepository(path):
             return "\(path) is not in a Git repository. Sync mirrors a Git worktree."
+        case .notMacOS:
+            return "Screenshots need a macOS sandbox. Create one with `tuist sandbox create --platform macos`."
+        case .portsUnsupported:
+            return "Only macOS sandboxes forward ports today. Create one with `tuist sandbox create --platform macos`."
+        case let .noBootedSimulator(device):
+            let boot = device.map { "xcrun simctl boot \"\($0)\"" } ?? "xcrun simctl boot \"<name>\""
+            return "\(device.map { "The simulator \($0) is not booted" } ?? "No simulator is booted") in the sandbox. "
+                + "Boot it with `tuist sandbox exec <id> -- \(boot)` (`xcrun simctl list devices available` lists them), "
+                + "or pass --screen to capture the whole screen."
+        case let .prebuildFailed(id, error):
+            return "Prebuild \(id) failed\(error.map { ": \($0)" } ?? ".") "
+                + "`tuist sandbox prebuilds show \(id)` prints its output."
         }
     }
 }
 
 /// Runs `tuist sandbox` subcommands against the sandbox API, which shares its contract with the MCP sandbox tools
 /// (`server/lib/tuist/sandboxes/query.ex`).
-struct SandboxCommandService {
+struct SandboxCommandService { // swiftlint:disable:this type_body_length
     private let configLoader: ConfigLoading
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let fullHandleService: FullHandleServicing
     private let sandboxesService: SandboxesServicing
+    private let prebuildsService: PrebuildsServicing
     private let commandRunner: CommandRunning
+    private let serverAuthenticationController: ServerAuthenticationControlling
+    private let now: @Sendable () -> Date
+    private let sleep: @Sendable (TimeInterval) async throws -> Void
+    private let onWait: @Sendable (String) -> Void
 
     init(
         configLoader: ConfigLoading = ConfigLoader(),
         serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
         fullHandleService: FullHandleServicing = FullHandleService(),
         sandboxesService: SandboxesServicing = SandboxesService(),
-        commandRunner: CommandRunning = CommandRunner()
+        prebuildsService: PrebuildsServicing = PrebuildsService(),
+        commandRunner: CommandRunning = CommandRunner(),
+        serverAuthenticationController: ServerAuthenticationControlling = ServerAuthenticationController(),
+        now: @escaping @Sendable () -> Date = { Date() },
+        sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+        onWait: @escaping @Sendable (String) -> Void = { SandboxCommandService.note($0) }
     ) {
         self.configLoader = configLoader
         self.serverEnvironmentService = serverEnvironmentService
         self.fullHandleService = fullHandleService
         self.sandboxesService = sandboxesService
+        self.prebuildsService = prebuildsService
         self.commandRunner = commandRunner
+        self.serverAuthenticationController = serverAuthenticationController
+        self.now = now
+        self.sleep = sleep
+        self.onWait = onWait
     }
 
     func list(
@@ -92,7 +124,7 @@ struct SandboxCommandService {
             return
         }
         try await Noora.current.paginatedTable(
-            headers: ["ID", "Status", "Platform", "vCPUs", "Memory", "Last active"],
+            headers: ["ID", "Status", "Platform", "vCPUs", "Memory", "Last active", "Expires"],
             pageSize: pageSize,
             totalPages: response.pagination_metadata.total_pages,
             startPage: page - 1,
@@ -131,10 +163,14 @@ struct SandboxCommandService {
         xcodeVersion: String? = nil,
         vcpus: Int?,
         memoryGB: Int?,
-        workspaceGB: Int?
+        workspaceGB: Int?,
+        guaranteedVCPUs: Double? = nil,
+        lifetimeMinutes: Int? = nil,
+        repository: String? = nil,
+        waitTimeout: TimeInterval? = nil
     ) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
-        let sandbox = try await step("Booting sandbox...", done: "Sandbox booted", options: options) {
+        let create = {
             try await sandboxesService.createSandbox(
                 accountHandle: accountHandle,
                 serverURL: serverURL,
@@ -143,30 +179,117 @@ struct SandboxCommandService {
                 xcodeVersion: xcodeVersion,
                 vcpus: vcpus,
                 memoryMB: memoryGB.map { $0 * 1024 },
-                workspaceGB: workspaceGB
+                workspaceGB: workspaceGB,
+                guaranteedVCPUs: guaranteedVCPUs,
+                lifetimeSeconds: lifetimeMinutes.map { $0 * 60 },
+                repository: repository
             )
         }
+        // The server waits up to 25 seconds for a host when every one is busy. When they stay busy it answers
+        // `fleet_busy` with a `retry-after` of several minutes and a message saying not to retry in a loop, which the
+        // error shows as is. Only `--wait-timeout` retries it, until its deadline.
+        let sandbox = try await step(
+            "Booting sandbox (waiting up to \(waitTimeout.map(Self.spoken) ?? "25 seconds") if every host is busy)...",
+            done: "Sandbox booted",
+            options: options
+        ) {
+            guard let waitTimeout else { return try await create() }
+            return try await waitingForHost(until: now().addingTimeInterval(waitTimeout), create)
+        }
         try output(sandbox, options: options) { SandboxOutput.details($0) }
+    }
+
+    /// The least time between two create attempts while waiting for a host. Each attempt already waits up to 25
+    /// seconds on the server, so this keeps a wait at about two creates a minute, well under the account's 10.
+    static let hostWaitInterval: TimeInterval = 30
+
+    /// Sends `create` again after each `fleet_busy`, with attempts at least `hostWaitInterval` apart, until
+    /// `deadline`; no attempt starts past it, and the last `fleet_busy` is thrown as is. Any other error is final:
+    /// a create is not idempotent, and the account's limits say themselves when to try again.
+    private func waitingForHost(
+        until deadline: Date,
+        _ create: () async throws -> ServerSandbox
+    ) async throws -> ServerSandbox {
+        let started = now()
+        var nextNotice = started
+        while true {
+            let attempted = now()
+            do {
+                return try await create()
+            } catch let error as SandboxesServiceError where error.code == "fleet_busy" {
+                if now() >= nextNotice {
+                    let minutes = Int(now().timeIntervalSince(started)) / 60
+                    let reason = error.localizedDescription
+                    onWait(
+                        minutes == 0
+                            ? "Waiting up to \(Self.spoken(deadline.timeIntervalSince(started))) for a sandbox host: \(reason)"
+                            : "Still waiting for a sandbox host after \(minutes) min: \(reason)"
+                    )
+                    nextNotice = now().addingTimeInterval(60)
+                }
+                let delay = min(
+                    max(5, Self.hostWaitInterval - now().timeIntervalSince(attempted)),
+                    deadline.timeIntervalSince(now())
+                )
+                if delay > 0 { try await sleep(delay) }
+                if now() >= deadline { throw error }
+            }
+        }
+    }
+
+    /// "5 minutes" or "90 seconds".
+    private static func spoken(_ seconds: TimeInterval) -> String {
+        let seconds = Int(seconds)
+        return seconds % 60 == 0 ? "\(seconds / 60) minute\(seconds == 60 ? "" : "s")" : "\(seconds) seconds"
+    }
+
+    /// Starts the sandbox's lifetime again from now, so it keeps running past its current `expires_at`.
+    func extend(options: SandboxOptions.Values, sandboxID: String, lifetimeMinutes: Int?) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let sandbox = try await sandboxesService.extendSandbox(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            sandboxID: sandboxID,
+            lifetimeSeconds: lifetimeMinutes.map { $0 * 60 }
+        )
+        try output(sandbox, options: options) { sandbox in
+            let expiry = sandbox.expires_at.map { " until \(Formatters.formatDate($0))" } ?? ""
+            return "Extended sandbox \(sandbox.id)\(expiry)."
+        }
     }
 
     /// Streams the command's output as it runs, however long that is, and exits with its status, so scripts can rely
     /// on it as on a local command. An interrupt cancels the command in the sandbox. With `--json`, the output is
     /// printed as one object once the command ends.
+    ///
+    /// `attach` follows a command started earlier, from `offsets`, instead of starting `command`. With `waitSeconds`,
+    /// it stops following once they have passed and leaves the command running, so an agent whose tool calls have a
+    /// time limit comes back to it in its next call: it says how on stderr (or returns `running` with the offsets
+    /// in JSON) and exits with 75 (`EX_TEMPFAIL`).
     func exec(
         options: SandboxOptions.Values,
         sandboxID: String,
         command: String,
         cwd: String?,
         environment: [String: String],
-        timeoutMs: Int?
+        timeoutMs: Int?,
+        waitSeconds: Int? = nil,
+        attach: String? = nil,
+        offsets: SandboxRemote.Offsets = .init()
     ) async throws {
+        let deadline = waitSeconds.map { Date().addingTimeInterval(TimeInterval($0)) }
         let remote = try await remote(options, sandboxID: sandboxID)
-        let started = try await remote.start(command, cwd: cwd, environment: environment, timeoutMs: timeoutMs)
-        let signals = Self.onInterrupt { try? await remote.cancel(started.id) }
+        let commandID = if let attach {
+            attach
+        } else {
+            try await remote.start(command, cwd: cwd, environment: environment, timeoutMs: timeoutMs, until: deadline).id
+        }
+        let signals = Self.onInterrupt { try? await remote.cancel(commandID) }
         defer { signals.forEach { $0.cancel() } }
         var stdout = ""
         var stderr = ""
-        let exit = try await remote.follow(started.id) { isStandardError, data in
+        var offsets = offsets
+        let exit = try await remote.follow(commandID, offsets: &offsets, until: deadline) { isStandardError, data in
             if options.json {
                 if isStandardError { stderr += data } else { stdout += data }
             } else {
@@ -175,11 +298,25 @@ struct SandboxCommandService {
         }
         if options.json {
             try Noora.current.json(SandboxExecOutput(
-                status: exit.status,
-                exitCode: exit.exitCode,
+                commandID: commandID,
+                status: exit?.status ?? "running",
+                exitCode: exit?.exitCode,
                 stdout: stdout,
-                stderr: stderr
+                stderr: stderr,
+                stdoutOffset: offsets.stdout,
+                stderrOffset: offsets.stderr
             ))
+        }
+        guard let exit else {
+            if !options.json {
+                let wait = waitSeconds.map { " --wait \($0)" } ?? ""
+                Self.note(
+                    "The command is still running after \(waitSeconds ?? 0) seconds. Continue it with: tuist sandbox exec "
+                        + "\(sandboxID) --account \(remote.accountHandle) --attach \(commandID) --stdout-offset \(offsets.stdout) "
+                        + "--stderr-offset \(offsets.stderr)\(wait)"
+                )
+            }
+            throw ExitCode(Self.stillRunningExitCode)
         }
         switch (exit.status, exit.exitCode) {
         case (_, 0?): return
@@ -192,15 +329,24 @@ struct SandboxCommandService {
         }
     }
 
+    /// `EX_TEMPFAIL`: `exec --wait` returned before the command ended.
+    static let stillRunningExitCode: Int32 = 75
+
     private struct SandboxExecOutput: Codable {
+        let commandID: String
         let status: String
         let exitCode: Int?
         let stdout: String
         let stderr: String
+        let stdoutOffset: Int
+        let stderrOffset: Int
 
         enum CodingKeys: String, CodingKey {
             case status, stdout, stderr
+            case commandID = "command_id"
             case exitCode = "exit_code"
+            case stdoutOffset = "stdout_offset"
+            case stderrOffset = "stderr_offset"
         }
     }
 
@@ -250,6 +396,130 @@ struct SandboxCommandService {
         try copied(source.pathString, to: path, options: options)
     }
 
+    /// Captures the sandbox's booted simulator, or its screen, as a PNG at `localPath`.
+    func screenshot(
+        options: SandboxOptions.Values,
+        sandboxID: String,
+        target: SandboxScreenshotCommand.Target,
+        device: String?,
+        localPath: String
+    ) async throws {
+        let local = try await Environment.current.pathRelativeToWorkingDirectory(localPath)
+        let screenshot = SandboxScreenshot(remote: try await remote(options, sandboxID: sandboxID))
+        let result = try await screenshot.capture(target, device: device, to: local)
+        try output(result, options: options) {
+            "Saved the \(target.rawValue) screenshot (\($0.width)×\($0.height)) to \($0.path)."
+        }
+    }
+
+    /// Forwards connections to a local port to a port on the sandbox's loopback until the process ends.
+    func portForward(options: SandboxOptions.Values, sandboxID: String, ports: String) async throws {
+        let (localPort, sandboxPort) = try SandboxPortForward.ports(ports)
+        let (accountHandle, serverURL) = try await resolve(options)
+        // Fail before listening when the sandbox is missing or cannot forward; servers that send no platform try.
+        let sandbox = try await sandboxesService.getSandbox(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            sandboxID: sandboxID
+        )
+        if let platform = sandbox.platform, platform != .darwin { throw SandboxCommandError.portsUnsupported }
+        let listener = try SandboxPortForward.listen(port: localPort)
+        let authentication = serverAuthenticationController
+        let forward = SandboxPortForward(
+            url: SandboxPortForward.connectURL(
+                serverURL: serverURL,
+                accountHandle: accountHandle,
+                sandboxID: sandboxID,
+                port: sandboxPort
+            ),
+            token: {
+                guard let token = try await authentication.authenticationToken(serverURL: serverURL, refreshIfNeeded: true)
+                else { throw ServerSessionControllerError.unauthenticated }
+                return token.value
+            },
+            urlSession: .tuistShared,
+            onNote: { Self.note($0) }
+        )
+        try output(SandboxPortForwarding(localPort: listener.port, port: sandboxPort), options: options) {
+            "Forwarding 127.0.0.1:\($0.localPort) to port \($0.port) of sandbox \(sandboxID). Press Ctrl-C to stop."
+        }
+        try await forward.serve(listener: listener.socket)
+    }
+
+    /// Forwards connections made to a port on the sandbox's loopback to a target this machine reaches, until the
+    /// process ends.
+    func reversePortForward(options: SandboxOptions.Values, sandboxID: String, target: String) async throws {
+        let (sandboxPort, host, port) = try SandboxPortForward.reverseTarget(target)
+        let (accountHandle, serverURL) = try await resolve(options)
+        let sandbox = try await sandboxesService.getSandbox(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            sandboxID: sandboxID
+        )
+        if let platform = sandbox.platform, platform != .darwin { throw SandboxCommandError.portsUnsupported }
+        let authentication = serverAuthenticationController
+        let forward = SandboxPortForward(
+            url: SandboxPortForward.listenURL(
+                serverURL: serverURL,
+                accountHandle: accountHandle,
+                sandboxID: sandboxID,
+                port: sandboxPort
+            ),
+            token: {
+                guard let token = try await authentication.authenticationToken(serverURL: serverURL, refreshIfNeeded: true)
+                else { throw ServerSessionControllerError.unauthenticated }
+                return token.value
+            },
+            urlSession: .tuistShared,
+            onNote: { Self.note($0) }
+        )
+        let json = options.json
+        try await forward.serveReverse(
+            connectURL: { connection in
+                SandboxPortForward.connectURL(
+                    serverURL: serverURL,
+                    accountHandle: accountHandle,
+                    sandboxID: sandboxID,
+                    port: sandboxPort,
+                    connection: connection
+                )
+            },
+            host: host,
+            port: port,
+            onListening: {
+                let listening = SandboxReverseForwarding(port: sandboxPort, host: host, targetPort: port)
+                if json {
+                    try? Noora.current.json(listening)
+                } else {
+                    Noora.current.passthrough(
+                        "Forwarding port \(sandboxPort) of sandbox \(sandboxID) to \(host):\(port). Press Ctrl-C to stop.\n"
+                    )
+                }
+            }
+        )
+    }
+
+    private struct SandboxReverseForwarding: Codable {
+        let port: Int
+        let host: String
+        let targetPort: Int
+
+        enum CodingKeys: String, CodingKey {
+            case port, host
+            case targetPort = "target_port"
+        }
+    }
+
+    private struct SandboxPortForwarding: Codable {
+        let localPort: Int
+        let port: Int
+
+        enum CodingKeys: String, CodingKey {
+            case localPort = "local_port"
+            case port
+        }
+    }
+
     private func copied(_ source: String, to path: String, options: SandboxOptions.Values) throws {
         if options.json {
             try Noora.current.json(SandboxCopied(path: path))
@@ -275,7 +545,7 @@ struct SandboxCommandService {
     }
 
     /// Progress notes go to stderr, so they never mix with a command's output on stdout.
-    private static func note(_ message: String) {
+    static func note(_ message: String) {
         FileHandle.standardError.write(Data("tuist: \(message)\n".utf8))
     }
 
@@ -341,6 +611,124 @@ struct SandboxCommandService {
     private struct SandboxDeleted: Codable {
         let id: String
         let deleted: Bool
+    }
+
+    func createPrebuild(
+        options: SandboxOptions.Values,
+        repository: String,
+        platform: ServerPrebuildPlatform?,
+        xcodeVersion: String?,
+        wait: Bool = false
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let build = try await prebuildsService.createPrebuild(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            repository: repository,
+            platform: platform,
+            xcodeVersion: xcodeVersion
+        )
+        guard wait else {
+            try output(build, options: options) { build in
+                "Started prebuild \(build.id) for \(repository). Follow it with `tuist sandbox prebuilds show \(build.id)`."
+            }
+            return
+        }
+        if !options.json {
+            Noora.current.passthrough("Started prebuild \(build.id) for \(repository). Waiting for it to finish...\n")
+        }
+        let finished = try await followPrebuild(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            buildID: build.id,
+            options: options
+        )
+        if options.json { try Noora.current.json(finished) }
+        guard finished.state == "ready" else {
+            throw SandboxCommandError.prebuildFailed(finished.id, finished.error_message ?? finished.state)
+        }
+        if !options.json {
+            let snapshot = finished.snapshot_id.map { " (snapshot \($0))" } ?? ""
+            Noora.current.passthrough("Prebuild \(finished.id) is ready\(snapshot).\n")
+        }
+    }
+
+    /// Polls a build until it leaves `building`, printing the setup script's output as the server records it, so a CI
+    /// job shows the prebuild's log and fails with it. The server keeps each stream's last MiB, so once that window
+    /// moves, printing resumes after the last text already printed.
+    private func followPrebuild(
+        accountHandle: String,
+        serverURL: URL,
+        buildID: String,
+        options: SandboxOptions.Values
+    ) async throws -> ServerPrebuildDetails {
+        var printed: [String: String] = [:]
+        while true {
+            let build = try await prebuildsService.getPrebuild(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                buildID: buildID
+            )
+            if !options.json {
+                for (name, log) in [("stdout", build.stdout), ("stderr", build.stderr)] {
+                    guard let log, !log.isEmpty else { continue }
+                    let new = Self.unprinted(log, after: printed[name, default: ""])
+                    if !new.isEmpty { Noora.current.passthrough("\(new)") }
+                    printed[name] = log
+                }
+            }
+            if build.state != "building" { return build }
+            try await sleep(10)
+        }
+    }
+
+    /// The part of `log` after what `previous` already showed.
+    static func unprinted(_ log: String, after previous: String) -> String {
+        if log.hasPrefix(previous) { return String(log.dropFirst(previous.count)) }
+        let tail = String(previous.suffix(4096))
+        if !tail.isEmpty, let range = log.range(of: tail, options: .backwards) { return String(log[range.upperBound...]) }
+        return log
+    }
+
+    func listPrebuilds(options: SandboxOptions.Values, page: Int, pageSize: Int) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let load = { (page: Int) in
+            try await prebuildsService.listPrebuilds(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                page: page,
+                pageSize: pageSize
+            )
+        }
+        let response = try await load(page)
+        if options.json {
+            try Noora.current.json(response)
+            return
+        }
+        guard !response.prebuilds.isEmpty else {
+            Noora.current.passthrough("No prebuilds found on page \(page).\n")
+            return
+        }
+        try await Noora.current.paginatedTable(
+            headers: ["ID", "Repository", "Platform", "State", "Started", "Finished"],
+            pageSize: pageSize,
+            totalPages: response.pagination_metadata.total_pages,
+            startPage: page - 1,
+            loadPage: { pageIndex in
+                let builds = pageIndex == page - 1 ? response.prebuilds : try await load(pageIndex + 1).prebuilds
+                return builds.map(SandboxOutput.buildRow)
+            }
+        )
+    }
+
+    func showPrebuild(options: SandboxOptions.Values, buildID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let build = try await prebuildsService.getPrebuild(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            buildID: buildID
+        )
+        try output(build, options: options) { SandboxOutput.build($0) }
     }
 
     /// A spinner while the server works, which can take a while when it boots, restores or waits for a node.

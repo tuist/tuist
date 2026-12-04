@@ -366,6 +366,36 @@ defmodule Tuist.Tests do
 
   def result_bundle_run_ids(%Test{id: id}), do: [id]
 
+  @doc """
+  Every report a sharded run's shards sent, as `%{shard_index, source_test_run_id,
+  status, reported_at}` ordered by shard and time, one per report ID: a shard
+  run again in a CI retry reports, and uploads its result bundle, under a new ID.
+  Reports recorded before `shard_runs.source_test_run_id` existed are left out.
+  """
+  def shard_reports(%{id: id, project_id: project_id} = test) do
+    if is_nil(Map.get(test, :shard_plan_id)), do: [], else: query_shard_reports(id, project_id)
+  end
+
+  defp query_shard_reports(id, project_id) do
+    # ShardRun stores this UUID as a String, and Swift clients historically
+    # supplied uppercase IDs.
+    ids = [String.downcase(id), String.upcase(id)]
+
+    ClickHouseRepo.all(
+      from(sr in ShardRun.query(),
+        where: sr.project_id == ^project_id and sr.test_run_id in ^ids and sr.source_test_run_id != "",
+        group_by: [sr.shard_index, sr.source_test_run_id],
+        order_by: [asc: sr.shard_index, asc: min(sr.inserted_at)],
+        select: %{
+          shard_index: sr.shard_index,
+          source_test_run_id: sr.source_test_run_id,
+          status: fragment("argMax(?, ?)", sr.status, sr.inserted_at),
+          reported_at: max(sr.inserted_at)
+        }
+      )
+    )
+  end
+
   def get_latest_test_by_build_run_id(build_run_id, project_id) do
     query =
       from(t in Test.query(),
@@ -530,7 +560,14 @@ defmodule Tuist.Tests do
   end
 
   def create_test(attrs) do
-    attrs = attrs |> normalize_string_keys() |> Coverage.normalize_attrs() |> FlakinessEvidence.annotate()
+    attrs
+    |> normalize_string_keys()
+    |> Coverage.normalize_attrs()
+    |> FlakinessEvidence.annotate()
+    |> Coverage.Evidence.with_uploaded(&create_normalized_test/1)
+  end
+
+  defp create_normalized_test(attrs) do
     # Unsigned clients cannot manufacture future/ancient storage partitions or
     # recency evidence; their completed reports use the server receipt time.
     attrs =
@@ -553,6 +590,14 @@ defmodule Tuist.Tests do
     # when its command event arrives.
     with {:ok, %Test{test_impact_run_id: impact_run_id} = test} when not is_nil(impact_run_id) <- result do
       RunSelections.enqueue(test.project_id, test.id)
+    end
+
+    # Only now is everything the commit's fold reads for this run written: the
+    # test case runs were flushed through, and the fold's delay outlasts the
+    # buffers' tick for the rows still buffered (`CommitWorker.enqueue/2`).
+    # A fold scheduled earlier is pushed back to this one's time.
+    with {:ok, test} <- result do
+      Coverage.enqueue_fold(test, Map.get(attrs, :coverage))
     end
 
     result
@@ -611,10 +656,17 @@ defmodule Tuist.Tests do
       test = %{test | inserted_at: NaiveDateTime.utc_now()}
       test = insert_test_run(test, shard_plan)
 
+      # Declared before the coverage is published: once it is, a fold counts
+      # the run, and waits for these rows (`Coverage.RunInputs`).
+      run_inputs = Coverage.RunInputs.declare(test, shard_index, Map.get(attrs, :coverage))
+      Coverage.RunInputs.written(run_inputs, "test_runs", test.inserted_at, 1)
+
       create_run_errors(test, Map.get(attrs, :run_errors, []))
       StressNewTests.insert_candidates(test, stress_new_tests)
       expected_shards = (shard_plan && shard_plan.shard_count) || 1
       record_coverage_data(test, attrs, coverage, shard_index, expected_shards)
+
+      test_case_runs_at = NaiveDateTime.utc_now()
 
       {_newly_flaky_test_case_ids, test_case_runs} =
         create_test_modules(
@@ -626,6 +678,7 @@ defmodule Tuist.Tests do
           Map.get(attrs, :run_destinations, [])
         )
 
+      Coverage.RunInputs.written(run_inputs, "test_case_runs", test_case_runs_at, length(test_case_runs))
       run_test_followups(test, test_case_runs, shard_plan)
 
       if test.status == "failure" and test.submission_auth != "network_trusted",
@@ -735,13 +788,25 @@ defmodule Tuist.Tests do
     Map.get(destination, key) || Map.get(destination, Atom.to_string(key))
   end
 
+  defp coverage_paths(%{} = coverage), do: Map.get(coverage, :paths) || Map.get(coverage, "paths")
+  defp coverage_paths(_coverage), do: nil
+
   # Coverage and the evidence enrich a run: a failure storing one of them
   # costs that data, not the run's test cases, which are written after them
   # and which a retry with the same id would never add.
   defp record_coverage_data(%{submission_auth: "network_trusted"}, _attrs, _coverage, _shard_index, _expected_shards),
     do: :ok
 
+  # The evidence goes first: the run's coverage totals, inline or uploaded,
+  # wait for the evidence the shard stored to reach every replica, and see
+  # only what was recorded by then (`Coverage.Workers.TotalsWorker`).
   defp record_coverage_data(test, attrs, coverage, shard_index, expected_shards) do
+    enrich(test, "coverage evidence", fn ->
+      Coverage.Evidence.record(test, Map.get(attrs, :coverage_evidence), shard_index,
+        paths: coverage_paths(Map.get(attrs, :coverage))
+      )
+    end)
+
     enrich(test, "coverage", fn -> Coverage.publish(test, coverage, shard_index, expected_shards) end)
 
     with %{storage_key: storage_key} = uploaded when is_binary(storage_key) <- Map.get(attrs, :coverage) do
@@ -749,10 +814,6 @@ defmodule Tuist.Tests do
         Coverage.enqueue_publish(test, uploaded, shard_index, expected_shards)
       end)
     end
-
-    enrich(test, "coverage evidence", fn ->
-      Coverage.Evidence.record(test, Map.get(attrs, :coverage_evidence), shard_index)
-    end)
   end
 
   defp run_test_followups(test, test_case_runs, shard_plan) do
@@ -945,6 +1006,9 @@ defmodule Tuist.Tests do
     shard_index = Map.get(attrs, :shard_index)
     shard_status = Map.get(attrs, :status, "success")
     shard_duration = Map.get(attrs, :duration, 0)
+    # The xcresult worker reports under the merged ID and names the upload in
+    # `source_test_run_id`; the CLI's own request reports under the upload's ID.
+    source_test_run_id = Map.get(attrs, :source_test_run_id) || Map.get(attrs, :id)
 
     # `shard_runs` is the only authority on which run a plan's shards report
     # into. The first shard claims that mapping before its run row exists, so a
@@ -961,6 +1025,7 @@ defmodule Tuist.Tests do
         shard_index,
         shard_status,
         shard_duration,
+        source_test_run_id,
         attrs
       )
     end
@@ -1000,6 +1065,10 @@ defmodule Tuist.Tests do
               Coverage.Evidence.merge_status(existing_test.coverage_evidence_status, attrs.coverage_evidence_status)
             )
 
+          # Declared before the shard's coverage is published (`create_new_test/3`).
+          run_inputs = Coverage.RunInputs.declare(merged_test, shard_index, Map.get(attrs, :coverage))
+          test_case_runs_at = NaiveDateTime.utc_now()
+
           {_newly_flaky_test_case_ids, test_case_runs} =
             OpenTelemetry.Tracer.with_span "tests.create_test_modules" do
               create_test_modules(
@@ -1011,6 +1080,8 @@ defmodule Tuist.Tests do
                 Map.get(attrs, :run_destinations, [])
               )
             end
+
+          Coverage.RunInputs.written(run_inputs, "test_case_runs", test_case_runs_at, length(test_case_runs))
 
           # Every shard carries its own errors, and only unattributed issues
           # leave the shard's status untouched, so dropping these would erase
@@ -1027,6 +1098,7 @@ defmodule Tuist.Tests do
             shard_index,
             shard_status,
             shard_duration,
+            source_test_run_id,
             attrs
           )
 
@@ -1076,6 +1148,7 @@ defmodule Tuist.Tests do
             |> Map.drop(@test_struct_non_field_keys)
 
           IngestRepo.insert_all(Test, [update_attrs])
+          Coverage.RunInputs.written(run_inputs, "test_runs", updated_test.inserted_at, 1)
 
           if merged_status == "failure" and updated_test.submission_auth != "network_trusted",
             do:
@@ -1106,6 +1179,7 @@ defmodule Tuist.Tests do
           shard_index,
           shard_status,
           shard_duration,
+          source_test_run_id,
           attrs
         )
       end
@@ -1217,7 +1291,7 @@ defmodule Tuist.Tests do
     end
   end
 
-  defp insert_shard_run(plan_id, project_id, test_run_id, shard_index, status, duration, attrs) do
+  defp insert_shard_run(plan_id, project_id, test_run_id, shard_index, status, duration, source_test_run_id, attrs) do
     now = NaiveDateTime.utc_now()
 
     IngestRepo.insert_all(ShardRun, [
@@ -1229,7 +1303,8 @@ defmodule Tuist.Tests do
         status: status,
         duration: duration || 0,
         ran_at: attrs |> Map.get(:ran_at, now) |> shard_run_ran_at(),
-        inserted_at: now
+        inserted_at: now,
+        source_test_run_id: source_test_run_id || ""
       }
     ])
   end
@@ -5298,10 +5373,18 @@ defmodule Tuist.Tests do
       |> all_by_uuid_chunks(fn ids -> from(sp in Tuist.Shards.ShardPlan, where: sp.id in ^ids) end)
       |> Map.new(&{&1.id, &1})
 
+    # A shard whose latest status is still `processing` has not reported, as
+    # `merged_shard_status/3` counts it. Leaving it out of the failures would
+    # let the next shard report merge the reaped run back to `in_progress`.
     reported =
       test_run_ids
       |> all_by_uuid_chunks(fn ids ->
-        from(sr in ShardRun, where: sr.test_run_id in ^ids, select: {sr.test_run_id, sr.shard_index})
+        from(sr in ShardRun,
+          where: sr.test_run_id in ^ids,
+          group_by: [sr.test_run_id, sr.shard_index],
+          having: fragment("argMax(?, ?) != 'processing'", sr.status, sr.inserted_at),
+          select: {sr.test_run_id, sr.shard_index}
+        )
       end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 

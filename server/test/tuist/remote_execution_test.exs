@@ -8,12 +8,14 @@ defmodule Tuist.RemoteExecutionTest do
 
   alias Tuist.Cache
   alias Tuist.FeatureFlags
+  alias Tuist.Kubernetes.Client
   alias Tuist.Kura
   alias Tuist.RemoteExecution
   alias Tuist.RemoteExecution.Scheduler
   alias Tuist.RemoteExecution.UsageEvent
   alias Tuist.RemoteExecution.VMs
   alias Tuist.Runners.Allowance
+  alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
 
@@ -59,7 +61,7 @@ defmodule Tuist.RemoteExecutionTest do
   # Limits that hold `max_concurrency` VMs of 2 vCPUs and 4 GB.
   defp configure(project, max_concurrency: vms) do
     {:ok, account} =
-      RemoteExecution.update_limits(project.account, %{
+      RemoteExecution.update_limits(Repo.reload!(project.account), %{
         remote_execution_vcpus_limit: vms * 2,
         remote_execution_memory_gb_limit: vms * 4
       })
@@ -111,6 +113,16 @@ defmodule Tuist.RemoteExecutionTest do
 
   defp vm_rows(project),
     do: Repo.all(from(s in Sandbox, where: s.account_id == ^project.account_id and s.purpose == :remote_execution))
+
+  defp release_held do
+    receive do
+      {:placing, held} ->
+        send(held, :release)
+        release_held()
+    after
+      500 -> :ok
+    end
+  end
 
   defp eventually(fun, attempts \\ 100) do
     cond do
@@ -186,6 +198,47 @@ defmodule Tuist.RemoteExecutionTest do
     assert {:ok, %{id: ^id, done: true}} = RemoteExecution.await(project, id, "executing")
   end
 
+  test "activity lists the project's running and queued actions, not leased VMs or other projects", %{
+    project: project
+  } do
+    assert {:ok, %{running: 0, queued: 0, actions: []}} = RemoteExecution.activity(project)
+
+    stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true}, hold: true)
+
+    # Bazel's request metadata only labels the action, so an invalid value is
+    # dropped instead of refusing it.
+    metadata = %{"invocation_id" => "build-1", "mnemonic" => "CppCompile", "target" => <<0xFF>>}
+    assert {:ok, %{done: false}} = submit(project, metadata, wait: 0)
+    assert_receive {:holding, running}, 2_000
+
+    # The account's second VM goes to the gateway, which may never use it.
+    stub(Nodes, :lookup, fn "reserved-linux" -> {:ok, self(), %{direct_exec_endpoint: "http://10.0.0.1:7071"}} end)
+    assert {:ok, %{sandbox_id: _}} = RemoteExecution.lease(project, wait: 5_000)
+    assert_receive {:claim_pending, claim}
+
+    assert {:ok, %{state: "queued"}} = submit(project, %{"size" => 11}, wait: 0)
+    other_project = project_fixture(account: project.account)
+    assert {:ok, %{state: "queued"}} = submit(other_project, %{"size" => 12}, wait: 0)
+
+    assert {:ok, %{running: 1, queued: 1, actions: [first, second], invocations: invocations}} =
+             RemoteExecution.activity(project)
+
+    assert %{state: "running", action_digest: "#{@hash}/10", vcpus: 2, memory_gb: 4} = first
+    assert %{invocation_id: "build-1", mnemonic: "CppCompile", target: nil} = first
+    assert %{state: "queued", action_digest: "#{@hash}/11", invocation_id: nil} = second
+    # Kura has not reported the build, so only its actions describe it.
+    assert [%{invocation_id: "build-1", command: nil, running: 1, queued: 0}] = invocations
+    assert DateTime.compare(first.since, DateTime.utc_now()) != :gt
+
+    send(claim, {:claim, {:ok, %{"exit_code" => 0, "unclaimed" => true}}})
+    send(running, :release)
+
+    for _ <- 1..2 do
+      assert_receive {:holding, task}, 2_000
+      send(task, :release)
+    end
+  end
+
   test "operations of a scheduler that is gone are not found", %{project: project} do
     assert {:error, :not_found} = RemoteExecution.await(project, Ecto.UUID.generate(), "queued")
     assert {:error, :not_found} = RemoteExecution.await(project, "not-a-uuid", "queued")
@@ -243,6 +296,198 @@ defmodule Tuist.RemoteExecutionTest do
     [row] = Enum.filter(vm_rows(project), & &1.node_name)
     send(Scheduler.whereis(project.account_id), {:destroy, row.id})
     assert {:ok, %{id: ^id}} = RemoteExecution.await(project, id, "queued", wait: 2_000)
+
+    assert {:ok, %{id: ^id, done: true, queue_waits_ms: waits}} =
+             RemoteExecution.await(project, id, "executing", wait: 2_000)
+
+    # The wait for room is charged to the node, not to the account.
+    assert waits["node_capacity"] >= 250
+    assert Map.keys(waits) -- ["node_capacity", "vm_preparing", "scheduling"] == []
+  end
+
+  test "a placement after one that found no room is charged to node capacity", %{project: project} do
+    {:ok, attempts} = Agent.start_link(fn -> 0 end)
+
+    # The first placement finds no room; the next one takes 300 ms to find it,
+    # the way a carve-out growth does.
+    stub(Capacity, :place_execution, fn sandbox, tag, on_grow ->
+      case Agent.get_and_update(attempts, &{&1, &1 + 1}) do
+        0 ->
+          {:error, :no_capacity}
+
+        _ ->
+          Process.sleep(300)
+          Mimic.call_original(Capacity, :place_execution, [sandbox, tag, on_grow])
+      end
+    end)
+
+    stub_node()
+    assert {:ok, %{done: false, state: "queued", id: id}} = submit(project, %{}, wait: 100)
+    send(Scheduler.whereis(project.account_id), {:remote_execution_room, "reserved-linux"})
+    assert {:ok, %{id: ^id}} = RemoteExecution.await(project, id, "queued", wait: 3_000)
+
+    assert {:ok, %{id: ^id, done: true, queue_waits_ms: waits}} =
+             RemoteExecution.await(project, id, "executing", wait: 3_000)
+
+    assert waits["node_capacity"] >= 300
+    assert Map.get(waits, "vm_preparing", 0) < 100
+  end
+
+  test "a burst prepares at most six VMs at a time and charges the rest to the limit", %{project: project} do
+    {:ok, _settings} = configure(project, max_concurrency: 12)
+    test = self()
+    # {placing now, most at once, holding}
+    {:ok, placing} = Agent.start_link(fn -> {0, 0, true} end)
+
+    # Placements hold until released, the way they queue on a node's lock.
+    stub(Capacity, :place_execution, fn _sandbox, _tag, _on_grow ->
+      hold = Agent.get_and_update(placing, fn {now, most, hold} -> {hold, {now + 1, max(most, now + 1), hold}} end)
+
+      if hold do
+        send(test, {:placing, self()})
+        receive do: (:release -> :ok)
+      end
+
+      Agent.update(placing, fn {now, most, hold} -> {now - 1, most, hold} end)
+      {:ok, "reserved-linux"}
+    end)
+
+    stub_node()
+
+    ids =
+      for size <- 1..10 do
+        assert {:ok, %{done: false, id: id}} = submit(project, %{"size" => size}, wait: 50)
+        id
+      end
+
+    eventually(fn -> elem(Agent.get(placing, & &1), 0) == 6 end)
+    Process.sleep(200)
+    assert {6, 6, true} = Agent.get(placing, & &1)
+
+    Agent.update(placing, fn {now, most, _hold} -> {now, most, false} end)
+
+    for _ <- 1..6 do
+      assert_receive {:placing, pid}
+      send(pid, :release)
+    end
+
+    waits =
+      for id <- ids do
+        assert {:ok, op} = RemoteExecution.await(project, id, "queued", wait: 5_000)
+
+        assert {:ok, %{done: true, queue_waits_ms: waits}} =
+                 if(op.done, do: {:ok, op}, else: RemoteExecution.await(project, id, "executing", wait: 5_000))
+
+        waits
+      end
+
+    assert elem(Agent.get(placing, & &1), 1) <= 6
+    assert Enum.any?(waits, &(Map.get(&1, "prepare_limit", 0) > 0))
+    refute Enum.any?(waits, &Map.has_key?(&1, "account_limit"))
+  end
+
+  test "after a placement finds no room, one placement is tried at a time until one succeeds", %{project: project} do
+    {:ok, _settings} = configure(project, max_concurrency: 12)
+    test = self()
+    # {placing now, most at once, mode}
+    {:ok, placing} = Agent.start_link(fn -> {0, 0, :full} end)
+
+    stub(Capacity, :place_execution, fn _sandbox, _tag, _on_grow ->
+      mode = Agent.get_and_update(placing, fn {now, most, mode} -> {mode, {now + 1, max(most, now + 1), mode}} end)
+
+      result =
+        case mode do
+          :full ->
+            {:error, :no_capacity}
+
+          :hold ->
+            send(test, {:placing, self()})
+            receive do: (:release -> {:ok, "reserved-linux"})
+
+          :free ->
+            {:ok, "reserved-linux"}
+        end
+
+      Agent.update(placing, fn {now, most, mode} -> {now - 1, most, mode} end)
+      result
+    end)
+
+    stub_node()
+
+    ids =
+      for size <- 1..8 do
+        assert {:ok, %{done: false, id: id}} = submit(project, %{"size" => size}, wait: 50)
+        id
+      end
+
+    pid = Scheduler.whereis(project.account_id)
+    eventually(fn -> :sys.get_state(pid).short_of_room end)
+    eventually(fn -> elem(Agent.get(placing, & &1), 0) == 0 end)
+
+    # Room frees somewhere: only one placement goes out.
+    Agent.update(placing, fn {now, _most, _mode} -> {now, now, :hold} end)
+    send(pid, {:remote_execution_room, "reserved-linux"})
+    assert_receive {:placing, probe}, 2_000
+    Process.sleep(200)
+    assert {1, 1, :hold} = Agent.get(placing, & &1)
+
+    # It found room, so the rest go out together.
+    send(probe, :release)
+    eventually(fn -> elem(Agent.get(placing, & &1), 0) > 1 end)
+    Agent.update(placing, fn {now, most, _mode} -> {now, most, :free} end)
+
+    release_held()
+
+    for id <- ids do
+      assert {:ok, op} = RemoteExecution.await(project, id, "queued", wait: 5_000)
+
+      assert {:ok, %{done: true}} =
+               if(op.done, do: {:ok, op}, else: RemoteExecution.await(project, id, "executing", wait: 5_000))
+    end
+  end
+
+  test "a placement that waits for a carve-out to grow is charged to node capacity", %{project: project} do
+    # The placement finds no room until a carve-out grows, which takes 300 ms.
+    stub(Capacity, :place_execution, fn sandbox, tag, on_grow ->
+      on_grow.()
+      Process.sleep(300)
+      Mimic.call_original(Capacity, :place_execution, [sandbox, tag, on_grow])
+    end)
+
+    stub_node()
+
+    assert {:ok, %{done: true, queue_waits_ms: waits}} = submit(project, %{}, wait: 3_000)
+    assert waits["node_capacity"] >= 300
+    assert Map.get(waits, "vm_preparing", 0) < 100
+  end
+
+  test "an action no node has room for runs as soon as another account frees one", %{project: project} do
+    stub(Nodes, :connected_nodes, fn ->
+      [
+        %{
+          name: "reserved-linux",
+          execution_deadlines: true,
+          execution_slots: 1,
+          capacity: %{cpus: 8, memory_bytes: 32 * 1024 * 1024 * 1024},
+          templates: [%{name: "bazel", tag: @image, ready: true}],
+          disk: %{}
+        }
+      ]
+    end)
+
+    # Another account's VM holds the node's only slot.
+    other = project_fixture()
+    {:ok, settings} = configure(other, max_concurrency: 1)
+    {:ok, vm} = VMs.reserve(other.account_id, settings)
+    Repo.update_all(from(s in Sandbox, where: s.id == ^vm.id), set: [node_name: "reserved-linux", state: :running])
+
+    stub_node()
+    assert {:ok, %{done: false, state: "queued", id: id}} = submit(project, %{}, wait: 300)
+
+    assert :ok = VMs.destroy(%{vm | node_name: "reserved-linux"})
+
+    # Well before the scheduler's 5 s tick.
+    assert {:ok, %{id: ^id}} = RemoteExecution.await(project, id, "queued", wait: 2_000)
     assert {:ok, %{id: ^id, done: true}} = RemoteExecution.await(project, id, "executing", wait: 2_000)
   end
 
@@ -275,6 +520,30 @@ defmodule Tuist.RemoteExecutionTest do
     assert id == warm.id
   end
 
+  test "a queued action survives a refresh while no execution daemon is connected", %{project: project} do
+    nodes = Nodes.connected_nodes()
+    stub(Capacity, :place_execution, fn _sandbox, _tag, _on_grow -> {:error, :no_capacity} end)
+    stub_node()
+    assert {:ok, %{done: false, state: "queued", id: id}} = submit(project, %{}, wait: 100)
+
+    # The only worker restarts: its daemon is disconnected when the
+    # scheduler refreshes the account's settings.
+    stub(Nodes, :connected_nodes, fn -> [] end)
+    pid = Scheduler.whereis(project.account_id)
+    send(pid, :refresh)
+    :sys.get_state(pid)
+
+    stub(Nodes, :connected_nodes, fn -> nodes end)
+
+    stub(Capacity, :place_execution, fn sandbox, tag, on_grow ->
+      Mimic.call_original(Capacity, :place_execution, [sandbox, tag, on_grow])
+    end)
+
+    send(pid, {:remote_execution_room, "reserved-linux"})
+    assert {:ok, %{id: ^id}} = RemoteExecution.await(project, id, "queued", wait: 3_000)
+    assert {:ok, %{id: ^id, done: true, code: 0}} = RemoteExecution.await(project, id, "executing", wait: 3_000)
+  end
+
   test "an unavailable account cannot submit", %{project: project} do
     stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _ -> false end)
     assert {:error, :unavailable} = submit(project)
@@ -300,7 +569,7 @@ defmodule Tuist.RemoteExecutionTest do
 
     stub(Kura, :runner_cache_endpoint_url, fn _account, :linux -> "https://cache.example" end)
     stub(Nodes, :connected_nodes, fn -> [] end)
-    assert {:error, :unavailable} = RemoteExecution.available_settings(account.id)
+    assert {:error, :no_execution_image} = RemoteExecution.available_settings(account.id)
   end
 
   test "the scarcer of the vCPU and memory limits bounds the account's VMs", %{project: project} do
@@ -337,11 +606,91 @@ defmodule Tuist.RemoteExecutionTest do
       assert_received {:node, "exec", %{cmd: ["/usr/local/bin/sbx-executor"], sandbox_id: ^large, env: env}}
       assert %{"memory_gb" => 8} = JSON.decode!(env["SBX_EXECUTION_REQUEST"])
 
-      # The warm pool refills with default VMs once the large one is deleted.
+      # The warm pool refills with default VMs once the large one is deleted,
+      # which leave the account no room for a warm large one.
       eventually(fn ->
         rows = vm_rows(project)
         rows != [] and Enum.all?(rows, &(&1.memory_mb == 4096 and &1.id != large))
       end)
+    end
+
+    test "with task sizing, a measured action bursts in the size its peak needs and runs with its cores as guarantee",
+         %{project: project} do
+      stub(FeatureFlags, :remote_execution_task_sizing_enabled?, fn _ -> true end)
+      # The limits `configure/2` set, as authorization loads them.
+      project = %{project | account: Repo.reload!(project.account)}
+      key = String.duplicate("b", 64)
+
+      :ok =
+        Tuist.RemoteExecution.TaskSizes.record(project, [
+          %{
+            "size_key" => key,
+            "memory_gb" => 4,
+            "usage" => %{
+              "cpu_ms" => 30_000,
+              "wall_ms" => 10_000,
+              "anon_peak_bytes" => 5 * 1024 * 1024 * 1024,
+              "vcpus" => 8
+            }
+          }
+        ])
+
+      stub_node()
+
+      assert {:ok, %{done: true, code: 0}} = submit(project, %{"size_key" => key})
+      # Every VM boots with 8 vCPUs; its 8 GiB is what the peak needs.
+      assert_received {:node, "create", %{vcpus: 8, memory_mb: 8192, sandbox_id: large}}
+      # 3 cores, capped at half the account's 4 vCPUs.
+      assert_received {:node, "exec", %{sandbox_id: ^large, cpu_guarantee_milli: 2000, env: env}}
+      assert %{"memory_gb" => 8} = request = JSON.decode!(env["SBX_EXECUTION_REQUEST"])
+      refute Map.has_key?(request, "cpu_guarantee_milli")
+    end
+
+    test "a size the account just used keeps one VM of it warm beside the default ones", %{project: project} do
+      {:ok, _} = configure(project, max_concurrency: 8)
+      stub_node()
+
+      assert {:ok, %{done: true}} = submit(project, %{"memory_gb" => 8})
+      assert_received {:node, "create", %{memory_mb: 8192, sandbox_id: used}}
+
+      eventually(fn ->
+        rows = vm_rows(project)
+        Enum.count(rows, &(&1.memory_mb == 8192 and &1.id != used)) == 1 and Enum.any?(rows, &(&1.memory_mb == 4096))
+      end)
+
+      # One, not the number of recent actions of that size.
+      Process.sleep(300)
+      assert project |> vm_rows() |> Enum.filter(&(&1.memory_mb == 8192 and &1.id != used)) |> length() == 1
+    end
+
+    test "a size used before the scheduler started is warmed with the first build's pool", %{project: project} do
+      {:ok, _} = configure(project, max_concurrency: 8)
+
+      Tuist.IngestRepo.insert_all(UsageEvent, [
+        %{
+          id: UUIDv7.generate(),
+          account_id: project.account_id,
+          project_id: project.id,
+          sandbox_id: UUIDv7.generate(),
+          mode: "scheduled",
+          vcpus: 4,
+          memory_mb: 8192,
+          duration_ms: 20_000,
+          inserted_at: NaiveDateTime.add(NaiveDateTime.utc_now(), -3_600)
+        }
+      ])
+
+      stub_node()
+      assert {:ok, %{done: true}} = submit(project)
+      assert_receive {:node, "create", %{memory_mb: 8192}}, 2_000
+    end
+
+    test "an action that asks for 2 GB runs in a 1 vCPU VM", %{project: project} do
+      stub_node()
+
+      assert {:ok, %{done: true, code: 0}} = submit(project, %{"memory_gb" => 2})
+      assert_received {:node, "create", %{vcpus: 1, memory_mb: 2048, sandbox_id: small}}
+      assert_received {:node, "exec", %{cmd: ["/usr/local/bin/sbx-executor"], sandbox_id: ^small}}
     end
 
     test "a larger action takes the room idle warm VMs hold", %{project: project} do
@@ -378,7 +727,14 @@ defmodule Tuist.RemoteExecutionTest do
       send(held, :release)
       assert {:ok, %{done: true}} = Task.await(first)
       assert {:ok, %{id: ^large}} = RemoteExecution.await(project, large, "queued", wait: 5_000)
-      assert {:ok, %{id: ^large, done: true, code: 0}} = RemoteExecution.await(project, large, "executing", wait: 5_000)
+
+      assert {:ok, %{id: ^large, done: true, code: 0, queue_waits_ms: waits}} =
+               RemoteExecution.await(project, large, "executing", wait: 5_000)
+
+      # Waiting for the running action's room is the account's limit, then its VM.
+      assert waits["account_limit"] >= 250
+      assert waits["vm_preparing"] > 0
+      refute Map.has_key?(waits, "node_capacity")
       assert_received {:node, "create", %{memory_mb: 8192}}
     end
   end
@@ -406,12 +762,44 @@ defmodule Tuist.RemoteExecutionTest do
     |> Repo.update!()
 
     stub_node()
+    stub(Client, :get_node, fn "reserved-linux", _ -> {:ok, %{}} end)
     RemoteExecution.maintain()
 
     assert_received {:node, "delete", %{sandbox_id: id}}
     assert id == lapsed.id
     assert [%{id: live_id}] = vm_rows(project)
     assert live_id == live.id
+  end
+
+  test "reaping drops a lapsed row whose node left the cluster without asking any node", %{project: project} do
+    {:ok, settings} = configure(project, max_concurrency: 2)
+    {:ok, orphaned} = VMs.reserve(project.account_id, settings)
+    {:ok, cordoned} = VMs.reserve(project.account_id, settings)
+    past = DateTime.add(DateTime.utc_now(:second), -60)
+
+    for {row, node} <- [{orphaned, "gone-linux.remote-execution"}, {cordoned, "rebooting-linux.remote-execution"}] do
+      row |> Ecto.Changeset.change(node_name: node, execution_lease_expires_at: past) |> Repo.update!()
+    end
+
+    test = self()
+
+    stub(Nodes, :call, fn node, command, _args, _opts ->
+      send(test, {:node, node, command})
+      {:error, :not_connected}
+    end)
+
+    # Only a 404 for the Node itself means the host is gone.
+    stub(Client, :get_node, fn
+      "gone-linux", _ -> {:error, :not_found}
+      "rebooting-linux", _ -> {:ok, %{}}
+    end)
+
+    RemoteExecution.maintain()
+
+    refute_received {:node, "gone-linux.remote-execution", _}
+    assert_received {:node, "rebooting-linux.remote-execution", "delete"}
+    assert [%{id: kept}] = vm_rows(project)
+    assert kept == cordoned.id
   end
 
   test "renewal extends leases of existing rows only", %{project: project} do
@@ -462,6 +850,36 @@ defmodule Tuist.RemoteExecutionTest do
       assert duration >= queue and queue >= 0
     end
 
+    test "a row the scheduler does not hold is refused once, not on every deletion", %{project: project} do
+      {:ok, settings} = configure(project, max_concurrency: 2)
+      # A row whose lease lapsed and that the reaper has not deleted yet still
+      # holds half the account.
+      {:ok, lapsed} = VMs.reserve(project.account_id, settings)
+
+      lapsed
+      |> Ecto.Changeset.change(execution_lease_expires_at: DateTime.add(DateTime.utc_now(:second), -60))
+      |> Repo.update!()
+
+      stub_node()
+
+      for size <- 10..13, do: assert({:ok, %{done: true}} = submit(project, %{"size" => size}))
+      Process.sleep(200)
+
+      refusals =
+        fn ->
+          receive do
+            {:telemetry, [:tuist, :remote_execution, :prepare], _, %{outcome: "at_capacity"}} -> true
+          after
+            0 -> nil
+          end
+        end
+        |> Stream.repeatedly()
+        |> Enum.take_while(& &1)
+        |> length()
+
+      assert refusals <= 1
+    end
+
     test "joining an in-flight action and a full queue are reported", %{project: project} do
       {:ok, _} = configure(project, max_concurrency: 1)
       stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true}, hold: true)
@@ -469,8 +887,8 @@ defmodule Tuist.RemoteExecutionTest do
       assert {:ok, %{done: false}} = submit(project, %{}, wait: 0)
       assert {:ok, %{done: false}} = submit(project, %{}, wait: 0)
       assert_receive {:holding, _task}, 2_000
-      for size <- 11..14, do: assert({:ok, %{done: false}} = submit(project, %{"size" => size}, wait: 0))
-      assert {:error, :queue_full} = submit(project, %{"size" => 15}, wait: 0)
+      for size <- 11..26, do: assert({:ok, %{done: false}} = submit(project, %{"size" => size}, wait: 0))
+      assert {:error, :queue_full} = submit(project, %{"size" => 27}, wait: 0)
 
       assert_receive {:telemetry, [:tuist, :remote_execution, :submission], _, %{outcome: "deduplicated"}}
       assert_receive {:telemetry, [:tuist, :remote_execution, :submission], _, %{outcome: "queue_full"}}
@@ -517,6 +935,13 @@ defmodule Tuist.RemoteExecutionTest do
       assert env["SBX_EXECUTION_TOKEN"] == "scoped-credential"
       refute Map.has_key?(env, "SBX_EXECUTION_REQUEST")
       assert claim.env == "SBX_EXECUTION_REQUEST"
+      # The gateway writes the request; the node holds it to the project's own CAS.
+      assert claim.scope == %{
+               endpoint: "grpcs://cache.example:443",
+               account: project.account.name,
+               instance: project.name
+             }
+
       assert claim.nonce_sha256 == Base.encode16(:crypto.hash(:sha256, Base.decode64!(lease.nonce)), case: :lower)
 
       send(node_call, {:claim, {:ok, %{"exit_code" => 0}}})
@@ -535,6 +960,32 @@ defmodule Tuist.RemoteExecutionTest do
 
       assert_received {:node, "exec",
                        %{cmd: ["/usr/local/bin/sbx-executor"], sandbox_id: ^id, env: %{"SBX_EXECUTION_REQUEST" => _}}}
+    end
+
+    test "with task sizing, leases and actions without a size take the account's 2 GB VMs", %{project: project} do
+      stub(FeatureFlags, :remote_execution_task_sizing_enabled?, fn _ -> true end)
+      stub_node()
+
+      assert {:ok, %{sandbox_id: id, memory_gb: 2}} = RemoteExecution.lease(project, wait: 5_000)
+      assert_received {:node, "create", %{sandbox_id: ^id, vcpus: 8, memory_mb: 2048}}
+      assert_receive {:claim_pending, node_call}
+      send(node_call, {:claim, {:ok, %{"exit_code" => 0, "unclaimed" => true}}})
+
+      # The gateway still sends its own default of 4 GB, marked implicit.
+      assert {:ok, %{done: true}} = submit(project, %{"memory_gb" => 4, "memory_explicit" => false})
+
+      assert_received {:node, "exec",
+                       %{
+                         cmd: ["/usr/local/bin/sbx-executor"],
+                         sandbox_id: exec_id,
+                         env: %{"SBX_EXECUTION_REQUEST" => request}
+                       }}
+
+      assert %{"memory_gb" => 2} = JSON.decode!(request)
+
+      # The warm pool refills while the lease is out, so a warm VM may take the
+      # action and the returned one be trimmed; either way it is a 2 GB VM.
+      if exec_id != id, do: assert_received({:node, "create", %{sandbox_id: ^exec_id, memory_mb: 2048}})
     end
 
     test "scheduled and claimed leased actions record the node-measured execution time", %{project: project} do

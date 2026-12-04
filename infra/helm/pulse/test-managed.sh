@@ -12,7 +12,7 @@ jq -e '
   def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | select(length == 1) | .[0];
   all(.[]; .kind != "Secret" and .kind != "Ingress" and .kind != "ClusterRole") and
   ([.[] | select(.kind == "StatefulSet" or .kind == "Deployment") | .metadata.name] | sort ==
-    ["pulse-datanode","pulse-etcd","pulse-frontend","pulse-kafka","pulse-metasrv"]) and
+    ["pulse-datanode","pulse-etcd","pulse-flownode","pulse-frontend","pulse-kafka","pulse-metasrv"]) and
   (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0] |
     .image == "ghcr.io/tuist/pulse:1.44.0-canary.4" and .resources.requests == {cpu:"250m",memory:"768Mi"}) and
   (one("StatefulSet"; "pulse-kafka") | .spec.volumeClaimTemplates[0].spec.resources.requests.storage == "10Gi" and
@@ -49,9 +49,11 @@ for environment in staging canary; do
     (one("ExternalSecret"; "pulse-dashboard-auth") |
       .spec.data[0].remoteRef.key == "PULSE_TOKEN/password" and
       (.spec.target.template.data.passwd | contains("dashboard:ro=", "tuist:wo=")) and
-      # values.yaml opts every managed environment into the Sentry writer.
-      (.spec.data | length) == 2 and
+      # values.yaml opts every managed environment into the Sentry writer and
+      # the Symptoms reader.
+      (.spec.data | length) == 3 and
       (.spec.target.template.data.passwd | contains("sentry")) and
+      (.spec.target.template.data.passwd | contains("\nsymptoms:ro=")) and
       .spec.target.template.data["ingest-username"] == "tuist" and
       (.spec.target.template.data["ingest-password"] | contains(".token"))) and
     # Grafana reads every workload Pulse over PostgreSQL through the PDC agent,
@@ -67,15 +69,23 @@ for environment in staging canary; do
         podSelector:{matchLabels:{"app.kubernetes.io/name":"tuist","app.kubernetes.io/instance":"tuist","app.kubernetes.io/component":"pdc-agent"}}}] and
       .ingress[2].ports == [{port:4000,protocol:"TCP"},{port:4003,protocol:"TCP"}] and
       .ingress[3] == {ports:[{port:4000,protocol:"TCP"}], from:[
+        {namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":$ns}},
+         podSelector:{matchExpressions:[{key:"app.kubernetes.io/component",operator:"In",
+           values:["processor","swift-registry-sync","registry"]}]}}]} and
+      .ingress[4] == {ports:[{port:4000,protocol:"TCP"}], from:[
         {namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":"kura"}},
          podSelector:{matchLabels:{"app.kubernetes.io/name":"kura"}}}]} and
-      (.ingress | length) == 4)
+      .ingress[5] == {ports:[{port:4000,protocol:"TCP"}], from:[
+        {namespaceSelector:{matchLabels:{"kubernetes.io/metadata.name":("symptoms-" + ($ns | ltrimstr("tuist-")))}},
+         podSelector:{matchLabels:{"app.kubernetes.io/name":"symptoms","app.kubernetes.io/component":"evaluator"}}}]} and
+      (.ingress | length) == 6)
   ' | grep -qx true
 done
 # The Sentry writer exists only in the environments listed, so a vault without
 # PULSE_SENTRY_WRITER never blocks a deploy.
 for environment in staging canary; do
   helm template pulse "$chart" -n observability --set-json 'sentryWriter.environments=["staging"]' \
+    --set-json 'symptomsReader.environments=[]' \
     --set "environment=$environment,storage.bucket=tuist-pulso-$environment,dashboard.enabled=true" |
     yq ea -o=json -I=0 'select(.kind == "ExternalSecret" and .metadata.name == "pulse-dashboard-auth")' |
     jq -e --arg environment "$environment" '
@@ -87,6 +97,22 @@ for environment in staging canary; do
         (.spec.data | length) == 1 and (.spec.target.template.data.passwd | contains("sentry") | not)
       end' > /dev/null || { echo "FAIL: Sentry writer opt-in for $environment" >&2; exit 1; }
 done
+# The evaluator's read-only identity exists only where listed, with its own
+# item, and never as a writer.
+helm template pulse "$chart" -n observability --set-json 'symptomsReader.environments=["staging"]' \
+  --set "environment=staging,storage.bucket=tuist-pulso-staging,dashboard.enabled=true" |
+  yq ea -o=json -I=0 'select(.kind == "ExternalSecret" and .metadata.name == "pulse-dashboard-auth")' |
+  jq -e '
+    (.spec.target.template.data.passwd | contains("\nsymptoms:ro={{ .symptomsReader | trim }}\n")) and
+    (.spec.target.template.data.passwd | contains("symptoms:wo") | not) and
+    any(.spec.data[]; . == {secretKey:"symptomsReader",remoteRef:{key:"PULSE_SYMPTOMS_READER/password"}})' > /dev/null ||
+  { echo "FAIL: Symptoms reader opt-in" >&2; exit 1; }
+helm template pulse "$chart" -n observability --set-json 'symptomsReader.environments=[]' \
+  --set "environment=canary,storage.bucket=tuist-pulso-canary,dashboard.enabled=true" |
+  yq ea -o=json -I=0 'select(.kind == "ExternalSecret" and .metadata.name == "pulse-dashboard-auth")' |
+  jq -e '(.spec.target.template.data.passwd | contains("symptoms") | not) and
+    all(.spec.data[]; .remoteRef.key != "PULSE_SYMPTOMS_READER/password")' > /dev/null ||
+  { echo "FAIL: Symptoms reader rendered without opt-in" >&2; exit 1; }
 # Moving an installed standalone backend: both run side by side, the standalone
 # pod keeps serving Service `pulse` until it moves to the frontends, and no
 # cluster workload changes between phases.
@@ -160,7 +186,7 @@ jq -e '
   def spread(component): .spec.template.spec.affinity.podAntiAffinity.requiredDuringSchedulingIgnoredDuringExecution ==
     [{topologyKey:"kubernetes.io/hostname",labelSelector:{matchLabels:{"app.kubernetes.io/instance":"pulse","app.kubernetes.io/component":component}}}];
   all(.[]; .kind != "Secret" and .kind != "Ingress" and .kind != "ClusterRole") and
-  ([.[] | select(.kind == "StatefulSet" or .kind == "Deployment")] | length == 5 and all(.[];
+  ([.[] | select(.kind == "StatefulSet" or .kind == "Deployment")] | length == 6 and all(.[];
     .spec.template.spec.nodeSelector == {"node.cluster.x-k8s.io/pool":"general"} and
     .spec.template.spec.automountServiceAccountToken == false)) and
   ([.[] | select(.kind == "StatefulSet")] | all(.[]; .spec.persistentVolumeClaimRetentionPolicy == {whenDeleted:"Retain",whenScaled:"Retain"})) and
@@ -172,7 +198,7 @@ jq -e '
     .spec.template.spec.initContainers[0].name == "wait-for-wal" and
     (.spec.template.spec.initContainers[0].args[0] | contains("pulse_wal_topic_", "-ge 3"))) and
   # Production keeps its own sizing whatever the staging/canary defaults are.
-  (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0].resources == {requests:{cpu:"1",memory:"4Gi"},limits:{memory:"8Gi"}}) and
+  (one("StatefulSet"; "pulse-datanode").spec.template.spec.containers[0].resources == {requests:{cpu:"1500m",memory:"4Gi"},limits:{memory:"8Gi"}}) and
   (one("StatefulSet"; "pulse-kafka") | .spec.volumeClaimTemplates[0].spec.resources.requests.storage == "20Gi" and
     any(.spec.template.spec.containers[0].env[]; .name == "KAFKA_HEAP_OPTS" and .value == "-Xms1g -Xmx1g")) and
   (one("StatefulSet"; "pulse-datanode") | .spec.replicas == 3 and spread("datanode") and
@@ -192,7 +218,15 @@ jq -e '
     "replication_factor = 3", "enable_region_failover = true", "allow_region_failover_on_local_wal = false")) and
   (config("pulse-datanode-config") | contains("provider = \"kafka\"", "overwrite_entry_start_id = false",
     "bucket = \"tuist-pulso-production\"", "root = \"pulse/distributed/\"") and (contains("raft_engine") | not)) and
-  (config("pulse-frontend-config") | contains("user_provider = \"static_user_provider:file:")) and
+  (config("pulse-frontend-config") | contains("user_provider = \"static_user_provider:file:", "[internal_grpc]\nbind_addr = \"0.0.0.0:4010\"")) and
+  # One flownode runs the error_issues flow; it reaches the frontends on their
+  # internal port, which no policy opens outside Pulse.
+  (one("Deployment"; "pulse-frontend").spec.template.spec.containers[0].args | contains(["--internal-grpc-server-addr", "$(POD_IP):4010"])) and
+  (one("Deployment"; "pulse-flownode") | .spec.replicas == 1 and .spec.strategy == {type:"Recreate"} and
+    .spec.template.spec.containers[0].args[0:2] == ["flownode","start"]) and
+  (config("pulse-flownode-config") | contains("node_id = 0", "metasrv_addrs = [\"pulse-metasrv.observability.svc.cluster.local:3002\"]")) and
+  ([.[] | select(.kind == "NetworkPolicy" or .kind == "CiliumNetworkPolicy") | .. | objects | select(has("port")) | .port | tostring] |
+    all(. == "4000" or . == "4003")) and
   (one("NetworkPolicy"; "pulse-internal").spec.ingress == [{from:[{podSelector:{matchLabels:{"app.kubernetes.io/instance":"pulse"}}}]}]) and
   # Only the metrics collector reaches the datanodes from outside Pulse.
   (one("NetworkPolicy"; "pulse-datanode-metrics").spec ==
@@ -216,12 +250,13 @@ cp -R "$chart" "$tmp/edited"
 sed -e 's/^min.insync.replicas=2$/min.insync.replicas=3/' -e 's/^num_topics = 16$/num_topics = 32/' \
   "$chart/templates/_cluster-config.tpl" > "$tmp/edited/templates/_cluster-config.tpl"
 jq -e -n --argjson before "$baseline" --argjson after "$(checksums "$tmp/edited")" '
-  ([$before["pulse-kafka", "pulse-metasrv", "pulse-datanode", "pulse-frontend"]] | all(length == 16)) and
-  ($after | to_entries | length == 5) and
+  ([$before["pulse-kafka", "pulse-metasrv", "pulse-datanode", "pulse-flownode", "pulse-frontend"]] | all(length == 16)) and
+  ($after | to_entries | length == 6) and
   ($before["pulse-kafka"] != $after["pulse-kafka"]) and
   ($before["pulse-metasrv"] != $after["pulse-metasrv"]) and
   ($before["pulse-datanode"] == $after["pulse-datanode"]) and
-  ($before["pulse-frontend"] == $after["pulse-frontend"])' > /dev/null
+  ($before["pulse-frontend"] == $after["pulse-frontend"]) and
+  ($before["pulse-flownode"] == $after["pulse-flownode"])' > /dev/null
 jq -e -n --argjson before "$baseline" --argjson after "$(checksums "$chart" --set cluster.frontend.replicas=3)" \
   '$before == $after' > /dev/null
 # Every workload cluster runs GC in both metasrv and datanodes.

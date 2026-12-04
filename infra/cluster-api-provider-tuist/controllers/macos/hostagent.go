@@ -432,7 +432,11 @@ func reconcileEgressService(
 				Protocol: corev1.ProtocolTCP,
 			})
 		}
+		// sandbox-ports is declared whether or not the fleet turned sandbox
+		// port forwarding on: nothing listens on it until a host's
+		// tart-kubelet gets --sandbox-port-relay-port.
 		svc.Spec.Ports = append(svc.Spec.Ports,
+			corev1.ServicePort{Name: "sandbox-ports", Port: SandboxPortRelayPort, Protocol: corev1.ProtocolTCP},
 			corev1.ServicePort{Name: "ssh", Port: 22, Protocol: corev1.ProtocolTCP})
 		return nil
 	})

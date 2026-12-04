@@ -66,9 +66,8 @@ extension XcodeGraph.Platform {
 /// Collects which files each test executed (`TestCoverageEvidence`).
 ///
 /// Collected whenever the run uploads coverage (`UploadResultBundleService.uploadsCoverage`).
-/// Each test target's own evidence, everything its processes
-/// executed, comes from the raw profiles Xcode writes per test process
-/// (`TestTargetProcessCoverage`), so every target has it. Per-test and per-suite evidence needs
+/// What an app a test or suite launched executed comes from the raw profiles Xcode writes per
+/// process (`TestTargetProcessCoverage`). Per-test and per-suite evidence needs
 /// the test targets to link the TestCoverageAttribution package
 /// (https://github.com/tuist/TestCoverageAttribution), which records the coverage counters each
 /// test moves; Swift Testing suites also need its `.coverageAttribution` trait. `prepare` hands
@@ -161,9 +160,20 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
                 derivedDataDirectory: derivedDataDirectory,
                 testProductsPath: await RunMetadataStorage.current.testProductsPath
             )
-            let outputs = processes
+            let loaded = processes
                 .filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("images.tsv").path) }
-                .compactMap { try? CoverageObserverOutput(directory: $0) }
+                .compactMap { directory in
+                    (try? CoverageObserverOutput(directory: directory)).map { (Int32(directory.lastPathComponent), $0) }
+                }
+            // Each process writes under a directory named by its pid, the pid in its raw profile's name.
+            let modulesByProcess = Dictionary(
+                loaded.compactMap { processIdentifier, output in
+                    processIdentifier.map { ($0, Set(output.records.map(\.module).filter { !$0.isEmpty })) }
+                },
+                uniquingKeysWith: { $0.union($1) }
+            )
+            let outputs = loaded
+                .map(\.1)
                 .map { output in
                     var output = output
                     for (index, image) in output.images {
@@ -190,12 +200,13 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
                 resultBundlePath: resultBundlePath,
                 derivedDataDirectory: derivedDataDirectory,
                 prefixMaps: prefixMaps,
-                launches: launches
+                launches: launches,
+                modulesByProcess: modulesByProcess
             )
 
             guard !outputs.isEmpty else {
                 let processCoverage = await fromProcesses
-                guard !processCoverage.targets.isEmpty || !processCoverage.launched.isEmpty else {
+                guard !processCoverage.launched.isEmpty else {
                     Logger.current.debug(processes.isEmpty
                         ? "No test process recorded coverage evidence: no test target links TestCoverageAttribution"
                         : "TestCoverageAttribution is linked, but no test process recorded coverage evidence")
@@ -204,7 +215,6 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
                 var evidence = Self.reduce(
                     outputs: [],
                     filesByFunction: [:],
-                    targets: processCoverage.targets,
                     launched: processCoverage.launched
                 )
                 evidence.status = .collected
@@ -230,7 +240,6 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
                 outputs: outputs,
                 filesByFunction: filesByFunction,
                 mappings: mappings,
-                targets: processCoverage.targets,
                 launched: processCoverage.launched
             )
             evidence.status = evidence.scopes.isEmpty ? .failed : .collected
@@ -244,18 +253,15 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
     // MARK: - Reduction
 
     /// A test's files are those of every attributable record it has (a parameterized test has
-    /// one per argument); a suite's are what ran in the gaps around its tests; a target's are
-    /// everything its processes executed, overlapped tests included.
+    /// one per argument); a suite's are what ran in the gaps around its tests. What ran outside
+    /// every test and suite, or while tests overlapped, belongs to no scope.
     ///
-    /// `targets` holds a target's files and lines read from its processes' profiles; a target in
-    /// it takes those instead of the union of its records. `launched` holds what the processes a
-    /// scope launched executed, the app a UI test drives: it joins the test's scope (the suite's,
-    /// for a launch outside a test) and its target's.
+    /// `launched` holds what the processes a scope launched executed, the app a UI test drives: it
+    /// joins the test's scope (the suite's, for a launch outside a test).
     static func reduce(
         outputs: [CoverageObserverOutput],
         filesByFunction: [String: [String: Set<String>]],
         mappings: [String: VerifiedCoverageMapping] = [:],
-        targets: [String: [String: IndexSet]] = [:],
         launched: [CoverageObserverOutput.Launch.Scope: [String: IndexSet]] = [:]
     ) -> TestCoverageEvidence {
         struct Key: Hashable {
@@ -285,9 +291,6 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
                         recordFiles.formUnion(table[function] ?? [])
                     }
                 }
-                if !record.module.isEmpty, targets[record.module] == nil {
-                    add(recordFiles, recordLines, to: Key(kind: .target, module: record.module, suite: "", name: ""))
-                }
                 switch record.kind {
                 case .gap:
                     guard !record.suite.isEmpty else { continue }
@@ -304,12 +307,8 @@ public struct TestCoverageEvidenceService: TestCoverageEvidenceServicing {
             }
         }
 
-        for (module, targetLines) in targets {
-            add(Set(targetLines.keys), targetLines, to: Key(kind: .target, module: module, suite: "", name: ""))
-        }
         for (scope, scopeLines) in launched {
             let scopeFiles = Set(scopeLines.keys)
-            add(scopeFiles, scopeLines, to: Key(kind: .target, module: scope.module, suite: "", name: ""))
             if scope.name.isEmpty {
                 guard !scope.suite.isEmpty else { continue }
                 add(scopeFiles, scopeLines, to: Key(kind: .suite, module: scope.module, suite: scope.suite, name: ""))
@@ -489,7 +488,8 @@ extension TestCoverageEvidenceService {
         resultBundlePath: AbsolutePath,
         derivedDataDirectory: AbsolutePath?,
         prefixMaps: CompilationPrefixMaps,
-        launches: [CoverageObserverOutput.Launch]
+        launches: [CoverageObserverOutput.Launch],
+        modulesByProcess: [Int32: Set<String>]
     ) async -> TestTargetProcessCoverage.Result {
         guard let coverageTargets = try? await CoverageExportService.coverageTargets(
             resultBundlePath: resultBundlePath,
@@ -510,10 +510,11 @@ extension TestCoverageEvidenceService {
             bundles: bundles,
             images: images,
             launches: launches,
+            modulesByProcess: modulesByProcess,
             remap: { prefixMaps.remap($0, target: CompilationPrefixMaps.targetName(ofProduct: $1)) }
         )
         Logger.current.debug("""
-        Target coverage from \(result.processes) process profiles: \(result.targets.count) targets, \(result
+        Launched-process coverage from \(result.processes) process profiles: \(result
             .launchedProcesses) processes launched by \(result.launched.count) scopes, \(result
             .unmatchedProcesses) processes without a test bundle or a recorded launch, \(result
             .ambiguousProcesses) with several test bundles, \(result.exports) llvm-cov exports

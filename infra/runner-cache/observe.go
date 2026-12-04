@@ -159,6 +159,7 @@ const (
 	EvictExpired    = "expired"
 	EvictIdle       = "idle"
 	EvictSuperseded = "superseded"
+	EvictUnlisted   = "unlisted"
 	EvictConflict   = "head_conflict"
 	EvictNoMetadata = "no_metadata"
 	EvictCleared    = "cleared"

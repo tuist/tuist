@@ -8,7 +8,7 @@
 # Operations security policy
 
 - **Policy owner:** Pedro Piñera Buendía
-- **Effective date:** Nov 16, 2026
+- **Effective date:** Nov 19, 2026
 
 ## Purpose
 
@@ -45,7 +45,7 @@ Changes to the organization, business processes, information processing faciliti
     - Implementation and Deployment: Execute changes in alignment with the planned deployment schedule. Production software is deployed through documented GitHub Actions workflows. Changes to the hosted server are deployed from `main` first to a canary environment, then through acceptance checks, and then to production, unless an authorized emergency or hotfix change is explicitly marked to go directly to production.
     - Emergency Management: Remediation: If changes fail or present unexpected issues, they shall be reverted. Failed Helm releases are configured to roll back automatically. A previous known-good image or chart revision can be redeployed through the Server Deployment workflow.
     - Documentation Maintenance: Ensure that the ticketing systems or the code repository platform keeps record of changes, commits and deployments.
-    - Monitoring and alerting after deployment: Production systems emit application and infrastructure metrics and error events. Application errors are captured with Sentry and ingested into Tuist's telemetry pipeline. Kubernetes and application metrics are collected by the Kubernetes monitoring chart and evaluated as Grafana-managed alert rules, which route through Grafana IRM to Slack and the public status page.
+    - Monitoring and alerting after deployment: Production systems emit application and infrastructure metrics and error events. Application errors are sent to Tuist's self-hosted Atlas and Pulse error ingest. Kubernetes and application metrics are collected by the Kubernetes monitoring chart and evaluated as Grafana-managed alert rules, which route through Grafana IRM to Slack and the public status page.
 
 4. Continuity and Consistency:
     - Ensure that the ICT continuity plans, response, and recovery procedures are updated to remain appropriate and consistent with the changes made.
@@ -99,13 +99,13 @@ Systems and networks shall be provisioned and maintained in accordance with the 
 
 Firewalls and/or appropriate network access controls and configurations shall be used to control network traffic to and from the production environment in accordance with this policy.
 
-Production network access configuration rules shall be reviewed at least annually. Tickets shall be created to obtain approvals for any needed changes.
+Production network access configuration rules shall be reviewed at least annually. Changes are made through reviewed changes to the infrastructure code in the repository.
 
 ## Protection from malware
 
 In order to protect the company's infrastructure against the introduction of malicious software, detection, prevention, and recovery controls to protect against malware shall be implemented, combined with appropriate user awareness.
 
-Anti-malware protections shall be utilized on all company-issued endpoints except for those running operating systems not normally prone to malicious software. Additionally, threat detection and response software shall be utilized for company email. The anti-malware protections utilized shall be capable of detecting common forms of malicious threats and performing the appropriate mitigation activity (such as removing, blocking or quarantining).
+Laptops shall keep the operating system's built-in malware protection (XProtect on macOS) enabled with automatic updates. Tuist does not run mobile device management on laptops, so this is each person's responsibility. Additionally, threat detection and response software shall be utilized for company email. The anti-malware protections utilized shall be capable of detecting common forms of malicious threats and performing the appropriate mitigation activity (such as removing, blocking or quarantining).
 
 Tuist GmbH should scan all files upon their introduction to systems, and continually scan files upon access, modification, or download. Anti-malware definition and engine updates should be configured to be downloaded and installed automatically whenever new updates are available. Known or suspected malware incidents must be reported as a security incident.
 
@@ -117,9 +117,9 @@ The need for backups of systems, databases, information and data shall be consid
 
 Backups must be stored separately (using a logical database backup) from the production data location.
 
-Tuist GmbH does not regularly backup user devices like laptops. Users are expected to store critical files and information in company-sanctioned file storage repositories.
+Tuist GmbH does not regularly backup user devices like laptops. Users are expected to keep company documents in Atlas and code in GitHub, not only on their laptop.
 
-Backups are configured to run daily on in-scope systems. The backup schedules are maintained within the backup application software.
+Backups run daily on in-scope systems. CloudNativePG backs up each PostgreSQL cluster to Tigris, ClickHouse writes weekly full and daily incremental backups to Tigris, and the management cluster's etcd is snapshotted to Tigris hourly. Schedules are defined in the Helm charts and cluster manifests in the repository.
 
 A backup restore test should be performed at least annually to validate the backup data and backup process.
 
@@ -170,9 +170,9 @@ Information relating to information security threats should be collected and ana
 
 Collection: Draw from diverse sources, such as blogs, news articles, vendor updates, public databases, and industry communities.
 
-Analysis: Examine the data to derive actionable insights and enable proactive response initiatives. Report any actionable insights or specific threats to the Security Team.
+Analysis: Examine the data to derive actionable insights and enable proactive response initiatives. Report any actionable insights or specific threats to the CTO.
 
-Dissemination: Ensure effective communication of threat intelligence to pertinent teams for effective action. The Security Team shall disseminate actionable information via communication channels, such as Slack, email and emergency alerts.
+Dissemination: Ensure effective communication of threat intelligence to pertinent teams for effective action. The CTO shall disseminate actionable information via communication channels, such as Slack, email and emergency alerts.
 
 Feedback: Cultivate continuous improvement by leveraging feedback for policy enhancements. Integrate feedback into policy amendments and conduct regular policy reviews.
 
@@ -182,19 +182,19 @@ Information about technical vulnerabilities of information systems being used sh
 
 Vulnerability scans shall be performed on public-facing systems in the production environment at least quarterly.
 
-The IT and Engineering departments shall evaluate the severity of vulnerabilities identified from any source, and if it is determined to be a risk-relevant critical or high-risk vulnerability, a service ticket will be created. The Tuist GmbH assessed severity level may differ from the level automatically generated by scanning software or determined by external researchers based on Tuist GmbH's internal knowledge and understanding of technical architecture and real-world impact/exploitability. Tickets are assigned to the system, application, or platform owners for further investigation and/or remediation.
+The CTO and the engineering team shall evaluate the severity of vulnerabilities identified from any source, and if it is determined to be a risk-relevant critical or high-risk vulnerability, a GitHub issue will be created. The Tuist GmbH assessed severity level may differ from the level automatically generated by scanning software or determined by external researchers based on Tuist GmbH's internal knowledge and understanding of technical architecture and real-world impact/exploitability. Issues are assigned to the system, application, or platform owners for further investigation and/or remediation.
 
-Vulnerabilities assessed by Tuist GmbH shall be patched or remediated in the following timeframes:
+Vulnerabilities assessed by Tuist GmbH shall be patched or remediated in the following timeframes, counted from identification. These are the only remediation deadlines at Tuist GmbH; other policies refer to this table.
 
 | Determined Severity | Remediation Time |
 | --- | --- |
-| Critical | 30 Days |
+| Critical | 7 Days |
 | High | 30 Days |
 | Medium | 60 Days |
 | Low | 90 Days |
 | Informational | As needed |
 
-Service tickets for any vulnerability which cannot be remediated within the standard timeline must show a risk treatment plan and planned remediation timeline.
+Issues for any vulnerability which cannot be remediated within the standard timeline must show a risk treatment plan and planned remediation timeline.
 
 ## Restrictions on software installation
 
@@ -234,16 +234,17 @@ Using Data Masking, Pseudonymization, or Anonymization:
 
 ## Exceptions
 
-Requests for an exception to this policy must be submitted to the IT Manager for approval.
+Requests for an exception to this policy must be submitted to the CTO for approval.
 
 ## Violations & enforcement
 
-Any known violations of this policy should be reported to the IT Manager. Violations of this policy can result in immediate withdrawal or suspension of system and network privileges and/or disciplinary action in accordance with company procedures up to and including termination of employment.
+Any known violations of this policy should be reported to the CTO. Violations of this policy can result in immediate withdrawal or suspension of system and network privileges and/or disciplinary action in accordance with company procedures up to and including termination of employment.
 
 ## Version history
 
 | Version | Date | Description | Author | Approver |
 | --- | --- | --- | --- | --- |
+| 3.1 | Nov 19, 2026 | Application errors are sent to Tuist's self-hosted Atlas and Pulse error ingest. | Pedro Piñera Buendía | Pending approval |
 | 3.0 | Nov 16, 2026 | Documented that engineers may merge directly to main; the same deterministic checks run in the controlled development environment and again in CI; plus agent review, compensating deployment, rollback, and monitoring controls. Changes to main are traceable through git history and CI results. Failed CI checks on main are investigated and remediated. Peer review is not a required control | Pedro Piñera Buendía | Pending approval |
 | 2.0 | Dec 11, 2025 | Version 2.0 | Pedro Piñera Buendía | Pedro Piñera Buendía |
 | 1.0 | Oct 16, 2024 | Version 1.0 | Pedro Piñera Buendía | Pedro Piñera Buendía |

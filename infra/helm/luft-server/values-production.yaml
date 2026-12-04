@@ -1,0 +1,60 @@
+replicaCount: 2
+
+cluster:
+  enabled: true
+  # Synced from the dedicated 1Password item. See README.md.
+  cookieExistingSecret: luft-server-cluster-cookie
+  externalSecret:
+    enabled: true
+
+externalSecret:
+  enabled: true
+
+# The CHATGPT_OAUTH item the Tuist server used before ChatGPT sign-in moved
+# to Luft. It holds a public client ID.
+chatgptClient:
+  enabled: true
+
+# Needs the LUFT_SERVER item's credential_encryption_keys field: a missing
+# field fails the ExternalSecret. Every stored credential was re-encrypted
+# under it on 2026-12-03, so SECRET_KEY_BASE no longer decrypts any. Data is
+# still read under SECRET_KEY_BASE until reencrypt_stored/0 moves it too.
+credentialEncryption:
+  enabled: true
+  legacyFallback: false
+  dataLegacyFallback: true
+
+ingress:
+  enabled: true
+  className: nginx
+  host: luft.work
+  # The Secret the former luft-web release's Certificate issued, which
+  # `helm uninstall luft-web` leaves behind: this chart's Certificate adopts
+  # it, so the cutover serves a valid certificate at once instead of waiting
+  # for a new DNS-01 issuance (Cloudflare's Full (strict) mode would answer
+  # 526 meanwhile). Keep the name; renaming it means a new issuance.
+  tlsSecretName: luft-web-tls
+  annotations:
+    # Cloudflare fronts the origin and caches what its Cache-Control allows
+    # (LuftServerWeb.Endpoint's Plug.Static and WebController). The zone's SSL
+    # mode must be Full (strict).
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "true"
+
+certificate:
+  enabled: true
+  issuerRef:
+    name: letsencrypt-cloudflare
+
+networkPolicy:
+  enabled: true
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 192Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+nodeSelector:
+  node.cluster.x-k8s.io/pool: general

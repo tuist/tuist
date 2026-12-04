@@ -16,6 +16,7 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Workers.ArchiveSandboxesWorker
+  alias Tuist.Sandboxes.Workers.DeleteArchiveCopyWorker
   alias Tuist.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
@@ -99,7 +100,7 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
             default_template_tag: "sha-new",
             templates: [
               %{name: "default", ready: true, tag: "sha-old", rootfs_bytes: 1},
-              %{name: "default", ready: true, tag: "sha-new", rootfs_bytes: 1}
+              %{name: "default", ready: true, tag: "sha-new", rootfs_bytes: 1, rootfs_source: "src-new"}
             ]
           },
           %{name: "node-b", disk: %{}, templates: [%{name: "default", ready: true, tag: "sha-b", rootfs_bytes: 1}]}
@@ -149,6 +150,33 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
       assert DiskSnapshots.find_ready_for_repository(agent_environment, "acme/app", "s1") == nil
     end
 
+    test "find_ready_for_repository/3 takes a snapshot of an older tag whose rootfs source a node's current template has",
+         %{account: account, agent_environment: agent_environment} do
+      stub(Nodes, :connected_nodes, fn ->
+        [
+          %{
+            name: "node-a",
+            disk: %{},
+            default_template: "default",
+            default_template_tag: "sha-new",
+            templates: [
+              %{name: "default", ready: true, tag: "sha-old", rootfs_bytes: 1, rootfs_source: "src-0"},
+              %{name: "default", ready: true, tag: "sha-new", rootfs_bytes: 1, rootfs_source: "src-1"}
+            ]
+          }
+        ]
+      end)
+
+      same_source =
+        repository_snapshot(account, agent_environment, template_tag: "sha-gone", rootfs_source: "src-1", age_seconds: 20)
+
+      # Newer, but its rootfs is the old tag's, which the node no longer creates with.
+      _old_source = repository_snapshot(account, agent_environment, template_tag: "sha-gone", rootfs_source: "src-0")
+      _no_source = repository_snapshot(account, agent_environment, template_tag: "sha-gone", age_seconds: 1)
+
+      assert DiskSnapshots.find_ready_for_repository(agent_environment, "acme/app", "s1").id == same_source.id
+    end
+
     test "save_build/2 saves the builder's paused disks and replaces the environment's older snapshots of the repository",
          %{account: account, agent_environment: agent_environment} do
       older = repository_snapshot(account, agent_environment, setup_sha256: "s0", age_seconds: 60)
@@ -173,7 +201,14 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
 
       expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: id}, _opts when id == older.id -> {:ok, %{}} end)
 
-      assert {:ok, %DiskSnapshot{state: :ready, repository: "acme/app", setup_sha256: "s1", template_tag: "sha-new"}} =
+      assert {:ok,
+              %DiskSnapshot{
+                state: :ready,
+                repository: "acme/app",
+                setup_sha256: "s1",
+                template_tag: "sha-new",
+                rootfs_source: "src-new"
+              }} =
                DiskSnapshots.save_build(build, sandbox)
 
       refute Repo.reload(build)
@@ -203,30 +238,64 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
     assert Repo.reload(saving)
   end
 
+  test "delete_expired/0 keeps an unused snapshot archived in account storage for 14 days, without its node copy" do
+    archived = [archive_key: "k", archive_bytes: 1, archive_sha256: "cafe", archived_at: DateTime.utc_now()]
+    kept = backdate(disk_snapshot_fixture([node_name: "node-a"] ++ archived), :last_used_at, 73 * 3600)
+    old = backdate(disk_snapshot_fixture([node_name: nil] ++ archived), :last_used_at, 15 * 24 * 3600)
+
+    in_rack =
+      backdate(
+        disk_snapshot_fixture([node_name: "node-b", archive_store: "gra-v1"] ++ archived),
+        :last_used_at,
+        73 * 3600
+      )
+
+    expect(Nodes, :call, 2, fn node, "delete_disks", %{snapshot_id: id}, _opts ->
+      assert {node, id} in [{"node-a", kept.id}, {"node-b", in_rack.id}]
+      {:ok, %{}}
+    end)
+
+    DiskSnapshots.delete_expired()
+
+    assert %DiskSnapshot{node_name: nil, archive_key: "k"} = Repo.reload!(kept)
+    refute Repo.reload(old)
+    refute Repo.reload(in_rack)
+
+    assert Enum.sort(Enum.map(all_enqueued(worker: DeleteArchiveCopyWorker), & &1.args["id"])) ==
+             Enum.sort([old.id, in_rack.id])
+  end
+
   describe "delete/1" do
-    test "removes the node copy, the archive object and the row" do
+    test "removes the node copy and the row at once and the archive object only after its signed URLs expire" do
       snapshot = disk_snapshot_fixture(node_name: "node-a", archive_key: "k", archived_at: DateTime.utc_now())
 
       expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: id}, _opts when id == snapshot.id -> {:ok, %{}} end)
 
-      expect(Storage, :delete_object, fn "k", _account -> :ok end)
-
+      # A restore that signed its URL before a newer save superseded the
+      # snapshot is still downloading it.
+      stub(Storage, :delete_object, fn _key, _account -> flunk("deleted the archive with its row") end)
       assert :ok = DiskSnapshots.delete(snapshot)
       refute Repo.reload(snapshot)
+
+      assert [%Oban.Job{args: %{"key" => "k", "store" => nil}, scheduled_at: at} = cleanup] =
+               all_enqueued(worker: DeleteArchiveCopyWorker)
+
+      assert DateTime.diff(at, DateTime.utc_now()) > 3600
+
+      expect(Storage, :delete_object, fn "k", _account -> {:error, :unavailable} end)
+      assert {:snooze, _} = perform_job(DeleteArchiveCopyWorker, cleanup.args)
+      expect(Storage, :delete_object, fn "k", _account -> :ok end)
+      assert :ok = perform_job(DeleteArchiveCopyWorker, cleanup.args)
     end
 
-    test "aborts an upload in flight and keeps an archived row storage refused to delete" do
+    test "aborts an upload in flight at once" do
       uploading = disk_snapshot_fixture(node_name: nil, archive_key: "up", archive_upload_id: "upload-1")
       expect(Storage, :multipart_abort, fn "up", "upload-1", _account -> :ok end)
       expect(Storage, :delete_object, fn "up", _account -> :ok end)
       reject(&Nodes.call/4)
       assert :ok = DiskSnapshots.delete(uploading)
       refute Repo.reload(uploading)
-
-      archived = disk_snapshot_fixture(node_name: nil, archive_key: "k", archived_at: DateTime.utc_now())
-      expect(Storage, :delete_object, fn "k", _account -> {:error, :unavailable} end)
-      assert {:error, :unavailable} = DiskSnapshots.delete(archived)
-      assert %DiskSnapshot{node_name: nil, archive_key: "k"} = Repo.reload!(archived)
+      assert [] = all_enqueued(worker: DeleteArchiveCopyWorker)
     end
   end
 
@@ -522,6 +591,41 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
       assert copied_nodes(snapshot) == ["node-b"]
     end
 
+    # Sessions delete their Macs, and the rows popularity counts with them.
+    test "a Linux environment's macOS snapshot is copied onto its most hosts with no Mac left to count" do
+      account = AccountsFixtures.account_fixture()
+
+      agent_environment =
+        agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_04")
+
+      snapshot =
+        disk_snapshot_fixture(
+          account: account,
+          agent_environment_id: agent_environment.id,
+          repository: "acme/app",
+          setup_sha256: "abc",
+          platform: :darwin,
+          template: "macos",
+          template_tag: "img@sha256:a",
+          disk_bytes: 5 * @gib,
+          node_name: "mac-1",
+          archive_key: "snapshot-key",
+          archive_bytes: 2048,
+          archive_sha256: "cafe",
+          archived_at: DateTime.utc_now()
+        )
+
+      hosts = Enum.map(1..7, &mac_host("mac-#{&1}", "img@sha256:a"))
+      stub(Nodes, :connected_nodes, fn -> hosts end)
+      stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(hosts, &(&1.name == name))} end)
+      stub(Nodes, :call, fn _host, "copy_disks", _args, _opts -> {:ok, %{"bytes" => 5 * @gib}} end)
+
+      assert DiskSnapshots.queue_copies(snapshot)
+      assert :ok = DiskSnapshots.copy(snapshot)
+      assert length(copied_nodes(snapshot)) == 4
+      assert "mac-1" in DiskSnapshots.held_nodes(snapshot)
+    end
+
     test "a failed copy gives its reservation back" do
       snapshot = popular_snapshot()
       stub(Nodes, :connected_nodes, fn -> [copy_node("node-a"), copy_node("node-b")] end)
@@ -551,7 +655,6 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
     test "deleting a snapshot, as a refresh under a new id does, removes its copies from their nodes" do
       snapshot = popular_snapshot()
       disk_snapshot_copy_fixture(snapshot, node_name: "node-b")
-      expect(Storage, :delete_object, fn "snapshot-key", _account -> :ok end)
 
       expect(Nodes, :call, 2, fn node, "delete_disks", %{snapshot_id: id}, _opts when id == snapshot.id ->
         assert node in ["node-a", "node-b"]

@@ -61,8 +61,8 @@ defmodule TuistWeb.Widget do
       >
         <:select>
           <.dropdown id="latency-dropdown">
-            <.dropdown_item>p99</.dropdown_item>
-            <.dropdown_item>p90</.dropdown_item>
+            <.menu_item value="p99" label="p99" />
+            <.menu_item value="p90" label="p90" />
           </.dropdown>
         </:select>
       </.widget>

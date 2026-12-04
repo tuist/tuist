@@ -65,11 +65,11 @@ Any physical assets owned by customers shall be promptly returned to the custome
 
 ## Exceptions
 
-Requests for an exception to this policy must be submitted to the IT Manager for approval.
+Requests for an exception to this policy must be submitted to the CTO for approval.
 
 ## Violations & enforcement
 
-Any known violations of this policy should be reported to the IT Manager. Violations of this policy can result in immediate withdrawal or suspension of system and network privileges and/or disciplinary action in accordance with company procedures up to and including termination of employment.
+Any known violations of this policy should be reported to the CTO. Violations of this policy can result in immediate withdrawal or suspension of system and network privileges and/or disciplinary action in accordance with company procedures up to and including termination of employment.
 
 ## Version history
 

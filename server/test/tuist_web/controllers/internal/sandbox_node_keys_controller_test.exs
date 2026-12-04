@@ -1,0 +1,185 @@
+defmodule TuistWeb.Internal.SandboxNodeKeysControllerTest do
+  use TuistTestSupport.Cases.ConnCase, async: true
+  use Mimic
+
+  import Ecto.Query
+
+  alias Tuist.Environment
+  alias Tuist.Kubernetes.Client
+  alias Tuist.Kura.VolumeKeys.HKDF
+  alias Tuist.Repo
+  alias Tuist.Sandboxes.NodeKey
+  alias Tuist.Sandboxes.NodeKeys
+
+  @username "system:serviceaccount:tuist-sandboxes:tuist-tuist-sandboxd"
+
+  setup do
+    root_key = :crypto.strong_rand_bytes(32)
+    stub(Environment, :kura_volume_root_keys, fn -> [{"root-a", root_key}] end)
+    stub(Environment, :sandboxd_service_account_username, fn -> @username end)
+
+    {static_public, _} = static_key = :crypto.generate_key(:ecdh, :x25519)
+    stub(Environment, :kura_volume_transport_keys, fn -> [static_key] end)
+
+    # Unique node names keep async tests from sharing rows.
+    node = "sandbox-node-#{System.unique_integer([:positive])}"
+    stub_review(node)
+
+    %{node: node, static_public: static_public}
+  end
+
+  test "issues the node's key sealed to the caller, the same key on every request", %{conn: conn} = context do
+    {first, client} = request(conn, context)
+    assert first["key_version"] == 1
+    key = open(first, client, context)
+    assert byte_size(key) == 32
+
+    stored = Repo.get_by!(NodeKey, node_name: context.node)
+    assert NodeKeys.unwrap(stored) == {:ok, key}
+    refute stored.share["ciphertext"] =~ Base.encode64(key)
+
+    {second, client} = conn |> recycle() |> request(context)
+    assert second["ephemeral_public_key"] != first["ephemeral_public_key"]
+    assert open(second, client, context) == key
+    assert [_] = Repo.all(from(k in NodeKey, where: k.node_name == ^context.node))
+  end
+
+  test "gives each node its own key and seals it to that node only", %{conn: conn} = context do
+    {response, client} = request(conn, context)
+    key = open(response, client, context)
+
+    other = context.node <> "-b"
+    stub_review(other)
+    {other_response, other_client} = conn |> recycle() |> request(context)
+    other_key = open(other_response, other_client, %{context | node: other})
+
+    assert other_key != key
+    # A response sealed for one node does not open as another's, nor as a Kura volume key.
+    assert open(other_response, other_client, context) == :error
+    assert open(response, client, context, "pvc-" <> context.node) == :error
+  end
+
+  test "rejects a token of another ServiceAccount", %{conn: conn} = context do
+    stub(Client, :create_bound_token_review, fn _token, _audience, _opts ->
+      {:ok,
+       %{
+         username: "system:serviceaccount:kura-volumes:kura-volumes-csi-node",
+         uid: "uid",
+         extra: %{"authentication.kubernetes.io/node-name" => [context.node]}
+       }}
+    end)
+
+    {response, _client} = request(conn, context, 401)
+    assert response == %{"error" => "unauthenticated"}
+    assert Repo.all(NodeKey) == []
+  end
+
+  test "rejects a token not bound to exactly one node", %{conn: conn} = context do
+    for extra <- [%{}, %{"authentication.kubernetes.io/node-name" => ["a", "b"]}] do
+      stub(Client, :create_bound_token_review, fn _token, _audience, _opts ->
+        {:ok, %{username: @username, uid: "uid", extra: extra}}
+      end)
+
+      {response, _client} = conn |> recycle() |> request(context, 401)
+      assert response == %{"error" => "unauthenticated"}
+    end
+  end
+
+  test "rejects a token minted for another request key or a missing token", %{conn: conn} = context do
+    # The stub only authenticates the audience of the key in the request; a
+    # token for one key replayed with another fails.
+    {minted_for, _} = :crypto.generate_key(:ecdh, :x25519)
+    minted_audience = NodeKeys.audience(minted_for)
+
+    stub(Client, :create_bound_token_review, fn
+      "node-token", ^minted_audience, _opts ->
+        {:ok, %{username: @username, uid: "uid", extra: %{"authentication.kubernetes.io/node-name" => [context.node]}}}
+
+      _token, _audience, _opts ->
+        {:error, :unauthenticated}
+    end)
+
+    {response, _client} = request(conn, context, 401)
+    assert response == %{"error" => "unauthenticated"}
+
+    stub_review(context.node)
+    {response, _client} = conn |> recycle() |> request(context, 401, nil)
+    assert response == %{"error" => "unauthenticated"}
+  end
+
+  test "refuses unknown transport keys and missing configuration", %{conn: conn} = context do
+    other = %{context | static_public: elem(:crypto.generate_key(:ecdh, :x25519), 0)}
+    {response, _} = request(conn, other, 400)
+    assert response == %{"error" => "unknown_server_public_key"}
+
+    stub(Environment, :sandboxd_service_account_username, fn -> nil end)
+    reject(&Client.create_bound_token_review/3)
+    {response, _} = conn |> recycle() |> request(context, 503)
+    assert response == %{"error" => "unavailable"}
+
+    stub(Environment, :sandboxd_service_account_username, fn -> @username end)
+    stub(Environment, :kura_volume_root_keys, fn -> [] end)
+    {response, _} = conn |> recycle() |> request(context, 503)
+    assert response == %{"error" => "unavailable"}
+  end
+
+  test "rejects malformed and low-order public keys", %{conn: conn} = context do
+    reject(&Client.create_bound_token_review/3)
+
+    for public_key <- ["not base64", Base.encode64(<<1, 2, 3>>), Base.encode64(<<0::256>>)] do
+      response =
+        conn
+        |> recycle()
+        |> put_req_header("authorization", "Bearer node-token")
+        |> post(~p"/_internal/sandboxes/node-key", %{
+          "public_key" => public_key,
+          "server_public_key" => Base.encode64(context.static_public)
+        })
+        |> json_response(400)
+
+      assert response == %{"error" => "invalid_public_key"}
+    end
+  end
+
+  defp stub_review(node) do
+    stub(Client, :create_bound_token_review, fn
+      "node-token", "sandbox-node-keys.tuist.dev/v1/" <> _ = _audience, _opts ->
+        {:ok, %{username: @username, uid: "uid", extra: %{"authentication.kubernetes.io/node-name" => [node]}}}
+
+      _token, _audience, _opts ->
+        {:error, :unauthenticated}
+    end)
+  end
+
+  defp request(conn, context, status \\ 200, token \\ "node-token") do
+    {client_public, _} = client = :crypto.generate_key(:ecdh, :x25519)
+    conn = if token, do: put_req_header(conn, "authorization", "Bearer #{token}"), else: conn
+
+    response =
+      conn
+      |> post(~p"/_internal/sandboxes/node-key", %{
+        "public_key" => Base.encode64(client_public),
+        "server_public_key" => Base.encode64(context.static_public)
+      })
+      |> json_response(status)
+
+    {response, client}
+  end
+
+  # The client side of the transport, written out from the documented format.
+  defp open(response, {client_public, client_private}, context, aad_context \\ nil) do
+    ephemeral_public = Base.decode64!(response["ephemeral_public_key"])
+    nonce = Base.decode64!(response["nonce"])
+    <<ciphertext::binary-size(32), tag::binary-size(16)>> = Base.decode64!(response["ciphertext"])
+
+    ikm =
+      :crypto.compute_key(:ecdh, ephemeral_public, client_private, :x25519) <>
+        :crypto.compute_key(:ecdh, context.static_public, client_private, :x25519)
+
+    key =
+      HKDF.derive(ikm, ephemeral_public <> client_public <> context.static_public, "kura-volume-key-transport/v2", 32)
+
+    aad = (aad_context || "sandbox-node/" <> context.node) <> <<0>> <> Integer.to_string(response["key_version"])
+    :crypto.crypto_one_time_aead(:aes_256_gcm, key, nonce, ciphertext, aad, tag, false)
+  end
+end

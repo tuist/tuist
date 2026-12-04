@@ -7,50 +7,50 @@
 ---
 # Entire entegrasyonu {#entire}
 
-Tuist, bağlı her deposunun açık veya taslak [Trail](https://docs.entire.com/guides/trails/overview)leri için bir özet tartışma tutar. Özet; mevcut derleme sonuçlarını, test hatalarını ve kararsız testleri, paket boyutlarını ve uygulama önizlemelerini içerir ve Tuist üzerindeki tam raporlara bağlantılar sunar.
+Tuist, [Entire](https://entire.com) depolarındaki açık ve taslak [Trails](https://docs.entire.com/guides/trails/overview) üzerinde derleme, test, önizleme ve paket içgörülerini yayınlayabilir. Her Trail, çalıştırma raporu, başarısız ve kararsız testler için tüm değişiklik bulguları ve yeni içgörüler geldikçe Tuist tarafından güncellenen bir özet yorum içeren bir Tuist kapısı alır; bu sayede her yükleme için yeni bir yorum oluşturulmaz.
 
-> [!IMPORTANT]
-> **Erken erişim**
->
-> Entire eklentileri ortak kaydı gerektirir; Trail tartışmaları ve webhook sözleşmeleri deneyseldir. Tuist yöneticiniz entegrasyonu tüm hesaplar veya seçili hesaplar için etkinleştirebilir. Entire projenizin de kayıtlı eklentiyi yüklemesine izin verilmesi gerekir.
+Eklentinin kurulması derlemeleri veya testleri çalıştırmaz. Mevcut iş akışlarınız sonuçları Tuist'e yüklemeye devam eder ve entegrasyon bu sonuçları Traillerinize taşır.
 
 ## Kurulum {#setup}
 
-Yükleme akışı GitHub entegrasyonuyla aynıdır: önce hesabınız için eklentiyi yükleyin, ardından depoları Tuist projelerine bağlayın. Barındırılan Tuist'te yöneticiniz eklenti kaydını ve sunucu yapılandırmasını yönetir; yalnızca aşağıdaki adımları uygulamanız yeterlidir.
+Tuist hesabının yöneticisi eklentiyi kurar, ardından depoları Tuist projelerine bağlar; tıpkı <.localized_link href="/guides/integrations/gitforge/github">GitHub</.localized_link> ve <.localized_link href="/guides/integrations/gitforge/origin">Origin</.localized_link> entegrasyonlarında olduğu gibi.
 
 1. Hesabınızın **Ayarlar → Entegrasyonlar** bölümünü açın.
-2. **Entire** altında **Entire eklentisini yükle** seçeneğini belirleyin. Tuist ile paylaşmak istediğiniz Entire projesini ve depoları seçin.
+2. Entire kartında **Entire eklentisini kur** seçeneğini belirleyin. Tuist ile paylaşmak istediğiniz Entire projesini ve depolarını seçin.
 
-   ![Hesap entegrasyonlarından Entire eklentisini yükleyin](/images/guides/integrations/gitforge/entire/integrations.png)
+   ![Hesap entegrasyonlarından Entire eklentisini kurun](/images/guides/integrations/gitforge/entire/integrations.png)
 
-3. Tuist'e dönün ve **Yeni proje bağlantısı ekle** seçeneğini belirleyin. **Bağlanacak depoyu seçin** alanında Tuist projenizi ve Entire deponuzu seçin, ardından **Bağlantı Oluştur** düğmesine tıklayın. Yalnızca bir Tuist projesi mevcutsa otomatik olarak seçilir.
+3. Tuist'e dönün ve **Yeni proje bağlantısı ekle** seçeneğini belirleyin. **Bağlanacak depoyu seçin** alanında Tuist projenizi ve Entire deponuzu seçin, ardından **Bağlantı Oluştur** seçeneğini belirleyin. Yalnızca bir Tuist projesi varsa otomatik olarak seçilir.
 
    ![Bir Tuist projesini bir Entire deposuna bağlayın](/images/guides/integrations/gitforge/entire/add-project-connection.png)
 
-4. Mevcut kimlik doğrulamalı Tuist komutlarınızı kullanarak içgörülerinizi CI'dan yüklemeye devam edin. Tuist bu verileri her Trail'in geçerli commit SHA'siyle eşleştirir; Entire'a özel CLI bayraklarına gerek yoktur.
+4. Mevcut, kimliği doğrulanmış Tuist komutlarınızı kullanarak CI'dan sonuç yüklemeye devam edin; örneğin bir <.localized_link href="/guides/server/authentication#account-tokens">hesap jetonu</.localized_link> kullanabilirsiniz. Tuist, sonuçları her Trail'in mevcut baş commit'iyle eşleştirir, bu nedenle Entire'a özel bayraklara gerek yoktur.
 
-Bir Tuist projesi GitHub bağlantısını korurken özetleri Entire'a da yayınlayabilir. Bu durum GitHub yansımaları için kullanışlıdır. Trail özetleri Tuist'in CI yürütücüsünü gerektirmez ve mevcut CI sağlayıcınızı değiştirmez.
+Bir Tuist projesi, GitHub bağlantısını korurken aynı zamanda Entire'a da yayın yapabilir; bu durum, Entire deposu bir GitHub deposunun yansıması olduğunda faydalıdır. Entegrasyon, Tuist'in CI yürütücüsünü gerektirmez veya CI sağlayıcınızı değiştirmez.
 
-İçgörüler geldikçe Tuist aynı tartışmayı günceller. Bir Trail'i açmak veya yeniden açmak, baş commit'i için daha önce yüklenmiş içgörülerin de alınmasını sağlar. Kapatılmış ve birleştirilmiş Trail'ler güncellenmez. Eski commit'lerden gelen sonuçlar asla geçerli baş için sonuç olarak sunulmaz. Geçerli commit için içgörü yoksa Tuist mevcut özeti değiştirmeden bırakır; her sonuç kendi commit hash'ini içerir.
+## Raporlar ve izinler {#reports-and-permissions}
 
-Proje bağlantısını kaldırmak için **Yönet** menüsünü açın ve GitHub'daki gibi **Bağlantıyı kaldır** seçeneğini belirleyin. Bu işlem gelecekteki güncellemeleri durdurur ve Tuist'in yerel tartışma işaretçilerini siler. Zaten yayınlanmış yorumlar Entire üzerinde kalır. Yeniden bağlanıldığında, özet hâlâ erişilebilirse mevcut özet geri yüklenir. Eklentinin depo erişimini değiştirmek veya kaldırmak için Entire'daki projenin **Eklentiler** ayarlarını kullanın.
+Eklentiyi kurarken, Trailleri bulmak ve raporları yayınlamak için ihtiyaç duyduğu izinleri verirsiniz:
 
-## Sunucu yapılandırması {#server-configuration}
-
-Bu bölüm Tuist sunucusu operatörleri içindir. Eklentiyi Entire ile [eklenti kayıt kılavuzu](https://docs.entire.com/guides/api/plugins/register)nu kullanarak kaydedin. `contents:read` ve `discussions:write` izinlerini isteyin. Okuma izni Trail etkinlikleri ve tartışma keşfi için gereklidir; depo yazma erişimi gerekli değildir.
-
-Aşağıdaki sunucu ortam değişkenlerini yapılandırın:
-
-| Değişken | Amaç |
+| İzin | Kullanım amacı |
 | --- | --- |
-| `TUIST_ENTIRE_PLUGIN_SLUG` | Entire tarafından onaylanan slug |
-| `TUIST_ENTIRE_PLUGIN_PRIVATE_KEY` | PEM formatında Ed25519 özel anahtarı; gizli anahtar deposunuz üzerinden sağlanır |
-| `TUIST_ENTIRE_PLUGIN_KEY_ID` | JWKS tabanlı anahtar kaydı kullanılıyorsa Anahtar Kimliği; aksi durumda isteğe bağlı |
-| `TUIST_ENTIRE_CORE_URL` | Kurulum istekleri için kullanılan Entire Core; varsayılan değer `https://eu.auth.entire.io` |
-| `TUIST_ENTIRE_DELIVERY_JWKS_URL` | Kayıt sırasında Entire tarafından sağlanan webhook imzalama anahtarı URL'si |
+| Depo içeriği: okuma | Trail olaylarını almak ve baş commit'leriyle birlikte açık ve taslak Trailleri bulmak. |
+| Kontroller: yazma | Trail'in baş commit'inde Tuist kapısını yayınlamak. |
+| Bulgular: yazma | Başarısız ve kararsız testleri bulgu olarak yayınlamak ve daha yeni bir raporun yerine geçtiği bulguları çözmek. |
+| Tartışmalar: yazma | Özet yorumu göndermek ve güncellemek. Bu izin olmadan bile Tuist kapıyı ve bulguları yayınlamaya devam eder. |
 
-Yönetilen Helm dağıtımları için özel PEM'i ortamın 1Password kasasında `ENTIRE_PLUGIN/private_key` olarak saklayın, ardından `server.config.entirePluginKey.enabled` seçeneğini `server.config.managedSecrets` ile birlikte etkinleştirin. External Secrets, çok satırlı PEM'i kesmeden mevcut sunucu-yapılandırma Secret'ı aracılığıyla `TUIST_ENTIRE_PLUGIN_PRIVATE_KEY` değerini sağlar. Öğe ve alan adları `server.config.entirePluginKey.item` ve `.field` üzerinden yapılandırılabilir. Bu eşleme varsayılan olarak kapalıdır ve slug veya webhook imzalama anahtarı URL'sini yapılandırmaz; bunları kayıt sonrası ayrı olarak sağlayın. Her ortam kendi imzalama anahtarını kullanmalıdır. Entire ile yalnızca genel PEM'i paylaşın, özel anahtarı asla paylaşmayın.
+Tuist'in kaynak kodunuza yazma erişimine veya Trailleri birleştirmek için izne ihtiyacı yoktur.
 
-Kurulum sonrası URL olarak `https://<your-tuist-host>/integrations/entire/callback` ve webhook URL'si olarak `https://<your-tuist-host>/webhooks/entire` adreslerini kaydedin. Sunucu migrasyonlarını uyguladıktan sonra entegrasyonu tüm hesaplara sunmak için `entire_trails` özellik bayrağını küresel olarak etkinleştirin veya yalnızca seçili hesaplar için etkinleştirin. Genel yayına geçiş için Entire temsilcinizden eklentiyi sahiplenen proje dışında kuruluma izin vermesini isteyin; Tuist özellik bayrağını etkinleştirmek Entire'ın kurulum politikasını değiştirmez. Entire Trail özetleri, Tuist'in CI yürütme yapılandırmasından ve özellik bayrağından bağımsızdır.
+Tuist her Trail'de üç şey yayınlar:
 
-Tuist kurulum makbuzlarını ve webhook imzalarını doğrular, kısa ömürlü ve depo kapsamlı jetonlar oluşturur ve yayınlamadan önce her deponun geçerli işleme bölgesini keşfeder. Jetonlar hiçbir zaman rapor bağlantılarına gömülmez.
+- **Kapı:** Tuist kontrolü, çalıştırma raporu ve Tuist'teki projeye bir bağlantıyla birlikte **Kapılar** altında görünür. Tuist eklentisi altında listelenir ve bir GitHub yansımasının **Kontroller** kapısından ayrıdır. Yüklenen sonuçlar, beklenen her CI işinin tamamlanıp tamamlanmadığını Tuist'e bildirmediği için `neutral` sonucuyla tamamlanır; Entire bunu başarılı olarak gösterir. Bulgular olsa bile birleştirmeyi engellemez, bu nedenle geçiş/başarısızlık zorlaması için CI sağlayıcınızın gerekli kontrollerini koruyun.
+- **Bulgular:** Başarısız testler ve kararsız testler, Tuist'teki test senaryolarına bağlantı veren tüm değişiklik bulguları olarak görünür. Bulgular, Entire'ın Agent inceleme kapısına katkıda bulunmaz.
+- **Özet yorum:** GitHub ve Origin'deki pull request yorumuna benzer şekilde, her proje Trail başına bir Tuist Çalıştırma Raporu yorumu tutar. Silerseniz, sonraki rapor bunu yeniden gönderir.
+
+Yeni sonuçlar geldikçe, Tuist Trail'in mevcut baş commit'i için güncellenmiş bir rapor yayınlar ve yerine geçen bulguları çözer. Yeniden denemeler, Entire'ın bir yayına verdiği yanıt kaybolduğunda bile yinelenen incelemeler, bulgular veya yorumlar oluşturmaz. Bir Trail'i açmak veya yeniden açmak, baş commit'i için zaten yüklenmiş sonuçları alır. Mevcut baş commit için hiçbir sonuç yoksa, Tuist yeni bir şey yayınlamaz; bu nedenle eski bir commit'in kapısı yeni baş için gereksinimleri karşılayamaz. Kapatılmış ve birleştirilmiş Trailler güncellenmez.
+
+Entire kartı proje-depo bağlantılarını listeler. Eklentiyi kaldırmadan raporlamayı durdurmak için bir proje bağlantısında **Yönet → Bağlantıyı kaldır** seçeneğini belirleyin. Zaten yayınlanmış raporlar Entire'da kalır ve yeniden bağlanma yeni raporlar başlatır. Eklentinin depo erişimini değiştirmek veya kaldırmak için Entire'daki projenin **Eklentiler** ayarlarını kullanın.
+
+## Kendi sunucunuzda barındırılan sunucular {#server-configuration}
+
+Kendi Tuist sunucunuzu barındırıyorsanız, önce dağıtımınız için bir Entire eklentisi kaydedin ve yapılandırın. <.localized_link href="/guides/server/self-host/server#platform-entire">Entire kendi kendine barındırma talimatlarını</.localized_link> takip edin, ardından hesapları ve projeleri bağlamak için yukarıdaki kurulum adımlarına dönün.

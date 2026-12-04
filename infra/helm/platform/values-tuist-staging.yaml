@@ -45,6 +45,24 @@ ciliumEgressGateway:
 
 ingress-nginx:
   controller:
+    # Take the client address only from the PROXY header, which a client
+    # cannot write. With forwarded headers on, real_ip reads a request header
+    # that the base http-snippet overwrites too late: a direct client that
+    # sends it chooses $remote_addr, and so passes the Cloudflare allowlist
+    # on Ingresses with `cloudflareOnly`. Upstreams then get X-Forwarded-For
+    # set to that single address; the client's own header still arrives as
+    # X-Original-Forwarded-For. Staging first, then canary and production.
+    # k8s:install-platform sets proxy-real-ip-cidr to the load balancer, so a
+    # client reaching a NodePort directly cannot write the PROXY header.
+    config:
+      use-forwarded-headers: "false"
+    # $proxy_protocol_addr is whatever PROXY header arrived, including one a
+    # client wrote on a NodePort. $remote_addr is that address only when the
+    # load balancer sent it (proxy-real-ip-cidr), and the connecting address
+    # otherwise, so the server cannot be told a direct client is Cloudflare.
+    # Only safe with forwarded headers off, where nothing else sets it.
+    proxySetHeaders:
+      X-Tuist-Edge-Address: "$remote_addr"
     service:
       annotations:
         load-balancer.hetzner.cloud/location: fsn1
@@ -136,3 +154,8 @@ kuraGatewayNetworkPolicy:
 
 clusterPortsHostPolicy:
   enabled: true
+
+hostSSHHostPolicy:
+  enabled: true
+  provider:
+    namespace: tuist-staging

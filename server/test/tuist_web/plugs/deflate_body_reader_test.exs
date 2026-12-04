@@ -1,5 +1,6 @@
 defmodule TuistWeb.Plugs.DeflateBodyReaderTest do
   use ExUnit.Case, async: true
+  use Mimic
 
   import Plug.Test
 
@@ -67,6 +68,23 @@ defmodule TuistWeb.Plugs.DeflateBodyReaderTest do
     end
   end
 
+  test "a self-hosted credential-free body limit raises the cap but never past the parser's" do
+    stub(Tuist.Environment, :network_trusted_insights_max_body_bytes, fn -> 20_000_000 end)
+    path = "/api/projects/organization/project/gradle/builds"
+    body = JSON.encode!(%{"padding" => String.duplicate("a", 8_000_001)})
+
+    for {payload, headers} <- [{body, @json}, {deflate(body), [{"content-encoding", "deflate"} | @json]}] do
+      parsed = parse(payload, headers, 50_000_000, path)
+      assert byte_size(parsed.body_params["padding"]) == 8_000_001
+    end
+
+    larger = JSON.encode!(%{"padding" => String.duplicate("a", 12_000_000)})
+
+    for {payload, headers} <- [{larger, @json}, {deflate(larger), [{"content-encoding", "deflate"} | @json]}] do
+      assert_raise RequestTooLargeError, fn -> parse(payload, headers, 10_000_000, path) end
+    end
+  end
+
   test "credential-bearing Gradle requests retain the existing larger body limit" do
     body = JSON.encode!(%{"padding" => String.duplicate("a", 8_000_001)})
 
@@ -86,6 +104,35 @@ defmodule TuistWeb.Plugs.DeflateBodyReaderTest do
   test "rejects a body that is not valid DEFLATE" do
     assert_raise Plug.BadRequestError, fn ->
       parse("not deflate", [{"content-encoding", "deflate"} | @json])
+    end
+  end
+
+  test "parses every member of a multi-member gzip body" do
+    body = JSON.encode!(%{"files" => Enum.to_list(1..1_000)})
+    {first, second} = String.split_at(body, div(byte_size(body), 2))
+
+    conn = parse(:zlib.gzip(first) <> :zlib.gzip(second), [{"content-encoding", "gzip"} | @json])
+
+    assert conn.body_params["files"] == Enum.to_list(1..1_000)
+
+    assert_raise Plug.BadRequestError, fn ->
+      parse(:zlib.gzip(body) <> "trailing", [{"content-encoding", "gzip"} | @json])
+    end
+  end
+
+  test "rejects a truncated body instead of parsing what it inflated so far" do
+    body = JSON.encode!(%{"files" => Enum.to_list(1..1_000)})
+    deflated = deflate(body)
+    gzipped = :zlib.gzip(body)
+
+    for {payload, encoding} <- [
+          {binary_part(deflated, 0, byte_size(deflated) - 2), "deflate"},
+          # Only the gzip trailer (CRC and length) is missing.
+          {binary_part(gzipped, 0, byte_size(gzipped) - 4), "gzip"}
+        ] do
+      assert_raise Plug.BadRequestError, fn ->
+        parse(payload, [{"content-encoding", encoding} | @json])
+      end
     end
   end
 end

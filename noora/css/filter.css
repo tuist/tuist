@@ -16,7 +16,8 @@
     padding-inline-end: var(--noora-spacing-3);
   }
 
-  & [data-part="label"] {
+  /* The chip's labels; menu items keep Menu's. */
+  & [data-part="label"]:not(.noora-menu-item *) {
     display: flex;
     color: var(--noora-surface-label-primary);
     font: var(--noora-font-weight-medium) var(--noora-font-body-small);
@@ -87,6 +88,12 @@
         display: none;
       }
     }
+  }
+
+  /* The operator and value menus stay hidden until zag opens them, so they
+     don't show inside the chip before the hook mounts. */
+  & > [data-part="dropdown"] [data-part="content"]:not([data-state="open"]) {
+    display: none;
   }
 
   & > [data-part="popover"] {

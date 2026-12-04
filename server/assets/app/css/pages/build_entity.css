@@ -214,10 +214,6 @@
     font: var(--noora-font-body-medium);
   }
 
-  & .noora-dropdown-item:not([data-selected]) [data-part="right-icon"] svg {
-    visibility: hidden;
-  }
-
   @media (max-width: 768px) {
     & [data-part="widgets"] {
       grid-template-columns: 1fr;

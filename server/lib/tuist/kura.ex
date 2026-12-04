@@ -736,7 +736,12 @@ defmodule Tuist.Kura do
         {raised, lowered} =
           changes
           |> Enum.map(fn {server, _candidate, raised?} ->
-            {server |> Server.lifecycle_changeset(%{storage_claim_size: claim_size}) |> Repo.update!(), raised?}
+            # Cleared so the reconciler's next tick takes this row first and
+            # applies the new claim, rather than in turn behind the fleet.
+            {server
+             |> Server.lifecycle_changeset(%{storage_claim_size: claim_size})
+             |> Ecto.Changeset.put_change(:reconciled_at, nil)
+             |> Repo.update!(), raised?}
           end)
           |> Enum.split_with(fn {_server, raised?} -> raised? end)
 
@@ -1220,8 +1225,8 @@ defmodule Tuist.Kura do
     with {:ok, region} <- Regions.fetch(region_id),
          true <- Regions.observed_private_endpoint?(region) do
       case Provisioner.external_endpoint(server) do
-        {:ok, %{url: url, observed_at: observed_at}} ->
-          mark_private_endpoint_ready(server, url, observed_at)
+        {:ok, %{url: url, observed_at: observed_at} = endpoint} ->
+          mark_private_endpoint_ready(server, url, observed_at, Map.get(endpoint, :entrances, %{}))
 
         {:error, :private_endpoint_not_ready} ->
           :ok
@@ -1240,15 +1245,21 @@ defmodule Tuist.Kura do
   # Endpoint observable: heartbeat the readiness clock. Rewrite the url +
   # broadcast only when it actually moved, so a steady-state node isn't
   # re-pushed to every open settings LiveView every tick.
-  defp mark_private_endpoint_ready(%Server{url: url} = server, url, observed_at) do
-    case server |> Server.observation_changeset(%{last_ready_at: observed_at}) |> Repo.update() do
+  # Entrances heartbeat in the same write: an entrance missing from the
+  # observation is dropped, and dispatch also ignores any that went stale.
+  defp mark_private_endpoint_ready(%Server{url: url} = server, url, observed_at, entrances) do
+    case server
+         |> Server.observation_changeset(%{last_ready_at: observed_at, gateway_entrances: entrances})
+         |> Repo.update() do
       {:ok, _server} -> :ok
       {:error, reason} -> {:error, reason}
     end
   end
 
-  defp mark_private_endpoint_ready(%Server{} = server, url, observed_at) do
-    case server |> Server.observation_changeset(%{url: url, last_ready_at: observed_at}) |> Repo.update() do
+  defp mark_private_endpoint_ready(%Server{} = server, url, observed_at, entrances) do
+    case server
+         |> Server.observation_changeset(%{url: url, last_ready_at: observed_at, gateway_entrances: entrances})
+         |> Repo.update() do
       {:ok, server} ->
         broadcast_server(server, :updated)
         :ok
@@ -1334,7 +1345,8 @@ defmodule Tuist.Kura do
     # a separate identity rule (`Tuist.Kura.RunnerCache`).
     Demand.record(account.id)
 
-    private_runner_cache_url(account, platform, site) || public_in_cluster_runner_cache_url(account, platform)
+    private_runner_cache_url(account, platform, site) || gateway_entrance_url(account, platform, site) ||
+      public_in_cluster_runner_cache_url(account, platform)
   end
 
   def runner_cache_endpoint_url(%Account{}, _platform, _site), do: nil
@@ -1350,34 +1362,6 @@ defmodule Tuist.Kura do
     |> Enum.find_value(fn server ->
       if in_cluster_url(server, account) == internal_url, do: server.url
     end)
-  end
-
-  @doc """
-  The accounts among `account_ids` whose runner cache is warm at another rack
-  site than `site`: an active node in an available private region at another
-  site, and none at `site`. A runner at `site` lets such an account's jobs wait
-  briefly for a runner beside the cache (`Tuist.Runners.Sites`). Reads nothing
-  while no available private region is at another site.
-  """
-  def runner_cache_elsewhere(account_ids, site) when is_list(account_ids) and is_binary(site) do
-    site_by_region =
-      for region <- Regions.available(),
-          Regions.private?(region),
-          region_site when is_binary(region_site) <- [Regions.site(region)],
-          into: %{},
-          do: {region.id, region_site}
-
-    if account_ids == [] or not Enum.any?(Map.values(site_by_region), &(&1 != site)) do
-      MapSet.new()
-    else
-      Server
-      |> where([s], s.account_id in ^account_ids and s.status == :active and s.region in ^Map.keys(site_by_region))
-      |> select([s], {s.account_id, s.region})
-      |> Repo.all()
-      |> Enum.group_by(&elem(&1, 0), &Map.fetch!(site_by_region, elem(&1, 1)))
-      |> Enum.reject(fn {_account_id, sites} -> site in sites end)
-      |> MapSet.new(&elem(&1, 0))
-    end
   end
 
   defp private_runner_cache_url(%Account{id: account_id}, platform, site) do
@@ -1420,6 +1404,46 @@ defmodule Tuist.Kura do
       |> Enum.filter(&private_cache_serving?(&1, observed_endpoint_region_ids, ready_cutoff))
       |> Enum.map(& &1.url)
       |> route_private_cache_url(account_id)
+    end
+  end
+
+  # A rack site with no serving node of the account's falls back to the
+  # account's node at another site, through the entrance that site's node has
+  # on this site's gateway (`gatewayEntrances` in the KuraInstance). The runner
+  # still reaches only its own site's gateway, which proxies to the other site
+  # over the cluster network. Both the node's own heartbeat and the entrance's
+  # must be fresh: a dark site stops being handed out within the same window a
+  # `/ready`-503 node does. The job keeps the URL it is given for its whole run.
+  defp gateway_entrance_url(_account, _platform, site) when not is_binary(site), do: nil
+
+  defp gateway_entrance_url(%Account{id: account_id}, platform, site) do
+    region_ids =
+      for region <- Regions.available(),
+          Regions.private?(region) and Regions.observed_private_endpoint?(region) and
+            Regions.serves_runner_platform?(region, platform) and Regions.site(region) not in [nil, site],
+          do: region.id
+
+    if region_ids == [] do
+      nil
+    else
+      ready_cutoff = DateTime.add(now_truncated(), -@runner_cache_ready_staleness_seconds, :second)
+
+      Server
+      |> where([s], s.account_id == ^account_id and s.status == :active and s.region in ^region_ids)
+      |> where([s], not is_nil(s.gateway_entrances) and s.last_ready_at >= ^ready_cutoff)
+      |> order_by([s], asc: s.region)
+      |> select([s], {s.region, s.gateway_entrances})
+      |> Repo.all()
+      |> Enum.find_value(fn {region, entrances} ->
+        with %{"url" => url, "observed_at" => observed_at} when is_binary(url) <- entrances[site],
+             {:ok, observed_at, _} <- DateTime.from_iso8601(observed_at),
+             true <- DateTime.compare(observed_at, ready_cutoff) != :lt do
+          Logger.info("kura: runner cache for site #{site} served from #{region}", account_id: account_id)
+          url
+        else
+          _ -> nil
+        end
+      end)
     end
   end
 
@@ -1733,12 +1757,15 @@ defmodule Tuist.Kura do
     :ok
   end
 
+  # `:destroyed` is reachable only from `:destroying`, so the row passes through
+  # it first; marking a `:provisioning` or `:active` row destroyed directly is
+  # rejected and would abort the account's remaining servers.
   defp destroy_server_in_cluster(%Server{} = server) do
-    case Provisioner.destroy(server) do
-      :ok ->
-        mark_destroyed(server)
-        :ok
-
+    with {:ok, server} <- destroy_server(server),
+         :ok <- Provisioner.destroy(server) do
+      mark_destroyed(server)
+      :ok
+    else
       {:error, reason} ->
         Logger.warning("[Kura] destroy failed for server #{server.id} on account deletion: #{inspect(reason)}")
 
@@ -2570,8 +2597,24 @@ defmodule Tuist.Kura do
     })
   end
 
-  defp update_deployment_status(deployment, attrs) do
-    deployment |> Deployment.status_changeset(attrs) |> Repo.update()
+  # Validates the transition against the row as it is now, not the caller's
+  # copy: the reconciler holds a deployment across Kubernetes calls, and a
+  # drain or a newer image may have closed it in between. A closed row stays
+  # closed: closing it again keeps the first outcome, and reopening it fails.
+  defp update_deployment_status(deployment, %{status: status} = attrs) do
+    Repo.transaction(fn ->
+      current = Repo.one!(from(d in Deployment, where: d.id == ^deployment.id, lock: "FOR UPDATE"))
+
+      if current.status == status or
+           (current.status not in @open_deployment_statuses and status not in @open_deployment_statuses) do
+        current
+      else
+        case current |> Deployment.status_changeset(attrs) |> Repo.update() do
+          {:ok, updated} -> updated
+          {:error, changeset} -> Repo.rollback(changeset)
+        end
+      end
+    end)
   end
 
   defp now_truncated, do: DateTime.truncate(DateTime.utc_now(), :second)

@@ -391,7 +391,6 @@ spec:
           imagePullPolicy: {{ .Values.kuraController.image.pullPolicy }}
           args:
             - --leader-elect=true
-            - --serving-authority={{ .Values.kuraController.servingAuthority.enabled }}
             - --metrics-bind-address=:8080
             - --health-probe-bind-address=:8081
             - --watch-namespace={{ $namespace }}
@@ -415,6 +414,12 @@ spec:
             - --deployment-environment={{ .Values.kuraController.telemetry.deploymentEnvironment | default "production" }}
             {{- if .Values.kuraController.privateReplication.enabled }}
             - --private-replication=true
+            {{- end }}
+            {{- if .Values.kuraScheduler.assignPods }}
+            {{- if not .Values.kuraScheduler.enabled }}
+            {{- fail "kuraScheduler.assignPods requires kuraScheduler.enabled: pods naming a scheduler that is not running stay Pending" }}
+            {{- end }}
+            - --scheduler-name={{ .Values.kuraScheduler.name }}
             {{- end }}
             {{- if and .Values.egressTreeAgent.enabled .Values.egressTreeAgent.nodePools }}
             - {{ printf "--egress-tree-node-pools=%s" (join "," .Values.egressTreeAgent.nodePools) | quote }}

@@ -26,31 +26,32 @@
       "docker": { "text": "Docker" },
       "elixir": { "text": "Elixir" },
       "elixir-cache": { "text": "Elixir ქეში" },
-      "entire": { "text": "სრული" },
+      "entire": { "text": "Entire" },
       "github-actions": { "text": "GitHub Actions" },
       "gitlab-ci": { "text": "GitLab CI" },
       "gradle": { "text": "Gradle" },
       "grafana": { "text": "Grafana" },
-      "implicit-dependencies": { "text": "იარლიყებული დამოკიდებულებები" },
+      "images": { "text": "გამოსახულებები" },
+      "implicit-dependencies": { "text": "იმპლიციტური დამოკიდებულებები" },
       "iphone-app": { "text": "iPhone აპლიკაცია" },
       "macos-app": { "text": "macOS აპლიკაცია" },
       "new-project": { "text": "ახალი პროექტი" },
-      "once": { "text": "Once" },
-      "once-cache": { "text": "Once ქეში" },
-      "once-project": { "text": "Once პროექტი" },
-      "once-remote-execution": { "text": "Once დაშორებული შესრულება" },
+      "once": { "text": "Struo" },
+      "once-cache": { "text": "Struo ქეში" },
+      "once-project": { "text": "Struo პროექტი" },
+      "once-remote-execution": { "text": "Struo დისტანციური შესრულება" },
       "origin": { "text": "Origin" },
       "profiles": { "text": "პროფილები" },
       "project-description": { "text": "პროექტის აღწერა" },
-      "release": { "text": "რელიზი" },
-      "release-calendar": { "text": "რელიზების კალენდარი" },
-      "release-channels": { "text": "რელიზების არხები" },
-      "run-previews": { "text": "პრევიუს გაშვება" },
+      "release": { "text": "გამოშვება" },
+      "release-calendar": { "text": "გამოშვებების კალენდარი" },
+      "release-channels": { "text": "გამოშვების არხები" },
+      "run-previews": { "text": "პრივიუების გაშვება" },
       "rust": { "text": "Rust" },
       "rust-cache": { "text": "Rust ქეში" },
       "rust-project": { "text": "Rust პროექტი" },
       "sandboxes": { "text": "სენდბოქსები" },
-      "scim-provisioning": { "text": "SCIM მომარაგება" },
+      "scim-provisioning": { "text": "SCIM მომზადება" },
       "server-api": { "text": "სერვერის API" },
       "single-sign-on": { "text": "ერთჯერადი შესვლა (SSO)" },
       "supported-types": { "text": "მხარდაჭერილი ტიპები" },
@@ -66,7 +67,7 @@
         "text": "ენები 🌍"
       },
       "description": {
-        "text": "შეგიძლიათ დაეხმაროთ Tuist-ს მეტი ენის მხარდაჭერაში ან გააუმჯობესოთ ამ გვერდის ენობრივი სახელმძღვანელო."
+        "text": "შეგიძლიათ დაეხმაროთ Tuist-ს მეტი ენის მხარდაჭერაში ან გააუმჯობესოთ ენობრივი მითითებები ამ გვერდისთვის."
       },
       "cta": {
         "text": "შეიტანეთ წვლილი"
@@ -149,7 +150,7 @@
         "cli": {
           "items": {
             "debugging": {
-              "text": "დიბაგინგი"
+              "text": "გამართვა"
             },
             "directories": {
               "text": "დირექტორიები"
@@ -177,6 +178,17 @@
         },
         "examples": {
           "text": "მაგალითები"
+        },
+        "concepts": {
+          "text": "კონცეფციები",
+          "items": {
+            "flaky-test": {
+              "text": "არასტაბილური ტესტები"
+            },
+            "build-cache": {
+              "text": "აწყობის ქეში"
+            }
+          }
         },
         "libraries": {
           "text": "ბიბლიოთეკები"
@@ -223,19 +235,19 @@
           "text": "შეცდომების შეტყობინება"
         },
         "code-reviews": {
-          "text": "კოდის რევიუ"
+          "text": "კოდის გადახედვა"
         },
         "principles": {
           "text": "პრინციპები"
         },
         "debugging": {
-          "text": "დიბაგინგი"
+          "text": "გამართვა"
         },
         "translate": {
           "text": "ენები"
         },
         "releases": {
-          "text": "რელიზები"
+          "text": "გამოშვებები"
         },
         "cli": {
           "text": "CLI",
@@ -282,9 +294,6 @@
         },
         "status": {
           "text": "სტატუსი"
-        },
-        "metrics-dashboard": {
-          "text": "მეტრიკების დაფა"
         }
       }
     },
@@ -373,7 +382,7 @@
                       "text": "ახალი პროექტის შექმნა"
                     },
                     "swift-package": {
-                      "text": "Swift Package-ით ცდა"
+                      "text": "ცდა Swift Package-ით"
                     },
                     "migrate": {
                       "text": "მიგრაცია",
@@ -428,7 +437,7 @@
                   "text": "ინსპექცია",
                   "items": {
                     "implicit-imports": {
-                      "text": "იარლიყებული იმპორტები"
+                      "text": "იმპლიციტური იმპორტები"
                     }
                   }
                 },
@@ -439,7 +448,7 @@
                   "text": "მოდულური არქიტექტურა"
                 },
                 "metadata-tags": {
-                  "text": "მეტამონაცემთა ტეგები"
+                  "text": "მეტამონაცემების თეგები"
                 },
                 "best-practices": {
                   "text": "საუკეთესო პრაქტიკა"
@@ -498,6 +507,14 @@
             },
             "test-sharding": {
               "text": "დაყოფა",
+              "items": {
+                "generated-xcode-project": {
+                  "text": "გენერირებული Xcode პროექტი"
+                }
+              }
+            },
+            "snapshots": {
+              "text": "სნაპშოტები",
               "items": {
                 "generated-xcode-project": {
                   "text": "გენერირებული Xcode პროექტი"
@@ -614,7 +631,7 @@
           "text": "გაზიარება",
           "items": {
             "previews": {
-              "text": "პრევიუები"
+              "text": "პრივიუები"
             }
           }
         }

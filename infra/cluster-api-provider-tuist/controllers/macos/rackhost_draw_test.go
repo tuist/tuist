@@ -212,6 +212,30 @@ func TestBootstrapRecoveryDoesNotCycleAMiniThatIsPoweredOff(t *testing.T) {
 	}
 }
 
+// An outlet with nothing plugged in cannot start the mini, so the recovery
+// says to check the cord instead of cycling it every quarantine round.
+func TestBootstrapRecoveryDoesNotCycleAnEmptyOutlet(t *testing.T) {
+	machine := rackMachine("ber1-0", func(m *infrav1.RackAppleSiliconMachine) {
+		m.Status.BootstrapAttempts = 2
+	})
+	host := rackHost("mini-01")
+	r := newRackReconciler(t, host, machine)
+	driver := &meteredPowerDriver{stubPowerDriver: &stubPowerDriver{on: true}, measures: emptyOutlet}
+	r.Power = registryWithShelly(driver)
+
+	r.handleBootstrapFailure(context.Background(), machine, host, errors.New("SSH not available after 5m"))
+
+	if got := driver.recorded(); len(got) != 0 {
+		t.Fatalf("outlet calls = %v; cycling an empty outlet cannot start the mini", got)
+	}
+	if machine.Status.BootstrapRebootIssued {
+		t.Fatal("BootstrapRebootIssued set without a cycle; a mini plugged in later would never get one")
+	}
+	if n := eventsWith(drainEvents(r.Recorder), NoLoadOnOutletReason); n != 1 {
+		t.Fatalf("%d %s events, want 1", n, NoLoadOnOutletReason)
+	}
+}
+
 func TestBootstrapRecoveryCyclesAMiniThatIsDrawing(t *testing.T) {
 	machine := rackMachine("ber1-0", func(m *infrav1.RackAppleSiliconMachine) {
 		m.Status.BootstrapAttempts = 2

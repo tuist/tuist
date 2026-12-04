@@ -12,6 +12,7 @@ defmodule TuistWeb.SandboxesLiveTest do
   alias Tuist.Repo
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistWeb.Errors.NotFoundError
@@ -31,6 +32,96 @@ defmodule TuistWeb.SandboxesLiveTest do
     {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
     Accounts.add_user_to_organization(member, organization, role: role)
     conn |> recycle() |> assign(:selected_account, account) |> log_in_user(member)
+  end
+
+  test "snapshot history shows failed output safely and only to administrators", %{conn: conn, account: account} do
+    environment = agent_environment_fixture(account: account)
+    {:ok, build} = Tuist.Sandboxes.DiskSnapshots.start_build(environment, "acme/app", "hash")
+
+    RepositorySnapshotBuild.finish(build.id, "failed",
+      stderr: "<script>alert('setup')</script>",
+      logs_available: true
+    )
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/sandboxes/prebuilds")
+    assert has_element?(view, "#prebuilds-table", "acme/app")
+    render_async(view)
+    assert has_element?(view, "#widget-prebuilds", "1")
+    assert has_element?(view, "#widget-prebuilds-success-rate", "0.0%")
+    assert has_element?(view, "#widget-prebuild-build_duration", "p50 prebuild duration")
+
+    assert has_element?(
+             view,
+             "#sidebar-sandboxes a[href='/#{account.name}/sandboxes/prebuilds'] [data-selected]"
+           )
+
+    refute has_element?(view, "#sidebar-sandboxes a[href='/#{account.name}/sandboxes/instances'] [data-selected]")
+    {:ok, detail, _} = live(conn, ~p"/#{account.name}/sandboxes/prebuilds/#{build.id}")
+    # The Logs tab shows the output, searchable and escaped.
+    refute has_element?(detail, "#prebuild-output-viewport")
+
+    {:ok, output, _} = live(conn, ~p"/#{account.name}/sandboxes/prebuilds/#{build.id}?tab=logs")
+    assert has_element?(output, "#prebuild-output-viewport [data-part='log-line']", "alert('setup')")
+    refute has_element?(output, "#prebuild-output-viewport script")
+    output |> form("#prebuild-output [data-part='logs-search-form']", %{"search" => "nothing like it"}) |> render_change()
+    assert has_element?(output, "#prebuild-output-viewport", "No log lines match your search.")
+    member_conn = log_in_with_role(conn, account, :user)
+    assert_raise NotFoundError, fn -> live(member_conn, ~p"/#{account.name}/sandboxes/prebuilds") end
+  end
+
+  test "the prebuilds table searches, filters and sorts", %{conn: conn, account: account} do
+    environment = agent_environment_fixture(account: account)
+    now = DateTime.utc_now(:second)
+
+    prebuild = fn repository, state, minutes_ago, seconds ->
+      started = DateTime.add(now, -minutes_ago, :minute)
+
+      Repo.insert!(%RepositorySnapshotBuild{
+        id: Ecto.UUID.generate(),
+        account_id: account.id,
+        agent_environment_id: environment.id,
+        repository: repository,
+        setup_sha256: "hash",
+        platform: "darwin",
+        template: "macos",
+        vcpus: 6,
+        state: state,
+        started_at: started,
+        finished_at: DateTime.add(started, seconds, :second),
+        inserted_at: started,
+        updated_at: started
+      })
+    end
+
+    # Newest first by default, but the slowest is the oldest.
+    slow = prebuild.("acme/app", "ready", 30, 900)
+    failed = prebuild.("acme/graph", "failed", 20, 60)
+    quick = prebuild.("acme/app", "ready", 10, 120)
+
+    row_ids = fn lv ->
+      lv |> element("#prebuilds-table") |> render() |> Floki.parse_fragment!() |> Floki.attribute("tbody tr", "id")
+    end
+
+    {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/prebuilds")
+    assert row_ids.(lv) == Enum.map([quick, failed, slow], &"prebuild-#{&1.id}")
+    assert has_element?(lv, "#prebuild-#{failed.id} [data-type='status_badge']", "Failed")
+
+    {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/prebuilds?sort_by=duration")
+    assert row_ids.(lv) == Enum.map([slow, quick, failed], &"prebuild-#{&1.id}")
+
+    {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/prebuilds?search=graph")
+    assert row_ids.(lv) == ["prebuild-#{failed.id}"]
+
+    params = %{
+      "filter_state_op" => "!=",
+      "filter_state_val" => "failed",
+      "filter_repository_op" => "==",
+      "filter_repository_val" => "acme/app"
+    }
+
+    {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/prebuilds?#{params}")
+    assert row_ids.(lv) == Enum.map([quick, slow], &"prebuild-#{&1.id}")
+    assert has_element?(lv, "[data-part='active-filters']", "Repository")
   end
 
   describe "feature flag" do
@@ -81,7 +172,7 @@ defmodule TuistWeb.SandboxesLiveTest do
       assert Enum.all?(recent, &has_element?(lv, "#sandbox-#{&1.id}"))
       refute has_element?(lv, "#sandboxes-concurrency-sandboxes")
       refute has_element?(lv, "#sandboxes-empty-state")
-      assert has_element?(lv, "#sandboxes-concurrency-vcpus", "2 of 32 in use now")
+      assert has_element?(lv, "#sandboxes-concurrency-vcpus", "1 of 32 in use now")
       refute has_element?(lv, "#sandboxes-concurrency-disk")
     end
 

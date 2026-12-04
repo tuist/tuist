@@ -1,13 +1,13 @@
 ---
 {
   "title": "Android",
-  "titleTemplate": ":title · ბანდლების ანალიტიკა · ფუნქციები · სახელმძღვანელოები · Tuist",
-  "description": "Tuist Bundle Insights-ის გამოყენებით შეისწავლეთ Android-ის აპლიკაციების ბანდლები (.aab) და ინსტალაციური პაკეტები (.apk)."
+  "titleTemplate": ":title · ბანდლის ანალიტიკა · ფუნქციები · სახელმძღვანელოები · Tuist",
+  "description": "გააანალიზეთ Android-ის აპლიკაციების ბანდლები (.aab) და ინსტალაციური პაკეტები (.apk) Tuist Bundle Insights-ით."
 }
 ---
 # Android {#bundle-insights-android}
 
-Android ბანდლის ანალიზისთვის მიმართეთ `tuist inspect bundle` აპლიკაციის ბანდლს ან დასაყენებელ ფაილს:
+გაანალიზეთ Android ბანდლი, მიუთითეთ `tuist inspect bundle` აპის ბანდლზე ან დასაყენებელ ფაილზე:
 
 ::: code-group
 ```bash [Analyze an .aab (recommended)]
@@ -20,7 +20,7 @@ tuist inspect bundle App.apk
 :::
 
 > [!NOTE]
-> **`.apk`-ის ანალიზი მოითხოვს `aapt2`-ს**, რომელიც შედის Android SDK build tools-ში. დააყენეთ `ANDROID_HOME` ან `ANDROID_SDK_ROOT`, რათა Tuist-მა იპოვოს ის, ან დაამატეთ `aapt2` `PATH`-ზე. `.aab`-ის ანალიზს გარე ხელსაწყოები არ სჭირდება.
+> **`.apk`-ის გასაანალიზებლად საჭიროა `aapt2`**, რომელიც შედის Android SDK build tools-ში. დააყენეთ `ANDROID_HOME` ან `ANDROID_SDK_ROOT`, რათა Tuist-მა იპოვოს ის, ან დაამატეთ `aapt2` `PATH`-ში. `.aab`-ის გასაანალიზებლად გარე ხელსაწყოები არ არის საჭირო.
 
 <!-- @snippet: ./_upload-result -->
 

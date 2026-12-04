@@ -128,10 +128,34 @@ defmodule Condukt.MCP.Auth do
 
     headers = [{"content-type", "application/x-www-form-urlencoded"}, {"accept", "application/json"}]
 
-    case Req.post(token_url, headers: headers, body: body, retry: false) do
-      {:ok, %Req.Response{status: 200, body: body}} when is_map(body) -> {:ok, body}
-      {:ok, %Req.Response{status: status, body: body}} -> {:error, {:status, status, body}}
-      {:error, reason} -> {:error, reason}
+    token_request(token_url, headers, body, 3)
+  end
+
+  defp token_request(token_url, headers, body, redirects_left) do
+    # Req strips Authorization on untrusted redirects, but a client secret in
+    # a form body needs its own origin check. Keep same-origin canonical URLs
+    # working without disclosing that secret to a different origin.
+    case Req.post(token_url, headers: headers, body: body, retry: false, redirect: false) do
+      {:ok, %Req.Response{status: 200, body: body}} when is_map(body) ->
+        {:ok, body}
+
+      {:ok, %Req.Response{status: status} = response} when status in [307, 308] and redirects_left > 0 ->
+        with [location] <- Req.Response.get_header(response, "location"),
+             {:ok, target} <- URI.new(location),
+             source = URI.parse(token_url),
+             target = URI.merge(source, target),
+             true <- target.scheme == source.scheme and target.host == source.host and target.port == source.port,
+             true <- is_nil(target.userinfo) do
+          token_request(URI.to_string(target), headers, body, redirects_left - 1)
+        else
+          _ -> {:error, {:status, status, response.body}}
+        end
+
+      {:ok, %Req.Response{status: status, body: body}} ->
+        {:error, {:status, status, body}}
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 

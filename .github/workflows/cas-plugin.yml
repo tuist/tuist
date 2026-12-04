@@ -13,6 +13,11 @@ on:
       - cas-plugin/**
       - .github/workflows/cas-plugin.yml
   merge_group: {}
+  # Daily, every test of main's head runs with selection off, so coverage-based selection has a
+  # baseline at most a day old. The `changes` job skips the run when nothing it tests changed in
+  # the day before, since the previous baseline then still describes the code.
+  schedule:
+    - cron: "15 4 * * *"
 
 permissions:
   contents: read
@@ -33,15 +38,45 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  # Whether a scheduled run has anything new to record: a commit on main in the last 25 hours (the
+  # day since the previous scheduled run, with margin for a late start) that touched what the
+  # push and pull_request paths watch.
+  changes:
+    name: Changes since the last daily run
+    if: github.event_name == 'schedule' && github.repository == 'tuist/tuist'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+    steps:
+      - id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: .
+        run: |
+          since=$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          count=0
+          for path in cas-plugin .github/workflows/cas-plugin.yml; do
+            n=$(gh api "repos/${GITHUB_REPOSITORY}/commits?sha=${GITHUB_SHA}&path=${path}&since=${since}&per_page=1" --jq length)
+            count=$((count + n))
+          done
+          echo "changed=$([ "$count" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
   build-and-test:
     name: Build and test
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
+    needs: changes
+    # always() so the job also runs on the events that skip `changes`.
     if: |
+      always() &&
       github.repository == 'tuist/tuist' &&
+      (github.event_name != 'schedule' || needs.changes.outputs.changed == 'true') &&
       (github.event.pull_request.draft == false || github.event_name != 'pull_request') &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork != true)
     steps:
@@ -55,12 +90,24 @@ jobs:
         run: tuist auth login
       - name: Build
         run: mise run --skip-tools build
-      - name: Test
+      # tuist.toml turns coverage and coverage-based selection on, so pull requests, the merge
+      # queue and main skip the tests a change can't affect. The daily scheduled run turns
+      # selection off and runs every test, recording the baseline later runs select from.
+      - id: test
+        name: Test
+        env:
+          TUIST_TEST_SELECTIVE_TESTING: ${{ github.event_name == 'schedule' && '0' || '' }}
         run: mise run --skip-tools test
+      # Tells the server the commit's coverage is all in once the run reported, failing tests
+      # included. A failed signal leaves the commit in progress without turning the run red.
+      - name: Signal that the commit's coverage is complete
+        if: success() || steps.test.outcome == 'failure'
+        continue-on-error: true
+        run: tuist coverage complete
 
   build-and-test-fork:
     name: Build and test fork
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 30
     permissions:
       contents: read

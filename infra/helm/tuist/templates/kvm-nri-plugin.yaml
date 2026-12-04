@@ -11,6 +11,7 @@ before claiming a job. Source: infra/runners-controller/cmd/kvm-nri-plugin.
 {{- $name := include "tuist.componentName" (dict "root" . "component" "kvm-nri-plugin") }}
 {{- $namespace := .Values.runnersFleetLinux.namespace | default .Values.runnersFleet.namespace | default "tuist-runners" }}
 {{- $imageTag := required "runnersController.image.tag is required for the kvm NRI plugin" .Values.runnersController.image.tag }}
+{{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -42,6 +43,9 @@ spec:
           operator: Exists
         - key: tuist.dev/reserved-for
           operator: Exists
+        # Running jobs on a host held for low disk keep their KVM devices.
+        - key: tuist.dev/disk-guard
+          operator: Exists
       containers:
         - name: plugin
           image: "{{ .Values.runnersController.image.repository }}:{{ $imageTag }}"
@@ -70,4 +74,5 @@ spec:
           hostPath:
             path: /var/run/nri
             type: Directory
+{{- end }}
 {{- end }}

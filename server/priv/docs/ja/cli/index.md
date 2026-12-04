@@ -7,11 +7,11 @@
 ---
 # CLI {#cli}
 
-Tuist CLI は Tuist と対話するためのインターフェースの一つであり、<.localized_link href="/guides/features/projects">生成されたプロジェクト</.localized_link>を使用している場合にもっとも一般的です。プロジェクトの生成、バイナリのキャッシュ、テストの実行、プレビューの共有などを行うコマンドを提供します。
+Tuist CLI は Tuist と対話するためのインターフェースの 1 つであり、<.localized_link href="/guides/features/projects">生成されたプロジェクト</.localized_link>を使用している場合に最も一般的です。プロジェクトの生成、バイナリのキャッシュ、テストの実行、プレビューの共有などを行うコマンドを提供します。
 
 ## はじめに {#getting-started}
 
-まだ Tuist をインストールしていない場合は、<.localized_link href="/guides/install-tuist">インストールガイド</.localized_link>に従って開始してください。
+まだ Tuist をインストールしていない場合は、<.localized_link href="/guides/install-tuist">インストールガイド</.localized_link>に従って始めましょう。
 
 インストール後、ターミナルで `tuist` を実行すると、利用可能なコマンドの一覧が表示されます：
 
@@ -21,7 +21,7 @@ tuist --help
 
 ## 設定 {#configuration}
 
-CLI の動作は `tuist.toml` ファイルで構成できます。利用可能なすべてのオプションについては、<.localized_link href="/references/tuist-toml">tuist.toml リファレンス</.localized_link>を参照してください。
+CLI の動作は `tuist.toml` ファイルで設定できます。利用可能なすべてのオプションについては、<.localized_link href="/references/tuist-toml">tuist.toml リファレンス</.localized_link>を参照してください。
 
 ## トラブルシューティング {#troubleshooting}
 

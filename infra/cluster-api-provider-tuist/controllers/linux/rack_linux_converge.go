@@ -47,9 +47,13 @@ type rackConvergeOptions struct {
 	// over uplinks that carry no address of the host's (rackEdgeFiles).
 	Role string
 	// Edge is an edge's spec.edge, the VRRP VLAN its install builds.
-	Edge       *infrav1.RackLinuxHostEdge
-	NodeIP     string
-	ProviderID string
+	Edge *infrav1.RackLinuxHostEdge
+	// FirstEdgeWAN is the site's WAN on an edge with no other edge of its
+	// site to go out through, which keeps it on its first uplink as its
+	// install's netplan put it there (rackinstall.EdgeNetwork).
+	FirstEdgeWAN *infrav1.RackLinuxHostEdgeWAN
+	NodeIP       string
+	ProviderID   string
 	// KubeletVersion is the exact kubelet release to run, without the `v`.
 	KubeletVersion string
 	// K8sMinor is the pkgs.k8s.io channel, e.g. "v1.34".
@@ -318,10 +322,12 @@ const (
 	rackClusterForwardsSet   = "nodes"
 
 	// The ports every Cilium node is reached on at its InternalIP: the
-	// VXLAN tunnel, Cilium's node health probe and the kubelet.
-	ciliumTunnelPort = 8472
-	ciliumHealthPort = 4240
-	kubeletPort      = 10250
+	// VXLAN tunnel, WireGuard (transparent encryption, once the env's Cilium
+	// values turn it on), Cilium's node health probe and the kubelet.
+	ciliumTunnelPort    = 8472
+	ciliumWireGuardPort = 51871
+	ciliumHealthPort    = 4240
+	kubeletPort         = 10250
 )
 
 // rackClusterAddressNetdev is the dummy interface a cluster-network host holds
@@ -372,7 +378,9 @@ table ip tuist_cluster_health {
 // node agent keeps the set equal to their addresses (ClusterNodeSets), so the
 // set is declared, never flushed, and only the chain is rewritten. Cilium
 // decapsulates a VXLAN packet from any source, so the tunnel must not be open
-// to the internet. The WAN filter lets what this translates through
+// to the internet. WireGuard's port is forwarded with it: once both ends of a
+// pair publish keys, Cilium sends their pod traffic only over 51871/udp, so a
+// host behind an edge without the forward loses it. The WAN filter lets what this translates through
 // (infra/rack-switch-fleet, `ct status dnat`).
 func rackClusterForwardsRules(forwards []infrav1.RackLinuxHostClusterNetwork) string {
 	var b strings.Builder
@@ -382,7 +390,7 @@ func rackClusterForwardsRules(forwards []infrav1.RackLinuxHostClusterNetwork) st
 	fmt.Fprintf(&b, "flush chain ip %s prerouting\n", rackClusterForwardsTable)
 	for _, f := range forwards {
 		match := fmt.Sprintf(`add rule ip %s prerouting iifname "wan0" ip daddr %s ip saddr @%s`, rackClusterForwardsTable, f.PublicAddress, rackClusterForwardsSet)
-		fmt.Fprintf(&b, "%s udp dport %d dnat to %s\n", match, ciliumTunnelPort, f.Address)
+		fmt.Fprintf(&b, "%s udp dport { %d, %d } dnat to %s\n", match, ciliumTunnelPort, ciliumWireGuardPort, f.Address)
 		fmt.Fprintf(&b, "%s tcp dport { %d, %d } dnat to %s\n", match, ciliumHealthPort, kubeletPort, f.Address)
 	}
 	return b.String()
@@ -483,6 +491,10 @@ net.ipv6.conf.default.accept_ra = 0
 		f := infrav1.RackNodeFile{Path: rackEdgeUplinkNetworkPath(n), Group: "network"}
 		if n <= len(uplinks) {
 			f.Content = fmt.Sprintf("[Match]\nName=%s\n\n%sVLAN=%s\n", uplinks[n-1], rackEdgeUplinkNetwork, rackinstall.EdgeUplinkMember(rackinstall.EdgeVRRPBond, n))
+			if w := o.FirstEdgeWAN; n == 1 && w != nil {
+				f.Content += fmt.Sprintf("Address=%s/32\n\n[Route]\nGateway=%s\nGatewayOnLink=yes\nMetric=%d\n",
+					strings.SplitN(w.Address, "/", 2)[0], w.Gateway, rackinstall.EdgeFirstWANMetric)
+			}
 		}
 		all = append(all, f)
 	}

@@ -22,6 +22,19 @@ secrets, and CNPG database, independent of the customer server.
   role, refuses staging, posts nothing to Slack, and grants each Atlas
   approval ID once. It is the only way to elevate an orb thread; Slack
   `/elevate` rejects `--thread`.
+- `POST /api/v1/atlas/ssh-certificates` (`TuistOps.HostSSH`) signs an orb's
+  throwaway Ed25519 key for one macOS or OVH Linux host after a person approved Atlas'
+  `request_host_ssh`, in every env including staging. Same Atlas trust and
+  tailnet-role check as elevations; each approval issues once. The
+  certificate's principal is `diag@<machine>`, its KeyID names approver,
+  thread and approval, and it carries `source-address
+  100.64.0.0/10,192.168.0.0/16` (the tailnet, where macOS tunnels arrive,
+  and the pod network, where the tunnel to an OVH Linux host's InternalIP
+  arrives) and only `permit-pty`; keep all of those. The CA private key
+  (`HOST_SSH_CA_KEY`) never leaves tuist-ops. `GET /api/v1/ssh-grants/:machine`
+  is the kube-impersonator's tailnet-only check before it opens a tunnel; like
+  `/api/v1/policy` it reads the orb identity headers only on `kube-orb-<env>`
+  hosts.
 - Canary/production cluster access defaults to `view`; staging's write tier is
   standing access and `/elevate staging` is rejected. Read `infra/AGENTS.md` for the human-only
   `/elevate` request/approval flow; agents must never request or approve elevation.
@@ -35,6 +48,16 @@ secrets, and CNPG database, independent of the customer server.
 - Project-access read grants are self-serve with a reason; admin grants require
   Slack approval. The customer server verifies signed Ed25519 grants offline.
   See `infra/k8s/operator-project-access-audit.md` for the audit/deployment runbook.
+- Customer paging (`TuistOps.Paging`): an enterprise customer's named contacts
+  page on-call by mentioning the separate Tuist On-call Slack app in their
+  shared Slack Connect channel (`/webhooks/slack/oncall/events`), and
+  it calls Grafana IRM's direct-paging API with an important team escalation.
+  It is an `app_mention` event, not a slash command, because Slack does not let
+  external Slack Connect members run another workspace's slash commands.
+  Contacts are Slack user IDs per customer in the chart's `paging.customers`;
+  anyone else is told no and nobody is paged. Keep Tuist Ops itself out of
+  customer channels. Never page from a check that
+  trusts message text, display names or emails, which external members control.
 - Migrations run on boot unless `SKIP_MIGRATIONS=true`.
 
 Tool versions live in `mise.toml`; use `mix test` for tests. Deployment is defined

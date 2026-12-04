@@ -51,6 +51,10 @@ const (
 	// accounting without inspecting mutable cluster state.
 	RuntimeClassRevisionAnnotation = "tuist.dev/runtime-class-revision"
 
+	// GuestDiskGBAnnotation carries RunnerPoolSpec.PodDiskGB to
+	// tart-kubelet, which grows the macOS VM's disk to it before boot.
+	GuestDiskGBAnnotation = "tuist.dev/guest-disk-gb"
+
 	// ReservationTaintKey is the taint the controller puts on a node it
 	// is draining to make room for a pool whose Pods no node can seat
 	// right now. Its value is the pool the node is being held for, and
@@ -104,10 +108,18 @@ const (
 	// installed KVM-enabled guest kernel (`kataKVMKernelLink` there).
 	KVMGuestKernelPath = "/opt/kata/share/kata-containers/vmlinux-tuist-kvm.container"
 
+	// KataHypervisorAnnotationPrefix marks RunnerPool annotations Build
+	// copies onto a Kata pool's Pods.
+	KataHypervisorAnnotationPrefix = "io.katacontainers.config.hypervisor."
+
 	// kataKernelAnnotation selects the guest kernel per Pod. Honoured only
 	// because the provider's Kata drop-in adds `kernel` to the hypervisor's
 	// enable_annotations.
 	kataKernelAnnotation = "io.katacontainers.config.hypervisor.kernel"
+
+	// KataKernelParamsAnnotation appends to the Kata guest kernel command
+	// line (KataKernelParams).
+	KataKernelParamsAnnotation = "io.katacontainers.config.hypervisor.kernel_params"
 
 	// jitMountPath is where the JIT-handoff emptyDir is mounted in
 	// both the poller (rw) and runner (ro) containers. Deliberately
@@ -149,6 +161,13 @@ const (
 	// shared externals volume. Deliberately not externalsPath, which
 	// would shadow the source being copied.
 	externalsStagePath = "/mnt/dind-externals"
+	// agentRoot is where a pool with `agentImage` mounts Tuist's runner
+	// agent in the runner container (TUIST_AGENT_ROOT): bin, share, state
+	// and the actions runner, copied from agentImageRoot in the agent image.
+	// agentStagePath is where the copying init container mounts that volume.
+	agentRoot      = "/opt/tuist"
+	agentImageRoot = "/opt/tuist-agent"
+	agentStagePath = "/mnt/tuist-agent"
 	// externalsStagedMarker is written into the shared externals volume
 	// once the whole copy is in place. The poller waits for it before its
 	// first claim, so a job never starts against a partial copy.
@@ -173,6 +192,11 @@ const (
 // every Linux runner Pod (k8s 1.29+ native sidecar). Empty skips
 // the sidecar, which is fine for macOS-only installs.
 //
+// `sidecarImage` is the Tuist-owned image the poller, metrics and shell
+// sidecars run. They hold the pool's dispatch token, so they must not run
+// the job's image, which a custom image may replace. Empty keeps them on
+// `pool.Spec.Image`, for installs that publish no separate sidecar image.
+//
 // `clusterDNSIP` + `clusterDomain`, when set, ride to macOS Pods as
 // TUIST_CLUSTER_DNS_IP / TUIST_CLUSTER_DOMAIN: tart-kubelet stages
 // the Pod env into the VM's /etc/tuist.env, and dispatch-poll.sh
@@ -188,16 +212,25 @@ const (
 // class the Pod falls back to runc on the host kernel and the
 // privileged container escapes onto the bare-metal host — so refuse
 // to build it rather than ship an unbounded privileged container.
-func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInternalURL, dindImage, registryMirror, clusterDNSIP, clusterDomain string) (*corev1.Pod, error) {
+func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInternalURL, dindImage, sidecarImage, registryMirror, clusterDNSIP, clusterDomain, executionEndpoint string) (*corev1.Pod, error) {
 	cpu := resource.NewMilliQuantity(int64(pool.Spec.PodCPUMilli), resource.DecimalSI)
+	injectAgent := pool.Spec.AgentImage != ""
+	// A job image Tuist did not build must never run a container that holds
+	// the dispatch token, so the sidecars need their own image here.
+	if injectAgent && (pool.Spec.OS != "linux" || sidecarImage == "") {
+		return nil, fmt.Errorf("refusing to build runner Pod with agentImage: pool %q needs os linux and the controller's sidecar image", pool.Name)
+	}
+	if sidecarImage == "" {
+		sidecarImage = pool.Spec.Image
+	}
 	mem := resource.NewQuantity(int64(pool.Spec.PodMemoryMB)*1024*1024, resource.BinarySI)
 
-	if pool.Spec.OS == "linux" && dindImage != "" && pool.Spec.RuntimeClass != "kata-qemu" {
+	if pool.Spec.OS == "linux" && dindImage != "" && !IsKataRuntimeClass(pool.Spec.RuntimeClass) {
 		return nil, fmt.Errorf("refusing to build Linux runner Pod with privileged dind sidecar: pool %q has runtimeClass %q, want kata-qemu", pool.Name, pool.Spec.RuntimeClass)
 	}
 	// Under runc, /dev/kvm would be the host's own device rather than the
 	// guest's, so nested virtualization is only offered inside the microVM.
-	if pool.Spec.NestedVirtualization && (pool.Spec.OS != "linux" || pool.Spec.RuntimeClass != "kata-qemu") {
+	if pool.Spec.NestedVirtualization && (pool.Spec.OS != "linux" || !IsKataRuntimeClass(pool.Spec.RuntimeClass)) {
 		return nil, fmt.Errorf("refusing to build runner Pod with nested virtualization: pool %q needs os linux and runtimeClass kata-qemu", pool.Name)
 	}
 
@@ -209,7 +242,7 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	kvmThroughNRI := pool.Spec.NestedVirtualization && pool.Spec.ExclusiveCPUs
 
 	if pool.Spec.ExclusiveCPUs {
-		if pool.Spec.OS != "linux" || pool.Spec.RuntimeClass != "kata-qemu" {
+		if pool.Spec.OS != "linux" || !IsKataRuntimeClass(pool.Spec.RuntimeClass) {
 			return nil, fmt.Errorf("refusing to build runner Pod with exclusive CPUs: pool %q needs os linux and runtimeClass kata-qemu", pool.Name)
 		}
 		// The static CPU manager pins only whole CPUs, and full-pcpus-only
@@ -217,6 +250,9 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		if pool.Spec.PodCPUMilli <= 0 || pool.Spec.PodCPUMilli%2000 != 0 {
 			return nil, fmt.Errorf("refusing to build runner Pod with exclusive CPUs: pool %q asks for %dm CPU, want a whole, even number of CPUs", pool.Name, pool.Spec.PodCPUMilli)
 		}
+	}
+	if pool.Spec.GuestVCPUs != 0 && (!pool.Spec.ExclusiveCPUs || pool.Spec.GuestVCPUs < 0 || pool.Spec.GuestVCPUs > pool.Spec.PodCPUMilli/1000) {
+		return nil, fmt.Errorf("refusing to build runner Pod with guestVCPUs %d: pool %q needs exclusiveCPUs and at most podCPUMilli/1000 (%d)", pool.Spec.GuestVCPUs, pool.Name, pool.Spec.PodCPUMilli/1000)
 	}
 
 	nodeSelector, tolerations := schedulingFor(pool)
@@ -231,7 +267,7 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	if pool.Spec.DockerCache && !cacheVolumes {
 		return nil, fmt.Errorf("pool %q enables the Docker cache without cache volumes", pool.Name)
 	}
-	if cacheVolumes && (!linuxPod || pool.Spec.RuntimeClass != "kata-qemu" || !filepath.IsAbs(pool.Spec.CacheVolumeRoot) || filepath.Clean(pool.Spec.CacheVolumeRoot) == "/" || pool.Spec.CacheVolumeURL == "" || dindImage == "") {
+	if cacheVolumes && (!linuxPod || !IsKataRuntimeClass(pool.Spec.RuntimeClass) || !filepath.IsAbs(pool.Spec.CacheVolumeRoot) || filepath.Clean(pool.Spec.CacheVolumeRoot) == "/" || pool.Spec.CacheVolumeURL == "" || dindImage == "") {
 		return nil, fmt.Errorf("cache volumes require a Linux Kata pool, dind, an absolute dedicated root and an agent URL")
 	}
 
@@ -304,6 +340,15 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	automount := true
 	runnerEnv := dispatchEnv
 	var runnerCommand []string
+	// The runner's externals directory, and the image and path the dind
+	// sidecar's copy of it comes from: the job image's own runner, or the
+	// agent bundle when the job image is not Tuist's.
+	runnerExternals, externalsSourceImage, externalsSource := externalsPath, pool.Spec.Image, externalsPath
+	if injectAgent {
+		runnerExternals = agentRoot + "/actions-runner/externals"
+		externalsSourceImage = pool.Spec.AgentImage
+		externalsSource = agentImageRoot + "/actions-runner/externals"
+	}
 	var runnerMounts []corev1.VolumeMount
 	var volumes []corev1.Volume
 	var initContainers []corev1.Container
@@ -380,6 +425,12 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 			{Name: "TUIST_RUNNER_SHELL_SOCKET", Value: shellSocketPath},
 			{Name: "TUIST_RUNNER_SHELL_WORKDIR", Value: workPath},
 		}
+		// The in-cluster remote execution gateway. Struo connects there
+		// directly instead of through the advertised public endpoint's
+		// load balancer, which can sit in another data center.
+		if executionEndpoint != "" {
+			runnerEnv = append(runnerEnv, corev1.EnvVar{Name: "TUIST_EXECUTION_ENDPOINT", Value: executionEndpoint})
+		}
 		volumes = append(volumes,
 			corev1.Volume{Name: "work", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 			corev1.Volume{Name: "shell-sock", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
@@ -388,6 +439,29 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 			{Name: "tuist-runner-jit", MountPath: jitMountPath, ReadOnly: true},
 			{Name: "work", MountPath: workPath},
 			{Name: "shell-sock", MountPath: shellSocketMountPath},
+		}
+		if injectAgent {
+			// The job image is not Tuist's: copy the agent bundle into a volume
+			// and start the runner from it, leaving the image itself unchanged.
+			// The copy runs as root to write the root-owned emptyDir and hands
+			// the runner the directories it writes (its root and state).
+			runnerCommand = []string{
+				"sh",
+				"-c",
+				"TUIST_RUNNER_SHELL_PTY_SERVER=1 " + agentRoot + "/bin/runner-shell-agent & exec " + agentRoot + "/bin/run-job.sh",
+			}
+			runnerEnv = append(runnerEnv, corev1.EnvVar{Name: "TUIST_AGENT_ROOT", Value: agentRoot})
+			volumes = append(volumes, corev1.Volume{Name: "tuist-agent", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+			runnerMounts = append(runnerMounts, corev1.VolumeMount{Name: "tuist-agent", MountPath: agentRoot})
+			initContainers = append(initContainers, corev1.Container{
+				Name:    "agent",
+				Image:   pool.Spec.AgentImage,
+				Command: []string{"sh", "-c"},
+				Args: []string{"set -e; cp -a " + agentImageRoot + "/. " + agentStagePath + "/; " +
+					"chown -R 1000:1000 " + agentStagePath + "/actions-runner " + agentStagePath + "/state"},
+				VolumeMounts:    []corev1.VolumeMount{{Name: "tuist-agent", MountPath: agentStagePath}},
+				SecurityContext: &corev1.SecurityContext{RunAsUser: ptr(int64(0))},
+			})
 		}
 
 		// Linux pods get a dockerd sidecar (k8s 1.29+ native sidecar:
@@ -414,17 +488,17 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 				// The existing privileged sidecar brokers descriptor-based mounts inside
 				// this Kata guest; workflows retain their unprivileged container shape.
 				probeCommand = []string{"sh", "-c", "test -S " + workPath + "/.tuist-cache-mount.sock && docker info"}
-				start = "rm -f " + workPath + "/.tuist-cache-mount.sock && (" + externalsPath + "/tuist-cache-volume mount-server " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache &); " + start
+				start = "rm -f " + workPath + "/.tuist-cache-mount.sock && (" + runnerExternals + "/tuist-cache-volume mount-server " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache &); " + start
 				if pool.Spec.DockerCache {
 					// The supervisor owns dockerd and the mount socket, so the job-start
 					// hook can move dockerd onto the repository's Docker cache volume and
 					// the teardown can clean and unmount it. More concurrent layer
 					// downloads shorten the pulls of jobs that start without one.
-					start = "exec " + externalsPath + "/tuist-cache-volume dind " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache /mnt/dind-disk/disk.img -- " + dockerd + " --max-concurrent-downloads=8"
+					start = "exec " + runnerExternals + "/tuist-cache-volume dind " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache /mnt/dind-disk/disk.img -- " + dockerd + " --max-concurrent-downloads=8"
 				}
 				// The externals sidecar stages this binary ahead of the rest of
 				// the copy, which still runs while dockerd starts.
-				start = "until [ -x " + externalsPath + "/tuist-cache-volume ]; do sleep 0.1; done && " + start
+				start = "until [ -x " + runnerExternals + "/tuist-cache-volume ]; do sleep 0.1; done && " + start
 			}
 			if pool.Spec.NestedVirtualization {
 				// CDI, or kvm-nri-plugin for exclusive-CPU pools, supplies /dev/kvm
@@ -492,17 +566,17 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 			// executes it; the rest follows, then the marker the
 			// poller waits for. A restart keeps a finished copy.
 			stage := "if [ ! -e " + externalsStagePath + "/" + externalsStagedMarker + " ]; then " +
-				"test -d " + externalsPath + "; " +
-				"if [ -e " + externalsPath + "/tuist-cache-volume ]; then " +
-				"cp -a " + externalsPath + "/tuist-cache-volume " + externalsStagePath + "/.tuist-cache-volume.partial; " +
+				"test -d " + externalsSource + "; " +
+				"if [ -e " + externalsSource + "/tuist-cache-volume ]; then " +
+				"cp -a " + externalsSource + "/tuist-cache-volume " + externalsStagePath + "/.tuist-cache-volume.partial; " +
 				"mv " + externalsStagePath + "/.tuist-cache-volume.partial " + externalsStagePath + "/tuist-cache-volume; fi; " +
-				"for f in " + externalsPath + "/* " + externalsPath + "/.[!.]*; do " +
+				"for f in " + externalsSource + "/* " + externalsSource + "/.[!.]*; do " +
 				"[ -e \"$f\" ] || continue; [ \"${f##*/}\" != tuist-cache-volume ] || continue; " +
 				"cp -a \"$f\" " + externalsStagePath + "/; done; " +
 				"touch " + externalsStagePath + "/" + externalsStagedMarker + "; fi"
 			initContainers = append(initContainers, corev1.Container{
 				Name:    "dind-externals",
-				Image:   pool.Spec.Image,
+				Image:   externalsSourceImage,
 				Command: []string{"sh", "-c"},
 				Args:    []string{"set -e; " + stage + "; trap 'exit 0' TERM; sleep infinity & wait"},
 				VolumeMounts: []corev1.VolumeMount{
@@ -575,7 +649,7 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "dind-sock", MountPath: "/var/run"},
 					{Name: "work", MountPath: workPath},
-					{Name: "dind-externals", MountPath: externalsPath},
+					{Name: "dind-externals", MountPath: runnerExternals},
 					{Name: "dind-storage", MountPath: "/mnt/dind-disk"},
 				},
 			})
@@ -596,7 +670,7 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		)
 		initContainers = append(initContainers, corev1.Container{
 			Name:          "metrics",
-			Image:         pool.Spec.Image,
+			Image:         sidecarImage,
 			Command:       []string{"/usr/local/bin/metrics-sampler.sh"},
 			Env:           metricsEnv,
 			RestartPolicy: ptr(corev1.ContainerRestartPolicyAlways),
@@ -623,7 +697,7 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		)
 		initContainers = append(initContainers, corev1.Container{
 			Name:    "shell",
-			Image:   pool.Spec.Image,
+			Image:   sidecarImage,
 			Command: []string{"sh", "-c"},
 			Args: []string{
 				"sed -i '/runner ALL=(ALL) NOPASSWD/d' /etc/sudoers || true; exec /usr/local/bin/runner-shell-agent",
@@ -672,7 +746,7 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		}
 		initContainers = append(initContainers, corev1.Container{
 			Name:         "poller",
-			Image:        pool.Spec.Image,
+			Image:        sidecarImage,
 			Command:      pollerCommand,
 			Env:          pollerEnv,
 			VolumeMounts: pollerMounts,
@@ -696,7 +770,13 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	if cacheVolumes {
 		// SubPathExpr is resolved by kubelet, not a guest-supplied path. Only this
 		// pod's directory crosses virtiofs; slots and other tenants never do.
-		volumes = append(volumes, corev1.Volume{Name: "cache-volumes", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: filepath.Join(pool.Spec.CacheVolumeRoot, "pods"), Type: ptr(corev1.HostPathDirectoryOrCreate)}}})
+		//
+		// Directory, not DirectoryOrCreate: the cache agent creates pods/ once it
+		// has verified the dedicated cache filesystem at the root. On a freshly
+		// installed host kubelet otherwise created it on the host disk first,
+		// and the provisioning init container then refused the nonempty root
+		// forever. Until the agent is up, runner Pods here wait in volume setup.
+		volumes = append(volumes, corev1.Volume{Name: "cache-volumes", VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: filepath.Join(pool.Spec.CacheVolumeRoot, "pods"), Type: ptr(corev1.HostPathDirectory)}}})
 		mount := corev1.VolumeMount{Name: "cache-volumes", MountPath: workPath + "/_tuist_cache", SubPathExpr: "$(TUIST_CACHE_VOLUME_UID)", MountPropagation: ptr(corev1.MountPropagationHostToContainer)}
 		uidEnv := corev1.EnvVar{Name: "TUIST_CACHE_VOLUME_UID", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.uid"}}}
 		runnerMounts = append(runnerMounts, mount)
@@ -726,15 +806,32 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	annotations := map[string]string{}
 	if linuxPod {
 		annotations["tuist.dev/cache-volume-revision"] = CacheVolumeRevision(pool)
+		if injectAgent {
+			annotations[AgentImageAnnotation] = pool.Spec.AgentImage
+		}
 	}
-	if linuxPod && pool.Spec.RuntimeClass == "kata-qemu" {
+	if !linuxPod && pool.Spec.PodDiskGB > 0 {
+		// tart-kubelet grows the VM's disk to this before it boots
+		// (guestDiskGBAnnotation in its podagent).
+		annotations[GuestDiskGBAnnotation] = strconv.Itoa(int(pool.Spec.PodDiskGB))
+	}
+	if linuxPod && IsKataRuntimeClass(pool.Spec.RuntimeClass) {
+		// A pool's own hypervisor annotations (the chart's
+		// `kataAnnotations`, such as a smaller guest base memory) reach
+		// its Pods. Kata honours only those its host config lists in
+		// enable_annotations; the settings below win over them.
+		for key, value := range pool.Annotations {
+			if strings.HasPrefix(key, KataHypervisorAnnotationPrefix) {
+				annotations[key] = value
+			}
+		}
 		// Enable PSI (/proc/pressure/*) in the kata guest so the runner
 		// vitals probe can report CPU/memory pressure. The stock kata
 		// kernel ships CONFIG_PSI=y but boots with PSI disabled; `psi=1`
 		// on the guest cmdline turns it on. The annotation is honored
 		// because the containerd kata runtime whitelists
 		// `io.katacontainers.*` pod annotations.
-		annotations["io.katacontainers.config.hypervisor.kernel_params"] = "psi=1"
+		annotations[KataKernelParamsAnnotation] = KataKernelParams(pool)
 		if pool.Spec.NestedVirtualization {
 			annotations[kataKernelAnnotation] = KVMGuestKernelPath
 		}
@@ -824,6 +921,18 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 			},
 		},
 	}
+	if linuxPod {
+		// ClusterFirst's default ndots:5 sends every external name with
+		// fewer than five dots through the three cluster search domains
+		// first: three NXDOMAIN round trips to CoreDNS before the real
+		// query, about 50 ms per new hostname from the OVH runner hosts.
+		// Every cluster name runners use is a full `*.svc.cluster.local`
+		// name, which ndots:1 still resolves on the first query; only a
+		// dotted short name (`svc.namespace`) now tries upstream first.
+		pod.Spec.DNSConfig = &corev1.PodDNSConfig{
+			Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: ptr("1")}},
+		}
+	}
 	if IsMacosSandboxWarm(pool) {
 		// A warm sandbox VM is booted by tart-kubelet's sandbox service,
 		// which owns its finalizer, and later handed to a sandbox. It
@@ -835,6 +944,10 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	}
 	return pod, nil
 }
+
+// AgentImageAnnotation records the agent bundle a Pod was built with, so a
+// pool whose `agentImage` changes retires its Pods like an image change.
+const AgentImageAnnotation = "tuist.dev/agent-image"
 
 const (
 	// MacosSandboxWarmLabel marks a darwin RunnerPool, and its Pods, as
@@ -888,6 +1001,13 @@ func ptr[T any](v T) *T {
 	return &v
 }
 
+// IsKataRuntimeClass reports whether a RuntimeClass runs the Pod in a Kata
+// microVM: the chart's kata-qemu, or a kata-qemu-<size> class it renders for
+// exclusive-CPU pools with the same handler and a podFixed sized to the guest.
+func IsKataRuntimeClass(name string) bool {
+	return name == "kata-qemu" || strings.HasPrefix(name, "kata-qemu-")
+}
+
 // runtimeClassName returns a non-nil *string to stamp on
 // `Pod.spec.runtimeClassName` when the pool has `spec.runtimeClass`
 // set, or nil for the cluster default runtime. We never set an empty
@@ -931,19 +1051,36 @@ func GoldenNodeAffinityKey(image string) string {
 //
 // Linux prefers cache-ready hosts but still schedules when provisioning fails.
 // Cache availability must never gate jobs that can use job-local directories.
+//
+// Linux Pods also prefer hosts that already run runner Pods. kube-scheduler's
+// default scoring spreads Pods onto the least-allocated host, so a morning of
+// 2 and 4 vCPU jobs leaves a few vCPU used on every host and no host with the
+// 16.25 CPU a 16 vCPU Pod needs beside the sandbox carve-outs. Packing keeps
+// whole hosts free for those shapes; the node reservation remains the
+// fallback. Inter-pod affinity scores by the number of matching Pods on a
+// host, so the fullest host that still fits wins.
 func runnerAffinity(pool *tuistv1.RunnerPool) *corev1.Affinity {
 	if pool.Spec.OS == "linux" {
-		if pool.Spec.CacheVolumeRoot == "" || pool.Spec.CacheVolumeURL == "" {
-			return nil
-		}
-		return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
-			PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{{
+		affinity := &corev1.Affinity{PodAffinity: &corev1.PodAffinity{
+			PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{
 				Weight: 100,
-				Preference: corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{
-					Key: "tuist.dev/linux-cache-volumes", Operator: corev1.NodeSelectorOpIn, Values: []string{"local-images-v1"},
-				}}},
+				PodAffinityTerm: corev1.PodAffinityTerm{
+					LabelSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"tuist.dev/runner": "true"}},
+					TopologyKey:   "kubernetes.io/hostname",
+				},
 			}},
 		}}
+		if pool.Spec.CacheVolumeRoot != "" && pool.Spec.CacheVolumeURL != "" {
+			affinity.NodeAffinity = &corev1.NodeAffinity{
+				PreferredDuringSchedulingIgnoredDuringExecution: []corev1.PreferredSchedulingTerm{{
+					Weight: 100,
+					Preference: corev1.NodeSelectorTerm{MatchExpressions: []corev1.NodeSelectorRequirement{{
+						Key: "tuist.dev/linux-cache-volumes", Operator: corev1.NodeSelectorOpIn, Values: []string{"local-images-v1"},
+					}}},
+				}},
+			}
+		}
+		return affinity
 	}
 	terms := []corev1.PreferredSchedulingTerm{{
 		Weight: 100,
@@ -1101,6 +1238,17 @@ func ReservationValue(poolName string) string {
 }
 
 var labelValue = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
+
+// KataKernelParams is the guest kernel command line a Linux Kata runner Pod
+// appends. `psi=1` turns on /proc/pressure for the vitals probe. With
+// GuestVCPUs, `maxcpus=` keeps the remaining vCPUs Kata sizes from the
+// Pod-level budget offline, so the guest runs one vCPU per exclusive core.
+func KataKernelParams(pool *tuistv1.RunnerPool) string {
+	if pool.Spec.GuestVCPUs > 0 {
+		return fmt.Sprintf("psi=1 maxcpus=%d", pool.Spec.GuestVCPUs)
+	}
+	return "psi=1"
+}
 
 // CacheVolumeRevision lets the existing bounded idle rollout converge mounts.
 func CacheVolumeRevision(pool *tuistv1.RunnerPool) string {

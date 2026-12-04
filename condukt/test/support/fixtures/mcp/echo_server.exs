@@ -36,11 +36,32 @@ defmodule EchoMCP do
   end
 
   defp handle(%{"id" => id, "method" => "initialize"}) do
-    respond(id, %{
-      "protocolVersion" => "2025-03-26",
-      "capabilities" => %{"tools" => %{"listChanged" => false}},
-      "serverInfo" => %{"name" => "echo-mcp", "version" => "1.0.0"}
-    })
+    case System.argv() do
+      ["exit"] ->
+        System.halt(0)
+
+      ["stateless"] ->
+        respond_error(id, -32_022, "Use discovery")
+
+      ["pinned"] ->
+        System.halt(1)
+
+      _ ->
+        respond(id, %{
+          "protocolVersion" => "2025-03-26",
+          "capabilities" => %{"tools" => %{"listChanged" => false}},
+          "serverInfo" => %{"name" => "echo-mcp", "version" => "1.0.0"}
+        })
+    end
+  end
+
+  defp handle(%{"id" => id, "method" => "server/discover", "params" => %{"_meta" => meta}}) do
+    if meta["io.modelcontextprotocol/protocolVersion"] == "2026-07-28" and
+         meta["io.modelcontextprotocol/clientCapabilities"] == %{} do
+      respond(id, %{"supportedVersions" => ["2026-07-28"], "capabilities" => %{"tools" => %{}}})
+    else
+      respond_error(id, -32_602, "Missing metadata")
+    end
   end
 
   defp handle(%{"method" => "notifications/initialized"}), do: :ok

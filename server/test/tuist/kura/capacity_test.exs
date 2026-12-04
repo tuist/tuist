@@ -109,6 +109,82 @@ defmodule Tuist.Kura.CapacityTest do
     end
   end
 
+  describe "a region spreading replicas across sites" do
+    setup do
+      stub(KeyValueStore, :get_or_update, fn _key, _opts, fun -> fun.() end)
+      %{region: Regions.get("ber1-runners")}
+    end
+
+    defp site_box(site, gib, pods \\ []) do
+      pool_box("#{site}-store-a",
+        allocatable: %{"ephemeral-storage" => "#{gib}Gi"},
+        labels: %{"tuist.dev/rack-storage" => site, "tuist.dev/kura-runner-region" => "ber1-runners"},
+        pods: pods
+      )
+    end
+
+    test "places a new instance only when each site takes one replica", %{region: region} do
+      stub_pool([site_box("ber1", 100), site_box("larch", 100)])
+      assert Capacity.placeable?(region, claim(placement_account(), "50Gi")) == true
+
+      # larch has room for both, but the replicas may not share a site.
+      stub_pool([site_box("ber1", 40), site_box("larch", 1000)])
+      assert Capacity.placeable?(region, claim(placement_account(), "50Gi")) == false
+    end
+
+    test "rebuilds a grown replica at its own site, never beside its sibling", %{region: region} do
+      account = placement_account()
+      at_ber1 = kura_pod(account, 50, ordinal: 0, region: "ber1-runners")
+      at_larch = kura_pod(account, 50, ordinal: 1, region: "ber1-runners")
+
+      # ber1 has room to grow its own replica: placeable.
+      stub_pool([site_box("ber1", 200, [at_ber1]), site_box("larch", 200, [at_larch])])
+      assert Capacity.placeable?(region, claim(account, "80Gi")) == true
+
+      # ber1 cannot hold its replica at 80Gi; larch could hold both, but the
+      # rebuilt one may not land there.
+      stub_pool([site_box("ber1", 70, [at_ber1]), site_box("larch", 1000, [at_larch])])
+      assert Capacity.placeable?(region, claim(account, "80Gi")) == false
+    end
+  end
+
+  describe "an account spreading its replicas across hosts in a co-locating region" do
+    setup do
+      stub(KeyValueStore, :get_or_update, fn _key, _opts, fun -> fun.() end)
+      spread = placement_account()
+      stub(Tuist.FeatureFlags, :kura_replica_spread_enabled?, fn account -> account.id == spread.id end)
+      %{spread: spread}
+    end
+
+    test "places a new instance only when two hosts each take one replica", %{spread: spread} do
+      # One box holds both replicas of a co-located account, never a spread one's.
+      stub_pool([disk_box("box-a", 1000, [])])
+      assert Capacity.placeable?(region(), claim(placement_account(), "50Gi")) == true
+      assert Capacity.placeable?(region(), claim(spread, "50Gi")) == false
+      assert Capacity.room_for?(@region, :air) == true
+      assert Capacity.room_for?(@region, :air, spread) == false
+
+      stub_pool([disk_box("box-a", 100, []), disk_box("box-b", 100, [])])
+      assert Capacity.placeable?(region(), claim(spread, "50Gi")) == true
+      assert Capacity.room_for?(@region, :air, spread) == true
+    end
+
+    test "rebuilds a grown replica away from its sibling's host", %{spread: spread} do
+      at_a = kura_pod(spread, 50, ordinal: 0)
+      at_b = kura_pod(spread, 50, ordinal: 1)
+
+      # box-a cannot hold its replica at 80Gi; box-b could hold both, but the
+      # rebuilt one may not land beside its sibling.
+      stub_pool([disk_box("box-a", 70, [at_a]), disk_box("box-b", 1000, [at_b])])
+      stub_data_volumes(%{data_claim(spread, 0) => "50Gi", data_claim(spread, 1) => "50Gi"})
+      assert Capacity.placeable?(region(), claim(spread, "80Gi")) == false
+
+      stub_pool([disk_box("box-a", 200, [at_a]), disk_box("box-b", 200, [at_b])])
+      stub_data_volumes(%{data_claim(spread, 0) => "50Gi", data_claim(spread, 1) => "50Gi"})
+      assert Capacity.placeable?(region(), claim(spread, "80Gi")) == true
+    end
+  end
+
   describe "thin volume accounting" do
     # diskReservation in infra/kura-controller/controllers/disk_resource.go,
     # evaluated for each claim.
@@ -836,7 +912,7 @@ defmodule Tuist.Kura.CapacityTest do
 
     test "counts the claim once per replica, as the disk will" do
       # 30 GiB left takes one Enterprise replica, and there is no other node
-      # for the second. Pro's two 8Gi claims fit.
+      # for the second. Air's two 6Gi claims fit.
       stub_pool([
         pool_box("box-1",
           allocatable: %{"ephemeral-storage" => "100Gi"},
@@ -845,7 +921,7 @@ defmodule Tuist.Kura.CapacityTest do
       ])
 
       assert Capacity.room_for?(@region, :enterprise) == false
-      assert Capacity.room_for?(@region, :pro) == true
+      assert Capacity.room_for?(@region, :air) == true
     end
 
     test "places replicas split across nodes, since the affinity only prefers co-location" do
@@ -1379,6 +1455,16 @@ defmodule Tuist.Kura.CapacityTest do
       stub_pool([disk_box("box-1", 100, [])])
 
       assert Capacity.placeable?(region(), claim(placement_account(), "50Gi")) == true
+    end
+
+    test "refuses a new instance the node has disk for and no memory" do
+      # The box has 800 GiB of disk free and 200 MiB of memory, under every
+      # plan's floor: the scheduler leaves the replica Pending on memory alone.
+      stub_pool([
+        pool_box("box-1", allocatable: %{"memory" => "8Gi"}, pods: [pool_pod(%{"memory" => "7992Mi"})])
+      ])
+
+      assert Capacity.placeable?(region(), claim(placement_account(), "50Gi")) == false
     end
 
     test "counts back what the instance's own replicas release" do

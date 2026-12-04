@@ -131,7 +131,7 @@ func TestFencedReservationReleaseCompletesPodDeletion(t *testing.T) {
 	if err := k.Release(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+r.SandboxID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(r.SandboxID, "mac-1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("fenced reservation remained Terminating: %v", err)
 	}
 }
@@ -178,7 +178,7 @@ func TestControlPreparationFailureDoesNotBlockIdleEviction(t *testing.T) {
 		t.Fatal("invalid replacement control configuration blocked idle eviction")
 	}
 	// A checkpoint in progress must still retain its capacity reservation.
-	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+args.SandboxID, metav1.GetOptions{}); err != nil {
+	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-1"), metav1.GetOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	close(runtime.saveRelease)
@@ -191,7 +191,7 @@ func TestControlPreparationFailureDoesNotBlockIdleEviction(t *testing.T) {
 	}
 	m.Gate.Lock()
 	m.Gate.Unlock()
-	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+args.SandboxID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("evicted sandbox retained capacity: %v", err)
 	}
 }
@@ -262,5 +262,48 @@ func TestConfigServesTemplatesWithTheDefaultFirst(t *testing.T) {
 		if err := validateConfig(cfg); (err == nil) != c.valid {
 			t.Errorf("%s: valid=%v, error=%v", name, c.valid, err)
 		}
+	}
+}
+
+// A host keeps its server connection while its control Pod is replaced,
+// so a deploy does not cut the server off from its sandboxes while the new
+// control's template is prepared (2026-12-02: up to six minutes).
+func TestServerConnectionOutlivesItsControlUntilReplaced(t *testing.T) {
+	s := &Service{}
+	connect := func(uid string) *bool {
+		closed := false
+		s.closeConnection("control Pod " + uid + " connects")
+		s.conn = serverConn{stop: func() { closed = true }, control: uid}
+		return &closed
+	}
+	start := time.Now()
+	old := connect("old")
+	s.retireConnection(start, "control Pod changed")
+	s.expireConnection(start.Add(10*time.Minute), true)
+	if *old {
+		t.Fatal("closed while a replacement control Pod was prepared")
+	}
+	replacement := connect("new")
+	if !*old || *replacement {
+		t.Fatal("the replacement's connection did not take over")
+	}
+
+	// A control Pod that is removed and not replaced closes it.
+	s.retireConnection(start, "control Pod deleted")
+	s.expireConnection(start.Add(retireWithoutControl-time.Second), false)
+	if *replacement {
+		t.Fatal("closed before the gap a DaemonSet roll needs")
+	}
+	s.expireConnection(start.Add(retireWithoutControl), false)
+	if !*replacement || s.conn.stop != nil {
+		t.Fatal("kept a connection no control Pod replaced")
+	}
+
+	// A replacement that never gets ready does not keep it forever.
+	stuck := connect("stuck")
+	s.retireConnection(start, "control Pod changed")
+	s.expireConnection(start.Add(retireMax), true)
+	if !*stuck {
+		t.Fatal("kept a connection past retireMax")
 	}
 }

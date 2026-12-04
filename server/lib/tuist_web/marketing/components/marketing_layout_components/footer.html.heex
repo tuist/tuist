@@ -333,13 +333,13 @@ alone on join. The navbar does the same. --%>
             </div>
           </button>
           <div data-part="positioner">
-            <div class="noora-dropdown-content" data-part="content">
+            <div class="noora-dropdown-content noora-menu-panel" data-part="content">
               <div id="footer-locale-dropdown-content-target" data-part="items">
-                <.dropdown_item
+                <.menu_item
                   :for={language <- TuistWeb.Marketing.Localization.languages()}
                   value={language.code}
                   label={language.native}
-                  secondary_text={if language.code != "en", do: language.label}
+                  sublabel={if language.code != "en", do: language.label}
                   data-language-switch
                   data-glossia-language={TuistWeb.Locale.language_tag(language.code)}
                   href={

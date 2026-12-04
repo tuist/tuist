@@ -5,30 +5,24 @@
       label={@analytics_environment_label}
       secondary_text={dgettext("dashboard_gradle", "Environment:")}
     >
-      <.dropdown_item
+      <.menu_item
         value="any"
         label={dgettext("dashboard_gradle", "Any")}
         patch={"?#{Query.put(@uri.query, "analytics-environment", "any")}"}
-        data-selected={@analytics_environment == "any"}
-      >
-        <:right_icon :if={@analytics_environment == "any"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@analytics_environment == "any"}
+      />
+      <.menu_item
         value="local"
         label={dgettext("dashboard_gradle", "Local")}
         patch={"?#{Query.put(@uri.query, "analytics-environment", "local")}"}
-        data-selected={@analytics_environment == "local"}
-      >
-        <:right_icon :if={@analytics_environment == "local"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@analytics_environment == "local"}
+      />
+      <.menu_item
         value="ci"
         label={dgettext("dashboard_gradle", "CI")}
         patch={"?#{Query.put(@uri.query, "analytics-environment", "ci")}"}
-        data-selected={@analytics_environment == "ci"}
-      >
-        <:right_icon :if={@analytics_environment == "ci"}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@analytics_environment == "ci"}
+      />
     </.dropdown>
     <.build_status_dropdown
       id="mix-builds-status-dropdown"
@@ -67,15 +61,6 @@
       max={Date.utc_today()}
     >
       <:actions>
-        <.button
-          label={dgettext("dashboard_gradle", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel",
-              detail: %{id: "mix-builds-date-range-picker"}
-            )
-          }
-        />
         <.button
           label={dgettext("dashboard_gradle", "Apply")}
           phx-click={
@@ -464,36 +449,24 @@
         label={TuistWeb.MixBuildsLive.configuration_insights_label(@configuration_insights_type)}
         secondary_text={dgettext("dashboard_gradle", "Type:")}
       >
-        <.dropdown_item
+        <.menu_item
           value="elixir-version"
           label={dgettext("dashboard_builds", "Elixir version")}
           patch={"?#{Query.put(@uri.query, "configuration-insights-type", "elixir-version")}"}
-          data-selected={@configuration_insights_type == "elixir-version"}
-        >
-          <:right_icon :if={@configuration_insights_type == "elixir-version"}>
-            <.check />
-          </:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          selected={@configuration_insights_type == "elixir-version"}
+        />
+        <.menu_item
           value="otp-version"
           label={dgettext("dashboard_builds", "OTP version")}
           patch={"?#{Query.put(@uri.query, "configuration-insights-type", "otp-version")}"}
-          data-selected={@configuration_insights_type == "otp-version"}
-        >
-          <:right_icon :if={@configuration_insights_type == "otp-version"}>
-            <.check />
-          </:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          selected={@configuration_insights_type == "otp-version"}
+        />
+        <.menu_item
           value="mix-env"
           label={dgettext("dashboard_builds", "Mix environment")}
           patch={"?#{Query.put(@uri.query, "configuration-insights-type", "mix-env")}"}
-          data-selected={@configuration_insights_type == "mix-env"}
-        >
-          <:right_icon :if={@configuration_insights_type == "mix-env"}>
-            <.check />
-          </:right_icon>
-        </.dropdown_item>
+          selected={@configuration_insights_type == "mix-env"}
+        />
       </.dropdown>
     </:actions>
     <.card_section :if={!@configuration_insights_analytics.ok?}>

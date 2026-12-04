@@ -5,8 +5,10 @@ defmodule TuistWeb.Oauth.IntrospectControllerTest do
   alias Boruta.Oauth.Client
   alias Tuist.Accounts
   alias Tuist.Environment
+  alias Tuist.Kura.SelfHostedClients
   alias Tuist.OAuth.Clients
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.BillingFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
 
   setup :set_mimic_from_context
@@ -42,7 +44,7 @@ defmodule TuistWeb.Oauth.IntrospectControllerTest do
         post(conn, "/oauth2/introspect", %{
           client_id: client.id,
           client_secret: client.secret,
-          token: user.token
+          token: AccountsFixtures.user_access_token(user)
         })
 
       assert %{
@@ -158,6 +160,28 @@ defmodule TuistWeb.Oauth.IntrospectControllerTest do
                "error" => "invalid_client",
                "error_description" => "Invalid client_id or client_secret."
              }
+    end
+
+    test "accepts a self-hosted node credential generated in the dashboard", %{conn: conn} do
+      account = AccountsFixtures.organization_fixture().account
+      BillingFixtures.subscription_fixture(account_id: account.id, plan: :enterprise)
+      {:ok, {credential, secret}} = SelfHostedClients.create_self_hosted_client(account, %{name: "node"})
+
+      # Kura posts the credential and token as a JSON body.
+      introspect = fn conn, client_secret ->
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          "/oauth2/introspect",
+          JSON.encode!(%{client_id: credential.client_id, client_secret: client_secret, token: "unknown-token"})
+        )
+      end
+
+      assert conn |> introspect.(secret) |> json_response(200) == %{"active" => false}
+
+      response = build_conn() |> introspect.("wrong") |> json_response(401)
+
+      assert response["error"] == "invalid_client"
     end
 
     test "rejects non-Kura clients even when they support introspection", %{conn: conn} do

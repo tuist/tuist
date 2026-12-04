@@ -1,7 +1,15 @@
 /* Noora.Menu's split trigger is a button dropdown and shares its styles. A
-   selector list keeps each selector's own specificity, so button dropdowns
-   style exactly as before. The menu places its own panel, so the
-   positioner rules below stay the button dropdown's. */
+   selector list keeps each selector's own specificity, so both style the
+   same. The menu places its own panel, so the positioner rules below stay
+   the button dropdown's.
+
+   As in Figma, the root is one secondary Button frame around both halves:
+   it carries the background and the border shadow, whose inset top
+   highlight runs across both. The halves stay transparent so it shows, and
+   each lays its hover and pressed background over it as Button does. They
+   share Button's label and disabled background, 16px icons, and a label
+   inset 4px inside the padding. Disabled labels and icons are
+   surface-label-disabled, as in every dropdown. */
 .noora-button-dropdown,
 .noora-menu[data-trigger="split"] {
   display: inline-flex;
@@ -10,94 +18,131 @@
   align-items: stretch;
   border-radius: var(--noora-radius-3);
   box-shadow: var(--noora-button-border-secondary);
+  background: var(--noora-button-background-secondary);
+  transition: box-shadow 150ms var(--noora-ease-hover);
 
-  &:hover {
-    box-shadow: var(--noora-button-border-secondary);
-  }
-
-  html[data-theme="dark"] &:hover {
+  /* A disabled button keeps its disabled border under the pointer. */
+  html[data-theme="dark"]
+    &:hover:not(:has([data-part="main-button"]:disabled)) {
     box-shadow: var(--noora-button-border-secondary-hover);
   }
 
-  &:has(:focus-visible) {
-    box-shadow: var(--noora-button-border-focus);
+  &:has(
+    > :is([data-part="main-button"], [data-part="trigger"]):not(
+        :disabled
+      ):active
+  ) {
+    box-shadow: var(--noora-button-border-secondary-active);
   }
 
   &:has([data-part="main-button"]:disabled) {
     box-shadow: var(--noora-button-border-disabled);
+    background: var(--noora-button-background-disabled);
   }
 
   & [data-part="main-button"],
   & [data-part="trigger"] {
+    display: inline-flex;
+    position: relative;
+    isolation: isolate;
+    justify-content: center;
+    align-items: center;
     cursor: pointer;
     outline: unset;
     border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--noora-button-secondary-label);
+    font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
 
+    /* The hover background fades in over the root's, as on Button. It
+       starts 1px down so the root's top highlight stays visible. */
+    &::before {
+      position: absolute;
+      inset: 1px 0 0;
+      z-index: -1;
+      opacity: 0;
+      transition: opacity 150ms var(--noora-ease-hover);
+      pointer-events: none;
+      border-radius: inherit;
+      background: var(--noora-button-background-secondary-hover);
+      content: "";
+    }
+
+    &:not(:disabled):hover::before {
+      opacity: 1;
+    }
+
+    /* Pressed shows its own background at once, in the same layer. */
+    &:not(:disabled):active::before {
+      opacity: 1;
+      transition: none;
+      background: var(--noora-button-background-secondary-active);
+    }
+
+    /* Each half rings itself when it has keyboard focus, above its
+       neighbor. The chevron leaves the ring off after a click (see
+       Dropdown.js); the open menu's own focus never rings the button. */
+    &:focus-visible:not([data-pointer-focus]) {
+      z-index: 1;
+      box-shadow: var(--noora-button-border-focus);
+    }
+
+    /* A half disabled on its own, such as an empty menu's chevron, takes
+       the disabled background; a fully disabled button takes it from the
+       root. */
     &:disabled {
       cursor: not-allowed;
+      color: var(--noora-surface-label-disabled);
+
+      &::before {
+        opacity: 1;
+        background: var(--noora-button-background-disabled);
+      }
+    }
+
+    & svg {
+      width: var(--noora-icon-size-medium);
+      height: var(--noora-icon-size-medium);
     }
   }
 
+  /* 2px between the icons and the label, which keeps a 4px inset: "Button"
+     between two icons is 104px wide at large, as in Figma. */
   & [data-part="main-button"] {
-    display: inline-flex;
-    justify-content: center;
-    align-items: center;
     gap: var(--noora-spacing-1);
-    overflow: clip;
-    border-radius: 0;
     border-start-start-radius: var(--noora-radius-3);
     border-end-start-radius: var(--noora-radius-3);
-    background: var(--noora-button-background-secondary);
-    color: var(--noora-button-secondary-label);
 
     & > span {
       padding: 0rem var(--noora-spacing-2);
     }
-
-    &:hover:not(:disabled) {
-      background: var(--noora-button-background-secondary-hover);
-    }
-
-    &:disabled {
-      background: var(--noora-button-background-disabled);
-      color: var(--noora-button-disabled-label);
-    }
   }
 
   & [data-part="trigger"] {
-    display: inline-flex;
-    justify-content: center;
-    align-items: center;
-    overflow: clip;
     border-inline-start: 1px solid var(--noora-surface-border-primary);
-    border-radius: 0;
     border-start-end-radius: var(--noora-radius-3);
     border-end-end-radius: var(--noora-radius-3);
-    background: var(--noora-button-background-secondary);
-    color: var(--noora-button-secondary-label);
+  }
 
-    &:hover:not(:disabled) {
-      background: var(--noora-button-background-secondary-hover);
-    }
+  /* The chevron sits two steps back from the label and icons, like
+     Dropdown's. */
+  & [data-part="trigger"]:not(:disabled) [data-part="indicator"] {
+    transition: color 150ms var(--noora-ease-hover);
+    color: var(--noora-surface-label-tertiary);
+  }
 
-    &:disabled {
-      background: var(--noora-button-background-disabled);
-      color: var(--noora-button-disabled-label);
-    }
+  /* It comes forward to secondary while the pointer is on it. */
+  & [data-part="trigger"]:not(:disabled):hover [data-part="indicator"] {
+    color: var(--noora-surface-label-secondary);
   }
 
   & [data-part="icon-left"],
-  & [data-part="icon-right"] {
-    display: inline-flex;
-
-    & svg {
-      width: 100%;
-      height: 100%;
-    }
-  }
-
+  & [data-part="icon-right"],
   & [data-part="indicator"] {
     display: inline-flex;
+    width: var(--noora-icon-size-medium);
+    height: var(--noora-icon-size-medium);
 
     & svg {
       width: 100%;
@@ -105,49 +150,37 @@
     }
   }
 
-  /* Size: medium */
+  /* The sizes are the medium and large Buttons. The chevron part is
+     square, like an icon-only Button of the same size; its divider counts
+     toward its width, so it pads 1px less on that side. */
   &[data-size="medium"] {
     & [data-part="main-button"] {
-      padding: var(--noora-spacing-3) var(--noora-spacing-2);
-      font: var(--noora-font-weight-medium) var(--noora-font-body-small);
+      padding: var(--noora-spacing-2);
     }
 
     & [data-part="trigger"] {
       padding: var(--noora-spacing-3);
-    }
-
-    & [data-part="icon-left"],
-    & [data-part="icon-right"] {
-      width: var(--noora-icon-size-medium);
-      height: var(--noora-icon-size-medium);
-    }
-
-    & [data-part="indicator"] {
-      width: var(--noora-icon-size-medium);
-      height: var(--noora-icon-size-medium);
+      padding-inline-start: calc(var(--noora-spacing-3) - 1px);
     }
   }
 
-  /* Size: large */
   &[data-size="large"] {
     & [data-part="main-button"] {
-      padding: var(--noora-spacing-3);
-      font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
+      padding: var(--noora-spacing-3) var(--noora-spacing-4);
     }
 
     & [data-part="trigger"] {
-      padding: var(--noora-spacing-3);
+      padding: var(--noora-spacing-4);
+      padding-inline-start: calc(var(--noora-spacing-4) - 1px);
     }
+  }
 
-    & [data-part="icon-left"],
-    & [data-part="icon-right"] {
-      width: var(--noora-icon-size-large);
-      height: var(--noora-icon-size-large);
-    }
-
-    & [data-part="indicator"] {
-      width: var(--noora-icon-size-large);
-      height: var(--noora-icon-size-large);
+  @media (prefers-reduced-motion: reduce) {
+    &,
+    & [data-part="main-button"]::before,
+    & [data-part="trigger"]::before,
+    & [data-part="trigger"] [data-part="indicator"] {
+      transition: none;
     }
   }
 }
@@ -165,10 +198,23 @@
     inset-inline-end: unset !important;
     bottom: unset !important;
     z-index: var(--noora-z-index-10);
-    margin-top: var(--noora-spacing-2);
-    min-width: 100%;
+    /* 8px below the button, like Menu, and at least as wide as the button
+       and 150px; zag sets its own inline min-width. */
+    margin-top: var(--noora-spacing-4);
+    min-width: max(100%, 150px) !important;
     width: max-content !important;
     transform: none !important;
+  }
+
+  /* The menu panel fills the positioner, so the 150px minimum holds instead
+     of the panel's own 200px. The panel is always placed below the button
+     here, whatever zag computed, so it always slides down into place. */
+  & .noora-menu-panel {
+    min-width: 100%;
+  }
+
+  & .noora-menu-panel[data-placement] {
+    --noora-menu-panel-enter: translateY(-0.25rem);
   }
 
   &[data-align="end"] > [data-state="open"] ~ [data-part="positioner"] {

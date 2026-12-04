@@ -72,11 +72,19 @@ checks the committed rule files for this layout.
 Pulse data source rules use **Error: Keep last state**. A query that fails
 (a datanode restart, a scan rejected for memory, a tunnel blip) keeps the
 rule's last state instead of raising `DatasourceError`. Rules that already
-treated errors as Normal kept that. Seven rules that page through IRM keep
-**Error: Error**, so a Pulse outage still reaches the on-call: `tuist-production-http-5xx`,
-`runner-cache-volume-saves-failing`, `dfkmt5dtpx43kb`, `cfl2e4b9eg8aoc`,
-`ffxqtj0ye58g0b`, `tuist-production-vm-allocator-burst` and
-`ffz1ualjy8fswd-prod`.
+treated errors as Normal kept that. The seven rules that page through IRM
+(`tuist-production-http-5xx`, `runner-cache-volume-saves-failing`,
+`dfkmt5dtpx43kb`, `cfl2e4b9eg8aoc`, `ffxqtj0ye58g0b`,
+`tuist-production-vm-allocator-burst` and `ffz1ualjy8fswd-prod`) use
+**Error: Normal**. They kept **Error: Error** until 2026-11-23, so that a Pulse
+outage would reach the on-call through them, but then slow Pulse scans after a
+rollout paged `runner-cache-volume-saves-failing` as a `DatasourceError`
+incident while saves were healthy. A Pulse outage pages once, through the
+watchdogs below, instead of as an incident on whichever rule failed to
+evaluate. (Grafana's provisioning API accepts Keep last state, but the Atlas
+Grafana tool only sets Normal, Alerting or Error.) The `-prod`, `-stg` and `-can` copies of
+`pulse-scan-memory-rejections` and `pulse-datanode-telemetry-missing` also keep
+**Error: Error**, since they watch Pulse itself.
 
 Because Keep last state hides an unreachable Pulse, four watchdogs in group
 **Pulse** alert on it, each pending five minutes with no-data and error set
@@ -146,7 +154,7 @@ The long-window rules moved with less history than they look back over:
 less than Cloud held, and `fg1c6ql650pvka` (7 days) stays quiet until Pulse
 holds the 3.5 days of `wan0` samples its gate requires, around November 21.
 Pulse rejects its `label_replace(vector(...))` commit table, so it divides by
-BER1's commit directly (see `alerts.md`). `Kura - replication outbox
+alder's commit directly (see `alerts.md`). `Kura - replication outbox
 approaching its cap` (`afwtwlzgkderke`) read a metric retired in kura@0.46 and
 was deleted.
 
@@ -162,6 +170,7 @@ deployed:
   [#14001](https://github.com/tuist/tuist/pull/14001).
 - `Linux fleet cannot seat a shape` (`bfxmy59vtljpca`): the free seats per
   shape come from draft [#12991](https://github.com/tuist/tuist/pull/12991).
+
 The Cloud originals of `pulse-scan-memory-rejections` and
 `pulse-datanode-telemetry-missing` were deleted; their per-environment copies
 read each Pulse, and the datanode copies stay paused until the `pulse-datanode`
@@ -188,9 +197,12 @@ have used on production Pulse since November 17. Sum each bucket's `increase` by
 region/tenant metadata. This lets Pulse push the aggregation into the datanode
 and omit scrape labels from the historical scan. Keep `increase` inside the
 sum so independent counter resets remain correct. Keep the original one-/three-day
-windows, fullness gate, output labels, threshold and pending period. On
+windows, fullness gate, threshold and pending period. On
 November 17 the Pulse queries returned the same series as the Cloud originals
-and neither fired.
+and neither fired. Since December 1 both wrap the per-pod median in
+`max by (cluster, region, tenant_id, instance_name)`, so an instance pages
+only when every full replica reads short (see the three-day rule in
+`alerts.md`); their summaries name `instance_name` instead of `pod`.
 
 Run `bash infra/helm/k8s-monitoring/test-pulse-metric-alerts.sh` with `promtool`
 on PATH for offline parity checks, including independent counter resets and
@@ -316,8 +328,30 @@ before cutting them over.
    error policies, labels, contact points, silences and routing. Test a firing
    and resolved notification through each existing receiver before relying on it.
    Migrate dashboard fixed UIDs, variable selections, links and correlations
-   deliberately; Git Sync definitions still reference the Cloud sources until
-   changed. Do not bulk-repoint the default source and assume this is sufficient.
+   deliberately. Do not bulk-repoint the default source and assume this is sufficient.
+
+## Dashboards
+
+Since November 18, the Prometheus panels in `infra/grafana-dashboards/` read
+Pulse. Their `$datasource` variables default to Tuist Pulse Metrics and offer
+only `/^Tuist Pulse Metrics/` sources: select the staging, canary or
+management source to view that environment. Every `A and on (L) B` became
+`A * on (L) group_left () (max by (L) (B) * 0 + 1)`, because Pulse fails to plan
+`and on` when either side is empty. These still read Grafana Cloud on purpose:
+the cache VM dashboards (`cache-service`, `tuist-cache-server-overview`) and
+the legacy cache half of the Kura adoption share panels, whose senders only
+report to Cloud, plus the Loki and Tempo panels, which no Pulse source can
+serve.
+
+`page-load-apdex` reads Pulse SQL: the server's `request_kind=page_load`
+`Request completed` lines in `opentelemetry_logs`, parsing `status` and
+`duration_ms` and leaving out the `/ready` kubelet probe, which is most of
+them. Its old LogQL parsed `Sent 200 in 12ms`, a format page loads stopped
+logging before November 1, so it had shown nothing since. For November 16,
+12:00 to 13:00, the SQL and Cloud Loki agree on 72 page loads and a P99 of
+704.34 ms. The static-asset panels still parse `Sent N in Xms`, which
+`MarketingStaticAssetObservabilityPlug` logs only when the origin serves an
+asset; neither store had such a line in the 36 hours checked.
 
 ## Cloud storage stopped on November 17, 2026
 

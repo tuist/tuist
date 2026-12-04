@@ -82,14 +82,20 @@ variable "output_image" {
   default     = "macos-tahoe-xcode"
 }
 
-variable "xcode_xip_path" {
+variable "xcode_xip_dir" {
   type        = string
-  description = "Host path to the Xcode_<version>.xip downloaded by `xcodes download` on the build host."
+  description = "Host directory holding one <slug>.xip per entry of xcode_versions, pulled from the mirror by the workflow."
 }
 
-variable "xcode_version" {
+variable "xcode_versions" {
   type        = string
-  description = "Xcode version slug installed from the .xip (e.g. \"26.4.1\", \"26.5\", \"27.0-beta-6\"). Drives the bundle path /Applications/Xcode_<version>.app and the major-minor alias (only when the slug isn't already in major-minor form)."
+  description = "Space-separated Xcode version slugs to install, in order (e.g. \"26.4.1\", or \"26.1.1 26.3 26.5 26.6\" for a bundle). Each drives the bundle path /Applications/Xcode_<version>.app and the major-minor alias (only when the slug isn't already in major-minor form). The last one is the xcode-select default."
+}
+
+variable "bundle" {
+  type        = bool
+  default     = false
+  description = "Add these Xcodes to an image that already holds Xcode (a bundle, see macos-xcode-image.yml). Skips the developer tools and certificates the base image already installed."
 }
 
 variable "cpu_count" {
@@ -102,6 +108,18 @@ variable "memory_gb" {
   default = 8
 }
 
+variable "warm_simulators" {
+  type        = bool
+  default     = false
+  description = "Boot the most-used iOS simulators once and shut them down (warm-simulators.sh). Opt-in: macos-xcode-image.yml sets it, with 8 vCPU, only for a bundle run that asks for it."
+}
+
+variable "warm_simulator_devices" {
+  type        = string
+  default     = ""
+  description = "Simulators to warm instead of warm-simulators.sh's default set: `<runtime>|<device name>` entries separated by `;` or newlines, the runtime being its id or the end of it (`iOS-26-5`). Empty uses the default."
+}
+
 # macos-tahoe-base ships with a 50 GB disk. Full Xcode is ~40 GB,
 # the brew dev-tool layer adds another ~5 GB, and `xcodebuild
 # -downloadAllPlatforms` pulls ~15 GB of simulator runtimes.
@@ -112,16 +130,6 @@ variable "memory_gb" {
 variable "disk_size_gb" {
   type    = number
   default = 140
-}
-
-locals {
-  # Major-minor form of xcode_version, e.g. "26.4.1" → "26.4".
-  # Used for the alias `/Applications/Xcode_<major-minor>.app`
-  # when xcode_version has three components. When xcode_version
-  # is already in major-minor form ("26.5"), the alias path
-  # equals the real path so the symlink step is skipped at build
-  # time.
-  xcode_major_minor = regex("^[0-9]+\\.[0-9]+", var.xcode_version)
 }
 
 source "tart-cli" "macos_xcode" {
@@ -151,12 +159,17 @@ build {
     ]
   }
 
-  # Stage the .xip inside the VM. SSH transfer of a ~10 GB blob
-  # over Tart's loopback runs in a few minutes on the bare-metal
-  # builder.
+  # Stage the .xips inside the VM, one <slug>.xip per Xcode. SSH
+  # transfer of a ~10 GB blob over Tart's loopback runs in a few
+  # minutes on the bare-metal builder. Each is removed once its Xcode
+  # is installed (`--empty-trash` below).
+  provisioner "shell" {
+    inline = ["mkdir -p /Users/admin/Downloads/xips"]
+  }
+
   provisioner "file" {
-    source      = var.xcode_xip_path
-    destination = "/Users/admin/Downloads/Xcode.xip"
+    source      = "${var.xcode_xip_dir}/"
+    destination = "/Users/admin/Downloads/xips"
   }
 
   # Install Xcode from the staged .xip. `--experimental-unxip`
@@ -172,7 +185,9 @@ build {
   # `-downloadAllPlatforms` pulls iOS / tvOS / watchOS / visionOS
   # simulator runtimes at image build so the first job on a fresh
   # VM doesn't pay the runtime download cost. Matches what
-  # GitHub-hosted's macos-26 image ships.
+  # GitHub-hosted's macos-26 image ships. It is retried: Apple's simulator
+  # catalog fails transiently ("general networking error"), and a bundle
+  # build runs it once per Xcode it adds.
   # `-downloadComponent MetalToolchain` then installs the optional
   # Metal compiler toolchain required by Xcode 26 and newer. It runs
   # without sudo: on Xcode 26.1 a toolchain installed as root is not
@@ -189,19 +204,25 @@ build {
   # the same SSH session ride that cache. Packer shell provisioners
   # are non-interactive — without this, the first `sudo xcodes
   # install` would hang on a password prompt.
+  #
+  # The Xcodes install one after the other: each `--select`s itself,
+  # so the last one in xcode_versions is the image's default.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
       "source ~/.zprofile",
-      "echo 'admin' | sudo -S xcodes install ${var.xcode_version} --experimental-unxip --path /Users/admin/Downloads/Xcode.xip --select --empty-trash",
+      "echo 'admin' | sudo -S true",
+      "for XCODE_VERSION in ${var.xcode_versions}; do",
+      "echo \"Installing Xcode $XCODE_VERSION\"",
+      "sudo xcodes install \"$XCODE_VERSION\" --experimental-unxip --path \"/Users/admin/Downloads/xips/$XCODE_VERSION.xip\" --select --empty-trash",
       "INSTALLED_PATH=$(xcodes select -p)",
       "CONTENTS_DIR=$(dirname \"$INSTALLED_PATH\")",
       "APP_DIR=$(dirname \"$CONTENTS_DIR\")",
-      "sudo mv \"$APP_DIR\" /Applications/Xcode_${var.xcode_version}.app",
-      "sudo xcode-select -s /Applications/Xcode_${var.xcode_version}.app",
+      "sudo mv \"$APP_DIR\" \"/Applications/Xcode_$XCODE_VERSION.app\"",
+      "sudo xcode-select -s \"/Applications/Xcode_$XCODE_VERSION.app\"",
       "sudo xcodebuild -license accept",
       "sudo xcodebuild -runFirstLaunch",
-      "sudo xcodebuild -downloadAllPlatforms",
+      "for attempt in 1 2 3 4 5; do sudo xcodebuild -downloadAllPlatforms && break; [ $attempt -lt 5 ] || exit 1; echo \"downloadAllPlatforms failed (attempt $attempt), retrying\" >&2; sleep 60; done",
       "XCODE_BUILD=$(xcodebuild -version | awk '/^Build version/ {print $3}')",
       "INDEX=$(mktemp)",
       "curl -fsSL https://devimages-cdn.apple.com/downloads/xcode/simulators/index2.dvtdownloadableindex -o \"$INDEX\"",
@@ -210,7 +231,8 @@ build {
       "rm -f \"$INDEX\"",
       "[ -n \"$METAL_BUILD\" ] || { echo \"Apple's downloadable index maps no Metal Toolchain to Xcode build $XCODE_BUILD\" >&2; exit 1; }",
       "xcodebuild -downloadComponent MetalToolchain -buildVersion \"$METAL_BUILD\"",
-      "/usr/bin/xcrun xcresulttool version || (echo 'xcresulttool not reachable after install' >&2 && exit 1)"
+      "/usr/bin/xcrun xcresulttool version || (echo 'xcresulttool not reachable after install' >&2 && exit 1)",
+      "done"
     ]
   }
 
@@ -225,8 +247,11 @@ build {
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
-      "if [ \"${var.xcode_version}\" != \"${local.xcode_major_minor}\" ]; then echo 'admin' | sudo -S ln -sfn /Applications/Xcode_${var.xcode_version}.app /Applications/Xcode_${local.xcode_major_minor}.app; fi",
-      "ls -lhd /Applications/Xcode_${var.xcode_version}*.app /Applications/Xcode_${local.xcode_major_minor}*.app 2>/dev/null || true"
+      "for XCODE_VERSION in ${var.xcode_versions}; do",
+      "MAJOR_MINOR=$(echo \"$XCODE_VERSION\" | grep -oE '^[0-9]+\\.[0-9]+')",
+      "if [ \"$XCODE_VERSION\" != \"$MAJOR_MINOR\" ]; then echo 'admin' | sudo -S ln -sfn \"/Applications/Xcode_$XCODE_VERSION.app\" \"/Applications/Xcode_$MAJOR_MINOR.app\"; fi",
+      "ls -lhd \"/Applications/Xcode_$XCODE_VERSION\"*.app \"/Applications/Xcode_$MAJOR_MINOR\"*.app 2>/dev/null || true",
+      "done"
     ]
   }
 
@@ -250,6 +275,7 @@ build {
     inline = [
       "set -euo pipefail",
       "source ~/.zprofile",
+      "if ${var.bundle}; then echo 'Bundle: developer tools already installed'; exit 0; fi",
       "brew install libimobiledevice ideviceinstaller ios-deploy carthage",
       "brew install xcbeautify swiftformat swiftlint swiftgen licenseplist mint",
       "brew install fastlane cocoapods"
@@ -265,6 +291,7 @@ build {
     inline = [
       "set -euo pipefail",
       "source ~/.zprofile",
+      "if ${var.bundle}; then echo 'Bundle: certificates already installed'; exit 0; fi",
       "cd /tmp",
       "curl -fsSL -o AppleWWDRCAG3.cer https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer",
       "curl -fsSL -o DeveloperIDG2CA.cer https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer",
@@ -293,6 +320,29 @@ build {
       # Xcode tools against the active developer dir.
       "/bin/zsh -lc '/usr/bin/xcrun xcresulttool version'",
       "/bin/zsh -lc '/usr/bin/xcrun metal --version'"
+    ]
+  }
+
+  # Opt-in (warm_simulators): boot the iOS simulators customer jobs use most
+  # once and shut them down, so a job's first boot of one is a warm boot: 12
+  # to 22 s instead of 39 to 47 s to bootstatus on a 4 vCPU VM, and less CPU
+  # in the minutes after.
+  # Last, after every Xcode and its runtimes are in place; devices an earlier
+  # build of the same bundle warmed are skipped. They live in admin's home;
+  # infra/runner-image moves them into runner's. The set and the
+  # measurements are in warm-simulators.sh and AGENTS.md.
+  provisioner "file" {
+    source      = "${path.root}/warm-simulators.sh"
+    destination = "/var/tmp/warm-simulators.sh"
+  }
+
+  provisioner "shell" {
+    environment_vars = ["WARM_DEVICES=${var.warm_simulator_devices}"]
+    inline = [
+      "set -euo pipefail",
+      "if ! ${var.warm_simulators}; then echo 'Simulators: not warmed (warm_simulators is off)'; rm -f /var/tmp/warm-simulators.sh; exit 0; fi",
+      "bash /var/tmp/warm-simulators.sh",
+      "rm -f /var/tmp/warm-simulators.sh"
     ]
   }
 }

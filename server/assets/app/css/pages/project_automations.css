@@ -273,10 +273,6 @@
       }
     }
 
-    .noora-dropdown-item:not([data-selected]) [data-part="right-icon"] svg {
-      visibility: hidden;
-    }
-
     [data-part="slack-action"] {
       display: flex;
       flex: 1;
@@ -470,7 +466,7 @@
     max-height: calc(85vh - 160px);
     overflow: hidden;
 
-    & > .noora-line-divider {
+    & > .noora-content-divider {
       flex-shrink: 0;
     }
 

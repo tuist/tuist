@@ -82,7 +82,7 @@ func TestRankImageLinesGroupsPoolsByTheImageTheyRunNext(t *testing.T) {
 	}
 }
 
-// From 2026-10-24 to 10-28 every BER1 rack runner Pod Pending for over a
+// From 2026-10-24 to 10-28 every alder rack runner Pod Pending for over a
 // minute with most guest slots free waited 3 to 29 minutes on a pull, on a
 // host without its pool's image. With a budget, a host stages the images of
 // the top of the ranking it lacks, whether or not it holds their current
@@ -185,5 +185,19 @@ func TestRankImageLinesKeepsSandboxTemplatesFirst(t *testing.T) {
 	want := []string{img264, img266, img271}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("ranking = %v, want %v: sandbox templates, then floor, then demand", got, want)
+	}
+}
+
+// A bundle's pool follows the catalog like an Xcode's, so its image ranks in
+// the golden budget by its floor and demand.
+func TestRankImageLinesCountsBundles(t *testing.T) {
+	const bundle = "ghcr.io/tuist/tuist-runner@sha256:bundle27"
+	pools := []unstructured.Unstructured{
+		withDemand(bundlePool("macos-ber1-bundle-27", bundle, "bundle-27", "stacked", 0, 0), budgetNow.Add(-time.Hour)),
+		withDemand(catalogPool("macos-ber1-27-1", img271, "27.1", "stacked", 0, 0), budgetNow.Add(-72*time.Hour)),
+	}
+
+	if got, want := rankedNext(t, pools, nil, nil), []string{bundle, img271}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ranking = %v, want %v", got, want)
 	}
 }

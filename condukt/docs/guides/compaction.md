@@ -127,9 +127,9 @@ timeout when its caller must receive the result rather than time out first.
 ## Context-length rejections
 
 Token estimates can admit a request that the provider then rejects for
-exceeding the model's context window. When a native model request fails that
-way and a compactor is configured, Condukt compacts and retries that request
-once, in buffered and streaming runs alike. A streaming request is retried
+exceeding the model's context window or a request-byte cap. When a native model
+request fails that way and a compactor is configured, Condukt compacts and retries
+that request once, in buffered and streaming runs alike. A streaming request is retried
 only if it has not emitted any text or thinking yet. If compaction cannot
 change the history, fails, or the retry is rejected again, the run returns the
 provider's error and a stream emits it. Without a compactor, the error is
@@ -137,12 +137,18 @@ returned as before.
 
 `Condukt.Retry.context_overflow?/1` decides what counts as a context-length
 rejection: HTTP `413`, a `400` whose provider message or error code names an
-exceeded context window, or a stream error event with such a message, such as
-OpenAI's `response.failed`. It recognizes Anthropic, OpenAI, Google (Gemini API
-and Vertex AI), Amazon Bedrock, xAI, Groq, Mistral, and OpenAI-compatible
+exceeded context window or a known request-byte cap, or a stream error event
+with such a message, such as OpenAI's `response.failed`. It recognizes Anthropic,
+OpenAI, Google (Gemini API and Vertex AI), Amazon Bedrock, xAI, Groq, Mistral, and OpenAI-compatible
 servers. It reads only the error's message, code, and type, never the request
 that was sent or input the provider echoes back. Other rejections, such as
 `max_tokens` above the model's output limit, are returned without compaction.
+
+Known request-byte messages include OpenCode Go's HTTP `400`
+`decoded body exceeds 50331648 bytes` (the numeric limit may vary).
+Generic size errors do not qualify. Compaction does not guarantee that a request
+will fit the byte cap: an oversized active prompt or protected image may remain
+too large. The same one-retry bound and original-error behavior apply.
 
 With background compaction, a rejection bypasses the thresholds. A finished
 background result is adopted first, and when it shrinks the history the

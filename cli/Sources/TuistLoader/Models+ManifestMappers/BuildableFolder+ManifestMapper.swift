@@ -52,6 +52,9 @@ extension XcodeGraph.BuildableFolder {
         let allPaths = try await fileSystem
             .manifestGlob(directory: path, include: ["**/*"]).collect()
             .filter { !exclusions.contains($0) }
+            // The glob yields paths in no stable order. Sort them so generated projects (membership exceptions,
+            // companion-bundle partitions) are byte-identical across runs and don't invalidate Xcode's build plan.
+            .sorted()
         let resolvedFiles = try await allPaths
             .concurrentCompactMap { filePath -> BuildableFolderFile? in
                 if filePath.isInOpaqueDirectory { return nil }

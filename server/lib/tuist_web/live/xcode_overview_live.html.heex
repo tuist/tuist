@@ -18,30 +18,24 @@
         label={@analytics_environment_label}
         secondary_text={dgettext("dashboard_projects", "Environment:")}
       >
-        <.dropdown_item
+        <.menu_item
           value="any"
           label={dgettext("dashboard_projects", "Any")}
           patch={"?#{Query.put(@uri.query, "analytics-environment", "any")}"}
-          data-selected={@analytics_environment == "any"}
-        >
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          selected={@analytics_environment == "any"}
+        />
+        <.menu_item
           value="ci"
           label={dgettext("dashboard_projects", "CI")}
           patch={"?#{Query.put(@uri.query, "analytics-environment", "ci")}"}
-          data-selected={@analytics_environment == "ci"}
-        >
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          selected={@analytics_environment == "ci"}
+        />
+        <.menu_item
           value="local"
           label={dgettext("dashboard_projects", "Local")}
           patch={"?#{Query.put(@uri.query, "analytics-environment", "local")}"}
-          data-selected={@analytics_environment == "local"}
-        >
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@analytics_environment == "local"}
+        />
       </.dropdown>
       <.date_picker
         id="analytics-date-range-picker"
@@ -75,15 +69,6 @@
         max={Date.utc_today()}
       >
         <:actions>
-          <.button
-            label={dgettext("dashboard_projects", "Cancel")}
-            variant="secondary"
-            phx-click={
-              JS.dispatch("phx:date-picker-cancel",
-                detail: %{id: "analytics-date-range-picker"}
-              )
-            }
-          />
           <.button
             label={dgettext("dashboard_projects", "Apply")}
             phx-click={
@@ -653,15 +638,13 @@
         label={@bundle_size_selected_app}
         secondary_text={dgettext("dashboard_projects", "App:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={app <- if(@bundle_size_apps.ok?, do: @bundle_size_apps.result, else: [])}
           value={app}
           label={app}
           patch={"?#{Query.put(@uri.query, "bundle-size-app", app)}"}
-          data-selected={@bundle_size_selected_app == app}
-        >
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@bundle_size_selected_app == app}
+        />
       </.dropdown>
       <.date_picker
         id="bundle-size-date-range-picker"
@@ -690,15 +673,6 @@
         max={Date.utc_today()}
       >
         <:actions>
-          <.button
-            label={dgettext("dashboard_projects", "Cancel")}
-            variant="secondary"
-            phx-click={
-              JS.dispatch("phx:date-picker-cancel",
-                detail: %{id: "bundle-size-date-range-picker"}
-              )
-            }
-          />
           <.button
             label={dgettext("dashboard_projects", "Apply")}
             phx-click={
@@ -829,30 +803,24 @@
         label={@builds_environment_label}
         secondary_text={dgettext("dashboard_projects", "Environment:")}
       >
-        <.dropdown_item
+        <.menu_item
           value="any"
           label={dgettext("dashboard_projects", "Any")}
           patch={"?#{Query.put(@uri.query, "builds-environment", "any")}"}
-          data-selected={@builds_environment == "any"}
-        >
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          selected={@builds_environment == "any"}
+        />
+        <.menu_item
           value="ci"
           label={dgettext("dashboard_projects", "CI")}
           patch={"?#{Query.put(@uri.query, "builds-environment", "ci")}"}
-          data-selected={@builds_environment == "ci"}
-        >
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          selected={@builds_environment == "ci"}
+        />
+        <.menu_item
           value="local"
           label={dgettext("dashboard_projects", "Local")}
           patch={"?#{Query.put(@uri.query, "builds-environment", "local")}"}
-          data-selected={@builds_environment == "local"}
-        >
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@builds_environment == "local"}
+        />
       </.dropdown>
       <.date_picker
         id="builds-date-range-picker"
@@ -886,13 +854,6 @@
         max={Date.utc_today()}
       >
         <:actions>
-          <.button
-            label={dgettext("dashboard_projects", "Cancel")}
-            variant="secondary"
-            phx-click={
-              JS.dispatch("phx:date-picker-cancel", detail: %{id: "builds-date-range-picker"})
-            }
-          />
           <.button
             label={dgettext("dashboard_projects", "Apply")}
             phx-click={

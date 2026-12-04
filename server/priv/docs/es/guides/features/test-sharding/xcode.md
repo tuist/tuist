@@ -10,7 +10,7 @@
 > [!IMPORTANT]
 > **Requisitos**
 >
-> - <.localized_link href="/guides/features/test-insights/xcode">Análisis de tests de Xcode</.localized_link> configurado. La fragmentación usa los tiempos de los últimos 30 días de análisis de tests para equilibrar los shards y, sin estos datos, cada shard se ejecuta como si la suite fuera desconocida.
+> - <.localized_link href="/guides/features/test-insights/xcode">Análisis de tests de Xcode</.localized_link> configurado. La fragmentación utiliza los tiempos de los análisis de tests de los últimos 30 días para equilibrar los shards; sin estos análisis, cada shard se ejecuta como si la suite fuera desconocida.
 
 La fragmentación de tests para proyectos de Xcode usa `tuist xcodebuild build-for-testing` para crear un plan de shards y `tuist xcodebuild test` para ejecutar cada shard.
 
@@ -18,12 +18,12 @@ La fragmentación de tests para proyectos de Xcode usa `tuist xcodebuild build-f
 
 La fragmentación de tests sigue un flujo de trabajo en dos fases:
 
-1. **Fase de compilación:** Tuist lee los módulos de test del archivo `.xctestrun` generado y crea un **plan de shards** en el servidor. El servidor usa datos históricos de tiempos de ejecución de los últimos 30 días para distribuir los tests entre los shards, de modo que cada shard tarde aproximadamente lo mismo. La fase de compilación genera una **matriz de shards** que tu sistema de CI usa para lanzar runners en paralelo.
+1. **Fase de compilación:** Tuist lee los módulos de test del archivo `.xctestrun` generado y crea un **plan de shards** en el servidor. El servidor utiliza datos históricos de tiempos de ejecución de tests de los últimos 30 días para distribuir los tests entre los shards, de modo que cada shard tarde aproximadamente lo mismo. La fase de compilación genera una **matriz de shards** que tu sistema de CI utiliza para lanzar runners en paralelo.
 2. **Fase de test:** Cada runner de integración continua recibe un **índice de shard** y el **identificador exacto del plan de shards**, y luego ejecuta la selección de tests de ese plan.
 
-Con granularidad por suite, el servidor usa las suites que las ejecuciones recientes de CI en tu rama reportaron para cada módulo en el `.xctestrun` actual, recurriendo a la rama predeterminada del proyecto para los módulos sin historial en la rama. Combinar varias ejecuciones mantiene las suites que una ejecución fragmentada o selectiva dejó fuera del informe más reciente.
+Con granularidad de suite, el servidor utiliza las suites que las ejecuciones recientes de CI en tu rama reportaron para cada módulo en el `.xctestrun` actual, recurriendo a la rama predeterminada del proyecto para los módulos sin historial en la rama. Combinar varias ejecuciones mantiene las suites que una ejecución fragmentada o selectiva dejó fuera del último informe.
 
-Cuando se usa `--shard-granularity suite`, Tuist equilibra las suites conocidas entre la cantidad de shards solicitada y usa el último shard como comodín. Por ejemplo, `--shard-total 5` produce índices de shard del `0` al `4`, siendo el índice de shard `4` el comodín. Los shards normales se ejecutan con `-only-testing` para sus suites asignadas. El último shard se ejecuta sin `-only-testing` y pasa `-skip-testing` para cada suite asignada a los shards anteriores, de modo que ejecuta sus suites planificadas más las suites recién añadidas o las que faltan en el inventario histórico. La granularidad por módulo no necesita un comodín porque el archivo `.xctestrun` proporciona la lista de módulos.
+Cuando se usa `--shard-granularity suite`, Tuist equilibra las suites conocidas entre el número de shards solicitado y utiliza el último shard como comodín. Por ejemplo, `--shard-total 5` produce índices de shard del `0` al `4`, siendo el índice de shard `4` el comodín. Los shards normales se ejecutan con `-only-testing` para sus suites asignadas. El último shard se ejecuta sin `-only-testing` y pasa `-skip-testing` para cada suite asignada a los shards anteriores, por lo que ejecuta sus suites planificadas más las suites recién añadidas o las que faltan en el inventario histórico. La granularidad de módulo no necesita un comodín porque el archivo `.xctestrun` proporciona la lista de módulos.
 
 ## Fase de compilación {#build-phase}
 
@@ -38,8 +38,8 @@ tuist xcodebuild build-for-testing \
 
 Este comando:
 1. Compila tus tests con `xcodebuild build-for-testing`
-2. Crea un plan de shards en el servidor de Tuist usando datos históricos de tiempos
-3. Sube el bundle `.xctestproducts` o escribe un archivo de shard para que lo usen los runners de shards
+2. Crea un plan de shards en el servidor de Tuist utilizando datos históricos de tiempos
+3. Sube el bundle `.xctestproducts` o escribe un archivo de shard para que lo utilicen los runners de shards
 4. Genera una matriz de shards para tu sistema de CI
 
 <!-- @snippet: ./_xcode-build-options -->
@@ -62,7 +62,7 @@ tuist xcodebuild test \
 
 ### GitHub Actions {#github-actions}
 
-Usa una estrategia de matriz para ejecutar shards en paralelo:
+Utiliza una estrategia de matriz para ejecutar shards en paralelo:
 
 ```yaml
 name: Tests
@@ -331,7 +331,7 @@ workflows:
 
 ### Bitrise {#bitrise}
 
-En Bitrise, Tuist escribe `.tuist-shard-matrix.json` (incluyendo `shard_plan_id`) en el `BITRISE_DEPLOY_DIR`, haciéndolo disponible como artefacto de compilación para etapas posteriores del pipeline. Cada workflow de test extrae el ID del plan del artefacto descargado usando `envman` para que llegue al entorno del comando de test:
+En Bitrise, Tuist escribe `.tuist-shard-matrix.json` (incluyendo `shard_plan_id`) en el `BITRISE_DEPLOY_DIR`, haciéndolo disponible como artefacto de compilación para las etapas posteriores del pipeline. Cada workflow de test extrae el ID del plan del artefacto descargado usando `envman` para que llegue al entorno del comando de test:
 
 ```yaml
 # bitrise.yml
@@ -436,15 +436,15 @@ tuist xcodebuild test \
 ```
 
 > [!IMPORTANT]
-> Usa una ruta única por ejecución de workflow (por ejemplo, incluye el ID de la ejecución de CI) para evitar colisiones entre ejecuciones concurrentes. También debes limpiar los productos de test cuando finalice el sharding para evitar acumular datos obsoletos en el volumen.
+> Usa una ruta única por ejecución de workflow (por ejemplo, incluye el ID de la ejecución de CI) para evitar colisiones entre ejecuciones concurrentes. También deberías limpiar los productos de test cuando finalice el sharding para evitar acumular datos obsoletos en el volumen.
 
 | Flag | Variable de entorno | Descripción |
 |------|---------------------|-------------|
-| `--shard-skip-upload` | `TUIST_TEST_SHARD_SKIP_UPLOAD` | Omitir la subida del bundle de productos de test al almacenamiento remoto |
+| `--shard-skip-upload` | `TUIST_TEST_SHARD_SKIP_UPLOAD` | Omite la subida del bundle de productos de test al almacenamiento remoto |
 
 ## Artefactos autogestionados {#self-managed-artifacts}
 
-Si tu proveedor de CI ya tiene pasos para subir y descargar artefactos, puedes dejar que Tuist gestione el archivado y la extracción mientras tu CI se encarga del transporte.
+Si tu proveedor de CI ya tiene pasos de subida y descarga de artefactos, puedes dejar que Tuist gestione el archivado y la extracción mientras tu CI se encarga del transporte.
 
 1. En la **fase de compilación**, pasa `--shard-archive-path` para que Tuist escriba su archivo optimizado de shards localmente en lugar de subir los productos de test:
 

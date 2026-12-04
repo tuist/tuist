@@ -106,7 +106,7 @@ Tuist GmbH shall implement and maintain at least the following monitoring tools:
 
 ### 8. Documentation and Reporting
 
-- **Traffic Reports**: Monthly network traffic summary reports shall be generated and reviewed by IT management.
+- **Traffic Reports**: Monthly network traffic summary reports shall be generated and reviewed by the CTO.
 - **Incident Documentation**: All traffic-related security incidents shall be documented according to the Incident Response Management policy.
 - **Trend Analysis**: Quarterly trend analysis reports shall be generated to identify long-term patterns.
 - **Annual Assessment Report**: An annual comprehensive assessment of network traffic management shall be documented.
@@ -126,7 +126,7 @@ To demonstrate compliance with this policy, Tuist GmbH shall maintain the follow
 
 ## Roles and Responsibilities
 
-### IT Manager/Security Lead
+### Chief Technology Officer (CTO)
 - Overall responsibility for implementation of this policy
 - Review of network traffic reports and assessments
 - Approval of changes to monitoring thresholds and alerting rules

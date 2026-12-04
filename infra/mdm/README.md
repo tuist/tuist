@@ -1,6 +1,6 @@
 # Fleet MDM runbook
 
-Self-hosted Apple MDM for the Mac runner fleet (BER1 rack program). The
+Self-hosted Apple MDM for the Mac runner fleet (alder rack program). The
 footprint is deliberately tiny: enroll zero-touch through Apple Business
 Manager automated device enrollment, create the service account, install
 the fleet SSH key, enable Remote Login, allow USB accessories — then get
@@ -141,6 +141,18 @@ files. Leave `push-topic`, `svc-account-password-hash-b64`, and
 `bootstrap-pkg-b64` empty for now; they are produced by the ceremonies
 below. After any 1Password change, re-run the deploy workflow (ESO
 refreshes hourly but pods only pick up new values on restart).
+
+### Backup key
+
+The CNPG cluster archives to `s3://tuist-prod-pg-backups/mdm` with a Tigris
+key of its own, the `MDM_PG_BACKUP` item (fields `access_key_id`,
+`secret_access_key`) in `tuist-k8s-production`. The chart refuses the shared
+`S3_BACKUP_CREDENTIALS`, which covers the whole bucket, the server's customer
+backups included. Create the key exactly as in
+[`infra/helm/symptoms/README.md`](../helm/symptoms/README.md#backup-key)
+("Backup key"), with `mdm` in place of `symptoms` and `prod` as the
+environment, before the next MDM deploy: until the item exists the backup
+ExternalSecret fails and WAL archiving stops.
 
 ### 1. APNs MDM push certificate (yearly!)
 

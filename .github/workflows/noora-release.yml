@@ -24,7 +24,7 @@ concurrency:
 
 env:
   MISE_GITHUB_TOKEN: ${{ github.token }}
-  GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
+  GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
   check:
@@ -37,7 +37,7 @@ jobs:
       next-version: ${{ steps.check.outputs.noora-next-version }}
       next-version-number: ${{ steps.check.outputs.noora-next-version-number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - uses: ./.github/actions/mise
@@ -55,7 +55,7 @@ jobs:
     runs-on: tuist-linux
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - uses: ./.github/actions/mise-install
@@ -89,10 +89,15 @@ jobs:
     if: needs.check.outputs.should-release == 'true'
     runs-on: tuist-linux
     timeout-minutes: 30
+    # Publishes with Hex Workload Identity: hex.pm trusts this workflow file in
+    # the main-only hex-publish environment and hands out a 15-minute token for
+    # this package only. No HEX_API_KEY may be set, or Hex uses it instead.
+    environment: hex-publish
     permissions:
       contents: write
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - uses: ./.github/actions/mise-install
@@ -139,12 +144,13 @@ jobs:
       # release creation is interrupted.
       - name: Publish to hex.pm
         working-directory: noora
-        run: mix hex.publish --yes --replace
-        env:
-          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
+        run: |
+          # Workload Identity needs Hex 2.6 or later.
+          mix local.hex --force
+          mix hex.publish --yes --replace
 
       - name: Create Noora GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           draft: false
           repository: tuist/tuist
@@ -155,5 +161,3 @@ jobs:
             hex.pm: https://hex.pm/packages/noora/${{ needs.check.outputs.next-version-number }}
 
             ${{ steps.release-notes.outputs.RELEASE_NOTES }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}

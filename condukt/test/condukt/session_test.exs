@@ -4,6 +4,7 @@ defmodule Condukt.SessionTest do
   alias Condukt.Message
   alias Condukt.SessionStore.Memory
   alias Condukt.SessionStore.Snapshot
+  alias Condukt.Test.Images
   alias Condukt.Test.LLMProvider
   alias ReqLLM.ToolCall
 
@@ -106,6 +107,133 @@ defmodule Condukt.SessionTest do
 
       assert {:error, {:session_exit, :timeout}} =
                Condukt.Session.run(pid, "go", timeout: 1)
+    end
+  end
+
+  describe "image_policy" do
+    test "prepares input, corrects MIME, and omits malformed siblings without losing text" do
+      {model, model_id} = LLMProvider.model([LLMProvider.text_response("seen")])
+
+      pid =
+        start_supervised!(
+          {ConfigAgent, model: model, image_policy: Images.policy(self()), load_project_instructions: false}
+        )
+
+      wide = Images.attachment(Images.png(9001, 1))
+      normal = %{Images.attachment() | media_type: "image/jpeg"}
+      malformed = %{media_type: "image/png", data: "%%%invalid%%%"}
+      truncated = Images.attachment(<<137, "PNG\r\n", 26, "\n">>)
+
+      assert {:ok, "seen"} = Condukt.run(pid, "inspect these", images: [wide, malformed, normal, truncated])
+      assert [message, _answer] = Condukt.history(pid)
+      assert message.content =~ "inspect these"
+      assert message.content =~ "Image omitted"
+      assert message.content =~ "2x1"
+      refute message.content =~ "decoder details"
+      assert [fitted, corrected] = message.images
+      assert fitted.data == Base.encode64(Images.png(2, 1))
+      assert corrected.data == normal.data
+      assert corrected.media_type == "image/png"
+
+      assert_receive {LLMProvider, :request, ^model_id, context, _}
+      assert %ReqLLM.Message{content: [_text, first_image, second_image]} = List.last(context.messages)
+      assert first_image.url == "data:image/png;base64,#{fitted.data}"
+      assert second_image.url == "data:image/png;base64,#{normal.data}"
+    end
+
+    test "bounds outputs even when a decoder ignores byte, dimension or pixel limits" do
+      normal = Images.png(2, 3)
+      limits = [max_base64_bytes: byte_size(Base.encode64(normal)), max_width: 2, max_height: 3, max_pixels: 6]
+
+      for {extra_limits, result} <- [
+            {[], {:ok, normal, "image/png", %{width: 2, height: 3}}},
+            {[max_base64_bytes: byte_size(Base.encode64(normal)) - 1],
+             {:ok, normal, "image/png", %{width: 2, height: 3}}},
+            {[max_input_bytes: byte_size(normal) - 1], {:ok, normal, "image/png", %{width: 2, height: 3}}},
+            {[], {:ok, normal, "image/png", %{width: 3, height: 2}}},
+            {[max_pixels: 5], {:ok, normal, "image/png", %{width: 2, height: 3}}},
+            {[], {:ok, "not an image", "image/png", %{width: 2, height: 3}}},
+            {[], {:ok, normal, "image/jpeg", %{width: 2, height: 3}}}
+          ] do
+        policy = Images.policy(self(), Keyword.merge(limits, extra_limits) ++ [prepare: {Images, :return, [result]}])
+        {model, _} = LLMProvider.model([LLMProvider.text_response("ok")])
+        {:ok, pid} = ConfigAgent.start_link(model: model, image_policy: policy, load_project_instructions: false)
+        assert {:ok, "ok"} = Condukt.run(pid, "inspect", images: [Images.attachment(normal)])
+        [message, _] = Condukt.history(pid)
+
+        if extra_limits == [] and result == {:ok, normal, "image/png", %{width: 2, height: 3}} do
+          assert [image] = message.images
+          assert image.data == Base.encode64(normal)
+        else
+          assert message.images == []
+          assert message.content =~ "Image omitted"
+        end
+
+        GenServer.stop(pid)
+      end
+    end
+
+    @tag capture_log: true
+    test "decoder exceptions, exits and timeouts omit images and leave the session usable" do
+      for mode <- [:raise, :kill, {:wait, self()}] do
+        policy = Images.policy(self(), prepare: {Images, :fail, [mode]}, timeout: 10)
+        {model, _} = LLMProvider.model([LLMProvider.text_response("ok"), LLMProvider.text_response("next")])
+        {:ok, pid} = ConfigAgent.start_link(model: model, image_policy: policy, load_project_instructions: false)
+        assert {:ok, "ok"} = Condukt.run(pid, "inspect", images: [Images.attachment()])
+        [message, _] = Condukt.history(pid)
+        assert message.images == []
+        assert message.content =~ "Image omitted"
+        refute message.content =~ "private decoder"
+        assert {:ok, "next"} = Condukt.run(pid, "continue")
+
+        if match?({:wait, _}, mode) do
+          assert_receive {:preparer_waiting, worker}
+          refute Process.alive?(worker)
+        end
+
+        GenServer.stop(pid)
+      end
+    end
+
+    test "reserves image count and byte budgets across conversation history" do
+      normal = Images.attachment()
+
+      for limits <- [[max_images: 2, max_total_base64_bytes: byte_size(normal.data)], [max_images: 1]] do
+        policy = Images.policy(self(), limits)
+        {model, _} = LLMProvider.model([LLMProvider.text_response("first"), LLMProvider.text_response("second")])
+        {:ok, pid} = ConfigAgent.start_link(model: model, image_policy: policy, load_project_instructions: false)
+        assert {:ok, "first"} = Condukt.run(pid, "one", images: [normal, normal])
+        assert {:ok, "second"} = Condukt.run(pid, "two", images: [normal])
+        assert [first, _, second, _] = Condukt.history(pid)
+        assert length(first.images) == 1
+        assert second.images == []
+        assert second.content =~ "Image omitted"
+        GenServer.stop(pid)
+      end
+    end
+
+    test "aborting preparation cancels the decoder without storing the input" do
+      policy = Images.policy(self(), prepare: {Images, :fail, [{:wait, self()}]})
+      {model, _} = LLMProvider.model([LLMProvider.text_response("next")])
+      pid = start_supervised!({ConfigAgent, model: model, image_policy: policy, load_project_instructions: false})
+      running = Task.async(fn -> Condukt.run(pid, "inspect", images: [Images.attachment()]) end)
+      assert_receive {:preparer_waiting, worker}, 1000
+      monitor = Process.monitor(worker)
+      assert :ok = Condukt.abort(pid)
+      assert {:error, :aborted} = Task.await(running)
+      assert_receive {:DOWN, ^monitor, :process, ^worker, _}, 1000
+      assert Condukt.history(pid) == []
+      assert {:ok, "next"} = Condukt.run(pid, "continue")
+    end
+
+    test "rejects invalid configuration and leaves images unchanged when no policy is set" do
+      assert {:error, :invalid_image_policy} = ConfigAgent.start_link(image_policy: [])
+      assert {:error, :invalid_image_policy} = ConfigAgent.start_link(image_policy: Images.policy(self(), timeout: 0))
+      {model, _} = LLMProvider.model([LLMProvider.text_response("legacy")])
+      pid = start_supervised!({ConfigAgent, model: model, load_project_instructions: false})
+      image = %{media_type: "image/png", data: "invalid but previously accepted"}
+      assert {:ok, "legacy"} = Condukt.run(pid, "unchanged", images: [image])
+      assert [%Message{content: "unchanged", images: [^image]}, _] = Condukt.history(pid)
     end
   end
 
@@ -216,6 +344,86 @@ defmodule Condukt.SessionTest do
       events = pid |> Condukt.stream("go") |> Enum.to_list()
       assert {:error, {:turn_crashed, :boom}} = List.last(events)
       assert Condukt.history(pid) == []
+    end
+  end
+
+  describe "gateway stream failures" do
+    for {mode, attempts, recovered?} <- [
+          {:preoutput, 2, true},
+          {:text, 1, false},
+          {:thinking, 1, false},
+          {:disabled, 1, false},
+          {:exhausted, 3, false},
+          {:nontransient, 1, false}
+        ] do
+      @tag mode: mode, attempts: attempts, recovered?: recovered?
+      test "#{mode} preserves retry and output boundaries", %{mode: mode, attempts: attempts, recovered?: recovered?} do
+        test_pid = self()
+        reason = if mode == :nontransient, do: "invalid API key", else: "upstream_error: upstream SSE stream failed"
+
+        prefix =
+          case mode do
+            :text -> [%{"choices" => [%{"index" => 0, "delta" => %{"content" => "partial"}}]}]
+            :thinking -> [%{"choices" => [%{"index" => 0, "delta" => %{"reasoning" => "partial thought"}}]}]
+            _ -> []
+          end
+
+        # A failed response must not dispatch even a fully assembled tool delta.
+        tool_delta = %{
+          "choices" => [
+            %{
+              "index" => 0,
+              "delta" => %{
+                "tool_calls" => [
+                  %{
+                    "index" => 0,
+                    "id" => "call-1",
+                    "type" => "function",
+                    "function" => %{"name" => "effect", "arguments" => "{}"}
+                  }
+                ]
+              }
+            }
+          ]
+        }
+
+        failure = {:stream, prefix ++ [tool_delta, %{"error" => %{"message" => reason}}]}
+        failures = List.duplicate(failure, if(mode == :exhausted, do: 3, else: 1))
+        {model, model_id} = LLMProvider.model(failures ++ [LLMProvider.stream_response([{:text, "recovered"}])])
+
+        tool =
+          Condukt.tool(
+            name: "effect",
+            description: "effect",
+            parameters: %{type: "object", properties: %{}},
+            call: fn _, _ ->
+              send(test_pid, :unexpected_effect)
+              {:ok, "effect"}
+            end
+          )
+
+        retry = if mode == :disabled, do: false, else: [max_attempts: 3, base_delay_ms: 1, max_delay_ms: 1]
+
+        pid =
+          start_supervised!({ConfigAgent, model: model, tools: [tool], retry: retry, load_project_instructions: false})
+
+        events = Condukt.stream(pid, "go") |> Enum.to_list()
+        text = for {:text, chunk} <- events, into: "", do: chunk
+
+        if recovered? do
+          assert text == "recovered"
+          refute Enum.any?(events, &match?({:error, _}, &1))
+        else
+          assert {:error, reason} in events
+          assert text == if(mode == :text, do: "partial", else: "")
+        end
+
+        if mode == :thinking, do: assert({:thinking, "partial thought"} in events)
+
+        for _ <- 1..attempts, do: assert_receive({LLMProvider, :stream_request, ^model_id, _, _})
+        refute_receive {LLMProvider, :stream_request, ^model_id, _, _}, 20
+        refute_received :unexpected_effect
+      end
     end
   end
 
@@ -1525,14 +1733,18 @@ defmodule Condukt.SessionTest do
       @tag mode: mode
       test "#{mode} abort interrupts retry backoff without another provider request", %{mode: mode} do
         test_pid = self()
-        error = {:error, %ReqLLM.Error.API.Request{status: 503, reason: "overloaded"}}
+
+        error =
+          if mode == :stream,
+            do: {:error, "upstream_error: upstream SSE stream failed"},
+            else: {:error, %ReqLLM.Error.API.Request{status: 503, reason: "overloaded"}}
 
         retry = [
           base_delay_ms: 5_000,
           max_delay_ms: 5_000,
-          classify: fn _reason ->
+          classify: fn reason ->
             send(test_pid, {:backoff, self()})
-            :retry
+            Condukt.Retry.default_classify(reason)
           end
         ]
 

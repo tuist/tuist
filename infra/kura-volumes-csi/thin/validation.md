@@ -807,9 +807,7 @@ replacement, but neither proves the destination received the final writes on
 old connections. Closing a PUT response can send its following GET to the new
 replica ahead of asynchronous replication. A correct live-write handoff needs
 an explicit destination-bound completion barrier coordinated with write
-admission/serving ownership, not a longer sleep or client retry. Existing
-positive-fence handover is a separate protocol and was not activated by this
-legacy migration fixture. Do not claim that the connection-cohort receipt is a
+admission/serving ownership, not a longer sleep or client retry. Do not claim that the connection-cohort receipt is a
 data-transfer receipt or that this rehearsal qualifies zero-error migration.
 
 The live key path used **`tuist_root`**, with projected-token/node/account

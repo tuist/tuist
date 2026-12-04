@@ -2,7 +2,7 @@
 {
   "title": "Kod",
   "titleTemplate": ":title · Katkıda Bulunanlar · Tuist",
-  "description": "Bir Tuist bileşeni seçin ve üzerinde yerel olarak nasıl çalışılacağını öğrenin."
+  "description": "Bir Tuist bileşeni seçin ve yerel ortamınızda nasıl üzerinde çalışacağınızı öğrenin."
 }
 ---
 # Kod {#code}

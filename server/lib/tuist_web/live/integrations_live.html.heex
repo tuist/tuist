@@ -203,7 +203,7 @@
           <:header_icon>
             <.folder />
           </:header_icon>
-          <.line_divider />
+          <.content_divider />
           <.alert
             :if={Phoenix.Flash.get(@flash, :error)}
             id="add-connection-error"
@@ -224,7 +224,7 @@
               <:icon>
                 <.brand_tuist />
               </:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={project <- get_available_projects(assigns)}
                 value={Integer.to_string(project.id)}
                 label={project.name}
@@ -252,7 +252,7 @@
               <:icon>
                 <.brand_github />
               </:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={repo <- get_available_repositories(assigns)}
                 value={repo.full_name}
                 label={repo.full_name}
@@ -261,7 +261,7 @@
               />
             </.dropdown>
           </div>
-          <.line_divider />
+          <.content_divider />
           <:footer>
             <.modal_footer>
               <:action>
@@ -369,7 +369,7 @@
             />
           </:trigger>
           <:header_icon><.folder /></:header_icon>
-          <.line_divider />
+          <.content_divider />
           <.origin_repository_status result={@origin_details} />
           <.alert
             :if={@origin_error}
@@ -407,7 +407,7 @@
               label={origin_namespace_label(assigns, @selected_origin_installation_id)}
             >
               <:icon><.git_branch /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={installation <- @origin_installations}
                 value={installation.id}
                 label={origin_namespace_label(assigns, installation.id)}
@@ -424,7 +424,7 @@
               }
             >
               <:icon><.brand_tuist /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={project <- get_available_projects(assigns)}
                 value={Integer.to_string(project.id)}
                 label={project.name}
@@ -445,7 +445,7 @@
               }
             >
               <:icon><.git_branch /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={repository <- get_available_origin_repositories(assigns)}
                 value={repository.full_name}
                 label={repository.full_name}
@@ -454,7 +454,7 @@
               />
             </.dropdown>
           </div>
-          <.line_divider />
+          <.content_divider />
           <:footer>
             <.modal_footer>
               <:action>
@@ -528,7 +528,7 @@
               {attrs}
             />
           </:trigger>
-          <.line_divider />
+          <.content_divider />
           <div data-part="connect-gitlab">
             <.alert
               :if={@gitlab_error}
@@ -751,7 +751,7 @@
                 {attrs}
               />
             </:trigger>
-            <.line_divider />
+            <.content_divider />
             <div data-part="connect-buildkite">
               <.alert
                 :if={@buildkite_form_error}
@@ -785,7 +785,7 @@
                 show_required
               />
             </div>
-            <.line_divider />
+            <.content_divider />
             <:footer>
               <.modal_footer>
                 <:action>
@@ -861,7 +861,7 @@
             />
           </:trigger>
           <:header_icon><.folder /></:header_icon>
-          <.line_divider />
+          <.content_divider />
           <div :if={@entire_repositories.loading} role="status">
             {dgettext("dashboard_integrations", "Loading Entire repositories…")}
           </div>
@@ -883,7 +883,7 @@
               }
             >
               <:icon><.brand_tuist /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={project <- entire_available_projects(assigns)}
                 value={to_string(project.id)}
                 label={project.name}
@@ -907,7 +907,7 @@
               }
             >
               <:icon><.folder /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={repository <- entire_available_repositories(assigns)}
                 value={entire_repository_key(repository)}
                 label={repository.name}
@@ -916,7 +916,7 @@
               />
             </.dropdown>
           </div>
-          <.line_divider />
+          <.content_divider />
           <:footer>
             <.modal_footer>
               <:action>
@@ -963,14 +963,14 @@
             id={"entire-connection-actions-#{connection.id}"}
             label={dgettext("dashboard_integrations", "Manage")}
           >
-            <.dropdown_item
+            <.menu_item
               label={dgettext("dashboard_integrations", "Remove connection")}
               value="remove"
               phx-click="delete-entire-connection"
               phx-value-connection_id={connection.id}
             >
-              <:left_icon><.trash /></:left_icon>
-            </.dropdown_item>
+              <:icon><.trash /></:icon>
+            </.menu_item>
           </.inline_dropdown>
         </div>
       </.card_section>
@@ -1023,7 +1023,7 @@
               {attrs}
             />
           </:trigger>
-          <.line_divider />
+          <.content_divider />
           <div data-part="connect-bitrise">
             <.alert
               :if={@bitrise_error}

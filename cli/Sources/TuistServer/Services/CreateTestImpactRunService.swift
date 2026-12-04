@@ -65,7 +65,13 @@ public struct CreateTestImpactRunService: CreateTestImpactRunServicing {
             dirty = isDirty ? true : nil
             if let files {
                 changedFiles = files.sorted { $0.path < $1.path }.prefix(changedFilesLimit).map {
-                    .init(affected_modules: $0.affectedModules, blob: $0.blob, path: $0.path, status: $0.status)
+                    .init(
+                        affected_modules: $0.affectedModules,
+                        blob: $0.blob,
+                        dirty: $0.dirty ? true : nil,
+                        path: $0.path,
+                        status: $0.status
+                    )
                 }
                 changedFilesCount = files.count
             }
@@ -91,6 +97,8 @@ public struct CreateTestImpactRunService: CreateTestImpactRunServicing {
             modules: modules,
             parent_shas: request.parentSHAs.isEmpty ? nil : request.parentSHAs,
             platform: request.platform,
+            scope: request.scope,
+            tracked_files: request.trackedFiles.isEmpty ? nil : request.trackedFiles,
             xcode: hasScope ? .init(destination: request.destination, scheme: request.scheme, test_plan: request.testPlan) : nil
         )
     }

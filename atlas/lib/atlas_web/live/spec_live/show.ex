@@ -124,7 +124,7 @@ defmodule AtlasWeb.SpecLive.Show do
               label={status_label(@spec.status)}
               on_select="change_status"
             >
-              <.dropdown_item
+              <.menu_item
                 :for={status <- Spec.statuses()}
                 value={to_string(status)}
                 label={status_label(status)}

@@ -222,6 +222,52 @@ func TestUploadAndDownload(t *testing.T) {
 	}
 }
 
+func TestPacedUploadSpreadsItsPartsAndStopsWithItsContext(t *testing.T) {
+	store := &fakeStore{parts: map[int][]byte{}}
+	server := httptest.NewServer(http.HandlerFunc(store.handler))
+	defer server.Close()
+
+	// Four 1 KiB parts at 8 KiB/s: each books 125 ms, so the last one
+	// starts no sooner than 375 ms after the first.
+	payload := bytes.Repeat([]byte("abcdefgh"), 512)
+	up, err := NewUploader(context.Background(), server.Client(), partURLs(server.URL, 4), 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up.Pace(8192)
+	start := time.Now()
+	if _, err := up.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := up.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 375*time.Millisecond {
+		t.Fatalf("four paced parts took %v", elapsed)
+	}
+	if !bytes.Equal(store.object(), payload) {
+		t.Fatal("pacing must not change what is stored")
+	}
+
+	// One byte per second would take hours: a cancelled archive (a resume)
+	// must not wait out its pace.
+	ctx, cancel := context.WithCancel(context.Background())
+	up, err = NewUploader(ctx, server.Client(), partURLs(server.URL, 2), 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up.Pace(1)
+	time.AfterFunc(50*time.Millisecond, cancel)
+	start = time.Now()
+	_, err = up.Write(make([]byte, 2048))
+	if closeErr := up.Close(); err == nil {
+		err = closeErr
+	}
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 5*time.Second {
+		t.Fatalf("got %v after %v", err, time.Since(start))
+	}
+}
+
 func TestUploadRefusesToOutgrowItsParts(t *testing.T) {
 	store := &fakeStore{parts: map[int][]byte{}}
 	server := httptest.NewServer(http.HandlerFunc(store.handler))
@@ -257,9 +303,9 @@ func TestTransportErrorsNeverCarryTheSignedURL(t *testing.T) {
 }
 
 func TestSegmentedDownloadFetchesInParallelAndRetriesASegment(t *testing.T) {
-	segment, streams, backoff := downloadSegment, downloadStreams, getRetryBackoff
-	downloadSegment, downloadStreams, getRetryBackoff = 1000, 3, time.Millisecond
-	t.Cleanup(func() { downloadSegment, downloadStreams, getRetryBackoff = segment, streams, backoff })
+	segment, streams, backoff := downloadSegment, DownloadStreams, getRetryBackoff
+	downloadSegment, DownloadStreams, getRetryBackoff = 1000, 3, time.Millisecond
+	t.Cleanup(func() { downloadSegment, DownloadStreams, getRetryBackoff = segment, streams, backoff })
 
 	object := make([]byte, 10_500)
 	for i := range object {

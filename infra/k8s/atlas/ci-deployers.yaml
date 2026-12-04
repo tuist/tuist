@@ -1,0 +1,35 @@
+# RBAC for the GitHub Actions deployer of the Atlas workload cluster. See
+# infra/k8s/ci-deployers.md.
+#
+# CI holds no Kubernetes credential: atlas-release.yml presents a short-lived
+# GitHub OIDC token, accepted through the githubActionsOIDC* variables in
+# infra/k8s/clusters/workloads/atlas/cluster.yaml, and authenticates as group
+# `github-actions:workflow:atlas-release.yml`.
+#
+# Still cluster-admin: the Atlas chart renders cluster-scoped objects (the
+# atlas-agents Namespace and the agent sandbox ClusterRoles), and the platform
+# charts on this cluster are maintained through the same identity. Narrowing
+# it means splitting those out of the release.
+#
+# Applied by a person with the cluster's admin kubeconfig:
+#
+#   kubectl apply -f infra/k8s/atlas/ci-deployers.yaml
+#
+# It replaces the github-actions-deployer ServiceAccount and its long-lived
+# token Secret; deleting those is a rollout step.
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: atlas-production
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: atlas-ci-cluster-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:atlas-release.yml"}

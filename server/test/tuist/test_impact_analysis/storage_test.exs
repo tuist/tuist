@@ -39,7 +39,7 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
       assert Storage.get_diff(project.id, "merge", "other") == {:error, :not_found}
     end
 
-    test "keeps the first 5,000 files and the diff's total size", %{project: project} do
+    test "keeps every file and the diff's total size", %{project: project} do
       files = for index <- 1..5_001, do: %{path: "File#{index}.swift", status: "A", blob: "b#{index}"}
 
       :ok =
@@ -52,7 +52,7 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
         })
 
       assert {:ok, diff} = Storage.get_diff(project.id, "head", "base")
-      assert length(diff.changed_files) == 5_000
+      assert length(diff.changed_files) == 5_001
       assert diff.changed_files_count == 7_000
     end
   end
@@ -167,6 +167,37 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
 
       assert %{test_impact_run_id: ^run_id} =
                IngestRepo.one(from(t in Test.query(), where: t.project_id == ^project.id and t.id == ^id))
+    end
+  end
+
+  # The test configuration splits parameters every 2,000 bytes, so these lists
+  # travel as several parameters, as a large project's paths and blobs do.
+  describe "array parameters" do
+    test "a list past the parameter size reaches ClickHouse whole and in order" do
+      values = for i <- 1..200, do: {"server/lib/tuist/file_#{i}.ex", "blob#{i}"}
+      {sql, params} = Storage.array_param("head", "Array(Tuple(String, String))", values)
+
+      assert map_size(params) > 1
+
+      assert %{rows: rows} = Storage.query!("SELECT t.1, t.2 FROM (SELECT arrayJoin(#{sql}) AS t)", params)
+      assert rows == Enum.map(values, &Tuple.to_list/1)
+    end
+
+    test "a joined list past the parameter size reaches ClickHouse whole and in order" do
+      values = for i <- 1..200, do: "2026-11-30:#{i}:#{rem(i, 3)}"
+      {sql, params} = Storage.joined_param("sets", values)
+
+      assert map_size(params) > 1
+      assert %{rows: rows} = Storage.query!("SELECT arrayJoin(#{sql})", params)
+      assert rows == Enum.map(values, &[&1])
+    end
+
+    test "an empty list binds an empty array" do
+      {sql, params} = Storage.array_param("ids", "Array(UUID)", [])
+      assert %{rows: [[0]]} = Storage.query!("SELECT length(#{sql})", params)
+
+      {sql, params} = Storage.joined_param("sets", [])
+      assert %{rows: [[0]]} = Storage.query!("SELECT length(#{sql})", params)
     end
   end
 end

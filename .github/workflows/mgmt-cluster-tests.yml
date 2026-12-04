@@ -12,6 +12,8 @@ on:
       - 'infra/certificate-trust/guard*'
       - '.github/workflows/hccm-deployment.yml'
       - '.github/workflows/mgmt-cluster-*.yml'
+      - 'infra/k8s/mgmt/ci-deployers*.yaml'
+      - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
   push:
     branches: [main]
     paths:
@@ -24,6 +26,8 @@ on:
       - 'infra/certificate-trust/guard*'
       - '.github/workflows/hccm-deployment.yml'
       - '.github/workflows/mgmt-cluster-*.yml'
+      - 'infra/k8s/mgmt/ci-deployers*.yaml'
+      - 'infra/mise/tasks/k8s/test-ci-deployers.sh'
 
 permissions:
   contents: read
@@ -53,3 +57,22 @@ jobs:
       # versions explicitly instead of asking --locked to resolve them.
       - run: CI=1 mise exec shellcheck@0.11.0 -- shellcheck infra/mise/tasks/mgmt/{test-health,check-pod-network,reconcile-flannel,reconcile-talos,reconcile-hetzner,cleanup-ha-secrets,verify-etcd-snapshot}.sh
       - run: CI=1 mise exec actionlint@1.7.12 -- actionlint .github/workflows/mgmt-cluster-{apply,tests}.yml
+
+  # The GitHub Actions deployer RBAC and admission policies, checked against a
+  # disposable kube-apiserver: no deployer below cluster-admin may impersonate,
+  # mint tokens, add ephemeral containers, write RBAC or SecretStores, or name
+  # another app's 1Password item, and each can still deploy its chart.
+  ci-deployers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: infra/certificate-trust/go.mod
+          cache: false
+      - name: Install envtest binaries
+        run: |
+          go install sigs.k8s.io/controller-runtime/tools/setup-envtest@release-0.22
+          echo "KUBEBUILDER_ASSETS=$(setup-envtest use 1.36.0 --bin-dir /tmp/envtest -p path)" >> "$GITHUB_ENV"
+      - run: infra/mise/tasks/k8s/test-ci-deployers.sh

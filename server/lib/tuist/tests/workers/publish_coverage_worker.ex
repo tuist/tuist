@@ -7,18 +7,30 @@ defmodule Tuist.Tests.Workers.PublishCoverageWorker do
   the xcresult processor does. The object stays in storage as the run's raw
   coverage artifact, under the run's retention.
 
-  An upload that inflates past `Tuist.Environment.coverage_max_inflated_bytes/0`,
-  was cut off, or is not DEFLATE-compressed NDJSON is cancelled rather than
-  retried, since another attempt reads the same object. A run that has not
+  An upload larger than a quarter of
+  `Tuist.Environment.coverage_max_inflated_bytes/0` is cancelled without being
+  downloaded (`download/4`): the signed URL takes any size, and coverage
+  compresses at least 4x even with scattered lines and counts, so anything
+  within the inflated limit is within it. An upload that inflates past the
+  limit, was cut off, or is not DEFLATE-compressed NDJSON is cancelled too,
+  rather than retried, since another attempt reads the same object. A run that has not
   appeared an hour after the job was enqueued is given up on.
+
+  One job publishes a shard's coverage. A newer upload for the same run and
+  shard (a re-run of the shard, under a new storage key) replaces the args of
+  the job not yet finished with it, so the newer coverage is the one
+  published. A job that was running when that happened reads its args back
+  once it is done and runs again with them.
   """
   use Oban.Worker,
     queue: :default,
     max_attempts: 5,
-    unique: [keys: [:test_run_id, :shard_index], states: :incomplete, period: :infinity]
+    unique: [keys: [:test_run_id, :shard_index], states: :incomplete, period: :infinity],
+    replace: [available: [:args], scheduled: [:args], executing: [:args], retryable: [:args]]
 
   alias Tuist.Accounts
   alias Tuist.Environment
+  alias Tuist.Repo
   alias Tuist.Storage
   alias Tuist.Tests
   alias Tuist.Tests.Coverage
@@ -28,14 +40,27 @@ defmodule Tuist.Tests.Workers.PublishCoverageWorker do
   @run_wait_seconds 3600
 
   @impl Oban.Worker
-  def perform(%Oban.Job{args: args, inserted_at: inserted_at}) do
+  def perform(%Oban.Job{id: job_id, args: args, inserted_at: inserted_at}) do
+    result = publish_upload(args, inserted_at)
+    if replaced?(job_id, args), do: {:snooze, 0}, else: result
+  end
+
+  defp replaced?(job_id, %{"storage_key" => storage_key}) do
+    case job_id && Repo.get(Oban.Job, job_id) do
+      %Oban.Job{args: %{"storage_key" => current}} -> current != storage_key
+      _not_stored -> false
+    end
+  end
+
+  defp publish_upload(args, inserted_at) do
     %{"test_run_id" => test_run_id, "project_id" => project_id, "storage_key" => storage_key} = args
 
     coverage = %{
       partial: Map.get(args, "partial", false),
       tool: Map.get(args, "tool") || "xccov",
       tool_version: Map.get(args, "tool_version") || "",
-      platform: Map.get(args, "platform") || ""
+      platform: Map.get(args, "platform") || "",
+      paths: Map.get(args, "paths") || []
     }
 
     case Tests.get_test(test_run_id) do
@@ -72,14 +97,19 @@ defmodule Tuist.Tests.Workers.PublishCoverageWorker do
     inflated = Path.join(System.tmp_dir!(), "coverage_#{unique}.ndjson")
 
     try do
-      with {:ok, _} <- Storage.download_to_file(storage_key, compressed, account),
-           :ok <- inflate(compressed, inflated, Environment.coverage_max_inflated_bytes()) do
-        Coverage.publish(
-          test,
-          Coverage.rows(test.project_id, Map.put(coverage, :path, inflated)),
-          shard_index,
-          expected_shards
-        )
+      with :ok <- download_coverage(storage_key, compressed, account),
+           :ok <- inflate(compressed, inflated, Environment.coverage_max_inflated_bytes()),
+           :ok <-
+             Coverage.publish(
+               test,
+               Coverage.rows(test.project_id, Map.put(coverage, :path, inflated)),
+               shard_index,
+               expected_shards
+             ) do
+        # A job that ran while the run's request was still writing is folded
+        # again when that request finishes (`Tuist.Tests.create_test/1`).
+        Coverage.enqueue_fold(test, coverage)
+        :ok
       end
     rescue
       error in JSON.DecodeError -> {:cancel, {:invalid_coverage, error}}
@@ -89,10 +119,62 @@ defmodule Tuist.Tests.Workers.PublishCoverageWorker do
     end
   end
 
-  # Raw DEFLATE (what the CLI's `NSData.compressed(using: .zlib)` and the
-  # Compression framework produce), inflated a chunk at a time so the file
-  # never sits in memory whole, and never grows past `limit` on disk.
-  defp inflate(source, destination, limit) do
+  defp download_coverage(storage_key, destination, account) do
+    case download(storage_key, destination, account, div(Environment.coverage_max_inflated_bytes(), 4)) do
+      {:error, {:upload_too_large, _size}} -> {:cancel, :coverage_too_large}
+      {:error, :upload_too_large} -> {:cancel, :coverage_too_large}
+      result -> result
+    end
+  end
+
+  @doc """
+  Downloads `key` to `destination`, at most `limit` bytes of it: an object
+  sized past `limit` is refused without being fetched
+  (`{:error, {:upload_too_large, size}}`), and the download stops there
+  (`{:error, :upload_too_large}`) should the object have been replaced since
+  it was sized, which its signed upload URL allows for an hour. Uploaded
+  evidence is fetched with it too
+  (`Tuist.Tests.Coverage.Evidence.with_uploaded/2`).
+  """
+  def download(key, destination, account, limit) do
+    with {:ok, size} <- Storage.get_object_size(key, account),
+         :ok <- if(size > limit, do: {:error, {:upload_too_large, size}}, else: :ok) do
+      stream = Storage.stream_object(key, account)
+
+      case File.open!(
+             destination,
+             [:write, :binary],
+             &Enum.reduce_while(stream, {&1, 0, limit}, fn chunk, acc -> write_chunk(chunk, acc) end)
+           ) do
+        {:error, reason} -> {:error, reason}
+        _written -> :ok
+      end
+    end
+  rescue
+    error -> {:error, error}
+  catch
+    :exit, reason -> {:error, reason}
+  end
+
+  defp write_chunk(chunk, {file, size, limit}) do
+    size = size + byte_size(chunk)
+
+    if size > limit do
+      {:halt, {:error, :upload_too_large}}
+    else
+      IO.binwrite(file, chunk)
+      {:cont, {file, size, limit}}
+    end
+  end
+
+  @doc """
+  Inflates raw DEFLATE (what the CLI's `NSData.compressed(using: .zlib)`, the
+  Compression framework and `tuist_ex` produce) from `source` to
+  `destination` a chunk at a time, so the file never sits in memory whole and
+  never grows past `limit` on disk. `{:cancel, reason}` when it can't: the
+  same object fails the same way again.
+  """
+  def inflate(source, destination, limit) do
     z = :zlib.open()
     :ok = :zlib.inflateInit(z, -15)
 

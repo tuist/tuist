@@ -92,10 +92,10 @@ Server pod metrics are discovered automatically: the server Deployment carries `
 The same receiver serves a `loki.source.api` on 3100 for everything running on a Mac mini or a rack's edge node, because none of it can be tailed from the cluster:
 
 - The **Tart guests** (xcresult processor) — Alloy cannot read a VM's filesystem, and `kubectl logs` cannot resolve their tailnet-only kubelet hostnames.
-- The **Mac mini hosts themselves** — a Pod scheduled to a macOS Node *is* a Tart VM, so a DaemonSet-shaped collector lands inside a guest and never sees `/var/log/tart-kubelet.log`. The host runs [`infra/macos-log-shipper`](../../macos-log-shipper) instead, installed by the CAPI provider's bootstrap alongside `node_exporter`. Query it as `{job="tuist-macos-tart-kubelet"}`.
+- The **Mac mini hosts themselves** — a Pod scheduled to a macOS Node *is* a Tart VM, so a DaemonSet-shaped collector lands inside a guest and never sees `/var/log/tart-kubelet.log`. The host runs [`infra/macos-log-shipper`](../../macos-log-shipper) instead, installed by the CAPI provider's bootstrap alongside `node_exporter`. Its lines are in Pulse's `opentelemetry_logs` with `job=tuist-macos-tart-kubelet` in `resource_attributes`; see [its Querying section](../../macos-log-shipper/AGENTS.md#querying).
 - The **rack's Linux nodes** (its edges, with the `rack-edge` DaemonSet in `omada`, see [`infra/rack-switch-fleet`](../../rack-switch-fleet/AGENTS.md), and its storage nodes, see [`infra/rack-nodes`](../../rack-nodes/AGENTS.md)) — the Cilium agent does not run on the edges, and a storage node on the cluster network (`publicAddress`) keeps its rack taint, so `alloy-logs` and `alloy-metrics` never land on either. `alloy-rack` runs on each node's host network instead: it reads `/var/log/pods` itself and labels lines from the file path, and scrapes the node's node-local Kura pods (`tuist.dev/node-local-network=true`, which `alloy-metrics` skips) under `job="kura"` and the host itself under `job="integrations/node_exporter"` (below). Query logs like any pod: `{namespace="omada", container="dhcp"}`. Enabled per env where a rack is joined (production today).
 
-All of them reach it at the receiver Service's **tailnet** hostname, set by the `tailscale.com/expose` annotations in each env's `values-{staging,canary,production}.yaml`, not at the in-cluster address Linux workloads use. Pushing here rather than to Grafana Cloud keeps the ingest credential in one place: Alloy forwards with the token it already holds, so no Mac mini or edge node carries one and the tailnet ACL is the access control. The receiver stamps each line with the time it arrives.
+All of them reach it at the receiver Service's **tailnet** hostname, set by the `tailscale.com/expose` annotations in each env's `values-{staging,canary,production}.yaml`, not at the in-cluster address Linux workloads use. Pushing here rather than straight to Pulse keeps the ingest credential in one place: Alloy forwards with the token it already holds, so no Mac mini or edge node carries one and the tailnet ACL is the access control. The receiver stamps each line with the time it arrives.
 
 ### Rack Linux hosts export their own host metrics
 
@@ -114,7 +114,7 @@ after releasing the collector and this chart; Helm does not install alert JSON.
 `bash test-runner-macos-host-alerts.sh` checks the shipped expressions with
 promtool. See the [incident and OS rollout runbook](../../cluster-api-provider-tuist/macos-tcp-clock.md).
 
-A rack can live in a non-production env (BER1 was in staging while it was built at home), and the destination drops almost every `node_*` metric outside production. So rack hardware is marked `rack_host="true"` (Linux hosts by `alloy-rack`, minis by their egress Service belonging to the rack fleet), and the destination keeps a marked host's `node_*` metrics in every environment. Other non-production nodes are filtered as before.
+A rack can live in a non-production env (alder was in staging while it was built at home), and the destination drops almost every `node_*` metric outside production. So rack hardware is marked `rack_host="true"` (Linux hosts by `alloy-rack`, minis by their egress Service belonging to the rack fleet), and the destination keeps a marked host's `node_*` metrics in every environment. Other non-production nodes are filtered as before.
 
 The rack's switches report through the Omada controller rather than a scrape of their own: [`rack-switch-controller`](../../rack-switch-controller/AGENTS.md) exports `rack_switch_*` and carries the `prometheus.io/scrape` annotation.
 
@@ -471,6 +471,17 @@ curl -s http://localhost:12345/metrics | grep 'prometheus_remote_storage_samples
 ```
 
 
+## API server audit log
+
+`global.apiServerAuditLogs` (default `false`) makes `alloy-control-plane` tail
+`/var/log/kubernetes/audit/audit.log` on each control-plane node and push it to
+`alloy-receiver`'s Loki endpoint as `service_name="kube-apiserver-audit"`.
+The file exists only once the cluster's ClusterClass `apiServerAuditLog`
+variable has rolled its control plane, so enable that first, per cluster. The
+hostPath mount is rendered either way; only the Alloy config is gated. Do not
+enable it on management, which runs no `alloy-receiver`. Rollout, queries and
+limits: [credential-rotation.md → API server audit log](../../credential-rotation.md#api-server-audit-log).
+
 ## Label conventions (for dashboards / queries)
 
 | Label / attribute | Where it's set | Applies to |
@@ -509,7 +520,7 @@ instead.
 - `alloy-control-plane` — one host-networked pod on each control-plane node, with read-only access to the Kubernetes `/metrics` endpoint. etcd metrics remain on the host loopback interface.
 - `alloy-logs` — node-local hostPath to `/var/log/pods` (pod logs) and `/var/log/journal` (host journald: `containerd` / `kubelet` / kernel). No extra Kubernetes API access; a compromised pod can still only read logs from the single node it runs on.
 - `alloy-singleton` — cluster-wide `get/list/watch` on events.
-- `alloy-rack` — node-local read-only hostPath to `/var/log`, a hostPath for its read positions, and the chart's default read access for discovering the Kura pods on its node, which it reaches the API server for through the node's translation of the kubernetes Service. No Grafana Cloud credential.
+- `alloy-rack` — node-local read-only hostPath to `/var/log`, a hostPath for its read positions, and the chart's default read access for discovering the Kura pods on its node, which it reaches the API server for through the node's translation of the kubernetes Service. No Pulse ingest credential.
 - `alloy-receiver` — none beyond standard pod execution.
 - `kube-state-metrics` — cluster-wide read on most core/apps/batch objects (standard for KSM).
 - `node-exporter` — hostPID, `/proc` / `/sys` hostPath (standard for node_exporter).

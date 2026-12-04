@@ -86,6 +86,9 @@ type OVHDedicatedMachineReconciler struct {
 
 	CredentialsManager *credentials.Manager
 	Kubeconfig         *kubeconfig.Builder
+	// KubeletIdentity says whether kubelets join with system:node:<name>
+	// certificates or a ServiceAccount bound to system:node.
+	KubeletIdentity KubeletIdentityMode
 
 	// adoptMu serializes the claim window across the controller's concurrent
 	// workers (see --machine-max-concurrent-reconciles). Leader election means
@@ -107,6 +110,27 @@ type OVHDedicatedMachineReconciler struct {
 	runnerEgressMu           sync.Mutex
 	// RunnerEgressRunScript is the test seam for pinned, bounded host repairs.
 	RunnerEgressRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
+
+	// KataBlockRootfsMaxConverting is how many boxes may be out of service at
+	// once for the in-place host rollouts together: the devmapper conversion
+	// (kata_block_rootfs_inplace.go) and the kubelet config re-push
+	// (kubelet_config_drift.go), counted by rolloutSlotsTaken. Zero means
+	// DefaultKataBlockRootfsMaxConverting.
+	KataBlockRootfsMaxConverting int
+	// KataBlockRootfsRunScript is the test seam for the in-place conversion.
+	KataBlockRootfsRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
+
+	// HostSSHCAPublicKey is the host SSH CA (`ssh-ed25519 …`) whose
+	// certificates the hidden tuist-diag user accepts (host_ssh.go). Empty
+	// removes that login from hosts that have it.
+	HostSSHCAPublicKey string
+
+	// KataExtraEnableAnnotations is the manager's
+	// --kata-extra-enable-annotations (KataExtraEnableAnnotations on
+	// linuxCloudInitOptions).
+	KataExtraEnableAnnotations []string
+	// HostSSHRunScript is the test seam for the host SSH repair.
+	HostSSHRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=ovhdedicatedmachines,verbs=get;list;watch;create;update;patch;delete
@@ -260,22 +284,17 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 		}
 		machine.Status.Addresses = []clusterv1.MachineAddress{{Type: clusterv1.MachineExternalIP, Address: server.IP}}
 
-		identity, idErr := r.CredentialsManager.EnsureNodeIdentity(ctx, machine.Name, linuxNodeIdentityClusterRole)
-		if idErr != nil {
-			machine.Status.Phase = "Pending"
-			return ctrl.Result{RequeueAfter: 20 * time.Second}, fmt.Errorf("mint node identity: %w", idErr)
-		}
-		kubeconfigYAML, kcErr := r.Kubeconfig.Render(ctx, machine.Name, identity.Token, identity.CA)
-		if kcErr != nil {
-			return ctrl.Result{}, fmt.Errorf("render kubelet kubeconfig: %w", kcErr)
-		}
 		sudoPassword, pwErr := r.CredentialsManager.FleetSudoPassword(ctx, fleet)
 		if pwErr != nil {
 			return ctrl.Result{}, fmt.Errorf("fleet sudo password: %w", pwErr)
 		}
 		opts := r.hostOptions(machine, machineVersion)
-		opts.KubeconfigYAML = kubeconfigYAML
-		opts.ClusterCAPEM = identity.CA
+		releaseIdentity, idErr := r.KubeletIdentity.prepare(ctx, r.CredentialsManager, r.Kubeconfig, machine.Name, &opts)
+		if idErr != nil {
+			machine.Status.Phase = "Pending"
+			return ctrl.Result{RequeueAfter: 20 * time.Second}, idErr
+		}
+		defer releaseIdentity(logger)
 		opts.ClusterDNS = discoverClusterDNS(ctx, r.APIReader)
 		opts.SudoPassword = sudoPassword
 		script := renderLinuxBootstrapScript(opts)
@@ -376,7 +395,8 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 		}
 		if machine.Status.FailureReason == nil {
 			fleet := firstNonEmpty(machine.Spec.FleetName, machine.Namespace+"-"+machine.Name)
-			if requeue, driftErr := reconcileLinuxKubeletConfigDrift(ctx, r.Client, r.APIReader, r.CredentialsManager, machine.Name, fleet, ovhBootstrapUser, machine.Spec.KataRuntime, node); driftErr != nil {
+			requeue, drainRecheck, driftErr := reconcileLinuxKubeletConfigDrift(ctx, r.Client, r.APIReader, r.CredentialsManager, r.KubeletIdentity, r.Kubeconfig, machine.Name, fleet, ovhBootstrapUser, machine.Spec.KataRuntime, r.KataBlockRootfsMaxConverting, node)
+			if driftErr != nil {
 				logger.Error(driftErr, "kubelet config re-push failed; will retry")
 				return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 			} else if requeue {
@@ -387,6 +407,12 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 				return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 			} else if requeue {
 				return ctrl.Result{RequeueAfter: 20 * time.Second}, nil
+			}
+			if requeueAfter, blockErr := r.reconcileKataBlockRootfs(ctx, machine, node); blockErr != nil {
+				logger.Error(blockErr, "kata devmapper rootfs conversion failed; will retry")
+				return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
+			} else if requeueAfter > 0 {
+				return ctrl.Result{RequeueAfter: requeueAfter}, nil
 			}
 			// Not a return path for its own failures: a host that cannot
 			// offer nested guests still serves every other Pod, and the
@@ -401,6 +427,12 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 				return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 			} else if requeue {
 				return ctrl.Result{RequeueAfter: 20 * time.Second}, nil
+			}
+			r.reconcileHostSSH(ctx, machine, node)
+			// A box draining for a kubelet config re-push, or waiting for a
+			// slot to, comes back well before the resync.
+			if drainRecheck > 0 && networkErr == nil && egressErr == nil {
+				return ctrl.Result{RequeueAfter: drainRecheck}, nil
 			}
 		}
 		if networkErr != nil || egressErr != nil {
@@ -423,13 +455,16 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 // a kubelet the box does not run. Without one it is the provider's default.
 func (r *OVHDedicatedMachineReconciler) hostOptions(machine *infrav1.OVHDedicatedMachine, kubeletVersion string) linuxCloudInitOptions {
 	return linuxCloudInitOptions{
-		NodeName:      machine.Name,
-		KuraLVM:       kuraLVMRequested(machine.Annotations),
-		K8sMinor:      kubeletMinor(kubeletVersion, firstNonEmpty(r.KubernetesMinor, "v1.34")),
-		Taints:        machine.Spec.NodeTaints,
-		KataRuntime:   machine.Spec.KataRuntime,
-		BootstrapUser: ovhBootstrapUser,
-		InstanceType:  ovhInstanceType,
+		NodeName:        machine.Name,
+		KuraLVM:         kuraLVMRequested(machine.Annotations),
+		K8sMinor:        kubeletMinor(kubeletVersion, firstNonEmpty(r.KubernetesMinor, "v1.34")),
+		Taints:          machine.Spec.NodeTaints,
+		KataRuntime:     machine.Spec.KataRuntime,
+		KataBlockRootfs: machine.Spec.KataBlockRootfs,
+		BootstrapUser:   ovhBootstrapUser,
+		InstanceType:    ovhInstanceType,
+
+		KataExtraEnableAnnotations: r.KataExtraEnableAnnotations,
 	}
 }
 
@@ -590,7 +625,14 @@ func (r *OVHDedicatedMachineReconciler) reinstallAlreadyInFlight(ctx context.Con
 // reinstallToPool wipes the adopted box back to a clean Ubuntu install with the
 // fleet key authorized, so the next claim self-joins it without operator prep.
 // Fire-and-forget: it kicks the install off and returns.
+//
+// The box first leaves the pool under the name OVHPoolPrep gives a box it is
+// installing (see withdrawFromPool), and pool prep names it back once the
+// install is done.
 func (r *OVHDedicatedMachineReconciler) reinstallToPool(ctx context.Context, machine *infrav1.OVHDedicatedMachine) error {
+	if err := r.withdrawFromPool(ctx, machine); err != nil {
+		return err
+	}
 	fleet := firstNonEmpty(machine.Spec.FleetName, machine.Namespace+"-"+machine.Name)
 	publicKey, keyErr := FleetPublicKey(ctx, r.CredentialsManager, fleet)
 	if keyErr != nil {
@@ -605,6 +647,58 @@ func (r *OVHDedicatedMachineReconciler) reinstallToPool(ctx context.Context, mac
 		Hostname:     machine.Name,
 		SSHKey:       publicKey,
 	})
+}
+
+// withdrawFromPool renames a released box from its fleet's pool name to
+// prepping-<id>-<prefix> before the release reinstall starts. The finalizer
+// drops as soon as the reinstall is requested, and OVH may take minutes to
+// start the wipe, so a box still under its pool name is adopted straight
+// away: the next Machine bootstraps the old OS, the wipe then erases the
+// joined kubelet, and that Machine never re-dials a box it has already
+// bootstrapped, so it stays Pending with no Node (production, 2026-11-28).
+// Under the prepping name no fleet adopts it, and OVHPoolPrep's advance
+// renames it back once the install after <id> is done, or to prep-failed-
+// when it fails.
+//
+// OVH drops a rename while any task is pending on the server, so a box that
+// already has one (the in-flight case reinstallAlreadyInFlight accepts) keeps
+// its name. A retry finds the box already renamed and leaves it.
+func (r *OVHDedicatedMachineReconciler) withdrawFromPool(ctx context.Context, machine *infrav1.OVHDedicatedMachine) error {
+	prefix := machine.Spec.AdoptDisplayNamePrefix
+	if prefix == "" {
+		return nil
+	}
+	service := machine.Status.ServiceName
+	displayName, err := r.OVHClient.ServerDisplayName(ctx, service)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(displayName, prefix) {
+		return nil
+	}
+	tasks, err := r.OVHClient.Tasks(ctx, service)
+	if err != nil {
+		return err
+	}
+	if pendingOVHTask(tasks) {
+		return nil
+	}
+	var baseline int64
+	if latest, ok := ovh.LatestInstallTask(tasks); ok {
+		baseline = latest.ID
+	}
+	want := ovhPreppingName(baseline, prefix)
+	if err := r.OVHClient.SetServerDisplayName(ctx, service, want); err != nil {
+		return err
+	}
+	got, err := r.OVHClient.ServerDisplayName(ctx, service)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("OVH did not apply the rename of %s to %s (still %q); not reinstalling a box the fleet can still adopt", service, want, got)
+	}
+	return nil
 }
 
 // FleetPublicKey is the authorized-keys line of the fleet's SSH key, which an

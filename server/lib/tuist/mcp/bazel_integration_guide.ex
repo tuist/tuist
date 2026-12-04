@@ -35,19 +35,21 @@ defmodule Tuist.MCP.BazelIntegrationGuide do
 
     If the Model Context Protocol connection is unauthenticated, follow the deployment-local `auth.md` document advertised by its `401 Unauthorized` response. Do not invent an email address, password, or token. Before starting a claim, ask the user to confirm the email address for their Tuist account.
 
-    Verify command-line authentication against the same server URL:
+    An authorized `TUIST_TOKEN` or supported workload identity can authenticate the setup and credential helper without browser login. Keep credentials in the environment or the approved credential store, never in tool arguments or repository files. A supplied token's presence is not proof of permission: verify setup, the build, and the accepted cache/report evidence below. The Tuist CLI is still required for `tuist bazel setup` and its credential helper.
+
+    Without supplied build credentials, check a stored login against the same server URL:
 
     ```sh
     tuist auth whoami --url "#{server_url}"
     ```
 
-    If that command is not authenticated, stop and ask the user to run:
+    Without a usable build credential, ask the user to supply one through their secret manager or complete an authorized login:
 
     ```sh
     tuist auth login --url "#{server_url}"
     ```
 
-    Do not reuse a Model Context Protocol token as a Bazel credential or continue to a verification build before command-line authentication succeeds. Keep the server origin identical everywhere, including the hostname spelling.
+    Browser login is an interactive alternative, not a headless requirement. Do not reuse a Model Context Protocol token as a Bazel credential. A rejected build credential needs renewal or the appropriate permission, not a silent fallback to browser login. Keep the server origin identical everywhere, including the hostname spelling.
 
     ## 3. Bind the repository and configure Bazel
 

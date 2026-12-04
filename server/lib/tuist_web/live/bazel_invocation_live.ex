@@ -15,7 +15,10 @@ defmodule TuistWeb.BazelInvocationLive do
   alias Noora.Filter
   alias Tuist.Bazel
   alias Tuist.Builds.RecordedSteps
+  alias Tuist.Projects.Project
   alias Tuist.ReapiCache
+  alias Tuist.RemoteExecution
+  alias Tuist.RemoteExecution.Actions
   alias Tuist.Utilities.ByteFormatter
   alias Tuist.Utilities.DateFormatter
   alias Tuist.Utilities.ThroughputFormatter
@@ -25,6 +28,13 @@ defmodule TuistWeb.BazelInvocationLive do
   alias TuistWeb.Utilities.Query
 
   @cache_page_size 20
+  @running_refresh_ms 5_000
+  # A running invocation lists its latest finished actions; the rest are on
+  # its Remote execution tab once it finishes.
+  @finished_rows 50
+  # Records are best effort, so an action that left the scheduler stays
+  # listed as finishing for at most this long while its record is missing.
+  @finishing_ms 60_000
 
   def mount(
         %{"invocation_id" => invocation_id},
@@ -67,9 +77,40 @@ defmodule TuistWeb.BazelInvocationLive do
          |> assign(OpenGraph.og_image_assigns("overview"))}
 
       {:error, :not_found} ->
-        raise NotFoundError, dgettext("dashboard_projects", "Bazel invocation not found.")
+        mount_running(socket, project, account, invocation_id)
     end
   end
+
+  # An invocation that has not finished has no row yet. Kura reports it when
+  # it starts, and the account's scheduler holds its remote actions, so the
+  # page shows those until the finished row arrives and replaces it.
+  defp mount_running(socket, project, account, invocation_id) do
+    with true <- Project.bazel_project?(project),
+         %{invocation: %{}} = running <- running_snapshot(project, invocation_id) do
+      if connected?(socket), do: Process.send_after(self(), :refresh_running, @running_refresh_ms)
+
+      {:ok,
+       socket
+       |> assign(:selected_project, project)
+       |> assign(:invocation_id, invocation_id)
+       |> assign(:running, running)
+       |> assign(:finishing, %{})
+       |> assign(:execution_rows, execution_rows(running, %{}))
+       |> assign(:bazel_back_label, socket.assigns[:bazel_back_label] || dgettext("dashboard_projects", "Invocations"))
+       |> assign(:bazel_back_path, socket.assigns[:bazel_back_path] || "invocations")
+       |> assign(:bazel_detail_path, socket.assigns[:bazel_detail_path] || "invocations")
+       |> assign(
+         :bazel_details_title,
+         socket.assigns[:bazel_details_title] || dgettext("dashboard_builds", "Build Details")
+       )
+       |> assign(:head_title, "#{invocation_title(running.invocation)} · #{account.name}/#{project.name} · Tuist")
+       |> assign(OpenGraph.og_image_assigns("overview"))}
+    else
+      _ -> raise NotFoundError, dgettext("dashboard_projects", "Bazel invocation not found.")
+    end
+  end
+
+  def handle_params(_params, uri, %{assigns: %{running: _}} = socket), do: {:noreply, assign(socket, :uri, URI.new!(uri))}
 
   def handle_params(params, uri, socket) do
     selected_tab = selected_tab(params)
@@ -106,6 +147,150 @@ defmodule TuistWeb.BazelInvocationLive do
      |> load_remote_actions(selected_tab, invocation, params)
      |> BuildTimelineLoader.assign_timeline(selected_tab, invocation)}
   end
+
+  def handle_info(:refresh_running, socket) do
+    project = socket.assigns.selected_project
+    invocation_id = socket.assigns.invocation_id
+
+    {:noreply, start_async(socket, :refresh_running, fn -> running_snapshot(project, invocation_id) end)}
+  end
+
+  defp running_snapshot(project, invocation_id) do
+    case RemoteExecution.invocation_activity(project, invocation_id) do
+      %{invocation: nil} = activity ->
+        activity
+
+      activity ->
+        {finished, meta} =
+          Actions.list(project.id, invocation_id, %{sort_by: "completed_at", page_size: @finished_rows})
+
+        Map.merge(activity, %{finished: finished, finished_count: meta.total_count})
+    end
+  end
+
+  # Once the invocation stops running, its finished row has usually arrived,
+  # so the page loads again to show it.
+  def handle_async(:refresh_running, {:ok, %{invocation: nil}}, socket),
+    do:
+      {:noreply,
+       push_navigate(socket, to: URI.to_string(%URI{path: socket.assigns.uri.path, query: socket.assigns.uri.query}))}
+
+  def handle_async(:refresh_running, result, socket) do
+    Process.send_after(self(), :refresh_running, @running_refresh_ms)
+
+    case result do
+      {:ok, running} ->
+        finishing = finishing(socket.assigns.running, running, socket.assigns.finishing)
+
+        {:noreply,
+         socket
+         |> assign(:running, running)
+         |> assign(:finishing, finishing)
+         |> assign(:execution_rows, execution_rows(running, finishing))}
+
+      {:exit, _reason} ->
+        {:noreply, socket}
+    end
+  end
+
+  # The scheduler drops an action when it returns the result to the client,
+  # and the gateway sends the action's record after that, so the action
+  # would briefly be in neither list. It stays listed as finishing until its
+  # record arrives, it shows up in the scheduler again, or @finishing_ms pass.
+  defp finishing(previous, current, finishing) do
+    now = current.observed_at
+    recorded = MapSet.new(current.finished, & &1.operation_id)
+    # While the scheduler is unavailable, nothing is known to have left it.
+    live = if is_list(current.actions), do: MapSet.new(current.actions, & &1.id)
+
+    left =
+      if is_list(previous.actions) and live != nil,
+        do:
+          for(
+            action <- previous.actions,
+            action.id not in live,
+            into: %{},
+            do: {action.id, Map.put(action, :left_at, now)}
+          ),
+        else: %{}
+
+    finishing
+    |> Map.merge(left)
+    |> Map.reject(fn {id, action} ->
+      MapSet.member?(recorded, id) or (live != nil and MapSet.member?(live, id)) or
+        DateTime.diff(now, action.left_at, :millisecond) > @finishing_ms
+    end)
+  end
+
+  # Live actions first, then finishing ones, then recorded ones, latest
+  # finished first. A record replaces its live row as soon as it arrives.
+  defp execution_rows(running, finishing) do
+    recorded = MapSet.new(running.finished, & &1.operation_id)
+    live = if is_list(running.actions), do: Enum.reject(running.actions, &MapSet.member?(recorded, &1.id)), else: []
+
+    Enum.map(live, &live_row(&1, running.observed_at)) ++
+      (finishing |> Map.values() |> Enum.sort_by(& &1.left_at, {:desc, DateTime}) |> Enum.map(&finishing_row/1)) ++
+      Enum.map(running.finished, &finished_row/1)
+  end
+
+  defp live_row(action, observed_at) do
+    {label, status} =
+      if action.state == "running",
+        do: {dgettext("dashboard_builds", "Running"), "in_progress"},
+        else: {dgettext("dashboard_builds", "Queued"), "warning"}
+
+    action
+    |> scheduled_row(DateTime.diff(observed_at, action.since, :millisecond))
+    |> Map.merge(%{label: label, status: status})
+  end
+
+  defp finishing_row(action) do
+    action
+    |> scheduled_row(DateTime.diff(action.left_at, action.since, :millisecond))
+    |> Map.merge(%{label: dgettext("dashboard_builds", "Finishing"), status: "in_progress"})
+  end
+
+  defp scheduled_row(action, duration_ms) do
+    %{
+      id: action.id,
+      title: action.mnemonic || String.slice(action.action_digest, 0, 12),
+      target: action.target,
+      machine: machine_label(action.vcpus, action.memory_gb),
+      duration_ms: max(duration_ms, 0)
+    }
+  end
+
+  defp finished_row(action) do
+    {label, status} =
+      case Actions.status(action) do
+        :error -> {dgettext("dashboard_builds", "Error"), "error"}
+        :cached -> {dgettext("dashboard_builds", "Cached"), "success"}
+        :passed -> {dgettext("dashboard_builds", "Passed"), "success"}
+        :failed -> {dgettext("dashboard_builds", "Failed"), "error"}
+      end
+
+    %{
+      id: action.operation_id,
+      label: label,
+      status: status,
+      title: if(action.mnemonic == "", do: String.slice(action.action_hash, 0, 12), else: action.mnemonic),
+      target: if(action.target == "", do: nil, else: action.target),
+      machine: machine_label(action.vcpus, action.memory_gb),
+      duration_ms: action.duration_ms
+    }
+  end
+
+  defp machine_label(nil, memory_gb) when memory_gb > 0,
+    do: dgettext("dashboard_builds", "%{memory} GB", memory: memory_gb)
+
+  defp machine_label(nil, _memory_gb), do: dgettext("dashboard_builds", "Not recorded")
+
+  defp machine_label(vcpus, memory_gb),
+    do: dgettext("dashboard_builds", "%{vcpus} vCPU · %{memory} GB", vcpus: vcpus, memory: memory_gb)
+
+  defp running_action_path(assigns, operation_id),
+    do:
+      "/#{assigns.selected_account.name}/#{assigns.selected_project.name}/builds/invocations/#{assigns.invocation_id}/remote-actions/#{operation_id}"
 
   def handle_event("load-timeline", params, socket), do: BuildTimelineLoader.handle_event("load-timeline", params, socket)
 
@@ -156,6 +341,191 @@ defmodule TuistWeb.BazelInvocationLive do
       |> Query.put("page", "1")
 
     {:noreply, push_patch(socket, to: "#{detail_path(socket.assigns)}?#{query}")}
+  end
+
+  def render(%{running: _} = assigns) do
+    ~H"""
+    <div
+      id="bazel-invocation"
+      class="bazel-invocation"
+      phx-hook="PageFavicon"
+      data-favicon-status="in_progress"
+    >
+      <.button
+        label={@bazel_back_label}
+        data-part="back-button"
+        variant="secondary"
+        size="medium"
+        navigate={"/#{@selected_account.name}/#{@selected_project.name}/#{@bazel_back_path}"}
+      >
+        <:icon_left><.icon name="arrow_left" /></:icon_left>
+      </.button>
+      <div data-part="header">
+        <div data-part="title-group">
+          <div data-part="title">
+            <div data-part="badge-processing">
+              <div data-part="icon"><.circle_dashed /></div>
+            </div>
+            <h1 data-part="label">{invocation_title(@running.invocation)}</h1>
+          </div>
+        </div>
+      </div>
+      <div data-part="tab-panel">
+        <.card title={@bazel_details_title} icon="chart_arcs" data-part="build-details">
+          <.card_section data-part="build-details-section">
+            <div data-part="metadata-grid">
+              <div :if={@running.invocation.command} data-part="metadata-row">
+                <div data-part="metadata" data-field="command">
+                  <div data-part="title">{dgettext("dashboard_builds", "Command")}</div>
+                  <code id="bazel-invocation-command" data-part="command">
+                    {requested_command(@running.invocation)}
+                  </code>
+                </div>
+              </div>
+              <div data-part="metadata-row">
+                <div data-part="metadata">
+                  <div data-part="title">{dgettext("dashboard_builds", "Status")}</div>
+                  <.badge
+                    label={dgettext("dashboard_builds", "Running")}
+                    color="primary"
+                    style="fill"
+                    size="medium"
+                  />
+                </div>
+                <div data-part="metadata">
+                  <div data-part="title">{dgettext("dashboard_projects", "Started")}</div>
+                  <span data-part="label">
+                    {DateFormatter.format_with_timezone(
+                      @running.invocation.started_at,
+                      @user_timezone
+                    )}
+                  </span>
+                </div>
+                <div data-part="metadata">
+                  <div data-part="title">{dgettext("dashboard_builds", "Running for")}</div>
+                  <span data-part="label">
+                    <.history />
+                    {DateFormatter.format_duration_from_milliseconds(
+                      max(
+                        DateTime.diff(
+                          @running.observed_at,
+                          @running.invocation.started_at,
+                          :millisecond
+                        ),
+                        0
+                      ),
+                      fractional_seconds: false
+                    )}
+                  </span>
+                </div>
+              </div>
+              <div :if={@running.invocation.target_patterns != []} data-part="metadata-row">
+                <div data-part="metadata" data-field="targets">
+                  <div data-part="title">{dgettext("dashboard_projects", "Targets")}</div>
+                  <code data-part="command">
+                    {target_patterns_label(@running.invocation.target_patterns)}
+                  </code>
+                </div>
+              </div>
+              <div data-part="metadata-row">
+                <div :if={@running.invocation.git_branch != ""} data-part="metadata">
+                  <div data-part="title">{dgettext("dashboard_projects", "Branch")}</div>
+                  <.branch_link
+                    project={@selected_project}
+                    branch={@running.invocation.git_branch}
+                    data-part="git-reference"
+                  />
+                </div>
+                <div :if={@running.invocation.git_commit_sha != ""} data-part="metadata">
+                  <div data-part="title">{dgettext("dashboard_projects", "Commit")}</div>
+                  <.commit_link
+                    project={@selected_project}
+                    commit_sha={@running.invocation.git_commit_sha}
+                    data-part="git-reference"
+                  />
+                </div>
+                <div data-part="metadata">
+                  <div data-part="title">{dgettext("dashboard_projects", "Invocation ID")}</div>
+                  <code data-part="identifier">{@invocation_id}</code>
+                </div>
+              </div>
+            </div>
+          </.card_section>
+        </.card>
+        <.card title={dgettext("dashboard_builds", "Executions")} icon="history">
+          <%= if @execution_rows == [] do %>
+            <.empty_card_section
+              id="running-remote-actions"
+              title={
+                if @running.actions == :unavailable,
+                  do: dgettext("dashboard_builds", "Running executions are unavailable"),
+                  else: dgettext("dashboard_builds", "No executions are running or queued")
+              }
+              data-part="remote-execution-section"
+            >
+              <:image>
+                <img src={~p"/images/empty_table_light.png"} data-theme="light" loading="lazy" />
+                <img src={~p"/images/empty_table_dark.png"} data-theme="dark" loading="lazy" />
+              </:image>
+            </.empty_card_section>
+          <% else %>
+            <.card_section data-part="remote-execution-section">
+              <.alert
+                :if={@running.actions == :unavailable}
+                id="running-remote-actions-unavailable"
+                type="secondary"
+                status="warning"
+                size="small"
+                title={dgettext("dashboard_builds", "Running executions are unavailable")}
+              />
+              <.table
+                id="running-remote-actions"
+                rows={@execution_rows}
+                row_key={& &1.id}
+                row_navigate={&running_action_path(assigns, &1.id)}
+              >
+                <:col :let={row} label={dgettext("dashboard_builds", "Status")}>
+                  <.status_badge_cell label={row.label} status={row.status} />
+                </:col>
+                <:col :let={row} label={dgettext("dashboard_projects", "Action")}>
+                  <div data-part="trace-action">
+                    <.text_and_description_cell label={row.title} description={row.target} />
+                  </div>
+                </:col>
+                <:col :let={row} label={dgettext("dashboard_builds", "Machine")}>
+                  <.text_cell label={row.machine} />
+                </:col>
+                <:col :let={row} label={dgettext("dashboard_projects", "Duration")}>
+                  <.text_cell
+                    label={
+                      if row.duration_ms,
+                        do:
+                          DateFormatter.format_duration_from_milliseconds(row.duration_ms,
+                            fractional_seconds: false
+                          ),
+                        else: dgettext("dashboard_builds", "Not recorded")
+                    }
+                    icon="history"
+                  />
+                </:col>
+              </.table>
+              <span
+                :if={@running.finished_count > length(@running.finished)}
+                data-part="finished-note"
+              >
+                {dgettext(
+                  "dashboard_builds",
+                  "Showing the latest %{shown} of %{count} finished executions. The invocation's Remote execution tab lists all of them once it finishes.",
+                  shown: length(@running.finished),
+                  count: @running.finished_count
+                )}
+              </span>
+            </.card_section>
+          <% end %>
+        </.card>
+      </div>
+    </div>
+    """
   end
 
   def render(assigns) do
@@ -213,7 +583,7 @@ defmodule TuistWeb.BazelInvocationLive do
       </.tab_menu_horizontal>
       <.card
         :if={@selected_tab == "remote-execution"}
-        title={dgettext("dashboard_builds", "Remote actions")}
+        title={dgettext("dashboard_builds", "Executions")}
         icon="history"
       >
         <:actions>
@@ -237,15 +607,13 @@ defmodule TuistWeb.BazelInvocationLive do
               label={remote_sort_label(@remote_sort_by)}
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={sort_by <- ~w(duration started-at)}
                 value={sort_by}
                 label={remote_sort_label(sort_by)}
                 patch={remote_path(assigns, 1, sort_by)}
-                data-selected={@remote_sort_by == sort_by}
-              >
-                <:right_icon :if={@remote_sort_by == sort_by}><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@remote_sort_by == sort_by}
+              />
             </.dropdown>
           </div>
           <%!-- A re-sort or page change keeps the current rows until the new ones arrive. --%>
@@ -259,8 +627,9 @@ defmodule TuistWeb.BazelInvocationLive do
             <.table
               :if={result.steps != []}
               id="remote-actions-table"
-              rows={trace_rows(result.steps)}
+              rows={trace_rows(result)}
               row_key={&("remote-action-" <> &1.action.id)}
+              row_navigate={&(&1.operation_id && remote_action_path(assigns, &1.operation_id))}
             >
               <:col :let={row} label={dgettext("dashboard_projects", "Action")}>
                 <div data-part="trace-action">
@@ -301,7 +670,7 @@ defmodule TuistWeb.BazelInvocationLive do
                   <div data-part="positioner">
                     <div data-part="content" class="noora-chart-tooltip">
                       <span data-part="title">{row.action.title}</span>
-                      <div class="noora-line-divider">
+                      <div class="noora-content-divider">
                         <div data-part="line"></div>
                       </div>
                       <div :for={phase <- row.phases} data-part="series-item" data-phase={phase.phase}>
@@ -1173,12 +1542,25 @@ defmodule TuistWeb.BazelInvocationLive do
             sort_order: sort_order
           })
 
-        {:ok, %{remote_actions: result}}
+        {:ok, %{remote_actions: Map.put(result, :links, remote_action_links(invocation, result.steps))}}
       end
     )
   end
 
   defp load_remote_actions(socket, _, _, _), do: cancel_async(socket, :remote_actions)
+
+  # A profile action links to the gateway's record of its execution when its
+  # primary output was declared by exactly one recorded execution. Several
+  # (retries, or outputs shared by different actions) get no link rather
+  # than a guess.
+  defp remote_action_links(invocation, steps) do
+    outputs = Bazel.profile_primary_outputs(invocation, Enum.map(steps, & &1.id))
+    records = Actions.by_output(invocation.project_id, invocation.invocation_id, outputs |> Map.values() |> Enum.uniq())
+
+    for {event_id, output} <- outputs, [{_hash, operation_id}] <- [Map.get(records, output, [])], into: %{} do
+      {event_id, operation_id}
+    end
+  end
 
   # Pages keep the current sort. Choosing a sort from the dropdown starts at its
   # default order: earliest first for start times, longest first for durations.
@@ -1222,7 +1604,8 @@ defmodule TuistWeb.BazelInvocationLive do
 
   # Bar length is relative to the page's longest action. Segments split the
   # action's duration; time outside recorded server phases stays neutral.
-  defp trace_rows(steps) do
+  defp trace_rows(%{steps: steps} = result) do
+    links = Map.get(result, :links, %{})
     longest = steps |> Enum.map(& &1.duration_ms) |> Enum.max(fn -> 0 end)
 
     Enum.map(steps, fn action ->
@@ -1235,6 +1618,7 @@ defmodule TuistWeb.BazelInvocationLive do
 
       %{
         action: action,
+        operation_id: Map.get(links, action.id),
         width: if(longest > 0, do: max(Float.round((action.duration_ms || 0) / longest * 100, 2), 2), else: 2),
         segments: phase_segments(phases, action.duration_ms || 0),
         phases: phases
@@ -1258,6 +1642,10 @@ defmodule TuistWeb.BazelInvocationLive do
   end
 
   defp tab_path(assigns, tab), do: "#{detail_path(assigns)}?tab=#{tab}"
+
+  defp remote_action_path(assigns, operation_id),
+    do:
+      "/#{assigns.selected_account.name}/#{assigns.selected_project.name}/builds/invocations/#{assigns.invocation.invocation_id}/remote-actions/#{operation_id}"
 
   defp detail_path(assigns),
     do:

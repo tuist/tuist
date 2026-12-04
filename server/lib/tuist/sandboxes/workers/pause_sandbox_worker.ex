@@ -19,6 +19,9 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorker do
 
   require Logger
 
+  @disks_loading_snooze_seconds 60
+  @busy_snooze_seconds 15
+
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"sandbox_id" => sandbox_id, "residency_epoch" => epoch}}) do
     case Sandboxes.pause_idle(sandbox_id, residency_epoch: epoch) do
@@ -27,6 +30,41 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorker do
 
       {:error, :not_found} ->
         :ok
+
+      # The node paused the sandbox, but new work took it while the snapshot
+      # ran: a command's shared residency or a turn bumps the epoch without
+      # the sandbox's lock, so the pause cannot be recorded. That work owns
+      # the sandbox now; its exec adopts the node's pause and resumes
+      # (`Tuist.Sandboxes.await_pause/1`), and a retry would only skip.
+      {:error, :not_running} ->
+        Logger.info("sandboxes: scheduled pause overtaken by new work", sandbox_id: sandbox_id)
+        :ok
+
+      # A warm restore streams its disks from the archive for minutes after
+      # the guest runs, past the retries, and the node refuses a pause until
+      # they are whole. `memory_loaded` schedules the pause again once they
+      # are; the snooze still pauses the sandbox if that event is lost, and a
+      # newer residency's epoch turns it into a no-op.
+      {:error, "sandbox disks are still loading from its archive" <> _id} ->
+        Logger.info("sandboxes: scheduled pause waits for a restore's disks", sandbox_id: sandbox_id)
+        {:snooze, @disks_loading_snooze_seconds}
+
+      # The node refuses to pause while an exec is in flight. An exec takes no
+      # residency, and its caller can give up before the node does (an Amp
+      # Orb's bootstrap timing out ends the turn and pauses at once on a shared
+      # node while the node still runs the exec), so retrying soon pauses it.
+      # Failing instead spent the job's three attempts and could leave the
+      # sandbox running with nothing left to pause it. A macOS host also
+      # refuses while a port forward or `-R` listener is open, which keeps the
+      # sandbox awake for as long as it is: a forward's close schedules the
+      # pause again, but not when its web pod died first (a deploy).
+      {:error, "sandbox has a worker or exec running" <> _id} ->
+        Logger.info("sandboxes: scheduled pause waits for an exec to end", sandbox_id: sandbox_id)
+        {:snooze, @busy_snooze_seconds}
+
+      {:error, "sandbox has active work"} ->
+        Logger.info("sandboxes: scheduled pause waits for guest work to end", sandbox_id: sandbox_id)
+        {:snooze, @busy_snooze_seconds}
 
       {:error, reason} ->
         Logger.warning("sandboxes: scheduled pause failed", sandbox_id: sandbox_id, reason: inspect(reason))
