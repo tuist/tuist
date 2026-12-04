@@ -204,7 +204,7 @@ server:
   # off -> serve -> use. Back the same way. See "Encrypting internal links"
   # in README.md.
   internalTLS:
-    mode: "off"
+    mode: "serve"
 
   # Non-secret runtime config. Traces go to the in-cluster Alloy receiver
   # (deployed by infra/helm/k8s-monitoring) via OTLP gRPC; Alloy forwards
