@@ -225,6 +225,53 @@ defmodule TuistWeb.API.SandboxesControllerTest do
              |> json_response(400)
   end
 
+  test "an os_version picks the image of that macOS release for its Xcode, and an unserved pair is refused",
+       %{conn: conn, account: account} do
+    stub(Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
+
+    stub(Environment, :macos_sandbox_bundles, fn ->
+      [
+        %{name: "bundle-27", os_version: "macos-26", xcode_versions: ["27.2"]},
+        %{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.2"]}
+      ]
+    end)
+
+    template = "macos-bundle-27-macos-27-xcode-27-2"
+
+    expect(Capacity, :place, fn %Sandbox{platform: :darwin, template: ^template} = sandbox ->
+      sandbox |> Ecto.Changeset.change(node_name: "mac-1", node_uid: "node-uid") |> Repo.update!()
+      {:ok, "mac-1"}
+    end)
+
+    # The guest selects the Xcode the caller asked for inside the bundle's image.
+    expect(Nodes, :call, fn "mac-1", "create", %{template: ^template, xcode_version: "27.2"}, _opts -> {:ok, %{}} end)
+
+    # No platform: a macOS release means a Mac.
+    response =
+      conn
+      |> post(~p"/api/accounts/#{account.name}/sandboxes", %{xcode_version: "27.2", os_version: "macos-27"})
+      |> json_response(:created)
+
+    assert %{"platform" => "darwin", "template" => ^template} = response
+
+    assert %{
+             "code" => "invalid_request",
+             "message" =>
+               "Xcode 26.6 is not served on macos-27. Served: macos-26 with Xcode 26.6, 27.2; macos-27 with Xcode 27.2."
+           } =
+             conn |> post(~p"/api/accounts/#{account.name}/sandboxes", %{os_version: "macos-27"}) |> json_response(400)
+
+    assert %{"code" => "invalid_request", "message" => "Xcode 26.1 is not served. Choose one of: 26.6, 27.2."} =
+             conn
+             |> post(~p"/api/accounts/#{account.name}/sandboxes", %{xcode_version: "26.1", os_version: "macos-26"})
+             |> json_response(400)
+
+    assert %{"message" => "os_version is only supported on macOS (platform darwin)"} =
+             conn
+             |> post(~p"/api/accounts/#{account.name}/sandboxes", %{platform: "linux", os_version: "macos-27"})
+             |> json_response(400)
+  end
+
   describe "Amp Orb dispatch" do
     test "marks only admission refusals as retryable", %{conn: conn, account: account} do
       for {reason, status, hint} <- [

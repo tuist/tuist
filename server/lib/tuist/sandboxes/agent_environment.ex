@@ -64,6 +64,9 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
     # The Xcode a macOS environment's sandboxes boot; nil is the default
     # Xcode. `template` follows it (`Tuist.Sandboxes.Xcode`).
     field :xcode_version, :string
+    # A `:repository_setup` row only: the macOS release its repository's
+    # `tuist.toml` pins next to `xcode_version` (`Tuist.Sandboxes.RepositorySetups`).
+    field :os_version, :string
     field :vcpus, :integer, default: 2
     field :memory_mb, :integer, default: 4096
     field :workspace_gb, :integer, default: 10
@@ -155,7 +158,7 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
   """
   def repository_setup_changeset(agent_environment, attrs) do
     agent_environment
-    |> cast(attrs, [:account_id, :repository, :macos_setup_script, :setup_script])
+    |> cast(attrs, [:account_id, :repository, :macos_setup_script, :setup_script, :xcode_version, :os_version])
     |> put_change(:kind, :repository_setup)
     |> put_change(:platform, :darwin)
     |> put_change(:template, Xcode.template(nil))

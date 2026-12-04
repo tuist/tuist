@@ -76,6 +76,11 @@ server:
     # Back the same way. See "Encrypting internal links" in README.md.
     tls:
       mode: "off"
+  # TLS for the internal API's in-cluster callers, one step per deploy:
+  # off -> serve -> use. Back the same way. See "Encrypting internal links"
+  # in README.md.
+  internalTLS:
+    mode: "off"
 
   kuraCapacityAdmission:
     enabled: true
@@ -356,6 +361,11 @@ objectStorage:
 clickhouse:
   managed:
     enabled: true
+    # TLS to ClickHouse and Keeper, one step per deploy:
+    # off -> serve -> use -> only. Back the same way. See "Encrypting
+    # internal links" in README.md.
+    tls:
+      mode: "off"
     # Canary carries no production-sized copy: its AX42-1s have a 2x512 GB
     # mirror each, so this is sized for the environment's own data. What
     # canary is for is the shape production will run, which staging does not

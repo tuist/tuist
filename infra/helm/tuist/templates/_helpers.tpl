@@ -788,6 +788,130 @@ http://{{ include "tuist.componentName" (dict "root" . "component" "clickhouse")
 {{- .Values.server.cluster.tls.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "server-cluster-tls")) -}}
 {{- end -}}
 
+{{/*
+The internal API's TLS mode in effect (server.internalTLS): `mode`, capped by
+the TUIST_INTERNAL_TLS_CAP key of the operator-owned server overrides
+ConfigMap (server.runtimeOverrides; infra/mise/tasks/k8s/internal-tls-cap.sh).
+The chart never renders that ConfigMap, so a cap set at runtime holds through
+every later deploy. The server reads the same key through envFrom.
+*/}}
+{{- define "tuist.internalTLSMode" -}}
+{{- if .Values.server.enabled -}}
+{{- $mode := .Values.server.internalTLS.mode | default "off" -}}
+{{- $overrideName := include "tuist.internalTLSOverrideName" . -}}
+{{- $override := lookup "v1" "ConfigMap" .Release.Namespace $overrideName -}}
+{{- $data := ($override | default dict).data | default dict -}}
+{{- $cap := get $data "TUIST_INTERNAL_TLS_CAP" -}}
+{{- if and (hasKey $data "TUIST_INTERNAL_TLS_CAP") (not (has $cap (list "off" "serve"))) -}}
+{{- fail (printf "TUIST_INTERNAL_TLS_CAP in the %s ConfigMap must be off or serve, got %q." $overrideName $cap) -}}
+{{- end -}}
+{{- if eq $cap "off" -}}off{{- else if and (eq $cap "serve") (eq $mode "use") -}}serve{{- else -}}{{ $mode }}{{- end -}}
+{{- else -}}off{{- end -}}
+{{- end -}}
+
+{{/* The operator-owned server overrides ConfigMap (server.runtimeOverrides). */}}
+{{- define "tuist.internalTLSOverrideName" -}}
+{{- include "tuist.componentName" (dict "root" . "component" "server-overrides") -}}
+{{- end -}}
+
+{{- define "tuist.internalTLSSecretName" -}}
+{{- .Values.server.internalTLS.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "server-internal-tls")) -}}
+{{- end -}}
+
+{{/* ConfigMap with the internal API's CA (ca.crt), in every caller's namespace. */}}
+{{- define "tuist.internalCAName" -}}
+{{- include "tuist.componentName" (dict "root" . "component" "server-internal-ca") -}}
+{{- end -}}
+
+{{/*
+The internal API's CA and certificate as a dict of ca.crt, tls.crt and tls.key:
+read back from the live Secret, or generated on the first install. Kept on
+.Values so every template of one render sees the same CA.
+*/}}
+{{- define "tuist.internalTLSData" -}}
+{{- $tls := .Values.server.internalTLS -}}
+{{- if not (hasKey $tls "generatedData") -}}
+{{- $name := include "tuist.internalTLSSecretName" . -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name -}}
+{{- $data := dict -}}
+{{- if $existing -}}
+{{- range $key := list "ca.crt" "tls.crt" "tls.key" -}}
+{{- $value := get ($existing.data | default dict) $key -}}
+{{- if not $value -}}
+{{- fail (printf "The %s Secret is missing %s. Restore it; a new CA would fail every caller that trusts the current one." $name $key) -}}
+{{- end -}}
+{{- $_ := set $data $key ($value | b64dec) -}}
+{{- end -}}
+{{- else if $tls.existingSecret -}}
+{{- fail (printf "server.internalTLS.existingSecret %s was not found in %s; the chart reads its ca.crt to publish it." $name .Release.Namespace) -}}
+{{- else -}}
+{{- $server := include "tuist.componentName" (dict "root" . "component" "server") -}}
+{{- $names := list $server (printf "%s.%s" $server .Release.Namespace) (printf "%s.%s.svc" $server .Release.Namespace) (printf "%s.%s.svc.cluster.local" $server .Release.Namespace) -}}
+{{- $caKey := genPrivateKey "ecdsa" -}}
+{{- $ca := genCAWithKey (printf "%s-internal-ca" $server) 3650 $caKey -}}
+{{- $certKey := genPrivateKey "ecdsa" -}}
+{{- $cert := genSignedCertWithKey (index $names 3) nil $names 3650 $ca $certKey -}}
+{{- $data = dict "ca.crt" $ca.Cert "tls.crt" $cert.Cert "tls.key" $cert.Key -}}
+{{- end -}}
+{{- $_ := set $tls "generatedData" $data -}}
+{{- end -}}
+{{- toJson (get $tls "generatedData") -}}
+{{- end -}}
+
+{{/*
+Base URL of the internal API for in-cluster callers: the server Service over
+TLS in `use`, plaintext otherwise (byte for byte the URL callers had before).
+*/}}
+{{- define "tuist.serverInternalURL" -}}
+{{- $server := include "tuist.componentName" (dict "root" . "component" "server") -}}
+{{- if eq (include "tuist.internalTLSMode" .) "use" -}}
+https://{{ $server }}.{{ .Release.Namespace }}.svc.cluster.local
+{{- else -}}
+http://{{ $server }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+How a caller in `use` trusts the CA: the ConfigMap mounted at this path and
+SSL_CERT_DIR naming it after Go's default certificate directories. Go reads
+every certificate in those directories on top of its default bundle, so the
+caller still trusts the public CAs.
+*/}}
+{{- define "tuist.internalCAMountPath" -}}/var/run/secrets/tuist-server-internal-ca{{- end -}}
+
+{{- define "tuist.internalCACertDirs" -}}
+/etc/ssl/certs:/etc/pki/tls/certs:{{ include "tuist.internalCAMountPath" . }}
+{{- end -}}
+
+{{/*
+A `use` caller's environment: its CA directories, and the internal API's URL
+its arguments refer to (tuist.serverInternalURLArg), so an operator moves it
+back to plaintext with `kubectl set env` (internal-tls-cap.sh).
+*/}}
+{{- define "tuist.internalCAEnv" -}}
+- name: SSL_CERT_DIR
+  value: {{ include "tuist.internalCACertDirs" . | quote }}
+- name: TUIST_SERVER_INTERNAL_URL
+  value: {{ include "tuist.serverInternalURL" . | quote }}
+{{- end -}}
+
+{{/* The internal API's URL in a `use` caller's arguments; the URL itself otherwise. */}}
+{{- define "tuist.serverInternalURLArg" -}}
+{{- if eq (include "tuist.internalTLSMode" .) "use" -}}$(TUIST_SERVER_INTERNAL_URL){{- else -}}{{ include "tuist.serverInternalURL" . }}{{- end -}}
+{{- end -}}
+
+{{- define "tuist.internalCAVolumeMount" -}}
+- name: server-internal-ca
+  mountPath: {{ include "tuist.internalCAMountPath" . }}
+  readOnly: true
+{{- end -}}
+
+{{- define "tuist.internalCAVolume" -}}
+- name: server-internal-ca
+  configMap:
+    name: {{ include "tuist.internalCAName" . }}
+{{- end -}}
+
 {{/* The embedded Valkey's TLS mode in effect: "off" without an embedded Valkey. */}}
 {{- define "tuist.redisTLSMode" -}}
 {{- if and .Values.redis.enabled (eq .Values.redis.mode "embedded") -}}{{ .Values.redis.embedded.tls.mode | default "off" }}{{- else -}}off{{- end -}}
@@ -1161,9 +1285,9 @@ it.
 */}}
 {{- define "tuist.clickhouseManagedTailnetEnv" -}}
 {{- if .Values.clickhouse.managed.tailscale.enabled }}
-{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url-tailnet") }}
+{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url-tailnet" "macos" true) }}
 {{- else }}
-{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url") }}
+{{- include "tuist.clickhouseManagedUrlEnvForKey" (dict "root" . "key" "url" "macos" true) }}
 {{- end }}
 {{- end }}
 
@@ -1203,6 +1327,7 @@ let it fall back to another URL.
 */}}
 {{- define "tuist.clickhouseManagedUrlEnvForKey" -}}
 {{- $key := .key }}
+{{- $macos := .macos }}
 {{- with .root }}
 {{- if eq .Values.clickhouse.mode "managed" }}
 {{- if not .Values.clickhouse.managed.enabled }}
@@ -1212,10 +1337,149 @@ let it fall back to another URL.
   valueFrom:
     secretKeyRef:
       name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse") }}-credentials
+      key: {{ $key }}{{ if include "tuist.clickhouseTLSUsed" . }}-tls{{ end }}
+{{- if include "tuist.clickhouseTLSUsed" . }}
+{{- /*
+PEM content rather than a mounted file: the xcresult processors run in Tart
+VMs, which get env but no volumes. From the credentials Secret, not the TLS
+one: a macOS host is granted every Secret its Pod's env names, and the TLS
+Secret also holds the CA's key.
+*/}}
+- name: TUIST_CLICKHOUSE_CA_CERT_PEM
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse") }}-credentials
+      key: ca.crt
+{{- /*
+The runtime revert of `use` for clients: with TUIST_CLICKHOUSE_TLS_OVERRIDE
+set to `serve`, a restarted client dials the plaintext URL instead
+(Tuist.Environment.clickhouse_url/1). In-cluster clients read it from the
+operator-owned `<release>-server-overrides` ConfigMap (`server.runtimeOverrides`),
+by key so the processor and registry sync follow it too. The xcresult VMs read
+it from a ConfigMap of their own holding only that key: a macOS host is granted
+every ConfigMap its Pod's env names, and server-overrides gathers other
+switches. The chart renders neither, so a deploy leaves a revert in place.
+*/}}
+- name: TUIST_CLICKHOUSE_PLAINTEXT_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "tuist.componentName" (dict "root" . "component" "clickhouse") }}-credentials
       key: {{ $key }}
+- name: TUIST_CLICKHOUSE_TLS_OVERRIDE
+  valueFrom:
+    configMapKeyRef:
+      name: {{ include "tuist.componentName" (dict "root" . "component" (ternary "xcresult-processor-clickhouse-tls" "server-overrides" (eq (toString $macos) "true"))) }}
+      key: TUIST_CLICKHOUSE_TLS_OVERRIDE
+      optional: true
 {{- end }}
 {{- end }}
 {{- end }}
+{{- end }}
+
+{{/* The ConfigMap an operator creates to revert `use` on the replicas without a deploy. The chart never renders it. */}}
+{{- define "tuist.clickhouseTLSRevertName" -}}
+{{- include "tuist.componentName" (dict "root" . "component" "clickhouse") -}}-tls-revert
+{{- end -}}
+
+{{/* The managed ClickHouse's TLS mode in effect: "off" without a managed server. */}}
+{{- define "tuist.clickhouseTLSMode" -}}
+{{- if .Values.clickhouse.managed.enabled -}}{{ .Values.clickhouse.managed.tls.mode | default "off" }}{{- else -}}off{{- end -}}
+{{- end -}}
+
+{{/* "true" once ClickHouse and Keeper serve their TLS ports. */}}
+{{- define "tuist.clickhouseTLSServed" -}}
+{{- if has (include "tuist.clickhouseTLSMode" .) (list "serve" "use" "only") -}}true{{- end -}}
+{{- end -}}
+
+{{/* "true" once clients, replicas and Keeper sessions use TLS. */}}
+{{- define "tuist.clickhouseTLSUsed" -}}
+{{- if has (include "tuist.clickhouseTLSMode" .) (list "use" "only") -}}true{{- end -}}
+{{- end -}}
+
+{{/* "true" while the NetworkPolicies still admit the plaintext ports. */}}
+{{- define "tuist.clickhousePlaintextAdmitted" -}}
+{{- if ne (include "tuist.clickhouseTLSMode" .) "only" -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+The OpenSSL contexts ClickHouse and Keeper serve with and dial their peers
+with, from the TLS Secret mounted at /etc/clickhouse-tls. The client side
+verifies the peer's certificate and name against the chart's CA and the
+system store: the system store stays because the same context also dials
+object storage (the backup disk). TLS 1.2 is the floor; OpenSSL negotiates
+1.3 and its key exchange with every client in the chart.
+*/}}
+{{- define "tuist.clickhouseTLSOpenSSL" -}}
+<openSSL>
+  <server>
+    <certificateFile>/etc/clickhouse-tls/tls.crt</certificateFile>
+    <privateKeyFile>/etc/clickhouse-tls/tls.key</privateKeyFile>
+    <verificationMode>none</verificationMode>
+    <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
+    <preferServerCiphers>true</preferServerCiphers>
+  </server>
+  <client>
+    <caConfig>/etc/clickhouse-tls/ca.crt</caConfig>
+    <loadDefaultCAFile>true</loadDefaultCAFile>
+    <verificationMode>strict</verificationMode>
+    <extendedVerification>true</extendedVerification>
+    <disableProtocols>sslv2,sslv3,tlsv1,tlsv1_1</disableProtocols>
+    <invalidCertificateHandler>
+      <name>RejectCertificateHandler</name>
+    </invalidCertificateHandler>
+  </client>
+</openSSL>
+{{- end -}}
+
+{{- define "tuist.clickhouseTLSSecretName" -}}
+{{- include "tuist.componentName" (dict "root" . "component" "clickhouse-tls") -}}
+{{- end -}}
+
+{{/*
+The ClickHouse TLS Secret's data as JSON: read back from the live Secret, or
+generated. Cached on the values for the rest of the render, because the
+credentials Secret copies `ca.crt` from it and a second generation would
+make a different CA.
+*/}}
+{{- define "tuist.clickhouseTLSData" -}}
+{{- $tls := .Values.clickhouse.managed.tls }}
+{{- if not (hasKey $tls "_data") }}
+{{- $name := include "tuist.clickhouseTLSSecretName" . }}
+{{- $ns := .Release.Namespace }}
+{{- $chName := include "tuist.componentName" (dict "root" . "component" "clickhouse") }}
+{{- $keeperName := include "tuist.componentName" (dict "root" . "component" "clickhouse-keeper") }}
+{{- $dns := list $chName (printf "%s.%s" $chName $ns) (printf "%s.%s.svc" $chName $ns) (printf "%s.%s.svc.cluster.local" $chName $ns) (printf "*.%s.svc" $ns) (printf "*.%s.svc.cluster.local" $ns) $keeperName "localhost" }}
+{{- if .Values.clickhouse.managed.tailscale.enabled }}
+{{- $dns = append $dns (include "tuist.clickhouseTailnetHost" .) }}
+{{- end }}
+{{- $sans := join "," $dns }}
+{{- $existing := lookup "v1" "Secret" $ns $name }}
+{{- $data := dict }}
+{{- if $existing }}
+  {{- range $key := list "ca.crt" "ca.key" "tls.crt" "tls.key" "sans" }}
+    {{- $value := get ($existing.data | default dict) $key }}
+    {{- if not $value }}
+      {{- fail (printf "The existing %s Secret is missing %s. Restore it, or step clickhouse.managed.tls.mode back to off and delete the Secret to start over with a new CA." $name $key) }}
+    {{- end }}
+    {{- $_ := set $data $key ($value | b64dec) }}
+  {{- end }}
+  {{- if ne (get $data "sans") $sans }}
+    {{- $ca := buildCustomCert (get $data "ca.crt" | b64enc) (get $data "ca.key" | b64enc) }}
+    {{- $cert := genSignedCertWithKey $chName (list "127.0.0.1") $dns 3650 $ca (genPrivateKey "ecdsa") }}
+    {{- $_ := set $data "tls.crt" $cert.Cert }}
+    {{- $_ := set $data "tls.key" $cert.Key }}
+    {{- $_ := set $data "sans" $sans }}
+  {{- end }}
+{{- else }}
+  {{- $caKey := genPrivateKey "ecdsa" }}
+  {{- $ca := genCAWithKey (printf "%s-ca" $chName) 3650 $caKey }}
+  {{- $cert := genSignedCertWithKey $chName (list "127.0.0.1") $dns 3650 $ca (genPrivateKey "ecdsa") }}
+  {{- $data = dict "ca.crt" $ca.Cert "ca.key" $caKey "tls.crt" $cert.Cert "tls.key" $cert.Key "sans" $sans }}
+{{- end }}
+{{- $_ := set $tls "_data" $data }}
+{{- end }}
+{{- get $tls "_data" | toJson -}}
+{{- end -}}
 
 {{- define "tuist.clickhousePoolEnv" -}}
 {{- with .Values.clickhouse.poolSize }}
@@ -1306,7 +1570,12 @@ without its membership (see the checksum in clickhouse-managed.yaml).
 {{- range $i := until (int .replicas) }}
         <replica>
           <host>{{ $.name }}-{{ $i }}.{{ $.namespace }}.svc</host>
+          {{- if $.securePort }}
+          <port>{{ $.securePort }}</port>
+          <secure>1</secure>
+          {{- else }}
           <port>9000</port>
+          {{- end }}
         </replica>
 {{- end }}
       </shard>
@@ -1382,10 +1651,57 @@ replicas.
       <zookeeper>
         <node>
           <host>{{ $keeperName }}</host>
+          {{- if include "tuist.clickhouseTLSUsed" . }}
+          <port>{{ $m.tls.keeperPort }}</port>
+          <secure>1</secure>
+          {{- else }}
           <port>{{ $m.keeper.clientPort }}</port>
+          {{- end }}
         </node>
       </zookeeper>
     </clickhouse>
+{{- if include "tuist.clickhouseTLSServed" . }}
+  # HTTPS and native TLS beside the plaintext ports, and, from `use`, part
+  # fetches over HTTPS: a replica registers in Keeper the scheme its peers
+  # fetch from, so serving 9010 instead of 9009 moves its peers' fetches with
+  # it, and a peer still on the previous step can follow it because every
+  # replica's client context trusts the CA from `serve` on. The HTTPS
+  # listener registers `interserver_https_host`, not `interserver_http_host`,
+  # so it gets the replica's Service name too. ClickHouse refuses to start
+  # with both interserver ports set, so `replication.xml` removes 9009, which
+  # the image's own config.xml sets, from `use` on.
+  #
+  # Part fetches have no accept-both: a replica refuses to fetch from a peer
+  # registered with the other scheme (INTERSERVER_SCHEME_DOESNT_MATCH). While
+  # the StatefulSet rolls serve->use or back, parts written on one replica
+  # wait in the other's queue until both have restarted, then catch up.
+  # Queries and inserts keep working; a read can miss the newest parts
+  # written on the other replica for that window.
+  tls.xml: |
+    <clickhouse>
+      <https_port>{{ $m.tls.httpsPort }}</https_port>
+      <tcp_port_secure>{{ $m.tls.nativePort }}</tcp_port_secure>
+      {{- if include "tuist.clickhouseTLSUsed" . }}
+      <interserver_https_port>{{ $m.tls.interserverPort }}</interserver_https_port>
+      <interserver_https_host from_env="INTERSERVER_HTTP_HOST"></interserver_https_host>
+      {{- end }}
+      {{- include "tuist.clickhouseTLSOpenSSL" . | nindent 6 }}
+    </clickhouse>
+  # For `clickhouse-client --secure` (backups): verify the server against the CA.
+  client-tls.xml: |
+    <clickhouse>
+      <openSSL>
+        <client>
+          <caConfig>/etc/clickhouse-tls/ca.crt</caConfig>
+          <loadDefaultCAFile>false</loadDefaultCAFile>
+          <verificationMode>strict</verificationMode>
+          <invalidCertificateHandler>
+            <name>RejectCertificateHandler</name>
+          </invalidCertificateHandler>
+        </client>
+      </openSSL>
+    </clickhouse>
+{{- end }}
   # What replicas need from each other beyond the tables themselves.
   #
   # `interserver_http_host` is the address a replica registers in Keeper for
@@ -1411,7 +1727,11 @@ replicas.
   # it has through the outage.
   replication.xml: |
     <clickhouse>
+      {{- if include "tuist.clickhouseTLSUsed" . }}
+      <interserver_http_port remove="1"/>
+      {{- else }}
       <interserver_http_port>9009</interserver_http_port>
+      {{- end }}
       <interserver_http_host from_env="INTERSERVER_HTTP_HOST"></interserver_http_host>
       <interserver_http_credentials>
         <user>interserver</user>

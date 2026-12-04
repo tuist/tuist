@@ -701,14 +701,65 @@ does not rotate them. Pick by what leaked:
   move traffic (DNS and load balancers), then delete the old cluster. Postgres
   and ClickHouse move by backup restore; Kura caches rebuild. This is the long
   pole of a full rotation; estimate it during a rehearsal.
-- **SA signing key only.** The API server accepts several
-  `--service-account-key-file`s, so an in-place rotation is possible: add the
-  new public key next to the old one through a ClusterClass `files` patch, roll
-  the control plane, switch `--service-account-signing-key-file`, wait out the
-  longest projected token lifetime, drop the old key, roll again. Untested here;
-  rehearse on staging before relying on it. Every pod gets a fresh projected
-  token automatically; long-lived token Secrets (CI deployer, tart-kubelet) must
-  be re-minted.
+- **SA signing key only.** The API server verifies tokens against every
+  `--service-account-key-file` and signs with one key, so the key rotates in
+  place, in three control-plane rolls. kubeadm 1.36 renders a repeated
+  `service-account-key-file` in `apiServer.extraArgs` as repeated flags in
+  place of its own `sa.pub` flag, so the extra key needs a ClusterClass patch
+  (a `files` entry from a Secret plus both flags in
+  `KubeadmControlPlaneKubeletAddressTypes`); it does not exist yet.
+  1. Generate the new pair (ECDSA P-256:
+     `openssl ecparam -name prime256v1 -genkey -noout`), store it in
+     1Password, and give every member the new public key as the extra
+     verification key. Roll. Every member must have it before any member
+     signs with it: a member that knows only the old key rejects new tokens.
+  2. Replace `org-tuist/<cluster>-sa` (`tls.crt` the public key, `tls.key` the
+     private key; Cluster API creates it only when missing and never
+     overwrites it) with the new pair, and make the old public key the extra
+     one. Roll. New members' API server and controller-manager sign with the
+     new key; old tokens stay valid.
+  3. Wait until running Pods have refreshed their projected tokens (the
+     kubelet refreshes at 80% of the requested lifetime, usually under an
+     hour, although `--service-account-extend-token-expiration` makes those
+     tokens valid for a year) and re-mint long-lived tokens: token Secrets
+     (CI deployer, Atlas), tokens from `kubectl create token` with long
+     durations, and the tart-kubelet tokens (7 days, or a re-push). Then drop
+     the extra key and roll. Old tokens are rejected from then on.
+
+  **Aborting.** Always go back exactly one step, member by member, and never
+  skip one: a member that stops verifying a key rejects every live token that
+  key signed. Each abort is meant to be a runtime change on the management
+  cluster plus a roll (set the KCP's `spec.rollout.after` to now), about ten
+  minutes, with no deploy, once the pieces below exist:
+
+  | Abort during | Go back to | Change |
+  | --- | --- | --- |
+  | Step 1 | Before step 1 | Drop the extra verification key. Nothing has signed with the new key yet. |
+  | Step 2 | Step 1 | Put the old pair back in `org-tuist/<cluster>-sa` (from 1Password) and make the **new** public key the extra one. Tokens the new key already signed stay valid; new tokens are signed with the old key. |
+  | Step 3 | Step 2 | Make the old public key the extra one again. Old tokens that have not expired are valid again. |
+
+  Going from step 2 straight back to before step 1 rejects every token the
+  new key signed until a member verifies it again.
+
+  **Not possible yet; do not start a rotation.** Two pieces are still to
+  come: the extra-key ClusterClass patch, shipped dark as a variable unset
+  everywhere whose key comes from a management-cluster Secret, and a task
+  that sets or unsets a ClusterClass variable on a live Cluster without a
+  deploy (it has to suspend the cluster's Flux Kustomization with field
+  manager `flux-client-side-apply` first, or Flux puts main's value back).
+  Until both exist, neither step 1 nor its abort can be done without a
+  deploy. **Cleanup later:** once a rotation finishes, unset the variable and
+  delete its Secret.
+
+  Rehearsed on 2026-12-04 against Kubernetes 1.36.6 API servers only
+  (no controller-manager, no Cluster API): with members changed one at a
+  time, tokens of both keys verified during step 2, a new-key token was
+  refused by a member without the extra key, and after step 3 old-key tokens
+  were refused. The aborts were rehearsed the same way: each one-step abort,
+  from a mixed state, kept every unexpired token of both keys valid on every
+  member, and skipping from step 2 to before step 1 rejected new-key tokens
+  until the member verified the new key again. Rehearse on staging before
+  relying on it.
 
 Until a CA is replaced, an API server audit log is the only way to see what a
 leaked identity did; see below.

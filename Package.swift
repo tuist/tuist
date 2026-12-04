@@ -447,6 +447,12 @@ var tuistSandboxCommandDependencies: [Target.Dependency] = [
     "TuistHTTP",
     "TuistNooraExtension",
     .product(name: "Noora", package: "tuist.Noora"),
+    // SandboxWebSocket's Linux client.
+    .product(name: "NIOCore", package: "apple.swift-nio", condition: .when(platforms: [.linux])),
+    .product(name: "NIOPosix", package: "apple.swift-nio", condition: .when(platforms: [.linux])),
+    .product(name: "NIOWebSocket", package: "apple.swift-nio", condition: .when(platforms: [.linux])),
+    .product(name: "NIOSSL", package: "apple.swift-nio-ssl", condition: .when(platforms: [.linux])),
+    .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
 ]
 var tuistSnapshotsCommandDependencies: [Target.Dependency] = [
     pathDependency,
@@ -1386,6 +1392,7 @@ var targets: [Target] = [
             "TuistServer",
             argumentParserDependency,
             mockableDependency,
+            .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
         ],
         path: "cli/Tests/TuistSandboxCommandTests"
     ),

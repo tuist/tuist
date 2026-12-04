@@ -1079,9 +1079,10 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  PEM-encoded Ed25519 PUBLIC key used to verify operator access grant
-  tokens minted by ops.tuist.dev. nil when unset, in which case grant
-  verification fails closed (no operator grants are honoured).
+  PEM-encoded PUBLIC keys used to verify operator access grant tokens
+  minted by ops.tuist.dev: one Ed25519 key, or several PEM blocks one after
+  another while a key or algorithm rolls over. nil when unset, in which case
+  grant verification fails closed (no operator grants are honoured).
   """
   def operator_grant_public_key(secrets \\ secrets()) do
     get([:operator_grant, :public_key], secrets)
@@ -1094,6 +1095,34 @@ defmodule Tuist.Environment do
   """
   def operator_grant_audience(secrets \\ secrets()) do
     get([:operator_grant, :audience], secrets, default_value: "tuist-server")
+  end
+
+  @doc """
+  Extra PEM public keys operator grants may be signed with, beside
+  `operator_grant_public_key/1`: a successor key during a rollover. Read from
+  `TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS`, which managed environments
+  keep in the operator-owned `tuist-server-overrides` Secret rather than the
+  chart, so adding or dropping a key is a Secret edit plus a rollout restart.
+  """
+  def operator_grant_additional_public_keys(secrets \\ secrets()) do
+    get([:operator_grant, :additional_public_keys], secrets)
+  end
+
+  @doc """
+  The JWS algorithms operator grants may use, as the comma-separated
+  `TUIST_OPERATOR_GRANT_ALGORITHMS`, or nil when unset, which accepts every
+  algorithm this release knows (`TuistWeb.OperatorGrant.accepted_algorithms/0`).
+  Names the release doesn't know are dropped there, so a list of only unknown
+  names accepts no grant.
+  """
+  def operator_grant_algorithms(secrets \\ secrets()) do
+    case get([:operator_grant, :algorithms], secrets) do
+      value when is_binary(value) and value != "" ->
+        value |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+      _ ->
+        nil
+    end
   end
 
   @doc """
@@ -1158,6 +1187,17 @@ defmodule Tuist.Environment do
       value when is_integer(value) -> value
       value when is_binary(value) -> String.to_integer(value)
     end
+  end
+
+  @doc """
+  Whether cache-signing grants carry a `kid` header: the RFC 7638 thumbprint
+  of the signing key, which lets a CLI that pins several keys (Ed25519 now,
+  ML-DSA later) pick the one that signed. Off by default, so a release changes
+  no grant until an environment sets `TUIST_CACHE_GRANT_KEY_ID=1`. Released
+  CLIs ignore the header, so turning it on or off changes nothing for them.
+  """
+  def cache_grant_key_id_enabled?(secrets \\ secrets()) do
+    [:cache_grant, :key_id] |> get(secrets) |> to_string() |> truthy?()
   end
 
   def faro_collector_url(secrets \\ secrets()) do
@@ -1681,8 +1721,53 @@ defmodule Tuist.Environment do
     get([:loki, :url], secrets)
   end
 
+  # The managed chart's `use` step sets TUIST_CLICKHOUSE_URL to the HTTPS URL
+  # and also passes the plaintext one. TUIST_CLICKHOUSE_TLS_OVERRIDE comes from
+  # a ConfigMap the chart does not own, so an operator can send clients back to
+  # plaintext with a restart and no deploy ("Encrypting internal links" in
+  # infra/helm/tuist/README.md). Temporary: remove once TLS is stable everywhere.
   def clickhouse_url(secrets \\ secrets()) do
-    get([:clickhouse, :url], secrets)
+    plaintext_url = System.get_env("TUIST_CLICKHOUSE_PLAINTEXT_URL")
+
+    if System.get_env("TUIST_CLICKHOUSE_TLS_OVERRIDE") in ["off", "serve"] and plaintext_url not in [nil, ""] do
+      plaintext_url
+    else
+      get([:clickhouse, :url], secrets)
+    end
+  end
+
+  # Connection options for a ClickHouse repo, from its URL's scheme. Ecto drops
+  # the scheme when it parses the URL, so it is passed back explicitly. An
+  # `https://` URL verifies the server against TUIST_CLICKHOUSE_CA_CERT_PEM
+  # (the managed server's chart-generated CA) or, without it, the OS store.
+  # The CA arrives as PEM content rather than a file because the xcresult
+  # processors run in Tart VMs that get env but no volumes.
+  def clickhouse_connection_options(url) do
+    case url && URI.parse(url) do
+      %URI{scheme: "https"} ->
+        cacerts =
+          case System.get_env("TUIST_CLICKHOUSE_CA_CERT_PEM") do
+            pem when pem in [nil, ""] -> :public_key.cacerts_get()
+            pem -> clickhouse_ca_certs!(pem)
+          end
+
+        [scheme: "https", tls_options: [verify: :verify_peer, cacerts: cacerts]]
+
+      _ ->
+        [scheme: "http", tls_options: []]
+    end
+  end
+
+  # tart-kubelet writes a VM's env file with newlines escaped as a literal
+  # `\\n` (infra/tart-kubelet escapeEnvValue), so the xcresult processors
+  # receive the PEM on one line.
+  defp clickhouse_ca_certs!(pem) do
+    pem = String.replace(pem, "\\n", "\n")
+
+    case for {:Certificate, der, :not_encrypted} <- :public_key.pem_decode(pem), do: der do
+      [] -> raise "TUIST_CLICKHOUSE_CA_CERT_PEM must hold PEM CA certificates"
+      ders -> ders
+    end
   end
 
   def ops_clickhouse_url(secrets \\ secrets()) do

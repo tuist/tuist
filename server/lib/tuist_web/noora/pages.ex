@@ -84,7 +84,8 @@ defmodule TuistWeb.Noora.Pages do
     Pages.ContentDivider,
     Pages.DatePicker,
     # Dropdown, Button dropdown, Select and Filter list Menu's items
-    Pages.Dropdown
+    Pages.Dropdown,
+    Pages.Filter
   ]
 
   @doc """

@@ -177,12 +177,24 @@ defmodule Tuist.Sandboxes.Schemas do
       description:
         "Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: #{Enum.join(choices, ", ")}. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life."
     })
+    |> Map.put(:os_version, os_version())
     |> Map.put(:repository, %Schema{
       type: :string,
       pattern: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
       description:
-        "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare."
+        "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
     })
+  end
+
+  @doc "The macOS release a macOS sandbox or prebuild runs, next to its Xcode."
+  def os_version do
+    %Schema{
+      type: :string,
+      nullable: true,
+      pattern: "^macos-[0-9]+$",
+      description:
+        "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life."
+    }
   end
 
   @doc "A sandbox lifetime in seconds, for create and extend."
@@ -551,7 +563,13 @@ defmodule Tuist.Sandboxes.Schemas do
       xcode_version: %Schema{
         type: :string,
         nullable: true,
-        description: "`darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode."
+        description:
+          "`darwin` only: the Xcode whose snapshot to build. Omitted with `os_version`, the Xcode and macOS the repository's `[sandbox.macos]` table pins (`xcode`, `os`), else the default Xcode."
+      },
+      os_version: %{
+        os_version()
+        | description:
+            "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on."
       }
     }
   end

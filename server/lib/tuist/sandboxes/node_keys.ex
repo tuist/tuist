@@ -19,7 +19,8 @@ defmodule Tuist.Sandboxes.NodeKeys do
   minted for the audience naming the request's public key, and the key is
   sealed with the context `"sandbox-node/" <> node_name`. Kura volume ids
   cannot contain `/`, so a sandbox key never opens as a Kura passphrase or the
-  reverse. The node comes from the token alone.
+  reverse. The node comes from the token alone. A request that carries an
+  ML-KEM-768 key gets the hybrid v3 seal, and its audience names both keys.
 
   Root rotation: `Tuist.Kura.VolumeKeys.Rotation` rewraps Kura tenant keys
   only. Rewrap these rows too before retiring a root, or every sandbox node
@@ -47,22 +48,32 @@ defmodule Tuist.Sandboxes.NodeKeys do
   `%{key_version, ephemeral_public_key, nonce, ciphertext}`.
   See `TuistWeb.Internal.SandboxNodeKeysController` for the wire format.
   """
-  def issue(token, client_public_key, server_public_key) do
+  def issue(token, client_public_key, server_public_key, mlkem_public_key \\ nil) do
     with {:ok, transport_key} <- transport_key(server_public_key),
          :ok <- validate_public_key(client_public_key),
+         :ok <- VolumeKeys.validate_mlkem_public_key(mlkem_public_key),
          :ok <- ensure_available(),
-         {:ok, node_name} <- authenticate(token, audience(client_public_key)),
+         {:ok, node_name} <- authenticate(token, audience(client_public_key, mlkem_public_key)),
          {:ok, node_key} <- ensure_key(node_name),
          {:ok, key} <- unwrap(node_key),
-         {:ok, sealed} <- VolumeKeys.seal(key, context(node_name), node_key.version, client_public_key, transport_key) do
-      Logger.info("[Sandboxes.NodeKeys] issued key version #{node_key.version} for node #{node_name}")
+         {:ok, sealed} <-
+           VolumeKeys.seal(key, context(node_name), node_key.version, client_public_key, transport_key, mlkem_public_key) do
+      Logger.info(
+        "[Sandboxes.NodeKeys] issued key version #{node_key.version} for node #{node_name} over #{VolumeKeys.transport_name(mlkem_public_key)}"
+      )
+
       {:ok, Map.put(sealed, :key_version, node_key.version)}
     end
   end
 
-  @doc "The token audience that authorizes a request for `client_public_key`."
-  def audience(client_public_key),
-    do: @audience_prefix <> Base.encode16(:crypto.hash(:sha256, client_public_key), case: :lower)
+  @doc """
+  The token audience that authorizes a request for `client_public_key` and,
+  in the hybrid transport, `mlkem_public_key` (see `VolumeKeys.audience/2`).
+  """
+  def audience(client_public_key, mlkem_public_key \\ nil),
+    do:
+      @audience_prefix <>
+        Base.encode16(:crypto.hash(:sha256, client_public_key <> (mlkem_public_key || "")), case: :lower)
 
   @doc "The sealing context (AAD prefix) of `node_name`'s key."
   def context(node_name), do: "sandbox-node/" <> node_name

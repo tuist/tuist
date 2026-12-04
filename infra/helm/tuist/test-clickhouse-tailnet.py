@@ -54,6 +54,73 @@ class ClickHouseTailnetTests(unittest.TestCase):
         self.assertNotIn("allocateLoadBalancerNodePorts:", service)
         self.assertNotIn("nodePort:", service)
 
+    def test_tls_serves_https_on_the_tailnet_and_moves_part_fetches_at_use(self):
+        serve = render(overrides=["clickhouse.managed.tls.mode=serve", "clickhouse.managed.tls.allowModeJump=true"])
+        use = render(overrides=["clickhouse.managed.tls.mode=use", "clickhouse.managed.tls.allowModeJump=true"])
+        service = tailnet_service(serve)
+        self.assertEqual(re.findall(r"^    - name: (.+)$", service, re.M), ["http", "https"])
+        self.assertIn("      port: 8443\n      targetPort: 8443\n      nodePort: null\n", service)
+        # ClickHouse refuses to start with both interserver ports (the image's
+        # config.xml sets 9009), and registers interserver_https_host, not
+        # interserver_http_host, for its HTTPS listener.
+        self.assertIn("<interserver_http_port>9009</interserver_http_port>", serve)
+        self.assertNotIn("<interserver_https_port>", serve)
+        replication = re.search(r"  replication.xml: \|\n(.*?)\n  [\w.-]+: \|", use, re.S).group(1)
+        self.assertIn('<interserver_http_port remove="1"/>', replication)
+        self.assertNotIn("<interserver_http_port>9009", replication)
+        self.assertIn("<interserver_https_port>9010</interserver_https_port>", use)
+        self.assertIn('<interserver_https_host from_env="INTERSERVER_HTTP_HOST">', use)
+        # Clients read the CA beside their URL: a macOS host is granted every
+        # Secret its Pod's env names, and the TLS Secret holds the CA's key.
+        refs = re.findall(r"- name: TUIST_CLICKHOUSE_CA_CERT_PEM\n.*\n.*\n\s+name: (\S+)\n\s+key: (\S+)", use)
+        self.assertTrue(refs)
+        self.assertEqual(set(refs), {("tailnet-validation-tuist-clickhouse-credentials", "ca.crt")})
+        # The no-deploy reverts of `use`. Clients follow a key in the
+        # operator-owned server overrides ConfigMap; the replicas merge a file
+        # an operator copies from the unmounted tls-revert.xml, after every
+        # chart file. The chart renders neither ConfigMap.
+        overrides = re.findall(r"- name: TUIST_CLICKHOUSE_TLS_OVERRIDE\n.*\n.*\n\s+name: (\S+)\n\s+key: (\S+)\n\s+optional: true", use)
+        self.assertGreaterEqual(len(overrides), 4)
+        # The xcresult VMs' hosts are granted every ConfigMap their Pod's env
+        # names, so they get one holding only this key, never server-overrides.
+        self.assertEqual(set(overrides), {("tailnet-validation-tuist-server-overrides", "TUIST_CLICKHOUSE_TLS_OVERRIDE")})
+        # Managed values render the processor in its own release.
+        xcresult = run("helm", "template", "tailnet-validation-tuist-xcresult-processor", str(CHART.parent / "xcresult-processor"),
+                       *[arg for value in ("values-managed-common.yaml", "values-managed-canary.yaml", "values-ci.yaml")
+                         for arg in ("-f", str(CHART / value))],
+                       "--set", "tuistRelease=tailnet-validation", "--set", "clickhouse.managed.tls.mode=use")
+        self.assertIn("key: TUIST_CLICKHOUSE_TLS_OVERRIDE", xcresult)
+        self.assertNotIn("server-overrides", xcresult)
+        self.assertIn("name: tailnet-validation-tuist-xcresult-processor-clickhouse-tls", xcresult)
+        self.assertNotIn("TUIST_CLICKHOUSE_TLS_OVERRIDE", serve)
+        revert = re.search(r"  tls-revert.xml: \|\n(.*?)\n---", use, re.S).group(1)
+        for line in ('<interserver_https_port remove="1"/>', "<interserver_http_port>9009</interserver_http_port>",
+                     '<zookeeper replace="replace">', "<port>9181</port>", '<remote_servers replace="replace">',
+                     "<port>9000</port>"):
+            self.assertIn(line, revert)
+        self.assertNotIn("<secure>", revert)
+        self.assertIn("mountPath: /etc/clickhouse-server/config.d/tuist-zz-tls-revert.xml\n              subPath: replicas.xml", use)
+        self.assertIn("name: tailnet-validation-tuist-clickhouse-tls-revert\n            optional: true", use)
+        # `only`'s revert is a manifest of plaintext-only policies, not objects.
+        only = render(overrides=["clickhouse.managed.tls.mode=only", "clickhouse.managed.tls.allowModeJump=true"])
+        manifest = re.search(r"  networkpolicies.yaml: \|\n(.*?)\n---|  networkpolicies.yaml: \|\n(.*)\Z", only, re.S)
+        manifest = manifest.group(1) or manifest.group(2)
+        self.assertEqual(re.findall(r"^      name: (\S+)$", manifest, re.M),
+                         ["tailnet-validation-tuist-clickhouse-managed-ingress-plaintext-revert",
+                          "tailnet-validation-tuist-clickhouse-keeper-ingress-plaintext-revert"])
+        self.assertEqual(sorted(set(re.findall(r"port: (\S+)", manifest))),
+                         ["client", "http", "interserver", "metrics", "native", "raft"])
+        self.assertNotIn("plaintext-revert", use)
+        # `serve`'s revert stops the TLS listeners on ClickHouse and Keeper.
+        serve_reverts = re.findall(r"  tls-revert.xml: \|\n(.*?)\n---", serve, re.S)
+        self.assertEqual(len(serve_reverts), 2)
+        self.assertIn('<https_port remove="1"/>', serve_reverts[0])
+        self.assertIn('<tcp_port_secure remove="1"/>', serve_reverts[0])
+        self.assertIn('<keeper_server>\n        <tcp_port_secure remove="1"/>', serve_reverts[1])
+        self.assertIn("mountPath: /etc/clickhouse-keeper/keeper.d/tuist-zz-tls-revert.xml\n              subPath: keeper.xml", serve)
+        for kind_name in ("name: tailnet-validation-tuist-clickhouse-tls-revert\n  labels", "name: tailnet-validation-tuist-server-overrides\n  labels"):
+            self.assertNotIn(kind_name, use)
+
     def test_disabled_tailnet_and_self_hosted_defaults_have_no_tailnet_service(self):
         self.assertFalse(tailnet_service(render(overrides=["clickhouse.managed.tailscale.enabled=false"])))
         self.assertFalse(tailnet_service(render(environment=None)))

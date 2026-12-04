@@ -127,6 +127,7 @@ A Mac created for a repository can boot ready to build: the default branch clone
    ```
 
    Both paths are relative to the repository root and must be executable. Either can be left out.
+3. Optionally, pin the [Xcode and macOS](#repository-toolchain) the repository's Macs boot.
 
 **`prebuild`** prepares the Macs. Tuist runs it on an idle builder Mac in the clone of the default branch, with `TUIST_SANDBOX_SNAPSHOT=1` set, signed in to your account's <.localized_link href="/guides/features/cache">cache</.localized_link>, for at most an hour, then saves the Mac's disks. Install tools and dependencies, generate the project and build it here:
 
@@ -179,15 +180,15 @@ jobs:
 
 | Where | How |
 | --- | --- |
-| CLI | `tuist sandbox prebuilds create owner/name` (`--xcode 27.2`, `--wait`) |
-| API | `POST /api/accounts/<account>/sandboxes/prebuilds` with `{"repository": "owner/name", "platform": "darwin"}`, and optionally `"xcode_version"` |
+| CLI | `tuist sandbox prebuilds create owner/name` (`--xcode 27.2`, `--os macos-26`, `--wait`) |
+| API | `POST /api/accounts/<account>/sandboxes/prebuilds` with `{"repository": "owner/name", "platform": "darwin"}`, and optionally `"xcode_version"` and `"os_version"` |
 | MCP | `create_prebuild` |
 
-An explicit prebuild runs even when the latest one is new or one failed in the last hour. It answers `409` with the code `prebuild_in_progress` while a prebuild for the same script and image runs. Follow prebuilds, with the script's output, under **Sandboxes → Prebuilds**, `tuist sandbox prebuilds list` and `show <id>`, or `GET /api/accounts/<account>/sandboxes/prebuilds/<id>`.
+Without an Xcode or a macOS, a prebuild is of the pair the repository [pins](#repository-toolchain), or of the default Xcode when it pins none. An explicit prebuild runs even when the latest one is new or one failed in the last hour. It answers `409` with the code `prebuild_in_progress` while a prebuild for the same script and image runs. Follow prebuilds, with the script's output, under **Sandboxes → Prebuilds**, `tuist sandbox prebuilds list` and `show <id>`, or `GET /api/accounts/<account>/sandboxes/prebuilds/<id>`.
 
 ### Prebuild on a schedule {#prebuild-schedule}
 
-To let Tuist keep the prebuild fresh instead, open the settings of a project connected to the repository and pick a **Sandbox prebuilds** schedule: every 6 hours, daily or weekly. While sandboxes are being created for the repository, Tuist then runs a new prebuild once the latest one is that old and the default branch has moved since. The schedule is off by default, because every prebuild is billed; when several of the account's projects are connected to the repository, the most frequent schedule applies. **Sandboxes → Prebuilds** shows each repository's schedule and links to the project that sets it.
+To let Tuist keep the prebuild fresh instead, open the settings of a project connected to the repository and pick a **Sandbox prebuilds** schedule: every 6 hours, daily or weekly. While Macs are being used for the repository, Tuist then runs a new prebuild once the latest one is that old and the default branch has moved since. The prebuild of the Xcode and macOS the repository [pins](#repository-toolchain) stays fresh while the account uses any Mac; prebuilds of other Xcodes refresh only while Macs use that repository and image. The schedule is off by default, because every prebuild is billed; when several of the account's projects are connected to the repository, the most frequent schedule applies. **Sandboxes → Prebuilds** shows each repository's schedule and links to the project that sets it.
 
 Users and agents with project update permission can also change the schedule through:
 
@@ -198,6 +199,25 @@ Users and agents with project update permission can also change the schedule thr
 | MCP | `update_project` with `account_handle`, `project_handle`, and `sandbox_prebuild_interval_hours: 24` |
 
 Use `6` for every six hours, `24` for daily, `168` for weekly, or `0` to disable scheduled rebuilds. Omitting the field leaves the schedule unchanged. The schedule applies to the connected repository's Linux and macOS prebuilds. Read it with the API's project response or MCP's `get_project`; a disabled schedule is returned as `null`. Scheduled prebuilds incur ordinary sandbox usage charges.
+
+Automatic macOS prebuilds pause after 24 hours without a Mac being created or active in the account, and become eligible again when Mac usage resumes. Linux sandbox usage does not keep macOS schedules active. Prebuild workers and remote execution do not count as sandbox usage, so prebuilds cannot keep their own schedule running. Linux prebuilds are demand-triggered as sandboxes are used, not by a background schedule. Explicit prebuild requests, including CI jobs, still run regardless of inactivity; disable those CI jobs separately to stop their charges.
+
+### Pin the Xcode and macOS {#repository-toolchain}
+
+Each Xcode and macOS a repository's Macs boot has its own prebuild. To make one pair the repository's, add it to the same table:
+
+```toml
+[sandbox.macos]
+prebuild = "scripts/sandbox-prebuild"
+xcode = "27.2"
+os = "macos-26"
+```
+
+`xcode` is an exact [Xcode](#xcode) version and `os` a [macOS release](#macos-version), the values `xcode_version` and `os_version` take. Either can be left out: without `xcode` the Macs boot the default Xcode, and without `os` the macOS that Xcode's image runs.
+
+- **A Mac created for the repository without an Xcode or a macOS boots the pinned pair**, and so does a prebuild started without one, such as `tuist sandbox prebuilds create owner/name`.
+- **A Mac that names its own Xcode or macOS gets that one.** It boots from that pair's prebuild when one exists, and otherwise runs the prebuild script itself before its first command.
+- **A pair Tuist doesn't offer is refused**, rather than booting another toolchain: creating a Mac or a prebuild for the repository then fails with the pairs you can choose until the pin changes.
 
 A repository's `[sandbox.macos]` setup replaces a Claude Code environment's <.localized_link href="/guides/features/sandboxes/claude#remote-mac-snapshots">macOS setup script</.localized_link> for that repository. Prebuilds use ordinary macOS sandbox minutes.
 
@@ -252,10 +272,24 @@ Choose one with `xcode_version` (`--xcode` in the CLI), using the exact version,
 | Amp orbs | The orb type `macos-xcode-26-1-1` (see <.localized_link href="/guides/features/sandboxes/amp#xcode">Amp</.localized_link>) |
 | Claude Code and Claude Managed Agents | `xcode_version` on the environment, or per Managed Agents session (see <.localized_link href="/guides/features/sandboxes/claude#xcode">Claude</.localized_link>) |
 
-- **Without a version**, a Mac gets the default.
+- **Without a version**, a Mac gets the default, or the Xcode its repository [pins](#repository-toolchain) when it's created for one.
 - **A version Tuist doesn't offer is refused**, and the error lists the versions you can choose, so you know what is available right now.
-- **Tuist doesn't read your repository's `.xcode-version`.** You, or the agent that asks for the Mac, choose the version. The MCP tool and the Tuist Mac plugin tell agents to match the version the project pins.
+- **Tuist doesn't read your repository's `.xcode-version`.** You, or the agent that asks for the Mac, choose the version, or the repository pins it in its [`tuist.toml`](#repository-toolchain). The MCP tool and the Tuist Mac plugin tell agents to match the version the project pins.
 - **A sandbox keeps its Xcode for life.** To build with another Xcode, create a new sandbox. `xcodebuild -version` shows which Xcode a Mac runs.
+
+### Choose a macOS version {#macos-version}
+
+An Xcode can be offered on more than one macOS release, so the Xcode alone doesn't decide which macOS a Mac runs. Choose the release with `os_version` (`--os` in the CLI), named as runner profiles name it, such as `macos-26` for macOS 26 Tahoe or `macos-27` for macOS 27 Golden Gate:
+
+| Where | How |
+| --- | --- |
+| CLI | `tuist sandbox create --xcode 27.2 --os macos-26` |
+| API and MCP `create_sandbox` | `"xcode_version": "27.2", "os_version": "macos-26"` |
+| A repository's Macs and prebuilds | `os` in its [`tuist.toml`](#repository-toolchain) |
+
+- **Without a release**, a Mac runs the macOS its Xcode's image is on.
+- **A pair Tuist doesn't offer is refused**, and the error lists each release with the Xcodes it runs. On tuist.dev, macOS sandboxes currently run `macos-26`.
+- **A sandbox keeps its macOS for life.** `sw_vers` shows which one a Mac runs.
 
 ## Pricing {#pricing}
 

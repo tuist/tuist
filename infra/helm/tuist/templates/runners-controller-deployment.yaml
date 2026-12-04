@@ -178,9 +178,12 @@ roleRef:
 {{- if .Values.sandboxes.enabled }}
 {{- $sandboxNamespace := .Values.sandboxes.namespace | default "tuist-sandboxes" }}
 ---
-# Remote execution workers with a vmm container keep their carve-out bounds
-# (MEMORY_FLOOR_GIB, MEMORY_CEILING_GIB) in this ConfigMap rather than their
-# environment; the autoscaler reads them to place the fleet-wide floor.
+# Sandbox daemons and remote execution workers with a vmm container keep their
+# carve-out bounds (MEMORY_FLOOR_GIB, CPU_FLOOR_MILLI, ...) in these ConfigMaps
+# rather than their environment. The autoscaler reads them to place the
+# fleet-wide floor, and a reservation counts each daemon at its floor. Without
+# the sandboxd one, a reservation counted every agent sandbox at its current
+# size and ruled out every host running one.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -192,7 +195,9 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [configmaps]
-    resourceNames: [remote-execution-workers-config]
+    resourceNames:
+      - remote-execution-workers-config
+      - {{ include "tuist.componentName" (dict "root" . "component" "sandboxd") }}-config
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -259,7 +264,7 @@ spec:
             - --dispatch-internal-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners/dispatch
             # Autoscaler reconciler runs in the cluster; always use
             # the in-cluster Service URL for the same reason.
-            - --scaling-signals-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners/desired_replicas
+            - --scaling-signals-url={{ include "tuist.serverInternalURLArg" . }}/api/internal/runners/desired_replicas
             {{- with .Values.runnersController.clusterDNS.ip }}
             # kube-dns ClusterIP staged into macOS pool Pods as
             # TUIST_CLUSTER_DNS_IP so the Tart VM can point an
@@ -289,10 +294,11 @@ spec:
             # instead of the flaky `workflow_job.completed`
             # webhook. In-cluster Service URL — same path used by
             # the autoscaler.
-            - --sessions-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners
+            - --sessions-url={{ include "tuist.serverInternalURLArg" . }}/api/internal/runners
           {{- $sandboxes := or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
           {{- $gateway := .Values.runnersFleet.remoteExecutionGateway }}
-          {{- if or $sandboxes .Values.runnersController.sidecarImage $gateway.name }}
+          {{- $internalTLS := eq (include "tuist.internalTLSMode" .) "use" }}
+          {{- if or $sandboxes .Values.runnersController.sidecarImage $gateway.name $internalTLS }}
           # Env vars rather than flags, so a controller release that predates
           # them ignores them instead of failing on an unknown flag.
           env:
@@ -319,6 +325,16 @@ spec:
               value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}
             {{- end }}
             {{- end }}
+            {{- if $internalTLS }}
+            # Trusts the internal API's CA for the scaling-signals and sessions
+            # URLs (server.internalTLS). The Linux Pods' dispatch URL stays
+            # plaintext: their sidecars have no way to trust it yet.
+            {{- include "tuist.internalCAEnv" . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          {{- if $internalTLS }}
+          volumeMounts:
+            {{- include "tuist.internalCAVolumeMount" . | nindent 12 }}
           {{- end }}
           ports:
             - name: metrics
@@ -346,4 +362,8 @@ spec:
             readOnlyRootFilesystem: true
             runAsNonRoot: true
             runAsUser: 65532
+      {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+      volumes:
+        {{- include "tuist.internalCAVolume" . | nindent 8 }}
+      {{- end }}
 {{- end }}

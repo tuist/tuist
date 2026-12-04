@@ -29,7 +29,7 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: {{ .Values.serverNamespace | quote }}}
           podSelector:
             matchLabels: {app.kubernetes.io/component: server}
-      ports: [{protocol: TCP, port: {{ .Values.serverPort }}}]
+      ports: [{protocol: TCP, port: {{ .Values.serverPort }}}{{ if .Values.serverTLS.enabled }}, {protocol: TCP, port: {{ .Values.serverTLS.serverTLSPort }}}{{ end }}]
     - to:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: kura}

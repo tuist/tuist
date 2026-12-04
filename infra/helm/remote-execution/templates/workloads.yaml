@@ -1,5 +1,34 @@
 {{- if .Values.enabled }}
 {{- $server := required "serverURL is required" .Values.serverURL }}
+{{- $serverTLS := .Values.serverTLS.enabled }}
+{{- /* An operator's runtime cap on the server's internal TLS (the tuist chart's
+internal-tls-cap.sh) keeps remote execution on plaintext through later
+deploys, whatever this value says. */}}
+{{- $overrides := lookup "v1" "ConfigMap" .Values.serverNamespace .Values.serverTLS.overrideConfigMap }}
+{{- if and $serverTLS (hasKey (($overrides | default dict).data | default dict) "TUIST_INTERNAL_TLS_CAP") }}
+{{- $serverTLS = false }}
+{{- end }}
+{{- $serverCA := "" }}
+{{- if $serverTLS }}
+{{- /* The server Service's TLS port (server.internalTLS). Its CA comes from the
+ConfigMap the tuist chart publishes here, read at deploy time, so workers get
+it in their ConfigMap and restart in place instead of being replaced. */}}
+{{- $parsed := urlParse $server }}
+{{- $server = printf "https://%s" $parsed.hostname }}
+{{- if .Values.serverTLS.ciCA }}
+{{- $serverCA = .Values.serverTLS.ciCA }}
+{{- else }}
+{{- $ca := lookup "v1" "ConfigMap" .Release.Namespace .Values.serverTLS.caConfigMap }}
+{{- if not $ca }}
+{{- fail (printf "serverTLS.enabled needs the %s ConfigMap in %s, which the tuist chart publishes once server.internalTLS.mode is serve. Deploy that first." .Values.serverTLS.caConfigMap .Release.Namespace) }}
+{{- end }}
+{{- $liveServer := lookup "apps/v1" "Deployment" .Values.serverNamespace (index (splitList "." $parsed.hostname) 0) }}
+{{- if not (has (get ((($liveServer | default dict).metadata | default dict).annotations | default dict) "tuist.dev/internal-tls-mode") (list "serve" "use")) }}
+{{- fail "serverTLS.enabled needs the server to serve TLS (server.internalTLS.mode serve or use in the tuist chart)." }}
+{{- end }}
+{{- $serverCA = required (printf "%s has no ca.crt" .Values.serverTLS.caConfigMap) (get ($ca.data | default dict) "ca.crt") }}
+{{- end }}
+{{- end }}
 {{- $shared := .Values.workers.sharedHosts }}
 {{- $slots := int .Values.workers.perNodeConcurrency }}
 {{- $floor := int $shared.floorSlots }}
@@ -18,6 +47,9 @@
 {{- /* Firecracker in its own vmm container, and in-place daemon upgrades:
 infra/sandboxd/AGENTS.md, "Process model". */}}
 {{- $vmm := .Values.workers.vmm.enabled }}
+{{- if and $serverTLS (not $vmm) }}
+{{- fail "serverTLS.enabled needs workers.vmm.enabled: the workers read the server's CA from their ConfigMap." }}
+{{- end }}
 {{- $inPlace := and $vmm .Values.workers.vmm.inPlaceUpgrades }}
 {{- if and $inPlace (not .Values.workers.vmm.tag) }}
 {{- fail "workers.vmm.tag is required with workers.vmm.inPlaceUpgrades: vmm holds Firecracker under the running VMs, so a daemon upgrade must not move it." }}
@@ -76,6 +108,11 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}-gateway
+  {{- if $serverTLS }}
+  annotations:
+    # Read by the tuist chart, which refuses to stop serving TLS while set.
+    tuist.dev/server-tls: "true"
+  {{- end }}
 spec:
   replicas: {{ .Values.gateway.replicas }}
   selector:
@@ -105,6 +142,10 @@ spec:
           env:
             - {name: TUIST_URL, value: {{ $server | quote }}}
             - {name: METRICS_ADDR, value: ":9090"}
+            {{- if $serverTLS }}
+            # Go's default certificate directories plus the server's CA.
+            - {name: SSL_CERT_DIR, value: "/etc/ssl/certs:/etc/pki/tls/certs:/var/run/secrets/tuist-server-internal-ca"}
+            {{- end }}
           readinessProbe:
             grpc: {port: 50051}
           livenessProbe:
@@ -116,6 +157,15 @@ spec:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities: {drop: [ALL]}
+          {{- if $serverTLS }}
+          volumeMounts:
+            - {name: server-internal-ca, mountPath: /var/run/secrets/tuist-server-internal-ca, readOnly: true}
+          {{- end }}
+      {{- if $serverTLS }}
+      volumes:
+        - name: server-internal-ca
+          configMap: {name: {{ .Values.serverTLS.caConfigMap | quote }}}
+      {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -155,6 +205,11 @@ JAIL_UID_BASE (the jails of handed-over VMs keep their UIDs).
   "TEMPLATE_WORKSPACE_GB" "30"
   "DISK_BUDGET_GIB" (.Values.workers.diskGiB | toString)
   "BLOB_CACHE_GIB" (.Values.workers.blobCacheGiB | toString) }}
+{{- if $serverTLS }}
+{{- /* server-ca.crt sits beside config.env in /etc/sandboxd; Go skips the
+non-PEM file. */}}
+{{- $_ := set $config "SSL_CERT_DIR" "/etc/ssl/certs:/etc/pki/tls/certs:/etc/sandboxd" }}
+{{- end }}
 {{- if $shared.enabled }}
 {{- $_ := set $config "MEMORY_FLOOR_GIB" ($floorGiB | toString) }}
 {{- $_ := set $config "MEMORY_CEILING_GIB" ($ceilingGiB | toString) }}
@@ -172,6 +227,9 @@ metadata:
 data:
   config.env: |
     {{- $configData | nindent 4 }}
+  {{- if $serverTLS }}
+  server-ca.crt: {{ $serverCA | quote }}
+  {{- end }}
 {{- end }}
 ---
 apiVersion: apps/v1

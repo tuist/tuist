@@ -7,9 +7,12 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   [sandbox.macos]
   prebuild = "scripts/sandbox-prebuild"
   boot = "scripts/sandbox-boot"
+  xcode = "27.2"
+  os = "macos-27"
   ```
 
-  Both are paths of executables in the repository, relative to its root.
+  `prebuild` and `boot` are paths of executables in the repository, relative
+  to its root.
   `prebuild` prepares the repository's ready Mac: the prebuilds (snapshot builds) of
   `Tuist.Sandboxes.ClaudeCodeSnapshots` clone the default branch to
   `$HOME/work/<name>`, run it there with `TUIST_SANDBOX_SNAPSHOT=1` and save
@@ -20,7 +23,16 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   (`Tuist.Sandboxes.RepositoryBoot`). `boot` runs on each Mac, as the
   person using it, before its first command after every cold boot.
 
-  The file holds the scripts only. How often the snapshot is rebuilt on its
+  `xcode` and `os` pin the Xcode and the macOS release (the values a sandbox's
+  `xcode_version` and `os_version` take) of the repository's Macs: a Mac
+  created for the repository without naming an Xcode, a macOS or a template
+  boots that pair, and so does a prebuild started without one
+  (`ClaudeCodeSnapshots.mac_source/3`). Either can be left out: a missing
+  `xcode` is the default Xcode, a missing `os` whichever release the Xcode's
+  image runs. A pair the server does not serve refuses those creates and
+  prebuilds with the served ones, rather than booting another toolchain.
+
+  The file holds the scripts and the toolchain only. How often the snapshot is rebuilt on its
   own is an account decision, since every build is billed as macOS sandbox
   minutes: a project connected to the repository sets it in its settings
   (`rebuild_interval_hours/2`), off unless set, so a committed `prebuild`
@@ -95,9 +107,11 @@ defmodule Tuist.Sandboxes.RepositorySetups do
 
   @doc """
   The `[sandbox.macos]` setup of `repository` (its connected `owner/name`)
-  on its default branch: `{:ok, %{prebuild: path | nil, boot: path | nil}}`,
-  `{:ok, nil}` when its `tuist.toml` has none, or `{:error, reason}` when
-  GitHub could not be read or the table is malformed. Cached for a minute.
+  on its default branch: `{:ok, %{prebuild: path | nil, boot: path | nil,
+  xcode: version | nil, os: release | nil}}` (a `[sandbox.linux]` one has no
+  `xcode` or `os`), `{:ok, nil}` when its `tuist.toml` has none, or
+  `{:error, reason}` when GitHub could not be read or the table is
+  malformed. Cached for a minute.
   """
   def config(%Account{id: account_id}, repository, platform \\ :macos) do
     KeyValueStore.get_or_update(
@@ -185,10 +199,35 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   def parse(content, platform \\ :macos) when platform in [:macos, :linux] do
     with {:ok, sandbox} <- decode(content),
          {:ok, macos} <- scripts(sandbox["macos"]),
+         {:ok, macos} <- toolchain(macos, sandbox["macos"]),
          {:ok, linux} <- scripts(sandbox["linux"]) do
       {:ok, if(platform == :linux, do: linux, else: macos)}
     end
   end
+
+  @xcode_version ~r"\A[0-9]+(\.[0-9]+){0,2}(-[a-z0-9]+)?\z"
+  @os_version ~r"\Amacos-[0-9]+\z"
+
+  # The Xcode and macOS a `[sandbox.macos]` table pins. A table with only
+  # them is a setup too: its Macs boot that pair.
+  defp toolchain(scripts, %{} = table) do
+    with {:ok, xcode} <- version(table["xcode"], @xcode_version),
+         {:ok, os} <- version(table["os"], @os_version) do
+      if scripts || xcode || os,
+        do: {:ok, Map.merge(scripts || %{prebuild: nil, boot: nil}, %{xcode: xcode, os: os})},
+        else: {:ok, nil}
+    end
+  end
+
+  defp toolchain(scripts, _table), do: {:ok, scripts}
+
+  defp version(nil, _format), do: {:ok, nil}
+
+  defp version(value, format) when is_binary(value) do
+    if Regex.match?(format, value), do: {:ok, value}, else: {:error, :invalid_repository_config}
+  end
+
+  defp version(_value, _format), do: {:error, :invalid_repository_config}
 
   defp decode(content) do
     case Toml.decode(content) do
@@ -232,7 +271,9 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   (from `config/2`): created or updated when it names a `prebuild`, deleted
   with its snapshots when it does not. A changed `prebuild` makes the
   snapshots of the old one unused: the next Mac of each Xcode has its own
-  built. Answers the row, or nil.
+  built. The row also keeps the Xcode and macOS the macOS table pins
+  (`xcode_version`, `os_version`), which the refresh reads without GitHub.
+  Answers the row, or nil.
   """
   # `platform` (`:macos`, the default, or `:linux`) picks the table `config`
   # came from and the column its command lives in: `macos_setup_script` or
@@ -250,7 +291,7 @@ defmodule Tuist.Sandboxes.RepositorySetups do
 
     case {config, existing} do
       {%{prebuild: path}, _existing} when is_binary(path) ->
-        put(account, repository, existing, field, prebuild_command(path))
+        put(account, repository, existing, Map.put(pin(config, platform), field, prebuild_command(path)))
 
       {_none, nil} ->
         nil
@@ -266,16 +307,15 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   defp snapshot_platform(:macos), do: :darwin
   defp snapshot_platform(:linux), do: :linux
 
-  defp put(account, repository, existing, field, script) do
-    if existing && Map.get(existing, field) == script do
+  defp pin(config, :macos), do: %{xcode_version: Map.get(config, :xcode), os_version: Map.get(config, :os)}
+  defp pin(_config, :linux), do: %{}
+
+  defp put(account, repository, existing, fields) do
+    if existing && Map.take(existing, Map.keys(fields)) == fields do
       existing
     else
       (existing || %AgentEnvironment{account_id: account.id})
-      |> AgentEnvironment.repository_setup_changeset(%{
-        :account_id => account.id,
-        :repository => repository,
-        field => script
-      })
+      |> AgentEnvironment.repository_setup_changeset(Map.merge(fields, %{account_id: account.id, repository: repository}))
       |> Repo.insert_or_update()
       |> case do
         {:ok, setup} -> setup
@@ -298,7 +338,7 @@ defmodule Tuist.Sandboxes.RepositorySetups do
       |> Enum.each(&DiskSnapshots.delete/1)
 
       setup
-      |> Ecto.Changeset.change(%{command_field(platform) => nil})
+      |> Ecto.Changeset.change(Map.put(cleared_pin(platform), command_field(platform), nil))
       |> Repo.update()
       |> case do
         {:ok, setup} -> setup
@@ -306,6 +346,9 @@ defmodule Tuist.Sandboxes.RepositorySetups do
       end
     end
   end
+
+  defp cleared_pin(:macos), do: %{xcode_version: nil, os_version: nil}
+  defp cleared_pin(:linux), do: %{}
 
   @doc """
   Deletes the setup row, its builders and its snapshots.

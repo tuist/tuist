@@ -32,7 +32,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "linux or macos. Defaults to linux, or macos with --xcode or --repository.")
+    @Option(name: .long, help: "linux or macos. Defaults to linux, or macos with --xcode, --os or --repository.")
     var platform: Platform?
 
     @Option(
@@ -47,10 +47,19 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(
         name: .long,
         help: """
+        macOS: the macOS release to run, such as macos-26, next to --xcode: an Xcode can be served on more than one. \
+        Implies --platform macos. Defaults to the release the Xcode's image runs. A sandbox keeps its macOS.
+        """
+    )
+    var os: String?
+
+    @Option(
+        name: .long,
+        help: """
         macOS: the github.com repository (owner/name) the sandbox is for, connected to one of the account's projects. \
         When its tuist.toml names a [sandbox.macos] prebuild script, the sandbox boots from its ready snapshot: the \
         default branch cloned to ~/work/<name>, the script run there and its build products in place. \
-        Implies --platform macos.
+        Without --xcode and --os, it boots the Xcode and macOS that table pins. Implies --platform macos.
         """
     )
     var repository: String?
@@ -121,14 +130,17 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     public var jsonThroughNoora: Bool { true }
 
-    /// The platform the sandbox boots: --platform, else macOS when an Xcode or a repository is named, else Linux.
+    /// The platform the sandbox boots: --platform, else macOS when an Xcode, a macOS or a repository is named, else Linux.
     var resolvedPlatform: Platform {
-        platform ?? (xcode == nil && repository == nil ? .linux : .macos)
+        platform ?? (xcode == nil && os == nil && repository == nil ? .linux : .macos)
     }
 
     public func validate() throws {
         if xcode != nil, platform == .linux {
             throw ValidationError("--xcode picks a macOS sandbox's Xcode; drop --platform linux.")
+        }
+        if os != nil, platform == .linux {
+            throw ValidationError("--os picks a macOS sandbox's macOS release; drop --platform linux.")
         }
         if let repository {
             if platform == .linux {
@@ -167,6 +179,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             platform: resolvedPlatform.server,
             template: template,
             xcodeVersion: xcode,
+            osVersion: os,
             vcpus: vcpus,
             memoryGB: memoryGB,
             workspaceGB: workspaceGb,

@@ -632,6 +632,36 @@ server:
     # to start the listener on the pod side.
     grpcPort: 4001
     grpcTargetPort: 4001
+  # TLS for the in-cluster callers of the internal API: the runners
+  # controller, sandboxd (agent sandboxes and remote-execution workers), its
+  # data-key init container, the Linux cache-volumes agent and the
+  # remote-execution gateway. One step per deploy, and only once the previous
+  # step runs in every server pod: off -> serve -> use (and back the same way).
+  #   off    plaintext only.
+  #   serve  the server also serves TLS 1.3 on `port` (Service port 443) with
+  #          a chart-generated CA, published as the `<release>-server-internal-ca`
+  #          ConfigMap in the callers' namespaces. Callers still use plaintext.
+  #   use    those callers call https://<server>.<namespace>.svc.cluster.local
+  #          and trust that CA. The remote-execution release moves with its own
+  #          `serverTLS` value, after this one.
+  # The plaintext listener stays in every mode: the ingress, Kura and the
+  # Linux runner Pods' sidecars still call it. The chart compares `mode` with
+  # the live Deployment and refuses a jump of more than one step and a step
+  # while the previous rollout is unfinished; `allowModeJump` overrides both.
+  internalTLS:
+    mode: "off"
+    port: 8443
+    # Secret with ca.crt, tls.crt and tls.key, the certificate valid for the
+    # server Service's names. When empty, the chart generates them once and
+    # keeps them with `lookup`; renderers without cluster access must provide it.
+    existingSecret: ""
+    allowModeJump: false
+    # Reverting without a deploy: `mise run k8s:internal-tls-cap <env>
+    # serve|off` moves the callers back to plaintext at runtime and creates
+    # TUIST_INTERNAL_TLS_CAP in the operator-owned <release>-server-overrides
+    # ConfigMap (server.runtimeOverrides), which caps `mode` here (and turns
+    # remote execution's serverTLS off) on every later deploy until `... clear`
+    # removes the key. The server reads the key through envFrom. See README.md.
   # Dedicated origin for build event traffic. Fronts the gRPC surface for
   # `once.events.v1` (build, test, cache, and exec invocations alike), and
   # on a follow-up will also carry native BEP. The subdomain is
@@ -683,6 +713,13 @@ server:
   # managed-deployment secrets (Mailgun, OAuth tokens, etc.) without listing
   # each one in values.yaml.
   extraEnvFrom: []
+  # Adds optional envFrom references to a ConfigMap and a Secret named
+  # `<release>-server-overrides`, which the chart never creates. Operators
+  # create them with kubectl to flip a switch that must be revertible without
+  # a deployment (see server/docs/signature-algorithms.md); deploys leave
+  # them as they are. Absent objects change nothing.
+  runtimeOverrides:
+    enabled: false
   appUrl: http://tuist.local
   logLevel: info
   hosted: false
@@ -4490,6 +4527,32 @@ clickhouse:
         # re-bootstrap of that replica, and a stale name here leaves the claim
         # Pending rather than quietly binding somewhere empty.
         nodeNames: []
+    # TLS on the links to and between the managed ClickHouse and Keeper, from a
+    # CA the chart generates once and keeps in `<release>-clickhouse-tls`.
+    # Staged one deploy per step, like `redis.embedded.tls.mode`, so every
+    # running pod keeps a path it can use while the next step rolls:
+    #   off:   plaintext only (HTTP 8123, native 9000, interserver 9009,
+    #          Keeper client 9181).
+    #   serve: ClickHouse also serves HTTPS 8443 and native TLS 9440, Keeper
+    #          TLS 9281. Nothing uses them yet.
+    #   use:   clients dial https://...:8443 and verify the CA; replicas
+    #          register HTTPS 9010 for part fetches, reach each other on 9440
+    #          and Keeper on 9281; backups use 9440.
+    #   only:  the NetworkPolicies stop admitting the plaintext ports. The
+    #          listeners stay for the pods' own probes on loopback.
+    # Revert one step at a time. Keeper's raft port stays plaintext: raft TLS
+    # is all members or none, so turning it on would drop the quorum while
+    # members roll; pod-to-pod encryption covers it instead.
+    # `only` also cuts off anything reading 8123 from outside the chart, such
+    # as Grafana's data source through the PDC agent: move it first.
+    tls:
+      mode: "off"
+      # Skips the one-step check, for a cluster that serves nothing yet.
+      allowModeJump: false
+      httpsPort: 8443
+      nativePort: 9440
+      interserverPort: 9010
+      keeperPort: 9281
     keeper:
       # One member is not a quorum and cannot tolerate a loss. It is the right
       # shape for staging, whose job is to exercise the replicated engines and

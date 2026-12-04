@@ -6,7 +6,9 @@ defmodule TuistWeb.Internal.SandboxNodeKeysControllerTest do
 
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client
+  alias Tuist.Kura.VolumeKeys
   alias Tuist.Kura.VolumeKeys.HKDF
+  alias Tuist.Kura.VolumeKeys.MLKEM768
   alias Tuist.Repo
   alias Tuist.Sandboxes.NodeKey
   alias Tuist.Sandboxes.NodeKeys
@@ -57,6 +59,67 @@ defmodule TuistWeb.Internal.SandboxNodeKeysControllerTest do
     # A response sealed for one node does not open as another's, nor as a Kura volume key.
     assert open(other_response, other_client, context) == :error
     assert open(response, client, context, "pvc-" <> context.node) == :error
+  end
+
+  test "seals with the hybrid transport when the request carries an ML-KEM-768 key", %{conn: conn} = context do
+    {client_public, client_private} = :crypto.generate_key(:ecdh, :x25519)
+    mlkem_public_key = mlkem_public_key()
+    audience = NodeKeys.audience(client_public, mlkem_public_key)
+
+    stub(Client, :create_bound_token_review, fn
+      "node-token", ^audience, _opts ->
+        {:ok, %{username: @username, uid: "uid", extra: %{"authentication.kubernetes.io/node-name" => [context.node]}}}
+
+      _token, _audience, _opts ->
+        {:error, :unauthenticated}
+    end)
+
+    test = self()
+
+    expect(MLKEM768, :encapsulate, fn ek ->
+      result = Mimic.call_original(MLKEM768, :encapsulate, [ek])
+      send(test, {:mlkem, result})
+      result
+    end)
+
+    post_key = fn conn, extra ->
+      conn
+      |> put_req_header("authorization", "Bearer node-token")
+      |> post(
+        ~p"/_internal/sandboxes/node-key",
+        Map.merge(
+          %{"public_key" => Base.encode64(client_public), "server_public_key" => Base.encode64(context.static_public)},
+          extra
+        )
+      )
+    end
+
+    response = conn |> post_key.(%{"mlkem_public_key" => Base.encode64(mlkem_public_key)}) |> json_response(200)
+    mlkem_ciphertext = Base.decode64!(response["mlkem_ciphertext"])
+    assert_received {:mlkem, {:ok, mlkem_shared, ^mlkem_ciphertext}}
+    ephemeral_public = Base.decode64!(response["ephemeral_public_key"])
+    <<ciphertext::binary-size(32), tag::binary-size(16)>> = Base.decode64!(response["ciphertext"])
+
+    sealing_key =
+      VolumeKeys.hybrid_sealing_key(%{
+        mlkem_shared: mlkem_shared,
+        ephemeral_shared: :crypto.compute_key(:ecdh, ephemeral_public, client_private, :x25519),
+        static_shared: :crypto.compute_key(:ecdh, context.static_public, client_private, :x25519),
+        ephemeral_public: ephemeral_public,
+        client_public: client_public,
+        server_public: context.static_public,
+        mlkem_public_key: mlkem_public_key,
+        mlkem_ciphertext: mlkem_ciphertext
+      })
+
+    aad = "sandbox-node/" <> context.node <> <<0>> <> Integer.to_string(response["key_version"])
+    nonce = Base.decode64!(response["nonce"])
+    key = :crypto.crypto_one_time_aead(:aes_256_gcm, sealing_key, nonce, ciphertext, aad, tag, false)
+    assert NodeKeys.unwrap(Repo.get_by!(NodeKey, node_name: context.node)) == {:ok, key}
+    assert open(response, {client_public, client_private}, context) == :error
+
+    # The token names the ML-KEM key, so a request stripped of it fails.
+    assert conn |> recycle() |> post_key.(%{}) |> json_response(401) == %{"error" => "unauthenticated"}
   end
 
   test "rejects a token of another ServiceAccount", %{conn: conn} = context do
@@ -123,6 +186,31 @@ defmodule TuistWeb.Internal.SandboxNodeKeysControllerTest do
     assert response == %{"error" => "unavailable"}
   end
 
+  test "rejects an ML-KEM key that is not an encapsulation key before any TokenReview", %{conn: conn} = context do
+    reject(&Client.create_bound_token_review/3)
+    {client_public, _} = :crypto.generate_key(:ecdh, :x25519)
+    mlkem_public_key = mlkem_public_key()
+
+    for encoded <- [
+          Base.encode64(binary_part(mlkem_public_key, 0, 1183)),
+          Base.encode64(<<0xFF, 0xFF>> <> binary_part(mlkem_public_key, 2, 1182)),
+          "not base64"
+        ] do
+      response =
+        conn
+        |> recycle()
+        |> put_req_header("authorization", "Bearer node-token")
+        |> post(~p"/_internal/sandboxes/node-key", %{
+          "public_key" => Base.encode64(client_public),
+          "server_public_key" => Base.encode64(context.static_public),
+          "mlkem_public_key" => encoded
+        })
+        |> json_response(400)
+
+      assert response == %{"error" => "invalid_mlkem_public_key"}
+    end
+  end
+
   test "rejects malformed and low-order public keys", %{conn: conn} = context do
     reject(&Client.create_bound_token_review/3)
 
@@ -139,6 +227,16 @@ defmodule TuistWeb.Internal.SandboxNodeKeysControllerTest do
 
       assert response == %{"error" => "invalid_public_key"}
     end
+  end
+
+  defp mlkem_public_key do
+    "../../../tuist/kura/volume_keys/fixtures/mlkem768.json"
+    |> Path.expand(__DIR__)
+    |> File.read!()
+    |> JSON.decode!()
+    |> hd()
+    |> Map.fetch!("ek")
+    |> Base.decode16!(case: :lower)
   end
 
   defp stub_review(node) do

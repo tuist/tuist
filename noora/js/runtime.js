@@ -2,6 +2,7 @@ import {
   PlaceCursorAtEnd,
   NooraNumberStepper,
   NooraFilterValueForm,
+  NooraFilterChip,
 } from "./hooks.js";
 import NooraAvatar from "./Avatar.js";
 import NooraChart from "./Chart.js";
@@ -35,6 +36,7 @@ const Hooks = {
   NooraDigitInput,
   NooraDitherWave,
   NooraDropdown,
+  NooraFilterChip,
   NooraFilterValueForm,
   // The shared menu hook; Noora.Menu uses this name.
   NooraMenu: NooraDropdown,

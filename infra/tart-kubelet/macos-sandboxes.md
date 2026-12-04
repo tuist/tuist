@@ -111,6 +111,14 @@ the default moves. Callers pick one with an exact `xcode_version`
   connected host reports it ready, and the claim selects the Xcode as above;
   a bundled Xcode has no template of its own. Every rack host already holds
   bundle-27 for CI, so its templates cost no disk.
+- **macOS release.** A bundle's image runs the release the bundle names
+  (`osVersion`, Tahoe without one); `macos` and an Xcode's own image run
+  Tahoe. A create or prebuild that names `os_version` (`macos-27`), or whose
+  repository pins `os` in its `tuist.toml`, boots the template of a served
+  bundle of that release holding its Xcode (`Tuist.Sandboxes.Xcode.template_for/3`)
+  and is refused when none does. So sandboxes run a release other than Tahoe
+  only once `sandboxes.macos.bundles` lists one of its bundles, such as
+  `bundle-27-macos-27`, which needs room for its image in the golden budget.
 - **Lifetime.** A sandbox keeps its template, and a resume reads only the VM's
   own disks. Dropping an Xcode from the list stops new creates on it; its
   sandboxes keep running and resuming. Every 30 minutes the host deletes the

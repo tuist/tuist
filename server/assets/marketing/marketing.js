@@ -87,6 +87,9 @@ const hooks = {
   NooraNumberStepper: lazyHook(() =>
     import("noora/hooks/hooks.js").then(({ NooraNumberStepper }) => ({ default: NooraNumberStepper })),
   ),
+  NooraFilterChip: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterChip }) => ({ default: NooraFilterChip })),
+  ),
   NooraFilterValueForm: lazyHook(() =>
     import("noora/hooks/hooks.js").then(({ NooraFilterValueForm }) => ({ default: NooraFilterValueForm })),
   ),

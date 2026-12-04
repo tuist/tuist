@@ -1123,13 +1123,13 @@ components:
           x-struct:
           x-validate:
       required:
-        - page_size
         - page
-        - end_at
         - total_count
+        - page_size
         - total_pages
         - has_next_page
         - has_previous_page
+        - end_at
       title: PulsePagination
       type: object
       x-struct:
@@ -7308,8 +7308,8 @@ components:
         - id
         - unit
         - value
-        - points
         - previous_value
+        - points
       title: PulseWidget
       type: object
       x-struct:
@@ -7626,13 +7626,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - page_size
             - page
-            - end_at
             - total_count
+            - page_size
             - total_pages
             - has_next_page
             - has_previous_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -8365,15 +8365,15 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - status_code
               - mnemonic
-              - execution_path
-              - cached_result
-              - queued_at
               - queue_ms
+              - queued_at
               - input_fetch_ms
               - execution_ms
               - output_upload_ms
+              - execution_path
+              - cached_result
+              - status_code
             title: BazelRemoteAction
             type: object
             x-struct:
@@ -10780,15 +10780,15 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - status_code
         - mnemonic
-        - execution_path
-        - cached_result
-        - queued_at
         - queue_ms
+        - queued_at
         - input_fetch_ms
         - execution_ms
         - output_upload_ms
+        - execution_path
+        - cached_result
+        - status_code
       title: BazelRemoteAction
       type: object
       x-struct:
@@ -10796,6 +10796,13 @@ components:
     CreatePrebuild:
       additionalProperties: false
       properties:
+        os_version:
+          description: "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on."
+          nullable: true
+          pattern: ^macos-[0-9]+$
+          type: string
+          x-struct:
+          x-validate:
         platform:
           description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
           enum:
@@ -10811,7 +10818,7 @@ components:
           x-struct:
           x-validate:
         xcode_version:
-          description: '`darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.'
+          description: "`darwin` only: the Xcode whose snapshot to build. Omitted with `os_version`, the Xcode and macOS the repository's `[sandbox.macos]` table pins (`xcode`, `os`), else the default Xcode."
           nullable: true
           type: string
           x-struct:
@@ -11930,8 +11937,8 @@ components:
         - release
         - environment
         - account_handle
-        - trace_id
         - event_id
+        - trace_id
       title: PulseErrorEvent
       type: object
       x-struct:
@@ -15102,8 +15109,8 @@ components:
               - release
               - environment
               - account_handle
-              - trace_id
               - event_id
+              - trace_id
             title: PulseErrorEvent
             type: object
             x-struct:
@@ -15290,13 +15297,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - page_size
             - page
-            - end_at
             - total_count
+            - page_size
             - total_pages
             - has_next_page
             - has_previous_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -16491,6 +16498,13 @@ components:
           type: integer
           x-struct:
           x-validate:
+        os_version:
+          description: "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life."
+          nullable: true
+          pattern: ^macos-[0-9]+$
+          type: string
+          x-struct:
+          x-validate:
         platform:
           description: 'Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.'
           enum:
@@ -16500,7 +16514,7 @@ components:
           x-struct:
           x-validate:
         repository:
-          description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare."
+          description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
           pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
           type: string
           x-struct:
@@ -17679,8 +17693,8 @@ components:
               - id
               - unit
               - value
-              - points
               - previous_value
+              - points
             title: PulseWidget
             type: object
             x-struct:
@@ -19331,45 +19345,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - errors
-        - sandbox_id
-        - stderr_size_bytes
-        - stderr_truncated
-        - output_count
-        - input_fetch_ms
-        - working_directory
-        - timestamps
-        - do_not_cache
-        - execution_path
+        - invocation_id
+        - output_upload_ms
         - queue_ms
+        - errors
+        - input_fetch_ms
+        - configuration_id
+        - cached_result
+        - queued_at
         - worker
+        - working_directory
+        - environment
+        - action_digest
+        - arguments
+        - platform
+        - output_count
+        - timeout_ms
         - tool_version
         - stderr
-        - target
-        - queued_at
-        - configuration_id
-        - platform
-        - environment
-        - output_paths
-        - stdout
-        - timeout_ms
-        - tool_name
-        - status_message
-        - stdout_truncated
-        - duration_ms
-        - output_upload_ms
-        - memory_gb
-        - stdout_size_bytes
-        - action_digest
-        - status_code
-        - id
-        - arguments_truncated
-        - cached_result
-        - execution_ms
-        - invocation_id
         - mnemonic
-        - arguments
+        - stdout_truncated
+        - output_paths
+        - tool_name
+        - sandbox_id
         - exit_code
+        - target
+        - timestamps
+        - stdout
+        - stderr_truncated
+        - stderr_size_bytes
+        - do_not_cache
+        - id
+        - execution_ms
+        - status_message
+        - stdout_size_bytes
+        - status_code
+        - duration_ms
+        - memory_gb
+        - execution_path
+        - arguments_truncated
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -26290,6 +26304,13 @@ paths:
                   type: integer
                   x-struct:
                   x-validate:
+                os_version:
+                  description: "macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life."
+                  nullable: true
+                  pattern: ^macos-[0-9]+$
+                  type: string
+                  x-struct:
+                  x-validate:
                 platform:
                   description: 'Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.'
                   enum:
@@ -26299,7 +26320,7 @@ paths:
                   x-struct:
                   x-validate:
                 repository:
-                  description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare."
+                  description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair."
                   pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
                   type: string
                   x-struct:
@@ -33149,6 +33170,13 @@ paths:
             schema:
               additionalProperties: false
               properties:
+                os_version:
+                  description: "`darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on."
+                  nullable: true
+                  pattern: ^macos-[0-9]+$
+                  type: string
+                  x-struct:
+                  x-validate:
                 platform:
                   description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
                   enum:
@@ -33164,7 +33192,7 @@ paths:
                   x-struct:
                   x-validate:
                 xcode_version:
-                  description: '`darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.'
+                  description: "`darwin` only: the Xcode whose snapshot to build. Omitted with `os_version`, the Xcode and macOS the repository's `[sandbox.macos]` table pins (`xcode`, `os`), else the default Xcode."
                   nullable: true
                   type: string
                   x-struct:
@@ -33887,8 +33915,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - points
                         - previous_value
+                        - points
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -42450,8 +42478,8 @@ paths:
                         - release
                         - environment
                         - account_handle
-                        - trace_id
                         - event_id
+                        - trace_id
                       title: PulseErrorEvent
                       type: object
                       x-struct:
@@ -42638,13 +42666,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page_size
                       - page
-                      - end_at
                       - total_count
+                      - page_size
                       - total_pages
                       - has_next_page
                       - has_previous_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -45225,45 +45253,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - errors
-                  - sandbox_id
-                  - stderr_size_bytes
-                  - stderr_truncated
-                  - output_count
-                  - input_fetch_ms
-                  - working_directory
-                  - timestamps
-                  - do_not_cache
-                  - execution_path
+                  - invocation_id
+                  - output_upload_ms
                   - queue_ms
+                  - errors
+                  - input_fetch_ms
+                  - configuration_id
+                  - cached_result
+                  - queued_at
                   - worker
+                  - working_directory
+                  - environment
+                  - action_digest
+                  - arguments
+                  - platform
+                  - output_count
+                  - timeout_ms
                   - tool_version
                   - stderr
-                  - target
-                  - queued_at
-                  - configuration_id
-                  - platform
-                  - environment
-                  - output_paths
-                  - stdout
-                  - timeout_ms
-                  - tool_name
-                  - status_message
-                  - stdout_truncated
-                  - duration_ms
-                  - output_upload_ms
-                  - memory_gb
-                  - stdout_size_bytes
-                  - action_digest
-                  - status_code
-                  - id
-                  - arguments_truncated
-                  - cached_result
-                  - execution_ms
-                  - invocation_id
                   - mnemonic
-                  - arguments
+                  - stdout_truncated
+                  - output_paths
+                  - tool_name
+                  - sandbox_id
                   - exit_code
+                  - target
+                  - timestamps
+                  - stdout
+                  - stderr_truncated
+                  - stderr_size_bytes
+                  - do_not_cache
+                  - id
+                  - execution_ms
+                  - status_message
+                  - stdout_size_bytes
+                  - status_code
+                  - duration_ms
+                  - memory_gb
+                  - execution_path
+                  - arguments_truncated
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -47042,15 +47070,15 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - status_code
                         - mnemonic
-                        - execution_path
-                        - cached_result
-                        - queued_at
                         - queue_ms
+                        - queued_at
                         - input_fetch_ms
                         - execution_ms
                         - output_upload_ms
+                        - execution_path
+                        - cached_result
+                        - status_code
                       title: BazelRemoteAction
                       type: object
                       x-struct:
@@ -52410,13 +52438,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page_size
                       - page
-                      - end_at
                       - total_count
+                      - page_size
                       - total_pages
                       - has_next_page
                       - has_previous_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:

@@ -337,27 +337,112 @@ That takes two steps per environment, staging first:
    `select datname, datlocprovider, datcollate from pg_database;` and
    `select count(*) from pg_attribute where attcollation not in (0, 100, 950, 951);`
    (100 is `default`, 950 `C`, 951 `POSIX`).
-2. **PostgreSQL 18 with `ssl_groups`.** CNPG's in-place major upgrade
-   (`imageName` 16 → 18) works only between images of the same Debian release,
-   which is why step 1 comes first. It stops every instance, runs
-   `pg_upgrade --link` on the primary, deletes the replicas' volumes and
-   re-clones them. Requirements:
-   - 18.7 or later. 16.16 stores a `pg_attver` attribute option on every
-     column it creates (the CVE-2026-6460 fix), and older 18.x releases
-     reject it, so `pg_upgrade` fails during the schema restore.
-   - A new barman `serverName` in the same change, so the PG18 WAL archive
-     doesn't overwrite the PG16 one (pre-upgrade backups can't do PITR past
-     the upgrade).
-   - `ssl_groups: "X25519MLKEM768:X25519:prime256v1"` in
-     `postgresql.cnpg.parameters`, in a later deploy. CNPG rejects a change to
-     the image and the parameters in the same apply, and PG16 doesn't know the
-     parameter.
-   - Writes stall until a re-cloned replica catches up, because sync
-     replication uses `dataDurability: required`.
-   If `pg_upgrade` fails, setting the 16 image back restarts the old data
-   untouched. After a successful upgrade there is no fast way back: the
-   revert is a recovery of the pre-upgrade backup into PG16, and writes made
-   on PG18 are lost.
+2. **PostgreSQL 18 with `ssl_groups`**, by a blue/green migration (below).
+   CNPG's in-place major upgrade was rejected: it stops every instance, and
+   once it succeeds the only way back is a restore that loses the writes made
+   on 18.
+
+### PostgreSQL 18 blue/green migration (planned, not implemented)
+
+A second CNPG cluster on `18.x-standard-trixie` (18.7 or later; see below) is
+filled by logical replication from the PG16 cluster. Clients then move to it in
+a short write freeze, and replication in the other direction keeps the PG16
+cluster current for a fast revert. One environment at a time, staging first.
+
+**Preparation (each a normal deploy that changes no behaviour):**
+
+1. **A stable client endpoint.** Clients reach Postgres through
+   `<cluster>-rw` and `<cluster>-pooler-rw`, verify TLS against the
+   `<cluster>-ca` Secret, and check the certificate against the `-rw` name
+   (`tuist.cnpgTLSEnv`). Add chart-owned Services (`<release>-pg-active-rw`
+   and `<release>-pg-active-pooler-rw`) whose selectors pick the active
+   cluster's primary and pooler, and move every client to them: web,
+   processor, migrations, swift-registry-sync, the xcresult VMs' tailnet
+   proxy, tuist-ops, and Grafana's read-only role over PDC. Cutting over is
+   then a selector change, not a rolling restart of every client.
+2. **One CA and certificate name for both clusters.** Create the PG18
+   cluster with `certificates.serverCASecret` set to the PG16 cluster's CA
+   and `serverAltDNSNames` listing the old `-rw` name, so clients keep their
+   CA mount and `TUIST_DATABASE_SSL_SERVER_NAME`. Each cluster's
+   `externalClusters` entry for the other authenticates the subscription with
+   a dedicated `REPLICATION` role (password from ESO, like the other roles).
+3. **Replica identity.** Logical replication needs a key to apply
+   `UPDATE`/`DELETE`. `git_commit_parents`, `git_commit_listings` and
+   `users_roles` have no primary key but have a unique index each; a
+   migration sets `REPLICA IDENTITY USING INDEX` on them (the index must be
+   non-partial over `NOT NULL` columns; otherwise add primary keys). `oban_peers` is unlogged, so it isn't replicated; Oban rebuilds it
+   as nodes check in.
+4. **The PG18 cluster.** Name it `<release>-pg18` with its own Pooler,
+   `ScheduledBackup` and barman `ObjectStore`. Its barman `serverName` is the
+   new cluster name, so its archive never mixes with PG16's; the PG16 archive
+   and backups stay under the old name for PITR into PG16. Bootstrap it with
+   `bootstrap.initdb.import` (`type: microservice`, `schemaOnly: true`) from
+   the PG16 cluster, which dumps with 18.7's `pg_dump`. Older 18.x dumps fail
+   on 16.16's `pg_attver` column option. Managed roles and their ESO-synced
+   passwords are declared the same way, so every role logs in with its
+   current password. Set `ssl_groups: "X25519MLKEM768:X25519:prime256v1"`
+   from the start.
+5. **Extensions.** `plpgsql`, `citext` and `uuid-ossp` in `tuist`, and
+   `pg_stat_statements` in `postgres` through `postInitSQL`. All ship in the
+   `-standard` images; the schema import recreates the first three.
+   `pg_stat_statements` resets on the new cluster.
+6. **Replication.** A `Publication` (`allTables`) on PG16 and a
+   `Subscription` on PG18 copy the data, then stream changes. Wait for the
+   initial copy (about the database size at the primary's read throughput;
+   expect tens of minutes for production's 30-40 GiB) and for lag near zero.
+   Then compare row counts per table and run `amcheck` on PG18.
+
+**Freeze for schema changes.** Logical replication doesn't carry DDL, so no
+deploy with a migration may run from step 4 until the revert window closes.
+Check `priv/repo/migrations` before each deploy in that period.
+
+**Cutover (expected write outage: under a minute):**
+
+1. Fence writes on PG16: `ALTER DATABASE tuist SET
+   default_transaction_read_only = on`, then `pg_terminate_backend` the
+   application roles' sessions (`tuist_web`, `tuist_processor`,
+   `tuist_swift_registry_sync`, `tuist_app`). Reconnecting pools come back
+   read-only. Writes fail and Oban retries them; reads keep working.
+   Don't fence with `ALLOW_CONNECTIONS false` or `NOLOGIN`: the first also
+   blocks the subscription's walsender, and CNPG reconciles managed roles
+   back to `LOGIN`.
+2. Wait until the subscription has confirmed PG16's
+   `pg_current_wal_lsn()` from after the fence (`pg_stat_subscription`).
+3. Sync sequences: `kubectl cnpg subscription sync-sequences <pg18 cluster>
+   --subscription=<name>`. There are 69 sequences (68 serial or identity
+   columns). Logical replication never copies them, so skipping this step
+   causes duplicate-key errors on the first insert.
+4. Large objects aren't replicated either. Staging has none
+   (`select count(*) from pg_largeobject_metadata`). Check that it is 0 in
+   each environment before its cutover; if it isn't, copy them with
+   `pg_dump --large-objects` during the fence.
+5. Disable the subscription on PG18. Create a `Publication` on PG18 and a
+   `Subscription` on PG16 with `copy_data = false`, which keeps PG16 current
+   from this point for the revert.
+6. Switch the `pg-active` Services' selectors to PG18. Pools reconnect and
+   write.
+7. Take a PG18 base backup right away, then compare row counts on both
+   sides.
+
+**Revert window.** While the reverse subscription runs, a revert is the same
+cutover backwards: fence PG18, wait for PG16 to catch up, sync sequences into
+PG16, lift the PG16 fence (`ALTER DATABASE tuist RESET
+default_transaction_read_only`), and switch the selectors back. Keep it open
+for 7 days, then drop the reverse subscription and the PG16 cluster. The
+publisher's replication slot retains WAL whenever the subscriber falls
+behind, so set `max_slot_wal_keep_size` on both clusters and alert on slot
+lag. A slot that hits the limit is invalidated, and the revert then becomes
+a restore.
+
+**Cost.**
+- Two clusters for the revert window: production doubles its Postgres
+  footprint (3 instances × 16 GiB memory limit, plus storage) for about two
+  weeks of migration and window.
+- The initial copy loads the PG16 primary. Run it off-peak.
+- No migrations during the freeze.
+- Chart work: the alias Services, the second Cluster/Pooler/backup set,
+  Publication and Subscription CRs, and the shared-CA wiring.
+- A staging rehearsal that also exercises the revert.
 
 ## Operator version & upgrade path
 

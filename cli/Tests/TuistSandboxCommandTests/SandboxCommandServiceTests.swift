@@ -183,6 +183,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             platform: .value(.linux),
             template: .value(nil),
             xcodeVersion: .value(nil),
+            osVersion: .value(nil),
             vcpus: .value(nil),
             memoryMB: .value(nil),
             workspaceGB: .value(nil),
@@ -197,6 +198,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             platform: command.resolvedPlatform.server,
             template: command.template,
             xcodeVersion: command.xcode,
+            osVersion: command.os,
             vcpus: command.vcpus,
             memoryGB: command.memoryGB,
             workspaceGB: command.workspaceGb,
@@ -223,10 +225,10 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     /// fails the test instead of hanging it.
     private func givenCreates(_ answers: [Result<String, SandboxesServiceError>], clock: FakeClock) {
         given(sandboxesService).createSandbox(
-            accountHandle: .any, serverURL: .any, platform: .any, template: .any, xcodeVersion: .any, vcpus: .any,
-            memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
+            accountHandle: .any, serverURL: .any, platform: .any, template: .any, xcodeVersion: .any, osVersion: .any,
+            vcpus: .any, memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
             repository: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _, _, _ in
+        ).willProduce { _, _, _, _, _, _, _, _, _, _, _, _ in
             let attempt = clock.attempt()
             guard attempt < 100 else { throw SandboxesServiceError.unknownError(599) }
             clock.advance(25)
@@ -341,6 +343,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             platform: .value(.darwin),
             template: .value(nil),
             xcodeVersion: .value(nil),
+            osVersion: .value(nil),
             vcpus: .value(8),
             memoryMB: .value(24576),
             workspaceGB: .value(nil),
@@ -355,6 +358,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             platform: command.resolvedPlatform.server,
             template: command.template,
             xcodeVersion: command.xcode,
+            osVersion: command.os,
             vcpus: command.vcpus,
             memoryGB: command.memoryGB,
             workspaceGB: command.workspaceGb
@@ -374,6 +378,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             platform: .value(.darwin),
             template: .value(nil),
             xcodeVersion: .value("26.1.1"),
+            osVersion: .value(nil),
             vcpus: .value(nil),
             memoryMB: .value(nil),
             workspaceGB: .value(nil),
@@ -388,6 +393,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             platform: command.resolvedPlatform.server,
             template: command.template,
             xcodeVersion: command.xcode,
+            osVersion: command.os,
             vcpus: command.vcpus,
             memoryGB: command.memoryGB,
             workspaceGB: command.workspaceGb
@@ -395,6 +401,43 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
 
         #expect(ui().contains("Platform: macOS"))
         #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--platform", "linux", "--xcode", "26.1.1"]) }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func aMacOSReleaseAsksForAMacOSSandboxOnItNextToItsXcode() async throws {
+        let created = Self.sandbox(status: "starting")
+            .replacingOccurrences(of: "\"vcpus\":4", with: "\"platform\":\"darwin\",\"vcpus\":8")
+        given(sandboxesService).createSandbox(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            platform: .value(.darwin),
+            template: .value(nil),
+            xcodeVersion: .value("27.2"),
+            osVersion: .value("macos-27"),
+            vcpus: .value(nil),
+            memoryMB: .value(nil),
+            workspaceGB: .value(nil),
+            guaranteedVCPUs: .value(nil),
+            lifetimeSeconds: .value(nil),
+            repository: .value(nil)
+        ).willReturn(try Self.decode(created))
+
+        let command = try SandboxCreateCommand.parse(["--xcode", "27.2", "--os", "macos-27"])
+        try await subject().create(
+            options: Self.values(),
+            platform: command.resolvedPlatform.server,
+            template: command.template,
+            xcodeVersion: command.xcode,
+            osVersion: command.os,
+            vcpus: command.vcpus,
+            memoryGB: command.memoryGB,
+            workspaceGB: command.workspaceGb
+        )
+
+        #expect(ui().contains("Platform: macOS"))
+        // A release alone is a Mac too, and never a Linux sandbox's.
+        #expect(try SandboxCreateCommand.parse(["--os", "macos-27"]).resolvedPlatform == .macos)
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--platform", "linux", "--os", "macos-27"]) }
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
@@ -407,6 +450,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             platform: .value(.darwin),
             template: .value(nil),
             xcodeVersion: .value(nil),
+            osVersion: .value(nil),
             vcpus: .value(nil),
             memoryMB: .value(nil),
             workspaceGB: .value(nil),
@@ -421,6 +465,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             platform: command.resolvedPlatform.server,
             template: command.template,
             xcodeVersion: command.xcode,
+            osVersion: command.os,
             vcpus: command.vcpus,
             memoryGB: command.memoryGB,
             workspaceGB: command.workspaceGb,
@@ -453,7 +498,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             serverURL: .value(Self.serverURL),
             repository: .value("acme/app"),
             platform: .value(.darwin),
-            xcodeVersion: .value("27.2")
+            xcodeVersion: .value("27.2"),
+            osVersion: .value("macos-26")
         ).willReturn(try Self.decode(build))
         given(prebuildsService).getPrebuild(
             accountHandle: .value("resolved-account"),
@@ -461,12 +507,15 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             buildID: .value(buildID)
         ).willReturn(try Self.decode(details))
 
-        let command = try SandboxPrebuildsCreateCommand.parse(["acme/app", "--platform", "macos", "--xcode", "27.2"])
+        let command = try SandboxPrebuildsCreateCommand.parse(
+            ["acme/app", "--platform", "macos", "--xcode", "27.2", "--os", "macos-26"]
+        )
         try await subject().createPrebuild(
             options: Self.values(),
             repository: command.repository.repository,
             platform: command.serverPlatform,
-            xcodeVersion: command.xcode
+            xcodeVersion: command.xcode,
+            osVersion: command.os
         )
         try await subject().showPrebuild(options: Self.values(), buildID: buildID)
 
@@ -475,6 +524,9 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(ui().contains("error: no such scheme"))
         #expect(throws: (any Error).self) {
             try SandboxPrebuildsCreateCommand.parse(["acme/app", "--platform", "linux", "--xcode", "27.2"])
+        }
+        #expect(throws: (any Error).self) {
+            try SandboxPrebuildsCreateCommand.parse(["acme/app", "--platform", "linux", "--os", "macos-26"])
         }
     }
 
@@ -491,7 +543,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             """
         }
         given(prebuildsService).createPrebuild(
-            accountHandle: .any, serverURL: .any, repository: .value("acme/app"), platform: .any, xcodeVersion: .any
+            accountHandle: .any, serverURL: .any, repository: .value("acme/app"), platform: .any, xcodeVersion: .any,
+            osVersion: .any
         ).willReturn(try Self.decode(build(state: "building", stdout: nil)))
         let polls: [ServerPrebuildDetails] = [
             try Self.decode(build(state: "building", stdout: "step one\\n")),

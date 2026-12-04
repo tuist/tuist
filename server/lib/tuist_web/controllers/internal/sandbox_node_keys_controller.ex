@@ -20,17 +20,21 @@ defmodule TuistWeb.Internal.SandboxNodeKeysController do
 
   Sealed exactly as `TuistWeb.Internal.KuraVolumeKeysController` documents,
   with `"sandbox-node/" <> node_name` in place of the volume id in the AAD:
-  `aad = "sandbox-node/<node>" || 0x00 || decimal key_version`.
+  `aad = "sandbox-node/<node>" || 0x00 || decimal key_version`. An optional
+  `"mlkem_public_key"` selects the hybrid v3 transport the same way: the
+  audience then names the SHA-256 of `public_key || mlkem_public_key`, and the
+  response adds `"mlkem_ciphertext"`.
 
   ## Errors
 
   `{"error": "<code>"}`: 400 `invalid_public_key`, `invalid_server_public_key`,
-  `unknown_server_public_key`; 401 `unauthenticated`; 429 `rate_limited`;
+  `unknown_server_public_key`, `invalid_mlkem_public_key`; 401 `unauthenticated`; 429 `rate_limited`;
   503 `unavailable`.
   """
   use TuistWeb, :controller
 
   alias Tuist.Sandboxes.NodeKeys
+  alias TuistWeb.Internal.KuraVolumeKeysController
   alias TuistWeb.RateLimit
 
   require Logger
@@ -41,13 +45,9 @@ defmodule TuistWeb.Internal.SandboxNodeKeysController do
     with {:allow, _count} <- rate_limit(conn),
          {:ok, public_key} <- public_key(params, "public_key", :invalid_public_key),
          {:ok, server_public_key} <- public_key(params, "server_public_key", :invalid_server_public_key),
-         {:ok, sealed} <- NodeKeys.issue(bearer_token(conn), public_key, server_public_key) do
-      json(conn, %{
-        key_version: sealed.key_version,
-        ephemeral_public_key: Base.encode64(sealed.ephemeral_public_key),
-        nonce: Base.encode64(sealed.nonce),
-        ciphertext: Base.encode64(sealed.ciphertext)
-      })
+         {:ok, mlkem_public_key} <- KuraVolumeKeysController.mlkem_public_key(params),
+         {:ok, sealed} <- NodeKeys.issue(bearer_token(conn), public_key, server_public_key, mlkem_public_key) do
+      json(conn, KuraVolumeKeysController.sealed_response(sealed))
     else
       {:deny, _retry_after} -> error(conn, :too_many_requests, "rate_limited")
       {:error, reason} -> error_response(conn, reason)
@@ -55,8 +55,12 @@ defmodule TuistWeb.Internal.SandboxNodeKeysController do
   end
 
   defp error_response(conn, reason)
-       when reason in [:invalid_public_key, :invalid_server_public_key, :unknown_server_public_key],
-       do: error(conn, :bad_request, Atom.to_string(reason))
+       when reason in [
+              :invalid_public_key,
+              :invalid_server_public_key,
+              :unknown_server_public_key,
+              :invalid_mlkem_public_key
+            ], do: error(conn, :bad_request, Atom.to_string(reason))
 
   defp error_response(conn, :unauthenticated), do: error(conn, :unauthorized, "unauthenticated")
 

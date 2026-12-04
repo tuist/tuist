@@ -78,6 +78,9 @@ defmodule Tuist.Sandboxes.Sandbox do
     # The Xcode a create asked for, which picked `template`; not stored, the
     # template is what a macOS sandbox keeps (`Tuist.Sandboxes.Xcode`).
     field :xcode_version, :string, virtual: true
+    # The macOS release a create asked for next to it, which picked the
+    # template among the images holding that Xcode; not stored either.
+    field :os_version, :string, virtual: true
     field :template_tag, :string
     field :vcpus, :integer
     # The memory the sandbox is guaranteed (its request) and billed for at
@@ -248,6 +251,7 @@ defmodule Tuist.Sandboxes.Sandbox do
       :provider_environment_id,
       :template,
       :xcode_version,
+      :os_version,
       :vcpus,
       :memory_mb,
       :workspace_gb,

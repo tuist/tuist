@@ -13,7 +13,11 @@
 {{- fail "sandboxes.nodePools is required: restrict the privileged DaemonSet to the bare-metal pools that run sandboxes" }}
 {{- end }}
 {{- $serverName := include "tuist.componentName" (dict "root" . "component" "server") }}
+{{- /* The data-key init container keeps the plaintext URL: moving it changes
+the Pod spec, which replaces in-place-upgraded daemons and pauses their
+sandboxes. */}}
 {{- $serverURL := printf "http://%s.%s.svc.cluster.local:%v" $serverName .Release.Namespace (.Values.server.service.port | default 80) }}
+{{- $internalTLS := eq (include "tuist.internalTLSMode" .) "use" }}
 {{- /* The node-local runner-cache agent serves workers' repository checkouts. */}}
 {{- $checkoutAgent := and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
 {{- $checkoutAgentName := include "tuist.componentName" (dict "root" . "component" "runner-cache-volumes") }}
@@ -170,6 +174,9 @@ with new configuration (a Pod's environment cannot change).
 {{- $daemonOnlyPorts := list }}
 {{- if not .Values.sandboxes.networkPolicy.guestServerAccess }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts (.Values.server.service.targetPort | default 8080) }}
+{{- if $internalTLS }}
+{{- $daemonOnlyPorts = append $daemonOnlyPorts (int .Values.server.internalTLS.port) }}
+{{- end }}
 {{- end }}
 {{- if .Values.sandboxes.networkPolicy.archiveStoreEgress }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts 3900 }}
@@ -184,7 +191,7 @@ with new configuration (a Pod's environment cannot change).
 {{- $daemonOnlyPorts = append $daemonOnlyPorts (int .Values.sandboxes.encryptedData.kubeAPIServerPort) }}
 {{- end }}
 {{- $config := dict
-  "SERVER_URL" $serverURL
+  "SERVER_URL" (include "tuist.serverInternalURL" .)
   "TEMPLATE_NAME" (.Values.sandboxes.templateName | toString)
   "PREBUILD_SHAPES" (.Values.sandboxes.prebuildShapes | toString)
   "ALLOWED_SHAPES" (.Values.sandboxes.allowedShapes | toString)
@@ -227,6 +234,12 @@ instead of by the installer DaemonSet on every node. */}}
 {{- if .Values.sandboxes.uffdResumes }}
 {{- $_ := set $config "UFFD_RESUMES" "true" }}
 {{- end }}
+{{- /* With vmm the CA travels in the same ConfigMap as SERVER_URL, so a daemon
+restarted in place reads both or neither: a new volume would only reach
+replaced Pods. */}}
+{{- if $internalTLS }}
+{{- $_ := set $config "SSL_CERT_DIR" (ternary "/etc/ssl/certs:/etc/pki/tls/certs:/etc/sandboxd" (include "tuist.internalCACertDirs" .) $vmm) }}
+{{- end }}
 {{- $configData := "" }}
 {{- range $key, $value := $config }}
 {{- $configData = printf "%s%s=%s\n" $configData $key $value }}
@@ -243,6 +256,9 @@ metadata:
 data:
   config.env: |
     {{- $configData | nindent 4 }}
+  {{- if $internalTLS }}
+  server-ca.crt: {{ get (include "tuist.internalTLSData" . | fromJson) "ca.crt" | quote }}
+  {{- end }}
 ---
 {{- end }}
 {{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
@@ -450,6 +466,10 @@ spec:
             {{- else }}
             - name: SERVER_URL
               value: {{ $config.SERVER_URL | quote }}
+            {{- if $internalTLS }}
+            - name: SSL_CERT_DIR
+              value: {{ $config.SSL_CERT_DIR | quote }}
+            {{- end }}
             - name: TOKEN_PATH
               value: /var/run/secrets/tuist/token
             - name: DATA_DIR
@@ -603,6 +623,8 @@ spec:
               mountPath: /etc/podinfo
               readOnly: true
             {{- end }}
+            {{- else if $internalTLS }}
+            {{- include "tuist.internalCAVolumeMount" . | nindent 12 }}
             {{- end }}
         {{- if $vmm }}
         # Spawns the daemon's Firecracker VMs, which sit in this container's
@@ -648,6 +670,9 @@ spec:
               readOnly: true
         {{- end }}
       volumes:
+        {{- if and $internalTLS (not $vmm) }}
+        {{- include "tuist.internalCAVolume" . | nindent 8 }}
+        {{- end }}
         - name: data
           hostPath:
             path: /data/sandboxes
@@ -1081,6 +1106,10 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.server.service.targetPort | default 8080 }}
+        {{- if $internalTLS }}
+        - protocol: TCP
+          port: {{ .Values.server.internalTLS.port }}
+        {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

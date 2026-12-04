@@ -56,6 +56,28 @@ defmodule Tuist.Runners.CacheGrantTest do
     assert {:error, :invalid_runner_grant} = CacheGrant.runner_site("malformed", 42)
   end
 
+  test "stamps kid only when enabled and runner routing checks it" do
+    {private_pem, _} = keypair()
+    stub(Environment, :cache_grant_private_key, fn -> private_pem end)
+    jwk = JOSE.JWK.from_pem(private_pem)
+    header = fn token -> token |> JOSE.JWS.peek_protected() |> JSON.decode!() end
+
+    stub(Environment, :cache_grant_key_id_enabled?, fn -> false end)
+    without = CacheGrant.mint(42, platform: :linux, site: "gra")
+    assert header.(without) == %{"alg" => "EdDSA", "typ" => "JWT"}
+
+    stub(Environment, :cache_grant_key_id_enabled?, fn -> true end)
+    with_kid = CacheGrant.mint(42, platform: :linux, site: "gra")
+    assert header.(with_kid)["kid"] == JOSE.JWK.thumbprint(jwk)
+
+    assert {:ok, :linux, "gra"} = CacheGrant.runner_site(without, 42)
+    assert {:ok, :linux, "gra"} = CacheGrant.runner_site(with_kid, 42)
+
+    {true, %JOSE.JWT{fields: claims}, _} = JOSE.JWT.verify_strict(jwk, ["EdDSA"], with_kid)
+    {_, wrong_kid} = jwk |> JOSE.JWT.sign(%{"alg" => "EdDSA", "kid" => "other"}, claims) |> JOSE.JWS.compact()
+    assert {:error, :invalid_runner_grant} = CacheGrant.runner_site(wrong_kid, 42)
+  end
+
   test "mint/1 returns nil for a non-integer account id" do
     assert CacheGrant.mint("42") == nil
     assert CacheGrant.mint(nil) == nil

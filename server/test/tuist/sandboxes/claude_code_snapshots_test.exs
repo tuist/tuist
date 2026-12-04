@@ -375,7 +375,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
              ClaudeCodeSnapshots.mac_source(account, "ACME/app", %{platform: "darwin"})
 
     assert %{kind: :repository_setup, repository: "acme/app"} = setup
-    assert source.config == %{prebuild: "scripts/sandbox-prebuild", boot: "scripts/sandbox-boot"}
+    assert source.config == %{prebuild: "scripts/sandbox-prebuild", boot: "scripts/sandbox-boot", xcode: nil, os: nil}
     refute Enum.any?(Sandboxes.list_agent_environments(account), &(&1.id == setup.id))
 
     assert {:ok, [%{repository: "acme/app", prebuild: "scripts/sandbox-prebuild", commit_sha: nil}]} =
@@ -458,7 +458,23 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
 
     assert {:ok, nil} = RepositorySetups.parse("[sandbox.macos]\nprebuild = \"bin/prebuild\"\n", :linux)
 
+    # The macOS table can pin its Macs' Xcode and macOS, with or without scripts.
+    assert {:ok, %{prebuild: "bin/prebuild", boot: nil, xcode: "26.1.1", os: "macos-27"}} =
+             RepositorySetups.parse(~s([sandbox.macos]\nprebuild = "bin/prebuild"\nxcode = "26.1.1"\nos = "macos-27"\n))
+
+    assert {:ok, %{prebuild: nil, boot: nil, xcode: "27.3-beta", os: nil}} =
+             RepositorySetups.parse(~s([sandbox.macos]\nxcode = "27.3-beta"\n))
+
+    # A Linux table has no toolchain to pin.
+    assert {:ok, linux} = RepositorySetups.parse(~s([sandbox.linux]\nprebuild = "bin/p"\nxcode = "27.2"\n), :linux)
+    assert linux == %{prebuild: "bin/p", boot: nil}
+
     for content <- [
+          ~s([sandbox.macos]\nxcode = 27.2\n),
+          ~s([sandbox.macos]\nxcode = "latest"\n),
+          ~s([sandbox.macos]\nxcode = "27.2; rm -rf /"\n),
+          ~s([sandbox.macos]\nprebuild = "bin/prebuild"\nos = "27"\n),
+          ~s([sandbox.macos]\nos = "macos-27.2"\n),
           ~s([sandbox.linux]\nprebuild = "../escape"\n[sandbox.macos]\nprebuild = "bin/prebuild"\n),
           "sandbox = \"linux\"\n",
           "[sandbox.macos]\nprebuild = \"../escape\"\n",
@@ -949,6 +965,181 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     {:ok, _project} = Projects.update_project(project, %{sandbox_prebuild_interval_hours: 6})
     assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
     assert darwin_builds() == 1
+  end
+
+  # 26.6 has its own image and 27.2 a bundle on each macOS release.
+  defp stub_two_releases do
+    stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
+
+    stub(Tuist.Environment, :macos_sandbox_bundles, fn ->
+      [
+        %{name: "bundle-27", os_version: "macos-26", xcode_versions: ["27.2"]},
+        %{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.2"]}
+      ]
+    end)
+
+    templates =
+      for name <- ~w(macos macos-xcode-26-6 macos-bundle-27-xcode-27-2 macos-bundle-27-macos-27-xcode-27-2),
+          do: %{name: name, ready: true, tag: "sha-new", rootfs_bytes: 1}
+
+    stub(Nodes, :connected_nodes, fn -> [%{name: "node-a", platform: "darwin", disk: %{}, templates: templates}] end)
+  end
+
+  test "a repository's pinned Xcode and macOS pick the image of its prebuilds and of Macs that name neither", %{
+    account: account
+  } do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    stub_two_releases()
+
+    commit_tuist_toml(
+      "acme/app",
+      ~s([sandbox.macos]\nprebuild = "bin/prebuild"\nxcode = "27.2"\nos = "macos-27"\n)
+    )
+
+    # A Mac that names neither boots the pinned pair, and the row keeps the pin.
+    assert {:ok, %{template: "macos-bundle-27-macos-27-xcode-27-2", agent_environment: setup}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+
+    assert %{xcode_version: "27.2", os_version: "macos-27"} = setup
+
+    # One that names an Xcode, a macOS or a template keeps its own choice: the
+    # pin's macOS does not follow another Xcode.
+    assert {:ok, %{template: "macos-xcode-26-6"}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin", xcode_version: "26.6"})
+
+    assert {:ok, %{template: "macos"}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin", os_version: "macos-26"})
+
+    assert {:ok, %{template: "macos"}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin", template: "macos"})
+
+    assert {:ok, %{template: "macos-bundle-27-xcode-27-2"}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{
+               platform: "darwin",
+               xcode_version: "27.2",
+               os_version: "macos-26"
+             })
+
+    # A prebuild started without either builds the pinned image, and one that
+    # names a pair builds that one.
+    assert {:ok, %{template: "macos-bundle-27-macos-27-xcode-27-2"}} =
+             Query.run(:create_prebuild, account, %{"repository" => "acme/app"})
+
+    assert {:ok, %{template: "macos-bundle-27-xcode-27-2"}} =
+             Query.run(:create_prebuild, account, %{
+               "repository" => "acme/app",
+               "xcode_version" => "27.2",
+               "os_version" => "macos-26"
+             })
+
+    # A pair no image serves is refused with the served ones.
+    assert {:error, {:unserved_macos_version, "26.6", "macos-27"} = reason} =
+             Query.run(:create_prebuild, account, %{
+               "repository" => "acme/app",
+               "xcode_version" => "26.6",
+               "os_version" => "macos-27"
+             })
+
+    assert %{status: :bad_request, code: "invalid_request", message: message} = Query.error(reason)
+
+    assert message ==
+             "Xcode 26.6 is not served on macos-27. Served: macos-26 with Xcode 26.6, 27.2; macos-27 with Xcode 27.2."
+
+    # A repository that drops the pin loses it on its row too.
+    unpinned = %{prebuild: "bin/prebuild", boot: nil, xcode: nil, os: nil}
+
+    assert %{id: id, xcode_version: nil, os_version: nil, macos_setup_script: script} =
+             RepositorySetups.sync(account, "acme/app", unpinned)
+
+    assert id == setup.id
+    assert script == setup.macos_setup_script
+  end
+
+  test "a pin the server does not serve refuses the Mac instead of booting another toolchain", %{account: account} do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    stub_two_releases()
+    commit_tuist_toml("acme/app", ~s([sandbox.macos]\nprebuild = "bin/prebuild"\nxcode = "26.6"\nos = "macos-27"\n))
+
+    assert {:error, {:unserved_repository_toolchain, "26.6", "macos-27"}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+
+    # The error names the file, since the caller chose nothing.
+    assert {:error, reason} = Query.run(:create_prebuild, account, %{"repository" => "acme/app"})
+    assert %{status: :bad_request, code: "invalid_request", message: message} = Query.error(reason)
+    assert message =~ "The repository's tuist.toml pins Xcode 26.6 on macos-27 for its Macs"
+    assert message =~ "Served: macos-26 with Xcode 26.6, 27.2; macos-27 with Xcode 27.2."
+
+    # Naming a served Xcode still gets a Mac.
+    assert {:ok, %{template: "macos-bundle-27-xcode-27-2"}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin", xcode_version: "27.2"})
+  end
+
+  test "a pinned Xcode the server does not serve refuses the Mac too", %{account: account} do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    stub_two_releases()
+    commit_tuist_toml("acme/app", ~s([sandbox.macos]\nprebuild = "bin/prebuild"\nxcode = "25.0"\n))
+
+    assert {:error, {:unserved_repository_toolchain, "25.0", nil}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+
+    assert {:error, {:unserved_xcode_version, "25.1"}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin", xcode_version: "25.1"})
+  end
+
+  test "a schedule refreshes only the pinned image while the account uses Macs", %{
+    account: account
+  } do
+    project = project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    stub_two_releases()
+    toml = ~s([sandbox.macos]\nprebuild = "bin/prebuild"\nxcode = "27.2"\nos = "macos-27"\n)
+    stub_repository_files("acme/app", %{{"tuist.toml", "HEAD"} => toml})
+    {:ok, _project} = Projects.update_project(project, %{sandbox_prebuild_interval_hours: 6})
+
+    # Seven-hour-old snapshots of the pinned image and of another Xcode's,
+    # behind the default branch, and no Mac created from either.
+    for attrs <- [%{platform: "darwin"}, %{platform: "darwin", xcode_version: "26.6"}] do
+      {:ok, source} = ClaudeCodeSnapshots.mac_source(account, "acme/app", attrs)
+      {:ok, build} = ClaudeCodeSnapshots.start_prebuild(account, "acme/app", :darwin, attrs[:xcode_version])
+      assert build.template == source.template
+
+      build
+      |> Ecto.Changeset.change(
+        state: :ready,
+        node_name: "node-a",
+        template_tag: "sha-new",
+        commit_sha: "c1",
+        inserted_at: DateTime.add(DateTime.utc_now(:second), -7, :hour)
+      )
+      |> Repo.update!()
+    end
+
+    stub(GitHub.Client, :get_branch, fn _installation, "acme/app", "main" -> {:ok, %{"commit" => %{"sha" => "c2"}}} end)
+
+    # Neither a pin alone, another account's Mac, Linux activity, nor
+    # remote execution should incur recurring Mac prebuild charges.
+    sandbox_fixture(platform: :darwin)
+    sandbox_fixture(account: account, platform: :linux)
+    sandbox_fixture(account: account, platform: :darwin, purpose: :remote_execution)
+
+    # A builder's commands must not keep its own account active either.
+    pinned = Repo.one!(from(d in DiskSnapshot, where: d.template == "macos-bundle-27-macos-27-xcode-27-2"))
+    sandbox_fixture(account: account, platform: :darwin, id: pinned.id, repository: "acme/app", template: pinned.template)
+
+    old = DateTime.add(DateTime.utc_now(:second), -25, :hour)
+    mac = sandbox_fixture(account: account, platform: :darwin, inserted_at: old, last_active_at: old)
+    assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
+    assert darwin_builds() == 0
+
+    # Recent use of an older Mac, on a different repository and image,
+    # resumes the account's pinned schedule without refreshing other images.
+    mac
+    |> Ecto.Changeset.change(last_active_at: DateTime.add(DateTime.utc_now(:second), -23, :hour))
+    |> Repo.update!()
+
+    assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
+
+    assert [%DiskSnapshot{template: "macos-bundle-27-macos-27-xcode-27-2"}] =
+             Repo.all(from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin))
   end
 
   test "a committed setup is rebuilt when its prebuild script changes, without a schedule", %{account: account} do

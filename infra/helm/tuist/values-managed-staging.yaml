@@ -200,6 +200,11 @@ server:
     # Back the same way. See "Encrypting internal links" in README.md.
     tls:
       mode: "accept"
+  # TLS for the internal API's in-cluster callers, one step per deploy:
+  # off -> serve -> use. Back the same way. See "Encrypting internal links"
+  # in README.md.
+  internalTLS:
+    mode: "off"
 
   # Non-secret runtime config. Traces go to the in-cluster Alloy receiver
   # (deployed by infra/helm/k8s-monitoring) via OTLP gRPC; Alloy forwards
@@ -483,6 +488,8 @@ server:
         ports:
           - {protocol: TCP, port: 5432}
           - {protocol: TCP, port: 8123}
+          # ClickHouse HTTPS, from `clickhouse.managed.tls.mode: use`.
+          - {protocol: TCP, port: 8443}
           - {protocol: TCP, port: 9000}
           - {protocol: TCP, port: 4000}
       # Symptoms evaluator.
@@ -553,6 +560,11 @@ clickhouse:
   # cache than as a reservation nothing fills.
   managed:
     enabled: true
+    # TLS to ClickHouse and Keeper, one step per deploy:
+    # off -> serve -> use -> only. Back the same way. See "Encrypting
+    # internal links" in README.md.
+    tls:
+      mode: "off"
     persistence:
       size: 60Gi
       localVolume:
@@ -1084,6 +1096,9 @@ sandboxes:
     sizeGB: 72
     # Rehearses production's rollout: only labeled nodes create the volume.
     nodeLabel: tuist.dev/sandbox-data-encryption
+    # The runners-controller encrypts unlabeled sandbox nodes one at a time.
+    rollout:
+      enabled: true
   prebuildShapes: "16x16384"
   # Memory bursting prototype: measure how much memory guests return.
   balloonFreePageReporting: true

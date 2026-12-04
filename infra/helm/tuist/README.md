@@ -327,7 +327,7 @@ A surviving single replica should still serve requests. Do not make readiness de
 
 ## Encrypting internal links
 
-Three links from the server run in plaintext by default: to CNPG Postgres, to the embedded Valkey that backs the rate limiter, and between server pods (Erlang distribution). Each has its own value, off by default, and each turns on in steps that a rolling deploy can take with old and new pods mixed. Change one link by one step per deploy, staging first, then canary, then production, and let a step run in every pod before taking the next. `helm rollback` does not render templates, so it skips the chart's checks: roll back one revision at a time, or deploy the previous value.
+Four links run in plaintext by default: from the server to CNPG Postgres, to the embedded Valkey that backs the rate limiter, and to the managed ClickHouse, and between server pods (Erlang distribution). So do the in-cluster calls to the server's internal API. Each has its own value, off by default, and each turns on in steps that a rolling deploy can take with old and new pods mixed. Change one link by one step per deploy, staging first, then canary, then production, and let a step run in every pod before taking the next. `helm rollback` does not render templates, so it skips the chart's checks: roll back one revision at a time, or deploy the previous value.
 
 ### Postgres (`postgresql.cnpg.clientTLS`)
 
@@ -352,6 +352,98 @@ Only `serve` to `use` and back roll the server pods; the other steps only add or
 - Revert from `use`: `serve` rolls the servers back to plaintext.
 - Revert from `serve`: `off` removes the TLS Valkey.
 
+### ClickHouse (`clickhouse.managed.tls.mode`)
+
+Covers the managed ClickHouse and its Keepers: the server and every other client, part fetches between replicas, `clusterAllReplicas` queries, Keeper sessions and backups. Keeper's raft port stays plaintext, because raft TLS is every member or none and would drop the quorum while members roll; pod-to-pod encryption covers it.
+
+| Mode | ClickHouse and Keeper listen on | Clients use | Replicas fetch parts, query peers and reach Keeper on | NetworkPolicy admits |
+| --- | --- | --- | --- | --- |
+| `off` | 8123, 9000, 9009; Keeper 9181 | `http://…:8123` | 9009, 9000, 9181 | plaintext |
+| `serve` | adds 8443, 9440; Keeper adds 9281 | `http://…:8123` | 9009, 9000, 9181 | both |
+| `use` | 8123, 9000, 8443, 9440, 9010 (not 9009); Keeper both | `https://…:8443`, CA-verified | 9010, 9440, 9281 | both |
+| `only` | as `use` | as `use` | as `use` | TLS ports only |
+
+`off`↔`serve` rolls ClickHouse and the Keepers, `serve`↔`use` rolls ClickHouse and the clients, and `use`↔`only` changes only the NetworkPolicies. The chart refuses `use` until both StatefulSets have finished rolling onto `serve`. The CA and certificate are generated once into `<release>-clickhouse-tls`, read back on every upgrade, re-signed by the same CA when the names they must cover change, and kept by Helm when the mode returns to `off`. Clients read the CA from `TUIST_CLICKHOUSE_CA_CERT_PEM`, which needs a server image that verifies `https://` ClickHouse URLs against it.
+
+Part fetches are the one link with no accept-both: ClickHouse refuses to fetch a part from a replica registered with the other scheme, and refuses to start with both interserver ports. While `serve`↔`use` rolls, parts written on one replica wait in the other's queue until both have restarted, then catch up; queries and inserts keep working, but a read can miss the newest parts written on the other replica for that window. On one replica there is nothing to fetch.
+
+Before `use`, the tailnet policy (`infra/tailscale/acls.json`) must admit 8443 from the Mac minis, which the xcresult VMs then dial. Before `only`, move anything else that reads 8123 from outside the chart, such as a Grafana data source through the PDC agent.
+
+Each step also reverts at runtime, without a deploy, through objects the chart never renders, so later deploys of the server leave a revert in place. A deploy that moves the mode forward refuses to run while one is in place; a deploy of the previous mode makes the revert permanent, after which the objects can go. `<ns>` is `tuist-staging`, `tuist-canary` or `tuist`; canary and production need a write elevation.
+
+- Revert from `only` (seconds, no restart): apply the plaintext-admitting policies the chart keeps in a ConfigMap. NetworkPolicies add up, so they reopen 8123, 9000, 9009 and 9181 beside the chart's.
+
+  ```sh
+  kubectl -n <ns> get configmap tuist-tuist-clickhouse-plaintext-revert \
+    -o jsonpath='{.data.networkpolicies\.yaml}' | kubectl -n <ns> apply -f -
+  ```
+
+- Revert from `use`, clients (one rolling restart, about two minutes on production's server): set `TUIST_CLICKHOUSE_TLS_OVERRIDE` to `serve` in two operator-owned ConfigMaps, then restart. The server, processor, registry sync, migration job and backups read it from `tuist-tuist-server-overrides` (`server.runtimeOverrides`); the xcresult VMs read it from `tuist-tuist-xcresult-processor-clickhouse-tls`, which holds only that key, because a macOS host is granted every ConfigMap its Pod's env names. Patch the shared one rather than `apply`, which would drop its other keys.
+
+  ```sh
+  kubectl -n <ns> patch configmap tuist-tuist-server-overrides --type merge \
+    -p '{"data":{"TUIST_CLICKHOUSE_TLS_OVERRIDE":"serve"}}' ||
+    kubectl -n <ns> create configmap tuist-tuist-server-overrides \
+      --from-literal=TUIST_CLICKHOUSE_TLS_OVERRIDE=serve
+  kubectl -n <ns> create configmap tuist-tuist-xcresult-processor-clickhouse-tls \
+    --from-literal=TUIST_CLICKHOUSE_TLS_OVERRIDE=serve --dry-run=client -o yaml |
+    kubectl -n <ns> apply -f -
+  kubectl -n <ns> rollout restart deploy/tuist-tuist-server deploy/tuist-tuist-processor \
+    deploy/tuist-tuist-swift-registry-sync deploy/tuist-tuist-xcresult-processor
+  ```
+
+- Revert from `use`, replicas (one rolling restart of ClickHouse): copy the previous step's config from the chart's ConfigMap into `tuist-tuist-clickhouse-tls-revert`, which each replica mounts as `config.d/tuist-zz-tls-revert.xml`, merged last. Part fetches, peer queries and Keeper sessions go back to 9009, 9000 and 9181, with the same part-fetch window as a `serve`↔`use` roll. The TLS listeners stay, so clients on HTTPS keep working.
+
+  ```sh
+  kubectl -n <ns> get configmap tuist-tuist-clickhouse-config \
+    -o jsonpath='{.data.tls-revert\.xml}' > replicas.xml
+  kubectl -n <ns> create configmap tuist-tuist-clickhouse-tls-revert --from-file=replicas.xml
+  kubectl -n <ns> rollout restart statefulset/tuist-tuist-clickhouse
+  ```
+
+- Revert from `serve` (one rolling restart of each StatefulSet): the same, with the `serve` step's `tls-revert.xml` from both ConfigMaps. It stops the TLS listeners; nothing uses them yet.
+
+  ```sh
+  kubectl -n <ns> get configmap tuist-tuist-clickhouse-config -o jsonpath='{.data.tls-revert\.xml}' > replicas.xml
+  kubectl -n <ns> get configmap tuist-tuist-clickhouse-keeper-config -o jsonpath='{.data.tls-revert\.xml}' > keeper.xml
+  kubectl -n <ns> create configmap tuist-tuist-clickhouse-tls-revert --from-file=replicas.xml --from-file=keeper.xml
+  kubectl -n <ns> rollout restart statefulset/tuist-tuist-clickhouse-keeper statefulset/tuist-tuist-clickhouse
+  ```
+
+To undo a revert, delete what it created (the NetworkPolicies, the revert ConfigMaps, `tuist-tuist-xcresult-processor-clickhouse-tls`, or the shared override key with `kubectl patch ... --type json -p '[{"op":"remove","path":"/data/TUIST_CLICKHOUSE_TLS_OVERRIDE"}]'`) and restart the same workloads. By deploy, the previous mode reverts each step as before: `only` to `use`, `use` to `serve`, `serve` to `off`.
+
 ### Distribution (`server.cluster.tls.mode`)
 
 `off` → `accept` → `on` → `only`, as in [Encrypt distribution traffic](#encrypt-distribution-traffic). Each step rolls the server pods, and every pair of neighbouring modes connects in both directions, so a roll in either direction keeps one cluster. Revert by stepping back one mode per deploy; the chart refuses a bigger step and a step taken before the previous roll finished.
+
+### Internal API (`server.internalTLS.mode`)
+
+The in-cluster callers of the server's internal API send Kubernetes ServiceAccount tokens and cache bearers to the server Service in plaintext. `server.internalTLS.mode` moves them to TLS 1.3, on a second listener beside the plaintext one:
+
+| Mode | Server listens | Callers use |
+| --- | --- | --- |
+| `off` | plaintext (Service port 80) | plaintext |
+| `serve` | plaintext, and TLS on `server.internalTLS.port` (Service port 443, `https-internal`) | plaintext |
+| `use` | both | `https://<server>.<namespace>.svc.cluster.local` |
+
+`use` moves the runners controller's scaling-signals and sessions calls, the Linux cache-volumes agent and sandboxd. They trust the CA through `SSL_CERT_DIR`, on top of Go's default certificate directories. sandboxd with `vmm` reads the URL, `SSL_CERT_DIR` and the CA (`server-ca.crt`) from its ConfigMap, so in-place upgrades pick them up without replacing the Pod. The remote-execution release follows with its own `serverTLS.enabled`, deployed after this release reaches `serve`, and turned off before this release steps back to `off`. Both charts refuse the other order.
+
+These stay on plaintext: the ingress, Kura, the sandboxd data-key init container (changing it would replace in-place-upgraded daemons), and the Linux runner Pods' dispatch URL (their sidecars cannot trust the CA yet).
+
+The CA and certificate are generated once into `<release>-server-internal-tls`, read back on every upgrade, and kept when the mode returns to `off`. The CA is published as the `<release>-server-internal-ca` ConfigMap in the release, sandbox and runner-cache namespaces. While a `serve` roll runs, the Service's `https-internal` port only has endpoints on pods that already serve TLS, and nothing calls it until `use`. The chart refuses a jump of more than one step and a step taken before the previous roll finished, like the modes above.
+
+- Turn on: `serve` → `use` in the environment's overlay, one deploy each, then `serverTLS.enabled: true` in the remote-execution overlay.
+
+Revert without a deploy (no push, image or workflow):
+
+```sh
+mise run k8s:internal-tls-cap <env> serve   # callers back to plaintext; the server keeps serving TLS
+mise run k8s:internal-tls-cap <env> off     # also restarts the server pods without the TLS listener
+mise run k8s:internal-tls-cap <env> clear   # removes the cap once the overlay matches it
+```
+
+`serve` sets `TUIST_INTERNAL_TLS_CAP` in the operator-owned `<release>-server-overrides` ConfigMap (the server's runtime overrides, `server.runtimeOverrides`), points the controller, cache-volumes and the remote-execution gateway at the plaintext URL (`kubectl set env`), rewrites `SERVER_URL` in the sandboxd and remote-execution worker ConfigMaps and restarts those daemons in place, and sets the server Deployment's mode annotation so the step guards see the live state. `off` also restarts the server pods, which read the cap through `envFrom` and skip the TLS listener. The charts read the cap with `lookup` and never render that ConfigMap, so every later deploy renders the capped mode (and remote execution's `serverTLS` off) until `clear`. Take the step forward again with `clear` and a deploy, from `serve` only.
+
+The overlay route still works: step back one mode per deploy, with `serverTLS.enabled: false` before the server goes back to `off`.
+
+The server is Erlang on OpenSSL 3.0, so these connections negotiate X25519. They will offer X25519MLKEM768 once the image moves to OpenSSL 3.5. The Go callers already offer it.
