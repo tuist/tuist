@@ -187,7 +187,17 @@ An explicit prebuild runs even when the latest one is new or one failed in the l
 
 ### Prebuild on a schedule {#prebuild-schedule}
 
-To let Tuist keep the prebuild fresh instead, open the settings of a project connected to the repository and pick a **Sandbox prebuilds** schedule: every 6 hours, daily or weekly. While Macs are being created for the repository, Tuist then runs a new prebuild once the latest one is that old and the default branch has moved since. The schedule is off by default, because every prebuild is billed; when several of the account's projects are connected to the repository, the most frequent schedule applies. **Sandboxes → Prebuilds** shows each repository's schedule and links to the project that sets it.
+To let Tuist keep the prebuild fresh instead, open the settings of a project connected to the repository and pick a **Sandbox prebuilds** schedule: every 6 hours, daily or weekly. While sandboxes are being created for the repository, Tuist then runs a new prebuild once the latest one is that old and the default branch has moved since. The schedule is off by default, because every prebuild is billed; when several of the account's projects are connected to the repository, the most frequent schedule applies. **Sandboxes → Prebuilds** shows each repository's schedule and links to the project that sets it.
+
+Users and agents with project update permission can also change the schedule through:
+
+| Interface | Daily schedule |
+| --- | --- |
+| CLI | `tuist project update account/project --sandbox-prebuild-interval-hours 24` |
+| API | `PUT /api/projects/account/project` with `{"sandbox_prebuild_interval_hours": 24}` |
+| MCP | `update_project` with `account_handle`, `project_handle`, and `sandbox_prebuild_interval_hours: 24` |
+
+Use `6` for every six hours, `24` for daily, `168` for weekly, or `0` to disable scheduled rebuilds. Omitting the field leaves the schedule unchanged. The schedule applies to the connected repository's Linux and macOS prebuilds. Read it with the API's project response or MCP's `get_project`; a disabled schedule is returned as `null`. Scheduled prebuilds incur ordinary sandbox usage charges.
 
 A repository's `[sandbox.macos]` setup replaces a Claude Code environment's <.localized_link href="/guides/features/sandboxes/claude#remote-mac-snapshots">macOS setup script</.localized_link> for that repository. Prebuilds use ordinary macOS sandbox minutes.
 

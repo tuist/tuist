@@ -1123,13 +1123,13 @@ components:
           x-struct:
           x-validate:
       required:
-        - page
         - page_size
+        - page
+        - end_at
         - total_count
         - total_pages
         - has_next_page
         - has_previous_page
-        - end_at
       title: PulsePagination
       type: object
       x-struct:
@@ -7626,13 +7626,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - page
             - page_size
+            - page
+            - end_at
             - total_count
             - total_pages
             - has_next_page
             - has_previous_page
-            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -8365,15 +8365,15 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - queue_ms
-              - queued_at
-              - input_fetch_ms
-              - execution_ms
-              - output_upload_ms
+              - status_code
               - mnemonic
               - execution_path
               - cached_result
-              - status_code
+              - queued_at
+              - queue_ms
+              - input_fetch_ms
+              - execution_ms
+              - output_upload_ms
             title: BazelRemoteAction
             type: object
             x-struct:
@@ -8592,6 +8592,12 @@ components:
         repository_url:
           description: The URL of the connected git repository, such as https://github.com/tuist/tuist or https://github.com/tuist/tuist.git
           type: string
+          x-struct:
+          x-validate:
+        sandbox_prebuild_interval_hours:
+          description: Prebuild schedule in hours (6, 24, or 168). Null when disabled.
+          nullable: true
+          type: integer
           x-struct:
           x-validate:
         token:
@@ -10774,15 +10780,15 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - queue_ms
-        - queued_at
-        - input_fetch_ms
-        - execution_ms
-        - output_upload_ms
+        - status_code
         - mnemonic
         - execution_path
         - cached_result
-        - status_code
+        - queued_at
+        - queue_ms
+        - input_fetch_ms
+        - execution_ms
+        - output_upload_ms
       title: BazelRemoteAction
       type: object
       x-struct:
@@ -11924,8 +11930,8 @@ components:
         - release
         - environment
         - account_handle
-        - event_id
         - trace_id
+        - event_id
       title: PulseErrorEvent
       type: object
       x-struct:
@@ -15096,8 +15102,8 @@ components:
               - release
               - environment
               - account_handle
-              - event_id
               - trace_id
+              - event_id
             title: PulseErrorEvent
             type: object
             x-struct:
@@ -15284,13 +15290,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - page
             - page_size
+            - page
+            - end_at
             - total_count
             - total_pages
             - has_next_page
             - has_previous_page
-            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -19325,45 +19331,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - arguments
         - errors
-        - tool_version
-        - mnemonic
-        - working_directory
-        - execution_ms
-        - status_code
-        - input_fetch_ms
-        - invocation_id
-        - arguments_truncated
-        - platform
-        - stderr
-        - worker
-        - timeout_ms
-        - output_paths
-        - stderr_size_bytes
         - sandbox_id
-        - exit_code
-        - environment
-        - target
-        - stdout
+        - stderr_size_bytes
+        - stderr_truncated
         - output_count
-        - id
-        - cached_result
-        - action_digest
-        - status_message
-        - output_upload_ms
-        - configuration_id
+        - input_fetch_ms
+        - working_directory
+        - timestamps
         - do_not_cache
+        - execution_path
+        - queue_ms
+        - worker
+        - tool_version
+        - stderr
+        - target
+        - queued_at
+        - configuration_id
+        - platform
+        - environment
+        - output_paths
+        - stdout
+        - timeout_ms
+        - tool_name
+        - status_message
         - stdout_truncated
         - duration_ms
-        - tool_name
-        - stderr_truncated
+        - output_upload_ms
         - memory_gb
-        - queue_ms
-        - execution_path
-        - timestamps
-        - queued_at
         - stdout_size_bytes
+        - action_digest
+        - status_code
+        - id
+        - arguments_truncated
+        - cached_result
+        - execution_ms
+        - invocation_id
+        - mnemonic
+        - arguments
+        - exit_code
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -40320,6 +40326,16 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
+                sandbox_prebuild_interval_hours:
+                  description: 'Prebuild schedule in hours: 6, 24 (daily), 168 (weekly), or 0 to disable. Omit to leave unchanged.'
+                  enum:
+                    - 0
+                    - 6
+                    - 24
+                    - 168
+                  type: integer
+                  x-struct:
+                  x-validate:
                 visibility:
                   description: The visibility of the project. Public projects are visible to everyone, private projects are only visible to the project's members.
                   enum:
@@ -42434,8 +42450,8 @@ paths:
                         - release
                         - environment
                         - account_handle
-                        - event_id
                         - trace_id
+                        - event_id
                       title: PulseErrorEvent
                       type: object
                       x-struct:
@@ -42622,13 +42638,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page
                       - page_size
+                      - page
+                      - end_at
                       - total_count
                       - total_pages
                       - has_next_page
                       - has_previous_page
-                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -45209,45 +45225,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - arguments
                   - errors
-                  - tool_version
-                  - mnemonic
-                  - working_directory
-                  - execution_ms
-                  - status_code
-                  - input_fetch_ms
-                  - invocation_id
-                  - arguments_truncated
-                  - platform
-                  - stderr
-                  - worker
-                  - timeout_ms
-                  - output_paths
-                  - stderr_size_bytes
                   - sandbox_id
-                  - exit_code
-                  - environment
-                  - target
-                  - stdout
+                  - stderr_size_bytes
+                  - stderr_truncated
                   - output_count
-                  - id
-                  - cached_result
-                  - action_digest
-                  - status_message
-                  - output_upload_ms
-                  - configuration_id
+                  - input_fetch_ms
+                  - working_directory
+                  - timestamps
                   - do_not_cache
+                  - execution_path
+                  - queue_ms
+                  - worker
+                  - tool_version
+                  - stderr
+                  - target
+                  - queued_at
+                  - configuration_id
+                  - platform
+                  - environment
+                  - output_paths
+                  - stdout
+                  - timeout_ms
+                  - tool_name
+                  - status_message
                   - stdout_truncated
                   - duration_ms
-                  - tool_name
-                  - stderr_truncated
+                  - output_upload_ms
                   - memory_gb
-                  - queue_ms
-                  - execution_path
-                  - timestamps
-                  - queued_at
                   - stdout_size_bytes
+                  - action_digest
+                  - status_code
+                  - id
+                  - arguments_truncated
+                  - cached_result
+                  - execution_ms
+                  - invocation_id
+                  - mnemonic
+                  - arguments
+                  - exit_code
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -47026,15 +47042,15 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - queue_ms
-                        - queued_at
-                        - input_fetch_ms
-                        - execution_ms
-                        - output_upload_ms
+                        - status_code
                         - mnemonic
                         - execution_path
                         - cached_result
-                        - status_code
+                        - queued_at
+                        - queue_ms
+                        - input_fetch_ms
+                        - execution_ms
+                        - output_upload_ms
                       title: BazelRemoteAction
                       type: object
                       x-struct:
@@ -52394,13 +52410,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page
                       - page_size
+                      - page
+                      - end_at
                       - total_count
                       - total_pages
                       - has_next_page
                       - has_previous_page
-                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:

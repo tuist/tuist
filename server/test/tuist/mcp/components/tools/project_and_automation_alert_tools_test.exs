@@ -18,6 +18,7 @@ defmodule Tuist.MCP.Components.Tools.ProjectAndAutomationAlertToolsTest do
         account: account,
         name: "app",
         default_branch: "main",
+        sandbox_prebuild_interval_hours: 24,
         visibility: :private,
         build_system: :xcode
       }
@@ -34,6 +35,7 @@ defmodule Tuist.MCP.Components.Tools.ProjectAndAutomationAlertToolsTest do
       assert JSON.decode!(text) == %{
                "build_system" => "xcode",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => 24,
                "full_handle" => "acme/app",
                "id" => 2,
                "repository_url" => "https://github.com/acme/app",
@@ -50,6 +52,7 @@ defmodule Tuist.MCP.Components.Tools.ProjectAndAutomationAlertToolsTest do
           account: account,
           name: "app",
           default_branch: "main",
+          sandbox_prebuild_interval_hours: nil,
           visibility: :private,
           build_system: unquote(build_system)
         }

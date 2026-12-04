@@ -29,6 +29,9 @@ public struct ProjectUpdateCommand: AsyncParsableCommand {
     )
     var visibility: ServerProject.Visibility?
 
+    @Option(help: "Set the sandbox prebuild interval in hours: 6, 24 (daily), 168 (weekly), or 0 to disable.")
+    var sandboxPrebuildIntervalHours: Int?
+
     @Option(
         name: .shortAndLong,
         help: "The path to the Tuist project.",
@@ -42,7 +45,8 @@ public struct ProjectUpdateCommand: AsyncParsableCommand {
                 fullHandle: fullHandle,
                 defaultBranch: defaultBranch,
                 visibility: visibility,
-                path: path
+                path: path,
+                sandboxPrebuildIntervalHours: sandboxPrebuildIntervalHours
             )
     }
 }

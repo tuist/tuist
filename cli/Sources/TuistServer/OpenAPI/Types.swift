@@ -19302,6 +19302,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Project/repository_url`.
             public var repository_url: Swift.String?
+            /// Prebuild schedule in hours (6, 24, or 168). Null when disabled.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Project/sandbox_prebuild_interval_hours`.
+            public var sandbox_prebuild_interval_hours: Swift.Int?
             /// Deprecated. Always returns an empty string.
             ///
             /// - Remark: Generated from `#/components/schemas/Project/token`.
@@ -19326,6 +19330,7 @@ public enum Components {
             ///   - full_name: The full name of the project (e.g. tuist/tuist)
             ///   - id: ID of the project
             ///   - repository_url: The URL of the connected git repository, such as https://github.com/tuist/tuist or https://github.com/tuist/tuist.git
+            ///   - sandbox_prebuild_interval_hours: Prebuild schedule in hours (6, 24, or 168). Null when disabled.
             ///   - token: Deprecated. Always returns an empty string.
             ///   - visibility: The visibility of the project
             public init(
@@ -19334,6 +19339,7 @@ public enum Components {
                 full_name: Swift.String,
                 id: Swift.Double,
                 repository_url: Swift.String? = nil,
+                sandbox_prebuild_interval_hours: Swift.Int? = nil,
                 token: Swift.String? = nil,
                 visibility: Components.Schemas.Project.visibilityPayload
             ) {
@@ -19342,6 +19348,7 @@ public enum Components {
                 self.full_name = full_name
                 self.id = id
                 self.repository_url = repository_url
+                self.sandbox_prebuild_interval_hours = sandbox_prebuild_interval_hours
                 self.token = token
                 self.visibility = visibility
             }
@@ -19351,6 +19358,7 @@ public enum Components {
                 case full_name
                 case id
                 case repository_url
+                case sandbox_prebuild_interval_hours
                 case token
                 case visibility
             }
@@ -90470,6 +90478,19 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/PUT/requestBody/json/default_branch`.
                     public var default_branch: Swift.String?
+                    /// Prebuild schedule in hours: 6, 24 (daily), 168 (weekly), or 0 to disable. Omit to leave unchanged.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/PUT/requestBody/json/sandbox_prebuild_interval_hours`.
+                    @frozen public enum sandbox_prebuild_interval_hoursPayload: Int, Codable, Hashable, Sendable, CaseIterable {
+                        case _0 = 0
+                        case _6 = 6
+                        case _24 = 24
+                        case _168 = 168
+                    }
+                    /// Prebuild schedule in hours: 6, 24 (daily), 168 (weekly), or 0 to disable. Omit to leave unchanged.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/PUT/requestBody/json/sandbox_prebuild_interval_hours`.
+                    public var sandbox_prebuild_interval_hours: Operations.updateProject.Input.Body.jsonPayload.sandbox_prebuild_interval_hoursPayload?
                     /// The visibility of the project. Public projects are visible to everyone, private projects are only visible to the project's members.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/PUT/requestBody/json/visibility`.
@@ -90485,16 +90506,20 @@ public enum Operations {
                     ///
                     /// - Parameters:
                     ///   - default_branch: The default branch for the project.
+                    ///   - sandbox_prebuild_interval_hours: Prebuild schedule in hours: 6, 24 (daily), 168 (weekly), or 0 to disable. Omit to leave unchanged.
                     ///   - visibility: The visibility of the project. Public projects are visible to everyone, private projects are only visible to the project's members.
                     public init(
                         default_branch: Swift.String? = nil,
+                        sandbox_prebuild_interval_hours: Operations.updateProject.Input.Body.jsonPayload.sandbox_prebuild_interval_hoursPayload? = nil,
                         visibility: Operations.updateProject.Input.Body.jsonPayload.visibilityPayload? = nil
                     ) {
                         self.default_branch = default_branch
+                        self.sandbox_prebuild_interval_hours = sandbox_prebuild_interval_hours
                         self.visibility = visibility
                     }
                     public enum CodingKeys: String, CodingKey {
                         case default_branch
+                        case sandbox_prebuild_interval_hours
                         case visibility
                     }
                 }

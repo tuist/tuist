@@ -357,7 +357,8 @@ Every operation has fixed limits for concurrency, duration, traversal, bytes rea
 | `invite_organization_member` | Invite an email address to an organization, whether or not it belongs to an existing Tuist user. Tuist emails an acceptance link that expires after 14 days; when the server cannot send email, `email_sent` is `false` and the link must be copied from the dashboard. Accepts `user` (the default), `admin`, or `viewer`. Requires organization administrator permission. | `organization_handle`, `email` |
 | `cancel_organization_invitation` | Cancel a pending organization invitation so its link can no longer be accepted. Requires organization administrator permission. | `organization_handle`, `email` |
 | `list_projects` | List all projects accessible to the authenticated user. | None |
-| `get_project` | Get a project's configuration and connected repository URL. | `account_handle`, `project_handle` |
+| `get_project` | Get a project's configuration, connected repository URL, and sandbox prebuild schedule. | `account_handle`, `project_handle` |
+| `update_project` | Update default branch, visibility, or `sandbox_prebuild_interval_hours` (6, 24, 168, or 0 to disable). Omitted fields stay unchanged. Requires project update permission; scheduled Linux and macOS prebuilds incur sandbox usage charges. | `account_handle`, `project_handle` |
 | `connect_project_repository` | Link a project to a GitHub repository that the account's GitHub App installation can access. The project adopts the repository's default branch. Requires project administrator permission. | `account_handle`, `project_handle`, `repository_full_handle` |
 | `disconnect_project_repository` | Remove a project's link to its GitHub repository. Requires project administrator permission. | `account_handle`, `project_handle` |
 

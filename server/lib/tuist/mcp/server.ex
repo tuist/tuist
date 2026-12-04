@@ -35,6 +35,7 @@ defmodule Tuist.MCP.Server do
     Tools.GetAccountToken,
     Tools.CreateOrganization,
     Tools.CreateProject,
+    Tools.UpdateProject,
     Tools.AddOrganizationMember,
     Tools.InviteOrganizationMember,
     Tools.CancelOrganizationInvitation,
@@ -215,7 +216,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.95.0",
+      version: "1.96.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),
