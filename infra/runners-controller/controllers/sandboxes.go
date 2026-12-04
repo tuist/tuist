@@ -73,8 +73,8 @@ type sandboxDaemon struct {
 	native bool
 	// memory is the largest of the request, allocated resources and applied
 	// container resources, so an incomplete shrink never frees memory early.
-	memory      int64
-	cpuMilli    int64
+	memory   int64
+	cpuMilli int64
 	// floorMemory and floorCPUMilli are what the daemon still holds once
 	// the server has paused every sandbox on its host, as it does for a
 	// reservation's reclaim: its resized container back at its chart floor
