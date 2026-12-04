@@ -333,11 +333,18 @@ func repository(image string) string {
 	return image
 }
 
+// remountWorkspace moves the workspace volume a cold boot mounted under
+// /Volumes, or left unmounted, to the workspace. It bypasses Disk
+// Arbitration, as deleteVolumeAt does: with `diskutil unmount` and `mount`
+// a snapshot Mac's workspace phase took 1 to 9 s right after boot
+// (2026-12), while `umount -f` and `mount -t apfs` take about 30 ms each and
+// mount the volume the same way, writable and with owners enabled.
 const remountWorkspace = `set -eu
 info=$(/usr/sbin/diskutil info -plist TuistSandboxWorkspace)
 dev=$(printf '%s' "$info" | /usr/bin/plutil -extract DeviceIdentifier raw -o - -)
 mounted=$(printf '%s' "$info" | /usr/bin/plutil -extract MountPoint raw -o - - 2>/dev/null || true)
 if [ "$mounted" != /Users/runner/work ]; then
-	[ -z "$mounted" ] || /usr/bin/sudo -n /usr/sbin/diskutil unmount "$dev"
-	/usr/bin/sudo -n /usr/sbin/diskutil mount -mountPoint /Users/runner/work "$dev"
+	[ -z "$mounted" ] || /usr/bin/sudo -n /sbin/umount -f "$mounted"
+	/usr/bin/sudo -n /bin/mkdir -p /Users/runner/work
+	/usr/bin/sudo -n /sbin/mount -t apfs "/dev/$dev" /Users/runner/work
 fi`
