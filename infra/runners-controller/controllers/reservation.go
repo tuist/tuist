@@ -624,7 +624,10 @@ func shapeSeatableOnFleet(nodes []corev1.Node, shape podShape) bool {
 // hosts that converge equally soon, one already holding the pool's golden
 // image wins, so the starved job clones it instead of pulling it. Holding
 // the image never outranks convergence, since a customer job can run longer
-// than a pull. Then a host holding no macOS sandbox session wins, since a
+// than a pull. Then a host holding the cache volumes of the pool's queued
+// jobs wins (queuedJobVolumeHolders), so the job attaches them warm; a pull
+// costs more than a cold volume, so it ranks below the image. Then a host
+// holding no macOS sandbox session wins, since a
 // session resumes only on its own Mac and waits out the reservation. Remaining
 // ties break on name so a reservation does not
 // wander between reconciles. The second result reports whether the chosen
@@ -789,6 +792,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	}
 
 	golden := podtemplate.GoldenNodeAffinityKey(pool.Spec.Image)
+	holders := r.queuedJobVolumeHolders(ctx, pool)
 	sort.Slice(candidates, func(a, b int) bool {
 		clearsA, clearsB := clearsAtOnce(candidates[a]), clearsAtOnce(candidates[b])
 		if clearsA != clearsB {
@@ -807,6 +811,9 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		if warmA != warmB {
 			return warmA
 		}
+		if holdsA, holdsB := holders[candidates[a].Name], holders[candidates[b].Name]; holdsA != holdsB {
+			return holdsA
+		}
 		_, sessionsA := candidates[a].Labels[podtemplate.MacosSandboxSessionsLabel]
 		_, sessionsB := candidates[b].Labels[podtemplate.MacosSandboxSessionsLabel]
 		if sessionsA != sessionsB {
@@ -815,6 +822,29 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		return candidates[a].Name < candidates[b].Name
 	})
 	return candidates[0], clearsAtOnce(candidates[0]), nil
+}
+
+// queuedJobVolumeHolders names the hosts holding the custom cache volumes of
+// the pool's queued jobs (the server's `preferred_nodes`). A macOS job starts
+// a volume empty on a host without a copy, and dispatch hands a queued job to
+// an idle runner on a holder only if one exists within its short wait. On a
+// full rack the reservation decides where the next runner comes up, so on
+// 2026-12-03 life360's test shards, queued after their build step saved
+// `tooling`, got runners on hosts without it and started cold while every
+// holder was busy. Linux pools and unknown signals rank no host above another.
+func (r *RunnerPoolReconciler) queuedJobVolumeHolders(ctx context.Context, pool *tuistv1.RunnerPool) map[string]bool {
+	if r.SignalsClient == nil || pool.Spec.OS == "linux" {
+		return nil
+	}
+	signals, err := r.SignalsClient.Signals(ctx, pool.Name)
+	if err != nil {
+		return nil
+	}
+	holders := make(map[string]bool, len(signals.PreferredNodes))
+	for _, node := range signals.PreferredNodes {
+		holders[node] = true
+	}
+	return holders
 }
 
 func (r *RunnerPoolReconciler) reservationSandboxDaemons(ctx context.Context, pool *tuistv1.RunnerPool) ([]sandboxDaemon, error) {

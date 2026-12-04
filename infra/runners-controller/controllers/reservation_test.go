@@ -464,6 +464,30 @@ func TestReservation_PrefersAHostHoldingThePoolsImage(t *testing.T) {
 	}
 }
 
+// Between hosts that converge equally soon and hold the image, the one
+// holding the queued job's cache volumes wins, so the job starts them warm
+// instead of on the host name order would pick.
+func TestReservation_PrefersAHostHoldingTheQueuedJobsVolumes(t *testing.T) {
+	pool := largePool()
+	starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+
+	r := reservationReconciler(pool, smallPool(), m4Node("m4-a"), m4Node("m4-b"), starved,
+		placedPod("idle-a", "macos-26-6", "m4-a", ""),
+		placedPod("idle-b", "macos-26-6", "m4-b", ""),
+	)
+	r.SignalsClient = signalsClientServing(t, scaling.Signals{Fleet: pool.Name, Queued: 1, PreferredNodes: []string{"m4-b"}})
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if !isReserved(nodeByName(t, r, "m4-b")) {
+		t.Error("should reserve the host holding the queued job's cache volumes")
+	}
+	if isReserved(nodeByName(t, r, "m4-a")) {
+		t.Error("should not reserve the host where the job would start its volumes empty")
+	}
+}
+
 // Between hosts that converge equally soon and hold the image, the one with
 // no macOS sandbox session wins: a session resumes only on its own Mac.
 func TestReservation_PrefersAHostHoldingNoSandboxSession(t *testing.T) {

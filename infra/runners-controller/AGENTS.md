@@ -411,7 +411,9 @@ cancellable and leaves the reserve intact. See
     then taints one eligible host
     `tuist.dev/reserved-for=<pool>:NoSchedule`, preferring a host that
     clears at once, then the fewest running jobs and, among those, one
-    already holding the pool's golden image. Every runner Pod
+    already holding the pool's golden image, then one the signals'
+    `preferred_nodes` name as holding the queued jobs' cache volumes, so
+    the job behind the reservation attaches them warm. Every runner Pod
     tolerates that key at its OWN pool's value, so the host stops
     admitting everyone else while its seats accumulate. Running jobs are
     waited out, never evicted; only idle runner Pods of other pools are
