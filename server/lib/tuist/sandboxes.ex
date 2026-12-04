@@ -51,6 +51,7 @@ defmodule Tuist.Sandboxes do
   @default_pause_grace_seconds 30
   @shared_command_pause_grace_seconds 20
   @create_timeout to_timeout(second: 120)
+  @install_template_timeout to_timeout(minute: 30)
   # How long an Orb or agent sandbox may run (`pause_long_running/0`): idle,
   # and at all.
   @max_idle_running_hours 12
@@ -1055,12 +1056,16 @@ defmodule Tuist.Sandboxes do
     do: create_on_macos_host(sandbox, args, &place_macos_create/2, @create_timeout, [])
 
   defp place_and_create(sandbox, args, nil, prefer) do
+    # Nodes that hold the template come before nodes that would install it.
+    prefer = if prefer == [], do: Capacity.holding_nodes(sandbox.template), else: prefer
+
     placed =
       if prefer == [],
         do: Capacity.place(sandbox),
         else: Capacity.place(sandbox, fn _node -> true end, prefer: prefer)
 
     with {:ok, node_name} <- placed,
+         :ok <- install_template(node_name, sandbox.template),
          sandbox = Repo.reload!(sandbox),
          {:ok, data} <- node_call(%{sandbox | node_name: node_name}, "create", args, timeout: @create_timeout) do
       {:ok, node_name, data}
@@ -1503,6 +1508,42 @@ defmodule Tuist.Sandboxes do
   end
 
   defp create_from_disk_snapshot_archive(sandbox, args, %DiskSnapshot{}), do: place_and_create(sandbox, args, nil)
+
+  # A template the node installs on demand (the `ci` template without its
+  # installer DaemonSet) is installed before the create, outside its
+  # deadline: pulling the `ci` image took 140 s on staging.
+  defp install_template(node_name, template) do
+    with {:ok, _pid, node} <- Nodes.lookup(node_name),
+         %{} = install <- Capacity.installable_template(node, template) do
+      started = System.monotonic_time(:millisecond)
+
+      case Nodes.call(node_name, "install_template", install, timeout: @install_template_timeout) do
+        {:ok, data} ->
+          verb = if data["installed"], do: "installed", else: "already present"
+
+          Logger.info("sandboxes: on-demand template #{verb}",
+            node: node_name,
+            template: template,
+            tag: install.tag,
+            duration_ms: System.monotonic_time(:millisecond) - started
+          )
+
+          :ok
+
+        {:error, reason} = error ->
+          Logger.warning("sandboxes: template install failed",
+            node: node_name,
+            template: template,
+            tag: install.tag,
+            reason: inspect(reason)
+          )
+
+          error
+      end
+    else
+      _holds_it_or_disconnected -> :ok
+    end
+  end
 
   # Gives back the node `Capacity.place_on_node/2` reserved, so the sandbox
   # can be placed anew: the reservation is the row's `node_name`.

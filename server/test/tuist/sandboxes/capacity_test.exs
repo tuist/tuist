@@ -226,6 +226,30 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:error, :no_node} = Capacity.place(new_sandbox(template))
     end
 
+    test "places on a node that installs the template on demand, reserving its rootfs", %{template: template} do
+      install = %{name: template, tag: "sha-2", image: "ghcr.io/tuist/t:sha-2-ci", rootfs_bytes: 16 * @gib}
+
+      node =
+        connect(node_name(), "other-#{template}", %{
+          templates: [%{name: "other-#{template}", tag: "sha-2", ready: true, rootfs_bytes: 20 * @gib}],
+          installable_templates: [install]
+        })
+
+      {:ok, _pid, info} = Nodes.lookup(node)
+      assert Capacity.installable_template(info, template) == install
+      assert Capacity.disk_ceiling_bytes(%{workspace_gb: 0, template: template}, info) < 17 * @gib
+      assert Capacity.holding_nodes(template) == []
+      reject(&Nodes.call/4)
+      assert {:ok, ^node} = Capacity.place(new_sandbox(template))
+
+      # Once the node reports the installed tag it holds the template.
+      installed = %{name: template, tag: "sha-2", ready: true, rootfs_bytes: 16 * @gib}
+      holder = connect(node_name(), template, %{templates: [installed], installable_templates: [install]})
+      {:ok, _pid, info} = Nodes.lookup(holder)
+      assert Capacity.installable_template(info, template) == nil
+      assert Capacity.holding_nodes(template) == [holder]
+    end
+
     test "refuses a node the charge would overflow when nothing is reclaimable", %{template: template} do
       node = connect(node_name(), template)
       # 4 x (4096 + 64) MiB = 16.25 GiB on a 19.5 GiB budget: a fifth does not fit.

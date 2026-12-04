@@ -659,7 +659,9 @@ defmodule Tuist.Sandboxes.Capacity do
           is_integer(Map.get(info, :rootfs_bytes)),
           do: {name, info.rootfs_bytes}
 
-    case for({^template, size} <- sizes, do: size) do
+    installable = for %{name: ^template, rootfs_bytes: size} <- Map.get(node, :installable_templates, []), do: size
+
+    case for({^template, size} <- sizes, do: size) ++ installable do
       [] -> sizes |> Enum.map(&elem(&1, 1)) |> Enum.max(fn -> 0 end)
       matching -> Enum.max(matching)
     end
@@ -1183,10 +1185,39 @@ defmodule Tuist.Sandboxes.Capacity do
 
   defp execution_capacity?(_node, _sandbox), do: false
 
+  # A node that installs the template on demand counts as ready: the
+  # create installs it first (`installable_template/2`).
   defp template_ready?(node, template) do
+    installed?(node, template) or installable_template(node, template) != nil
+  end
+
+  defp installed?(node, template) do
     node
     |> Map.get(:templates, [])
     |> Enum.any?(fn candidate -> candidate.name == template and candidate.ready end)
+  end
+
+  @doc """
+  The `install_template` args a create of `template` on `node` must send
+  first: the node installs the template on demand and does not report the
+  tag it would install. `nil` when the node holds that tag, or installs no
+  such template.
+  """
+  def installable_template(node, template) do
+    with %{tag: tag} = args <- Enum.find(Map.get(node, :installable_templates, []), &(&1.name == template)) do
+      reported? = Enum.any?(Map.get(node, :templates, []), &(&1.name == template and &1.tag == tag and &1.ready))
+      if reported?, do: nil, else: args
+    end
+  end
+
+  @doc """
+  The connected nodes that hold `template` already, which a create prefers
+  over nodes that would install it first. `[]` when no ready node would
+  install it, so templates every node holds keep the ordinary ranking.
+  """
+  def holding_nodes(template) when is_binary(template) do
+    {holding, installing} = Enum.split_with(ready_nodes(template), &(installable_template(&1, template) == nil))
+    if installing == [], do: [], else: Enum.map(holding, & &1.name)
   end
 
   @doc """

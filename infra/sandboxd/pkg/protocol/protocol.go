@@ -39,6 +39,11 @@ const (
 	// snapshots, so the node can create sandboxes from it without the
 	// download. The answer is a SaveDisksResult.
 	OpCopyDisks = "copy_disks"
+	// OpInstallTemplate installs a template tag from its template image
+	// when the node lacks it (InstallTemplateArgs), so templates other than
+	// the default reach only the nodes that run them. The answer is an
+	// InstallTemplateResult.
+	OpInstallTemplate = "install_template"
 	// OpHoldResidency keeps a running macOS sandbox from idle eviction while
 	// detached guest work (an Amp Orb's turn) that the host cannot observe
 	// runs; a pause or OpReleaseResidency with the same work ID ends it.
@@ -265,6 +270,11 @@ type Hello struct {
 	// image (a disk snapshot's archive) takes a CacheGrant too; it cold
 	// boots like a disk-snapshot create.
 	CacheGrantsFromArchive bool `json:"cache_grants_from_archive,omitempty"`
+	// InstallableTemplates are the templates the daemon installs on demand
+	// (OpInstallTemplate) for its current default tag: the server places a
+	// create of one on the node as if it held it and sends exactly these
+	// args first when the node does not report that tag.
+	InstallableTemplates []InstallTemplateArgs `json:"installable_templates,omitempty"`
 }
 
 type Result struct {
@@ -320,6 +330,9 @@ type Report struct {
 	Templates          []TemplateInfo `json:"templates,omitempty"`
 	DefaultTemplate    string         `json:"default_template,omitempty"`
 	DefaultTemplateTag string         `json:"default_template_tag,omitempty"`
+	// InstallableTemplates follows the default tag, which moves between
+	// hellos (Hello.InstallableTemplates).
+	InstallableTemplates []InstallTemplateArgs `json:"installable_templates,omitempty"`
 }
 
 type Command struct {
@@ -465,6 +478,24 @@ type ArchiveDisksArgs struct {
 	PartURLs   []string `json:"part_urls"`
 	// Seal is ArchiveArgs.Seal.
 	Seal *ArchiveSeal `json:"seal,omitempty"`
+}
+
+// InstallTemplateArgs names a template tag and the template image that
+// carries it (the installer image's /template files). RootfsBytes is the size
+// the rootfs is grown to, as the installer's ROOTFS_SIZE.
+type InstallTemplateArgs struct {
+	Name        string `json:"name"`
+	Tag         string `json:"tag"`
+	Image       string `json:"image"`
+	RootfsBytes int64  `json:"rootfs_bytes"`
+}
+
+// InstallTemplateResult: Installed is false when the node already had the
+// tag (or another install finished it), DurationMs covers this call.
+type InstallTemplateResult struct {
+	Installed   bool  `json:"installed"`
+	RootfsBytes int64 `json:"rootfs_bytes"`
+	DurationMs  int64 `json:"duration_ms"`
 }
 
 // CopyDisksArgs asks for a disk snapshot to be filled from its archive. The
