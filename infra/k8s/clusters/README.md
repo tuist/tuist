@@ -68,7 +68,7 @@ without pushing to main (an incident, or a step that misbehaves), pin the
 Cluster instead:
 
 ```bash
-mise run k8s:cluster-variable <env> <variable> <value>     # or --unset
+mise run k8s:cluster-variable <env> <variable> <value> "<why>"   # or --unset
 ```
 
 It runs against the current kubeconfig context, the management cluster's
@@ -83,22 +83,34 @@ kustomize-controller takes over every manager whose name starts with
 one member at a time, which took about ten minutes on staging (2026-12-02).
 
 While it is pinned, Flux applies nothing from main to that Cluster, including
-unrelated changes such as a pool resize. Bring main to the pinned value, then
-hand the Cluster back:
+unrelated changes such as a pool resize. So the tool stamps the Kustomization
+with who pinned it, when and why (`tuist.dev/pinned-by`, `-at`, `-reason`,
+kept from the first pin) and appends every change to
+`tuist.dev/pinned-changes`; `mise run k8s:cluster-variable <env> --status`
+prints them. "Workload Cluster pinned against Flux" in
+`infra/helm/k8s-monitoring/alerts.md` fires once a `cluster-*` Kustomization
+has been suspended for 24 hours. Bring main to the pinned value, then hand the
+Cluster back:
 
 ```bash
 mise run k8s:cluster-variable <env> --resume
 ```
 
-`--resume` makes Flux fetch main first and prints the revision it will apply.
-If main still holds another value, Flux applies it and rolls the control
-plane again.
+`--resume` makes Flux fetch main first, then prints what applying that
+revision would change on the live Cluster: the variables compared by name (a
+dry run cannot show those, because Flux first takes over the fields the tool
+wrote and then removes or resets them), and a server-side `kubectl diff` with
+Flux's field manager for everything else. When anything differs it asks before
+resuming (`--yes` skips the question; without a terminal it refuses). Resuming
+clears the stamps.
 
 A rehearsal against a local API server, applying with kustomize-controller
 v1.9.5's own apply code (`fluxcd/pkg/ssa` v0.76.2), showed all of this: a bare
 patch reverted by the next apply, a `kubectl-patch` suspend dropped by the
-parent's next apply, a `flux-client-side-apply` suspend kept through two, and
-`--resume` handing the Cluster back to main.
+parent's next apply, a `flux-client-side-apply` suspend kept through two, the
+stamps kept through the parent's apply and changes accumulating, `--resume`
+listing the pinned variables it would reset and refusing without `--yes`, and
+`--resume --yes` handing the Cluster back to main.
 
 Tenant `Cluster` CRs were migrated in from `tuist/{hive,once,atlas}`
 (`infra/k8s/cluster-production.yaml`). Keep each `workloads/<tenant>/cluster.yaml`
@@ -497,8 +509,8 @@ unreadable on the way:
 | Step | Revert | Takes effect |
 | --- | --- | --- |
 | Key Secret created | `kubectl -n org-tuist delete secret <cluster>-etcd-encryption`, only while the variable is `off` | at once |
-| `identity-first` | `mise run k8s:cluster-variable <env> etcdEncryptionAtRest off` | one control-plane roll, about 10 minutes |
-| `secretbox-first` | `mise run k8s:cluster-variable <env> etcdEncryptionAtRest identity-first`, then after the roll `mise run k8s:etcd-encryption rewrite` and `verify identity` | writes go plaintext member by member over the roll, about 10 minutes; the rewrite takes as long as the Secrets take to read and write |
+| `identity-first` | `mise run k8s:cluster-variable <env> etcdEncryptionAtRest off "<why>"` | one control-plane roll, about 10 minutes |
+| `secretbox-first` | `mise run k8s:cluster-variable <env> etcdEncryptionAtRest identity-first "<why>"`, then after the roll `mise run k8s:etcd-encryption rewrite` and `verify identity` | writes go plaintext member by member over the roll, about 10 minutes; the rewrite takes as long as the Secrets take to read and write |
 | Rewrite | nothing to undo: every member reads both forms | n/a |
 
 A revert in the middle of a roll is safe: neighbouring values read each
@@ -537,7 +549,7 @@ ECDSA-P256 leaves under RSA CAs served kubectl in the local simulation. No
 algorithm here is post-quantum; kubeadm has no ML-DSA yet.
 
 To revert, unset it without a deploy:
-`mise run k8s:cluster-variable <env> pkiEncryptionAlgorithm --unset`. The
+`mise run k8s:cluster-variable <env> pkiEncryptionAlgorithm --unset "<why>"`. The
 control plane rolls again (about ten minutes) and each new member generates
 RSA-2048 leaves under the same CAs, since `kubeadm join` creates a member's
 leaves and the CAs never change. In a local rehearsal (two 1.36.6 API servers

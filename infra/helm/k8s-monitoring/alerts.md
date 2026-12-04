@@ -643,6 +643,43 @@ a rule in this document before:
   useless without `kustomization`. Query the bare metric: the error names every
   aggregated label.
 
+### Workload Cluster pinned against Flux
+
+**Not yet provisioned, for the same reason as the rule above:** it reads
+`kube_customresource_kustomization_spec_suspend`, so create it only once that
+series is confirmed in management's Pulse with its `kustomization`,
+`pinned_by` and `pinned_at` labels intact.
+
+`mise run k8s:cluster-variable` (`infra/k8s/clusters/README.md`, "Changing a
+variable without a deploy") reverts a workload Cluster's variable without a
+deploy by suspending its `cluster-<env>` Kustomization. While it is suspended,
+Flux applies nothing from main to that Cluster, pool resizes included, and
+nothing else says so. The tool stamps the Kustomization with who pinned it and
+when (`tuist.dev/pinned-by`, `tuist.dev/pinned-at`), and kube-state-metrics
+copies both onto the series as labels (`values-management.yaml`).
+
+```promql
+(
+  min_over_time(kube_customresource_kustomization_spec_suspend{cluster="tuist-management", kustomization=~"cluster-.*"}[24h])
+  * kube_customresource_kustomization_spec_suspend{cluster="tuist-management", kustomization=~"cluster-.*"} offset 24h
+) == 1
+```
+
+- Pending period: none (the query already waits 24 hours)
+- Summary: `Workload Cluster {{ $labels.kustomization }} has been pinned against Flux for over 24 hours (pinned by {{ $labels.pinned_by }} at {{ $labels.pinned_at }})`
+- Description: `Flux applies nothing from main to this Cluster until it is resumed. Run mise run k8s:cluster-variable <env> --status for the reason and changes, bring main to the pinned values, then --resume.`
+
+The `offset 24h` factor is what makes it wait a full day: a pin from the tool
+starts a new series (its labels change), and `min_over_time` alone would count
+that series' first hour as a day. A suspend made by hand has no stamps; its
+series flips from 0 to 1 and fires the same way, with empty labels. Resuming,
+even briefly, restarts the 24 hours. Only `cluster-*` Kustomizations count:
+suspending another one to fix git stays silent. promtool (3.16.0) checked: a
+stamped pin and a hand suspend fire at 24 hours and not at 23, a suspend
+resumed at 21 hours never fires, a non-workload Kustomization never fires, and
+a re-pin after a one-hour resume fires 24 hours after the re-pin. Check that
+Pulse plans `offset` before creating it.
+
 ### Cluster API admission webhook failing (fleet-wide write freeze)
 
 The management cluster serves the CAPI/CAPH admission webhooks with a
