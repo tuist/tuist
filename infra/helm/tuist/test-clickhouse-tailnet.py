@@ -42,8 +42,10 @@ class ClickHouseTailnetTests(unittest.TestCase):
                 self.assertIn("  type: LoadBalancer\n", service)
                 self.assertIn("  loadBalancerClass: tailscale\n", service)
                 self.assertIn("  allocateLoadBalancerNodePorts: false\n", service)
-                self.assertIn("      nodePort: null\n", service)
-                self.assertEqual(re.findall(r"^    - name: (.+)$", service, re.M), ["http"])
+                ports = re.findall(r"^    - name: (.+)$", service, re.M)
+                # https appears once the environment serves ClickHouse TLS.
+                self.assertIn(ports, (["http"], ["http", "https"]))
+                self.assertEqual(service.count("      nodePort: null\n"), len(ports))
                 self.assertIn("      port: 8123\n      targetPort: 8123\n", service)
                 self.assertIn('tailscale.com/proxy-group: "tailnet-ingress"', service)
 
