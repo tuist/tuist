@@ -2460,15 +2460,15 @@ runnersFleet:
 # Shares the `tuist-pool-` host pool with macosFleet and runnersFleet.
 #
 # Every builder runs macOS 27 (Golden Gates) and registers with
-# `macos-27`, so it takes a release's stacked builds, one at a time
-# each: three run a release's nine stacked builds in three rounds. The
+# `macos-27`. Stacked builds use the per-profile builder labels in
+# infra/runner-image/stacked-builders.json, one build at a time per host. The
 # Layer 1, xcresult processor and opt-in standalone builds select
 # `vm-image-builder`, which is added by hand to these runners in the
 # org's Actions settings (vm-image-builder.md). They boot Tahoe guests,
 # which a macOS 27 host runs, so no builder needs a Tahoe host.
 buildersFleet:
   enabled: true
-  replicas: 3
+  replicas: 4
   adoptPoolPrefix: "tuist-pool-"
   ghRunnerLabels: "self-hosted,macos,bare-metal,macos-27"
   machine:
