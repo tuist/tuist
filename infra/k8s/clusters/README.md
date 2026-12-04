@@ -473,17 +473,33 @@ cluster's admin kubeconfig, which no elevation grants. Use the pre-roll checks
 in "Resizing the control plane" for each roll (three healthy etcd voters,
 off-peak, no deploy running, the load-balancer alert silenced).
 
-1. Create the key, store it first in 1Password (`tuist-k8s-mgmt-admin`, item
-   `ETCD_ENCRYPTION`, one field per cluster), then on the management cluster:
+1. Create the key in 1Password (`tuist-k8s-mgmt-admin`, item
+   `ETCD_ENCRYPTION`, one concealed field per cluster), then copy it to the
+   management cluster. The key goes through pipes only, never a terminal,
+   an argument or a file:
 
    ```bash
-   KEY="$(head -c 32 /dev/urandom | base64)"   # or: op read ...
-   kubectl -n org-tuist create secret generic <cluster>-etcd-encryption \
-     --from-literal=key="$KEY"
-   kubectl -n org-tuist label secret <cluster>-etcd-encryption \
-     cluster.x-k8s.io/cluster-name=<cluster>
-   unset KEY
+   # First cluster: create the item. Later clusters: add a field instead,
+   # e.g. openssl rand -base64 32 | jq -Rc '{fields: [{label: "tuist-canary", type: "CONCEALED", value: .}]}' \
+   #   | op item edit ETCD_ENCRYPTION --vault tuist-k8s-mgmt-admin
+   openssl rand -base64 32 \
+     | jq -Rc '{title: "ETCD_ENCRYPTION", category: "SECURE_NOTE",
+                fields: [{label: "<cluster>", type: "CONCEALED", value: .}]}' \
+     | op item create --vault tuist-k8s-mgmt-admin - > /dev/null
+   op read -n "op://tuist-k8s-mgmt-admin/ETCD_ENCRYPTION/<cluster>" | base64 -d | wc -c   # 32
+
+   op read -n "op://tuist-k8s-mgmt-admin/ETCD_ENCRYPTION/<cluster>" \
+     | kubectl -n org-tuist create secret generic <cluster>-etcd-encryption \
+         --from-file=key=/dev/stdin --dry-run=client -o json \
+     | jq '.metadata.labels = {"cluster.x-k8s.io/cluster-name": "<cluster>"}' \
+     | kubectl create -f -
+   kubectl -n org-tuist get secret <cluster>-etcd-encryption \
+     -o jsonpath='{.data.key}' | base64 -d | base64 -d | wc -c                    # 32
    ```
+
+   `kubectl create` refuses to overwrite an existing Secret, so a rerun never
+   replaces a key that data may already be encrypted with. While the variable
+   is `off` nothing reads the Secret.
 
 2. Set `etcdEncryptionAtRest: identity-first` on that Cluster CR and merge.
    Wait until the KubeadmControlPlane reports every replica up to date and
