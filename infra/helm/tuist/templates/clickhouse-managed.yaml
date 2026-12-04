@@ -40,6 +40,32 @@ data:
   # cannot serve this: it connects as `default` with no password.
   cluster.xml: |
     {{- include "tuist.clickhouseManagedClusterXml" (dict "name" $chName "namespace" .Release.Namespace "replicas" $m.replicas "securePort" (ternary $m.tls.nativePort 0 (eq (include "tuist.clickhouseTLSUsed" .) "true"))) | nindent 4 }}
+{{- if include "tuist.clickhouseTLSServed" . }}
+  # Not mounted: the previous step, for an operator to copy into key
+  # `replicas.xml` of ConfigMap `<release>-clickhouse-tls-revert`, which the
+  # chart never renders. The replicas mount it as
+  # `config.d/tuist-zz-tls-revert.xml`, merged after every file above, so at
+  # their next restart `serve` stops the TLS listeners and `use` puts part
+  # fetches, peer queries and Keeper sessions back on the plaintext ports. A
+  # deploy leaves it in place. See "Encrypting internal links" in the README.
+  tls-revert.xml: |
+    <clickhouse>
+    {{- if include "tuist.clickhouseTLSUsed" . }}
+      <interserver_https_port remove="1"/>
+      <interserver_http_port>9009</interserver_http_port>
+      <zookeeper replace="replace">
+        <node>
+          <host>{{ include "tuist.componentName" (dict "root" . "component" "clickhouse-keeper") }}</host>
+          <port>{{ $m.keeper.clientPort }}</port>
+        </node>
+      </zookeeper>
+    {{- include "tuist.clickhouseManagedClusterXml" (dict "name" $chName "namespace" .Release.Namespace "replicas" $m.replicas "securePort" 0) | trimPrefix "<clickhouse>" | trimSuffix "</clickhouse>" | nindent 4 }}
+    {{- else }}
+      <https_port remove="1"/>
+      <tcp_port_secure remove="1"/>
+    {{- end }}
+    </clickhouse>
+{{- end }}
 ---
 {{- /*
 The `default` user's password lives in a Secret rather than the ConfigMap
@@ -141,6 +167,17 @@ data:
       {{- include "tuist.clickhouseTLSOpenSSL" . | nindent 6 }}
       {{- end }}
     </clickhouse>
+{{- if eq (include "tuist.clickhouseTLSMode" .) "serve" }}
+  # Not mounted: `serve`'s revert, for key `keeper.xml` of ConfigMap
+  # `<release>-clickhouse-tls-revert` (see the server's tls-revert.xml).
+  # From `use` on, replicas reach Keeper on 9281, so it stays.
+  tls-revert.xml: |
+    <clickhouse>
+      <keeper_server>
+        <tcp_port_secure remove="1"/>
+      </keeper_server>
+    </clickhouse>
+{{- end }}
 {{- if $m.persistence.localVolume.enabled }}
 {{- $nodeNames := $m.persistence.localVolume.nodeNames | default list }}
 {{- if ne (len $nodeNames) (int $m.replicas) }}
@@ -509,6 +546,11 @@ spec:
             - name: tls
               mountPath: /etc/clickhouse-tls
               readOnly: true
+            # `serve`'s runtime revert: keeper.d is merged after keeper.xml.
+            # A directory until an operator creates the ConfigMap's key.
+            - name: tls-revert
+              mountPath: /etc/clickhouse-keeper/keeper.d/tuist-zz-tls-revert.xml
+              subPath: keeper.xml
             {{- end }}
           resources:
             {{- toYaml $m.keeper.resources | nindent 12 }}
@@ -526,6 +568,10 @@ spec:
               - {key: tls.crt, path: tls.crt}
               - {key: tls.key, path: tls.key}
             defaultMode: 0440
+        - name: tls-revert
+          configMap:
+            name: {{ include "tuist.clickhouseTLSRevertName" . }}
+            optional: true
         {{- end }}
   volumeClaimTemplates:
     - metadata:
@@ -723,6 +769,13 @@ spec:
               mountPath: /etc/clickhouse-tls
               readOnly: true
 {{- end }}
+{{- if include "tuist.clickhouseTLSServed" . }}
+            # Empty until an operator creates the revert ConfigMap: until
+            # then the kubelet mounts a directory here, which ClickHouse skips.
+            - name: tls-revert
+              mountPath: /etc/clickhouse-server/config.d/tuist-zz-tls-revert.xml
+              subPath: replicas.xml
+{{- end }}
 {{- if $m.backup.enabled }}
             - name: config
               mountPath: /etc/clickhouse-server/config.d/tuist-backups.xml
@@ -839,6 +892,12 @@ spec:
               - {key: tls.key, path: tls.key}
             # Group-readable for the `clickhouse` group (fsGroup 101).
             defaultMode: 0440
+{{- end }}
+{{- if include "tuist.clickhouseTLSServed" . }}
+        - name: tls-revert
+          configMap:
+            name: {{ include "tuist.clickhouseTLSRevertName" . }}
+            optional: true
 {{- end }}
         - name: host-data
           hostPath:

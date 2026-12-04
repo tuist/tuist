@@ -55,6 +55,32 @@ and Keeper pod has rolled onto `serve` and listens on them.
 {{- end }}
 {{- end }}
 {{- end }}
+{{- /*
+A runtime revert ("Encrypting internal links" in the README) holds clients,
+replicas or the NetworkPolicies on an earlier step than the live mode. A step
+forward while one is in place would leave them disagreeing with the new step,
+so it waits until the operator has removed it. A step back is what makes a
+revert permanent, so it goes ahead.
+*/}}
+{{- $modes := list "off" "serve" "use" "only" }}
+{{- $liveClickhouseMode := get $liveAnnotations "tuist.dev/clickhouse-tls-mode" | default "off" }}
+{{- $forward := false }}{{- $seen := false }}
+{{- range $modes }}{{- if eq . $liveClickhouseMode }}{{- $seen = true }}{{- else if and $seen (eq . $clickhouseTLSMode) }}{{- $forward = true }}{{- end }}{{- end }}
+{{- if $forward }}
+{{- $overrides := lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server-overrides")) }}
+{{- $reverts := list }}
+{{- if get (($overrides | default dict).data | default dict) "TUIST_CLICKHOUSE_TLS_OVERRIDE" }}{{- $reverts = append $reverts (printf "key TUIST_CLICKHOUSE_TLS_OVERRIDE of ConfigMap %s" $overrides.metadata.name) }}{{- end }}
+{{- $xcresultOverride := lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "xcresult-processor-clickhouse-tls")) }}
+{{- if get (($xcresultOverride | default dict).data | default dict) "TUIST_CLICKHOUSE_TLS_OVERRIDE" }}{{- $reverts = append $reverts (printf "ConfigMap %s" $xcresultOverride.metadata.name) }}{{- end }}
+{{- if lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.clickhouseTLSRevertName" .) }}{{- $reverts = append $reverts (printf "ConfigMap %s" (include "tuist.clickhouseTLSRevertName" .)) }}{{- end }}
+{{- range $component := list "clickhouse-managed-ingress" "clickhouse-keeper-ingress" }}
+{{- $name := printf "%s-plaintext-revert" (include "tuist.componentName" (dict "root" $ "component" $component)) }}
+{{- if lookup "networking.k8s.io/v1" "NetworkPolicy" $.Release.Namespace $name }}{{- $reverts = append $reverts (printf "NetworkPolicy %s" $name) }}{{- end }}
+{{- end }}
+{{- if $reverts }}
+{{- fail (printf "clickhouse.managed.tls.mode moves forward from %q to %q while a runtime revert is in place (%s). Remove it and restart what it held back first, or deploy %q to keep the revert." $liveClickhouseMode $clickhouseTLSMode (join ", " $reverts) $liveClickhouseMode) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- $secretName := include "tuist.componentName" (dict "root" . "component" "app-secrets") }}
 {{- $objectStorageAccessKey := include "tuist.objectStorageAccessKey" . -}}

@@ -488,6 +488,8 @@ server:
         ports:
           - {protocol: TCP, port: 5432}
           - {protocol: TCP, port: 8123}
+          # ClickHouse HTTPS, from `clickhouse.managed.tls.mode: use`.
+          - {protocol: TCP, port: 8443}
           - {protocol: TCP, port: 9000}
           - {protocol: TCP, port: 4000}
       # Symptoms evaluator.
