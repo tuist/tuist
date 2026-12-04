@@ -240,12 +240,17 @@
         <.filter_dropdown
           id="webhook-deliveries-filter-dropdown"
           label={dgettext("dashboard_account", "Filter")}
+          all_used_label={dgettext("dashboard_account", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_account", "Clear filters")}
+        />
       </div>
       <.table
         id="webhook-deliveries-table"

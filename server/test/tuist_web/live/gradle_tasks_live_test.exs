@@ -83,8 +83,14 @@ defmodule TuistWeb.GradleTasksLiveTest do
     path = "/#{organization.account.name}/#{project.name}/builds/tasks"
     {:ok, view, _} = live(conn, path <> "?filter_git_branch_op=%3D%3D&filter_git_branch_val=main")
     html = render_async(view, 3000)
-    assert has_element?(view, "[data-part=table-toolbar] #bottlenecks-filter-dropdown [data-part=trigger][disabled]")
-    assert has_element?(view, "#bottlenecks-filter-dropdown-label-portal", "All filters used")
+    refute has_element?(view, "[data-part=table-toolbar] #bottlenecks-filter-dropdown [data-part=trigger][disabled]")
+
+    assert has_element?(
+             view,
+             "#bottlenecks-filter-dropdown-content-portal",
+             "All filters in use"
+           )
+
     assert has_element?(view, "[data-part=table-toolbar] #bottlenecks-sort-by")
     assert has_element?(view, "#bottlenecks-sort-by-label-portal", "Cumulative time")
     refute html =~ "observed</span>"
@@ -102,8 +108,14 @@ defmodule TuistWeb.GradleTasksLiveTest do
 
     view |> element("#filter-git_branch-value-popover form") |> render_submit(%{"value" => "missing"})
     assert render_async(view, 3000) =~ "No builds in this period"
-    assert has_element?(view, "[data-part=table-toolbar] #bottlenecks-filter-dropdown [data-part=trigger][disabled]")
-    assert has_element?(view, "#bottlenecks-filter-dropdown-label-portal", "All filters used")
+    refute has_element?(view, "[data-part=table-toolbar] #bottlenecks-filter-dropdown [data-part=trigger][disabled]")
+
+    assert has_element?(
+             view,
+             "#bottlenecks-filter-dropdown-content-portal",
+             "All filters in use"
+           )
+
     assert has_element?(view, "#git_branch.noora-filter", "missing")
   end
 
@@ -402,9 +414,15 @@ defmodule TuistWeb.GradleTasksLiveTest do
     assert has_element?(view, "#bottleneck-task_duration [data-part=value]", "1.0s")
     assert has_element?(view, "#git_branch.noora-filter", "main")
 
-    assert has_element?(
+    refute has_element?(
              view,
              "[data-part=table-toolbar] #bottlenecks-detail-filter-dropdown [data-part=trigger][disabled]"
+           )
+
+    assert has_element?(
+             view,
+             "#bottlenecks-detail-filter-dropdown-content-portal",
+             "All filters in use"
            )
 
     refute has_element?(view, "[data-part=heading] #bottlenecks-detail-filter-dropdown")

@@ -42,6 +42,7 @@ defmodule TuistWeb.CacheRunsLive do
         id: "name",
         field: :command_arguments,
         display_name: dgettext("dashboard_cache", "Command"),
+        placeholder: dgettext("dashboard_cache", "Enter command"),
         type: :text,
         operator: :=~,
         value: ""
@@ -50,6 +51,7 @@ defmodule TuistWeb.CacheRunsLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_cache", "Status"),
+        searchable: false,
         type: :option,
         options: [0, 1],
         options_display_names: %{
@@ -63,6 +65,7 @@ defmodule TuistWeb.CacheRunsLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_cache", "Branch"),
+        placeholder: dgettext("dashboard_cache", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""

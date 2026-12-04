@@ -298,6 +298,7 @@ defmodule TuistWeb.TestCaseLive do
         id: "status",
         field: "status",
         display_name: dgettext("dashboard_tests", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure", "skipped"],
         options_display_names: %{
@@ -320,6 +321,7 @@ defmodule TuistWeb.TestCaseLive do
         id: "claimed_actor_id",
         field: :claimed_actor_id,
         display_name: dgettext("dashboard_tests", "Reported name"),
+        placeholder: dgettext("dashboard_tests", "Enter reported name"),
         type: :text,
         operator: :==,
         value: ""
@@ -328,6 +330,7 @@ defmodule TuistWeb.TestCaseLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_tests", "Branch"),
+        placeholder: dgettext("dashboard_tests", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""

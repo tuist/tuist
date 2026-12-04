@@ -502,12 +502,17 @@
             <.filter_dropdown
               id="filter-dropdown"
               label={dgettext("dashboard_builds", "Filter")}
+              all_used_label={dgettext("dashboard_builds", "All filters in use")}
               available_filters={@module_breakdown_available_filters}
               active_filters={@module_breakdown_active_filters}
             />
           </div>
           <div :if={Enum.any?(@module_breakdown_active_filters)} data-part="active-filters">
             <.active_filter :for={filter <- @module_breakdown_active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@module_breakdown_active_filters}
+              label={dgettext("dashboard_builds", "Clear filters")}
+            />
           </div>
           <.table
             id="module-breakdown-table"
@@ -643,12 +648,17 @@
             <.filter_dropdown
               id="filter-dropdown"
               label={dgettext("dashboard_builds", "Filter")}
+              all_used_label={dgettext("dashboard_builds", "All filters in use")}
               available_filters={@file_breakdown_available_filters}
               active_filters={@file_breakdown_active_filters}
             />
           </div>
           <div :if={Enum.any?(@file_breakdown_active_filters)} data-part="active-filters">
             <.active_filter :for={filter <- @file_breakdown_active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@file_breakdown_active_filters}
+              label={dgettext("dashboard_builds", "Clear filters")}
+            />
           </div>
           <.table
             id="file-breakdown-table"
@@ -1073,12 +1083,17 @@
                 <.filter_dropdown
                   id="cacheable-tasks-filter-dropdown"
                   label={dgettext("dashboard_builds", "Filter")}
+                  all_used_label={dgettext("dashboard_builds", "All filters in use")}
                   available_filters={@cacheable_tasks_available_filters}
                   active_filters={@cacheable_tasks_active_filters}
                 />
               </div>
               <div :if={Enum.any?(@cacheable_tasks_active_filters)} data-part="active-filters">
                 <.active_filter :for={filter <- @cacheable_tasks_active_filters} filter={filter} />
+                <.clear_filters
+                  active_filters={@cacheable_tasks_active_filters}
+                  label={dgettext("dashboard_builds", "Clear filters")}
+                />
               </div>
               <.table
                 id="cacheable-tasks-table"
@@ -1412,12 +1427,17 @@
                 <.filter_dropdown
                   id="cas-outputs-filter-dropdown"
                   label={dgettext("dashboard_builds", "Filter")}
+                  all_used_label={dgettext("dashboard_builds", "All filters in use")}
                   available_filters={@cas_outputs_available_filters}
                   active_filters={@cas_outputs_active_filters}
                 />
               </div>
               <div :if={Enum.any?(@cas_outputs_active_filters)} data-part="active-filters">
                 <.active_filter :for={filter <- @cas_outputs_active_filters} filter={filter} />
+                <.clear_filters
+                  active_filters={@cas_outputs_active_filters}
+                  label={dgettext("dashboard_builds", "Clear filters")}
+                />
               </div>
               <.table
                 id="cas-outputs-table"

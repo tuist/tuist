@@ -109,7 +109,7 @@ msgstr ""
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:563
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:677
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:782
-#: lib/tuist_web/live/webhook_live.html.heex:334
+#: lib/tuist_web/live/webhook_live.html.heex:339
 #: lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Cancel"
@@ -739,7 +739,7 @@ msgstr ""
 #: lib/tuist_web/live/members_live.ex:322
 #: lib/tuist_web/live/webhook_event_live.html.heex:28
 #: lib/tuist_web/live/webhook_live.ex:265
-#: lib/tuist_web/live/webhook_live.html.heex:265
+#: lib/tuist_web/live/webhook_live.html.heex:270
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr ""
@@ -1103,7 +1103,7 @@ msgid "SSO provider"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1058
-#: lib/tuist_web/live/webhook_live.html.heex:341
+#: lib/tuist_web/live/webhook_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "Save changes"
 msgstr ""
@@ -1235,7 +1235,7 @@ msgid "SCIM endpoint URL"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1136
-#: lib/tuist_web/live/webhook_live.html.heex:366
+#: lib/tuist_web/live/webhook_live.html.heex:371
 #, elixir-autogen, elixir-format
 msgid "Copy it now — it will not be shown again after you close this dialog."
 msgstr ""
@@ -1263,7 +1263,7 @@ msgstr ""
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1190
 #: lib/tuist_web/live/cache_live.ex:368
 #: lib/tuist_web/live/members_live.ex:490
-#: lib/tuist_web/live/webhook_live.html.heex:395
+#: lib/tuist_web/live/webhook_live.html.heex:400
 #: lib/tuist_web/live/webhooks_live.html.heex:104
 #, elixir-autogen, elixir-format
 msgid "Done"
@@ -1412,7 +1412,7 @@ msgid "Revoke token"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_live.ex:233
-#: lib/tuist_web/live/webhook_live.ex:270
+#: lib/tuist_web/live/webhook_live.ex:271
 #: lib/tuist_web/live/webhook_live.html.heex:134
 #: lib/tuist_web/live/webhook_live.html.heex:207
 #, elixir-autogen, elixir-format
@@ -1437,7 +1437,7 @@ msgid "Apply"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_event_live.html.heex:49
-#: lib/tuist_web/live/webhook_live.html.heex:271
+#: lib/tuist_web/live/webhook_live.html.heex:276
 #, elixir-autogen, elixir-format
 msgid "Attempt"
 msgstr ""
@@ -1458,7 +1458,7 @@ msgstr ""
 msgid "Copy it now — it will not be shown again after you close this dialog. Use it to verify the Tuist-Signature header on incoming webhooks."
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:382
+#: lib/tuist_web/live/webhook_live.html.heex:387
 #: lib/tuist_web/live/webhooks_live.html.heex:70
 #, elixir-autogen, elixir-format
 msgid "Copy signing secret"
@@ -1482,7 +1482,7 @@ msgid "Delete this endpoint? It will stop receiving events."
 msgstr ""
 
 #: lib/tuist_web/live/webhook_live.ex:232
-#: lib/tuist_web/live/webhook_live.ex:269
+#: lib/tuist_web/live/webhook_live.ex:270
 #, elixir-autogen, elixir-format
 msgid "Delivered"
 msgstr ""
@@ -1498,7 +1498,7 @@ msgid "Duration"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_live.html.heex:18
-#: lib/tuist_web/live/webhook_live.html.heex:302
+#: lib/tuist_web/live/webhook_live.html.heex:307
 #, elixir-autogen, elixir-format
 msgid "Edit endpoint"
 msgstr ""
@@ -1508,13 +1508,13 @@ msgstr ""
 msgid "Endpoints"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.ex:278
-#: lib/tuist_web/live/webhook_live.html.heex:262
+#: lib/tuist_web/live/webhook_live.ex:279
+#: lib/tuist_web/live/webhook_live.html.heex:267
 #, elixir-autogen, elixir-format
 msgid "Event"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:259
+#: lib/tuist_web/live/webhook_live.html.heex:264
 #, elixir-autogen, elixir-format
 msgid "Event ID"
 msgstr ""
@@ -1575,7 +1575,7 @@ msgstr ""
 msgid "Listening to"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:279
+#: lib/tuist_web/live/webhook_live.html.heex:284
 #, elixir-autogen, elixir-format
 msgid "No deliveries yet"
 msgstr ""
@@ -1585,7 +1585,7 @@ msgstr ""
 msgid "No webhook endpoints yet"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:281
+#: lib/tuist_web/live/webhook_live.html.heex:286
 #, elixir-autogen, elixir-format
 msgid "Once a matching event fires, attempts will show up here."
 msgstr ""
@@ -1633,12 +1633,12 @@ msgid "Select all %{group} events"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_live.html.heex:83
-#: lib/tuist_web/live/webhook_live.html.heex:320
+#: lib/tuist_web/live/webhook_live.html.heex:325
 #, elixir-autogen, elixir-format
 msgid "Selected events"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:274
+#: lib/tuist_web/live/webhook_live.html.heex:279
 #, elixir-autogen, elixir-format
 msgid "Sent"
 msgstr ""
@@ -1649,14 +1649,14 @@ msgid "Sent at"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_live.html.heex:75
-#: lib/tuist_web/live/webhook_live.html.heex:352
+#: lib/tuist_web/live/webhook_live.html.heex:357
 #: lib/tuist_web/live/webhooks_live.html.heex:49
 #: lib/tuist_web/live/webhooks_live.html.heex:140
 #, elixir-autogen, elixir-format
 msgid "Signing secret"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:364
+#: lib/tuist_web/live/webhook_live.html.heex:369
 #, elixir-autogen, elixir-format
 msgid "Signing secret rotated"
 msgstr ""
@@ -3735,4 +3735,14 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_settings_live.html.heex:23
 #, elixir-autogen, elixir-format
 msgid "Cap how many sandboxes each member can run at once. Paused sandboxes don't count."
+msgstr ""
+
+#: lib/tuist_web/live/webhook_live.html.heex:252
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr ""
+
+#: lib/tuist_web/live/webhook_live.html.heex:243
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
 msgstr ""

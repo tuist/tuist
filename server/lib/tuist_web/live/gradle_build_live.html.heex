@@ -291,6 +291,7 @@
           <.filter_dropdown
             id="tasks-filter-dropdown"
             label={dgettext("dashboard_gradle", "Filter")}
+            all_used_label={dgettext("dashboard_gradle", "All filters in use")}
             available_filters={@available_filters}
             active_filters={@tasks_active_filters}
           />
@@ -300,6 +301,10 @@
           data-part="active-filters"
         >
           <.active_filter :for={filter <- @tasks_active_filters} filter={filter} />
+          <.clear_filters
+            active_filters={@tasks_active_filters}
+            label={dgettext("dashboard_gradle", "Clear filters")}
+          />
         </div>
         <.table
           id="gradle-tasks-table"
@@ -533,6 +538,7 @@
             <.filter_dropdown
               id="configuration-operations-filter-dropdown"
               label={dgettext("dashboard_gradle", "Filter")}
+              all_used_label={dgettext("dashboard_gradle", "All filters in use")}
               available_filters={@configuration_operations_available_filters}
               active_filters={@configuration_operations_active_filters}
             />
@@ -544,6 +550,10 @@
             <.active_filter
               :for={filter <- @configuration_operations_active_filters}
               filter={filter}
+            />
+            <.clear_filters
+              active_filters={@configuration_operations_active_filters}
+              label={dgettext("dashboard_gradle", "Clear filters")}
             />
           </div>
           <.table
@@ -725,12 +735,17 @@
             <.filter_dropdown
               id="artifact-transforms-filter-dropdown"
               label={dgettext("dashboard_gradle", "Filter")}
+              all_used_label={dgettext("dashboard_gradle", "All filters in use")}
               available_filters={@artifact_transforms_available_filters}
               active_filters={@artifact_transforms_active_filters}
             />
           </div>
           <div :if={Enum.any?(@artifact_transforms_active_filters)} data-part="active-filters">
             <.active_filter :for={filter <- @artifact_transforms_active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@artifact_transforms_active_filters}
+              label={dgettext("dashboard_gradle", "Clear filters")}
+            />
           </div>
           <.table id="gradle-artifact-transforms-table" rows={@artifact_transforms_table}>
             <:col
@@ -1113,6 +1128,7 @@
             <.filter_dropdown
               id="cacheable-tasks-filter-dropdown"
               label={dgettext("dashboard_gradle", "Filter")}
+              all_used_label={dgettext("dashboard_gradle", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@cacheable_tasks_active_filters}
             />
@@ -1122,6 +1138,10 @@
             data-part="active-filters"
           >
             <.active_filter :for={filter <- @cacheable_tasks_active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@cacheable_tasks_active_filters}
+              label={dgettext("dashboard_gradle", "Clear filters")}
+            />
           </div>
           <.table
             id="gradle-cacheable-tasks-table"

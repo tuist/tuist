@@ -495,6 +495,33 @@ defmodule TuistWeb.GradleBuildLiveTest do
 
     assert has_element?(phase_filtered_lv, "#gradle-configuration-operations-table td", "Settings")
     refute has_element?(phase_filtered_lv, "#gradle-configuration-operations-table td", "Project")
+
+    # Clearing one table's filters leaves the other table's and resets only its page.
+    both_tables_filtered =
+      URI.encode_query(%{
+        "tab" => "build-setup",
+        "filter_configuration_operation_phase_op" => "==",
+        "filter_configuration_operation_phase_val" => "settings",
+        "filter_configuration_operation_duration_ms_op" => ">=",
+        "filter_configuration_operation_duration_ms_val" => "0",
+        "filter_artifact_transform_name_op" => "=~",
+        "filter_artifact_transform_name_val" => "Dexing"
+      })
+
+    {:ok, both_filtered_lv, _html} =
+      live(
+        conn,
+        "/#{organization.account.name}/#{project.name}/builds/build-runs/#{build_id}?#{both_tables_filtered}"
+      )
+
+    both_filtered_lv
+    |> element("button[phx-value-payload_filter_ids^=configuration_operation]", "Clear filters")
+    |> render_click()
+
+    cleared_path = assert_patch(both_filtered_lv)
+    refute cleared_path =~ "filter_configuration_operation"
+    assert cleared_path =~ "filter_artifact_transform_name_val=Dexing"
+    assert cleared_path =~ "configuration-operations-page=1"
   end
 
   test "search event triggers filtering via form change", %{

@@ -434,6 +434,7 @@ defmodule TuistWeb.CoverageDetailLive do
         id: "target_name",
         field: :name,
         display_name: target_name_label(project),
+        placeholder: target_name_placeholder(project),
         type: :text,
         operator: :=~,
         value: ""
@@ -445,6 +446,11 @@ defmodule TuistWeb.CoverageDetailLive do
   defp target_name_label(%{build_system: :cargo}), do: dgettext("dashboard_tests", "Package name")
   defp target_name_label(%{build_system: :gradle}), do: dgettext("dashboard_tests", "Module name")
   defp target_name_label(_project), do: dgettext("dashboard_tests", "Target name")
+
+  defp target_name_placeholder(%{build_system: :mix}), do: dgettext("dashboard_tests", "Enter application name")
+  defp target_name_placeholder(%{build_system: :cargo}), do: dgettext("dashboard_tests", "Enter package name")
+  defp target_name_placeholder(%{build_system: :gradle}), do: dgettext("dashboard_tests", "Enter module name")
+  defp target_name_placeholder(_project), do: dgettext("dashboard_tests", "Enter target name")
 
   defp target_matches?(target, %Filter.Filter{field: :name, operator: operator, value: value}),
     do: name_matches?(target.name, operator, value || "")
@@ -550,6 +556,7 @@ defmodule TuistWeb.CoverageDetailLive do
         id: "run_kind",
         field: :kind,
         display_name: dgettext("dashboard_tests", "Run"),
+        searchable: false,
         type: :option,
         options: ~w(full partial),
         options_display_names: %{

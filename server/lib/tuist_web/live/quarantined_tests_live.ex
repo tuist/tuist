@@ -48,6 +48,7 @@ defmodule TuistWeb.QuarantinedTestsLive do
         id: "module_name",
         field: "module_name",
         display_name: module_label(project),
+        placeholder: module_placeholder(project),
         type: :text,
         operator: :=~,
         value: ""
@@ -56,6 +57,7 @@ defmodule TuistWeb.QuarantinedTestsLive do
         id: "suite_name",
         field: "suite_name",
         display_name: suite_label(project),
+        placeholder: suite_placeholder(project),
         type: :text,
         operator: :=~,
         value: ""
@@ -64,6 +66,7 @@ defmodule TuistWeb.QuarantinedTestsLive do
         id: "state",
         field: "state",
         display_name: dgettext("dashboard_tests", "Mode"),
+        searchable: false,
         type: :option,
         options: ["muted", "skipped"],
         options_display_names: %{

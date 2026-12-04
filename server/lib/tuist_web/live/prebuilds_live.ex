@@ -219,6 +219,7 @@ defmodule TuistWeb.PrebuildsLive do
         id: "state",
         field: :state,
         display_name: dgettext("dashboard_sandboxes", "Status"),
+        searchable: false,
         type: :option,
         options: @states,
         options_display_names: Map.new(@states, &{&1, state_label(&1)}),

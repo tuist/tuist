@@ -3,14 +3,14 @@ defmodule TuistWeb.Noora.Pages.Filter do
   use TuistWeb.Noora.Page,
     title: "Filter",
     description: "Narrows a list or table with filters people add, edit, and remove.",
-    components: [{Noora.Filter, :filter_dropdown}, {Noora.Filter, :active_filter}],
+    components: [{Noora.Filter, :filter_dropdown}, {Noora.Filter, :active_filter}, {Noora.Filter, :clear_filters}],
     guidelines: [
       "Describe each filter with a `Noora.Filter.Filter` struct. Its `type` sets the operators: `:option` offers is and is not, `:text` adds contains and does not contain, and `:number` compares values.",
-      "Pass the same `available_filters` and `active_filters` to the filter dropdown. It lists only filters that are not active yet, and once all of them are, it stays disabled and reads All filters used, or your `all_used_label`.",
-      "Render an `active_filter` for each active filter, next to the dropdown or in a row above the table they filter.",
+      "Pass the same `available_filters` and `active_filters` to the filter dropdown. It lists only filters that are not active yet, and once all of them are, it opens to a disabled All filters in use item, or your `all_used_label`.",
+      "Render an `active_filter` for each active filter, next to the dropdown or in a row above the table they filter, and end the row with `clear_filters`, which shows once two or more filters are active and removes them all.",
       "Keep filters in the URL. `Noora.Filter.Operations` encodes them as `filter_<id>_op` and `filter_<id>_val` query parameters and decodes them back into structs.",
       "Handle the `add_filter` event from the dropdown, or the event you pass as `on_select`, and the `update_filter` event that active filters send when their operator or value changes or when they are removed.",
-      "Option filters' value menus have a search input. Set `searchable: false` on filters with only a few options to leave it out."
+      "Option filters' value menus have a search input. Set `searchable: false` on filters with a short, fixed set of options, such as statuses, so their menu is a plain list."
     ]
 
   alias Noora.Filter.Filter
@@ -20,6 +20,7 @@ defmodule TuistWeb.Noora.Pages.Filter do
     %Filter{
       id: "status",
       display_name: "Status",
+      searchable: false,
       type: :option,
       options: ["success", "failure", "skipped"],
       options_display_names: %{"success" => "Passed", "failure" => "Failed", "skipped" => "Skipped"},
@@ -65,6 +66,7 @@ defmodule TuistWeb.Noora.Pages.Filter do
           %Filter{
             id: "test_status",
             display_name: "Status",
+            searchable: false,
             type: :option,
             options: ["success", "failure", "skipped"],
             options_display_names: %{"success" => "Passed", "failure" => "Failed", "skipped" => "Skipped"},
@@ -103,7 +105,7 @@ defmodule TuistWeb.Noora.Pages.Filter do
   end
 
   def handle_example_event("update_filter", %{"type" => type} = params, assigns)
-      when type in ~w(change_value change_operator delete) do
+      when type in ~w(change_value change_operator delete clear) do
     active_filters =
       assigns.active_filters
       |> Operations.update_filters(String.to_existing_atom(type), params)
@@ -121,7 +123,7 @@ defmodule TuistWeb.Noora.Pages.Filter do
   example "Try it",
     layout: :rows,
     description:
-      "Pick filters from the dropdown, then change their operators and values or remove them. Status picks a value from a menu with a search input and shows it as a badge in the color `options_badge_colors` gives it, Scheme lists more options to search, Branch takes text, and Duration compares a number with operators such as greater than. The dropdown lists only the filters that aren't active yet, and reads All filters used once they all are." do
+      "Pick filters from the dropdown, then change their operators and values or remove them. Status picks a value from a plain list, since its statuses are few and fixed, and shows it as a badge in the color `options_badge_colors` gives it, Scheme lists more options to search, Branch takes text, and Duration compares a number with operators such as greater than. The dropdown lists only the filters that aren't active yet, and a disabled All filters in use item once they all are." do
     ~H"""
     <.filter_dropdown
       id="filter-try-it"
@@ -130,15 +132,17 @@ defmodule TuistWeb.Noora.Pages.Filter do
     />
     <div>
       <.active_filter :for={filter <- @active_filters} filter={filter} />
+      <.clear_filters active_filters={@active_filters} />
     </div>
     """
   end
 
   example "Types",
     description:
-      "Option filters pick a value from a menu with a search input, and `options_badge_colors` shows the chosen value as a badge for values people recognize by color, such as statuses. Text and number filters take a value in a popup, and number filters compare it with operators such as greater than." do
+      "Option filters pick a value from a menu, with a search input unless the filter sets `searchable: false`, and `options_badge_colors` shows the chosen value as a badge for values people recognize by color, such as statuses. Text and number filters take a value in a popup, and number filters compare it with operators such as greater than." do
     ~H"""
     <.active_filter :for={filter <- @active_filters} filter={filter} />
+    <.clear_filters active_filters={@active_filters} />
     """
   end
 
@@ -147,6 +151,7 @@ defmodule TuistWeb.Noora.Pages.Filter do
       "Until a value is set, the filter has a dashed border and shows Enter value. A text filter's field reads Enter and its name, such as Enter module, unless the filter sets a `placeholder`, like this Module filter's e.g. AppCore." do
     ~H"""
     <.active_filter :for={filter <- @active_filters} filter={filter} />
+    <.clear_filters active_filters={@active_filters} />
     """
   end
 end

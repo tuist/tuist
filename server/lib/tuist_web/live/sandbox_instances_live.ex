@@ -126,6 +126,7 @@ defmodule TuistWeb.SandboxInstancesLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_sandboxes", "Status"),
+        searchable: false,
         type: :option,
         options: @statuses,
         options_display_names: %{
