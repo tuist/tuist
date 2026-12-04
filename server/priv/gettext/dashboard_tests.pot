@@ -2746,7 +2746,7 @@ msgstr ""
 msgid "A file that can affect any test without showing up in coverage changed, such as a dependency pin or build settings."
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:201
+#: lib/tuist_web/live/test_selection/components.ex:202
 #, elixir-autogen, elixir-format
 msgid "Added"
 msgstr ""
@@ -2799,7 +2799,7 @@ msgstr ""
 msgid "Decision:"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:202
+#: lib/tuist_web/live/test_selection/components.ex:203
 #, elixir-autogen, elixir-format
 msgid "Deleted"
 msgstr ""
@@ -2875,7 +2875,7 @@ msgstr ""
 msgid "Matched path"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:203
+#: lib/tuist_web/live/test_selection/components.ex:204
 #, elixir-autogen, elixir-format
 msgid "Modified"
 msgstr ""
@@ -3424,7 +3424,7 @@ msgstr ""
 msgid "Tuist default"
 msgstr ""
 
-#: lib/tuist_web/live/test_selection/components.ex:198
+#: lib/tuist_web/live/test_selection/components.ex:199
 #, elixir-autogen, elixir-format
 msgid "your project's Tuist configuration"
 msgstr ""
