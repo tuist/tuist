@@ -377,36 +377,102 @@ func (t *TartRuntime) Resume(ctx context.Context, r *Record) error {
 // The returned trace lists each probe's step, outcome and duration.
 func (t *TartRuntime) waitGuestReady(ctx context.Context, r *Record, h *tart.RunHandle) ([]string, error) {
 	var trace []string
-	running := false
 	err := h.WaitReady(ctx, 5*time.Second, func(ctx context.Context) error {
 		start := time.Now()
-		step := "ping"
-		err := func() error {
-			if !running {
-				step = "status"
-				if _, err := t.control(ctx, r, "status"); err != nil {
-					return err
-				}
-				running = true
-				trace = append(trace, fmt.Sprintf("status:ok:%d", time.Since(start).Milliseconds()))
-				start, step = time.Now(), "ping"
-			}
-			reply, err := t.guest(ctx, r, map[string]string{"op": "ping"}, nil)
-			if err == nil && reply.Type != "pong" {
-				return errors.New("guest readiness returned no pong")
-			}
-			return err
-		}()
-		outcome := "ok"
-		if errors.Is(err, context.DeadlineExceeded) {
-			outcome = "timeout"
-		} else if err != nil {
-			outcome = "error"
-		}
-		trace = append(trace, fmt.Sprintf("%s:%s:%d", step, outcome, time.Since(start).Milliseconds()))
+		_, err := t.control(ctx, r, "status")
+		trace = append(trace, probeTrace("status", ctx, err, start))
+		return err
+	})
+	if err != nil {
+		return trace, err
+	}
+	// WaitReady still ends the pings when the VM exits or the lifecycle
+	// timeout passes; they pace themselves, so they get all of it.
+	err = h.WaitReady(ctx, 5*time.Minute, func(ctx context.Context) error {
+		pings, err := t.pingGuest(ctx, r)
+		trace = append(trace, pings...)
 		return err
 	})
 	return trace, err
+}
+
+func probeTrace(step string, ctx context.Context, err error, start time.Time) string {
+	outcome := "ok"
+	if err != nil && ctx.Err() != nil {
+		outcome = "timeout"
+	} else if err != nil {
+		outcome = "error"
+	}
+	return fmt.Sprintf("%s:%s:%d", step, outcome, time.Since(start).Milliseconds())
+}
+
+// A cold-booted guest answers its first ping seconds after it could: `tart
+// exec` reaches the guest agent over gRPC, whose client retries a refused
+// connection after about 1 s, then 1.6 s, 2.6 s and 4.1 s, and a ping killed
+// at its budget starts that schedule over. On 2026-12-04 a production Mac's
+// agent listened 8.7 s after the VM started and the third consecutive ping
+// reached it 3.7 s later, so readiness took 14.4 s. Pings therefore overlap:
+// one starts every guestPingStagger, so a first connection attempt is never
+// more than that away, with at most guestPingsInFlight running.
+const (
+	guestPingStagger   = time.Second
+	guestPingBudget    = 8 * time.Second
+	guestPingsInFlight = 4
+)
+
+// pingGuest returns once one ping is answered, or with the last failure when
+// ctx ends. The pings still running after an answer get a moment to finish:
+// one that sees new guest tools copies them, and killing it mid-copy leaves
+// its scratch file behind.
+func (t *TartRuntime) pingGuest(ctx context.Context, r *Record) ([]string, error) {
+	type result struct {
+		trace string
+		err   error
+	}
+	pingCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	results := make(chan result, guestPingsInFlight)
+	ping := func() {
+		ctx, stop := context.WithTimeout(pingCtx, guestPingBudget)
+		defer stop()
+		start := time.Now()
+		reply, err := t.guest(ctx, r, map[string]string{"op": "ping"}, nil)
+		if err == nil && reply.Type != "pong" {
+			err = errors.New("guest readiness returned no pong")
+		}
+		results <- result{probeTrace("ping", ctx, err, start), err}
+	}
+	var trace []string
+	var lastErr error
+	inFlight := 1
+	go ping()
+	next := time.NewTimer(guestPingStagger)
+	defer next.Stop()
+	for {
+		select {
+		case res := <-results:
+			inFlight--
+			trace = append(trace, res.trace)
+			if res.err == nil {
+				time.AfterFunc(2*time.Second, cancel)
+				return trace, nil
+			}
+			lastErr = res.err
+			if inFlight == 0 {
+				// `tart exec` failed outright rather than waited: try again
+				// soon, as consecutive probes did.
+				next.Reset(100 * time.Millisecond)
+			}
+		case <-next.C:
+			if inFlight < guestPingsInFlight {
+				inFlight++
+				go ping()
+			}
+			next.Reset(guestPingStagger)
+		case <-ctx.Done():
+			cancel()
+			return trace, errors.Join(ctx.Err(), lastErr)
+		}
+	}
 }
 
 // errGuestBusy refuses a pause or checkpoint while the guest still runs a

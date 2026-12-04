@@ -354,7 +354,11 @@ invalidate previous checkpoint proof before the guest can modify disk again.
 Creation and evicted restore wait for a successful ping through the guest bridge,
 including its shared executable. A built-in command can succeed before this
 bridge is executable after restoration. Readiness retries remain bounded by the
-lifecycle context and process lifetime; failure keeps capacity charged.
+lifecycle context and process lifetime; failure keeps capacity charged. The
+pings overlap (`pingGuest`): one starts every second, at most four at once,
+because a `tart exec` started before the guest agent listens waits out its
+gRPC client's reconnect backoff instead of connecting as soon as the agent
+listens.
 
 Guest execs and managed workers retain completion proof. Process groups are
 terminated and reaped at completion or timeout. Uncertain completion remains
