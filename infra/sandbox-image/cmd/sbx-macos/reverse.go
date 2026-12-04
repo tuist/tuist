@@ -44,9 +44,12 @@ func reverseSocket(port int) string {
 
 // listenReverse binds port on 127.0.0.1 (and ::1 when the guest has it) and
 // writes {"type":"listening"}, then {"type":"accepted","id":…} for each
-// connection, to out. It returns when in reaches end of stream, which is the
-// host ending the forward, closing the listener and every connection no take
-// op claimed.
+// connection, to out. When in reaches end of stream, which is the host ending
+// the forward, it closes the listener, its socket and every connection no take
+// op claimed, so the port is free for the next forward at once. It returns
+// once the connections take ops claimed have finished too: they are carried
+// by this process, and a listen ends whenever the client's WebSocket drops,
+// as on a server deploy, while the connections it handed out resume.
 func listenReverse(port int, in io.Reader, out io.Writer) error {
 	if port < 1 || port > 65535 {
 		return errors.New("invalid port")
@@ -71,8 +74,6 @@ func listenReverse(port int, in io.Reader, out io.Writer) error {
 		closeAll(listeners)
 		return err
 	}
-	defer os.Remove(path)
-
 	var outMu sync.Mutex
 	write := func(r response) error {
 		outMu.Lock()
@@ -83,10 +84,15 @@ func listenReverse(port int, in io.Reader, out io.Writer) error {
 	pending := map[string]net.Conn{}
 	next := 0
 	done := make(chan struct{})
+	// claimed counts the connections take ops are carrying.
+	var claimed sync.WaitGroup
 	stop := sync.OnceFunc(func() {
 		close(done)
-		closeAll(listeners)
+		// Removed before the TCP port is freed, so a later listen on it
+		// cannot have its socket removed by this one.
+		_ = os.Remove(path)
 		_ = takes.Close()
+		closeAll(listeners)
 		mu.Lock()
 		for id, conn := range pending {
 			_ = conn.Close()
@@ -144,11 +150,15 @@ func listenReverse(port int, in io.Reader, out io.Writer) error {
 				mu.Lock()
 				accepted, ok := pending[id]
 				delete(pending, id)
+				if ok {
+					claimed.Add(1)
+				}
 				mu.Unlock()
 				if !ok {
 					_, _ = conn.Write([]byte("-\n"))
 					return
 				}
+				defer claimed.Done()
 				defer accepted.Close()
 				if _, err = conn.Write([]byte("+\n")); err != nil {
 					return
@@ -179,6 +189,9 @@ func listenReverse(port int, in io.Reader, out io.Writer) error {
 		stop()
 	}()
 	<-done
+	// Once stop finished, pending is empty and no take op claims another.
+	stop()
+	claimed.Wait()
 	return nil
 }
 

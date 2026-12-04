@@ -300,3 +300,120 @@ func TestReverseForwardFreesThePortWhenTheHostIsGoneWithoutClosingStdin(t *testi
 		t.Fatalf("socket left behind: %v", err)
 	}
 }
+
+// A listen ends whenever the client's WebSocket drops, as on a server deploy,
+// while the connections it handed out resume on their own: those must outlive
+// it, and the port must still be free for the client's next listen.
+func TestReverseForwardKeepsClaimedConnectionsAfterTheListenEnds(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	previous := reverseDir
+	reverseDir = func() string { return dir }
+	defer func() { reverseDir = previous }()
+
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+
+	hostIn, hostStdin := io.Pipe()
+	hostStdout, hostOut := io.Pipe()
+	listened := make(chan error, 1)
+	go func() { listened <- listenReverse(port, hostIn, hostOut); hostOut.Close() }()
+	lines := bufio.NewReader(hostStdout)
+	// The next line other than a heartbeat.
+	readLine := func() response {
+		t.Helper()
+		for {
+			line, err := lines.ReadBytes('\n')
+			var r response
+			if err != nil || json.Unmarshal(line, &r) != nil {
+				t.Fatalf("line %q, %v", line, err)
+			}
+			if r.Type != "alive" {
+				return r
+			}
+		}
+	}
+	if r := readLine(); r.Type != "listening" {
+		t.Fatalf("first line %+v", r)
+	}
+	app, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	accepted := readLine()
+	if accepted.Type != "accepted" || accepted.ID == "" {
+		t.Fatalf("accept line %+v", accepted)
+	}
+	// The host keeps reading until it ends the forward.
+	go func() { _, _ = io.Copy(io.Discard, lines) }()
+
+	clientIn, clientStdin := io.Pipe()
+	clientOut, clientStdout := io.Pipe()
+	took := make(chan error, 1)
+	go func() { took <- take(port, accepted.ID, clientIn, clientStdout); clientStdout.Close() }()
+	fromGuest := bufio.NewReader(clientOut)
+	if line, err := fromGuest.ReadBytes('\n'); err != nil || !bytes.Contains(line, []byte(`"connected"`)) {
+		t.Fatalf("take line %q, %v", line, err)
+	}
+
+	// The client's WebSocket for the listen drops.
+	hostStdin.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err == nil {
+			l.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("port not freed: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err = os.Stat(reverseSocket(port)); !os.IsNotExist(err) {
+		t.Fatalf("socket left behind: %v", err)
+	}
+	select {
+	case err = <-listened:
+		t.Fatalf("listen op ended with a claimed connection open: %v", err)
+	default:
+	}
+
+	// The claimed connection still carries bytes both ways.
+	if _, err = clientStdin.Write([]byte("after the drop")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len("after the drop"))
+	_ = app.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err = io.ReadFull(app, got); err != nil || string(got) != "after the drop" {
+		t.Fatalf("app got %q, %v", got, err)
+	}
+	if _, err = app.Write([]byte("reply")); err != nil {
+		t.Fatal(err)
+	}
+	app.(*net.TCPConn).CloseWrite()
+	clientStdin.Close()
+	reply, _ := io.ReadAll(fromGuest)
+	if string(reply) != "reply" {
+		t.Fatalf("client got %q", reply)
+	}
+	if err = <-took; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err = <-listened:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("listen op still running after its connections ended")
+	}
+}
