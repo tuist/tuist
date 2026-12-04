@@ -149,6 +149,29 @@ func TestAuthenticateRelayClientRejectsMissingOrWrongToken(t *testing.T) {
 	}
 }
 
+func TestAuthenticateUpstreamVNCReportsTheServersRefusalReason(t *testing.T) {
+	relay, server := net.Pipe()
+	defer relay.Close()
+	go func() {
+		defer server.Close()
+		reason := "Too many security failures"
+		frame := []byte{0}
+		frame = binary.BigEndian.AppendUint32(frame, uint32(len(reason)))
+		_, _ = server.Write(append(frame, reason...))
+	}()
+
+	err := authenticateUpstreamVNC(relay, []byte("RFB 003.889\n"), "secret")
+
+	if err == nil {
+		t.Fatal("authenticateUpstreamVNC unexpectedly succeeded")
+	}
+	for _, want := range []string{`"RFB 003.889"`, `"Too many security failures"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error %q does not contain %s", err, want)
+		}
+	}
+}
+
 // freeLoopbackPort returns a port that was free a moment ago on loopback.
 // Good enough to seed a range in tests, where nothing else is racing for it.
 func freeLoopbackPort(t *testing.T) int {

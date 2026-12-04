@@ -131,7 +131,8 @@ func authenticateUpstreamVNC(upstream net.Conn, version []byte, password string)
 		return fmt.Errorf("read upstream security count: %w", err)
 	}
 	if count[0] == 0 {
-		return fmt.Errorf("upstream returned no security types")
+		// RFB: zero types means the server refused the connection and sends why.
+		return fmt.Errorf("upstream %q refused the connection: %s", strings.TrimSpace(string(version)), readRefusalReason(upstream))
 	}
 
 	types := make([]byte, int(count[0]))
@@ -186,6 +187,22 @@ func completeVNCAuth(upstream net.Conn, password string) error {
 		return fmt.Errorf("write VNC challenge response: %w", err)
 	}
 	return readSecurityResult(upstream)
+}
+
+// readRefusalReason reads the reason string a server sends after refusing a
+// connection, bounded so a misbehaving server cannot make the relay buffer much.
+func readRefusalReason(conn io.Reader) string {
+	var length [4]byte
+	if _, err := io.ReadFull(conn, length[:]); err != nil {
+		return fmt.Sprintf("no reason given (%v)", err)
+	}
+	size := binary.BigEndian.Uint32(length[:])
+	reason := make([]byte, min(size, 1024))
+	n, err := io.ReadFull(conn, reason)
+	if err != nil && n == 0 {
+		return fmt.Sprintf("no reason given (%v)", err)
+	}
+	return fmt.Sprintf("%q", reason[:n])
 }
 
 func readSecurityResult(conn net.Conn) error {
