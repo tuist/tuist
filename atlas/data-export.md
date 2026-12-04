@@ -2,6 +2,10 @@
 
 Atlas's personal LLM connections are separate from Tuist Server customer data and from Atlas's operator-configured inference providers.
 
+## Completion relay diagnostics
+
+Existing `audit_activities` rows for `inference.relayed` additionally retain a SHA-256 correlation ID derived from Plug's request ID (returned as `x-atlas-inference-id`), the ordinary versus `streaming_required` fallback path, choice count, an allowlisted finish-reason category, and text/refusal/error presence flags. Fallback records also indicate whether a terminal choice frame and `[DONE]` event were observed. These fields explain malformed responses without storing prompts, generated text, upstream headers, credentials, or arbitrary provider values. Existing upstream status, profile/token relationships and usage accounting are unchanged. Export the metadata with the related inference audit activities under the existing audit retention/export policy; no new table, object-storage data, user field or retention policy is introduced.
+
 ## Label printing
 
 `label_sessions` belongs to an Atlas `users.id` through `owner_id` (cascade
