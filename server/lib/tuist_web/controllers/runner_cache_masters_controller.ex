@@ -36,7 +36,11 @@ defmodule TuistWeb.RunnerCacheMastersController do
             :clone_url,
             :default_branch,
             :uid,
-            :volume_key
+            :volume_key,
+            # A checkout lineage's image format: "asif" for macOS 27 guests. Without
+            # it a host restores an ASIF master as a sparse image, which hdiutil
+            # cannot attach.
+            :format
           ])
         end)
 
