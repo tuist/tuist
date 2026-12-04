@@ -29,10 +29,12 @@ jobs:
       max-parallel: 6
       matrix:
         runner: [tuist-macos, tuist-macos-27-1, tuist-macos-26-6]
-        # Tracing what happens before the first test on a pre-booted device.
+        # split: time each likely pre-test step on its own, then xcodebuild twice.
+        # plain: xcodebuild twice, nothing before it.
         kind: [warm]
+        variant: [split, plain]
         mode: [unit, ui]
-        attempt: [1, 2, 3, 4]
+        attempt: [1, 2, 3]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -42,6 +44,7 @@ jobs:
           KIND: ${{ matrix.kind }}
           MODE: ${{ matrix.mode }}
           ATTEMPT: ${{ matrix.attempt }}
+          VARIANT: ${{ matrix.variant }}
         run: |
           # GitHub runs the step with bash -e; a probe step failing must not end the job.
           set +e -uo pipefail
@@ -156,31 +159,28 @@ jobs:
             # Each bootstatus phase: the time it was first reported.
             uniq -f1 /tmp/bootstatus | sed "s/^/SIMPROBE-PHASE $LABEL|$KIND|attempt $ATTEMPT| /"
           else
-            # When the device state turns Booted, and when bootstatus says the boot finished.
-            ( until xcrun simctl list devices | grep "$udid" | grep -q '(Booted)'; do sleep 0.2; done
-              echo "state-booted $(perl -e "printf '%.1f', $(now) - $T0")"
-              xcrun simctl bootstatus "$udid" >/dev/null 2>&1
-              echo "bootstatus-finished $(perl -e "printf '%.1f', $(now) - $T0")" ) > /tmp/state & stater=$!
-            xcodebuild test-without-building -project Probe.xcodeproj -scheme "$MODE" -destination "id=$udid" \
-              -parallel-testing-enabled NO -derivedDataPath "$p/dd" -resultBundlePath "$RUNNER_TEMP/result.xcresult" \
-              2>&1 | stamp > /tmp/test.log; rc=${PIPESTATUS[0]}
-            total=$(perl -e "printf '%.1f', $(now) - $T0")
-            kill $watcher $stater 2>/dev/null
-            first=$(grep -m1 -iE "test case .*started" /tmp/test.log | cut -d' ' -f1)
-            echo "$head|first test $first|wall $total|rc $rc|$(grep -Eo 'Executed [0-9]+ tests?, with [0-9]+ failures?' /tmp/test.log | tail -n1)|procs $(tr '\n' ' ' < /tmp/procs)|$(tr '\n' ' ' < /tmp/state)"
-            # Every xcodebuild line up to the first test, and its own timing summary.
-            awk '/[Tt]est [Cc]ase .*started/ {exit} NF > 1' /tmp/test.log | cut -c1-220 \
-              | sed "s/^/SIMPROBE-LOG $LABEL|$MODE|attempt $ATTEMPT| /"
-            grep -E 'IDETestOperationsObserverDebug|elapsed --' /tmp/test.log | cut -c1-220 \
-              | sed "s/^/SIMPROBE-LOG $LABEL|$MODE|attempt $ATTEMPT| /"
-            [ "$rc" = 0 ] || tail -40 /tmp/test.log
-            cp /tmp/test.log "$RUNNER_TEMP/test.log"
+            prods="$p/dd/Build/Products/Debug-iphonesimulator"
+            t() { perl -e "printf '%.1f', $(now) - $1"; }
+            steps=""
+            step() { local s; s=$(now); "$@" >/tmp/step.log 2>&1 || { echo "step failed: $*"; tail -5 /tmp/step.log; }; steps="$steps $STEP $(t "$s")"; }
+            run_xcb() {
+              local n=$1 s; s=$(now)
+              T0=$s xcodebuild test-without-building -project Probe.xcodeproj -scheme "$MODE" -destination "id=$udid" \
+                -parallel-testing-enabled NO -derivedDataPath "$p/dd" 2>&1 | T0=$s stamp > /tmp/test$n.log; rc=${PIPESTATUS[0]}
+              echo "run$n first $(grep -m1 -iE 'test case .*started' /tmp/test$n.log | cut -d' ' -f1) wall $(t "$s") rc $rc"
+              [ "$rc" = 0 ] || tail -30 /tmp/test$n.log
+            }
+            if [ "$VARIANT" = split ]; then
+              STEP=xcodebuild-list step xcodebuild -list -project Probe.xcodeproj
+              STEP=boot step xcrun simctl bootstatus "$udid" -b
+              STEP=install-app step xcrun simctl install "$udid" "$prods/ProbeApp.app"
+              STEP=install-app-again step xcrun simctl install "$udid" "$prods/ProbeApp.app"
+              if [ "$MODE" = ui ]; then STEP=install-runner step xcrun simctl install "$udid" "$prods/ProbeAppUITests-Runner.app"; fi
+              STEP=launch-app step xcrun simctl launch "$udid" dev.tuist.probe.app
+              STEP=launch-app-again step sh -c "xcrun simctl terminate $udid dev.tuist.probe.app; xcrun simctl launch $udid dev.tuist.probe.app"
+              xcrun simctl terminate "$udid" dev.tuist.probe.app >/dev/null 2>&1
+            fi
+            r1=$(run_xcb 1); r2=$(run_xcb 2)
+            kill $watcher 2>/dev/null
+            echo "$head|$VARIANT|steps$steps|$r1|$r2|procs $(tr '\n' ' ' < /tmp/procs)"
           fi
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: probe-${{ matrix.runner }}-${{ matrix.mode }}-${{ matrix.attempt }}
-          path: |
-            ${{ runner.temp }}/test.log
-            ${{ runner.temp }}/result.xcresult
-          if-no-files-found: ignore
