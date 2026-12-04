@@ -119,6 +119,23 @@ api_server_addr = "127.0.0.1:4006"
 ## Sentry SDKs obey. Set to 0 to disable the limit.
 sentry_events_per_minute = 600
 
+## HTTP server TLS options, see `mysql.tls` section. Tuist: `prefer` serves TLS
+## and plaintext on the same port, `require` only TLS.
+[http.tls]
+## TLS mode.
+mode = "disable"
+
+## Certificate file path.
+## @toml2docs:none-default
+cert_path = ""
+
+## Private key file path.
+## @toml2docs:none-default
+key_path = ""
+
+## Watch for Certificate and key file change and auto reload.
+watch = false
+
 ## The gRPC server options.
 [grpc]
 ## The address to bind the gRPC server.

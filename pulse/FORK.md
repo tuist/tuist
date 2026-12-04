@@ -264,6 +264,18 @@ covered by this list.
   it. Keep those versions when importing upstream's lockfile;
   `prom_store.rs`'s `test_zstd_decoder_includes_the_cve_2026_124851_fix` fails
   below libzstd 1.6.0.
+- **TLS on the HTTP port** ([`src/servers/src/http/tls_listener.rs`](src/servers/src/http/tls_listener.rs),
+  `[http.tls]` in [`src/servers/src/http.rs`](src/servers/src/http.rs)).
+  Upstream's HTTP server only spoke plaintext; collectors and the server
+  reached Pulse with their credentials in the clear. `[http.tls]` takes the
+  same options as `[grpc.tls]`. `prefer` serves TLS and plaintext on the
+  same port, telling them apart by a connection's first byte (a TLS
+  handshake record is `0x16`, an HTTP request starts with a letter), so
+  clients move to `https://` one at a time with no new port or Service;
+  `require` closes plaintext connections. Handshakes run off the accept loop
+  under a 10-second deadline. rustls on aws-lc-rs offers X25519MLKEM768
+  first, so clients that support it get hybrid post-quantum key exchange.
+  `disable` (the default) keeps upstream's listener unchanged.
 
 ## Build, release and deploy
 
