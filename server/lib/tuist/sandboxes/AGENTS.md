@@ -670,6 +670,23 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `*_prebuild(s)` MCP tools and `tuist sandbox prebuilds`. "Snapshot build"
   is the visual snapshot testing feature (`Tuist.Snapshots`), so keep it out
   of sandbox user-facing text; the schemas and tables keep their names.
+  A `[sandbox.linux]` table (`config/3` and `sync/4` with `:linux`) prepares
+  the repository's Amp Orbs: the same row holds its command as
+  `setup_script`, a platform whose table drops `prebuild` loses only its own
+  command and snapshots, and the row goes once neither has one
+  (`mac_source/3` skips a row with only a Linux command). Its builds
+  (`ClaudeCodeSnapshots.orb_source/2`, `request_orb_build/1`, `orb_build?/2`)
+  run in an Orb's default shape (`AmpOrbs.orb_type("linux")`), clone to
+  `/workspace/amp/repo`, where Amp keeps an Orb's primary checkout, and run
+  as `:snapshot_build` for the cache grant; age rebuilds follow the same
+  project schedule. Amp's spawn names no repository, so a Linux Orb's pause
+  with `ORB_SNAPSHOT_ID` reads its checkout's `origin` and records the ID in
+  `sandboxes.amp_paused_snapshot_id` with `repository`; a spawn naming that
+  ID boots from the repository's ready prebuild instead of Amp's snapshot,
+  and an Orb with one ready saves no disk snapshot. Without a ready one it
+  asks for a build and keeps saving Amp's snapshot, so nothing gets slower
+  while the first build runs (Marek, 2026-12: Tuist's prebuild replaces
+  Amp's `.agents/setup` for tuist/tuist).
 - `Tuist.Sandboxes.RepositoryBoot`: what a Mac created for a repository with
   a committed setup runs. `Query.run(:create)` starts its setup command as
   `:repository_mac` (like `Devices.boot_in_background/1`; MCP callers hold no

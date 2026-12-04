@@ -155,14 +155,24 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
   """
   def repository_setup_changeset(agent_environment, attrs) do
     agent_environment
-    |> cast(attrs, [:account_id, :repository, :macos_setup_script])
+    |> cast(attrs, [:account_id, :repository, :macos_setup_script, :setup_script])
     |> put_change(:kind, :repository_setup)
     |> put_change(:platform, :darwin)
     |> put_change(:template, Xcode.template(nil))
     |> then(&put_change(&1, :name, get_field(&1, :repository)))
-    |> validate_required([:account_id, :repository, :macos_setup_script])
+    |> validate_required([:account_id, :repository])
+    |> validate_setup_command()
     |> validate_length(:macos_setup_script, max: @setup_script_max_bytes, count: :bytes)
+    |> validate_length(:setup_script, max: @setup_script_max_bytes, count: :bytes)
     |> unique_constraint([:account_id, :repository], name: :sandbox_agent_environments_repository_setup_index)
+  end
+
+  # A repository setup runs a committed `prebuild` on macOS
+  # (`macos_setup_script`), on Linux (`setup_script`), or both.
+  defp validate_setup_command(changeset) do
+    if get_field(changeset, :macos_setup_script) in [nil, ""] and get_field(changeset, :setup_script) in [nil, ""],
+      do: add_error(changeset, :macos_setup_script, "or setup_script is required"),
+      else: changeset
   end
 
   # A changed Xcode changes the template the environment's next sandboxes

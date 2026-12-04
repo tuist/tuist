@@ -22,8 +22,12 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   since a snapshot needs the disks on a node.
   """
 
+  import Ecto.Query
+
+  alias Tuist.Accounts.Account
   alias Tuist.Repo
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Sandbox
@@ -142,7 +146,7 @@ defmodule Tuist.Sandboxes.AmpOrbs do
 
   defp dispatch_operation(_account, _orb_id, %Sandbox{state: :paused} = sandbox, %{operation: "pause"} = params) do
     with {:ok, paused} <- Sandboxes.end_residency(sandbox) do
-      save_snapshot(paused, params)
+      save_snapshot(paused, params, orb_repository(paused))
     end
   end
 
@@ -229,9 +233,11 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   # archive tier drops the memory image.
   defp pause_orb(sandbox, params) do
     record_setup(sandbox)
+    # Read while the guest still runs; a disk snapshot keeps no processes.
+    repository = if snapshot_id(params), do: orb_repository(sandbox)
 
     case Sandboxes.pause(sandbox) do
-      {:ok, paused} -> save_snapshot(paused, params)
+      {:ok, paused} -> save_snapshot(paused, params, repository)
       {:error, reason} when is_binary(reason) -> {:error, pause_refusal(reason)}
       error -> error
     end
@@ -263,26 +269,54 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   # from it, so a save that failed must fail the pause. A macOS host saves
   # only a stopped VM's disks, so a save there also evicts the paused VM. The Orb stays paused;
   # a replayed pause tries the save again.
-  defp save_snapshot(sandbox, params) do
-    case snapshot_id(params) do
-      nil ->
+  #
+  # An Orb whose checkout tracks a repository with a ready `[sandbox.linux]`
+  # prebuild saves nothing: the pause records Amp's ID with the repository,
+  # and a spawn naming the ID boots from the prebuild (`prebuild_source/2`).
+  # Without a ready prebuild the ID is still recorded, so the first spawn
+  # after the build finishes uses it, and the disks are saved as before.
+  defp save_snapshot(sandbox, params, repository) do
+    amp_snapshot_id = snapshot_id(params)
+
+    case amp_snapshot_id && record_prebuild_snapshot(sandbox, amp_snapshot_id, repository) do
+      nil -> {:ok, sandbox}
+      {:ok, :prebuilt} -> {:ok, sandbox}
+      :save -> save_disk_snapshot(sandbox, amp_snapshot_id)
+    end
+  end
+
+  defp record_prebuild_snapshot(_sandbox, _amp_snapshot_id, nil), do: :save
+
+  defp record_prebuild_snapshot(%Sandbox{platform: :linux} = sandbox, amp_snapshot_id, repository) do
+    with %Account{} = account <- Repo.get(Account, sandbox.account_id),
+         {:ok, %{} = source} <- ClaudeCodeSnapshots.orb_source(account, repository) do
+      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id),
+        set: [amp_paused_snapshot_id: amp_snapshot_id, repository: source.repository]
+      )
+
+      :ok = ClaudeCodeSnapshots.request_orb_build(source)
+      if source.snapshot, do: {:ok, :prebuilt}, else: :save
+    else
+      _ -> :save
+    end
+  end
+
+  defp record_prebuild_snapshot(_sandbox, _amp_snapshot_id, _repository), do: :save
+
+  defp save_disk_snapshot(sandbox, amp_snapshot_id) do
+    case DiskSnapshots.save(sandbox, amp_snapshot_id) do
+      {:ok, _snapshot} ->
         {:ok, sandbox}
 
-      amp_snapshot_id ->
-        case DiskSnapshots.save(sandbox, amp_snapshot_id) do
-          {:ok, _snapshot} ->
-            {:ok, sandbox}
+      {:error, reason} ->
+        Logger.warning("sandboxes: saving an Orb project snapshot failed",
+          sandbox_id: sandbox.id,
+          node: sandbox.node_name,
+          amp_snapshot_id: amp_snapshot_id,
+          reason: inspect(reason)
+        )
 
-          {:error, reason} ->
-            Logger.warning("sandboxes: saving an Orb project snapshot failed",
-              sandbox_id: sandbox.id,
-              node: sandbox.node_name,
-              amp_snapshot_id: amp_snapshot_id,
-              reason: inspect(reason)
-            )
-
-            {:error, :snapshot_not_saved}
-        end
+        {:error, :snapshot_not_saved}
     end
   end
 
@@ -318,10 +352,18 @@ defmodule Tuist.Sandboxes.AmpOrbs do
       |> Map.put(:amp_orb_id, orb_id)
       |> Map.put(:amp_base_snapshot_id, snapshot_id(params))
 
-    snapshot = disk_snapshot(account, attrs, params)
+    # A repository with a `[sandbox.linux]` prebuild boots its Orbs from that
+    # prebuild; until one is ready, from Amp's own snapshot as before.
+    source = prebuild_source(account, params)
+    prebuild = source && source.snapshot
+    snapshot = prebuild || disk_snapshot(account, attrs, params)
     # The lineage its copies are placed by, which a save of this Orb inherits.
     lineage_id = (snapshot && snapshot.lineage_id) || attrs.amp_base_snapshot_id
-    attrs = Map.put(attrs, :amp_snapshot_lineage_id, lineage_id)
+
+    attrs =
+      attrs
+      |> Map.put(:amp_snapshot_lineage_id, lineage_id)
+      |> Map.put(:repository, source && source.repository)
 
     Sandboxes.create_sandbox(account, attrs, from_disk_snapshot: snapshot)
   end
@@ -342,6 +384,63 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   end
 
   defp find_or_create(_account, _orb_id, sandbox, _params), do: {:ok, sandbox}
+
+  # Amp's spawn names no repository, only its project snapshot ID. A Linux
+  # Orb that paused with that ID recorded the repository its checkout tracks
+  # (`save_snapshot/3`), so the ID leads to the repository and its prebuild.
+  # Asks for a build when the prebuild is missing or past its schedule.
+  defp prebuild_source(account, params) do
+    with :linux <- Map.get(params, :platform),
+         amp_snapshot_id when is_binary(amp_snapshot_id) <- snapshot_id(params),
+         repository when is_binary(repository) <- paused_repository(account.id, amp_snapshot_id),
+         {:ok, %{} = source} <- ClaudeCodeSnapshots.orb_source(account, repository) do
+      :ok = ClaudeCodeSnapshots.request_orb_build(source)
+      source
+    else
+      _ -> nil
+    end
+  end
+
+  defp paused_repository(account_id, amp_snapshot_id) do
+    Repo.one(
+      from(s in Sandbox,
+        where: s.account_id == ^account_id and s.amp_paused_snapshot_id == ^amp_snapshot_id,
+        where: not is_nil(s.repository),
+        order_by: [desc: s.updated_at],
+        limit: 1,
+        select: s.repository
+      )
+    )
+  end
+
+  # The github.com `owner/name` an Orb's primary checkout tracks, read from
+  # its `origin` before it pauses. A guest that answers nothing usable (no
+  # checkout yet, another host) leaves the Orb without one. Best effort.
+  @origin_read [
+    "git",
+    "-c",
+    "safe.directory=*",
+    "-C",
+    ClaudeCodeSnapshots.orb_checkout(),
+    "config",
+    "--get",
+    "remote.origin.url"
+  ]
+  @github_remote ~r{\A(?:https://|ssh://git@|git@)github\.com[/:]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?\z}
+
+  defp orb_repository(%Sandbox{repository: repository}) when is_binary(repository), do: repository
+
+  defp orb_repository(%Sandbox{state: :running, platform: :linux} = sandbox) do
+    with {:ok, %{exit_code: 0, stdout: stdout}} <-
+           Sandboxes.exec_running(sandbox, @origin_read, cwd: "/", timeout_ms: 5_000),
+         [_, owner, name] <- Regex.run(@github_remote, String.trim(stdout)) do
+      owner <> "/" <> name
+    else
+      _ -> nil
+    end
+  end
+
+  defp orb_repository(_sandbox), do: nil
 
   defp disk_snapshot(account, attrs, params) do
     case snapshot_id(params) do

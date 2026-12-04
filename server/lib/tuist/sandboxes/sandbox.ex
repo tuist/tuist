@@ -61,8 +61,13 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :amp_orb_id, :string
     field :amp_base_snapshot_id, :string
     field :amp_snapshot_lineage_id, :string
+    # The Amp snapshot ID a Linux Orb last paused with when its repository
+    # has a `[sandbox.linux]` prebuild: Tuist records it, with `repository`,
+    # instead of saving the Orb's disks (`Tuist.Sandboxes.AmpOrbs`).
+    field :amp_paused_snapshot_id, :string
     # The repository a Mac created through the account API was prepared
-    # for, whose macOS snapshot it boots from or would have.
+    # for, whose macOS snapshot it boots from or would have, or the one a
+    # Linux Orb's checkout tracks.
     field :repository, :string
     field :amp_creator_user_id, :string
     field :amp_creator_username, :string

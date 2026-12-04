@@ -99,19 +99,19 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   `{:ok, nil}` when its `tuist.toml` has none, or `{:error, reason}` when
   GitHub could not be read or the table is malformed. Cached for a minute.
   """
-  def config(%Account{id: account_id}, repository) do
+  def config(%Account{id: account_id}, repository, platform \\ :macos) do
     KeyValueStore.get_or_update(
-      [__MODULE__, :config, account_id, repository],
+      [__MODULE__, :config, account_id, repository, platform],
       [ttl: @config_ttl, cache_errors: false],
       fn ->
-        read_config(account_id, repository)
+        read_config(account_id, repository, platform)
       end
     )
   end
 
-  defp read_config(account_id, repository) do
+  defp read_config(account_id, repository, platform) do
     case read_file(account_id, repository, @config_path, "HEAD") do
-      {:ok, content} when is_binary(content) -> parse(content)
+      {:ok, content} when is_binary(content) -> parse(content, platform)
       {:ok, nil} -> {:ok, nil}
       {:error, _reason} = error -> error
     end
@@ -179,21 +179,36 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   end
 
   @doc false
-  def parse(content) do
-    case Toml.decode(content) do
-      {:ok, %{"sandbox" => %{"macos" => %{} = macos}}} ->
-        with {:ok, prebuild} <- script_path(macos["prebuild"]),
-             {:ok, boot} <- script_path(macos["boot"]) do
-          if prebuild || boot, do: {:ok, %{prebuild: prebuild, boot: boot}}, else: {:ok, nil}
-        end
-
-      {:ok, _config} ->
-        {:ok, nil}
-
-      {:error, _reason} ->
-        {:error, :invalid_repository_config}
+  # The `[sandbox.<platform>]` table of `content`: `:macos` (the default) or
+  # `:linux`. A malformed table on either platform makes the file invalid for
+  # both, so a typo never silently drops one platform's setup.
+  def parse(content, platform \\ :macos) when platform in [:macos, :linux] do
+    with {:ok, sandbox} <- decode(content),
+         {:ok, macos} <- scripts(sandbox["macos"]),
+         {:ok, linux} <- scripts(sandbox["linux"]) do
+      {:ok, if(platform == :linux, do: linux, else: macos)}
     end
   end
+
+  defp decode(content) do
+    case Toml.decode(content) do
+      {:ok, %{"sandbox" => %{} = sandbox}} -> {:ok, sandbox}
+      {:ok, %{"sandbox" => _sandbox}} -> {:error, :invalid_repository_config}
+      {:ok, _config} -> {:ok, %{}}
+      {:error, _reason} -> {:error, :invalid_repository_config}
+    end
+  end
+
+  defp scripts(nil), do: {:ok, nil}
+
+  defp scripts(%{} = table) do
+    with {:ok, prebuild} <- script_path(table["prebuild"]),
+         {:ok, boot} <- script_path(table["boot"]) do
+      if prebuild || boot, do: {:ok, %{prebuild: prebuild, boot: boot}}, else: {:ok, nil}
+    end
+  end
+
+  defp scripts(_table), do: {:error, :invalid_repository_config}
 
   defp script_path(nil), do: {:ok, nil}
 
@@ -219,39 +234,76 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   snapshots of the old one unused: the next Mac of each Xcode has its own
   built. Answers the row, or nil.
   """
-  def sync(%Account{} = account, repository, config) do
+  # `platform` (`:macos`, the default, or `:linux`) picks the table `config`
+  # came from and the column its command lives in: `macos_setup_script` or
+  # `setup_script`. One row holds both platforms; a platform whose table
+  # drops `prebuild` loses its command and its snapshots, and the row goes
+  # once neither platform has one.
+  def sync(%Account{} = account, repository, config, platform \\ :macos) when platform in [:macos, :linux] do
     existing =
       case get(account, repository) do
         {:ok, setup} -> setup
         {:error, :not_found} -> nil
       end
 
+    field = command_field(platform)
+
     case {config, existing} do
       {%{prebuild: path}, _existing} when is_binary(path) ->
-        put(account, repository, existing, prebuild_command(path))
+        put(account, repository, existing, field, prebuild_command(path))
 
       {_none, nil} ->
         nil
 
-      {_none, existing} ->
-        delete(existing)
-        nil
+      {_none, %AgentEnvironment{} = existing} ->
+        drop_platform(existing, platform)
     end
   end
 
-  defp put(_account, _repository, %AgentEnvironment{macos_setup_script: script} = existing, script), do: existing
+  defp command_field(:macos), do: :macos_setup_script
+  defp command_field(:linux), do: :setup_script
 
-  defp put(account, repository, existing, script) do
-    (existing || %AgentEnvironment{account_id: account.id})
-    |> AgentEnvironment.repository_setup_changeset(%{
-      account_id: account.id,
-      repository: repository,
-      macos_setup_script: script
-    })
-    |> Repo.insert_or_update()
-    |> case do
-      {:ok, setup} -> setup
-      {:error, _changeset} -> existing
+  defp snapshot_platform(:macos), do: :darwin
+  defp snapshot_platform(:linux), do: :linux
+
+  defp put(account, repository, existing, field, script) do
+    if existing && Map.get(existing, field) == script do
+      existing
+    else
+      (existing || %AgentEnvironment{account_id: account.id})
+      |> AgentEnvironment.repository_setup_changeset(%{
+        :account_id => account.id,
+        :repository => repository,
+        field => script
+      })
+      |> Repo.insert_or_update()
+      |> case do
+        {:ok, setup} -> setup
+        {:error, _changeset} -> existing
+      end
+    end
+  end
+
+  defp drop_platform(%AgentEnvironment{} = setup, platform) do
+    other = if platform == :linux, do: :macos, else: :linux
+
+    if Map.get(setup, command_field(other)) in [nil, ""] do
+      delete(setup)
+      nil
+    else
+      from(s in DiskSnapshot,
+        where: s.agent_environment_id == ^setup.id and s.platform == ^snapshot_platform(platform)
+      )
+      |> Repo.all()
+      |> Enum.each(&DiskSnapshots.delete/1)
+
+      setup
+      |> Ecto.Changeset.change(%{command_field(platform) => nil})
+      |> Repo.update()
+      |> case do
+        {:ok, setup} -> setup
+        {:error, _changeset} -> setup
+      end
     end
   end
 

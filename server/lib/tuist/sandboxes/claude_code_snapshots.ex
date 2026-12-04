@@ -57,6 +57,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
+  alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Archives
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.DiskSnapshot
@@ -597,7 +598,20 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     end
   end
 
-  def start_prebuild(%Account{} = account, repository, :linux, _xcode_version) do
+  def start_prebuild(%Account{} = account, repository, :linux, xcode_version) do
+    case orb_source(account, repository) do
+      {:ok, %{agent_environment: setup}} ->
+        clear_failed(setup, repository, setup_sha256(setup.setup_script), orb_template())
+        start_orb_build(setup, repository)
+
+      _none ->
+        start_environment_prebuild(account, repository, xcode_version)
+    end
+  end
+
+  def start_prebuild(_account, _repository, _platform, _xcode_version), do: {:error, :invalid_parameters}
+
+  defp start_environment_prebuild(%Account{} = account, repository, _xcode_version) do
     with true <- is_binary(repository) and Regex.match?(@repository, repository),
          repository when is_binary(repository) <- connected_repository(account, repository),
          %AgentEnvironment{setup_script: script} = environment <- linux_environment(account) do
@@ -610,7 +624,95 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     end
   end
 
-  def start_prebuild(_account, _repository, _platform, _xcode_version), do: {:error, :invalid_parameters}
+  @doc """
+  What prepares the Amp Orbs of `repository` (a github.com `owner/name` one
+  of the account's projects is connected to): `{:ok, %{agent_environment:
+  setup, snapshot: ready | nil}}` when its `tuist.toml` commits a
+  `[sandbox.linux]` `prebuild`, else `{:ok, nil}`. `snapshot` is the newest
+  ready one built from the current `prebuild` on a template tag the fleet
+  creates with, in an Orb's default template and workspace size. When GitHub
+  cannot be read, the row the last read left stands in.
+  """
+  def orb_source(%Account{} = account, repository) when is_binary(repository) do
+    with true <- Regex.match?(@repository, repository) || {:ok, nil},
+         repository when is_binary(repository) <- connected_repository(account, repository) || {:ok, nil},
+         %AgentEnvironment{setup_script: script} = setup when script not in [nil, ""] <-
+           orb_setup(account, repository) || {:ok, nil} do
+      setup = %{setup | account: account}
+
+      snapshot =
+        DiskSnapshots.find_ready_for_repository(setup, repository, setup_sha256(script),
+          template: orb_template(),
+          workspace_gb: orb_workspace_gb()
+        )
+
+      {:ok, %{agent_environment: setup, repository: repository, snapshot: snapshot}}
+    else
+      {:ok, nil} -> {:ok, nil}
+      # A setup row with only a macOS prebuild.
+      %AgentEnvironment{} -> {:ok, nil}
+    end
+  end
+
+  def orb_source(_account, _repository), do: {:ok, nil}
+
+  defp orb_setup(account, repository) do
+    case RepositorySetups.config(account, repository, :linux) do
+      {:ok, config} ->
+        RepositorySetups.sync(account, repository, config, :linux)
+
+      {:error, _reason} ->
+        case RepositorySetups.get(account, repository) do
+          {:ok, setup} -> setup
+          {:error, :not_found} -> nil
+        end
+    end
+  end
+
+  @doc """
+  Starts a build of an Orb prebuild for `source` (`orb_source/2`) unless it
+  has a ready snapshot younger than its projects' rebuild schedule. A build
+  already running, or one that failed in the last hour, is left alone.
+  """
+  def request_orb_build(%{agent_environment: setup, repository: repository, snapshot: snapshot}) do
+    if is_nil(snapshot) or older_than?(snapshot, max_age_seconds(setup, repository)) do
+      case start_orb_build(setup, repository) do
+        {:ok, _build} -> :ok
+        {:error, _reason} -> :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  def request_orb_build(_source), do: :ok
+
+  defp start_orb_build(setup, repository) do
+    result =
+      DiskSnapshots.start_build(setup, repository, setup_sha256(setup.setup_script),
+        platform: :linux,
+        template: orb_template(),
+        workspace_gb: orb_workspace_gb()
+      )
+
+    case result do
+      {:ok, build} ->
+        Logger.info("sandboxes: Orb prebuild started", disk_snapshot_id: build.id, repository: repository)
+
+      {:error, reason} ->
+        Logger.info("sandboxes: Orb prebuild not started", repository: repository, reason: inspect(reason))
+    end
+
+    result
+  end
+
+  defp orb_template, do: orb_shape().template
+  defp orb_workspace_gb, do: orb_shape().workspace_gb
+
+  defp orb_shape do
+    {:ok, shape} = AmpOrbs.orb_type("linux")
+    shape
+  end
 
   defp linux_environment(%Account{id: account_id}) do
     Repo.one(
@@ -687,6 +789,11 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
           end
       end
 
+    # A setup row can hold only a `[sandbox.linux]` prebuild, which prepares
+    # no Mac.
+    environments =
+      Enum.filter(environments, &(&1.kind != :repository_setup or &1.macos_setup_script not in [nil, ""]))
+
     {config, Enum.map(environments, &%{&1 | account: account})}
   end
 
@@ -717,6 +824,18 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   defp mac_build?(%DiskSnapshot{platform: :darwin}, %AgentEnvironment{platform: :linux}), do: true
   defp mac_build?(%DiskSnapshot{platform: :darwin}, %AgentEnvironment{kind: :repository_setup}), do: true
   defp mac_build?(_build, _agent_environment), do: false
+
+  # A Linux build of a repository setup runs its `[sandbox.linux]` prebuild
+  # for the Amp Orbs of the repository (`Tuist.Sandboxes.AmpOrbs`): in an
+  # Orb's default shape, with the clone where Amp keeps an Orb's primary
+  # repository, so Amp finds its checkout already there.
+  defp orb_build?(%DiskSnapshot{platform: :linux}, %AgentEnvironment{kind: :repository_setup}), do: true
+  defp orb_build?(_build, _agent_environment), do: false
+
+  @orb_checkout "/workspace/amp/repo"
+
+  @doc "Where an Orb's primary checkout lives, as Amp lays out a Linux Orb."
+  def orb_checkout, do: @orb_checkout
 
   defp script(build, agent_environment) do
     if mac_build?(build, agent_environment),
@@ -792,21 +911,32 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   defp create_builder(build, agent_environment) do
     # A Mac build takes the default macOS shape: the snapshot holds only disks.
     attrs =
-      if mac_build?(build, agent_environment),
-        do: %{
-          agent_environment_id: agent_environment.id,
-          platform: :darwin,
-          template: build.template,
-          workspace_gb: build.workspace_gb
-        },
-        else: %{
-          agent_environment_id: agent_environment.id,
-          platform: agent_environment.platform,
-          template: agent_environment.template,
-          vcpus: agent_environment.vcpus,
-          memory_mb: agent_environment.memory_mb,
-          workspace_gb: agent_environment.workspace_gb
-        }
+      cond do
+        mac_build?(build, agent_environment) ->
+          %{
+            agent_environment_id: agent_environment.id,
+            platform: :darwin,
+            template: build.template,
+            workspace_gb: build.workspace_gb
+          }
+
+        orb_build?(build, agent_environment) ->
+          {:ok, shape} = AmpOrbs.orb_type("linux")
+
+          shape
+          |> Map.take([:platform, :template, :vcpus, :memory_mb])
+          |> Map.merge(%{agent_environment_id: agent_environment.id, workspace_gb: build.workspace_gb})
+
+        true ->
+          %{
+            agent_environment_id: agent_environment.id,
+            platform: agent_environment.platform,
+            template: agent_environment.template,
+            vcpus: agent_environment.vcpus,
+            memory_mb: agent_environment.memory_mb,
+            workspace_gb: agent_environment.workspace_gb
+          }
+      end
 
     case Sandboxes.create_sandbox(agent_environment.account, attrs, id: build.id) do
       {:ok, sandbox} -> start_command(build, agent_environment, sandbox)
@@ -831,7 +961,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     # (`CommandCredentials`, the CI preset on the account's cache), and the
     # build records the default branch's head it clones, which
     # `refresh_mac_snapshots/0` compares against.
-    started_by = if mac_build?(build, agent_environment), do: :snapshot_build
+    # An Orb build's prebuild compiles too, through the same cache grant.
+    started_by =
+      if mac_build?(build, agent_environment) or orb_build?(build, agent_environment), do: :snapshot_build
+
     if started_by, do: record_commit(build)
 
     case Commands.start(sandbox, %{
@@ -882,9 +1015,16 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # `tuist sandbox sync` puts the session's worktree by default:
   # `$HOME/work/<name>`, the workspace's root.
   defp clone_path(build, agent_environment, sandbox) do
-    if mac_build?(build, agent_environment),
-      do: Path.join(Sandboxes.workspace(sandbox), build.repository |> String.split("/") |> List.last()),
-      else: Path.join([Sandboxes.workspace(sandbox), "claude-code" | String.split(build.repository, "/")])
+    cond do
+      mac_build?(build, agent_environment) ->
+        Path.join(Sandboxes.workspace(sandbox), build.repository |> String.split("/") |> List.last())
+
+      orb_build?(build, agent_environment) ->
+        @orb_checkout
+
+      true ->
+        Path.join([Sandboxes.workspace(sandbox), "claude-code" | String.split(build.repository, "/")])
+    end
   end
 
   defp save(build, sandbox) do

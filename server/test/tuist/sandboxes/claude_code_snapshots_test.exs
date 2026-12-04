@@ -449,7 +449,18 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert {:ok, %{prebuild: "bin/prebuild", boot: nil}} =
              RepositorySetups.parse("[sandbox.macos]\nprebuild = \"bin/prebuild\"\n")
 
+    # `[sandbox.linux]` is read on its own and never shows up as macOS setup.
+    linux_only = ~s([sandbox.linux]\nprebuild = "bin/linux-prebuild"\nboot = "bin/linux-boot"\n)
+    assert {:ok, nil} = RepositorySetups.parse(linux_only)
+
+    assert {:ok, %{prebuild: "bin/linux-prebuild", boot: "bin/linux-boot"}} =
+             RepositorySetups.parse(linux_only, :linux)
+
+    assert {:ok, nil} = RepositorySetups.parse("[sandbox.macos]\nprebuild = \"bin/prebuild\"\n", :linux)
+
     for content <- [
+          ~s([sandbox.linux]\nprebuild = "../escape"\n[sandbox.macos]\nprebuild = "bin/prebuild"\n),
+          "sandbox = \"linux\"\n",
           "[sandbox.macos]\nprebuild = \"../escape\"\n",
           "[sandbox.macos]\nprebuild = \"/usr/bin/true\"\n",
           "[sandbox.macos]\nboot = 1\n",
