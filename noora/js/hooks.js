@@ -1,3 +1,5 @@
+import { numberHint, suggestNumbers } from "./filterNumber.js";
+
 const PlaceCursorAtEnd = {
   mounted() {
     const input = this.el;
@@ -15,155 +17,96 @@ const PlaceCursorAtEnd = {
   },
 };
 
-// Snaps a digit strip to a position without the roll.
-const snapReel = (reel, index) => {
-  reel.dataset.snap = "";
-  reel.style.setProperty("--i", String(index));
-  reel.getBoundingClientRect();
-  delete reel.dataset.snap;
-};
-
-// Shows text as an odometer, the way the tuist.dev/globe counters do: each
-// digit is a clipped column holding a strip of 0-9 twice over, slid to the
-// digit on show; other characters, such as a decimal point, sit still. When
-// the number rises every changed digit rolls up (9 to 0 is one notch on),
-// and when it falls they roll down. A strip about to run off either end
-// first snaps to the same digit on its other copy. Columns are rebuilt, and
-// show the value at once, only when the number's shape changes.
-const setReels = (el, text) => {
-  const chars = Array.from(text);
-  const isDigit = (char) => /\d/.test(char);
-  const shape = chars.map((char) => (isDigit(char) ? "#" : char)).join("");
-  const digits = chars.filter(isDigit);
-
-  if (el.dataset.shape !== shape) {
-    el.dataset.shape = shape;
-    el.replaceChildren(
-      ...chars.map((char) => {
-        const column = document.createElement("span");
-        column.dataset.part = "char";
-        if (!isDigit(char)) {
-          column.textContent = char;
-          return column;
-        }
-        column.dataset.digit = "";
-        const reel = document.createElement("span");
-        reel.dataset.part = "reel";
-        for (let i = 0; i < 20; i++) {
-          const glyph = document.createElement("span");
-          glyph.textContent = String(i % 10);
-          reel.appendChild(glyph);
-        }
-        column.appendChild(reel);
-        return column;
-      }),
-    );
-    el.querySelectorAll('[data-part="reel"]').forEach((reel, index) =>
-      snapReel(reel, Number(digits[index])),
-    );
-    el.dataset.value = text;
-    return;
-  }
-
-  const rising = Number(text) >= Number(el.dataset.value);
-  el.dataset.value = text;
-  el.querySelectorAll('[data-part="reel"]').forEach((reel, index) => {
-    const target = Number(digits[index]);
-    const current = Number(reel.style.getPropertyValue("--i")) || 0;
-    const shown = current % 10;
-    let next = current;
-    if (target !== shown && rising) {
-      next = current + ((target - shown + 10) % 10);
-      if (next >= 20) {
-        snapReel(reel, current - 10);
-        next -= 10;
-      }
-    } else if (target !== shown) {
-      next = current - ((shown - target + 10) % 10);
-      if (next < 0) {
-        snapReel(reel, current + 10);
-        next += 10;
-      }
-    }
-    reel.style.setProperty("--i", String(next));
-  });
-};
-
-// Steps the number input inside its element with the buttons that carry
-// data-step="up" or "down". stepUp and stepDown keep the input's min, max,
-// and step, and treat an empty field as 0. The input event lets forms and
-// LiveView see the change like typing. The value's digits roll as it
-// changes, in the element's data-part="reels".
-//
-// Pressing a button steps once; holding it steps again after 400ms and then
-// faster, down to every 30ms, until the pointer lifts or leaves the button.
-// While it repeats, the element carries data-holding, so the digits change without rolling.
-// A click from the keyboard (detail 0) steps once; a pointer's click is
-// skipped, since its press already stepped.
-const NooraNumberStepper = {
+// A Noora.Filter number field: people type a value in words, such as "90s",
+// "1h 30m", or "2 MB", and pick what it means from the suggestions under the
+// field, the way the date picker reads typed ranges. The highlighted
+// suggestion's value, in the filter's own unit, fills the hidden input the
+// form submits; Enter or a click on a suggestion applies it. The field's
+// data-unit names the unit, and data-integer rounds to whole units.
+const NooraFilterNumber = {
   mounted() {
-    this.input = () => this.el.querySelector('input[type="number"]');
-    this.reels = this.el.querySelector('[data-part="reels"]');
-    this.render = () => setReels(this.reels, this.input().value);
+    this.field = this.el.querySelector('[data-part="number-input"]');
+    this.value = this.el.querySelector('input[name="value"]');
+    this.list = this.el.querySelector('[data-part="suggestions"]');
+    this.options = {
+      unit: this.el.dataset.unit || undefined,
+      integer: this.el.dataset.integer === "true",
+    };
+    this.suggestions = [];
 
-    const step = (direction) => {
-      const input = this.input();
-      if (direction === "up") input.stepUp();
-      else input.stepDown();
-      input.dispatchEvent(new Event("input", { bubbles: true }));
+    this.highlight = (index) => {
+      this.highlighted = index;
+      this.list
+        .querySelectorAll('[data-part="suggestion"]')
+        .forEach((option, i) => {
+          option.toggleAttribute("data-highlighted", i === index);
+          option.setAttribute("aria-selected", String(i === index));
+        });
+      const suggestion = this.suggestions[index];
+      if (suggestion)
+        this.field.setAttribute(
+          "aria-activedescendant",
+          `${this.el.id}-suggestion-${index}`,
+        );
+      else this.field.removeAttribute("aria-activedescendant");
+      this.value.value = suggestion ? suggestion.value : "";
+      // The form's Apply button follows the value (NooraFilterValueForm).
+      this.value.dispatchEvent(new Event("input", { bubbles: true }));
     };
 
-    this.stopRepeat = () => {
-      clearTimeout(this.repeat);
-      this.repeat = undefined;
-      delete this.el.dataset.holding;
+    this.onInput = (event) => {
+      if (event.target !== this.field) return;
+      const text = this.field.value;
+      this.suggestions = suggestNumbers(text, this.options);
+      this.field.setAttribute("aria-expanded", String(text.trim() !== ""));
+      this.list.replaceChildren(
+        ...this.suggestions.map(({ label }, index) => {
+          const option = document.createElement("button");
+          option.type = "button";
+          option.id = `${this.el.id}-suggestion-${index}`;
+          option.tabIndex = -1;
+          option.dataset.part = "suggestion";
+          option.dataset.index = String(index);
+          option.setAttribute("role", "option");
+          option.textContent = label;
+          return option;
+        }),
+      );
+      if (text.trim() && this.suggestions.length === 0) {
+        const hint = document.createElement("p");
+        hint.dataset.part = "suggestions-empty";
+        hint.textContent = numberHint(this.options.unit);
+        this.list.append(hint);
+      }
+      this.highlight(this.suggestions.length > 0 ? 0 : -1);
     };
 
-    this.onPointerDown = (event) => {
-      const button = event.target.closest("[data-step]");
-      if (!button || !this.el.contains(button) || event.button !== 0) return;
-
-      const direction = button.dataset.step;
-      step(direction);
-      let repeats = 0;
-      const next = (delay) => {
-        this.repeat = setTimeout(() => {
-          this.el.dataset.holding = "";
-          step(direction);
-          repeats += 1;
-          next(Math.max(30, 120 - repeats * 8));
-        }, delay);
-      };
-      this.stopRepeat();
-      next(400);
-      button.addEventListener("pointerleave", this.stopRepeat, { once: true });
+    this.onKeyDown = (event) => {
+      if (event.target !== this.field || this.suggestions.length === 0) return;
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      const count = this.suggestions.length;
+      this.highlight(
+        (this.highlighted + (event.key === "ArrowDown" ? 1 : -1) + count) %
+          count,
+      );
     };
 
     this.onClick = (event) => {
-      const button = event.target.closest("[data-step]");
-      if (!button || !this.el.contains(button) || event.detail !== 0) return;
-      step(button.dataset.step);
+      const option = event.target.closest('[data-part="suggestion"]');
+      if (!option) return;
+      this.highlight(Number(option.dataset.index));
+      this.el.closest("form").requestSubmit();
     };
 
-    this.el.addEventListener("pointerdown", this.onPointerDown);
+    this.el.addEventListener("input", this.onInput);
+    this.el.addEventListener("keydown", this.onKeyDown);
     this.el.addEventListener("click", this.onClick);
-    this.el.addEventListener("input", this.render);
-    window.addEventListener("pointerup", this.stopRepeat);
-    window.addEventListener("pointercancel", this.stopRepeat);
-    window.addEventListener("blur", this.stopRepeat);
-    this.render();
-  },
-  updated() {
-    this.render();
   },
   destroyed() {
-    this.stopRepeat();
-    this.el.removeEventListener("pointerdown", this.onPointerDown);
+    this.el.removeEventListener("input", this.onInput);
+    this.el.removeEventListener("keydown", this.onKeyDown);
     this.el.removeEventListener("click", this.onClick);
-    this.el.removeEventListener("input", this.render);
-    window.removeEventListener("pointerup", this.stopRepeat);
-    window.removeEventListener("pointercancel", this.stopRepeat);
-    window.removeEventListener("blur", this.stopRepeat);
   },
 };
 
@@ -388,7 +331,7 @@ const NooraFilterChip = {
 
 export {
   PlaceCursorAtEnd,
-  NooraNumberStepper,
+  NooraFilterNumber,
   NooraFilterValueForm,
   NooraFilterChip,
 };

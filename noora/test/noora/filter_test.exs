@@ -36,6 +36,50 @@ defmodule Noora.FilterTest do
              ~s(placeholder="e.g. AppCore")
   end
 
+  test "number filters show their value in its unit, as their typed field reads it back" do
+    # The same values and labels as js/filterNumber.test.js's formatNumber cases.
+    chip = fn value, filter ->
+      html =
+        Phoenix.LiveViewTest.render_component(&Filter.active_filter/1,
+          filter:
+            struct(%Filter.Filter{id: "f", display_name: "Duration", type: :number, operator: :>, value: value}, filter)
+        )
+
+      [_, label] = Regex.run(~r/id="filter-f-value-popover".*?data-part="trigger">\s*([^<]+?)\s*</s, html)
+      label
+    end
+
+    assert chip.("250", unit: :milliseconds) == "250 ms"
+    assert chip.("1500", unit: :milliseconds) == "1.5 s"
+    assert chip.("90000", unit: :milliseconds) == "1 min 30 s"
+    assert chip.("3605000", unit: :milliseconds) == "1 h 5 s"
+    assert chip.("300", unit: :seconds) == "5 min"
+    assert chip.("1536", unit: :kilobytes) == "1.5 MB"
+    assert chip.("1500", unit: :kilobytes) == "1500 KB"
+    assert chip.("2048", unit: :megabytes) == "2 GB"
+    assert chip.(95.5, type: :percentage) == "95.5%"
+    assert chip.("1200", []) == "1200"
+  end
+
+  test "a number filter's field shows its value as text and submits the number" do
+    html =
+      Phoenix.LiveViewTest.render_component(&Filter.active_filter/1,
+        filter: %Filter.Filter{
+          id: "f",
+          display_name: "Duration",
+          type: :number,
+          unit: :milliseconds,
+          operator: :>,
+          value: "90000"
+        }
+      )
+
+    assert html =~ ~r/<div(?=[^>]*phx-hook="NooraFilterNumber")(?=[^>]*data-unit="milliseconds")[^>]*>/
+    assert html =~ ~r/<input(?=[^>]*data-part="number-input")(?=[^>]*value="1 min 30 s")[^>]*>/
+    assert html =~ ~s(<input type="hidden" name="value" value="90000">)
+    refute html =~ "NooraNumberStepper"
+  end
+
   test "the value popup's Apply button is disabled until the filter has a value" do
     apply_disabled? = fn value ->
       Phoenix.LiveViewTest.render_component(&Filter.active_filter/1,

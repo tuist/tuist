@@ -158,7 +158,8 @@ defmodule Noora.Filter do
     - `:operator` - Comparison operator (e.g., `:==`, `:=~`, `:<`)
     - `:value` - Current filter value
     - `:searchable` - Whether the value menu of an `:option` filter has a search box (default `true`)
-    - `:placeholder` - Placeholder of a `:text` filter's value field, such as `"e.g. AppCore"`. Defaults to Enter and the display name, such as \"Enter module\".
+    - `:placeholder` - Placeholder of a `:text` filter's value field, such as `"e.g. AppCore"`. Defaults to Enter and the display name, such as \"Enter module\". A number filter's defaults to an example of its unit, such as \"e.g. 5m or 1h 30m\".
+    - `:unit` - The unit a `:number` filter's value is in: `:milliseconds`, `:seconds`, `:kilobytes`, `:megabytes`, or `:percent` (a `:percentage` filter's default). People type values with units, such as \"90s\", \"1h 30m\", or \"2 MB\", and the chip shows them that way; the value stays a number in this unit. Without a unit, the value is a plain number.
     """
     defstruct [
       :id,
@@ -168,6 +169,7 @@ defmodule Noora.Filter do
       :options,
       :options_display_names,
       :options_badge_colors,
+      :unit,
       :operator,
       :value,
       :placeholder,
@@ -550,50 +552,39 @@ defmodule Noora.Filter do
             >
               <input type="hidden" name="type" value="change_value" />
               <input type="hidden" name="payload_filter_id" value={@filter.id} />
+              <%!-- Number filters read typed values with units, such as
+              "90s" or "2 MB", and suggest what they mean (NooraFilterNumber).
+              The hidden input submits the chosen value in the filter's unit. --%>
               <div
                 :if={@filter.type in [:number, :percentage]}
-                id={"filter-#{@filter.id}-value-stepper"}
-                phx-hook="NooraNumberStepper"
-                data-part="stepper"
+                id={"filter-#{@filter.id}-value-number"}
+                phx-hook="NooraFilterNumber"
+                data-part="number"
+                data-unit={number_unit(@filter)}
+                data-integer={to_string(@filter.type == :number)}
               >
-                <.ghost_button
-                  type="button"
-                  variant="secondary"
-                  size="medium"
-                  data-step="down"
-                  aria-label="Decrease"
+                <.text_input
+                  id={"filter-#{@filter.id}-value-input"}
+                  type="basic"
+                  value={if is_nil(@filter.value), do: nil, else: get_display_value(@filter)}
+                  placeholder={number_placeholder(@filter)}
+                  aria-label={"Filter by #{@filter.display_name}"}
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded="false"
+                  aria-controls={"filter-#{@filter.id}-value-suggestions"}
+                  data-part="number-input"
+                  phx-hook="PlaceCursorAtEnd"
+                />
+                <input type="hidden" name="value" value={@filter.value} />
+                <div
+                  id={"filter-#{@filter.id}-value-suggestions"}
+                  data-part="suggestions"
+                  role="listbox"
+                  aria-label={"#{@filter.display_name} values"}
+                  phx-update="ignore"
                 >
-                  <.minus />
-                </.ghost_button>
-                <div data-part="value">
-                  <input
-                    id={"filter-#{@filter.id}-value-input"}
-                    type="number"
-                    name="value"
-                    value={@filter.value}
-                    placeholder="0"
-                    min="0"
-                    max={if @filter.type == :percentage, do: 100}
-                    step={if @filter.type == :percentage, do: 0.1, else: 1}
-                    aria-label={"Filter by #{@filter.display_name}"}
-                    phx-hook="PlaceCursorAtEnd"
-                  />
-                  <span
-                    id={"filter-#{@filter.id}-value-reels"}
-                    data-part="reels"
-                    phx-update="ignore"
-                    aria-hidden="true"
-                  ></span>
                 </div>
-                <.ghost_button
-                  type="button"
-                  variant="secondary"
-                  size="medium"
-                  data-step="up"
-                  aria-label="Increase"
-                >
-                  <.plus />
-                </.ghost_button>
               </div>
               <.text_input
                 :if={@filter.type not in [:number, :percentage]}
@@ -696,7 +687,96 @@ defmodule Noora.Filter do
     Map.get(display_names, value, value)
   end
 
+  defp get_display_value(%Filter{type: type, value: value} = filter) when type in [:number, :percentage] do
+    format_number(value, number_unit(filter))
+  end
+
   defp get_display_value(%Filter{value: value}), do: value
+
+  # A percentage filter is in percent unless it says otherwise.
+  defp number_unit(%Filter{unit: unit}) when not is_nil(unit), do: to_string(unit)
+  defp number_unit(%Filter{type: :percentage}), do: "percent"
+  defp number_unit(_filter), do: nil
+
+  defp number_placeholder(%Filter{placeholder: placeholder}) when is_binary(placeholder), do: placeholder
+
+  defp number_placeholder(filter) do
+    case number_unit(filter) do
+      unit when unit in ["milliseconds", "seconds"] -> "e.g. 5m or 1h 30m"
+      unit when unit in ["kilobytes", "megabytes"] -> "e.g. 500 KB or 2 MB"
+      "percent" -> "e.g. 95%"
+      _ -> "e.g. 100"
+    end
+  end
+
+  @duration_units [{"h", 3_600_000}, {"min", 60_000}, {"s", 1000}]
+  @size_units [{"GB", 1024 * 1024}, {"MB", 1024}, {"KB", 1}]
+  @unit_factors %{"milliseconds" => 1, "seconds" => 1000, "kilobytes" => 1, "megabytes" => 1024}
+
+  # Shows a number in its unit the way the number field reads it back
+  # (formatNumber in js/filterNumber.js): durations under a minute in one
+  # unit and longer ones in hours, minutes, and seconds; sizes in the largest
+  # unit that shows them exactly; percentages with a percent sign.
+  defp format_number(value, unit) do
+    case parse_number(value) do
+      nil -> to_string(value)
+      number -> format_parsed_number(number, unit)
+    end
+  end
+
+  defp format_parsed_number(number, "percent"), do: "#{trim_number(number)}%"
+
+  defp format_parsed_number(number, unit) when unit in ["milliseconds", "seconds"] do
+    ms = number * @unit_factors[unit]
+
+    cond do
+      ms < 1000 ->
+        "#{trim_number(ms)} ms"
+
+      ms < 60_000 ->
+        "#{trim_number(ms / 1000)} s"
+
+      true ->
+        @duration_units
+        |> Enum.map_reduce(ms, fn {label, factor}, rest ->
+          amount = if label == "s", do: rest / factor, else: trunc(rest / factor)
+          {{amount, label}, rest - amount * factor}
+        end)
+        |> elem(0)
+        |> Enum.reject(fn {amount, _label} -> amount == 0 end)
+        |> Enum.map_join(" ", fn {amount, label} -> "#{trim_number(amount)} #{label}" end)
+    end
+  end
+
+  defp format_parsed_number(number, unit) when unit in ["kilobytes", "megabytes"] do
+    kb = number * @unit_factors[unit]
+
+    {label, factor} =
+      Enum.find(@size_units, List.last(@size_units), fn {_label, factor} ->
+        kb >= factor and Float.round(kb / factor, 2) * factor == kb
+      end)
+
+    "#{trim_number(kb / factor)} #{label}"
+  end
+
+  defp format_parsed_number(number, _unit), do: trim_number(number)
+
+  defp parse_number(value) when is_number(value), do: value
+
+  defp parse_number(value) when is_binary(value) do
+    case Float.parse(value) do
+      {number, ""} -> number
+      _ -> nil
+    end
+  end
+
+  defp parse_number(_value), do: nil
+
+  # At most two decimals, without a trailing ".0".
+  defp trim_number(number) do
+    rounded = Float.round(number / 1, 2)
+    if rounded == trunc(rounded), do: Integer.to_string(trunc(rounded)), else: Float.to_string(rounded)
+  end
 
   defp option_label(%Filter{options_display_names: display_names}, option) when is_map(display_names),
     do: Map.get(display_names, option, to_string(option))

@@ -70,7 +70,7 @@ defmodule Noora.TextInput do
     doc: "Hint text to show as tooltip at the end of the input. Takes precedence over the suffix set by `type`."
   )
 
-  attr(:name, :string, doc: "The name of the input")
+  attr(:name, :string, doc: "The name of the input. Without one, the input is not submitted with its form.")
   attr(:value, :string, doc: "The value of the input")
   attr(:placeholder, :string, default: nil, doc: "Placeholder text to be rendered in the input.")
   attr(:required, :boolean, default: false, doc: "Whether the input is required.")
@@ -107,6 +107,7 @@ defmodule Noora.TextInput do
   def text_input(assigns) do
     assigns =
       assigns
+      |> assign_new(:name, fn -> nil end)
       |> assign_new(:value, fn -> "" end)
       |> assign_new(:error, fn -> nil end)
       |> assign_new(:id, fn -> "text-input-#{System.unique_integer([:positive])}" end)

@@ -10,7 +10,8 @@ defmodule TuistWeb.Noora.Pages.Filter do
       "Render an `active_filter` for each active filter, next to the dropdown or in a row above the table they filter, and end the row with `clear_filters`, which shows once two or more filters are active and removes them all.",
       "Keep filters in the URL. `Noora.Filter.Operations` encodes them as `filter_<id>_op` and `filter_<id>_val` query parameters and decodes them back into structs.",
       "Handle the `add_filter` event from the dropdown, or the event you pass as `on_select`, and the `update_filter` event that active filters send when their operator or value changes or when they are removed.",
-      "Option filters' value menus have a search input. Set `searchable: false` on filters with a short, fixed set of options, such as statuses, so their menu is a plain list."
+      "Option filters' value menus have a search input. Set `searchable: false` on filters with a short, fixed set of options, such as statuses, so their menu is a plain list.",
+      "Give number filters the `unit` their value is in, such as `:milliseconds` for a duration stored in milliseconds. People then type values with units, such as 90s, 1h 30m, or 2 MB, pick what the text means from suggestions, and see the value on the chip the same way. The value stays a number in the filter's unit, so queries don't change."
     ]
 
   alias Noora.Filter.Filter
@@ -47,8 +48,9 @@ defmodule TuistWeb.Noora.Pages.Filter do
     },
     %Filter{
       id: "duration_seconds",
-      display_name: "Duration (s)",
+      display_name: "Duration",
       type: :number,
+      unit: :seconds,
       operator: :>
     }
   ]
@@ -75,7 +77,14 @@ defmodule TuistWeb.Noora.Pages.Filter do
             value: "failure"
           },
           %Filter{id: "branch", display_name: "Branch", type: :text, operator: :=~, value: "main"},
-          %Filter{id: "build_duration", display_name: "Duration (s)", type: :number, operator: :>, value: "300"}
+          %Filter{
+            id: "build_duration",
+            display_name: "Duration",
+            type: :number,
+            unit: :seconds,
+            operator: :>,
+            value: "300"
+          }
         ]
       },
       "without-a-value" => %{
@@ -123,7 +132,7 @@ defmodule TuistWeb.Noora.Pages.Filter do
   example "Try it",
     layout: :rows,
     description:
-      "Pick filters from the dropdown, then change their operators and values or remove them. Status picks a value from a plain list, since its statuses are few and fixed, and shows it as a badge in the color `options_badge_colors` gives it, Scheme lists more options to search, Branch takes text, and Duration compares a number with operators such as greater than. The dropdown lists only the filters that aren't active yet, and a disabled All filters in use item once they all are." do
+      "Pick filters from the dropdown, then change their operators and values or remove them. Status picks a value from a plain list, since its statuses are few and fixed, and shows it as a badge in the color `options_badge_colors` gives it, Scheme lists more options to search, Branch takes text, and Duration reads typed durations such as 90s or 1h 30m and compares them with operators such as greater than. The dropdown lists only the filters that aren't active yet, and a disabled All filters in use item once they all are." do
     ~H"""
     <.filter_dropdown
       id="filter-try-it"

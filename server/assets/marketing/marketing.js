@@ -84,8 +84,8 @@ const hooks = {
   PlaceCursorAtEnd: lazyHook(() =>
     import("noora/hooks/hooks.js").then(({ PlaceCursorAtEnd }) => ({ default: PlaceCursorAtEnd })),
   ),
-  NooraNumberStepper: lazyHook(() =>
-    import("noora/hooks/hooks.js").then(({ NooraNumberStepper }) => ({ default: NooraNumberStepper })),
+  NooraFilterNumber: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterNumber }) => ({ default: NooraFilterNumber })),
   ),
   NooraFilterChip: lazyHook(() =>
     import("noora/hooks/hooks.js").then(({ NooraFilterChip }) => ({ default: NooraFilterChip })),

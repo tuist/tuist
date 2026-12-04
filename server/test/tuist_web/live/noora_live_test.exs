@@ -117,7 +117,7 @@ defmodule TuistWeb.Noora.NooraLiveTest do
     view |> element("#types [data-part=reset]") |> render_click()
 
     assert has_element?(view, "#types-preview #branch", "main")
-    assert has_element?(view, "#types-preview #build_duration", "300")
+    assert has_element?(view, "#types-preview #build_duration", "5 min")
     assert has_element?(view, "#try-it-preview #git_branch")
   end
 

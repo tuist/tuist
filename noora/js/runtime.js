@@ -1,6 +1,6 @@
 import {
   PlaceCursorAtEnd,
-  NooraNumberStepper,
+  NooraFilterNumber,
   NooraFilterValueForm,
   NooraFilterChip,
 } from "./hooks.js";
@@ -42,7 +42,7 @@ const Hooks = {
   NooraMenu: NooraDropdown,
   NooraIconTransition,
   NooraModal,
-  NooraNumberStepper,
+  NooraFilterNumber,
   NooraPopover,
   NooraScrollArea,
   NooraSelect,

@@ -1,113 +1,99 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NooraFilterValueForm, NooraNumberStepper } from "./hooks.js";
+import { NooraFilterNumber, NooraFilterValueForm } from "./hooks.js";
 
-let hook;
+let hooks = [];
 afterEach(() => {
-  vi.useRealTimers();
-  hook?.destroyed();
-  hook = undefined;
+  hooks.forEach((hook) => hook.destroyed());
+  hooks = [];
   document.body.innerHTML = "";
 });
 
-// The stepper Noora.Filter renders for number filters.
-const mount = (value) => {
-  document.body.innerHTML = `<div id="stepper">
-    <button type="button" data-step="down">-</button>
-    <div data-part="value">
-      <input type="number" name="value" value="${value}" min="0" step="1" />
-      <span data-part="reels"></span>
-    </div>
-    <button type="button" data-step="up">+</button>
-  </div>`;
-  hook = { ...NooraNumberStepper, el: document.getElementById("stepper") };
+const mountHook = (definition, id) => {
+  const hook = { ...definition, el: document.getElementById(id) };
   hook.mounted();
+  hooks.push(hook);
+  return hook;
 };
 
-const input = () => document.querySelector("input");
-const type = (value) => {
-  input().value = value;
-  input().dispatchEvent(new Event("input", { bubbles: true }));
+const type = (input, value) => {
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
 };
-// Each strip's position: which of its 20 lines is on show.
-const positions = () =>
-  [...document.querySelectorAll('[data-part="reel"]')].map((reel) =>
-    Number(reel.style.getPropertyValue("--i")),
-  );
 
-describe("NooraNumberStepper", () => {
-  it("shows the value at once when it mounts", () => {
-    mount("305");
-    expect(positions()).toEqual([3, 0, 5]);
-  });
+describe("NooraFilterNumber", () => {
+  // The value form Noora.Filter renders for a duration filter in milliseconds.
+  const mount = () => {
+    document.body.innerHTML = `<form id="form">
+      <div id="number" data-unit="milliseconds" data-integer="true">
+        <input data-part="number-input" type="text" />
+        <input type="hidden" name="value" value="" />
+        <div data-part="suggestions" role="listbox"></div>
+      </div>
+      <button type="submit">Apply</button>
+    </form>`;
+    mountHook(NooraFilterValueForm, "form");
+    mountHook(NooraFilterNumber, "number");
+  };
+  const field = () => document.querySelector('[data-part="number-input"]');
+  const value = () => document.querySelector('[name="value"]').value;
+  const options = () =>
+    [...document.querySelectorAll('[data-part="suggestion"]')].map((option) => [
+      option.textContent,
+      option.hasAttribute("data-highlighted"),
+    ]);
+  const apply = () => document.querySelector('[type="submit"]');
 
-  it("rolls changed digits forward when the number rises, past 9", () => {
-    mount("299");
-    type("300");
-    // 2→3 and 9→0 both move one line on; 9→0 does not roll back nine.
-    expect(positions()).toEqual([3, 10, 10]);
-  });
+  it("submits the highlighted reading of the text, in the filter's unit", () => {
+    mount();
+    expect(apply().disabled).toBe(true);
 
-  it("rolls changed digits back when the number falls", () => {
-    mount("300");
-    type("299");
-    // 0→9 snaps to the strip's second 0 (line 10), then moves down one
-    // line to 9 instead of rolling up nine.
-    expect(positions()).toEqual([2, 9, 9]);
-  });
+    type(field(), "5");
+    expect(options()).toEqual([
+      ["5 s", true],
+      ["5 min", false],
+      ["5 h", false],
+      ["5 ms", false],
+    ]);
+    expect(value()).toBe("5000");
+    expect(apply().disabled).toBe(false);
 
-  it("steps the input with its buttons and keeps its minimum", () => {
-    mount("1");
-    document.querySelector('[data-step="up"]').click();
-    expect(input().value).toBe("2");
-    expect(positions()).toEqual([2]);
-
-    document.querySelector('[data-step="down"]').click();
-    document.querySelector('[data-step="down"]').click();
-    document.querySelector('[data-step="down"]').click();
-    expect(input().value).toBe("0");
-  });
-
-  it("keeps stepping while a button is held, and stops on release", () => {
-    vi.useFakeTimers();
-    mount("10");
-    const up = document.querySelector('[data-step="up"]');
-    const press = (type) =>
-      up.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0 }));
-
-    press("pointerdown");
-    expect(input().value).toBe("11");
-    vi.advanceTimersByTime(399);
-    expect(input().value).toBe("11");
-    vi.advanceTimersByTime(1);
-    expect(input().value).toBe("12");
-    vi.advanceTimersByTime(1000);
-    const held = Number(input().value);
-    expect(held).toBeGreaterThan(20);
-
-    window.dispatchEvent(new PointerEvent("pointerup"));
-    // The press's own click doesn't step again.
-    up.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    vi.advanceTimersByTime(1000);
-    expect(Number(input().value)).toBe(held);
-  });
-
-  it("stops stepping when the pointer leaves the button", () => {
-    vi.useFakeTimers();
-    mount("10");
-    const down = document.querySelector('[data-step="down"]');
-    down.dispatchEvent(
-      new PointerEvent("pointerdown", { bubbles: true, button: 0 }),
+    field().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
     );
-    down.dispatchEvent(new PointerEvent("pointerleave"));
-    vi.advanceTimersByTime(1000);
-    expect(input().value).toBe("9");
+    expect(value()).toBe("300000");
+    field().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+    );
+    field().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+    );
+    expect(value()).toBe("5");
   });
 
-  it("rebuilds the columns when the number gains a digit", () => {
-    mount("99");
-    type("100");
-    expect(positions()).toEqual([1, 0, 0]);
+  it("disables Apply and says what it reads when the text means nothing", () => {
+    mount();
+    type(field(), "1m 30s");
+    expect(value()).toBe("90000");
+
+    type(field(), "soon");
+    expect(options()).toEqual([]);
+    expect(
+      document.querySelector('[data-part="suggestions-empty"]').textContent,
+    ).toBe("Try 90s, 5m, or 1h 30m");
+    expect(value()).toBe("");
+    expect(apply().disabled).toBe(true);
+  });
+
+  it("applies a suggestion when it's clicked", () => {
+    mount();
+    const submit = vi.fn((event) => event.preventDefault());
+    document.getElementById("form").addEventListener("submit", submit);
+
+    type(field(), "2");
+    document.querySelectorAll('[data-part="suggestion"]')[1].click();
+    expect(value()).toBe("120000");
+    expect(submit).toHaveBeenCalledOnce();
   });
 });
 
@@ -117,14 +103,14 @@ describe("NooraFilterValueForm", () => {
       <input type="text" name="value" value="" />
       <button type="submit">Apply</button>
     </form>`;
-    hook = { ...NooraFilterValueForm, el: document.getElementById("form") };
-    hook.mounted();
+    mountHook(NooraFilterValueForm, "form");
+    const input = document.querySelector("input");
     const apply = document.querySelector("button");
 
     expect(apply.disabled).toBe(true);
-    type("AppCore");
+    type(input, "AppCore");
     expect(apply.disabled).toBe(false);
-    type("   ");
+    type(input, "   ");
     expect(apply.disabled).toBe(true);
   });
 });

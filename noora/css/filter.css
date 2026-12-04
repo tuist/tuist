@@ -154,10 +154,9 @@
       z-index: var(--noora-z-index-10);
       /* The date picker's panel: the large shadow and 10px corners. */
       box-shadow: var(--noora-border-large);
-      /* The field, or the number stepper, sits 8px from the edges, and the
-         buttons 12px below it, 8px from the edges, and 8px apart. Borders
-         here are 1px shadows outside the box, so each gap pads 1px more per
-         border. */
+      /* The field sits 8px from the edges, and the buttons 12px below it,
+         8px from the edges, and 8px apart. Borders here are 1px shadows
+         outside the box, so each gap pads 1px more per border. */
       border-radius: var(--noora-radius-5);
       background: var(--noora-surface-background-primary);
       width: 300px;
@@ -167,119 +166,63 @@
         padding-bottom: 0;
       }
 
-      /* Number filters: ghost minus and plus buttons around the value,
-         which people can also type into. */
-      & [data-part="stepper"] {
+      /* Number filters: the typed field, and under it what the text could
+         mean (NooraFilterNumber), styled as the date picker's typed-range
+         suggestions. The list takes no room until there is text. */
+      & [data-part="number"] {
         display: flex;
-        align-items: center;
+        flex-direction: column;
         gap: var(--noora-spacing-4);
-        padding: var(--noora-spacing-4) var(--noora-spacing-4) 0;
+        padding: calc(var(--noora-spacing-4) + 1px);
+        padding-bottom: 0;
 
-        /* The value: the input people type into, and over it the same
-           number as rolling digits (NooraNumberStepper). The digits show
-           while the field rests with a value; typing shows the input. */
-        & [data-part="value"] {
+        & > [data-part="suggestions"] {
+          display: flex;
+          flex-direction: column;
+          gap: var(--noora-spacing-2);
+
+          &:empty {
+            display: none;
+          }
+        }
+
+        & [data-part="suggestion"] {
           display: flex;
           position: relative;
-          flex: 1;
-          min-width: 0;
-          color: var(--noora-surface-label-primary);
-          font: var(--noora-font-weight-medium) var(--noora-font-heading-medium);
-          font-variant-numeric: tabular-nums;
-
-          &:has(> [data-part="reels"]:not(:empty)):not(
-              :has(input:focus, input:placeholder-shown)
-            )
-            > input {
-            color: transparent;
-          }
-
-          &:has(input:focus, input:placeholder-shown) > [data-part="reels"] {
-            visibility: hidden;
-          }
-        }
-
-        & input {
-          appearance: textfield;
-          flex: 1;
-          outline: none;
+          align-items: center;
+          cursor: pointer;
           border: 0;
           border-radius: var(--noora-radius-3);
-          background: none;
-          padding: 0;
-          min-width: 0;
-          color: inherit;
-          font: inherit;
-          text-align: center;
+          background: transparent;
+          padding: var(--noora-spacing-3) var(--noora-spacing-4);
+          color: var(--noora-surface-label-secondary);
+          font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
+          text-align: start;
 
-          &::placeholder {
-            color: var(--noora-surface-label-tertiary);
+          /* Neighbors cover the 4px between them, so the hover never
+             flickers off in the gap. */
+          &::before {
+            position: absolute;
+            inset: calc(var(--noora-spacing-2) / -2) 0;
+            content: "";
           }
 
-          &::-webkit-inner-spin-button,
-          &::-webkit-outer-spin-button {
-            appearance: none;
-            margin: 0;
+          &:hover {
+            background: var(--noora-surface-background-tertiary);
+            color: var(--noora-surface-label-primary);
           }
 
-          &:focus-visible {
-            box-shadow: var(--noora-border-small-focus);
+          &[data-highlighted] {
+            background: var(--noora-surface-background-secondary);
+            color: var(--noora-surface-label-primary);
           }
         }
 
-        /* Each digit is a column one line tall that clips a strip of
-           digits slid by --i lines (20 lines, so one is 5%). Its top and
-           bottom fade, so a digit rolling in or out fades at the edges. */
-        & [data-part="reels"] {
-          display: flex;
-          position: absolute;
-          justify-content: center;
-          align-items: center;
-          inset: 0;
-          pointer-events: none;
-
-          & > [data-part="char"] {
-            display: block;
-          }
-
-          & > [data-part="char"][data-digit] {
-            mask-image: linear-gradient(
-              180deg,
-              transparent 0%,
-              black 18%,
-              black 82%,
-              transparent 100%
-            );
-            height: 1lh;
-            overflow: hidden;
-          }
-
-          & [data-part="reel"] {
-            --i: 0;
-            display: block;
-            transform: translateY(calc(var(--i) * -5%));
-            transition: transform 400ms var(--ease-out-cubic);
-
-            /* Held buttons step every 30-120ms, faster than any roll can
-               settle, so held digits change in place instead of showing
-               half-rolled between steps. */
-            [data-holding] & {
-              transition: none;
-            }
-
-            &[data-snap] {
-              transition: none;
-            }
-
-            @media (prefers-reduced-motion: reduce) {
-              transition: none;
-            }
-
-            & > span {
-              display: block;
-              height: 1lh;
-            }
-          }
+        & [data-part="suggestions-empty"] {
+          margin: 0;
+          padding: var(--noora-spacing-3) var(--noora-spacing-4);
+          color: var(--noora-surface-label-tertiary);
+          font: var(--noora-font-weight-regular) var(--noora-font-body-medium);
         }
       }
 
