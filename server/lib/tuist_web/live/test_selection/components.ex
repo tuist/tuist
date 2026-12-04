@@ -178,6 +178,7 @@ defmodule TuistWeb.TestSelection.Components do
   def tracked_files_docs_url("xcode"), do: tracked_files_docs_url("generated-xcode-project", "#tracked-files")
   def tracked_files_docs_url("mix"), do: tracked_files_docs_url("elixir", "#tracked-files")
   def tracked_files_docs_url("gradle"), do: tracked_files_docs_url("gradle", "#tracked-files")
+  def tracked_files_docs_url("cargo"), do: tracked_files_docs_url("rust", "#tracked-files")
   def tracked_files_docs_url(_build_system), do: "https://tuist.dev/en/docs/guides/features/selective-testing"
 
   defp tracked_files_docs_url(guide, anchor),

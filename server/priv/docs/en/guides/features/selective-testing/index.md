@@ -30,4 +30,9 @@ Tuist decides what a change can affect in one of two ways:
     details="Skip the tests a change can't affect in Gradle projects, with the coverage each test recorded."
     link="/guides/features/selective-testing/gradle"
 />
+  <.home_card
+    title="Rust"
+    details="Skip the Cargo tests a change can't affect, with the coverage each test recorded under tuist cargo test."
+    link="/guides/features/selective-testing/rust"
+/>
 </.home_cards>

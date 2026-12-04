@@ -317,7 +317,8 @@ defmodule Tuist.Docs.Sidebar do
                 slug: "/en/guides/features/selective-testing/elixir",
                 icon: "brand_elixir"
               },
-              %Item{label: "Gradle", slug: "/en/guides/features/selective-testing/gradle", icon: "brand_gradle"}
+              %Item{label: "Gradle", slug: "/en/guides/features/selective-testing/gradle", icon: "brand_gradle"},
+              %Item{label: "Rust", slug: "/en/guides/features/selective-testing/rust", icon: "brand_rust"}
             ]
           },
           %Item{

@@ -62,9 +62,11 @@ The command reads the commit from the checkout's `HEAD`, the commit your tests r
 - **Functions.** Each line belongs to the function that starts closest above it. A generic function counts once, however many types it was instantiated with.
 - **Doctests** run as usual but aren't measured.
 
-Tuist also records which code each test binary executed, for coverage-based test selection later. `cargo test` runs a binary's tests in one process, so that record belongs to the binary as a whole, not to its individual tests.
+Tuist also records which code each test executed, for <.localized_link href="/guides/features/selective-testing/rust">coverage-based test selection</.localized_link>. To tell tests apart, a run with coverage on starts each test of a test binary in a process of its own, as `cargo test -- --exact <name>` would, and code a test runs in a program it starts from your package (`CARGO_BIN_EXE_<name>`) counts for that test. Tests still run in parallel, up to one per CPU or `--test-threads`.
 
 ### Skipped tests {#skipped-tests}
+
+Tests that <.localized_link href="/guides/features/selective-testing/rust">coverage-based test selection</.localized_link> skips are carried forward: Tuist fills in what they covered from the earlier run whose coverage decided to skip them, so the commit's figure stays whole.
 
 When a run's own arguments leave tests out, such as a test name filter, `--skip`, `--ignored`, `-p`, `--exclude`, `--lib` or `--test`, the commit's coverage is **Incomplete**, unless another run of the commit that left nothing out ran too. A failure that stops `cargo test` before every test binary ran has the same effect. Add `--no-fail-fast` to keep running the remaining binaries.
 
@@ -93,12 +95,12 @@ A branch's trend only includes complete commits.
 
 ## Performance impact {#performance-impact}
 
-Instrumented code runs a bit slower. Tuist instruments only your repository's crates: dependencies build exactly as in your regular builds and keep coming from the cache. Tuist keeps both variants of your own crates in the target directory, so switching between runs with and without coverage doesn't rebuild them unless their code changed.
+Instrumented code runs a bit slower, and starting a process per test adds a little to each test. Tuist instruments only your repository's crates: dependencies build exactly as in your regular builds and keep coming from the cache. Tuist keeps both variants of your own crates in the target directory, so switching between runs with and without coverage doesn't rebuild them unless their code changed.
 
 ## Limitations {#limitations}
 
 - **Custom `rustc-wrapper` with target-specific `rustflags`.** When your project sets its own `rustc-wrapper`, Tuist adds `-C instrument-coverage` to Cargo's `build.rustflags` instead. A `target.<triple>.rustflags` entry in a Cargo configuration file replaces them, so add the flag there yourself. A run whose tests wrote no coverage says so.
-- **Configured target runners.** Tuist starts the test binaries through a runner of its own. A `target.<triple>.runner` in a Cargo configuration file takes its place: the run's coverage is still uploaded, but Tuist can't tell which test binary executed what. A runner set through the `CARGO_TARGET_<TRIPLE>_RUNNER` environment variable keeps working.
+- **Configured target runners.** Tuist starts the test binaries through a runner of its own. A `target.<triple>.runner` in a Cargo configuration file takes its place: the run's coverage is still uploaded, but Tuist can't tell which test binary executed what. A runner set through the `CARGO_TARGET_<TRIPLE>_RUNNER` environment variable keeps the coverage of each test binary, but not of each test, so such a run records nothing for test selection.
 - **No coverage from pull requests from forks.** Coverage is uploaded only by runs that authenticate with Tuist, and CI usually withholds secrets and identity tokens from pull requests opened from forks.
 
 ## Querying coverage {#querying}
