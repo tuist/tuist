@@ -71,7 +71,11 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   `runnersFleet.runnerImageCandidateDigests` (or the stacked map) renders a
   second rack pool on that image, `<pool>-candidate`, on the default shape
   only. Accounts on `runner_image_candidate_rollout` queue on it; everyone
-  else, and every other shape, keeps the line's pool. Removing the entry
+  else, and every other shape, keeps the line's pool. The line's own pool
+  also claims the candidate's queued jobs (`Catalog.claimable_fleet_names/1`),
+  so they run on whichever image has a runner free first; the candidate claims
+  only its own. Claims record the claiming pool, so attribute a job's outcome
+  to an image by its claim, not its `fleet_name`. Removing the entry
   retires the pool and strands the jobs still queued on it, so turn the flag
   off and let them drain first, whether promoting or rolling back.
   Production deploys set the maps themselves

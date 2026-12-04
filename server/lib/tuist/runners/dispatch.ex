@@ -745,14 +745,16 @@ defmodule Tuist.Runners.Dispatch do
   # beside its own, `<pool>-candidate` (`runnersFleet.runnerImageCandidateDigests`),
   # on its default shape only. Accounts on `runner_image_candidate_rollout` take
   # it; every other account, and every other shape, keeps the line's own pool.
-  defp candidate_pool_name(_account, nil), do: nil
-
+  # A runner of the line's own pool also takes the candidate's queued jobs
+  # (`Catalog.claimable_fleet_names/1`), so a flagged job never waits on the
+  # candidate while the line has a warm runner.
   defp candidate_pool_name(account, pool) do
-    candidate = pool <> "-candidate"
-
-    if Map.has_key?(Environment.runners_site_pools(), candidate) and
-         FeatureFlags.runner_image_candidate_rollout_enabled?(account),
-       do: candidate
+    with candidate when is_binary(candidate) <- Catalog.candidate_pool_name(pool),
+         true <- FeatureFlags.runner_image_candidate_rollout_enabled?(account) do
+      candidate
+    else
+      _ -> nil
+    end
   end
 
   # A bundle in rollout (`flagged`) takes only accounts on

@@ -506,6 +506,29 @@ defmodule Tuist.Runners.Catalog do
   def site_pool_name(_profile), do: nil
 
   @doc """
+  The candidate rack pool of `pool`, `<pool>-candidate`, when the environment
+  declares one (`TUIST_RUNNERS_SITE_POOLS`), else `nil`. The chart renders it
+  for a line whose next runner image is in rollout
+  (`runnersFleet.runnerImageCandidateDigests`), on the line's default shape.
+  """
+  def candidate_pool_name(pool) when is_binary(pool) do
+    candidate = pool <> "-candidate"
+    if Map.has_key?(Tuist.Environment.runners_site_pools(), candidate), do: candidate
+  end
+
+  def candidate_pool_name(_pool), do: nil
+
+  @doc """
+  The pools whose queued jobs a runner of `fleet_name` takes: its own, and,
+  for a line's own pool, its candidate pool's. Jobs routed to a candidate then
+  run on whichever image has a runner free first, so trying a release never
+  makes a job wait for a candidate runner while its line has a warm one.
+  """
+  def claimable_fleet_names(fleet_name) when is_binary(fleet_name) do
+    [fleet_name | List.wrap(candidate_pool_name(fleet_name))]
+  end
+
+  @doc """
   `fleet_name` prefixes that identify `platform` jobs in
   `runner_jobs.fleet_name`. Used by the platform filter + the
   per-platform analytics grouping so profile-dispatched jobs surface

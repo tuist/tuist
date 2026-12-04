@@ -832,19 +832,22 @@ defmodule Tuist.Runners.WorkflowJobs do
   the same candidate map shape in the same deterministic
   `(enqueued_at ASC, workflow_job_id ASC)` order. `enqueued_floor`
   mirrors the ClickHouse read's lookback bound so a flag flip cannot
-  resurface jobs the CH path had already aged out of view.
+  resurface jobs the CH path had already aged out of view. `fleet_names` may
+  be one pool or several (`Catalog.claimable_fleet_names/1`).
   """
   def pick_queued_top_k(
-        fleet_name,
+        fleet_names,
         ineligible_account_ids,
         excluded_repositories,
         excluded_workflow_job_ids,
         k,
         %DateTime{} = enqueued_floor
       )
-      when is_binary(fleet_name) and is_integer(k) and k > 0 do
+      when (is_binary(fleet_names) or is_list(fleet_names)) and is_integer(k) and k > 0 do
+    fleet_names = List.wrap(fleet_names)
+
     from(j in WorkflowJob,
-      where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+      where: j.fleet_name in ^fleet_names and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
       where: ^not_held(),
       order_by: [asc: j.enqueued_at, asc: j.workflow_job_id],
       limit: ^k,

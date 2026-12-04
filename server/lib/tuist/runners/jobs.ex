@@ -372,7 +372,7 @@ defmodule Tuist.Runners.Jobs do
       when is_binary(fleet_name) and is_list(ineligible_account_ids) and is_list(excluded_repositories) and
              is_list(excluded_workflow_job_ids) and is_integer(k) and k > 0 do
     WorkflowJobs.pick_queued_top_k(
-      fleet_name,
+      Catalog.claimable_fleet_names(fleet_name),
       ineligible_account_ids,
       excluded_repositories,
       excluded_workflow_job_ids,
