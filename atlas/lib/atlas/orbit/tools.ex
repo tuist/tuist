@@ -14,13 +14,11 @@ defmodule Atlas.Orbit.Tools do
 
   import Ecto.Query
 
-  alias Atlas.Audit
   alias Atlas.Environments.Commands
   alias Atlas.MCP.Server
   alias Atlas.Orbit
   alias Atlas.Orbit.Access
   alias Atlas.Orbit.EnvironmentTools
-  alias Atlas.Orbit.History
   alias Atlas.Orbit.Message
   alias Atlas.Orbit.Rendering
   alias Atlas.Orbit.Run
@@ -42,8 +40,7 @@ defmodule Atlas.Orbit.Tools do
            {tool_audience(thread, run), EnvironmentTools.available(thread, run, parent_message_id)}
          end) do
       {:ok, {scopes, remote}} ->
-        (ToolPolicy.available(scopes) ++ remote ++ History.descriptors())
-        |> Enum.map(&inline_tool(run_id, attempt, &1, parent_message_id))
+        (ToolPolicy.available(scopes) ++ remote) |> Enum.map(&inline_tool(run_id, attempt, &1, parent_message_id))
 
       {:error, _reason} ->
         []
@@ -72,34 +69,10 @@ defmodule Atlas.Orbit.Tools do
 
   @doc false
   def call(run_id, attempt, name, args, parent_message_id \\ nil, context \\ %{}) do
-    cond do
-      name in History.names() ->
-        history_call(run_id, attempt, name, args, parent_message_id)
-
-      EnvironmentTools.remote?(name) ->
-        remote_call(run_id, attempt, name, args, parent_message_id)
-
-      true ->
-        atlas_call(run_id, attempt, name, args, parent_message_id, context)
-    end
-  end
-
-  defp history_call(run_id, attempt, name, args, parent_message_id) do
-    if History.valid_args?(name, args) do
-      perform(run_id, attempt, name, args, parent_message_id, [], fn message, user ->
-        Audit.record("thread.history_read", %{
-          actor: user,
-          interface: "worker",
-          target_type: "orbit_thread",
-          target_id: message.thread_id,
-          metadata: %{"tool" => name, "run_id" => run_id, "path" => "/orbit/#{message.thread_id}"}
-        })
-
-        History.execute(message.thread_id, name, args)
-      end)
+    if EnvironmentTools.remote?(name) do
+      remote_call(run_id, attempt, name, args, parent_message_id)
     else
-      {:error,
-       "Provide a nonempty query of at most 200 characters, or an inclusive from_seq/to_seq range and optional nonnegative offset. Only this thread's history is available."}
+      atlas_call(run_id, attempt, name, args, parent_message_id, context)
     end
   end
 

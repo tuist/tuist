@@ -10,6 +10,11 @@ manually. Custom compactors should be safe to apply repeatedly: not every
 invocation needs to change history.
 For expensive compactors, opt into background compaction in native sessions.
 
+If the application retains the original transcript, grant the agent
+[`Condukt.History` tools](tools.md#retrieving-retained-history) to retrieve
+evidence missing from compacted context. Compaction does not create that archive
+or change its retention policy.
+
 ## Configuring a compactor
 
 ```elixir
