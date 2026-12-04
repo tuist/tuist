@@ -401,13 +401,15 @@ Each step also reverts at runtime, without a deploy, through objects the chart n
   kubectl -n <ns> rollout restart statefulset/tuist-tuist-clickhouse
   ```
 
-- Revert from `serve` (one rolling restart of each StatefulSet): the same, with the `serve` step's `tls-revert.xml` from both ConfigMaps. It stops the TLS listeners; nothing uses them yet.
+- Revert from `serve` (one rolling restart of each StatefulSet): the same, with the `serve` step's `tls-revert.xml` from both ConfigMaps. It stops the TLS listeners; nothing uses them yet. Restart Keeper first and wait for it: a ClickHouse replica that starts while Keeper is down exits (code 999, `KEEPER_EXCEPTION`) and crash-loops until Keeper is back. Undo it in the same order.
 
   ```sh
   kubectl -n <ns> get configmap tuist-tuist-clickhouse-config -o jsonpath='{.data.tls-revert\.xml}' > replicas.xml
   kubectl -n <ns> get configmap tuist-tuist-clickhouse-keeper-config -o jsonpath='{.data.tls-revert\.xml}' > keeper.xml
   kubectl -n <ns> create configmap tuist-tuist-clickhouse-tls-revert --from-file=replicas.xml --from-file=keeper.xml
-  kubectl -n <ns> rollout restart statefulset/tuist-tuist-clickhouse-keeper statefulset/tuist-tuist-clickhouse
+  kubectl -n <ns> rollout restart statefulset/tuist-tuist-clickhouse-keeper
+  kubectl -n <ns> rollout status statefulset/tuist-tuist-clickhouse-keeper
+  kubectl -n <ns> rollout restart statefulset/tuist-tuist-clickhouse
   ```
 
 To undo a revert, delete what it created (the NetworkPolicies, the revert ConfigMaps, `tuist-tuist-xcresult-processor-clickhouse-tls`, or the shared override key with `kubectl patch ... --type json -p '[{"op":"remove","path":"/data/TUIST_CLICKHOUSE_TLS_OVERRIDE"}]'`) and restart the same workloads. By deploy, the previous mode reverts each step as before: `only` to `use`, `use` to `serve`, `serve` to `off`.
