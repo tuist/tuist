@@ -513,6 +513,63 @@ func TestReconcile_RetiresPreemptedRunnersFirst(t *testing.T) {
 	}
 }
 
+// The autoscaler sizes the pool from demand on its next tick and can raise
+// the replicas a sandbox retirement lowered before this reconcile runs; the
+// runner it marked must still leave the host the sandbox is waiting on.
+func TestReconcile_RetiresRunnersMarkedForSandboxesAtTheTarget(t *testing.T) {
+	const poolName = "macos-ber1-bundle-27"
+	metrics.ClearRunnerPool(poolName)
+	t.Cleanup(func() { metrics.ClearRunnerPool(poolName) })
+
+	scheme := mustScheme(t)
+	pool := newPool(poolName, "img", 3)
+	pool.Spec.OS = "darwin"
+	pool.Spec.FleetSelector = rackFleet
+
+	idleA := newRunnerPod(poolName+"-runner-a", "img", corev1.PodRunning, poolName)
+	idleB := newRunnerPod(poolName+"-runner-b", "img", corev1.PodRunning, poolName)
+	marked := newRunnerPod(poolName+"-runner-c", "img", corev1.PodRunning, poolName)
+	marked.Annotations = map[string]string{
+		preemptedForAnnotation: preemptedForSandboxes,
+		preemptedAtAnnotation:  preemptionNow.Add(-5 * time.Second).Format(time.RFC3339),
+	}
+
+	c := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(pool, idleA, idleB, marked).
+		WithStatusSubresource(&tuistv1.RunnerPool{}).
+		Build()
+	recorder := record.NewFakeRecorder(4)
+	r := &RunnerPoolReconciler{
+		Client:      c,
+		Scheme:      scheme,
+		DispatchURL: "http://dispatch",
+		Recorder:    recorder,
+		Now:         func() time.Time { return preemptionNow },
+	}
+
+	if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+
+	if err := c.Get(context.Background(), nn(pool.Namespace, marked.Name), &corev1.Pod{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("runner marked for a sandbox: get error = %v, want NotFound", err)
+	}
+	for _, name := range []string{idleA.Name, idleB.Name} {
+		if err := c.Get(context.Background(), nn(pool.Namespace, name), &corev1.Pod{}); err != nil {
+			t.Errorf("unmarked idle Pod %s: %v, want kept", name, err)
+		}
+	}
+	select {
+	case event := <-recorder.Events:
+		if !strings.Contains(event, "RunnerPodPreemptedForSandboxes") {
+			t.Errorf("event = %q, want RunnerPodPreemptedForSandboxes", event)
+		}
+	default:
+		t.Fatal("expected a RunnerPodPreemptedForSandboxes event")
+	}
+}
+
 func TestReconcile_ExpiredPreemptionMarkIsAnOrdinaryScaleDown(t *testing.T) {
 	const poolName = "macos-ber1-26-6"
 	metrics.ClearRunnerPool(poolName)

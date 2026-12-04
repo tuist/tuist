@@ -629,16 +629,41 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// by the reconciler; the autoscaler's targets must be reached
 	// over time, as owned Pods finish their jobs and exit.
 	//
-	// Runners the autoscaler marked for a starved sibling go first, so the
-	// replicas it gave up are the ones it chose.
+	// Runners the autoscaler marked go first, so the replicas it gave up
+	// are the ones it chose: those marked for a sandbox, then those marked
+	// for a starved sibling.
+	//
+	// A runner marked for a sandbox is retired even when the pool is not
+	// above its target. It holds a host a sandbox reservation is waiting
+	// on, and the autoscaler's next tick sizes the pool from demand alone:
+	// on 2026-12-03 it raised bundle-27-16vcpu-48gb back from 10 to 11
+	// 0.6 s after a sandbox retirement lowered it, so no overflow was left,
+	// the marked runner stayed, and the host refused the create after 45 s
+	// while the planner counted the runner as already leaving. A pool that
+	// still needs the runner creates a replacement on the next reconcile,
+	// where the sandbox's reservation no longer leaves room for it.
 	now := r.now()
+	markRank := func(p *corev1.Pod) int {
+		switch preemptedFor, marked := preemptionMark(p, now); {
+		case marked && preemptedFor == preemptedForSandboxes:
+			return 0
+		case marked:
+			return 1
+		}
+		return 2
+	}
 	sort.SliceStable(idleAlive, func(a, b int) bool {
-		_, markedA := preemptionMark(idleAlive[a], now)
-		_, markedB := preemptionMark(idleAlive[b], now)
-		return markedA && !markedB
+		return markRank(idleAlive[a]) < markRank(idleAlive[b])
 	})
+	forSandboxes := 0
+	for _, p := range idleAlive {
+		if markRank(p) == 0 {
+			forSandboxes++
+		}
+	}
+	retire := max(overflow, forSandboxes)
 	scaledDown := 0
-	for i := 0; i < overflow && i < len(idleAlive); i++ {
+	for i := 0; i < retire && i < len(idleAlive); i++ {
 		p := idleAlive[i]
 		preemptedFor, preempted := preemptionMark(p, now)
 		switch {
