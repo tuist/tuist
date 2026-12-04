@@ -48,6 +48,20 @@ defmodule Noora.FilterTest do
     refute apply_disabled?.("AppCore")
   end
 
+  test "clear filters shows only with two or more filters and names the filters it clears" do
+    render = fn ids ->
+      Phoenix.LiveViewTest.render_component(&Filter.clear_filters/1,
+        active_filters: Enum.map(ids, &%Filter.Filter{id: &1, type: :text, operator: :==})
+      )
+    end
+
+    refute render.(["git_branch"]) =~ "Clear filters"
+
+    html = render.(["git_branch", "status"])
+    assert html =~ "Clear filters"
+    assert html =~ ~s(phx-value-payload_filter_ids="git_branch,status")
+  end
+
   test "option filters show only their chosen value as a badge in its color" do
     render = fn value ->
       Phoenix.LiveViewTest.render_component(&Filter.active_filter/1,
@@ -72,7 +86,7 @@ defmodule Noora.FilterTest do
     assert [] = badges.(render.(nil))
   end
 
-  test "the filter dropdown stays, disabled, once every filter is active" do
+  test "the filter dropdown stays usable once every filter is active, listing a disabled item" do
     status = %Filter.Filter{id: "status", display_name: "Status", type: :option, options: []}
     branch = %Filter.Filter{id: "branch", display_name: "Branch", type: :text}
 
@@ -85,15 +99,17 @@ defmodule Noora.FilterTest do
     end
 
     trigger = ~r/<button(?=[^>]*data-part="trigger")[^>]*>/
+    all_used_item = ~r/<div(?=[^>]*data-value="all-filters-in-use")(?=[^>]*data-disabled)[^>]*>/
 
     some_left = render.([status, branch], [status])
     assert some_left =~ "Filter"
-    refute some_left =~ "All filters used"
+    refute some_left =~ "All filters in use"
     refute trigger |> Regex.run(some_left) |> hd() =~ "disabled"
 
     all_used = render.([status, branch], [status, branch])
-    assert all_used =~ "All filters used"
-    assert trigger |> Regex.run(all_used) |> hd() =~ "disabled"
+    assert all_used =~ "All filters in use"
+    assert all_used =~ all_used_item
+    refute trigger |> Regex.run(all_used) |> hd() =~ "disabled"
 
     assert [] |> render.([]) |> String.trim() == ""
   end
@@ -163,6 +179,29 @@ defmodule Noora.FilterTest do
         )
 
       assert filters == []
+    end
+  end
+
+  describe "update_filters_in_query/3" do
+    test "clear removes only the named filters and resets pagination" do
+      socket = %{assigns: %{available_filters: []}}
+
+      query = %{
+        "filter_git_branch_op" => "=~",
+        "filter_git_branch_val" => "main",
+        "filter_status_op" => "==",
+        "filter_status_val" => "failure",
+        "filter_module_op" => "==",
+        "filter_module_val" => "AppCore",
+        "sort" => "duration",
+        "after" => "cursor"
+      }
+
+      assert Operations.update_filters_in_query(
+               %{"type" => "clear", "payload_filter_ids" => "git_branch,status"},
+               socket,
+               query
+             ) == %{"filter_module_op" => "==", "filter_module_val" => "AppCore", "sort" => "duration"}
     end
   end
 

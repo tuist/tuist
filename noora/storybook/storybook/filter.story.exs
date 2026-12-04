@@ -39,6 +39,7 @@ defmodule TuistWeb.Storybook.Filter do
       %Filter{
         id: "status",
         display_name: "Status",
+        searchable: false,
         type: :option,
         options: [:active, :paused],
         options_display_names: %{active: "Active", paused: "Paused"},

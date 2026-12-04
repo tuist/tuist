@@ -39,6 +39,7 @@ defmodule Noora.Filter do
       %Noora.Filter.Filter{
         id: "status",
         display_name: "Status",
+        searchable: false,
         type: :option,
         options: [:active, :inactive, :pending],
         options_display_names: %{
@@ -107,6 +108,7 @@ defmodule Noora.Filter do
     />
 
     <.active_filter :for={filter <- @active_filters} filter={filter} />
+    <.clear_filters active_filters={@active_filters} />
   </div>
   ```
 
@@ -177,7 +179,7 @@ defmodule Noora.Filter do
     @moduledoc false
     alias Noora.Filter.Filter
 
-    @valid_actions [:change_value, :change_operator, :delete]
+    @valid_actions [:change_value, :change_operator, :delete, :clear]
 
     def update_filters(current_filters, :change_value, params) do
       filter_id = params["payload_filter_id"]
@@ -212,6 +214,11 @@ defmodule Noora.Filter do
       Enum.reject(current_filters, &(&1.id == filter_id))
     end
 
+    def update_filters(current_filters, :clear, params) do
+      filter_ids = payload_filter_ids(params)
+      Enum.reject(current_filters, &(&1.id in filter_ids))
+    end
+
     def add_filter_to_query(filter_id, socket, params \\ nil) do
       params = params || URI.decode_query(socket.assigns.uri.query)
       filter = Enum.find(socket.assigns.available_filters, &(&1.id == filter_id))
@@ -240,6 +247,11 @@ defmodule Noora.Filter do
             "before",
             "after"
           ])
+
+        :clear ->
+          filter_keys = Enum.flat_map(payload_filter_ids(params), &["filter_#{&1}_op", "filter_#{&1}_val"])
+          # Reset pagination
+          Map.drop(query_params, filter_keys ++ ["before", "after"])
 
         action ->
           updated_filters = update_filters(current_filters, action, params)
@@ -334,6 +346,14 @@ defmodule Noora.Filter do
 
     defp coerce_operator(_, _), do: nil
 
+    @doc """
+    The ids of the filters an `update_filter` event acts on: the one filter of
+    a change or delete, or every filter a `clear` removes.
+    """
+    def payload_filter_ids(%{"payload_filter_ids" => ids}), do: String.split(ids, ",", trim: true)
+    def payload_filter_ids(%{"payload_filter_id" => id}) when is_binary(id), do: [id]
+    def payload_filter_ids(_params), do: []
+
     defp coerce_action(action_str) do
       Enum.find(@valid_actions, fn action -> to_string(action) == action_str end)
     end
@@ -375,8 +395,8 @@ defmodule Noora.Filter do
   attr(:label, :string, default: "Filter", doc: "Label for the dropdown")
 
   attr(:all_used_label, :string,
-    default: "All filters used",
-    doc: "Label of the disabled dropdown once every available filter is active"
+    default: "All filters in use",
+    doc: "Label of the disabled menu item the dropdown lists once every available filter is active"
   )
 
   attr(:on_select, :string,
@@ -390,14 +410,13 @@ defmodule Noora.Filter do
     assigns =
       assign(assigns, :filtered_filters, filter_available_filters(assigns.available_filters, assigns.active_filters))
 
-    # Once every filter is active the dropdown stays, disabled, so the
-    # toolbar keeps its shape and says why there is nothing left to add.
+    # Once every filter is active the dropdown still opens, to a disabled item
+    # saying why there is nothing left to add, so the toolbar keeps its shape.
     ~H"""
     <.dropdown
       :if={@available_filters != []}
       id={@id}
-      label={if @filtered_filters == [], do: @all_used_label, else: @label}
-      disabled={@filtered_filters == []}
+      label={@label}
       on_select={@on_select}
       {@rest}
     >
@@ -406,6 +425,12 @@ defmodule Noora.Filter do
         :for={filter <- @filtered_filters}
         value={filter.id}
         label={filter.display_name}
+      />
+      <.menu_item
+        :if={@filtered_filters == []}
+        value="all-filters-in-use"
+        label={@all_used_label}
+        disabled
       />
     </.dropdown>
     """
@@ -605,6 +630,32 @@ defmodule Noora.Filter do
         <.trash />
       </button>
     </div>
+    """
+  end
+
+  @doc """
+  A button that removes every active filter at once, for after the active
+  filters. It shows only while two or more filters are active and sends
+  `update_filter` with type `clear` and the filters' comma-separated ids in
+  `payload_filter_ids`, which `Operations` handles.
+  """
+  attr(:active_filters, :list, required: true, doc: "List of currently active filters")
+  attr(:label, :string, default: "Clear filters", doc: "Label for the button")
+  attr(:rest, :global, doc: "Additional attributes")
+
+  def clear_filters(assigns) do
+    ~H"""
+    <.ghost_button
+      :if={length(@active_filters) >= 2}
+      type="button"
+      variant="secondary"
+      size="small"
+      label={@label}
+      phx-click="update_filter"
+      phx-value-type="clear"
+      phx-value-payload_filter_ids={Enum.map_join(@active_filters, ",", & &1.id)}
+      {@rest}
+    />
     """
   end
 
