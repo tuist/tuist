@@ -529,7 +529,8 @@ struct TestImpactSelectorTests {
         gitHistoryService: MockGitHistoryServicing,
         repository: AbsolutePath,
         serverURL: URL,
-        reportsWithoutCredentials: Bool
+        reportsWithoutCredentials: Bool,
+        coveragePaths: [String] = []
     ) -> TestImpactSelector {
         TestImpactSelector(
             invocation: TestImpactSelector.Invocation(
@@ -540,7 +541,8 @@ struct TestImpactSelectorTests {
                 testPlan: nil,
                 destination: "platform=iOS Simulator,name=iPhone 17",
                 platform: .iOS,
-                coverage: true
+                coverage: true,
+                coveragePaths: coveragePaths
             ),
             gitController: gitController,
             resolveBaselineService: resolveBaselineService,
@@ -575,6 +577,40 @@ struct TestImpactSelectorTests {
             fullHandle: .any, serverURL: .any, commitSHA: .any, parentSHAs: .any, ancestorSHAs: .any,
             platform: .any, scheme: .any, testPlan: .any, destination: .any
         ).willReturn(resolution)
+    }
+
+    @Test func sends_the_coverage_paths_relative_to_the_repository_with_the_local_packages() async throws {
+        let subject = Self.selector(
+            gitController: gitController,
+            resolveBaselineService: resolveBaselineService,
+            createRunService: createRunService,
+            gitHistoryService: gitHistoryService,
+            repository: repository,
+            serverURL: serverURL,
+            reportsWithoutCredentials: false,
+            coveragePaths: [repository.pathString + "/App/**", "!" + repository.pathString + "/App/Legacy/**"]
+        )
+        givenPullRequestCheckout()
+        givenBaseline(.baseline(sha: "baseline", diffCached: true))
+        given(createRunService).createTestImpactRun(fullHandle: .any, serverURL: .any, request: .any)
+            .willReturn(.fallback(runID: "run", reason: nil, matchedPath: nil))
+
+        _ = await subject.decide(
+            modules: ["CoreTests"],
+            skippedModules: [],
+            platform: "ios",
+            // A package outside the repository isn't the repository's code.
+            packageDirectories: [
+                repository.appending(components: "Packages", "Money"),
+                try AbsolutePath(validating: "/elsewhere/Pkg"),
+            ]
+        ) { _ in [] }
+
+        verify(createRunService).createTestImpactRun(
+            fullHandle: .any,
+            serverURL: .any,
+            request: .matching { $0.paths == ["App/**", "!App/Legacy/**", "Packages/Money/**"] }
+        ).called(1)
     }
 
     @Test func sends_the_tracked_files_relative_to_the_repository() throws {

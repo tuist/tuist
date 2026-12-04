@@ -177,7 +177,8 @@ struct UploadResultBundleServiceTests {
         verify(analyticsArtifactUploadService).uploadResultBundle(.any, fullHandle: .any, commandEventId: .any, serverURL: .any)
             .called(0)
         verify(coverageUploadService).prepare(
-            resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any
+            resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any,
+            paths: .any
         ).called(0)
         verify(createTestService).createTest(
             fullHandle: .any, serverURL: .any, id: .any, testSummary: .any,
@@ -973,6 +974,47 @@ struct UploadResultBundleServiceTests {
             .called(1)
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func uploadTestSummary_scopesTheCoverageToTheCoveragePaths() async throws {
+        Environment.mocked?.variables["TUIST_COVERAGE_UPLOAD"] = "1"
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let xcresultPath = temporaryDirectory.appending(component: "Test.xcresult")
+        given(xcResultService)
+            .coveredFilePaths(path: .value(xcresultPath))
+            .willReturn(["/tmp/project/App/Sources/A.swift", "/tmp/project/Backend/C.swift"])
+        given(gitController)
+            .sourceFileBlobIds(workingDirectory: .any, pathExtensions: .any)
+            .willReturn(["App/Sources/A.swift": "aaa", "Backend/C.swift": "ccc"])
+        given(coverageUploadService)
+            .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any, paths: .any)
+            .willReturn(PreparedCoverage(coverage: TestRunCoverage(tool: "llvm-cov", partial: false, files: []), testRunId: nil))
+
+        _ = try await subject.uploadTestSummary(
+            testSummary: TestSummary(testPlanName: nil, status: .passed, duration: 10, testModules: []),
+            resultBundlePath: xcresultPath,
+            projectDerivedDataDirectory: nil,
+            config: .test(
+                fullHandle: "tuist/tuist",
+                testInsights: .init(coverage: .init(upload: true, paths: ["/tmp/project/App/**"]))
+            ),
+            shardPlanId: nil,
+            shardIndex: nil
+        )
+
+        // The manifest ties only the files in scope, so a bundle read with `xccov` is scoped too, and
+        // the paths travel repository-relative.
+        verify(coverageUploadService)
+            .prepare(
+                resultBundlePath: .any,
+                manifest: .matching { $0.files == [XcodeCoverageSourceFile(path: "App/Sources/A.swift", gitBlobId: "aaa")] },
+                fullHandle: .any,
+                serverURL: .any,
+                testRunId: .any,
+                paths: .value(["App/**"])
+            )
+            .called(1)
+    }
+
     // MARK: - uploadResultBundle (remote)
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
@@ -993,7 +1035,7 @@ struct UploadResultBundleServiceTests {
                 partial: true,
                 // B.swift is tracked but the run did not cover it.
                 files: [XcodeCoverageSourceFile(path: "Sources/A.swift", gitBlobId: "aaa")]
-            )), fullHandle: .any, serverURL: .any, testRunId: .any)
+            )), fullHandle: .any, serverURL: .any, testRunId: .any, paths: .any)
             .willReturn(PreparedCoverage(coverage: coverage, testRunId: nil))
 
         _ = try await subject.uploadTestSummary(
@@ -1192,7 +1234,14 @@ struct UploadResultBundleServiceTests {
             .coveredFilePaths(path: .any)
             .willReturn(["/build-machine/checkout/Sources/A.swift"])
         given(coverageUploadService)
-            .prepare(resultBundlePath: .any, manifest: .value(manifest), fullHandle: .any, serverURL: .any, testRunId: .any)
+            .prepare(
+                resultBundlePath: .any,
+                manifest: .value(manifest),
+                fullHandle: .any,
+                serverURL: .any,
+                testRunId: .any,
+                paths: .any
+            )
             .willReturn(PreparedCoverage(coverage: TestRunCoverage(tool: "xccov", partial: false, files: []), testRunId: nil))
 
         let storage = RunMetadataStorage()
@@ -1212,7 +1261,14 @@ struct UploadResultBundleServiceTests {
         }
 
         verify(coverageUploadService)
-            .prepare(resultBundlePath: .any, manifest: .value(manifest), fullHandle: .any, serverURL: .any, testRunId: .any)
+            .prepare(
+                resultBundlePath: .any,
+                manifest: .value(manifest),
+                fullHandle: .any,
+                serverURL: .any,
+                testRunId: .any,
+                paths: .any
+            )
             .called(1)
         // The current checkout may be at other content than what was compiled.
         verify(gitController)
@@ -1236,7 +1292,7 @@ struct UploadResultBundleServiceTests {
                 && $0.rootDirectories.contains("/tmp/\(checkout)")
         }
         given(coverageUploadService)
-            .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any)
+            .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any, paths: .any)
             .willReturn(PreparedCoverage(coverage: TestRunCoverage(tool: "xccov", partial: false, files: []), testRunId: nil))
 
         let storage = RunMetadataStorage()
@@ -1256,7 +1312,14 @@ struct UploadResultBundleServiceTests {
         }
 
         verify(coverageUploadService)
-            .prepare(resultBundlePath: .any, manifest: tiedToTheRepository, fullHandle: .any, serverURL: .any, testRunId: .any)
+            .prepare(
+                resultBundlePath: .any,
+                manifest: tiedToTheRepository,
+                fullHandle: .any,
+                serverURL: .any,
+                testRunId: .any,
+                paths: .any
+            )
             .called(1)
     }
 
@@ -1277,7 +1340,8 @@ struct UploadResultBundleServiceTests {
                 manifest: .matching { $0.files.isEmpty },
                 fullHandle: .any,
                 serverURL: .any,
-                testRunId: .any
+                testRunId: .any,
+                paths: .any
             )
             .willReturn(PreparedCoverage(coverage: TestRunCoverage(tool: "xccov", partial: false, files: []), testRunId: nil))
 
@@ -1335,7 +1399,7 @@ struct UploadResultBundleServiceTests {
             files: [XcodeCoverageSourceFile(path: "Sources/A.swift", gitBlobId: "aaa")]
         ))
         verify(coverageUploadService)
-            .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any)
+            .prepare(resultBundlePath: .any, manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any, paths: .any)
             .called(0)
     }
 
@@ -1361,8 +1425,15 @@ struct UploadResultBundleServiceTests {
             .sourceFileBlobIds(workingDirectory: .any, pathExtensions: .any)
             .willReturn(["Sources/A.swift": "aaa"])
         given(coverageUploadService)
-            .prepare(resultBundlePath: .value(xcresultPath), manifest: .any, fullHandle: .any, serverURL: .any, testRunId: .any)
-            .willProduce { _, _, _, _, testRunId in PreparedCoverage(coverage: coverage, testRunId: testRunId) }
+            .prepare(
+                resultBundlePath: .value(xcresultPath),
+                manifest: .any,
+                fullHandle: .any,
+                serverURL: .any,
+                testRunId: .any,
+                paths: .any
+            )
+            .willProduce { _, _, _, _, testRunId, _ in PreparedCoverage(coverage: coverage, testRunId: testRunId) }
         given(analyticsArtifactUploadService)
             .uploadResultBundle(.any, fullHandle: .any, commandEventId: .any, serverURL: .any)
             .willReturn()
@@ -1403,7 +1474,8 @@ struct UploadResultBundleServiceTests {
                 manifest: .any,
                 fullHandle: .any,
                 serverURL: .any,
-                testRunId: .matching { $0 != nil && runIds.contains($0!) }
+                testRunId: .matching { $0 != nil && runIds.contains($0!) },
+                paths: .any
             )
             .called(1)
         verify(createTestService)

@@ -65,6 +65,22 @@ struct CoverageUploadServiceTests {
         verify(uploader).upload(file: .any, to: .any).called(0)
     }
 
+    @Test(.withMockedDependencies()) func leavesOutTheFilesOutsideTheCoveragePaths() async throws {
+        stubParser(files: 3)
+        given(settingsService).inlineThresholdBytes(fullHandle: .any, serverURL: .any).willReturn(5_000_000)
+
+        let prepared = try #require(await subject.prepare(
+            resultBundlePath: try AbsolutePath(validating: "/run.xcresult"),
+            manifest: manifest,
+            fullHandle: "tuist/tuist",
+            serverURL: serverURL,
+            paths: ["Sources/**", "!Sources/File1.swift"]
+        ))
+
+        #expect(prepared.coverage.files?.map(\.path) == ["Sources/File0.swift", "Sources/File2.swift"])
+        #expect(prepared.coverage.paths == ["Sources/**", "!Sources/File1.swift"])
+    }
+
     @Test(.withMockedDependencies()) func recordsThePlatformTheTestsRanOn() async throws {
         stubParser(files: 1)
         given(settingsService).inlineThresholdBytes(fullHandle: .any, serverURL: .any).willReturn(5_000_000)

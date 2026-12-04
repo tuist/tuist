@@ -135,6 +135,9 @@ struct DumpServiceConfigTests {
           },
           "testInsights": {
             "coverage": {
+              "paths": [
+
+              ],
               "upload": false
             }
           },
