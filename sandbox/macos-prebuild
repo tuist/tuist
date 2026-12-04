@@ -29,15 +29,16 @@ tuist install
   /usr/bin/swift --version 2>&1
 } > "$HOME/.tuist-sandbox-prebuild-install.env" 2>&1 || true
 tuist install
-destination="platform=iOS Simulator,name=iPhone 18 Pro"
+# No device is needed to compile; keep the builds arm64-only like these Macs.
+destination="generic/platform=iOS Simulator"
 # Generate the whole project, not just TuistApp: app/TuistApp.xcworkspace
 # includes ../Tuist.xcodeproj and its generate writes the whole project, so a
 # focused one here would be replaced below and invalidate this build. Sessions
 # should run plain `tuist generate` too, to keep these builds.
 tuist generate --no-open
-xcodebuild build -workspace Tuist.xcworkspace -scheme TuistApp -destination "$destination" CODE_SIGNING_ALLOWED=NO
+xcodebuild build -workspace Tuist.xcworkspace -scheme TuistApp -destination "$destination" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
 cd app
 tuist generate --no-open
 for scheme in TuistNavigation TuistPreviews TuistAppSnapshots TuistNotifications; do
-  xcodebuild build-for-testing -workspace TuistApp.xcworkspace -scheme "$scheme" -destination "$destination" CODE_SIGNING_ALLOWED=NO
+  xcodebuild build-for-testing -workspace TuistApp.xcworkspace -scheme "$scheme" -destination "$destination" ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
 done
