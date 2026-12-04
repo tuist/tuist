@@ -1347,6 +1347,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_case_duration,
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1403,6 +1404,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_suite_avg_test_case_duration,
         display_name: dgettext("dashboard_tests", "Avg. test case duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1411,6 +1413,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_suite_duration,
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1461,6 +1464,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_module_avg_test_case_duration,
         display_name: dgettext("dashboard_tests", "Avg. test case duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1469,6 +1473,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_module_duration,
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },

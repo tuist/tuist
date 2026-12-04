@@ -314,6 +314,7 @@ defmodule TuistWeb.TestCaseLive do
         field: "duration",
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },

@@ -1053,6 +1053,7 @@ defmodule TuistWeb.BundleLive do
         field: :size,
         display_name: dgettext("dashboard_cache", "Size (KB)"),
         type: :number,
+        unit: :kilobytes,
         operator: :>=,
         value: nil
       },
@@ -1061,6 +1062,7 @@ defmodule TuistWeb.BundleLive do
         field: :space_usage,
         display_name: dgettext("dashboard_cache", "Space usage (%)"),
         type: :number,
+        unit: :percent,
         operator: :>=,
         value: nil
       }

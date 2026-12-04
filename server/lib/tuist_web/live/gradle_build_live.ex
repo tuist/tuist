@@ -672,6 +672,7 @@ defmodule TuistWeb.GradleBuildLive do
         field: :configuration_operation_duration_ms,
         display_name: dgettext("dashboard_gradle", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       }
@@ -712,6 +713,7 @@ defmodule TuistWeb.GradleBuildLive do
         field: :artifact_transform_duration_ms,
         display_name: dgettext("dashboard_gradle", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       }

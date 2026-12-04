@@ -1194,6 +1194,7 @@ defmodule TuistWeb.BuildRunLive do
         field: :compilation_duration,
         display_name: dgettext("dashboard_builds", "Compilation duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1225,6 +1226,7 @@ defmodule TuistWeb.BuildRunLive do
         field: :build_duration,
         display_name: dgettext("dashboard_builds", "Build duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1233,6 +1235,7 @@ defmodule TuistWeb.BuildRunLive do
         field: :compilation_duration,
         display_name: dgettext("dashboard_builds", "Compilation duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1448,6 +1451,7 @@ defmodule TuistWeb.BuildRunLive do
         field: :size,
         display_name: dgettext("dashboard_builds", "Size (MB)"),
         type: :number,
+        unit: :megabytes,
         operator: :>,
         value: ""
       },
@@ -1456,6 +1460,7 @@ defmodule TuistWeb.BuildRunLive do
         field: :compressed_size,
         display_name: dgettext("dashboard_builds", "Compressed Size (MB)"),
         type: :number,
+        unit: :megabytes,
         operator: :>,
         value: ""
       }

@@ -979,6 +979,7 @@ defmodule TuistWeb.BundlesLive do
         field: :install_size,
         display_name: dgettext("dashboard_cache", "Install size (MB)"),
         type: :number,
+        unit: :megabytes,
         operator: :>=,
         value: nil
       },
@@ -987,6 +988,7 @@ defmodule TuistWeb.BundlesLive do
         field: :download_size,
         display_name: dgettext("dashboard_cache", "Download size (MB)"),
         type: :number,
+        unit: :megabytes,
         operator: :>=,
         value: nil
       },

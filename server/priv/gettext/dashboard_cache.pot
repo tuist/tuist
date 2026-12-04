@@ -96,7 +96,7 @@ msgstr ""
 #: lib/tuist_web/live/bundle_live.ex:1024
 #: lib/tuist_web/live/bundles_live.ex:425
 #: lib/tuist_web/live/bundles_live.ex:432
-#: lib/tuist_web/live/bundles_live.ex:1035
+#: lib/tuist_web/live/bundles_live.ex:1037
 #, elixir-autogen, elixir-format
 msgid "App bundle"
 msgstr ""
@@ -320,7 +320,7 @@ msgstr ""
 msgid "Download size"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.ex:988
+#: lib/tuist_web/live/bundles_live.ex:989
 #: lib/tuist_web/live/bundles_live.html.heex:150
 #: lib/tuist_web/live/bundles_live.html.heex:194
 #: lib/tuist_web/live/bundles_live.html.heex:296
@@ -421,7 +421,7 @@ msgstr ""
 #: lib/tuist_web/live/bundle_live.ex:1023
 #: lib/tuist_web/live/bundles_live.ex:424
 #: lib/tuist_web/live/bundles_live.ex:431
-#: lib/tuist_web/live/bundles_live.ex:1036
+#: lib/tuist_web/live/bundles_live.ex:1038
 #, elixir-autogen, elixir-format
 msgid "IPA"
 msgstr ""
@@ -568,7 +568,7 @@ msgid "Path"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:78
-#: lib/tuist_web/live/bundles_live.ex:1014
+#: lib/tuist_web/live/bundles_live.ex:1016
 #: lib/tuist_web/live/bundles_live.html.heex:384
 #, elixir-autogen, elixir-format
 msgid "Platform"
@@ -734,7 +734,7 @@ msgstr ""
 #: lib/tuist_web/live/bundle_live.ex:1025
 #: lib/tuist_web/live/bundles_live.ex:426
 #: lib/tuist_web/live/bundles_live.ex:433
-#: lib/tuist_web/live/bundles_live.ex:1037
+#: lib/tuist_web/live/bundles_live.ex:1039
 #, elixir-autogen, elixir-format
 msgid "XCArchive"
 msgstr ""
@@ -921,7 +921,7 @@ msgstr ""
 msgid "Size (KB)"
 msgstr ""
 
-#: lib/tuist_web/live/bundle_live.ex:1062
+#: lib/tuist_web/live/bundle_live.ex:1063
 #, elixir-autogen, elixir-format
 msgid "Space usage (%)"
 msgstr ""
@@ -929,7 +929,7 @@ msgstr ""
 #: lib/tuist_web/live/bundle_live.ex:1026
 #: lib/tuist_web/live/bundles_live.ex:427
 #: lib/tuist_web/live/bundles_live.ex:434
-#: lib/tuist_web/live/bundles_live.ex:1029
+#: lib/tuist_web/live/bundles_live.ex:1031
 #, elixir-autogen, elixir-format
 msgid "AAB"
 msgstr ""
@@ -937,7 +937,7 @@ msgstr ""
 #: lib/tuist_web/live/bundle_live.ex:1027
 #: lib/tuist_web/live/bundles_live.ex:428
 #: lib/tuist_web/live/bundles_live.ex:435
-#: lib/tuist_web/live/bundles_live.ex:1030
+#: lib/tuist_web/live/bundles_live.ex:1032
 #, elixir-autogen, elixir-format
 msgid "APK"
 msgstr ""
@@ -1374,7 +1374,7 @@ msgstr ""
 msgid "Experimental Cargo cache measurements. Transfer totals use build-wide byte counters. Latency measures recorded per-key index operations, not compilation or artifact transfer time. Throughput uses successful measured CAS transfers only; failed and already-present operations are excluded. Inspection records may be partial."
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.ex:996
+#: lib/tuist_web/live/bundles_live.ex:998
 #, elixir-autogen, elixir-format
 msgid "Tags"
 msgstr ""
@@ -1409,7 +1409,7 @@ msgstr ""
 msgid "Enter name"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.ex:997
+#: lib/tuist_web/live/bundles_live.ex:999
 #, elixir-autogen, elixir-format
 msgid "Enter tags"
 msgstr ""
