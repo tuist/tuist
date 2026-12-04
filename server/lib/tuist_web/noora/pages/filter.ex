@@ -113,11 +113,19 @@ defmodule TuistWeb.Noora.Pages.Filter do
     end
   end
 
-  def handle_example_event("update_filter", %{"type" => type} = params, assigns)
-      when type in ~w(change_value change_operator delete clear) do
+  # A map rather than String.to_existing_atom/1: the action atoms exist only once
+  # Noora.Filter.Operations is loaded, which a fresh test node may not have done yet.
+  @update_actions %{
+    "change_value" => :change_value,
+    "change_operator" => :change_operator,
+    "delete" => :delete,
+    "clear" => :clear
+  }
+
+  def handle_example_event("update_filter", %{"type" => type} = params, assigns) when is_map_key(@update_actions, type) do
     active_filters =
       assigns.active_filters
-      |> Operations.update_filters(String.to_existing_atom(type), params)
+      |> Operations.update_filters(Map.fetch!(@update_actions, type), params)
       # Applying an empty field clears the value, as decoding it from a URL would.
       |> Enum.map(fn
         %{value: ""} = filter -> %{filter | value: nil}
