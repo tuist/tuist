@@ -94,13 +94,22 @@
   with `.../ports/:port/connect?connection=<id>`. The sandbox never picks a
   destination. A dropped listen is reopened, up to five failures in a row.
   Each forwarded connection (both directions) asks for a resumable session
-  (`?session=new`). When the 101 names one (`x-tuist-port-session`, read after
-  a ping confirms the WebSocket opened), frames carry the host's records
+  (`?session=new`). When the 101 names one (`x-tuist-port-session`), frames
+  carry the host's records
   (`SandboxForwardRecord`, specified in tart-kubelet's `sessions.go`) and a
   dropped WebSocket, such as on a server deploy, is replaced with
   `?session=<id>` for up to 55 s; `SandboxForwardSession` keeps the local bytes
   the sandbox has not acknowledged so nothing is lost or repeated. Without the
   header (an older server or host) the frames carry raw bytes as before.
+  Every forward WebSocket goes through `SandboxWebSocket`: `URLSessionWebSocketTask`
+  on macOS, and on Linux a SwiftNIO client (TCP, environment-proxy CONNECT with
+  basic auth and `NO_PROXY`, NIOSSL with `TUIST_CA_CERTIFICATE` and the key
+  deny, then the HTTP/1.1 upgrade). FoundationNetworking's WebSocket spun a core
+  per open socket and failed sends past 64 KiB buffered (2026-12-03: 1-2 MB/s);
+  the NIO client carried 20-28 MB/s at under 35% of a core on staging. Do not add
+  `.socketOption(.tcp_nodelay)` to its bootstrap: that sets `SOL_SOCKET` option 1,
+  which is `SO_DEBUG`, and fails every connect with `EACCES` for unprivileged
+  processes. `ClientBootstrap` already sets `.tcpOption(.tcp_nodelay)`.
 - `sync` (`SandboxSync`) mirrors the worktree's non-ignored files one way, file
   by file, like Amp's Mac satellites, to `$HOME/work/<name>` by default, where
   `<name>` comes from the `origin` remote's URL (else the directory's): a

@@ -220,19 +220,22 @@ struct SandboxPortForward {
         port: Int,
         onListening: () -> Void
     ) async -> ListenOutcome {
-        let task: URLSessionWebSocketTask
+        let opened: SandboxWebSocket.Opened
         do {
-            task = try await webSocketTask(url)
+            opened = try await open(url)
         } catch {
             return .refused(error.localizedDescription)
         }
-        task.resume()
-        defer { task.cancel(with: .normalClosure, reason: nil) }
+        guard let socket = opened.socket else {
+            guard let status = opened.status else { return .ended(listening: false) }
+            return .refused("HTTP \(status). Run `tuist sandbox show` to check the sandbox.")
+        }
+        defer { socket.close() }
         var buffer = Data()
         var listening = false
         do {
             while true {
-                guard case let .data(data) = try await task.receive() else { continue }
+                let data = try await socket.receive()
                 buffer.append(data)
                 while let newline = buffer.firstIndex(of: 0x0A) {
                     let line = buffer[buffer.startIndex ..< newline]
@@ -254,9 +257,6 @@ struct SandboxPortForward {
                 }
             }
         } catch {
-            if !listening, let status = (task.response as? HTTPURLResponse)?.statusCode, status != 101 {
-                return .refused("HTTP \(status). Run `tuist sandbox show` to check the sandbox.")
-            }
             return .ended(listening: listening)
         }
     }
@@ -269,10 +269,7 @@ struct SandboxPortForward {
             target = try await Self.blocking { Result { try Self.dial(host: host, port: port) } }.get()
         } catch {
             onNote("Could not forward a connection from the sandbox: \(error.localizedDescription)")
-            if let task = try? await webSocketTask(claim) {
-                task.resume()
-                task.cancel(with: .normalClosure, reason: nil)
-            }
+            (try? await open(claim))?.socket?.close()
             return
         }
         await forward(target, through: claim)
@@ -307,10 +304,8 @@ struct SandboxPortForward {
         throw SandboxPortForwardError.dialFailed(host, port, String(cString: strerror(lastError)))
     }
 
-    private func webSocketTask(_ url: URL) async throws -> URLSessionWebSocketTask {
-        var request = URLRequest(url: url)
-        request.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
-        return urlSession.webSocketTask(with: request)
+    private func open(_ url: URL) async throws -> SandboxWebSocket.Opened {
+        try await SandboxWebSocket.open(url, authorization: "Bearer \(try await token())", urlSession: urlSession)
     }
 
     /// The next bytes the local client sent, nil at its end of stream or an error.
@@ -351,14 +346,9 @@ extension SandboxPortForward {
     static let resumeWindow: TimeInterval = 55
 
     /// Local bytes go out in records of at most `sendChunk`, at most `sendWindow` ahead of what the sandbox
-    /// acknowledged. On Linux, FoundationNetworking's WebSocket send fails part way through its frame once libcurl
-    /// holds 64 KiB it has not sent yet (`CURLE_AGAIN`), so the bytes in flight stay below that.
-    static let sendChunk = 16 << 10
-    #if canImport(FoundationNetworking)
-        static let sendWindow = 48 << 10
-    #else
-        static let sendWindow = SandboxForwardSession.bufferLimit
-    #endif
+    /// acknowledged.
+    static let sendChunk = SandboxForwardRecord.maxPayload
+    static let sendWindow = SandboxForwardSession.bufferLimit
 
     /// Forwards `connection` through the WebSocket at `url`. It asks for a resumable session: when the host has one
     /// (the 101's `x-tuist-port-session`), the WebSocket carries records and one that drops, as on a server deploy, is
@@ -433,25 +423,17 @@ extension SandboxPortForward {
         session: SandboxForwardSession,
         resuming: String?
     ) async -> Attachment {
-        let task: URLSessionWebSocketTask
+        let opened: SandboxWebSocket.Opened
         do {
-            task = try await webSocketTask(url)
+            opened = try await open(url)
         } catch {
             onNote("Could not forward a connection: \(error.localizedDescription)")
             return .ended
         }
-        task.resume()
-        defer { task.cancel(with: .normalClosure, reason: nil) }
-        // The 101 names the session. It is awaited rather than pinged for: on Linux a ping sent before the handshake
-        // finishes fails at once.
-        let deadline = Date().addingTimeInterval(30)
-        while task.response == nil, task.state == .running, Date() < deadline {
-            try? await Task.sleep(nanoseconds: 10_000_000)
-        }
-        let status = (task.response as? HTTPURLResponse)?.statusCode
-        guard status == 101 else { return .refused(status) }
-        let sessionID = (task.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "x-tuist-port-session")
-        guard let sessionID else {
+        guard let task = opened.socket else { return .refused(opened.status) }
+        defer { task.close() }
+        // The 101 names the session.
+        guard let sessionID = opened.headers["x-tuist-port-session"] else {
             // A host or server without sessions.
             return resuming == nil ? await raw(task, connection: connection, session: session) : .ended
         }
@@ -459,21 +441,21 @@ extension SandboxPortForward {
     }
 
     /// A forward without a session: raw bytes both ways, as before sessions.
-    private func raw(_ task: URLSessionWebSocketTask, connection: Int32, session: SandboxForwardSession) async -> Attachment {
+    private func raw(_ task: SandboxWebSocket, connection: Int32, session: SandboxForwardSession) async -> Attachment {
         let stopped = SandboxForwardFlag()
         let upload = Task {
             var offset: UInt64 = 0
             while let next = await session.next(from: offset, limit: 65536, stop: { stopped.isSet }) {
                 if !next.data.isEmpty {
-                    do { try await task.send(.data(next.data)) } catch { break }
+                    do { try await task.send(next.data) } catch { break }
                     offset = next.offset + UInt64(next.data.count)
                     session.acknowledge(offset)
                 }
                 if next.ended { break }
             }
-            task.cancel(with: .normalClosure, reason: nil)
+            task.close()
         }
-        while case let .data(data)? = try? await task.receive() {
+        while let data = try? await task.receive() {
             guard Self.writeAll(data, to: connection) else { break }
         }
         stopped.set()
@@ -484,14 +466,14 @@ extension SandboxPortForward {
 
     /// A session's records over one WebSocket.
     private func carry(
-        _ task: URLSessionWebSocketTask,
+        _ task: SandboxWebSocket,
         connection: Int32,
         session: SandboxForwardSession,
         sessionID: String
     ) async -> Attachment {
         typealias Record = SandboxForwardRecord
         do {
-            try await task.send(.data(Record.encode(Record.resume, count: session.receivedCount)))
+            try await task.send(Record.encode(Record.resume, count: session.receivedCount))
         } catch {
             return .dropped(session: sessionID, opened: true)
         }
@@ -500,8 +482,7 @@ extension SandboxPortForward {
         var parser = Record.Parser()
         var outcome = Attachment.dropped(session: sessionID, opened: true)
         receiving: while true {
-            guard let message = try? await task.receive() else { break }
-            guard case let .data(data) = message else { continue }
+            guard let data = try? await task.receive() else { break }
             parser.append(data)
             do {
                 while let (kind, payload) = try parser.next() {
@@ -519,15 +500,15 @@ extension SandboxPortForward {
                                 stop: { stopped.isSet }
                             ) {
                                 do {
-                                    if !next.data.isEmpty { try await task.send(.data(Record.encode(Record.data, next.data))) }
+                                    if !next.data.isEmpty { try await task.send(Record.encode(Record.data, next.data)) }
                                     if next.ended {
-                                        try await task.send(.data(Record.encode(Record.fin)))
+                                        try await task.send(Record.encode(Record.fin))
                                         return
                                     }
                                 } catch {
                                     // A send that failed may have left part of a record on the WebSocket; the
                                     // session resumes on another.
-                                    task.cancel(with: .goingAway, reason: nil)
+                                    task.close()
                                     return
                                 }
                                 offset = next.offset + UInt64(next.data.count)
@@ -536,13 +517,13 @@ extension SandboxPortForward {
                     case Record.data:
                         guard Self.writeAll(payload, to: connection) else {
                             // The local client went away: ending the sandbox's side ends the connection.
-                            try? await task.send(.data(Record.encode(Record.fin)))
+                            try? await task.send(Record.encode(Record.fin))
                             outcome = .ended
                             break receiving
                         }
                         session.didReceive(payload.count)
                         do {
-                            try await task.send(.data(Record.encode(Record.ack, count: session.receivedCount)))
+                            try await task.send(Record.encode(Record.ack, count: session.receivedCount))
                         } catch {
                             break receiving
                         }
