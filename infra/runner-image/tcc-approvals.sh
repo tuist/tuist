@@ -4,6 +4,7 @@
 #   tcc-approvals.sh wait    wait for runner's login session to create its TCC.db
 #   tcc-approvals.sh seed    write the approvals into it and read them back
 #   tcc-approvals.sh check   list missing approvals; exit 1 when any are
+#   tcc-approvals.sh guest-agent  preserve the base agent's grants for our binary (root)
 #
 # The image build runs `wait` and `seed` while `runner` is logged in, and
 # `check` after a further reboot. dispatch-poll.sh runs `check` at boot.
@@ -86,12 +87,52 @@ check() {
   echo "tcc-approvals: all approvals present"
 }
 
+guest_agent() {
+  /usr/bin/python3 - <<'PY'
+import os
+import re
+import sqlite3
+import subprocess
+import tempfile
+import time
+
+original = os.path.realpath('/opt/homebrew/bin/tart-guest-agent')
+replacement = '/opt/tuist/tart-guest-agent'
+signature = subprocess.run(['/usr/bin/codesign', '-dr', '-', replacement],
+                           capture_output=True, text=True, check=True)
+requirement = re.search(r'(?:# )?designated => (.+)', signature.stdout + signature.stderr).group(1)
+with tempfile.TemporaryDirectory() as directory:
+    path = os.path.join(directory, 'requirement.bin')
+    subprocess.run(['/usr/bin/csreq', '-r', '=' + requirement, '-b', path], check=True)
+    with open(path, 'rb') as file:
+        csreq = file.read()
+
+# Keep exactly the permissions the base image already gave its agent, but
+# bind them to the replacement's actual code signature rather than its signer.
+with sqlite3.connect('/Library/Application Support/com.apple.TCC/TCC.db', timeout=10) as db:
+    db.row_factory = sqlite3.Row
+    rows = db.execute('SELECT * FROM access WHERE client = ? AND client_type = 1 AND auth_value = 2',
+                      (original,)).fetchall()
+    if not rows:
+        raise RuntimeError('The base guest agent has no privacy grants to preserve')
+    for row in rows:
+        values = dict(row)
+        values.update(client=replacement, csreq=csreq, last_modified=int(time.time()))
+        columns = ','.join('"' + column + '"' for column in values)
+        placeholders = ','.join('?' for _ in values)
+        db.execute('INSERT OR REPLACE INTO access (' + columns + ') VALUES (' + placeholders + ')',
+                   tuple(values.values()))
+        print('tcc-approvals: preserved ' + values['service'] + ' for ' + replacement)
+PY
+}
+
 case "${1:-}" in
   wait) wait_for_database ;;
   seed) resolve_database && seed ;;
   check) resolve_database && check ;;
+  guest-agent) guest_agent ;;
   *)
-    echo "usage: $0 wait|seed|check" >&2
+    echo "usage: $0 wait|seed|check|guest-agent" >&2
     exit 64
     ;;
 esac

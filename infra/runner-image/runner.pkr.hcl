@@ -950,6 +950,7 @@ build {
     inline = [
       "set -euo pipefail",
       "sudo install -m 0755 -o root -g wheel /tmp/tcc-approvals.sh /opt/tuist/tcc-approvals.sh",
+      "sudo /opt/tuist/tcc-approvals.sh guest-agent",
       "rm -f /tmp/tcc-approvals.sh"
     ]
   }
@@ -971,6 +972,22 @@ build {
       "rm -f /var/tmp/tuist-boottime-before-reboot",
       "sudo /opt/tuist/tcc-approvals.sh wait",
       "sudo -u runner /opt/tuist/tcc-approvals.sh seed"
+    ]
+  }
+
+  # Exercise RPC identity and privacy grants, not just a running process.
+  provisioner "shell-local" {
+    environment_vars = ["TUIST_GUEST_VM=${var.output_image}"]
+    inline = [
+      <<-SCRIPT
+      python3 - <<'PY'
+      import os, subprocess
+      command = ['tart', 'exec', os.environ['TUIST_GUEST_VM']]
+      result = subprocess.run(command + ['/usr/bin/id', '-un'], capture_output=True, text=True, check=True, timeout=30)
+      assert result.stdout.strip() == 'runner', result.stdout
+      subprocess.run(command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && test -s "$shot"'], check=True, timeout=30)
+      PY
+      SCRIPT
     ]
   }
 
