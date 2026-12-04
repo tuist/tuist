@@ -766,6 +766,16 @@ defmodule Tuist.Sandboxes do
   end
 
   @doc """
+  Logs who took an account-level action that runs code on the account's
+  behalf without naming one sandbox, such as a prebuild (which runs with the
+  account-wide CI grant), a cloud simulator, or an edit to an environment's
+  setup scripts. The same rules as `log_guest_action/4` apply to `kind`.
+  """
+  def log_account_action(account_id, kind, subject, bearer \\ nil) do
+    Logger.info("sandboxes: #{kind} of account #{account_id} by #{guest_actor(subject, bearer)}")
+  end
+
+  @doc """
   Who a guest action's caller is, for an audit log line: the user, or the
   account token with the user who issued it and its OAuth client. Runner jobs'
   interactive MCP tools log their callers the same way.

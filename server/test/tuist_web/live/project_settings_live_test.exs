@@ -198,7 +198,8 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
 
   test "sets the sandbox snapshot rebuild schedule of a project connected to GitHub", %{
     conn: conn,
-    organization: organization
+    organization: organization,
+    user: user
   } do
     stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _ -> true end)
 
@@ -212,8 +213,19 @@ defmodule TuistWeb.ProjectSettingsLiveTest do
     assert has_element?(lv, "#sandbox-prebuilds-card-section", "acme/app")
     assert has_element?(lv, "#sandbox-prebuild-schedule-dropdown-label-portal", "Off")
 
-    render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "24"})
+    Logger.put_module_level(TuistWeb.ProjectSettingsLive, :info)
+    on_exit(fn -> Logger.delete_module_level(TuistWeb.ProjectSettingsLive) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log([level: :info], fn ->
+        render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "24"})
+      end)
+
     assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == 24
+
+    assert log =~
+             "projects: sandbox prebuild schedule of project #{project.id} set to every 24 hours (was off) by user #{user.id}"
+
     assert has_element?(lv, "#sandbox-prebuild-schedule-dropdown-label-portal", "Daily")
 
     render_click(lv, "update_sandbox_prebuild_schedule", %{"interval" => "5"})

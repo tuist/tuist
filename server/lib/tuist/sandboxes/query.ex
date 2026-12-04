@@ -1383,6 +1383,26 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  @doc """
+  Logs who took a successful prebuild or simulator action
+  (`Sandboxes.log_account_action/4`), for the API and the MCP tools alike, and
+  returns `result`. Other actions and errors are left alone.
+  """
+  def audit({:ok, data} = result, action, account, subject, bearer)
+      when action in [:create_prebuild, :create_simulator, :delete_simulator] do
+    Sandboxes.log_account_action(account.id, audit_kind(action, data), subject, bearer)
+    result
+  end
+
+  def audit(result, _action, _account, _subject, _bearer), do: result
+
+  defp audit_kind(:create_prebuild, build), do: "prebuild #{build.id} of #{build.repository} on #{build.platform}"
+
+  defp audit_kind(:create_simulator, simulator),
+    do: "simulator #{simulator.id} (#{simulator.device_type}) created on #{simulator.sandbox_id}"
+
+  defp audit_kind(:delete_simulator, %{id: id}), do: "simulator #{id} deleted"
+
   defp simulator(%Simulator{} = simulator) do
     simulator
     |> Map.take([:id, :sandbox_id, :device_type, :device_id, :runtime, :state, :last_active_at, :inserted_at])

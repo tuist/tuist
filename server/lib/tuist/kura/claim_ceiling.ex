@@ -18,6 +18,9 @@ defmodule Tuist.Kura.ClaimCeiling do
 
   schema "kura_claim_ceilings" do
     field :ceiling, :string
+    # The operator handle that set it and why (`Tuist.Kura.PlacerClaims.put_ceiling/4`).
+    field :set_by, :string
+    field :reason, :string
 
     belongs_to :account, Account
 
@@ -26,8 +29,8 @@ defmodule Tuist.Kura.ClaimCeiling do
 
   def changeset(ceiling, attrs) do
     ceiling
-    |> cast(attrs, [:account_id, :ceiling])
-    |> validate_required([:account_id, :ceiling])
+    |> cast(attrs, [:account_id, :ceiling, :set_by, :reason])
+    |> validate_required([:account_id, :ceiling, :set_by, :reason])
     |> PlacerClaim.validate_claim_size(:ceiling)
     |> foreign_key_constraint(:account_id)
     |> unique_constraint(:account_id)

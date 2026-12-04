@@ -14,6 +14,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.CreateSandbox
   alias Tuist.MCP.Components.Tools.CreateSandboxDevice
   alias Tuist.MCP.Components.Tools.CreateSandboxSnapshot
+  alias Tuist.MCP.Components.Tools.CreateSimulator
   alias Tuist.MCP.Components.Tools.DeleteSandbox
   alias Tuist.MCP.Components.Tools.DeleteSandboxDevice
   alias Tuist.MCP.Components.Tools.DeleteSandboxSnapshot
@@ -128,6 +129,44 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     end)
 
     assert %{"isError" => true} = ListPrebuilds.call(conn, %{"account_handle" => account.name})
+  end
+
+  test "create_simulator logs who created it", %{account: account} do
+    user = AccountsFixtures.user_fixture()
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+
+    devices = %{
+      "devices" => %{
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-2" => [
+          %{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}
+        ]
+      }
+    }
+
+    stub(Tuist.Authorization, :authorize, fn :sandboxes_write, ^user, %{id: id} when id == account.id -> :ok end)
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+    end)
+
+    Logger.put_module_level(Sandboxes, :info)
+
+    {result, log} =
+      with_log([level: :info], fn ->
+        CreateSimulator.call(%Plug.Conn{assigns: %{current_user: user}}, %{
+          "account_handle" => account.name,
+          "device" => "iPhone 18 Pro"
+        })
+      end)
+
+    assert %{"structuredContent" => %{"id" => id, "sandbox_id" => sandbox_id}} = result
+
+    assert log =~
+             "sandboxes: simulator #{id} (iPhone 18 Pro) created on #{sandbox_id} of account #{account.id} by user #{user.id}"
   end
 
   describe "an account member who isn't an administrator" do
@@ -495,7 +534,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "the log names the kind of input, never its text", %{conn: conn, args: args} do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
       stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "UDID", stderr: ""}} end)
 
       log =
@@ -584,7 +622,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       sandbox_id: id
     } do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
       stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "dev.tuist.App", stderr: ""}} end)
       app_path = "/Users/runner/secret-checkout/App.app"
       url = "myapp://callback?token=url-secret-1"
@@ -608,7 +645,6 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     test "the log names the OAuth client and issuer of the token, never the token", %{account: account, args: args} do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
       issuer = AccountsFixtures.user_fixture()
       client_id = Ecto.UUID.generate()
       {:ok, bearer, _claims} = Tuist.Guardian.encode_and_sign(issuer, %{"client_id" => client_id})

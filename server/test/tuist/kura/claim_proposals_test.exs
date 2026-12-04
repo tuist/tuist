@@ -7,6 +7,7 @@ defmodule Tuist.Kura.ClaimProposalsTest do
   alias Tuist.Accounts
   alias Tuist.Kura
   alias Tuist.Kura.Capacity
+  alias Tuist.Kura.ClaimCeiling
   alias Tuist.Kura.ClaimProposal
   alias Tuist.Kura.ClaimProposals
   alias Tuist.Kura.PlacerClaim
@@ -370,7 +371,19 @@ defmodule Tuist.Kura.ClaimProposalsTest do
     test "an account's own ceiling lets sizing grow it past its plan's", %{account: account, server: server} do
       seed_churn_rollups(account, 14, @today)
       pin!(server, "256Gi")
-      :ok = PlacerClaims.put_ceiling(account, "512Gi")
+      Logger.put_module_level(PlacerClaims, :info)
+      on_exit(fn -> Logger.delete_module_level(PlacerClaims) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log([level: :info], fn ->
+          :ok = PlacerClaims.put_ceiling(account, "512Gi", "ops-handle", "rings shed content within hours")
+        end)
+
+      assert [%ClaimCeiling{ceiling: "512Gi", set_by: "ops-handle", reason: "rings shed content within hours"}] =
+               Repo.all(ClaimCeiling)
+
+      assert log =~
+               ~s(kura: claim ceiling of account #{account.id} set to 512Gi by ops-handle: "rings shed content within hours")
 
       assert {:ok, %{open: 1}} = ClaimProposals.sweep(@today)
 
@@ -381,7 +394,13 @@ defmodule Tuist.Kura.ClaimProposalsTest do
       assert recommended_bytes > 256 * @gibibyte and recommended_bytes <= 512 * @gibibyte
 
       # Handing the ceiling back to the plan clamps the account again.
-      :ok = PlacerClaims.put_ceiling(account, nil)
+      log =
+        ExUnit.CaptureLog.capture_log([level: :info], fn ->
+          :ok = PlacerClaims.put_ceiling(account, nil, "ops-handle", "writes settled")
+        end)
+
+      assert log =~ ~s(kura: claim ceiling of account #{account.id} set to its plan's by ops-handle: "writes settled")
+      assert_raise FunctionClauseError, fn -> PlacerClaims.put_ceiling(account, "512Gi", "", "no actor") end
       assert {:ok, %{open: 0}} = ClaimProposals.sweep(@today)
     end
 

@@ -454,6 +454,7 @@ defmodule TuistWeb.API.SandboxesController do
 
     case Sandboxes.create_agent_environment(account, attrs) do
       {:ok, agent_environment} ->
+        log_setup_scripts(conn, agent_environment, attrs)
         conn |> put_status(:created) |> json(serialize_agent_environment(agent_environment))
 
       {:error, %Ecto.Changeset{} = changeset} ->
@@ -512,6 +513,7 @@ defmodule TuistWeb.API.SandboxesController do
 
     with {:ok, agent_environment} <- Sandboxes.get_agent_environment(account, agent_environment_id),
          {:ok, agent_environment} <- Sandboxes.update_agent_environment(agent_environment, attrs) do
+      log_setup_scripts(conn, agent_environment, attrs)
       json(conn, serialize_agent_environment(agent_environment))
     else
       {:error, :not_found} -> not_found(conn, "Agent environment not found.")
@@ -626,7 +628,7 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def create_prebuild(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
-    case Query.run(:create_prebuild, account, string_keys(body)) do
+    case :create_prebuild |> Query.run(account, string_keys(body)) |> audit(conn, :create_prebuild, account) do
       {:ok, build} -> conn |> put_status(:created) |> json(build)
       error -> respond(conn, error)
     end
@@ -778,7 +780,7 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def create_simulator(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
-    case Query.run(:create_simulator, account, string_keys(body)) do
+    case :create_simulator |> Query.run(account, string_keys(body)) |> audit(conn, :create_simulator, account) do
       {:ok, simulator} -> conn |> put_status(:created) |> json(simulator)
       error -> respond(conn, error)
     end
@@ -797,7 +799,7 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def delete_simulator(%{assigns: %{selected_account: account}} = conn, params) do
-    case Query.run(:delete_simulator, account, string_keys(params)) do
+    case :delete_simulator |> Query.run(account, string_keys(params)) |> audit(conn, :delete_simulator, account) do
       {:ok, _deleted} -> send_resp(conn, :no_content, "")
       error -> respond(conn, error)
     end
@@ -1057,8 +1059,7 @@ defmodule TuistWeb.API.SandboxesController do
 
       case opened do
         {:ok, relay} ->
-          if is_nil(connection),
-            do: log_guest_command(conn, sandbox, "port #{port} forward through #{relay.relay_host}:#{relay.relay_port}")
+          log_guest_command(conn, sandbox, port_kind(port, connection, Keyword.get(opts, :session), relay))
 
           conn
           |> put_port_session(relay)
@@ -1072,6 +1073,29 @@ defmodule TuistWeb.API.SandboxesController do
       end
     end)
   end
+
+  # Session and connection ids are logged hashed: with guest access, an id
+  # resumes or claims its connection. The hash still links a resume to the
+  # forward that opened the session, and a claim to its listener's guest.
+  defp port_kind(port, connection, session, relay) do
+    through = "through #{relay.relay_host}:#{relay.relay_port}"
+
+    cond do
+      session not in [nil, "new"] ->
+        "port #{port} forward resumed session #{id_hash(session)} #{through}"
+
+      connection ->
+        "port #{port} reverse forward connection #{id_hash(connection)} claimed #{through}#{in_session(relay)}"
+
+      true ->
+        "port #{port} forward #{through}#{in_session(relay)}"
+    end
+  end
+
+  defp in_session(%{session: session}) when is_binary(session), do: " (session #{id_hash(session)})"
+  defp in_session(_relay), do: ""
+
+  defp id_hash(id), do: :sha256 |> :crypto.hash(id) |> Base.encode16(case: :lower) |> binary_part(0, 16)
 
   # The 101 names a resumable connection's session: clients learn it before
   # any frame, so a forward that waits for its client to speak still knows.
@@ -1969,6 +1993,41 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   defp not_found(conn, message), do: conn |> put_status(:not_found) |> json(%{message: message, code: "not_found"})
+
+  # Setup scripts run in every sandbox and prebuild of the environment, so a
+  # change to one is logged with its author and the stored script's hash,
+  # never its text.
+  defp log_setup_scripts(conn, agent_environment, attrs) do
+    changes =
+      for field <- [:setup_script, :macos_setup_script], Map.has_key?(attrs, field) do
+        case Map.fetch!(agent_environment, field) do
+          script when is_binary(script) and script != "" ->
+            "#{field} sha256 #{:sha256 |> :crypto.hash(script) |> Base.encode16(case: :lower)}"
+
+          _ ->
+            "#{field} cleared"
+        end
+      end
+
+    if changes != [] do
+      Sandboxes.log_account_action(
+        agent_environment.account_id,
+        "agent environment #{agent_environment.id} #{Enum.join(changes, ", ")}",
+        TuistWeb.Authentication.authenticated_subject(conn),
+        TuistWeb.Authentication.get_authorization_token_from_conn(conn)
+      )
+    end
+  end
+
+  defp audit(result, conn, action, account) do
+    Query.audit(
+      result,
+      action,
+      account,
+      TuistWeb.Authentication.authenticated_subject(conn),
+      TuistWeb.Authentication.get_authorization_token_from_conn(conn)
+    )
+  end
 
   defp log_guest_command(conn, sandbox, kind) do
     Sandboxes.log_guest_action(

@@ -112,16 +112,30 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     stub(Sandboxes, :delete, fn sandbox -> Repo.delete(sandbox) end)
     ci = token_conn(account, ["account:sandboxes:write"])
+    Logger.put_module_level(Sandboxes, :info)
+
+    {response, log} =
+      with_log([level: :info], fn ->
+        ci
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
+        |> json_response(:created)
+      end)
 
     assert %{"id" => id, "session" => id, "device_id" => ^udid, "state" => "ready", "sandbox_id" => sandbox_id} =
-             ci
-             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
-             |> json_response(:created)
+             response
+
+    assert log =~
+             "sandboxes: simulator #{id} (iPhone 18 Pro) created on #{sandbox_id} of account #{account.id} by account token (exchanged) of account #{account.id}"
 
     assert %{"simulators" => [%{"id" => ^id}]} =
              ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators") |> json_response(:ok)
 
-    assert ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> response(:no_content)
+    log =
+      capture_log([level: :info], fn ->
+        assert ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> response(:no_content)
+      end)
+
+    assert log =~ "sandboxes: simulator #{id} deleted of account #{account.id} by account token (exchanged)"
     refute Repo.get(Sandbox, sandbox_id)
 
     assert %{"code" => "not_found"} =
@@ -331,11 +345,19 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     end)
 
     ci = token_conn(account, ["account:sandboxes:write"])
+    Logger.put_module_level(Sandboxes, :info)
 
-    assert %{"repository" => "acme/app", "platform" => "darwin", "state" => "building"} =
-             ci
-             |> post(~p"/api/accounts/#{account.name}/sandboxes/prebuilds", %{repository: "acme/app"})
-             |> json_response(:created)
+    {response, log} =
+      with_log([level: :info], fn ->
+        ci
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/prebuilds", %{repository: "acme/app"})
+        |> json_response(:created)
+      end)
+
+    assert %{"id" => id, "repository" => "acme/app", "platform" => "darwin", "state" => "building"} = response
+
+    assert log =~
+             "sandboxes: prebuild #{id} of acme/app on darwin of account #{account.id} by account token (exchanged) of account #{account.id}"
 
     assert %{"code" => "prebuild_in_progress"} =
              ci
@@ -830,12 +852,22 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       claude_code =
         agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_01linux")
 
-      assert %{"setup_script" => "mise install\n"} =
-               conn
-               |> patch(~p"/api/accounts/#{account.name}/sandboxes/agent-environments/#{claude_code.id}", %{
-                 setup_script: "mise install\n"
-               })
-               |> json_response(:ok)
+      Logger.put_module_level(Sandboxes, :info)
+
+      {response, log} =
+        with_log([level: :info], fn ->
+          conn
+          |> patch(~p"/api/accounts/#{account.name}/sandboxes/agent-environments/#{claude_code.id}", %{
+            setup_script: "mise install\n"
+          })
+          |> json_response(:ok)
+        end)
+
+      assert %{"setup_script" => "mise install\n"} = response
+
+      # Logged with the script's hash, never its text: sha256("mise install\n").
+      assert log =~
+               "sandboxes: agent environment #{claude_code.id} setup_script sha256 d817e4ae63ff713bc03f0ba7965709d57e2ae4d84a71df7a9a1f5fdb9980e284 of account #{account.id} by user "
 
       managed_agents = agent_environment_fixture(account: account)
 
@@ -1882,7 +1914,6 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     } do
       {_environment, [session, _orb]} = integration_sandboxes(account)
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
 
       expect(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-lc", "echo secret"]}, _opts ->
         {:ok, %{"exit_code" => 0}}
@@ -2278,7 +2309,6 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     setup do
       Logger.put_module_level(Sandboxes, :info)
-      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
 
       admin = AccountsFixtures.user_fixture()
       organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
@@ -2646,22 +2676,36 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         {:ok, %{"relay_host" => "10.0.0.5", "relay_port" => 7800, "session" => session}}
       end)
 
-      opened =
-        conn
-        |> websocket()
-        |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=new")
+      Logger.put_module_level(Sandboxes, :info)
+      # The first 16 hex digits of sha256(session), computed outside the code under test.
+      session_hash = "83422a41180c2a61"
+
+      {opened, log} =
+        with_log([level: :info], fn ->
+          conn
+          |> websocket()
+          |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=new")
+        end)
+
+      assert log =~ "port 3200 forward through node-a.tailscale-operator.svc.cluster.local:5910 (session #{session_hash})"
 
       assert opened.state == :upgraded
       assert get_resp_header(opened, "x-tuist-port-session") == [session]
       assert_received {:open_port, %{port: 3200, session: "new"}}
 
       # A resumed reverse connection names its session: the host knows the rest.
-      resumed =
-        conn
-        |> websocket()
-        |> get(
-          ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=#{session}&connection=#{String.duplicate("ab", 16)}"
-        )
+      {resumed, log} =
+        with_log([level: :info], fn ->
+          conn
+          |> websocket()
+          |> get(
+            ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=#{session}&connection=#{String.duplicate("ab", 16)}"
+          )
+        end)
+
+      # A resume is logged as one, linked to its session by the hash, never by the id itself.
+      assert log =~ "port 3200 forward resumed session #{session_hash} through"
+      refute log =~ session
 
       assert resumed.state == :upgraded
       assert_received {:open_port, %{port: 3200, session: ^session} = args}
@@ -2801,12 +2845,21 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert hash =~ ~r/^[0-9a-f]{64}$/
       refute Map.has_key?(args, :connection_id)
 
-      claim =
-        conn
-        |> websocket()
-        |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/connect?connection=#{connection}")
+      Logger.put_module_level(Sandboxes, :info)
+
+      {claim, log} =
+        with_log([level: :info], fn ->
+          conn
+          |> websocket()
+          |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/connect?connection=#{connection}")
+        end)
 
       assert claim.state == :upgraded
+      # The first 16 hex digits of sha256(connection), computed outside the code under test.
+      assert log =~
+               "sandboxes: port 8443 reverse forward connection d2f9fa9d99bb30b2 claimed through node-a.tailscale-operator.svc.cluster.local:5910 in #{sandbox.id} of account #{account.id} by user"
+
+      refute log =~ connection
       assert_received {:open_reverse_port, %{port: 8443, connection_id: ^connection}}
     end
 

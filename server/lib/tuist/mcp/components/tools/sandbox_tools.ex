@@ -44,7 +44,12 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
          {:enabled, true} <- {:enabled, FeatureFlags.sandboxes_enabled?(account)},
          :ok <- admin_access(action, conn, account),
          :ok <- guest_access(action, conn, account, args) do
-      case run(action, account, args, conn) do
+      result =
+        action
+        |> run(account, args, conn)
+        |> Query.audit(action, account, MCPTool.authenticated_subject(conn.assigns), bearer(conn))
+
+      case result do
         {:ok, data} -> {:ok, data}
         {:error, reason} -> {:error, error_text(Query.error(reason))}
       end
