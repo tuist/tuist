@@ -1,0 +1,21 @@
+# Let's Encrypt issuer for the edge certificates Cloudflare serves as
+# custom certificates (see README.md in this directory). DNS-01 through
+# the cloudflare-operator's own token, which needs Zone DNS:Edit and
+# SSL and Certificates:Edit on tuist.dev in addition to its rule scopes.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: letsencrypt-edge
+  namespace: cloudflare-operator
+spec:
+  acme:
+    email: ops@tuist.dev
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-edge-account
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-operator-token
+              key: token

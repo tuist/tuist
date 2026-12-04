@@ -132,6 +132,17 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := (&controllers.CloudflareCustomCertificateReconciler{
+		Client:         mgr.GetClient(),
+		SecretReader:   mgr.GetAPIReader(),
+		Scheme:         mgr.GetScheme(),
+		CF:             cf,
+		ResyncInterval: resyncInterval,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "setup CloudflareCustomCertificateReconciler")
+		os.Exit(1)
+	}
+
 	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
 		setupLog.Error(err, "set up health check")
 		os.Exit(1)

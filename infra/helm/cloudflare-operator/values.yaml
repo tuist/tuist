@@ -29,6 +29,7 @@ namespace: cloudflare-operator
 #   - Zone WAF:Edit (rate limits and custom firewall rules)
 #   - Cache Rules:Edit (CloudflareCacheRule)
 #   - Zone Settings:Edit (CloudflareBotManagement)
+#   - SSL and Certificates:Edit (CloudflareCustomCertificate)
 externalSecret:
   enabled: true
   secretStoreRef:
@@ -64,3 +65,8 @@ installCRDs: true
 # override this only if you provision the Secret out-of-band and set
 # externalSecret.enabled=false.
 tokenSecretName: ""
+
+# kubernetes.io/tls Secrets in this namespace that CloudflareCustomCertificate
+# CRs upload. The operator gets `get` on exactly these names; a CR pointing
+# anywhere else fails with Forbidden and changes nothing.
+customCertificateSecrets: []

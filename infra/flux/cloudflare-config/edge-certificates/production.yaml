@@ -1,0 +1,62 @@
+# production edge certificate: a P-384 chain (Let's Encrypt YE1/YE2) for
+# Cloudflare to serve on tuist.dev and every first-level subdomain, plus an
+# RSA-2048 certificate in the same Cloudflare pack for clients without
+# ECDSA. Listed in ../kustomization.yaml only once this environment's
+# rollout starts; see README.md.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: edge-production-ecdsa
+  namespace: cloudflare-operator
+spec:
+  secretName: edge-production-ecdsa-tls
+  dnsNames: [tuist.dev, "*.tuist.dev"]
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    rotationPolicy: Always
+  issuerRef:
+    kind: Issuer
+    name: letsencrypt-edge
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: edge-production-rsa
+  namespace: cloudflare-operator
+spec:
+  secretName: edge-production-rsa-tls
+  dnsNames: [tuist.dev, "*.tuist.dev"]
+  privateKey:
+    algorithm: RSA
+    size: 2048
+    rotationPolicy: Always
+  issuerRef:
+    kind: Issuer
+    name: letsencrypt-edge
+---
+apiVersion: cloudflare.tuist.dev/v1alpha1
+kind: CloudflareCustomCertificate
+metadata:
+  name: edge-production-ecdsa
+spec:
+  zoneId: 4421110085237b867a891bd0a40da106
+  secretRef:
+    namespace: cloudflare-operator
+    name: edge-production-ecdsa-tls
+  hosts: [tuist.dev, "*.tuist.dev"]
+  bundleMethod: force
+  mode: read_only
+---
+apiVersion: cloudflare.tuist.dev/v1alpha1
+kind: CloudflareCustomCertificate
+metadata:
+  name: edge-production-rsa
+spec:
+  zoneId: 4421110085237b867a891bd0a40da106
+  secretRef:
+    namespace: cloudflare-operator
+    name: edge-production-rsa-tls
+  hosts: [tuist.dev, "*.tuist.dev"]
+  bundleMethod: force
+  mode: read_only

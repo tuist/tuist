@@ -4,13 +4,13 @@ metadata:
   name: cloudflare-operator-manager
 rules:
   - apiGroups: ["cloudflare.tuist.dev"]
-    resources: [cloudflareratelimits, cloudflarecustomrules, cloudflarecacherules, cloudflarebotmanagements]
+    resources: [cloudflareratelimits, cloudflarecustomrules, cloudflarecacherules, cloudflarebotmanagements, cloudflarecustomcertificates]
     verbs: [get, list, watch, update, patch]
   - apiGroups: ["cloudflare.tuist.dev"]
-    resources: [cloudflareratelimits/status, cloudflarecustomrules/status, cloudflarecacherules/status, cloudflarebotmanagements/status]
+    resources: [cloudflareratelimits/status, cloudflarecustomrules/status, cloudflarecacherules/status, cloudflarebotmanagements/status, cloudflarecustomcertificates/status]
     verbs: [get, update, patch]
   - apiGroups: ["cloudflare.tuist.dev"]
-    resources: [cloudflareratelimits/finalizers, cloudflarecustomrules/finalizers, cloudflarecacherules/finalizers, cloudflarebotmanagements/finalizers]
+    resources: [cloudflareratelimits/finalizers, cloudflarecustomrules/finalizers, cloudflarecacherules/finalizers, cloudflarebotmanagements/finalizers, cloudflarecustomcertificates/finalizers]
     verbs: [update]
   - apiGroups: ["coordination.k8s.io"]
     resources: [leases]
@@ -31,3 +31,34 @@ roleRef:
   kind: ClusterRole
   name: cloudflare-operator-manager
   apiGroup: rbac.authorization.k8s.io
+{{- with .Values.customCertificateSecrets }}
+---
+# CloudflareCustomCertificate reads its certificate Secrets uncached, so
+# the operator needs only `get`, and only on these Secrets in its own
+# namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cloudflare-operator-custom-certificates
+  namespace: {{ $.Values.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames:
+      {{- toYaml . | nindent 6 }}
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cloudflare-operator-custom-certificates
+  namespace: {{ $.Values.namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Values.serviceAccount.name }}
+    namespace: {{ $.Values.namespace }}
+roleRef:
+  kind: Role
+  name: cloudflare-operator-custom-certificates
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}

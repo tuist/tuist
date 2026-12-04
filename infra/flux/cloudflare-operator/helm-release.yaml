@@ -38,3 +38,14 @@ spec:
     remediation:
       retries: 3
       strategy: rollback
+  values:
+    # Secrets the edge CloudflareCustomCertificates upload
+    # (../cloudflare-config/edge-certificates). Granting `get` on names that
+    # don't exist yet changes nothing.
+    customCertificateSecrets:
+      - edge-staging-ecdsa-tls
+      - edge-staging-rsa-tls
+      - edge-canary-ecdsa-tls
+      - edge-canary-rsa-tls
+      - edge-production-ecdsa-tls
+      - edge-production-rsa-tls
