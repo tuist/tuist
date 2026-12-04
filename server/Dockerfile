@@ -1,13 +1,34 @@
 ARG DOCKER_IMAGE_PREFIX=
 ARG DOCKER_OFFICIAL_IMAGE_PREFIX=
+# DEBIAN_SUITE picks the Debian release the Elixir builder, the Swift parser
+# builder and the runtime share. Trixie ships OpenSSL 3.5, which OTP's crypto
+# needs at compile time for ML-KEM: only there does `:ssl.groups(:default)`
+# offer the post-quantum x25519mlkem768 TLS group. Managed deploys pick the
+# suite per environment from `server.image.debianSuite` in
+# infra/helm/tuist/values-managed-<env>.yaml, which also selects the image
+# tag (trixie builds are tagged `<tag>-trixie`). Drop the bookworm images
+# once every environment runs trixie.
+ARG DEBIAN_SUITE=bookworm
 # Renovate bumps the *_IMAGE tags below. The Elixir and OTP versions in the
-# builder tag match mise.toml.
-ARG BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.1.3-debian-bookworm-20261123-slim"
-ARG RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:bookworm-20261027-slim"
+# builder tags match mise.toml.
+ARG BOOKWORM_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.1.3-debian-bookworm-20261123-slim"
+ARG BOOKWORM_RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:bookworm-20261027-slim"
 # Swift 6.4 includes the FoundationNetworking fix for concurrent registry
 # redirects on Bookworm (swiftlang/swift-corelibs-foundation#5448).
-ARG SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-bookworm"
+ARG BOOKWORM_SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-bookworm"
+ARG TRIXIE_BUILDER_IMAGE="${DOCKER_IMAGE_PREFIX}hexpm/elixir:1.20.5-erlang-29.1.3-debian-trixie-20261123-slim"
+ARG TRIXIE_RUNNER_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}debian:trixie-20261123-slim"
+ARG TRIXIE_SWIFT_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}swift:6.4.1-trixie"
 ARG NODE_IMAGE="${DOCKER_OFFICIAL_IMAGE_PREFIX}node:22-slim"
+
+# One alias per suite; the stages below start `FROM <alias>-${DEBIAN_SUITE}`,
+# and BuildKit never pulls the suite it does not use.
+FROM ${BOOKWORM_BUILDER_IMAGE} AS elixir-bookworm
+FROM ${TRIXIE_BUILDER_IMAGE} AS elixir-trixie
+FROM ${BOOKWORM_RUNNER_IMAGE} AS debian-bookworm
+FROM ${TRIXIE_RUNNER_IMAGE} AS debian-trixie
+FROM ${BOOKWORM_SWIFT_IMAGE} AS swift-bookworm
+FROM ${TRIXIE_SWIFT_IMAGE} AS swift-trixie
 
 FROM scratch AS certificate-trust
 COPY infra/certificate-trust/pem-store.sh infra/certificate-trust/policy.json /
@@ -33,7 +54,7 @@ RUN git init . && git remote add origin https://github.com/endevco/aube.git \
 # bundled into every runtime image — the same release boots as the web
 # server or as an Oban processor pod depending on TUIST_PROCESSOR_MODE.
 # ========================================
-FROM ${SWIFT_IMAGE} AS swift-builder
+FROM swift-${DEBIAN_SUITE} AS swift-builder
 
 RUN apt-get update -qq && apt-get install -y -qq unzip ca-certificates > /dev/null 2>&1 \
     && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
@@ -89,13 +110,13 @@ WORKDIR /app
 
 # Empty by default. CI can supply production project builds with
 # --build-context mix-cache=<directory>, without replacing fetched dependencies.
-FROM ${BUILDER_IMAGE} AS mix-cache
+FROM elixir-${DEBIAN_SUITE} AS mix-cache
 RUN mkdir /_build
 
 # ========================================
 # Stage 2: Base dependencies builder
 # ========================================
-FROM ${BUILDER_IMAGE} AS deps-builder
+FROM elixir-${DEBIAN_SUITE} AS deps-builder
 
 RUN apt-get update -y && apt-get upgrade -y && apt-get install -y build-essential ca-certificates curl git \
   && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
@@ -256,18 +277,21 @@ RUN TUIST_REL_DIR=$(ls -d /app/_build/${MIX_ENV}/rel/tuist/lib/tuist-*) && \
 # ========================================
 # Stage: Common runtime
 # ========================================
-FROM ${RUNNER_IMAGE} AS runner-base
+FROM debian-${DEBIAN_SUITE} AS runner-base
 
 # Builds that pass APT_CACHE_BUST rebuild the apt layer so `apt-get upgrade`
 # picks up the latest security patches. Deployed images pass the ISO week, so
-# the layer is rebuilt once a week (and when RUNNER_IMAGE changes): that
+# the layer is rebuilt once a week (and when the runner image changes): that
 # week's deploys share it and nodes pull it once, while Debian security fixes
 # still reach production within a week.
 ARG APT_CACHE_BUST=0
+# Trixie no longer packages libncurses5; OTP links ncurses 6 (libtinfo6).
+ARG DEBIAN_SUITE
 RUN : "APT_CACHE_BUST=${APT_CACHE_BUST}" \
+  && if [ "$DEBIAN_SUITE" = bookworm ]; then ncurses=libncurses5; else ncurses=libncurses6; fi \
   && apt-get update -y && \
   apt-get upgrade -y && \
-  apt-get install -y curl build-essential chromium fonts-noto-cjk fonts-noto-core gcc wget libvips libstdc++6 openssl libncurses5 locales ca-certificates postgresql-client zip unzip git tini \
+  apt-get install -y curl build-essential chromium fonts-noto-cjk fonts-noto-core gcc wget libvips libstdc++6 openssl "$ncurses" locales ca-certificates postgresql-client zip unzip git tini \
   && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
   && update-ca-certificates \
   && apt-get clean && rm -f /var/lib/apt/lists/*_*

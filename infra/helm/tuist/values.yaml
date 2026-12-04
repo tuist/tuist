@@ -616,6 +616,12 @@ server:
   image:
     repository: ghcr.io/tuist/tuist
     tag: ""
+    # Debian release of the managed server image: bookworm (the plain tag) or
+    # trixie (`<tag>-trixie`, OpenSSL 3.5, so Erlang TLS offers the
+    # x25519mlkem768 post-quantum group). Managed deploy workflows build the
+    # suite each environment's overlay names. Published self-host releases
+    # are bookworm only; keep this empty for them.
+    debianSuite: ""
     pullPolicy: IfNotPresent
   service:
     type: ClusterIP

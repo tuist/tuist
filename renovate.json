@@ -243,7 +243,16 @@
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["server/Dockerfile"],
       "matchPackageNames": ["hexpm/elixir"],
+      "matchCurrentValue": "/-debian-bookworm-/",
       "versioning": "regex:^1\\.(?<major>\\d+)\\.(?<minor>\\d+)-erlang-(?<compatibility>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?(?:\\.\\d+)?-debian-bookworm-(?<revision>\\d{8})-slim$"
+    },
+    {
+      "description": "The trixie builder in the server Dockerfile, versioned like the bookworm one above. Each rule keeps its own Debian codename so Renovate never moves a pin between suites.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["server/Dockerfile"],
+      "matchPackageNames": ["hexpm/elixir"],
+      "matchCurrentValue": "/-debian-trixie-/",
+      "versioning": "regex:^1\\.(?<major>\\d+)\\.(?<minor>\\d+)-erlang-(?<compatibility>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?(?:\\.\\d+)?-debian-trixie-(?<revision>\\d{8})-slim$"
     },
     {
       "description": "Dated Debian slim tags (`<codename>-<YYYYMMDD>-slim`). They are multi-arch indexes, so the runner base stays reproducible without losing arm64. The codename is the compatibility key, so a Debian major release is a manual change.",

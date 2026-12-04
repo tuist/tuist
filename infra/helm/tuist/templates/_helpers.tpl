@@ -136,11 +136,21 @@ does not exist and land the deployment in ImagePullBackOff — this fail is
 loud instead. Every deploy pipeline sets the tag via --set at helm-upgrade
 time (see .github/workflows/server-deployment.yml); self-hosters must set it
 in their values file.
+
+server.image.debianSuite "trixie" selects the `<tag>-trixie` build of the
+same commit (OpenSSL 3.5, post-quantum TLS); empty or "bookworm" keeps the
+plain tag.
 */}}
 {{- define "tuist.serverImage" -}}
 {{- $tag := .Values.server.image.tag | default "" -}}
 {{- if eq $tag "" -}}
 {{- fail "server.image.tag is required. The chart's .Chart.AppVersion does not track the server image (published under ghcr.io/tuist/tuist on a 1.x cadence). Pin an explicit tag, e.g. `server: { image: { tag: \"1.318.0\" } }`, matching a release from https://github.com/tuist/tuist/releases?q=server." -}}
+{{- end -}}
+{{- $suite := .Values.server.image.debianSuite | default "bookworm" -}}
+{{- if eq $suite "trixie" -}}
+{{- $tag = printf "%s-trixie" $tag -}}
+{{- else if ne $suite "bookworm" -}}
+{{- fail (printf "server.image.debianSuite must be bookworm or trixie, not %q." $suite) -}}
 {{- end -}}
 {{- printf "%s:%s" .Values.server.image.repository $tag -}}
 {{- end -}}

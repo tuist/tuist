@@ -141,6 +141,7 @@ jobs:
       tailscale-operator-changed: ${{ steps.deployable.outputs.tailscale-operator-changed }}
       docker-cache-changed: ${{ steps.deployable.outputs.docker-cache-changed }}
       kura-changed: ${{ steps.kura.outputs.kura-changed }}
+      server-debian-suites: ${{ steps.server-suites.outputs.suites }}
       # Single source of truth for hotfix routing. "(hotfix)" in the commit
       # subject ships straight to production via the production-hotfix leg and
       # skips the canary cascade. The deploy-tail jobs (canary, production,
@@ -199,9 +200,15 @@ jobs:
       - uses: ./.github/actions/mise
         if: steps.supersede.outputs.superseded != 'true'
         with:
-          install_args: "--locked git-cliff jq"
+          install_args: "--locked git-cliff jq yq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      # Canary and production share this run's server image build, so it
+      # builds every Debian suite their overlays name (server.image.debianSuite):
+      # one while they agree, both while trixie is on canary only.
+      - id: server-suites
+        if: steps.supersede.outputs.superseded != 'true'
+        run: echo "suites=$(.github/scripts/server-debian-suite.sh canary production | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
       - id: cliff-cache
         if: steps.supersede.outputs.superseded != 'true'
         run: |
@@ -478,6 +485,11 @@ jobs:
     # docker_build job.
     runs-on: tuist-linux-large
     timeout-minutes: 75
+    strategy:
+      matrix:
+        debian_suite: ${{ fromJSON(needs.check-releases.outputs.server-debian-suites || '["bookworm"]') }}
+    # Both legs report the same plain tag: the chart appends `-trixie` for a
+    # trixie environment.
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
       codebase_search_image_tag: ${{ steps.tag.outputs.image_tag }}
@@ -490,8 +502,12 @@ jobs:
       - id: tag
         env:
           DEPLOY_SHA: ${{ github.sha }}
+          DEBIAN_SUITE: ${{ matrix.debian_suite }}
         run: |
           echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
+          if [ "$DEBIAN_SUITE" = trixie ]; then suffix=-trixie; else suffix=; fi
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          echo "push_tag=sha-${DEPLOY_SHA:0:12}$suffix" >> "$GITHUB_OUTPUT"
           # The ISO week: the first build each week reruns the runtime apt
           # layer's `apt-get upgrade`, so Debian security fixes reach
           # production within a week while that week's deploys share the layer.
@@ -508,7 +524,7 @@ jobs:
         continue-on-error: true
         uses: tuist/cache-volume@v1
         with:
-          key: server-image-prod-hosted-amd64-projects-v1
+          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v1
           path: ~/.cache/tuist-server-docker-mix
       - name: Prepare the production Mix build context
         id: project-cache
@@ -554,15 +570,15 @@ jobs:
           build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
           # Shared registry layer cache. This workflow runs on every push to
           # main, so it keeps `buildcache:server` warm merge to merge;
           # server-deployment.yml reads and writes the same ref. `mode=max`
           # caches every stage (deps.compile, builder, og-images).
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server,mode=max
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }}
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }},mode=max
           # TUIST_VERSION is baked into the image as the value Sentry reports as
           # `release`. The Dockerfile default is `0.0.0`, so without this line
           # every hosted-server event lands in Atlas without a release tag.
@@ -572,6 +588,7 @@ jobs:
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
             APT_CACHE_BUST=${{ steps.tag.outputs.apt_cache_bust }}
+            DEBIAN_SUITE=${{ matrix.debian_suite }}
             MIX_ENV=prod
       - name: Wait before retrying build and push server image
         if: steps.build-push.outcome == 'failure'
@@ -586,15 +603,16 @@ jobs:
           build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server,mode=max
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }}
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }},mode=max
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
             APT_CACHE_BUST=${{ steps.tag.outputs.apt_cache_bust }}
+            DEBIAN_SUITE=${{ matrix.debian_suite }}
             MIX_ENV=prod
       - name: Export production project builds
         id: project-export
@@ -614,6 +632,7 @@ jobs:
           secrets: github_token=${{ secrets.GITHUB_TOKEN }}
           build-args: |
             TUIST_HOSTED=1
+            DEBIAN_SUITE=${{ matrix.debian_suite }}
             MIX_ENV=prod
       - name: Retain the production project snapshot
         if: always() && steps.project-cache.outcome == 'success'
