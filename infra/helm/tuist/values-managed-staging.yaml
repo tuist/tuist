@@ -1084,6 +1084,9 @@ sandboxes:
     sizeGB: 72
     # Rehearses production's rollout: only labeled nodes create the volume.
     nodeLabel: tuist.dev/sandbox-data-encryption
+    # The runners-controller encrypts unlabeled sandbox nodes one at a time.
+    rollout:
+      enabled: true
   prebuildShapes: "16x16384"
   # Memory bursting prototype: measure how much memory guests return.
   balloonFreePageReporting: true
