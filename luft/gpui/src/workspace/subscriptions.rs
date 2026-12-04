@@ -68,7 +68,16 @@ impl SubscriptionsPanel {
         }
     }
 
-    /// Whether Profile shows; the socket stays open only then.
+    pub fn bind_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.active = window.is_window_active();
+        self._activation = cx.observe_window_activation(window, |this, window, cx| {
+            this.active = window.is_window_active();
+            this.sync(cx);
+        });
+        self.sync(cx);
+    }
+
+    /// Whether Account settings shows; the socket stays open only then.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
         self.sync(cx);

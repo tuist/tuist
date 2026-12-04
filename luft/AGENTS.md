@@ -16,6 +16,7 @@ Luft keeps its own session on every platform. Do not read or write the shipping 
 - Android: follow current Material Design and Android platform guidance, informed by established Android apps. Use Android-native navigation, settings, dialogs, input, and accessibility behavior rather than copying the Apple UI.
 - GPUI: follow the design guidance and established native app patterns of each target platform. GPUI is a rendering framework, not a platform convention; adapt windowing, menus, navigation, settings, keyboard interaction, and accessibility to the host instead of imposing one cross-platform interaction model.
 - Before choosing a UI pattern, consult the relevant platform guidance and inspect how established apps on that platform handle the same interaction. Use those examples to inform the implementation, not just its appearance; a familiar look alone does not make an interaction native.
+- Keep visible data fresh automatically through live updates, foreground revalidation, or polling. Users must not need a Refresh button to see current data; do not add permanent refresh controls. Show Retry only to recover from a failed request.
 
 ## Architecture
 

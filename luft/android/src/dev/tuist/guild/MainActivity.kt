@@ -80,6 +80,7 @@ class MainActivity : Activity() {
     private var debounce: Runnable? = null
     private var threads = emptyList<JSONObject>()
     private var conversation: JSONObject? = null
+    private var outgoing: JSONObject? = null
     private var reply = ""
     private var follow: Runnable? = null
     private var lounges: JSONObject? = null
@@ -321,7 +322,7 @@ class MainActivity : Activity() {
                     if (nextNavigation?.optLong("revision") != oldNavigation?.optLong("revision")) {
                         follow?.let(handler::removeCallbacks)
                         poll?.let(handler::removeCallbacks)
-                        conversation = null; room = null; readSent = 0; reply = ""
+                        conversation = null; room = null; readSent = 0; reply = ""; outgoing = null
                         older = emptyList(); olderBefore = null
                     }
                     view = next
@@ -355,7 +356,7 @@ class MainActivity : Activity() {
         previewsSelected = false
         project = null; track = null; search = ""; page = 0
         projects = emptyList(); previews.clear(); tracks = null; detail = null
-        threads = emptyList(); threadsSignInRequired = false; threadsAvailable = true; conversation = null; reply = ""
+        threads = emptyList(); threadsSignInRequired = false; threadsAvailable = true; conversation = null; reply = ""; outgoing = null
         home = null; homeTicket++; homeLoading = false; homePoll?.let(handler::removeCallbacks)
         lounges = null; room = null; readSent = 0; older = emptyList(); olderBefore = null
         subscriptions = null; subscriptionsUnavailable = false
@@ -1752,6 +1753,10 @@ class MainActivity : Activity() {
     /** The inbox, or one conversation. Conversations run on the server; there is nothing to pick. */
     private fun threadsScreen() {
         if (active() == null) return
+        if (outgoing?.optString("operation") == "start_thread") {
+            outgoingReceipt()
+            return
+        }
         if (threadId != null && conversation == null) {
             button(R.string.back, navigation = true) { closeConversation() }
             if (!busy) button(R.string.refresh) { load() }
@@ -1874,12 +1879,7 @@ class MainActivity : Activity() {
                     profile != view.optString("active_profile_id") || screen != "threads" || threadId != null) return@setPositiveButton
                 val text = input.text.toString()
                 if (text.isBlank()) return@setPositiveButton
-                call("start_thread", JSONObject().put("content", text), onFailure = {
-                    toast(R.string.start_failed); render()
-                }) { data ->
-                    val id = (data as? JSONObject)?.string("id")
-                    if (!id.isNullOrBlank()) openThread(id) else { render(); load() }
-                }
+                sendMessage("start_thread", JSONObject().put("content", text))
             }.setNegativeButton(R.string.cancel, null)
             .apply { if (selectedOrganization() != null) setNeutralButton(R.string.prompt_pick, null) }
             .create()
@@ -1938,6 +1938,40 @@ class MainActivity : Activity() {
         navigate("navigation_back")
     }
 
+    /** Show a receipt before networking, keeping its arguments separate from the next draft. */
+    private fun sendMessage(operation: String, args: JSONObject = JSONObject(), retry: Boolean = false) {
+        if (busy || (!retry && outgoing != null)) return
+        val pending = if (retry) outgoing ?: return else try {
+            JSONObject(AppCore.compose(JSONObject().put("submission", args).toString())).put("operation", operation)
+        } catch (_: Exception) { toast(R.string.request_failed); return }
+        outgoing = pending
+        pending.put("failed", false)
+        if (!retry) reply = ""
+        scrollToLatest = true
+        call(operation, pending.getJSONObject("args"), onFailure = {
+            if (outgoing === pending) { pending.put("failed", true); render() }
+        }) { data ->
+            if (outgoing !== pending) return@call
+            outgoing = null
+            when (operation) {
+                "start_thread" -> (data as? JSONObject)?.string("id")?.let { openThread(it) }
+                "send_message" -> show(data as? JSONObject)
+                "send_lounge_message" -> showRoom(data as? JSONObject)
+            }
+        }
+        render()
+    }
+
+    private fun outgoingReceipt() {
+        val pending = outgoing ?: return
+        val message = pending.getJSONObject("message")
+        text(message.string("content"))
+        if (pending.optBoolean("failed")) {
+            text(getString(R.string.message_not_sent))
+            button(R.string.retry_send) { sendMessage(pending.getString("operation"), retry = true) }
+        } else text(getString(R.string.sending_message))
+    }
+
     private fun conversationScreen(thread: JSONObject) {
         button(R.string.back, navigation = true) { closeConversation() }
         text(thread.string("title").ifBlank { thread.string("goal") }, 22f)
@@ -1970,6 +2004,7 @@ class MainActivity : Activity() {
                 })
             }
         }
+        outgoingReceipt()
         if (thread.optBoolean("reauthorization_required")) {
             text(getString(R.string.reauthorization_required))
             if (thread.optBoolean("can_reauthorize")) {
@@ -2048,10 +2083,8 @@ class MainActivity : Activity() {
             })
         }
         button(R.string.send, primary = true) {
-            if (reply.isBlank()) return@button
-            call("send_message", JSONObject().put("id", thread.optString("id")).put("content", reply)) { data ->
-                reply = ""; scrollToLatest = true; show(data as? JSONObject)
-            }
+            if (reply.isBlank() || outgoing != null) return@button
+            sendMessage("send_message", JSONObject().put("id", thread.optString("id")).put("content", reply))
         }
     }
 
@@ -2305,6 +2338,7 @@ class MainActivity : Activity() {
                 setTextColor(noora("surface-label-primary"))
             })
         }
+        outgoingReceipt()
         content.addView(EditText(this).apply {
             id = replyInputId
             setTextColor(noora("surface-label-primary"))
@@ -2318,15 +2352,9 @@ class MainActivity : Activity() {
             })
         })
         button(R.string.send, primary = true) {
-            if (reply.isBlank()) return@button
+            if (reply.isBlank() || outgoing != null) return@button
             val id = lounge.optString("id")
-            val generation = view.optLong("generation", -1)
-            val profile = view.optString("active_profile_id")
-            val revision = view.optJSONObject("navigation")?.optLong("revision")
-            call("send_lounge_message", JSONObject().put("id", id).put("content", reply)) { data ->
-                if (!showing(id, generation, profile, revision)) return@call
-                reply = ""; scrollToLatest = true; showRoom(data as? JSONObject)
-            }
+            sendMessage("send_lounge_message", JSONObject().put("id", id).put("content", reply))
         }
     }
 

@@ -13,7 +13,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
 };
-use tuist_app_core::{ReleaseReviews, Transport, organizations};
+use tuist_app_core::{ReleaseReviews, Transport};
 use tuist_session::{Account, Session};
 use url::Url;
 
@@ -46,9 +46,7 @@ impl Transport for AuthorizedHttp<'_> {
 pub struct ReleasesPanel {
     session: Arc<Session>,
     identity: String,
-    personal: Option<String>,
     selected: Option<String>,
-    choices: Vec<String>,
     reviews: ReleaseReviews,
     surface: Value,
     open: bool,
@@ -88,9 +86,7 @@ impl ReleasesPanel {
         Self {
             session,
             identity: account.id.clone(),
-            personal: account.handle.clone(),
             selected: account.handle.clone(),
-            choices: Vec::new(),
             reviews: ReleaseReviews::default(),
             surface: Value::Null,
             open: false,
@@ -123,7 +119,6 @@ impl ReleasesPanel {
         self.task = None;
         self.reviews = ReleaseReviews::default();
         self.surface = Value::Null;
-        self.choices.clear();
         self.confirmation = None;
         self.definitions = false;
         self.error = None;
@@ -134,6 +129,17 @@ impl ReleasesPanel {
         self.clear();
         self.open = false;
         cx.notify();
+    }
+
+    pub fn set_account(&mut self, handle: Option<String>, cx: &mut Context<Self>) {
+        if self.selected != handle {
+            self.clear();
+            self.selected = handle;
+            if self.open {
+                self.request("releases", None, cx);
+            }
+            cx.notify();
+        }
     }
 
     fn request(&mut self, operation: &'static str, hash: Option<String>, cx: &mut Context<Self>) {
@@ -150,7 +156,6 @@ impl ReleasesPanel {
         let session = self.session.clone();
         let identity = self.identity.clone();
         let selected = self.selected.clone();
-        let personal = self.personal.clone();
         let epoch = self.epoch.clone();
         let generation = epoch.load(Ordering::SeqCst);
         let work = cx.background_executor().spawn(async move {
@@ -160,15 +165,8 @@ impl ReleasesPanel {
                 generation,
             };
             let result = (|| {
-                let mut choices = organizations(session.server(), &mut http)?;
-                if let Some(personal) = personal {
-                    choices.insert(0, personal);
-                }
-                choices.dedup();
-                let selected = selected
-                    .filter(|s| choices.contains(s))
-                    .or_else(|| choices.first().cloned())
-                    .ok_or("No release account is available with this session.")?;
+                let selected =
+                    selected.ok_or("No release account is available with this session.")?;
                 let response = reviews.call(
                     session.server(),
                     &selected,
@@ -180,7 +178,7 @@ impl ReleasesPanel {
                     &mut http,
                     |_| true,
                 )?;
-                Ok::<_, &'static str>((response, choices, selected))
+                Ok::<_, &'static str>(response)
             })();
             (reviews, result)
         });
@@ -193,11 +191,9 @@ impl ReleasesPanel {
                 this.busy = false;
                 this.reviews = reviews;
                 match result {
-                    Ok((response, choices, selected)) => {
+                    Ok(response) => {
                         this.surface = response["surface"].clone();
                         this.error = response["error"].as_str().map(str::to_owned);
-                        this.choices = choices;
-                        this.selected = Some(selected);
                     }
                     Err(error) => {
                         this.error = Some(error.into());
@@ -273,41 +269,19 @@ impl Render for ReleasesPanel {
                 true,
             ));
         }
-        body = body.child(
-            Button::new("refresh-releases", "Refresh releases", Variant::Secondary).render(
-                Some(&self.scroll),
-                window,
-                cx,
-                |this, window, cx| {
-                    this.request("releases", None, cx);
-                    window.focus(&this.back, cx);
-                },
-            ),
-        );
-        for (i, choice) in self.choices.clone().into_iter().enumerate() {
-            let label = format!(
-                "{}{}",
-                if self.selected.as_ref() == Some(&choice) {
-                    "Selected account: "
-                } else {
-                    "Account: "
-                },
-                choice
-            );
-            body = body.child(
-                Button::new(
-                    SharedString::from(format!("release-account-{i}")),
-                    label,
-                    Variant::Ghost,
-                )
-                .render(Some(&self.scroll), window, cx, move |this, window, cx| {
-                    this.clear();
-                    this.selected = Some(choice.clone());
-                    this.request("releases", None, cx);
-                    window.focus(&this.back, cx);
-                }),
-            );
-        }
+        body = body.when(self.error.is_some(), |body| {
+            body.child(
+                Button::new("retry-releases", "Retry", Variant::Secondary).render(
+                    Some(&self.scroll),
+                    window,
+                    cx,
+                    |this, window, cx| {
+                        this.request("releases", None, cx);
+                        window.focus(&this.back, cx);
+                    },
+                ),
+            )
+        });
         let detail = self.surface["detail"].clone();
         if detail.is_object() {
             body = body.child(

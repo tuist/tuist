@@ -639,3 +639,7 @@
 "Shared settings for your organizations." = "Shared settings for your organizations.";
 "Organizations from your signed-in accounts appear here." = "Organizations from your signed-in accounts appear here.";
 "Workspace" = "Workspace";
+"Sending…" = "Sending…";
+"Retry sending message" = "Retry sending message";
+"Conversation" = "Conversation";
+"The message could not be prepared." = "The message could not be prepared.";

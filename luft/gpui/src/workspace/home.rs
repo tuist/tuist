@@ -196,16 +196,17 @@ impl HomePanel {
 impl Render for HomePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(window.appearance(), cx);
-        let compact = window.viewport_size().width < px(600.);
         let mut body = div()
             .id("home")
             .w_full()
             .max_w(px(780.))
-            .px(if compact { px(24.) } else { px(48.) })
-            .py_8()
+            .px_6()
+            .py_5()
             .flex()
             .flex_col()
-            .gap_6()
+            .gap_5()
+            .text_sm()
+            .line_height(gpui::relative(1.4))
             .text_color(theme.text)
             .when(self.session.is_none(), |body| {
                 body.child(
@@ -218,43 +219,37 @@ impl Render for HomePanel {
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(px(34.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(gpui::text!("Your briefing")),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.text_muted)
-                            .child(gpui::text!("A little context. A clear next step.")),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
                     .items_center()
-                    .flex_wrap()
+                    .justify_between()
                     .gap_2()
-                    .text_xs()
-                    .text_color(theme.text_muted)
-                    .child(gpui::text!(
-                        self.data
-                            .as_ref()
-                            .and_then(|data| data["snapshot"]["generated_at"].as_str())
-                            .map(|time| format!("Updated {time}"))
-                            .unwrap_or_else(|| "Your threads, in perspective".into())
-                    ))
                     .child(
-                        Button::new("refresh-home", "Refresh", Variant::Ghost)
-                            .enabled(!self.busy)
-                            .render(Some(&self.scroll), window, cx, |this, _, cx| {
-                                this.request(true, cx)
-                            }),
-                    ),
+                        div()
+                            .text_base()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(gpui::text!("Needs your attention")),
+                    )
+                    .when(
+                        self.data.as_ref().is_some_and(|data| {
+                            data["status"] == "refreshing" && !data["snapshot"].is_null()
+                        }),
+                        |row| {
+                            row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .child(gpui::text!("Updating…")),
+                            )
+                        },
+                    )
+                    .when(self.failed, |row| {
+                        row.child(
+                            Button::new("retry-home", "Retry", Variant::Ghost)
+                                .enabled(!self.busy)
+                                .render(Some(&self.scroll), window, cx, |this, _, cx| {
+                                    this.request(true, cx)
+                                }),
+                        )
+                    }),
             );
         if let Some(data) = &self.data {
             if data["reason"] == "sign_in_required" {
@@ -262,78 +257,62 @@ impl Render for HomePanel {
             } else if data["status"] == "unavailable" {
                 body = body.child(gpui::text!("Home is unavailable. You may need to connect your ChatGPT subscription in Profile."));
             } else {
-                if data["status"] == "refreshing" {
-                    body = body.child(
-                        div()
-                            .text_sm()
-                            .text_color(theme.text_muted)
-                            .child(gpui::text!("Updating your briefing…")),
-                    );
-                }
                 if let Some(snapshot) = data.get("snapshot").filter(|v| !v.is_null()) {
                     let briefing = &snapshot["briefing"];
-                    if !briefing["lead"].is_null() {
-                        let row = &briefing["lead"];
+                    let asks: Vec<_> = std::iter::once(&briefing["lead"])
+                        .filter(|row| !row.is_null())
+                        .chain(briefing["asks"].as_array().into_iter().flatten())
+                        .collect();
+                    if asks.is_empty() {
                         body = body.child(
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap_4()
-                                .border_l_2()
-                                .border_color(theme.accent)
-                                .pl_5()
-                                .py_2()
-                                .child(
-                                    div()
-                                        .text_sm()
-                                        .text_color(theme.text_muted)
-                                        .child(gpui::text!("Needs you")),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(if compact { 25. } else { 30. }))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .child(gpui::text!(
-                                            row["title"].as_str().unwrap_or_default().to_owned()
-                                        )),
-                                )
-                                .child(div().text_base().text_color(theme.text_muted).child(
+                                .gap_1()
+                                .child(gpui::text!(if data["status"] == "refreshing" {
+                                    "Checking for requests…"
+                                } else {
+                                    "No requests surfaced"
+                                }))
+                                .child(div().text_sm().text_color(theme.text_muted).child(
                                     gpui::text!(
-                                        row["summary"].as_str().unwrap_or_default().to_owned()
+                                        "Based on the recent thread conversations checked."
                                     ),
-                                ))
-                                .child(div().flex().child(self.thread_action(
-                                    row,
-                                    0,
-                                    "Open thread".into(),
-                                    Variant::Secondary,
-                                    window,
-                                    cx,
-                                ))),
+                                )),
                         );
                     }
-                    let mut index = 1;
-                    for (key, heading) in [("asks", "Also needs you"), ("updates", "Worth knowing")]
-                    {
-                        let rows = briefing[key].as_array().cloned().unwrap_or_default();
+                    let ask_count = asks.len();
+                    for (rows, heading) in [
+                        (asks, None),
+                        (
+                            briefing["updates"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .collect(),
+                            Some("For your information"),
+                        ),
+                    ] {
                         if rows.is_empty() {
                             continue;
                         }
-                        let mut section = div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .pt_5()
-                            .border_t_1()
-                            .border_color(theme.border)
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.text_muted)
-                                    .child(gpui::text!(heading)),
-                            );
-                        for row in rows {
+                        let mut section = div().flex().flex_col().gap_3().when_some(
+                            heading,
+                            |section, heading| {
+                                section
+                                    .pt_4()
+                                    .border_t_1()
+                                    .border_color(theme.border)
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(theme.text_muted)
+                                            .child(gpui::text!(heading)),
+                                    )
+                            },
+                        );
+                        for (index, row) in rows.into_iter().enumerate() {
                             section = section.child(
                                 div()
                                     .flex()
@@ -341,8 +320,8 @@ impl Render for HomePanel {
                                     .gap_1()
                                     .child(
                                         self.thread_action(
-                                            &row,
-                                            index,
+                                            row,
+                                            index + if heading.is_some() { ask_count } else { 0 },
                                             row["title"].as_str().unwrap_or_default().to_owned(),
                                             Variant::Ghost,
                                             window,
@@ -351,7 +330,7 @@ impl Render for HomePanel {
                                         .px_0()
                                         .h_auto()
                                         .py_1()
-                                        .when(key == "asks", |button| {
+                                        .when(heading.is_none(), |button| {
                                             button.font_weight(FontWeight::MEDIUM)
                                         }),
                                     )
@@ -361,31 +340,18 @@ impl Render for HomePanel {
                                         ),
                                     )),
                             );
-                            index += 1;
                         }
                         body = body.child(section);
                     }
-                    if snapshot["items"]
-                        .as_array()
-                        .is_none_or(|rows| rows.is_empty())
-                    {
-                        body = body.child(div().py_6().flex().flex_col().gap_3()
-                            .child(div().text_xl().child(gpui::text!("A quiet moment")))
-                            .child(div().text_sm().text_color(theme.text_muted).child(gpui::text!(
-                                "No highlights in this snapshot. Your threads may still need attention."
-                            ))));
-                    }
                 } else {
-                    body = body.child(gpui::text!(
-                        "Your Home is being prepared. Check back shortly."
-                    ));
+                    body = body.child(gpui::text!("Checking your conversations…"));
                 }
             }
         } else {
             body = body.child(gpui::text!(if self.failed {
-                "Home needs a connection. Refresh to try again."
+                "Couldn't load Home. Check your connection and retry."
             } else {
-                "Loading Home…"
+                "Checking your conversations…"
             }));
         }
         let _ = &self.activation;
@@ -475,4 +441,46 @@ pub fn run_preview(state: String) {
         })).expect("open Home preview");
         cx.activate(true);
     });
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    use super::*;
+    use gpui::{KeyUpEvent, Keystroke, TestAppContext};
+
+    #[gpui::test]
+    fn keyboard_opens_requests_before_informational_updates(cx: &mut TestAppContext) {
+        cx.update(crate::keyboard::init);
+        let rows = serde_json::json!([
+            {"title":"An update", "summary":"Background information", "priority":"worth_knowing", "path":"/threads/00000000-0000-0000-0000-000000000001"},
+            {"title":"Review a change", "summary":"Your review is requested", "priority":"needs_you", "path":"/threads/00000000-0000-0000-0000-000000000002"},
+            {"title":"Answer a question", "summary":"Your answer is requested", "priority":"needs_you", "path":"/threads/00000000-0000-0000-0000-000000000003"}
+        ]);
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let navigation = cx.new(|_| Navigation::default());
+            let mut panel = HomePanel::build(None, None, navigation, window, cx);
+            panel.data = Some(serde_json::json!({"status":"ready", "snapshot":{"briefing":home::briefing(rows.as_array().unwrap())}}));
+            panel
+        });
+        cx.update(|window, _| window.activate_window());
+        for expected in [
+            "00000000-0000-0000-0000-000000000002",
+            "00000000-0000-0000-0000-000000000003",
+            "00000000-0000-0000-0000-000000000001",
+        ] {
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.update(|window, cx| window.focus_next(cx));
+            cx.simulate_keystrokes("enter");
+            cx.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse("enter").unwrap(),
+            });
+            panel.read_with(cx, |panel, cx| {
+                assert_eq!(
+                    panel.navigation.read(cx).luft.thread_id.as_deref(),
+                    Some(expected)
+                );
+            });
+        }
+    }
 }

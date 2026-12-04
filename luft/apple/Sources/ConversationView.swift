@@ -18,6 +18,7 @@ struct AppMessage: Decodable, Identifiable {
     /// A reply the server doesn't have yet: `offline` until the core sends
     /// it, or `failed` once the server refused it.
     var send_state: String?
+    var request_id: String?
 
     var createdDate: Date? {
         guard let createdAt else { return nil }
@@ -234,6 +235,7 @@ struct StartConversationView: View {
     @State private var content = ""
     @State private var attachments: [PromptAttachment] = []
     @State private var starting = false
+    @State private var outgoing: OutgoingMessage?
     @State private var error: String?
     @State private var request: Task<Void, Never>?
     @FocusState private var focused: Bool
@@ -278,11 +280,16 @@ struct StartConversationView: View {
         /// The iPhone's default chat screen: nothing is open yet, and sending starts a conversation.
         private var layout: some View {
             VStack(spacing: 12) {
-                Image("TuistRoundedIcon").resizable().frame(width: 56, height: 56).accessibilityHidden(true)
-                Text("Big things start here").font(.title2.weight(.semibold)).foregroundStyle(Noora.labelPrimary)
-                Text("Ask a question, explore an idea, or solve a problem with Tuist.")
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(Noora.labelSecondary)
+                if let outgoing, let message = outgoing.decode(AppMessage.self) {
+                    MessageRow(message: message) { _ in }
+                    OutgoingMessageStatus(failed: outgoing.failed) { request = Task { await start(retry: true) } }
+                } else {
+                    Image("TuistRoundedIcon").resizable().frame(width: 56, height: 56).accessibilityHidden(true)
+                    Text("Big things start here").font(.title2.weight(.semibold)).foregroundStyle(Noora.labelPrimary)
+                    Text("Ask a question, explore an idea, or solve a problem with Tuist.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Noora.labelSecondary)
+                }
             }
             .padding(32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -299,7 +306,7 @@ struct StartConversationView: View {
                             .padding(.horizontal, 12)
                     }
                     ReplyComposer(
-                        reply: $content, disabled: false, sending: starting, voice: voice, mentions: mentions,
+                        reply: $content, disabled: outgoing != nil, sending: starting, voice: voice, mentions: mentions,
                         placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments, promptClient: client
                     ) { request = Task { await start() } }
                 }
@@ -323,10 +330,46 @@ struct StartConversationView: View {
         }
     #else
         private var layout: some View {
+            Group {
+                if let outgoing, let message = outgoing.decode(AppMessage.self) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 12) {
+                                MessageRow(message: message) { _ in }
+                                OutgoingMessageStatus(failed: outgoing.failed) { request = Task { await start(retry: true) } }
+                            }
+                            .padding()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if let error {
+                            Text(verbatim: error).font(.caption).foregroundStyle(Noora.labelDestructive).padding(.horizontal)
+                        }
+                        ReplyComposer(
+                            reply: $content, disabled: true, sending: starting, voice: voice, mentions: mentions,
+                            focus: $focused, attachments: $attachments
+                        ) {}
+                        .padding()
+                    }
+                    .frame(width: 640, height: 480)
+                    .background(Noora.backgroundPrimary)
+                } else {
+                    composeForm
+                }
+            }
+            .navigationTitle(outgoing == nil ? String(localized: "New conversation") : String(localized: "Conversation"))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.disabled(starting)
+                }
+            }
+            .interactiveDismissDisabled(starting)
+        }
+
+        private var composeForm: some View {
             Form {
                 Section {
                     ReplyComposer(
-                        reply: $content, disabled: false, sending: starting, voice: voice, mentions: mentions,
+                        reply: $content, disabled: outgoing != nil, sending: starting, voice: voice, mentions: mentions,
                         placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments, promptClient: client
                     ) { request = Task { await start() } }
                 } footer: {
@@ -342,13 +385,6 @@ struct StartConversationView: View {
             }
             .formStyle(.grouped)
             .frame(width: 480, height: 320)
-            .navigationTitle("New conversation")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(starting)
-                }
-            }
-            .interactiveDismissDisabled(starting)
         }
     #endif
 
@@ -374,16 +410,24 @@ struct StartConversationView: View {
         voice.begin()
     }
 
-    private func start() async {
+    private func start(retry: Bool = false) async {
         guard !starting, !voice.busy,
-              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
+              retry || (outgoing == nil && (!content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)) else { return }
         starting = true
         defer { starting = false }
         let generation = client.view.generation
         let revision = client.view.navigation.revision
         do {
-            var args: [String: Any] = ["content": content, "attachments": attachments.map(\.payload)]
-            if let runner { args["runner_id"] = runner }
+            if !retry {
+                var args: [String: Any] = ["content": content, "attachments": attachments.map(\.payload)]
+                if let runner { args["runner_id"] = runner }
+                outgoing = try OutgoingMessage(args)
+                content = ""
+                attachments = []
+            }
+            guard let args = outgoing?.args else { return }
+            outgoing?.failed = false
+            error = nil
             let thread = try await client.conversation("start_thread", args)
             guard !Task.isCancelled, generation == client.view.generation,
                   revision == client.view.navigation.revision else { return }
@@ -395,6 +439,7 @@ struct StartConversationView: View {
             dismiss()
         } catch {
             guard !Task.isCancelled else { return }
+            outgoing?.failed = true
             self.error = error.localizedDescription
         }
     }
@@ -416,6 +461,7 @@ struct ConversationView: View {
     @State private var attachments: [PromptAttachment] = []
     @FocusState private var replyFocused: Bool
     @State private var sending = false
+    @State private var outgoing: OutgoingMessage?
     @State private var error: String?
     @State private var showingPrompts = false
     @State private var retryingWorkspace = false
@@ -448,7 +494,12 @@ struct ConversationView: View {
     private var messages: [AppMessage] {
         let latest = thread?.messages ?? []
         let ids = Set(latest.map(\.id))
-        return older.filter { !ids.contains($0.id) } + latest
+        var all = older.filter { !ids.contains($0.id) } + latest
+        if let outgoing, let message = outgoing.decode(AppMessage.self),
+           !all.contains(where: { $0.request_id == message.request_id || $0.id == message.id }) {
+            all.append(message)
+        }
+        return all
     }
 
     /// The title pill's second line: the repository and the run's state, like Amp's folder and model.
@@ -554,6 +605,10 @@ struct ConversationView: View {
                 }
             }
             .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: atLatest)
+            .onChange(of: outgoing?.args["request_id"] as? String) { _, id in
+                guard id != nil else { return }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
+            }
             .onChange(of: thread?.messages.last?.id) { previous, _ in
                 // The first messages open at the end through the scroll view's initial offset:
                 // scrolling the lazy stack before it has measured its rows left it at a stale offset.
@@ -646,7 +701,10 @@ struct ConversationView: View {
                             .padding(.trailing, 4)
                     #endif
                 }
-                ReplyComposer(reply: $reply, disabled: thread?.working != false || thread?.reauthorization_required == true || retryingWorkspace, sending: sending, voice: voice, mentions: mentions, focus: $replyFocused, attachments: $attachments) {
+                if let outgoing {
+                    OutgoingMessageStatus(failed: outgoing.failed) { Task { await send(retry: true) } }
+                }
+                ReplyComposer(reply: $reply, disabled: outgoing != nil || thread?.working != false || thread?.reauthorization_required == true || retryingWorkspace, sending: sending, voice: voice, mentions: mentions, focus: $replyFocused, attachments: $attachments) {
                     Task { await send() }
                 }
             }
@@ -969,19 +1027,31 @@ struct ConversationView: View {
     }
 
     /// Sends the composer's text.
-    private func send() async {
+    private func send(retry: Bool = false) async {
         let text = reply
         guard !sending, !voice.busy, thread?.working == false,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
+              retry || (outgoing == nil && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)) else { return }
         sending = true
         defer { sending = false }
         followSent = true
+        let generation = client.view.generation
         do {
-            show(try await client.conversation("send_message", ["id": id, "content": text, "attachments": attachments.map(\.payload)]))
-            reply = ""
-            attachments = []
+            if !retry {
+                outgoing = try OutgoingMessage(["id": id, "content": text, "attachments": attachments.map(\.payload)])
+                reply = ""
+                attachments = []
+            }
+            guard let args = outgoing?.args else { return }
+            outgoing?.failed = false
+            error = nil
+            let result = try await client.conversation("send_message", args)
+            guard generation == client.view.generation else { return }
+            outgoing = nil
+            show(result)
             error = nil
         } catch {
+            guard generation == client.view.generation else { return }
+            outgoing?.failed = true
             followSent = false
             self.error = error.localizedDescription
         }

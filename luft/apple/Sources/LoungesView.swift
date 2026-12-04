@@ -31,6 +31,7 @@ struct LoungeMessage: Decodable, Identifiable {
     let author: LoungePerson?
     let mine: Bool
     let inserted_at: String?
+    var request_id: String?
 
     var date: Date? { inserted_at.flatMap { ISO8601DateFormatter().date(from: $0) } }
 }
@@ -312,6 +313,7 @@ struct LoungeConversationView: View {
     @State private var loadingOlder = false
     @State private var reply = ""
     @State private var sending = false
+    @State private var outgoing: OutgoingMessage?
     @State private var error: String?
     @State private var atLatest = true
     @State private var voice = VoiceInput()
@@ -325,7 +327,12 @@ struct LoungeConversationView: View {
     private var messages: [LoungeMessage] {
         let latest = lounge?.messages ?? []
         let ids = Set(latest.map(\.id))
-        return older.filter { !ids.contains($0.id) } + latest
+        var all = older.filter { !ids.contains($0.id) } + latest
+        if let outgoing, let message = outgoing.decode(LoungeMessage.self),
+           !all.contains(where: { $0.request_id == message.request_id || $0.id == message.id }) {
+            all.append(message)
+        }
+        return all
     }
 
     private var hasOlder: Bool {
@@ -361,6 +368,10 @@ struct LoungeConversationView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .defaultScrollAnchor(.bottom)
+            .onChange(of: outgoing?.args["request_id"] as? String) { _, id in
+                guard id != nil else { return }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
+            }
             .onChange(of: lounge?.messages?.last?.id) { _, _ in
                 guard atLatest else { return }
                 withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
@@ -371,7 +382,10 @@ struct LoungeConversationView: View {
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
                 if !inviting.isEmpty, let lounge { inviteBanner(lounge) }
-                ReplyComposer(reply: $reply, disabled: lounge == nil, sending: sending, voice: voice,
+                if let outgoing {
+                    OutgoingMessageStatus(failed: outgoing.failed) { Task { await send(retry: true) } }
+                }
+                ReplyComposer(reply: $reply, disabled: lounge == nil || outgoing != nil, sending: sending, voice: voice,
                               mentions: mentions, place: lounge?.title) {
                     Task { await send() }
                 }
@@ -498,18 +512,31 @@ struct LoungeConversationView: View {
         }
     }
 
-    private func send() async {
+    private func send(retry: Bool = false) async {
         let text = reply
-        guard !sending, !voice.busy, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard !sending, !voice.busy,
+              retry || (outgoing == nil && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) else { return }
         sending = true
         defer { sending = false }
         let absent = mentions?.state.invite ?? []
+        let generation = client.view.generation
         do {
-            show(try await client.lounge("send_lounge_message", ["id": id, "content": text]))
-            reply = ""
+            if !retry {
+                outgoing = try OutgoingMessage(["id": id, "content": text])
+                reply = ""
+            }
+            guard let args = outgoing?.args else { return }
+            outgoing?.failed = false
+            error = nil
+            let result = try await client.lounge("send_lounge_message", args)
+            guard generation == client.view.generation else { return }
+            outgoing = nil
+            show(result)
             inviting = absent
             error = nil
         } catch {
+            guard generation == client.view.generation else { return }
+            outgoing?.failed = true
             self.error = error.localizedDescription
         }
     }

@@ -699,9 +699,17 @@ defmodule LuftServer.Threads.Host do
         {:error,
          "This thread already works on another repository. Start a new thread for this one."}
 
-      {:error, reason} when reason in [:repository_access_denied, :github_identity_missing] ->
+      {:error, :github_identity_missing} ->
         {:error,
-         "The thread's owner cannot read this repository on GitHub, or has not linked a GitHub identity."}
+         "The thread's owner has no linked GitHub identity. The account's GitHub App installation is not a personal GitHub connection. In Luft, the owner can open their profile menu, choose Connect GitHub, and authorize with the same verified email as their Luft account, then retry checkout. Retrying before connecting cannot resolve this refusal."}
+
+      {:error, :repository_access_denied} ->
+        {:error,
+         "GitHub reports that the thread's owner's linked GitHub account cannot read this repository. The owner needs repository access on GitHub before retrying checkout; the account's GitHub App installation alone does not grant personal access."}
+
+      {:error, :repository_access_unavailable} ->
+        {:error,
+         "The thread owner's GitHub repository permission could not be verified. This does not establish missing access or a missing GitHub connection. Try again when GitHub's permission check is available."}
 
       {:error, :repository_too_large} ->
         {:error, "This repository is too large to check out."}

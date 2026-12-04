@@ -90,8 +90,13 @@ impl Lounges {
                 if content.len() > 16_000 {
                     return Err("Message is too long");
                 }
+                let request_id = match args["request_id"].as_str() {
+                    Some(id) if crate::request::is_uuid(id) => id.to_owned(),
+                    Some(_) => return Err("Invalid request ID"),
+                    None => self.request_id(&format!("{server}\n{handle}\n{id}\n{content}")),
+                };
                 let body = json!({
-                    "request_id": self.request_id(&format!("{server}\n{handle}\n{id}\n{content}")),
+                    "request_id": request_id,
                     "content": content,
                 });
                 let mut lounge = request("POST", url(&format!("{id}/messages")), Some(body))?;
@@ -460,6 +465,32 @@ mod tests {
             transport.requests[0].1,
             format!("https://tuist.dev/api/accounts/tuist/lounges/{ID}/messages")
         );
+    }
+
+    #[test]
+    fn a_prepared_lounge_send_keeps_its_identity_across_client_recreation() {
+        let pending = crate::compose::compose(&json!({"submission":{"id":ID,"content":"Hello"}}));
+        let mut transport = recorder(vec![
+            (500, json!({})),
+            (200, json!({"kind":"lounge","name":"general","messages":[]})),
+        ]);
+        for _ in 0..2 {
+            let _ = Lounges::new().call(
+                &server(),
+                "tuist",
+                true,
+                "send_lounge_message",
+                &pending["args"],
+                &mut transport,
+            );
+        }
+        assert_eq!(transport.requests.len(), 2);
+        for request in transport.requests {
+            assert_eq!(
+                request.2.unwrap()["request_id"],
+                pending["args"]["request_id"]
+            );
+        }
     }
 
     #[test]

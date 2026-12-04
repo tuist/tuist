@@ -16,6 +16,7 @@ async-channel = "2"
 getrandom.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false }
 reqwest.workspace = true
 rustls.workspace = true
 serde.workspace = true
