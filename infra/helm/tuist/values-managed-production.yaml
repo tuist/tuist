@@ -2590,6 +2590,9 @@ sandboxes:
   # Paused Orbs otherwise pile up on their nodes over a working day; a resume
   # after four hours cold boots from the archive instead.
   archiveAfterHours: 4
+  # Upload after 15 idle minutes, keeping the jail as a cache that disk
+  # pressure, CI or a placement can drop without waiting for an upload.
+  archiveCacheAfterMinutes: 15
   networkPolicy:
     # Amp Orb archives go to the in-rack shard-storage release.
     archiveStoreEgress: true
