@@ -100,7 +100,7 @@ msgstr ""
 msgid "Connection successful"
 msgstr ""
 
-#: lib/tuist_web/live/sso_login_live.ex:116
+#: lib/tuist_web/live/sso_login_live.ex:124
 #, elixir-autogen, elixir-format
 msgid "Contact us"
 msgstr ""
@@ -119,15 +119,15 @@ msgstr ""
 msgid "Dashboard"
 msgstr ""
 
-#: lib/tuist_web/live/user_login_live.ex:274
+#: lib/tuist_web/live/user_login_live.ex:278
 #, elixir-autogen, elixir-format
 msgid "Don't have an account?"
 msgstr ""
 
-#: lib/tuist_web/live/sso_login_live.ex:99
+#: lib/tuist_web/live/sso_login_live.ex:107
 #: lib/tuist_web/live/user_confirmation_instructions_live.ex:72
 #: lib/tuist_web/live/user_forgot_password_live.ex:53
-#: lib/tuist_web/live/user_login_live.ex:191
+#: lib/tuist_web/live/user_login_live.ex:195
 #: lib/tuist_web/live/user_registration_live.ex:182
 #, elixir-autogen, elixir-format
 msgid "Email address"
@@ -143,7 +143,7 @@ msgstr ""
 msgid "Explore Tuist features like binary caching and selective testing to speed up your development."
 msgstr ""
 
-#: lib/tuist_web/live/user_login_live.ex:225
+#: lib/tuist_web/live/user_login_live.ex:229
 #, elixir-autogen, elixir-format
 msgid "Forgot password?"
 msgstr ""
@@ -169,31 +169,31 @@ msgstr ""
 msgid "Instantly share your app using a URL."
 msgstr ""
 
-#: lib/tuist_web/live/sso_login_live.ex:111
+#: lib/tuist_web/live/sso_login_live.ex:119
 #, elixir-autogen, elixir-format
 msgid "Interested in SSO?"
 msgstr ""
 
-#: lib/tuist_web/live/user_login_live.ex:218
+#: lib/tuist_web/live/user_login_live.ex:222
 #, elixir-autogen, elixir-format
 msgid "Keep me logged in"
 msgstr ""
 
-#: lib/tuist_web/live/sso_login_live.ex:107
+#: lib/tuist_web/live/sso_login_live.ex:115
 #: lib/tuist_web/live/user_login_live.ex:22
-#: lib/tuist_web/live/user_login_live.ex:241
+#: lib/tuist_web/live/user_login_live.ex:245
 #: lib/tuist_web/live/user_registration_live.ex:245
 #, elixir-autogen, elixir-format
 msgid "Log in"
 msgstr ""
 
-#: lib/tuist_web/live/sso_login_live.ex:82
+#: lib/tuist_web/live/sso_login_live.ex:90
 #: lib/tuist_web/live/user_login_live.ex:56
 #, elixir-autogen, elixir-format
 msgid "Log in to Tuist"
 msgstr ""
 
-#: lib/tuist_web/live/sso_login_live.ex:84
+#: lib/tuist_web/live/sso_login_live.ex:92
 #, elixir-autogen, elixir-format
 msgid "Log in to your enterprise account via SSO"
 msgstr ""
@@ -214,7 +214,7 @@ msgstr ""
 msgid "OR"
 msgstr ""
 
-#: lib/tuist_web/live/user_login_live.ex:203
+#: lib/tuist_web/live/user_login_live.ex:207
 #: lib/tuist_web/live/user_registration_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "Password"
@@ -257,7 +257,7 @@ msgstr ""
 msgid "Selective testing"
 msgstr ""
 
-#: lib/tuist_web/live/user_login_live.ex:279
+#: lib/tuist_web/live/user_login_live.ex:283
 #: lib/tuist_web/live/user_registration_live.ex:234
 #: lib/tuist_web/live/user_registration_live.ex:316
 #, elixir-autogen, elixir-format
@@ -282,7 +282,7 @@ msgstr ""
 #: lib/tuist_web/controllers/integration_installation_html/show.html.heex:4
 #: lib/tuist_web/live/choose_username_live.ex:56
 #: lib/tuist_web/live/device_codes_success_live.ex:20
-#: lib/tuist_web/live/sso_login_live.ex:76
+#: lib/tuist_web/live/sso_login_live.ex:84
 #: lib/tuist_web/live/user_confirmation_instructions_live.ex:16
 #: lib/tuist_web/live/user_confirmation_live.ex:16
 #: lib/tuist_web/live/user_forgot_password_live.ex:24
@@ -425,7 +425,7 @@ msgstr ""
 msgid "and"
 msgstr ""
 
-#: lib/tuist_web/live/user_login_live.ex:269
+#: lib/tuist_web/live/user_login_live.ex:273
 #, elixir-autogen, elixir-format
 msgid "Log in as test user"
 msgstr ""
@@ -435,12 +435,12 @@ msgstr ""
 msgid "Choose a username for your account"
 msgstr ""
 
-#: lib/tuist_web/live/user_login_live.ex:125
+#: lib/tuist_web/live/user_login_live.ex:129
 #, elixir-autogen, elixir-format
 msgid "Log in with SSO"
 msgstr ""
 
-#: lib/tuist_web/live/sso_login_live.ex:61
+#: lib/tuist_web/live/sso_login_live.ex:69
 #, elixir-autogen, elixir-format
 msgid "No SSO organization is configured for this email. Check the address and ask your organization admin to verify the SSO domain setup."
 msgstr ""
@@ -717,7 +717,7 @@ msgstr ""
 msgid "You need administrator access to connect an integration."
 msgstr ""
 
-#: lib/tuist_web/live/sso_login_live.ex:50
+#: lib/tuist_web/live/sso_login_live.ex:58
 #, elixir-autogen, elixir-format
 msgid "Multiple organizations use this login domain. Use your organization's SSO sign-in link or ask an administrator to verify the domain with DNS."
 msgstr ""
@@ -888,7 +888,7 @@ msgstr ""
 msgid "Adding the passkey was cancelled."
 msgstr ""
 
-#: lib/tuist_web/live/user_login_live.ex:146
+#: lib/tuist_web/live/user_login_live.ex:150
 #, elixir-autogen, elixir-format
 msgid "Log in with a passkey"
 msgstr ""
@@ -898,7 +898,7 @@ msgstr ""
 msgid "Passkey name"
 msgstr ""
 
-#: lib/tuist_web/live/user_login_live.ex:155
+#: lib/tuist_web/live/user_login_live.ex:159
 #, elixir-autogen, elixir-format
 msgid "Passkey sign-in was cancelled."
 msgstr ""
@@ -925,7 +925,7 @@ msgid "The passkey could not be added. Try again."
 msgstr ""
 
 #: lib/tuist_web/controllers/user_mfa_html/challenge.html.heex:32
-#: lib/tuist_web/live/user_login_live.ex:157
+#: lib/tuist_web/live/user_login_live.ex:161
 #, elixir-autogen, elixir-format
 msgid "The passkey could not be used. Try again."
 msgstr ""

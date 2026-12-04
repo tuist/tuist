@@ -34,7 +34,7 @@ Agents can select an account through [Tuist MCP](https://tuist.dev/mcp): authent
 
 Connect the provider using the [Runners guide](/en/docs-markdown/guides/features/runners), choose a profile, and move one representative job. Creating a profile does not install or authorize the CI provider; provider consent and billed job execution require the account owner's approval. Verify the actual job through `list_runner_jobs` and `get_runner_job`, rather than treating a saved profile as activation.
 
-For a team-level evaluation of migration, capacity, security, or commercial fit, [talk to us](https://cal.tuist.dev/team/tuist/tuist). You can also start directly without a sales call.
+For a team-level evaluation of migration, capacity, security, or commercial fit, [talk to us](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-runners). You can also start directly without a sales call.
 
 Compare queue time, time to a successful result, total billed usage, and operating effort before moving more jobs. Include cold and repeat runs, failures, retries, and [all workflow costs](/marketing-markdown/solutions/ci-costs). Faster machines do not remove unnecessary work: use [Build Insights](/en/docs-markdown/guides/features/build-insights), caching, and [Tests](/marketing-markdown/tests) to improve the workload alongside or after the runner pilot.
 

@@ -17,7 +17,7 @@ Choose the first step that fits your team's bottleneck. Neither path requires re
 
 Use [Build Insights](/en/docs-markdown/guides/features/build-insights) and [Test Insights](/en/docs-markdown/guides/features/test-insights) to investigate unnecessary work alongside either path. These tools inform project changes; they do not automatically optimize it. Compare [total workflow costs](/marketing-markdown/solutions/ci-costs), including execution and Tuist's own charges, rather than assuming a faster job means a smaller bill.
 
-For a team-level evaluation of migration, capacity, security, or commercial fit, [talk to us](https://cal.tuist.dev/team/tuist/tuist). A call is optional; both adoption paths remain self-serve.
+For a team-level evaluation of migration, capacity, security, or commercial fit, [talk to us](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-home). A call is optional; both adoption paths remain self-serve.
 
 ## Sandboxes for coding agents
 
@@ -57,7 +57,7 @@ Keep the build systems that fit the organization and use one productivity platfo
 
 - [Xcode](/marketing-markdown/build-systems/xcode): shared compilation outputs and build/test evidence; generated-project features remain a separate path.
 - [Gradle](/marketing-markdown/build-systems/gradle): shared cacheable task outputs and task/test insights.
-- [Bazel](/marketing-markdown/build-systems/bazel): remote action caching, Linux remote execution for enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist) to enable it), and build/test reporting.
+- [Bazel](/marketing-markdown/build-systems/bazel): remote action caching, Linux remote execution for enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-home) to enable it), and build/test reporting.
 - [Mix / Elixir](/marketing-markdown/build-systems/elixir): compiled dependency caching, compilation insights, ExUnit history, flaky detection, and test sharding.
 - [Rust / Cargo](/en/docs-markdown/guides/get-started/rust-project): native Cargo build/test reporting, flaky detection and quarantine, target-level sharding, and [compilation caching](/en/docs-markdown/guides/features/cache/rust) with same-machine reuse. The cache guide covers platform requirements and supported compilations.
 - [Bazel vs Gradle](/marketing-markdown/build-systems/bazel-vs-gradle): how the two differ, where each fits, and how teams run both.
