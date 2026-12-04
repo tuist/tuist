@@ -84,6 +84,12 @@ const hooks = {
   PlaceCursorAtEnd: lazyHook(() =>
     import("noora/hooks/hooks.js").then(({ PlaceCursorAtEnd }) => ({ default: PlaceCursorAtEnd })),
   ),
+  NooraNumberStepper: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraNumberStepper }) => ({ default: NooraNumberStepper })),
+  ),
+  NooraFilterValueForm: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterValueForm }) => ({ default: NooraFilterValueForm })),
+  ),
   BuildTimeline: lazyHook(() => import("../app/js/BuildTimeline.js")),
   ...colocatedHooks,
 };

@@ -83,7 +83,8 @@ defmodule TuistWeb.GradleTasksLiveTest do
     path = "/#{organization.account.name}/#{project.name}/builds/tasks"
     {:ok, view, _} = live(conn, path <> "?filter_git_branch_op=%3D%3D&filter_git_branch_val=main")
     html = render_async(view, 3000)
-    refute has_element?(view, "[data-part=table-toolbar] #bottlenecks-filter-dropdown")
+    assert has_element?(view, "[data-part=table-toolbar] #bottlenecks-filter-dropdown [data-part=trigger][disabled]")
+    assert has_element?(view, "#bottlenecks-filter-dropdown-label-portal", "All filters used")
     assert has_element?(view, "[data-part=table-toolbar] #bottlenecks-sort-by")
     assert has_element?(view, "#bottlenecks-sort-by-label-portal", "Cumulative time")
     refute html =~ "observed</span>"
@@ -101,7 +102,8 @@ defmodule TuistWeb.GradleTasksLiveTest do
 
     view |> element("#filter-git_branch-value-popover form") |> render_submit(%{"value" => "missing"})
     assert render_async(view, 3000) =~ "No builds in this period"
-    refute has_element?(view, "[data-part=table-toolbar] #bottlenecks-filter-dropdown")
+    assert has_element?(view, "[data-part=table-toolbar] #bottlenecks-filter-dropdown [data-part=trigger][disabled]")
+    assert has_element?(view, "#bottlenecks-filter-dropdown-label-portal", "All filters used")
     assert has_element?(view, "#git_branch.noora-filter", "missing")
   end
 
@@ -399,7 +401,12 @@ defmodule TuistWeb.GradleTasksLiveTest do
     assert has_element?(view, "#bottlenecks-environment-dropdown-label-portal", "CI")
     assert has_element?(view, "#bottleneck-task_duration [data-part=value]", "1.0s")
     assert has_element?(view, "#git_branch.noora-filter", "main")
-    refute has_element?(view, "[data-part=table-toolbar] #bottlenecks-detail-filter-dropdown")
+
+    assert has_element?(
+             view,
+             "[data-part=table-toolbar] #bottlenecks-detail-filter-dropdown [data-part=trigger][disabled]"
+           )
+
     refute has_element?(view, "[data-part=heading] #bottlenecks-detail-filter-dropdown")
     refute has_element?(view, "#is_ci.noora-filter")
     assert length(Floki.find(Floki.parse_fragment!(render(view)), "#gradle-bottleneck-history tbody tr")) == 1

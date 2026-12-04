@@ -17,6 +17,7 @@ defmodule Noora.Filter do
   - `:type` - Filter type (`:text`, `:number`, or `:option`)
   - `:options` - List of available options (for `:option` type only)
   - `:options_display_names` - Map of option values to display names
+  - `:options_badge_colors` - Map of option values to `Noora.Badge` colors, to show the chosen value as a badge, such as a status
   - `:operator` - Comparison operator (e.g., `:==`, `:=~`, `:<`)
   - `:value` - Current filter value
 
@@ -133,6 +134,7 @@ defmodule Noora.Filter do
 
   use Phoenix.Component
 
+  import Noora.Badge
   import Noora.Button
   import Noora.Dropdown
   import Noora.Icon
@@ -150,8 +152,11 @@ defmodule Noora.Filter do
     - `:type` - Filter type (`:text`, `:number`, or `:option`)
     - `:options` - List of available options (for `:option` type only)
     - `:options_display_names` - Map of option values to display names
+    - `:options_badge_colors` - Map of option values to `Noora.Badge` colors, such as `%{"failure" => "destructive", "success" => "success"}`. An `:option` filter shows its chosen value as a badge, which suits values people recognize by color, such as statuses.
     - `:operator` - Comparison operator (e.g., `:==`, `:=~`, `:<`)
     - `:value` - Current filter value
+    - `:searchable` - Whether the value menu of an `:option` filter has a search box (default `true`)
+    - `:placeholder` - Placeholder of a `:text` filter's value field, such as `"e.g. AppCore"`. Defaults to Enter and the display name, such as \"Enter module\".
     """
     defstruct [
       :id,
@@ -160,9 +165,11 @@ defmodule Noora.Filter do
       :type,
       :options,
       :options_display_names,
+      :options_badge_colors,
       :operator,
       :value,
-      searchable: false
+      :placeholder,
+      searchable: true
     ]
   end
 
@@ -367,6 +374,11 @@ defmodule Noora.Filter do
   attr(:id, :string, required: true, doc: "Unique ID for the dropdown")
   attr(:label, :string, default: "Filter", doc: "Label for the dropdown")
 
+  attr(:all_used_label, :string,
+    default: "All filters used",
+    doc: "Label of the disabled dropdown once every available filter is active"
+  )
+
   attr(:on_select, :string,
     default: "add_filter",
     doc: "Event to trigger when a filter is selected"
@@ -375,24 +387,28 @@ defmodule Noora.Filter do
   attr(:rest, :global, doc: "Additional attributes")
 
   def filter_dropdown(assigns) do
-    filtered_filters = filter_available_filters(assigns.available_filters, assigns.active_filters)
+    assigns =
+      assign(assigns, :filtered_filters, filter_available_filters(assigns.available_filters, assigns.active_filters))
 
-    if Enum.empty?(filtered_filters) do
-      ~H""
-    else
-      assigns = assign(assigns, :filtered_filters, filtered_filters)
-
-      ~H"""
-      <.dropdown id={@id} label={@label} on_select={@on_select} {@rest}>
-        <:icon><.filter /></:icon>
-        <.menu_item
-          :for={filter <- @filtered_filters}
-          value={filter.id}
-          label={filter.display_name}
-        />
-      </.dropdown>
-      """
-    end
+    # Once every filter is active the dropdown stays, disabled, so the
+    # toolbar keeps its shape and says why there is nothing left to add.
+    ~H"""
+    <.dropdown
+      :if={@available_filters != []}
+      id={@id}
+      label={if @filtered_filters == [], do: @all_used_label, else: @label}
+      disabled={@filtered_filters == []}
+      on_select={@on_select}
+      {@rest}
+    >
+      <:icon><.filter /></:icon>
+      <.menu_item
+        :for={filter <- @filtered_filters}
+        value={filter.id}
+        label={filter.display_name}
+      />
+    </.dropdown>
+    """
   end
 
   defp filter_available_filters(available_filters, active_filters) do
@@ -404,7 +420,7 @@ defmodule Noora.Filter do
 
   def active_filter(assigns) do
     ~H"""
-    <div id={@filter.id} class="noora-filter">
+    <div id={@filter.id} class="noora-filter" data-empty={is_nil(@filter.value)}>
       <span data-part="label">{@filter.display_name}</span>
       <div
         :if={length(operators(@filter)) > 1}
@@ -412,22 +428,12 @@ defmodule Noora.Filter do
         phx-hook="NooraDropdown"
         data-part="dropdown"
         data-on-select="update_filter"
+        data-close-on-select
         data-meta-type="change_operator"
         data-meta-payload_filter_id={@filter.id}
+        data-positioning-offset-main-axis={8}
       >
-        <div data-part="trigger">
-          <span data-part="label">
-            {operator_text(@filter.operator)}
-          </span>
-          <div data-part="indicator">
-            <div data-part="indicator-down">
-              <.chevron_down />
-            </div>
-            <div data-part="indicator-up">
-              <.chevron_up />
-            </div>
-          </div>
-        </div>
+        <div data-part="trigger">{operator_text(@filter.operator)}</div>
         <div data-part="positioner">
           <div class="noora-dropdown-content noora-menu-panel" data-part="content">
             <div data-part="items">
@@ -449,24 +455,23 @@ defmodule Noora.Filter do
         phx-hook="NooraDropdown"
         data-part="dropdown"
         data-on-select="update_filter"
+        data-close-on-select
         data-meta-type="change_value"
         data-meta-payload_filter_id={@filter.id}
+        data-positioning-offset-main-axis={8}
+        data-filled={!is_nil(@filter.value)}
       >
-        <div data-part="trigger">
-          <span :if={!is_nil(@filter.value)} data-part="badge">
+        <div data-part="trigger" data-badge={not is_nil(badge_color(@filter, @filter.value))}>
+          <.badge
+            :if={badge_color(@filter, @filter.value)}
+            label={get_display_value(@filter)}
+            color={badge_color(@filter, @filter.value)}
+            style="light-fill"
+            size="medium"
+          />
+          <%= if is_nil(badge_color(@filter, @filter.value)) do %>
             {get_display_value(@filter)}
-          </span>
-          <span :if={is_nil(@filter.value)} data-part="placeholder">
-            Enter value
-          </span>
-          <div data-part="indicator">
-            <div data-part="indicator-down">
-              <.chevron_down />
-            </div>
-            <div data-part="indicator-up">
-              <.chevron_up />
-            </div>
-          </div>
+          <% end %>
         </div>
         <div data-part="positioner">
           <div class="noora-dropdown-content noora-menu-panel" data-part="content">
@@ -481,7 +486,7 @@ defmodule Noora.Filter do
               <.menu_item
                 :for={option <- @filter.options}
                 value={option}
-                label={Map.get(@filter.options_display_names, option, to_string(option))}
+                label={option_label(@filter, option)}
               />
             </div>
           </div>
@@ -492,61 +497,87 @@ defmodule Noora.Filter do
         id={"filter-#{@filter.id}-value-popover"}
         phx-hook="NooraPopover"
         data-part="popover"
+        data-positioning-placement="bottom-start"
+        data-close-on-interact-outside
+        data-close-on-escape
+        data-filled={!is_nil(@filter.value)}
       >
-        <div data-part="trigger">
-          <span :if={!is_nil(@filter.value)} data-part="badge">
-            {get_display_value(@filter)}
-          </span>
-          <span :if={is_nil(@filter.value)} data-part="placeholder">
-            Enter value
-          </span>
-          <div data-part="indicator">
-            <.chevron_down />
-          </div>
-        </div>
+        <div data-part="trigger">{get_display_value(@filter)}</div>
         <div data-part="positioner">
           <div data-part="content">
-            <span>Filter by {@filter.display_name}</span>
-            <form phx-submit="update_filter" autocomplete="off">
+            <%!-- Applying closes the popup, as Cancel does. --%>
+            <form
+              id={"filter-#{@filter.id}-value-form"}
+              phx-hook="NooraFilterValueForm"
+              phx-submit={
+                JS.push("update_filter")
+                |> JS.dispatch("phx:close-popover",
+                  detail: %{id: "filter-#{@filter.id}-value-popover"}
+                )
+              }
+              autocomplete="off"
+            >
               <input type="hidden" name="type" value="change_value" />
               <input type="hidden" name="payload_filter_id" value={@filter.id} />
+              <div
+                :if={@filter.type in [:number, :percentage]}
+                id={"filter-#{@filter.id}-value-stepper"}
+                phx-hook="NooraNumberStepper"
+                data-part="stepper"
+              >
+                <.ghost_button
+                  type="button"
+                  variant="secondary"
+                  size="medium"
+                  data-step="down"
+                  aria-label="Decrease"
+                >
+                  <.minus />
+                </.ghost_button>
+                <div data-part="value">
+                  <input
+                    id={"filter-#{@filter.id}-value-input"}
+                    type="number"
+                    name="value"
+                    value={@filter.value}
+                    placeholder="0"
+                    min="0"
+                    max={if @filter.type == :percentage, do: 100}
+                    step={if @filter.type == :percentage, do: 0.1, else: 1}
+                    aria-label={"Filter by #{@filter.display_name}"}
+                    phx-hook="PlaceCursorAtEnd"
+                  />
+                  <span
+                    id={"filter-#{@filter.id}-value-reels"}
+                    data-part="reels"
+                    phx-update="ignore"
+                    aria-hidden="true"
+                  ></span>
+                </div>
+                <.ghost_button
+                  type="button"
+                  variant="secondary"
+                  size="medium"
+                  data-step="up"
+                  aria-label="Increase"
+                >
+                  <.plus />
+                </.ghost_button>
+              </div>
               <.text_input
+                :if={@filter.type not in [:number, :percentage]}
                 name="value"
                 type="basic"
-                input_type={
-                  case @filter.type do
-                    :number -> "number"
-                    :percentage -> "number"
-                    _ -> nil
-                  end
-                }
-                min={
-                  case @filter.type do
-                    :number -> 0
-                    :percentage -> 0
-                    _ -> nil
-                  end
-                }
-                max={
-                  case @filter.type do
-                    :percentage -> 100
-                    _ -> nil
-                  end
-                }
-                step={
-                  case @filter.type do
-                    :number -> 1
-                    :percentage -> 0.1
-                    _ -> nil
-                  end
-                }
                 value={@filter.value}
+                placeholder={value_placeholder(@filter)}
+                aria-label={"Filter by #{@filter.display_name}"}
                 phx-hook="PlaceCursorAtEnd"
               />
               <div data-part="actions">
                 <.button
                   type="button"
                   variant="secondary"
+                  size="small"
                   label="Cancel"
                   phx-click={
                     JS.dispatch("phx:close-popover",
@@ -554,7 +585,12 @@ defmodule Noora.Filter do
                     )
                   }
                 />
-                <.button type="submit" label="Apply" />
+                <.button
+                  type="submit"
+                  size="small"
+                  label="Apply"
+                  disabled={is_nil(@filter.value) or String.trim(to_string(@filter.value)) == ""}
+                />
               </div>
             </form>
           </div>
@@ -595,6 +631,8 @@ defmodule Noora.Filter do
   def operator_text(:>=), do: "greater than or equal to"
   def operator_text(operator), do: to_string(operator)
 
+  defp get_display_value(%Filter{value: nil}), do: "Enter value"
+
   defp get_display_value(%Filter{type: :option, value: value, options_display_names: display_names})
        when is_map(display_names) and not is_nil(value) do
     # Value could be an atom, integer, or string
@@ -602,4 +640,23 @@ defmodule Noora.Filter do
   end
 
   defp get_display_value(%Filter{value: value}), do: value
+
+  defp option_label(%Filter{options_display_names: display_names}, option) when is_map(display_names),
+    do: Map.get(display_names, option, to_string(option))
+
+  defp option_label(_filter, option), do: to_string(option)
+
+  defp badge_color(%Filter{options_badge_colors: colors}, option) when is_map(colors) and not is_nil(option),
+    do: Map.get(colors, option)
+
+  defp badge_color(_filter, _option), do: nil
+
+  defp value_placeholder(%Filter{placeholder: placeholder}) when is_binary(placeholder), do: placeholder
+
+  # Lowercases the name's first letter unless the name has other capitals,
+  # so "Module" reads "Enter module" and "CI runner" stays as written.
+  defp value_placeholder(%Filter{display_name: name}) do
+    {first, rest} = String.next_grapheme(name)
+    if rest == String.downcase(rest), do: "Enter #{String.downcase(first)}#{rest}", else: "Enter #{name}"
+  end
 end

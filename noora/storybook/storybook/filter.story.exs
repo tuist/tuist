@@ -42,6 +42,7 @@ defmodule TuistWeb.Storybook.Filter do
         type: :option,
         options: [:active, :paused],
         options_display_names: %{active: "Active", paused: "Paused"},
+        options_badge_colors: %{active: "success", paused: "neutral"},
         operator: :==,
         value: :active
       },

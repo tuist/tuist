@@ -19,7 +19,98 @@ defmodule Noora.FilterTest do
         }
       )
 
-    assert html =~ ~r/<form(?=[^>]*phx-submit="update_filter")(?=[^>]*autocomplete="off")[^>]*>/
+    assert html =~ ~r/<form(?=[^>]*phx-submit="[^"]*update_filter)(?=[^>]*autocomplete="off")[^>]*>/
+  end
+
+  test "text filter fields name the filter in their placeholder unless it sets one" do
+    render = fn filter ->
+      Phoenix.LiveViewTest.render_component(&Filter.active_filter/1,
+        filter: struct(%Filter.Filter{id: "f", type: :text, operator: :==}, filter)
+      )
+    end
+
+    assert render.(display_name: "Module name") =~ ~s(placeholder="Enter module name")
+    assert render.(display_name: "CI runner") =~ ~s(placeholder="Enter CI runner")
+
+    assert render.(display_name: "Module", placeholder: "e.g. AppCore") =~
+             ~s(placeholder="e.g. AppCore")
+  end
+
+  test "the value popup's Apply button is disabled until the filter has a value" do
+    apply_disabled? = fn value ->
+      Phoenix.LiveViewTest.render_component(&Filter.active_filter/1,
+        filter: %Filter.Filter{id: "f", display_name: "Module", type: :text, operator: :==, value: value}
+      ) =~ ~r/<button(?=[^>]*type="submit")(?=[^>]*disabled)[^>]*>/
+    end
+
+    assert apply_disabled?.(nil)
+    assert apply_disabled?.("  ")
+    refute apply_disabled?.("AppCore")
+  end
+
+  test "option filters show only their chosen value as a badge in its color" do
+    render = fn value ->
+      Phoenix.LiveViewTest.render_component(&Filter.active_filter/1,
+        filter: %Filter.Filter{
+          id: "status",
+          display_name: "Status",
+          type: :option,
+          options: ["success", "failure", "skipped"],
+          options_display_names: %{"success" => "Passed", "failure" => "Failed", "skipped" => "Skipped"},
+          options_badge_colors: %{"success" => "success", "failure" => "destructive"},
+          operator: :==,
+          value: value
+        }
+      )
+    end
+
+    # The menu lists every option as plain text, so the chosen value is the only badge.
+    badges = fn html -> Regex.scan(~r/class="noora-badge"[^>]*data-color="(\w+)"[^>]*>.*?<span>(\w+)<\/span>/s, html) end
+
+    assert [[_, "destructive", "Failed"]] = badges.(render.("failure"))
+    assert [] = badges.(render.("skipped"))
+    assert [] = badges.(render.(nil))
+  end
+
+  test "the filter dropdown stays, disabled, once every filter is active" do
+    status = %Filter.Filter{id: "status", display_name: "Status", type: :option, options: []}
+    branch = %Filter.Filter{id: "branch", display_name: "Branch", type: :text}
+
+    render = fn available, active ->
+      Phoenix.LiveViewTest.render_component(&Filter.filter_dropdown/1,
+        id: "filters",
+        available_filters: available,
+        active_filters: active
+      )
+    end
+
+    trigger = ~r/<button(?=[^>]*data-part="trigger")[^>]*>/
+
+    some_left = render.([status, branch], [status])
+    assert some_left =~ "Filter"
+    refute some_left =~ "All filters used"
+    refute trigger |> Regex.run(some_left) |> hd() =~ "disabled"
+
+    all_used = render.([status, branch], [status, branch])
+    assert all_used =~ "All filters used"
+    assert trigger |> Regex.run(all_used) |> hd() =~ "disabled"
+
+    assert [] |> render.([]) |> String.trim() == ""
+  end
+
+  test "operator and value menus close when an item is picked" do
+    # A menu left open through the re-render that a pick causes loses its
+    # position and shows in the page's corner.
+    html =
+      Phoenix.LiveViewTest.render_component(&Filter.active_filter/1,
+        filter: %Filter.Filter{id: "status", display_name: "Status", type: :option, options: ["a", "b"], operator: :==}
+      )
+
+    menus = Regex.scan(~r/<div(?=[^>]*phx-hook="NooraDropdown")[^>]*>/, html)
+    closing = Regex.scan(~r/<div(?=[^>]*phx-hook="NooraDropdown")(?=[^>]*\sdata-close-on-select[\s=>])[^>]*>/, html)
+
+    assert length(menus) == 2
+    assert length(closing) == 2
   end
 
   describe "convert_filters_to_flop/1" do
