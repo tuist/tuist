@@ -61,18 +61,26 @@ code's default or the chart, delete it from the overrides objects, and drop
 ### Rollout
 
 1. Ship the server and a CLI release with the new verifier. Nothing changes:
-   grants carry no `kid`, and no overrides object exists.
-2. Per environment, staging, then canary, then production:
+   grants carry no `kid` until the key below is set.
+2. Per environment, staging, then canary, then production. Other switches
+   share `tuist-tuist-server-overrides`, so patch it: `create … | apply`
+   would record only this key as applied, and the next `apply` of another
+   switch would drop it. Create the ConfigMap only if it doesn't exist yet.
 
    ```sh
-   kubectl -n <ns> create configmap tuist-tuist-server-overrides \
-     --from-literal=TUIST_CACHE_GRANT_KEY_ID=1 \
-     --dry-run=client -o yaml | kubectl -n <ns> apply -f -
+   kubectl -n <ns> patch configmap tuist-tuist-server-overrides --type merge \
+     -p '{"data":{"TUIST_CACHE_GRANT_KEY_ID":"1"}}' ||
+     kubectl -n <ns> create configmap tuist-tuist-server-overrides \
+       --from-literal=TUIST_CACHE_GRANT_KEY_ID=1
    kubectl -n <ns> rollout restart deploy/tuist-tuist-server
    ```
 
    Watch runner jobs for cache hits falling back to the machine MAC (a grant
    every CLI rejects makes cache volumes cold, not jobs fail).
+
+   The key is on in every environment since 2026-12-05. Production had no
+   overrides ConfigMap until then: it was created on 2026-12-05 holding only
+   this key, so the next switch in production must patch it too.
 3. ML-DSA, later: a CLI release adds the `ML-DSA-65` case and its pinned key
    next to the Ed25519 one. Once enough runner images carry that CLI, the
    server signs with the ML-DSA key. Older CLIs reject those grants and fall
