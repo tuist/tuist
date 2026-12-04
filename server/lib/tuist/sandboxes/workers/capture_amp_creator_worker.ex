@@ -142,6 +142,20 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
       {:error, "sandbox is not running: " <> _} ->
         {:snooze, @identity_poll_seconds}
 
+      # A disconnected node can return with the Orb still running. Poll within
+      # the same identity deadline instead of reporting every transport retry.
+      {:error, reason} when reason in [:not_connected, :node_disconnected] ->
+        if DateTime.diff(DateTime.utc_now(), job.inserted_at, :millisecond) < @identity_wait_limit_ms do
+          {:snooze, @identity_poll_seconds}
+        else
+          Sentry.capture_message("Amp Orb creator attribution could not reach its node",
+            level: :warning,
+            extra: %{sandbox_id: sandbox.id, reason: reason}
+          )
+
+          {:cancel, {:creator_unavailable, reason}}
+        end
+
       {:error, :invalid_token} ->
         {:error, :invalid_creator_proof}
 

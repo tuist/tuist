@@ -314,10 +314,65 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
            } = Repo.reload!(sandbox)
   end
 
+  for reason <- [:not_connected, :node_disconnected] do
+    test "waits quietly through #{reason} and captures the creator after reconnecting" do
+      uuid = Ecto.UUID.generate()
+      sandbox = sandbox_fixture(amp_orb_id: "amp-" <> uuid)
+      inserted_at = DateTime.add(DateTime.utc_now(), -59, :minute)
+      reject(&Sandboxes.exec/3)
+      reject(&Sentry.capture_message/2)
+
+      stub(Sandboxes, :exec_running, fn _, _, _ -> {:error, unquote(reason)} end)
+
+      for _ <- 1..2 do
+        assert {:snooze, 60} =
+                 perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id}, inserted_at: inserted_at)
+
+        assert %{amp_creator_user_id: nil, state: :running} = Repo.reload!(sandbox)
+      end
+
+      stub(Sandboxes, :exec_running, fn _, _, _ -> {:ok, %{exit_code: 0, stdout: "proof"}} end)
+
+      stub(OIDC, :amp_creator, fn "proof", "https://tuist.dev" ->
+        {:ok, %{user_id: "user_creator", name: "amp-name", username: nil, thread_id: "T-" <> uuid}}
+      end)
+
+      assert :ok = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id}, inserted_at: inserted_at)
+      assert %{amp_creator_user_id: "user_creator", state: :running} = Repo.reload!(sandbox)
+    end
+
+    test "reports once and cancels when #{reason} outlasts the identity deadline" do
+      sandbox = sandbox_fixture(amp_orb_id: "amp-" <> Ecto.UUID.generate())
+      sandbox_id = sandbox.id
+      reason = unquote(reason)
+      stub(Sandboxes, :exec_running, fn _, _, _ -> {:error, reason} end)
+      reject(&Sandboxes.exec/3)
+      reject(&OIDC.amp_creator/2)
+
+      expect(Sentry, :capture_message, fn "Amp Orb creator attribution could not reach its node", opts ->
+        assert opts[:level] == :warning
+        assert opts[:extra] == %{sandbox_id: sandbox_id, reason: reason}
+        {:ok, "event"}
+      end)
+
+      assert {:snooze, 60} =
+               perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id},
+                 inserted_at: DateTime.add(DateTime.utc_now(), -59, :minute)
+               )
+
+      assert {:cancel, {:creator_unavailable, ^reason}} =
+               perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id},
+                 inserted_at: DateTime.add(DateTime.utc_now(), -1, :hour)
+               )
+
+      assert %{amp_creator_user_id: nil, state: :running} = Repo.reload!(sandbox)
+    end
+  end
+
   test "preserves genuine execution failure reasons for retries" do
     sandbox = sandbox_fixture(amp_orb_id: "amp-" <> Ecto.UUID.generate())
 
-    for reason <- [:timeout, :node_disconnected, "guest agent unavailable"] do
+    for reason <- [:timeout, "guest agent unavailable"] do
       stub(Sandboxes, :exec_running, fn _, _, _ -> {:error, reason} end)
 
       assert {:error, {:creator_unavailable, ^reason}} =
