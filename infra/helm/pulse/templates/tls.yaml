@@ -68,4 +68,15 @@ spec:
   issuerRef:
     name: pulse-ca
     kind: Issuer
+---
+# The frontends' TLS mode, read as env (see pulse.tlsModeOption).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: pulse-frontend-tls
+data:
+  PULSE_FRONTEND__HTTP__TLS__MODE: {{ include "pulse.tlsModeOption" . | quote }}
+  {{- if include "pulse.postgres" . }}
+  PULSE_FRONTEND__POSTGRES__TLS__MODE: {{ include "pulse.tlsModeOption" . | quote }}
+  {{- end }}
 {{- end }}

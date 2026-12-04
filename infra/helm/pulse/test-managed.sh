@@ -314,8 +314,15 @@ for mode in serve only; do
   helm template pulse "$chart" -n observability --set tls.mode.staging=$mode > "$tmp/tls-$mode.yaml"
   yq ea -o=json -I=0 '.' "$tmp/tls-$mode.yaml" | jq -s 'map(select(. != null))' | jq -e --arg mode $mode '
     def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | .[0];
+    # The mode comes from env, the chart'"'"'s ConfigMap first and the operator'"'"'s
+    # override last, never from config.toml, which Pulse ranks above env.
     (one("ConfigMap"; "pulse-frontend-config").data."config.toml" |
-      contains("[http.tls]\nmode = \"" + (if $mode == "only" then "require" else "prefer" end) + "\"")) and
+      contains("[http.tls]\ncert_path") and (contains("mode =") | not)) and
+    (one("ConfigMap"; "pulse-frontend-tls").data ==
+      {PULSE_FRONTEND__HTTP__TLS__MODE: (if $mode == "only" then "require" else "prefer" end),
+       PULSE_FRONTEND__POSTGRES__TLS__MODE: (if $mode == "only" then "require" else "prefer" end)}) and
+    (one("Deployment"; "pulse-frontend").spec.template.spec.containers[0].envFrom ==
+      [{configMapRef: {name: "pulse-frontend-tls"}}, {configMapRef: {name: "pulse-tls-override", optional: true}}]) and
     (one("Deployment"; "pulse-frontend").spec.template.spec |
       ([.volumes[] | select(.name == "tls").secret.items[].key] == ["tls.crt", "tls.key"]) and
       ((.containers[0].readinessProbe.httpGet.scheme // "HTTP") == (if $mode == "only" then "HTTPS" else "HTTP" end))) and

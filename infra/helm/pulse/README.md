@@ -336,6 +336,25 @@ CA certificate copied to them, which the client steps add. rustls on
 aws-lc-rs offers X25519MLKEM768 first, so a client that supports it gets
 hybrid post-quantum key exchange; one that does not gets X25519.
 
+The frontends read the mode as env (`PULSE_FRONTEND__HTTP__TLS__MODE` and
+`PULSE_FRONTEND__POSTGRES__TLS__MODE`) from ConfigMap `pulse-frontend-tls`,
+then from `pulse-tls-override`, which the chart never renders. Kubernetes keeps
+the last source's value, and `config.toml` leaves `mode` out because Pulse
+ranks its config file above env. So each step reverts without a deploy, and the
+revert survives later deploys (`observability` write; canary and production
+need an elevation):
+
+```sh
+# From only: plaintext again (prefer). From serve: TLS off (disable).
+kubectl -n observability create configmap pulse-tls-override \
+  --from-literal=PULSE_FRONTEND__HTTP__TLS__MODE=prefer \
+  --from-literal=PULSE_FRONTEND__POSTGRES__TLS__MODE=prefer
+kubectl -n observability rollout restart deployment/pulse-frontend
+```
+
+Delete `pulse-tls-override` and restart the frontends to undo it, and before
+the next step forward. By deploy:
+
 - Revert from `only`: `serve` admits plaintext again.
 - Revert from `serve`: `off`. Move clients back to `http://` first.
 

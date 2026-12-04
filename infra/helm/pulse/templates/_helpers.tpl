@@ -51,10 +51,19 @@
 {{- get (.Values.tls.mode | default dict) .Values.environment | default "off" -}}
 {{- end }}
 
-{{/* The `mode` Pulse's TlsOption takes for this environment's tls.mode. */}}
+{{/*
+The `mode` Pulse's TlsOption takes for this environment's tls.mode. It reaches
+the frontends as env from ConfigMap `pulse-frontend-tls`, not from
+config.toml: Pulse ranks its config file above env, and a value in the file
+could not be overridden by `pulse-tls-override`, the ConfigMap an operator
+creates to revert a step without a deploy.
+*/}}
+{{- define "pulse.tlsModeOption" -}}
+{{- ternary "require" "prefer" (eq (include "pulse.tlsMode" .) "only") -}}
+{{- end }}
+
+{{/* The rest of Pulse's TlsOption for the frontends; `mode` comes from env. */}}
 {{- define "pulse.tlsOption" -}}
-{{- $mode := include "pulse.tlsMode" . -}}
-mode = "{{ ternary "require" "prefer" (eq $mode "only") }}"
 cert_path = "/etc/pulse/tls/tls.crt"
 key_path = "/etc/pulse/tls/tls.key"
 watch = true

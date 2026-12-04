@@ -504,7 +504,7 @@ spec:
         app.kubernetes.io/instance: pulse
         app.kubernetes.io/component: frontend
       annotations:
-        checksum/config: {{ include "pulse.frontendConfig" . | sha256sum | trunc 16 }}
+        checksum/config: {{ if eq (include "pulse.tlsMode" .) "off" }}{{ include "pulse.frontendConfig" . | sha256sum | trunc 16 }}{{ else }}{{ printf "%s%s" (include "pulse.frontendConfig" .) (include "pulse.tlsMode" .) | sha256sum | trunc 16 }}{{ end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -524,6 +524,15 @@ spec:
           env:
             - name: POD_IP
               valueFrom: {fieldRef: {fieldPath: status.podIP}}
+          {{- if ne (include "pulse.tlsMode" .) "off" }}
+          # The TLS mode, from the chart and then from `pulse-tls-override`,
+          # which only an operator creates: Kubernetes takes a key from the
+          # last source that has it, so the override wins at the next restart
+          # and outlives deploys.
+          envFrom:
+            - configMapRef: {name: pulse-frontend-tls}
+            - configMapRef: {name: pulse-tls-override, optional: true}
+          {{- end }}
           ports:
             - {name: http, containerPort: 4000}
             - {name: grpc, containerPort: 4001}
