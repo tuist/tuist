@@ -194,7 +194,7 @@ server:
     # TLS distribution, one step per deploy: off -> accept -> on -> only.
     # Back the same way. See "Encrypting internal links" in README.md.
     tls:
-      mode: "off"
+      mode: "accept"
 
   # Non-secret runtime config. Traces go to the in-cluster Alloy receiver
   # (deployed by infra/helm/k8s-monitoring) via OTLP gRPC; Alloy forwards
