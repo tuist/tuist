@@ -362,7 +362,7 @@ func (r *RackAppleSiliconMachineReconciler) reconcileNormal(
 		return ctrl.Result{}, err
 	}
 	if gate.stop {
-		if _, byLease := machine.Annotations[leaseOSUpdateAnnotation]; !byLease && osUpdatePending(machine) {
+		if _, byLease := machine.Annotations[leaseOSUpdateAnnotation]; !byLease && osUpdatePending(machine) && !awaitingErase(host) {
 			r.Recorder.Eventf(machine, corev1.EventTypeWarning, "OSUpdateWhileLent",
 				"Not updating %s's macOS while it is lent: the borrower asks for it with %s on its RackHostLease", host.Name, OSUpdateAnnotation)
 		}

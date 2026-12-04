@@ -1379,7 +1379,14 @@ first.
 **Return it**: drop `lendTo` in production and deploy. The borrower drains its
 Node, so its running jobs finish, waits for its server to archive the host's
 macOS sandboxes, and releases the host; production then takes
-the runtime back and bootstraps its own (Returning, then Reclaimed). It also
+the runtime back (Returning, then Reclaimed) and holds the host, Machine phase
+`AwaitingErase`, until it is erased: the borrower ran as the SSH user, who has
+passwordless sudo, so it could have left anything on the host. Set
+`tuist.dev/os-reinstall=<macOS version>` on the host's
+RackAppleSiliconMachine; once the reinstall has trusted the erased host's new
+key, production bootstraps its own runtime. A host whose erase cannot run is
+bootstrapped without it only on `tuist.dev/reclaim-without-erase=<why>` on its
+RackHost, after a person has checked it. The return also
 deletes the tailnet devices the host ran as; if its tailnet API cannot, a
 `TailnetCleanupFailed` event names them for the Tailscale admin console.
 Remove the host from `rackFleet.borrow.hosts` afterwards. A borrower that is

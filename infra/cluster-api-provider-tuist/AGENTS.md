@@ -567,8 +567,21 @@ then does the lender take the runtime back: it removes the borrower's key and
 moves the marker home, deletes the tailnet devices the host ran as in both
 envs (each takeover logs it in as a new device, and the old one would keep
 the name its next login wants, leaving it `<name>-1`, which no egress Service
-addresses), marks the Machine not bootstrapped, deletes the lease, and
-bootstrap pushes its own runtime as a takeover. The devices go through the
+addresses), marks the Machine not bootstrapped and deletes the lease. It then
+holds the host (`AwaitingErase`, `EraseRequired`) until a reinstall
+(`tuist.dev/os-reinstall`) started after the return has trusted the erased
+host's new key, and only then does bootstrap push its own runtime as a
+takeover (`eraseReturnedHost`). The borrower's key logs in as the SSH user,
+who has passwordless sudo, and the return removes only the lease block from
+`authorized_keys` while bootstrap rewrites only its own files, so anything the
+borrower planted (another key, a launchd job, sshd or sudoers changes) would
+otherwise run next to this env's node identity and jobs. The reinstall keeps
+no tailnet state of a returned host. `tuist.dev/reclaim-without-erase=<why>`
+on the RackHost skips the erase, logged with its reason, for a host whose
+erase cannot run. A host taken back with `tuist.dev/reclaim-runtime` and no
+lend on record is erased the same way. Lending and returning each log one line
+(`rack host lent`, `rack host returned`) with the host, serial, borrower and
+lease key fingerprint. The devices go through the
 rack's tailnet API (`--rack-linux-tailscale-secret-name`); one it cannot
 delete is named in a `TailnetCleanupFailed` event for a person and never holds
 the return. A borrower
