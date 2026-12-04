@@ -39,6 +39,11 @@ spec:
       retries: 3
       strategy: rollback
   values:
+    # 1Password tuist-k8s-mgmt/cloudflare-operator-certificates (field
+    # password): Zone:Read, SSL and Certificates:Edit and DNS:Edit on
+    # tuist.dev. Rule and bot reconcilers keep the cloudflare-operator token.
+    certificatesToken:
+      enabled: true
     # Secrets the edge CloudflareCustomCertificates upload
     # (../cloudflare-config/edge-certificates). Granting `get` on names that
     # don't exist yet changes nothing.

@@ -134,11 +134,15 @@ The Cloudflare [application programming interface](https://developers.cloudflare
 token lives in a Kubernetes Secret referenced by the chart. The token
 needs `Zone:Read`, `Zone WAF:Edit`, `Cache Rules:Edit` (for
 `CloudflareCacheRule`), `Zone Settings:Edit` (the `bot_management`
-endpoint the `CloudflareBotManagement` reconciler PUTs to), and, for
-`CloudflareCustomCertificate`, `SSL and Certificates:Edit` plus
-`DNS:Edit` for the edge certificates' DNS-01 Issuer, where WAF means
+endpoint the `CloudflareBotManagement` reconciler PUTs to), where WAF means
 [Web Application Firewall](https://www.cloudflare.com/learning/ddos/glossary/web-application-firewall-waf/),
-scoped to the account and zone under management.
+scoped to the account and zone under management. `CloudflareCustomCertificate`
+uses a separate token when `--cloudflare-certificates-token-path` is set
+(chart `certificatesToken`, on in our Flux release): `Zone:Read`,
+`SSL and Certificates:Edit`, and `DNS:Edit` for the edge certificates'
+DNS-01 Issuer, which reads the same Secret. The file is read on every
+call, so the Secret may be created or rotated while the operator runs,
+and a missing token fails the call rather than falling back.
 
 ## Local development
 

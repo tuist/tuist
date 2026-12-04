@@ -9,7 +9,7 @@ Why: [ismywebsitepostquantum](https://ismywebsitepostquantum.vercel.app/tuist.de
 
 ## Prerequisites (people)
 
-- The cloudflare-operator token (1Password `tuist-k8s-mgmt` → `cloudflare-operator`) needs **Zone DNS:Edit** (DNS-01) and **SSL and Certificates:Edit** (custom certificates) on tuist.dev, on top of its rule scopes. A separate DNS token is the alternative if the operator should not edit DNS.
+- A Cloudflare API token of its own, `cloudflare-operator-certificates`, with **Zone:Read**, **SSL and Certificates:Edit** (custom certificates) and **DNS:Edit** (the Issuer's DNS-01 challenges), on the tuist.dev zone only, stored in 1Password `tuist-k8s-mgmt` → `cloudflare-operator-certificates`, field `password`. The cloudflare-operator chart (`certificatesToken`) syncs it into the Secret `cloudflare-operator-certificates-token`; `CloudflareCustomCertificate` and `issuer.yaml` use only that Secret, and the WAF, cache and bot rules keep the `cloudflare-operator` token. Until the item exists, the ExternalSecret reports a sync error and nothing else changes. Check with `kubectl -n cloudflare-operator get externalsecret cloudflare-operator-certificates-token` (SecretSynced).
 - The cloudflare-operator chart with `CloudflareCustomCertificate` is published and running (Flux picks it up after merge).
 
 ## Rollout: staging, then canary, then production
@@ -35,23 +35,29 @@ Merging this directory changes nothing: the `cloudflare-edge-certificates` Flux 
 On the management cluster, for the environment `<env>`:
 
 ```sh
-kubectl -n flux-system patch kustomization cloudflare-edge-certificates --type=merge -p '{"spec":{"suspend":true}}'
+kubectl -n flux-system patch kustomization cloudflare-edge-certificates --type=merge \
+  --field-manager=flux-client-side-apply -p '{"spec":{"suspend":true}}'
 kubectl delete cloudflarecustomcertificate edge-<env>-ecdsa edge-<env>-rsa
 ```
 
-The delete returns once the operator has deleted both custom certificates in Cloudflare (its finalizer), and Cloudflare serves its Universal certificate again. Keep the CRs in `active` for this: an operator in `read_only` never writes to Cloudflare, so **patching to `read_only` before deleting leaves the custom certificate served**. Suspending is required: without it Flux re-creates the CRs as `active` on its next reconcile and they upload again. Deploys do not resume it, because `spec.suspend` is not set in Git and Flux's server-side apply leaves a field it does not own alone. The other Cloudflare rules keep reconciling.
+The delete returns once the operator has deleted both custom certificates in Cloudflare (its finalizer), and Cloudflare serves its Universal certificate again. Keep the CRs in `active` for this: an operator in `read_only` never writes to Cloudflare, so **patching to `read_only` before deleting leaves the custom certificate served**.
 
-Then, in Git and without hurry, remove `<env>.yaml` from `kustomization.yaml` (or set it back to `read_only`) and resume:
+The suspend needs `--field-manager=flux-client-side-apply`. The parent `flux-system` Kustomization applies `infra/flux/mgmt/cloudflare-edge-certificates.yaml` on every Git sync (every push), and kustomize-controller's server-side apply removes the fields of any manager whose name starts with `kubectl`, so a plain `kubectl patch` suspend is undone by the next sync and Flux re-creates and re-uploads the certificates. Flux keeps the fields of `flux-client-side-apply`. Without any suspend, Flux re-creates the CRs as `active` on the child's next reconcile.
+
+Then, in Git and without hurry, remove `<env>.yaml` from `kustomization.yaml` (or set it back to `read_only`). Before resuming, make the source fetch the commit with that change, or the resume re-applies the content you suspended to escape:
 
 ```sh
-kubectl -n flux-system patch kustomization cloudflare-edge-certificates --type=merge -p '{"spec":{"suspend":false}}'
+kubectl -n flux-system annotate gitrepository flux-system reconcile.fluxcd.io/requestedAt="$(date +%s)" --overwrite
+kubectl -n flux-system get gitrepository flux-system -o jsonpath='{.status.artifact.revision}{"\n"}'   # the commit with the change
+kubectl -n flux-system patch kustomization cloudflare-edge-certificates --type=merge \
+  --field-manager=flux-client-side-apply -p '{"spec":{"suspend":false}}'
 ```
 
-Resuming before the Git change re-creates and re-uploads the certificates. Leaving the Kustomization suspended also stops every other environment's renewal uploads, so do not leave it suspended for more than a few weeks (an uploaded certificate expires 90 days after issue).
+Leaving the Kustomization suspended also stops every other environment's renewal uploads, so do not leave it suspended for more than a few weeks (an uploaded certificate expires 90 days after issue).
 
-Rehearsed with kustomize-controller v1.9.5 and the operator against a fake Cloudflare API: the revert deleted both certificates in under a second, a requested reconcile and a re-apply of the Flux object kept it suspended, and resuming uploaded them again. Without the suspend, Flux re-created and re-uploaded within one reconcile.
+If the certificates token is missing or revoked, the delete waits: the CRs report `certificates token: ...` and their finalizer holds them, and nothing falls back to the rule token. Restore the token (the operator reads it on every call, no restart), or delete the custom certificates in the dashboard (SSL/TLS → Edge Certificates) and then release the CRs with `kubectl patch cloudflarecustomcertificate edge-<env>-ecdsa edge-<env>-rsa --type=merge -p '{"metadata":{"finalizers":null}}'`.
 
-Break-glass if the operator is down: delete the custom certificates in the dashboard (SSL/TLS → Edge Certificates) after the suspend, then delete the CRs once the operator is back, or set `paused: true` on them.
+Rehearsed on k3s with kustomize-controller v1.9.5, a parent Kustomization applying `infra/flux/mgmt` as on the management cluster, and the operator against a fake Cloudflare API. A plain `kubectl patch` suspend was gone after the parent's first apply. With `flux-client-side-apply` it survived two parent applies. The delete removed both certificates, and nothing re-created them while suspended. Resuming re-created and uploaded them. With the certificates token file missing, the delete waited and the CRs reported it. Once the file appeared, the delete finished without a restart.
 
 ## Watch
 

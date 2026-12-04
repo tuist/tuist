@@ -42,6 +42,7 @@ func main() {
 		enableLeaderElection bool
 
 		tokenPath      string
+		certTokenPath  string
 		apiBaseURL     string
 		resyncInterval time.Duration
 	)
@@ -51,6 +52,8 @@ func main() {
 		"Single-leader election; required when running >1 replica")
 	flag.StringVar(&tokenPath, "cloudflare-token-path", "/etc/cloudflare/token",
 		"Path to the file holding the Cloudflare API token")
+	flag.StringVar(&certTokenPath, "cloudflare-certificates-token-path", "",
+		"File holding the Cloudflare API token CloudflareCustomCertificate uses, read on every call. Empty means the main token")
 	flag.StringVar(&apiBaseURL, "cloudflare-api-base-url", "",
 		"Override the Cloudflare API base URL. Empty means production (https://api.cloudflare.com/client/v4)")
 	flag.DurationVar(&resyncInterval, "resync-interval", 5*time.Minute,
@@ -132,11 +135,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	var certCF controllers.CustomCertificateAPI = cf
+	if certTokenPath != "" {
+		certCF = cloudflare.NewTokenFileClient(certTokenPath, apiBaseURL)
+	}
 	if err := (&controllers.CloudflareCustomCertificateReconciler{
 		Client:         mgr.GetClient(),
 		SecretReader:   mgr.GetAPIReader(),
 		Scheme:         mgr.GetScheme(),
-		CF:             cf,
+		CF:             certCF,
 		ResyncInterval: resyncInterval,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup CloudflareCustomCertificateReconciler")

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"strings"
 )
 
 // CustomCertificate is one zone custom certificate
@@ -104,4 +106,71 @@ func (c *Client) DeleteCustomCertificate(ctx context.Context, zoneID, id string)
 		return err
 	}
 	return nil
+}
+
+// TokenFileClient is a Client whose token is read from a file on every
+// call, so a token Secret mounted as an optional volume can appear,
+// rotate or disappear without restarting the operator. The custom
+// certificate reconciler uses it with a token of its own, separate from
+// the one the rule reconcilers use; a missing or empty file fails the
+// call (and the CR reports it) instead of falling back to another token.
+type TokenFileClient struct {
+	path    string
+	baseURL string
+}
+
+func NewTokenFileClient(path, baseURL string) *TokenFileClient {
+	return &TokenFileClient{path: path, baseURL: baseURL}
+}
+
+func (f *TokenFileClient) client() (*Client, error) {
+	b, err := os.ReadFile(f.path)
+	if err != nil {
+		return nil, fmt.Errorf("certificates token: %w", err)
+	}
+	token := strings.TrimSpace(string(b))
+	if token == "" {
+		return nil, fmt.Errorf("certificates token: %s is empty", f.path)
+	}
+	return New(token, f.baseURL), nil
+}
+
+func (f *TokenFileClient) ListCustomCertificates(ctx context.Context, zoneID string) ([]CustomCertificate, error) {
+	c, err := f.client()
+	if err != nil {
+		return nil, err
+	}
+	return c.ListCustomCertificates(ctx, zoneID)
+}
+
+func (f *TokenFileClient) GetCustomCertificate(ctx context.Context, zoneID, id string) (*CustomCertificate, error) {
+	c, err := f.client()
+	if err != nil {
+		return nil, err
+	}
+	return c.GetCustomCertificate(ctx, zoneID, id)
+}
+
+func (f *TokenFileClient) CreateCustomCertificate(ctx context.Context, zoneID string, body CustomCertificateUpload) (*CustomCertificate, error) {
+	c, err := f.client()
+	if err != nil {
+		return nil, err
+	}
+	return c.CreateCustomCertificate(ctx, zoneID, body)
+}
+
+func (f *TokenFileClient) ReplaceCustomCertificate(ctx context.Context, zoneID, id string, body CustomCertificateUpload) (*CustomCertificate, error) {
+	c, err := f.client()
+	if err != nil {
+		return nil, err
+	}
+	return c.ReplaceCustomCertificate(ctx, zoneID, id, body)
+}
+
+func (f *TokenFileClient) DeleteCustomCertificate(ctx context.Context, zoneID, id string) error {
+	c, err := f.client()
+	if err != nil {
+		return err
+	}
+	return c.DeleteCustomCertificate(ctx, zoneID, id)
 }
