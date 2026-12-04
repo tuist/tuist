@@ -39,7 +39,10 @@
 - There is no `setup` command: a repository's ready-Mac setup is committed to
   its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`
   goes through `PrebuildsService` and mirrors the MCP prebuild
-  tools. `create --repository` implies macOS like `--xcode`;
+  tools. `create --repository` implies macOS like `--xcode` and `--os`
+  (`os_version`, the macOS release next to the Xcode, which `prebuilds
+  create` takes too; without either, the server uses the pair the
+  repository's `[sandbox.macos]` pins);
   `tuist_mac_start` passes the worktree's github.com `origin` and drops the flag
   for CLIs that predate it.
 - `exec`, `sync`, `cp` and `screenshot` go through the commands API (`SandboxRemote`):

@@ -22513,6 +22513,10 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/CreatePrebuild`.
         public struct CreatePrebuild: Codable, Hashable, Sendable {
+            /// `darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePrebuild/os_version`.
+            public var os_version: Swift.String?
             /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePrebuild/platform`.
@@ -22528,32 +22532,40 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePrebuild/repository`.
             public var repository: Swift.String
-            /// `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+            /// `darwin` only: the Xcode whose snapshot to build. Omitted with `os_version`, the Xcode and macOS the repository's `[sandbox.macos]` table pins (`xcode`, `os`), else the default Xcode.
             ///
             /// - Remark: Generated from `#/components/schemas/CreatePrebuild/xcode_version`.
             public var xcode_version: Swift.String?
             /// Creates a new `CreatePrebuild`.
             ///
             /// - Parameters:
+            ///   - os_version: `darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on.
             ///   - platform: `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
             ///   - repository: The github.com repository (`owner/name`), connected to one of the account's projects.
-            ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+            ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted with `os_version`, the Xcode and macOS the repository's `[sandbox.macos]` table pins (`xcode`, `os`), else the default Xcode.
             public init(
+                os_version: Swift.String? = nil,
                 platform: Components.Schemas.CreatePrebuild.platformPayload? = nil,
                 repository: Swift.String,
                 xcode_version: Swift.String? = nil
             ) {
+                self.os_version = os_version
                 self.platform = platform
                 self.repository = repository
                 self.xcode_version = xcode_version
             }
             public enum CodingKeys: String, CodingKey {
+                case os_version
                 case platform
                 case repository
                 case xcode_version
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.os_version = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .os_version
+                )
                 self.platform = try container.decodeIfPresent(
                     Components.Schemas.CreatePrebuild.platformPayload.self,
                     forKey: .platform
@@ -22567,6 +22579,7 @@ public enum Components {
                     forKey: .xcode_version
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "os_version",
                     "platform",
                     "repository",
                     "xcode_version"
@@ -31441,6 +31454,10 @@ public enum Components {
             }
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/memory_mb`.
             public var memory_mb: Components.Schemas.CreateSandbox.memory_mbPayload?
+            /// macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/os_version`.
+            public var os_version: Swift.String?
             /// Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/platform`.
@@ -31452,7 +31469,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/platform`.
             public var platform: Components.Schemas.CreateSandbox.platformPayload?
-            /// macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare.
+            /// macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/repository`.
             public var repository: Swift.String?
@@ -31484,8 +31501,9 @@ public enum Components {
             ///   - guaranteed_vcpus: Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
             ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
             ///   - memory_mb:
+            ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life.
             ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
-            ///   - repository: macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare.
+            ///   - repository: macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
             ///   - template: Sandbox template name.
             ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
             ///   - workspace_gb:
@@ -31494,6 +31512,7 @@ public enum Components {
                 guaranteed_vcpus: Swift.Double? = nil,
                 lifetime_seconds: Swift.Int? = nil,
                 memory_mb: Components.Schemas.CreateSandbox.memory_mbPayload? = nil,
+                os_version: Swift.String? = nil,
                 platform: Components.Schemas.CreateSandbox.platformPayload? = nil,
                 repository: Swift.String? = nil,
                 template: Swift.String? = nil,
@@ -31504,6 +31523,7 @@ public enum Components {
                 self.guaranteed_vcpus = guaranteed_vcpus
                 self.lifetime_seconds = lifetime_seconds
                 self.memory_mb = memory_mb
+                self.os_version = os_version
                 self.platform = platform
                 self.repository = repository
                 self.template = template
@@ -31515,6 +31535,7 @@ public enum Components {
                 case guaranteed_vcpus
                 case lifetime_seconds
                 case memory_mb
+                case os_version
                 case platform
                 case repository
                 case template
@@ -48089,6 +48110,10 @@ public enum Operations {
                     }
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/memory_mb`.
                     public var memory_mb: Operations.createSandbox.Input.Body.jsonPayload.memory_mbPayload?
+                    /// macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/os_version`.
+                    public var os_version: Swift.String?
                     /// Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/platform`.
@@ -48100,7 +48125,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/platform`.
                     public var platform: Operations.createSandbox.Input.Body.jsonPayload.platformPayload?
-                    /// macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare.
+                    /// macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/repository`.
                     public var repository: Swift.String?
@@ -48132,8 +48157,9 @@ public enum Operations {
                     ///   - guaranteed_vcpus: Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: 1, 2, 4, 8. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life.
                     ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
                     ///   - memory_mb:
+                    ///   - os_version: macOS only: the macOS release the sandbox runs, such as `macos-27`, as runner profiles name it. An Xcode can be served on more than one release, so this picks the image next to `xcode_version`; a pair the server does not serve is refused with the served ones. Implies `platform: darwin`. Omitted, the sandbox runs the release its Xcode's image is on. A sandbox keeps its macOS for life.
                     ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
-                    ///   - repository: macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare.
+                    ///   - repository: macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode and macOS, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare. When that table pins `xcode` or `os`, a sandbox created without `xcode_version`, `os_version` and `template` boots the pinned pair.
                     ///   - template: Sandbox template name.
                     ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
                     ///   - workspace_gb:
@@ -48142,6 +48168,7 @@ public enum Operations {
                         guaranteed_vcpus: Swift.Double? = nil,
                         lifetime_seconds: Swift.Int? = nil,
                         memory_mb: Operations.createSandbox.Input.Body.jsonPayload.memory_mbPayload? = nil,
+                        os_version: Swift.String? = nil,
                         platform: Operations.createSandbox.Input.Body.jsonPayload.platformPayload? = nil,
                         repository: Swift.String? = nil,
                         template: Swift.String? = nil,
@@ -48152,6 +48179,7 @@ public enum Operations {
                         self.guaranteed_vcpus = guaranteed_vcpus
                         self.lifetime_seconds = lifetime_seconds
                         self.memory_mb = memory_mb
+                        self.os_version = os_version
                         self.platform = platform
                         self.repository = repository
                         self.template = template
@@ -48163,6 +48191,7 @@ public enum Operations {
                         case guaranteed_vcpus
                         case lifetime_seconds
                         case memory_mb
+                        case os_version
                         case platform
                         case repository
                         case template
@@ -69023,6 +69052,10 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// `darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/os_version`.
+                    public var os_version: Swift.String?
                     /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/platform`.
@@ -69038,32 +69071,40 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/repository`.
                     public var repository: Swift.String
-                    /// `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+                    /// `darwin` only: the Xcode whose snapshot to build. Omitted with `os_version`, the Xcode and macOS the repository's `[sandbox.macos]` table pins (`xcode`, `os`), else the default Xcode.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/xcode_version`.
                     public var xcode_version: Swift.String?
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
+                    ///   - os_version: `darwin` only: the macOS release whose snapshot to build, such as `macos-27`, next to `xcode_version`. Omitted, the release the repository pins when `xcode_version` is omitted too, else the one the Xcode's image is on.
                     ///   - platform: `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
                     ///   - repository: The github.com repository (`owner/name`), connected to one of the account's projects.
-                    ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+                    ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted with `os_version`, the Xcode and macOS the repository's `[sandbox.macos]` table pins (`xcode`, `os`), else the default Xcode.
                     public init(
+                        os_version: Swift.String? = nil,
                         platform: Operations.createPrebuild.Input.Body.jsonPayload.platformPayload? = nil,
                         repository: Swift.String,
                         xcode_version: Swift.String? = nil
                     ) {
+                        self.os_version = os_version
                         self.platform = platform
                         self.repository = repository
                         self.xcode_version = xcode_version
                     }
                     public enum CodingKeys: String, CodingKey {
+                        case os_version
                         case platform
                         case repository
                         case xcode_version
                     }
                     public init(from decoder: any Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.os_version = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .os_version
+                        )
                         self.platform = try container.decodeIfPresent(
                             Operations.createPrebuild.Input.Body.jsonPayload.platformPayload.self,
                             forKey: .platform
@@ -69077,6 +69118,7 @@ public enum Operations {
                             forKey: .xcode_version
                         )
                         try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "os_version",
                             "platform",
                             "repository",
                             "xcode_version"

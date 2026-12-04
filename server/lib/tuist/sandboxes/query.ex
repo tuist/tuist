@@ -28,7 +28,7 @@ defmodule Tuist.Sandboxes.Query do
 
   @max_range_seconds 90 * 86_400
   @no_filters %{"search" => nil, "status" => nil, "vcpus" => nil}
-  @create_fields ~w(platform template xcode_version vcpus memory_mb workspace_gb lifetime_seconds)
+  @create_fields ~w(platform template xcode_version os_version vcpus memory_mb workspace_gb lifetime_seconds)
   @capacity_wait_ms 25_000
   @creates_per_minute 10
   @settings_fields [
@@ -50,7 +50,13 @@ defmodule Tuist.Sandboxes.Query do
   def run(:create_prebuild, account, params) do
     platform = snapshot_platform(params["platform"])
 
-    case ClaudeCodeSnapshots.start_prebuild(account, params["repository"], platform, snapshot_xcode(params)) do
+    case ClaudeCodeSnapshots.start_prebuild(
+           account,
+           params["repository"],
+           platform,
+           snapshot_xcode(params),
+           params["os_version"]
+         ) do
       {:ok, build} -> RepositorySnapshotBuild.get(account, build.id, logs: false)
       {:error, :already_building} -> {:error, :prebuild_in_progress}
       {:error, _reason} = error -> error
@@ -367,6 +373,16 @@ defmodule Tuist.Sandboxes.Query do
       {:bad_request, "invalid_request",
        "Xcode #{version} is not served. Choose one of: #{Enum.join(Xcode.versions(), ", ")}."}
 
+  defp describe({:unserved_macos_version, xcode_version, os_version}),
+    do:
+      {:bad_request, "invalid_request",
+       "#{if xcode_version, do: "Xcode #{xcode_version}", else: "The default Xcode"} is not served on #{os_version}. Served: #{served_pairs()}."}
+
+  defp describe({:unserved_repository_toolchain, xcode_version, os_version}),
+    do:
+      {:bad_request, "invalid_request",
+       "The repository's tuist.toml pins #{pinned(xcode_version, os_version)} for its Macs ([sandbox.macos] xcode and os), which is not served. Served: #{served_pairs()}. Change the pin, or pass `xcode_version` (and `os_version`) to boot another one, which has no ready snapshot until a prebuild of it runs."}
+
   defp describe(:guest_grant_exceeded),
     do:
       {:forbidden, "forbidden",
@@ -666,6 +682,17 @@ defmodule Tuist.Sandboxes.Query do
   defp snapshot_xcode(%{"template" => template}) when template not in [nil, "", "macos"], do: Xcode.version(template)
 
   defp snapshot_xcode(_params), do: nil
+
+  defp pinned(nil, os_version), do: "the default Xcode on #{os_version}"
+  defp pinned(xcode_version, nil), do: "Xcode #{xcode_version}"
+  defp pinned(xcode_version, os_version), do: "Xcode #{xcode_version} on #{os_version}"
+
+  defp served_pairs do
+    case Xcode.os_versions() do
+      [] -> "one Xcode on one macOS, so leave `os_version` out"
+      releases -> Enum.map_join(releases, "; ", &"#{&1.os_version} with Xcode #{Enum.join(&1.xcode_versions, ", ")}")
+    end
+  end
 
   # A repository's Mac boots as `{:repository_mac, created_by}`, whose grant
   # its guest then holds; any other sandbox holds what its creator's commands get.

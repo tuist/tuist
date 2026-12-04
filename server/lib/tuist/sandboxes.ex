@@ -143,13 +143,14 @@ defmodule Tuist.Sandboxes do
 
   @doc """
   Fills the shape and template `attrs` leave out with the defaults of their
-  platform. An `xcode_version` without a platform is macOS, and picks the
-  template of that Xcode (`Tuist.Sandboxes.Xcode`); the changesets validate it.
+  platform. An `xcode_version` or `os_version` without a platform is macOS,
+  and the Xcode picks its template (`Tuist.Sandboxes.Xcode`); the changesets
+  validate both.
   """
   def platform_defaults(attrs) do
     attrs = attrs |> Enum.reject(fn {_key, value} -> is_nil(value) end) |> Map.new()
     xcode_version = Map.get(attrs, :xcode_version)
-    attrs = if xcode_version, do: Map.put_new(attrs, :platform, :darwin), else: attrs
+    attrs = if xcode_version || Map.get(attrs, :os_version), do: Map.put_new(attrs, :platform, :darwin), else: attrs
 
     defaults =
       if Map.get(attrs, :platform) in [:darwin, "darwin"] do
@@ -734,17 +735,11 @@ defmodule Tuist.Sandboxes do
       |> platform_defaults()
       |> Map.put(:account_id, account_id)
 
-    # A restore keeps the template its disk snapshot was taken on.
-    attrs =
-      if Keyword.get(opts, :from_disk_snapshot),
-        do: attrs,
-        else: Map.update(attrs, :template, nil, &Xcode.bundle_template_for(account, &1))
-
-    # The id is set before admission so the request keeps one identity
-    # across the limit's retries (`Concurrency.recorded/3`).
-    changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id) || Ecto.UUID.generate()}, attrs)
-
-    with {:ok, requested} <- Ecto.Changeset.apply_action(changeset, :insert),
+    with {:ok, attrs} <- boot_template(account, attrs, Keyword.get(opts, :from_disk_snapshot)),
+         # The id is set before admission so the request keeps one identity
+         # across the limit's retries (`Concurrency.recorded/3`).
+         changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id) || Ecto.UUID.generate()}, attrs),
+         {:ok, requested} <- Ecto.Changeset.apply_action(changeset, :insert),
          true <-
            Tuist.FeatureFlags.sandbox_platform_enabled?(account, requested.platform) ||
              {:error, {:platform_not_enabled, requested.platform}},
@@ -771,6 +766,24 @@ defmodule Tuist.Sandboxes do
   end
 
   defp allowance_exhausted?(account), do: Pricing.billing_started?() and Allowance.exhausted?(account)
+
+  # The template the create boots: an Xcode's moves to the image that holds
+  # it, on the macOS release `os_version` names when there is one
+  # (`Xcode.template_for/3`). A restore keeps the template its disk snapshot
+  # was taken on, and a Linux sandbox its own; the changeset refuses an
+  # `os_version` there.
+  defp boot_template(_account, attrs, snapshot) when not is_nil(snapshot), do: {:ok, attrs}
+
+  defp boot_template(account, %{template: template} = attrs, _snapshot) when is_binary(template) do
+    os_version = if Map.get(attrs, :platform) in [:darwin, "darwin"], do: Map.get(attrs, :os_version)
+
+    with :ok <- if(os_version, do: Xcode.served(Map.get(attrs, :xcode_version)), else: :ok),
+         {:ok, template} <- Xcode.template_for(account, template, os_version) do
+      {:ok, %{attrs | template: template}}
+    end
+  end
+
+  defp boot_template(_account, attrs, _snapshot), do: {:ok, attrs}
 
   @doc """
   The connected nodes that would attach `cache` to a template create: they

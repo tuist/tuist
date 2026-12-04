@@ -303,7 +303,18 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   has no image of its own: `create_sandbox` boots it from the bundle's
   template, `macos-<bundle>-xcode-<xcode-dashes>`, once a connected host
   reports it ready (`Xcode.bundle_template_for/2`); restores from a disk
-  snapshot and the default `macos` keep their template. See
+  snapshot and the default `macos` keep their template. An Xcode does not
+  imply a macOS: bundles of several releases can hold the same Xcode
+  (`bundle.os_version`; an Xcode's own image and `macos` run `macos-26`).
+  `Query.run(:create)`, `create_sandbox` and prebuilds take `os_version`
+  (`macos-27`, the runner profiles' values; virtual on `Sandbox` like
+  `xcode_version`), and `Xcode.template_for/3` picks the template of the pair:
+  a ready bundle of that release first, then the Xcode's own image, then a
+  bundle no host has ready yet; `macos` stays on its release. A pair no image
+  holds is `{:unserved_macos_version, xcode, os}` (400 `invalid_request`,
+  with `Xcode.os_versions/0` in the message). Without `os_version` nothing
+  changes. Sandboxes serve a release only once `sandboxes.macos.bundles`
+  names one of its bundles. See
   `infra/tart-kubelet/macos-sandboxes.md#xcode-templates`.
 - `Tuist.Sandboxes.Router`: finds or creates the session's sandbox,
   resumes it and records the residency in one step
@@ -662,9 +673,24 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   snapshots keep refreshing on every push and after six hours.
   Members and `account:sandboxes:write` tokens start
   explicit builds (`POST .../prebuilds`,
-  `ClaudeCodeSnapshots.start_prebuild/4`), which delete the key's
+  `ClaudeCodeSnapshots.start_prebuild/5`), which delete the key's
   `failed` row first, so an explicit request retries at once, and answer
   `prebuild_in_progress` (409) while one runs.
+  The macOS table also pins the repository's toolchain: `xcode` and `os`
+  (`xcode_version` and `os_version` values; either alone is fine, and a table
+  with only them is a setup), kept on the row's `xcode_version` and
+  `os_version` so the refresh needs no GitHub read. `mac_source/3` applies
+  the pin only when the caller names no Xcode, macOS or template (so the
+  pin's macOS never follows another Xcode), for Macs and explicit prebuilds
+  alike, and answers `{:unserved_repository_toolchain, xcode, os}` for a
+  pinned pair no image serves instead of booting another toolchain: Tuist
+  does not read `.xcode-version`, so the pin is the repository's only say
+  (Marek, 2026-12). `refresh_mac_snapshots/0` keeps the pinned template's
+  snapshot on the projects' schedule only while the account has created
+  or used an agent Mac in the last 24 hours (`mac_pinned_in_use?/2`); builders
+  and remote execution never keep schedules alive. Other templates also
+  require usage of that repository and image within 24 hours. Explicit
+  prebuilds bypass inactivity; Linux prebuilds are demand-triggered.
   Users see a `RepositorySnapshotBuild` as a **prebuild** everywhere: the
   Sandboxes → Prebuilds page, `/sandboxes/prebuilds` API routes, the
   `*_prebuild(s)` MCP tools and `tuist sandbox prebuilds`. "Snapshot build"
