@@ -23,6 +23,7 @@ type Operations interface {
 	Resume(ctx context.Context, id string) (protocol.ResumeResult, error)
 	PauseWith(ctx context.Context, args protocol.PauseArgs) (protocol.PauseResult, error)
 	Delete(ctx context.Context, id string) error
+	RecoverSandbox(ctx context.Context, id string) error
 	Exec(ctx context.Context, args protocol.ExecArgs, out vsock.OutputFunc) (protocol.ExecResult, error)
 	StartWorker(ctx context.Context, args protocol.StartWorkerArgs) (protocol.StartWorkerResult, error)
 	StopWorker(ctx context.Context, id string) error
@@ -122,6 +123,15 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 		opCtx, cancel := detached(deleteTimeout)
 		defer cancel()
 		if err := ops.Delete(opCtx, args.SandboxID); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		return protocol.OKResult(cmd.ID, map[string]any{})
+	case protocol.OpRecover:
+		var args protocol.SandboxArgs
+		if err := decode(&args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		if err := ops.RecoverSandbox(ctx, args.SandboxID); err != nil {
 			return protocol.ErrorResult(cmd.ID, err)
 		}
 		return protocol.OKResult(cmd.ID, map[string]any{})

@@ -1334,9 +1334,15 @@ func (m *Manager) watch(sb *Sandbox, inst vm.Instance, epoch uint64) {
 		sb.mu.Unlock()
 		return
 	}
-	reason := "firecracker exited"
+	reason := vmExitedReason
 	if err := inst.ExitError(); err != nil {
-		reason = fmt.Sprintf("firecracker exited: %v", err)
+		reason = fmt.Sprintf("%s: %v", vmExitedReason, err)
+	}
+	// Read before releaseCgroup removes the cgroup and its counters.
+	cause := "exited"
+	if kills, ok := m.cgroups.OOMKills(sb.meta.ID); ok && kills > 0 {
+		cause = "oom"
+		reason += " (out of memory in its cgroup)"
 	}
 	sb.inst = nil
 	sb.dropAgent()
@@ -1345,7 +1351,8 @@ func (m *Manager) watch(sb *Sandbox, inst vm.Instance, epoch uint64) {
 	meta := sb.meta
 	_ = sb.meta.Save(sb.root)
 	sb.mu.Unlock()
-	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "log", vm.LogTail(filepath.Join(sb.root, vm.LogFileName), 1024))
+	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "cause", cause, "log", vm.LogTail(filepath.Join(sb.root, vm.LogFileName), 1024))
+	m.metrics.died(cause)
 	m.releaseCgroup(meta.ID)
 	_ = m.net.Teardown(context.Background(), m.namespace(meta.ID), meta.Slot)
 	m.refreshGauges()
@@ -1873,7 +1880,8 @@ func (m *Manager) markDied(sb *Sandbox, reason string) {
 	meta := sb.meta
 	_ = sb.meta.Save(sb.root)
 	sb.mu.Unlock()
-	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason)
+	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "cause", "unusable")
+	m.metrics.died("unusable")
 	_ = m.net.Teardown(context.Background(), m.namespace(meta.ID), meta.Slot)
 	m.refreshGauges()
 	m.events(protocol.Event{Type: protocol.FrameEvent, Event: protocol.EventSandboxDied, SandboxID: meta.ID, Reason: reason})

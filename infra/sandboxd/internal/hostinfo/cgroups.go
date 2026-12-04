@@ -352,6 +352,26 @@ func (c *VMCgroups) MemoryHeld(id string) (uint64, bool) {
 	return heldBytes(filepath.Join(c.dir, vmCgroupPrefix+id))
 }
 
+// OOMKills is how many of the VM cgroup's processes an OOM killer killed
+// (memory.events oom_kill), whichever limit drove it. False without per-VM
+// memory accounting or a readable cgroup.
+func (c *VMCgroups) OOMKills(id string) (uint64, bool) {
+	if c == nil || !c.memory {
+		return 0, false
+	}
+	data, err := os.ReadFile(filepath.Join(c.dir, vmCgroupPrefix+id, "memory.events"))
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if value, found := strings.CutPrefix(line, "oom_kill "); found {
+			kills, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+			return kills, err == nil
+		}
+	}
+	return 0, false
+}
+
 // MemoryCurrent is everything charged to the VM's cgroup (memory.current):
 // the guest memory its process touched plus the page cache its disk I/O
 // filled. False without per-VM memory accounting or a readable cgroup.

@@ -39,6 +39,7 @@ func (f *fakeBackend) PauseWith(ctx context.Context, args protocol.PauseArgs) (p
 	return protocol.PauseResult{SnapshotMs: 4, MemBytes: 5}, nil
 }
 func (f *fakeBackend) Delete(ctx context.Context, id string) error { return nil }
+func (f *fakeBackend) RecoverSandbox(ctx context.Context, id string) error { return nil }
 func (f *fakeBackend) SaveDisks(ctx context.Context, args protocol.SaveDisksArgs) (protocol.SaveDisksResult, error) {
 	return protocol.SaveDisksResult{}, nil
 }

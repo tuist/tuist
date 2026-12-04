@@ -58,6 +58,9 @@ const (
 	// OpenPortResult. A separate op, so a host that predates reverse
 	// forwards refuses it instead of treating it as a forward.
 	OpOpenReversePort = "open_reverse_port"
+	// OpRecover makes a sandbox whose VM exited unexpectedly paused again,
+	// to cold boot on its own disks at the next resume. Args: SandboxArgs.
+	OpRecover = "recover"
 )
 
 const (

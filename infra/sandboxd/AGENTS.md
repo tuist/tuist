@@ -296,6 +296,15 @@ memory image until they cold boot.
 - `delete {sandbox_id}`: kill the VM if running, tear down the netns, remove
   the jail dir. Deleting an id the node does not hold succeeds and removes
   whatever is left on disk under it.
+- `recover {sandbox_id}` (`internal/sandbox/recover.go`): a sandbox in
+  `error` because the daemon saw its Firecracker exit (`firecracker
+  exited…`, from `watch`: an OOM kill, a crash) becomes `paused` with
+  `cold_boot`, so the next `resume` boots its kernel on its own disks, as
+  after an abrupt daemon restart. It refuses every other error (a VM that
+  did not die, disks still arriving from an archive) and a jail missing a
+  disk or holding a `.fill`; a sandbox already paused for a cold boot
+  answers ok. A death whose VM cgroup counted an OOM kill (`memory.events`)
+  says `(out of memory in its cgroup)` in its error.
 - `exec` streams a command's output back to the server; `start_worker` runs
   `/usr/local/bin/sbx-worker` with the Anthropic environment variables and
   emits `worker_exited` when it ends, echoing the `work_id` the server sent
@@ -1100,7 +1109,10 @@ inside an error.
 `sandboxd_create_seconds`, `sandboxd_resume_seconds`,
 `sandboxd_pause_seconds`, `sandboxd_template_build_seconds{shape}`
 (histograms), `sandboxd_sandboxes{state}`, `sandboxd_workers_running`
-(gauges), `sandboxd_operations_total{op,result}` (counter).
+(gauges), `sandboxd_operations_total{op,result}` and
+`sandboxd_sandbox_deaths_total{cause}` (counters; `cause` is `oom` when the
+VM's cgroup counted an OOM kill, `exited` for any other unexpected exit,
+`unusable` when the daemon gave up on a VM it could not stop or serve).
 Each report also sets `sandboxd_vm_reserved_bytes`, `sandboxd_vm_anon_bytes`
 and `sandboxd_vm_file_bytes` (the running VMs' guest memory and what their
 processes hold, summed over the node) and observes every running VM's

@@ -31,6 +31,10 @@ type Metrics struct {
 	VMFileBytes     prometheus.Gauge
 	VMCurrentBytes  prometheus.Gauge
 	VMResidentShare prometheus.Histogram
+	// Deaths counts VMs lost under a sandbox, by cause: "oom" (an OOM
+	// killer killed it in its cgroup), "exited" (any other unexpected exit)
+	// or "unusable" (the daemon gave up on a VM it could not stop or serve).
+	Deaths *prometheus.CounterVec
 }
 
 func NewMetrics(registry prometheus.Registerer) *Metrics {
@@ -62,6 +66,9 @@ func NewMetrics(registry prometheus.Registerer) *Metrics {
 		Operations: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "sandboxd_operations_total", Help: "Sandbox operations by op and outcome.",
 		}, []string{"op", "result"}),
+		Deaths: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "sandboxd_sandbox_deaths_total", Help: "VMs lost under a sandbox, which then moved to error, by cause.",
+		}, []string{"cause"}),
 		MemoryBudgetBytes: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "sandboxd_memory_budget_bytes", Help: "Memory limit of the daemon's cgroup, shared by every guest on the node.",
 		}),
@@ -96,7 +103,7 @@ func NewMetrics(registry prometheus.Registerer) *Metrics {
 	}
 	if registry != nil {
 		registry.MustRegister(
-			m.Create, m.Resume, m.Pause, m.TemplateBuild, m.Sandboxes, m.Workers, m.Operations, m.Phases,
+			m.Create, m.Resume, m.Pause, m.TemplateBuild, m.Sandboxes, m.Workers, m.Operations, m.Deaths, m.Phases,
 			m.MemoryBudgetBytes, m.MemoryUsedBytes, m.DiskBudgetBytes, m.DiskSandboxesBytes, m.DiskAvailableBytes,
 			m.VMReservedBytes, m.VMAnonBytes, m.VMFileBytes, m.VMCurrentBytes, m.VMResidentShare,
 		)
@@ -113,6 +120,13 @@ func (m *Metrics) observe(op string, err error) {
 		result = "error"
 	}
 	m.Operations.WithLabelValues(op, result).Inc()
+}
+
+func (m *Metrics) died(cause string) {
+	if m == nil {
+		return
+	}
+	m.Deaths.WithLabelValues(cause).Inc()
 }
 
 // ObserveVMs records the running VMs' memory from a report's sandbox list.

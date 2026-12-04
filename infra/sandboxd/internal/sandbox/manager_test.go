@@ -612,6 +612,51 @@ func TestCreateFailureCleansUp(t *testing.T) {
 	}
 }
 
+// A sandbox whose VM died (an OOM kill) keeps its disks; recovering it
+// cold boots them at the next resume. One that never saw its VM exit, or
+// whose disks were still arriving from an archive, is refused.
+func TestRecoverSandboxColdBootsAVMThatDied(t *testing.T) {
+	h := newHarness(t)
+	h.create(t, testID, 0)
+	if err := h.m.RecoverSandbox(context.Background(), testID); !errors.Is(err, ErrNotRecoverable) {
+		t.Fatalf("recover of a running sandbox: %v", err)
+	}
+	h.launcher.Last().Crash()
+	h.events.wait(t, protocol.EventSandboxDied, 5*time.Second)
+	root := vm.RootDir(h.jailBase, testID)
+
+	fill := filepath.Join(root, firecracker.WorkspacePath+lazyDiskSuffix)
+	if err := os.WriteFile(fill, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.RecoverSandbox(context.Background(), testID); !errors.Is(err, ErrNotRecoverable) {
+		t.Fatalf("recover with a disk still loading: %v", err)
+	}
+	if err := os.Remove(fill); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 { // a retried recover answers as recovered
+		if err := h.m.RecoverSandbox(context.Background(), testID); err != nil {
+			t.Fatalf("recover: %v", err)
+		}
+	}
+	if meta, _ := LoadMetadata(root); meta.State != protocol.StatePaused || !meta.ColdBoot || meta.Error != "" {
+		t.Fatalf("recovered metadata %+v", meta)
+	}
+	if _, err := h.m.Resume(context.Background(), testID); err != nil {
+		t.Fatalf("resume after recover: %v", err)
+	}
+	for _, call := range h.launcher.Last().Calls() {
+		if call.Path == "/snapshot/load" {
+			t.Fatal("a recovered sandbox must cold boot, never load its stale memory image")
+		}
+	}
+	if meta, _ := LoadMetadata(root); meta.State != protocol.StateRunning || meta.ColdBoot {
+		t.Fatalf("after cold boot %+v", meta)
+	}
+}
+
 func TestSandboxDeathIsReported(t *testing.T) {
 	h := newHarness(t)
 	h.create(t, testID, 0)
@@ -1166,6 +1211,10 @@ func (f *fakeOps) CopyDisks(ctx context.Context, args protocol.CopyDisksArgs) (p
 }
 func (f *fakeOps) Delete(ctx context.Context, id string) error {
 	f.calls = append(f.calls, "delete "+id)
+	return nil
+}
+func (f *fakeOps) RecoverSandbox(ctx context.Context, id string) error {
+	f.calls = append(f.calls, "recover "+id)
 	return nil
 }
 func (f *fakeOps) Exec(ctx context.Context, args protocol.ExecArgs, out vsock.OutputFunc) (protocol.ExecResult, error) {
