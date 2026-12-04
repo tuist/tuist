@@ -8,8 +8,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Boot a simulator so the screen has something on it
+        continue-on-error: true
         run: |
-          xcrun simctl boot "iPhone 17 Pro" || true
-          open -a Simulator
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in d for x in d[r] if x["name"].startswith("iPhone")))')
+          xcrun simctl boot "$UDID" || true
+          open "$(xcode-select -p)/Applications/Simulator.app"
+          xcrun simctl list devices booted
       - name: Keep the machine around for 40 minutes
         run: sleep 2400
