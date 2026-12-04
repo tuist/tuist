@@ -8,7 +8,7 @@ serverURL: http://tuist-tuist-server.tuist-staging.svc.cluster.local:80
 # server.internalTLS.mode is serve; false first when stepping it back to off.
 # See "Internal API" in infra/helm/tuist/README.md.
 serverTLS:
-  enabled: false
+  enabled: true
 serverNamespace: tuist-staging
 gateway:
   ingress:
