@@ -869,6 +869,20 @@ rackFleet:
     enabled: true
     hosts:
       - ber1-runner-b02
+  # The borrowed host pulls golden bases through production's rack image cache
+  # (larch-store-a, as in values-managed-production.yaml) instead of ghcr.io:
+  # on 2026-12-03 b02 took about 2 hours to pull runner-image 0.81.0's
+  # bundle-26 from ghcr.io, against about 44 minutes for production's hosts
+  # through the cache, and canary's runners acceptance waited on it. Only the
+  # route: canary runs no cache, since rack-nodes needs rackFleet.enabled.
+  # The canary tag reaches the cache over the tailnet (tag:tuist-macmini-canary
+  # -> tag:tuist-rack-node on tcp:5000 in infra/tailscale/acls.json).
+  imageCache:
+    enabled: true
+    routeHosts: ["*"]
+    nodes:
+      - name: larch-store-a
+        address: 100.66.71.20
   # The manual-lend identity ber1-runner-b02 ran under before the lease
   # (tart-kubelet-tuist-tuist-rack-fleet-ber1-runner-b02) is gone: the lease is
   # Active and the host runs as tuist-canary-rack-fleet-ber1-runner-b02.

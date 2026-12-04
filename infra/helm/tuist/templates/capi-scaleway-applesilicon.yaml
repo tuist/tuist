@@ -750,10 +750,17 @@ spec:
             - --rack-lease-fleet-name={{ include "tuist.rackFleetName" . }}
             - --rack-lease-hosts={{ join "," .Values.rackFleet.borrow.hosts }}
             {{- /* A borrow-only env pushes the VM egress firewall to its lent
-            hosts too, so it passes the gateways their VMs may reach. */}}
+            hosts too, so it passes the gateways their VMs may reach, and the
+            rack image caches they pull golden bases through (the lender's:
+            a borrow-only env runs none, since rack-nodes needs
+            rackFleet.enabled). The lease reconciler gives every lent host the
+            mirrors, so no --rackhost-image-mirror-hosts. */}}
             {{- if not .Values.rackFleet.enabled }}
             {{- with .Values.rackFleet.vmCacheGatewayCIDRs }}
             - --rackhost-vm-cache-gateway-cidrs={{ join "," . }}
+            {{- end }}
+            {{- with include "tuist.rackImageMirrors" . }}
+            - --rackhost-image-mirrors={{ . }}
             {{- end }}
             {{- end }}
             {{- end }}

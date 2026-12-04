@@ -595,8 +595,9 @@
 		// have no route to the other site's machines segment until the
 		// inter-site link carries it. The hosts only: their pf refuses the
 		// VMs the tailnet range, and zot takes pushes from whoever reaches it.
+		// Canary's borrowed rack host pulls through the same cache.
 		{
-			"src": ["tag:tuist-macmini-production"],
+			"src": ["tag:tuist-macmini-production", "tag:tuist-macmini-canary"],
 			"dst": ["tag:tuist-rack-node"],
 			"ip":  ["tcp:5000"],
 		},
