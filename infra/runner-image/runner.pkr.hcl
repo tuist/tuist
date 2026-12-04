@@ -984,11 +984,15 @@ build {
     inline = [
       <<-SCRIPT
       python3 - <<'PY'
-      import os, subprocess
+      import os, subprocess, time
       subprocess.run(['tart', '--version'], check=True, timeout=10)
       command = ['tart', 'exec', os.environ['TUIST_GUEST_VM']]
-      result = subprocess.run(command + ['/usr/bin/id', '-un'], capture_output=True, text=True, check=True, timeout=30)
+      # The first desktop login can start RPC 40 s after kernel boot, well
+      # after SSH and tccd. Budget that startup only for this readiness call.
+      started = time.monotonic()
+      result = subprocess.run(command + ['/usr/bin/id', '-un'], capture_output=True, text=True, check=True, timeout=90)
       assert result.stdout.strip() == 'runner', result.stdout
+      print(f'Guest RPC ready after {time.monotonic() - started:.2f}s', flush=True)
       subprocess.run(command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && test -s "$shot"'], check=True, timeout=30)
       PY
       SCRIPT
