@@ -77,6 +77,10 @@ const (
 	// back in general circulation than spent waiting.
 	reservationTimeout = 15 * time.Minute
 
+	// reservationRankingLogged is how many ranked candidates a reservation
+	// logs with its choice.
+	reservationRankingLogged = 5
+
 	// reservationCooldownAnnotation is when a timed-out host may be
 	// reserved again, and reservationCooldown is how long that is.
 	//
@@ -264,7 +268,7 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 		return nil
 	}
 
-	target, clearsAtOnce, err := r.pickReservationTarget(ctx, pool, fresh, pods, now, backed)
+	target, clearsAtOnce, ranking, err := r.pickReservationTarget(ctx, pool, fresh, pods, now, backed)
 	if err != nil {
 		return err
 	}
@@ -299,7 +303,8 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 
 	logger.Info("reserving node to fit a starved runner",
 		"node", target.Name, "pool", pool.Name,
-		"pod", unplacedPodName(pods), "starvedFor", starvedFor.String())
+		"pod", unplacedPodName(pods), "starvedFor", starvedFor.String(),
+		"clearsAtOnce", clearsAtOnce, "ranking", ranking)
 	return r.reserveNode(ctx, target, value, now)
 }
 
@@ -640,10 +645,10 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	pods []corev1.Pod,
 	now time.Time,
 	backed bool,
-) (*corev1.Node, bool, error) {
+) (*corev1.Node, bool, []string, error) {
 	shape := podShape{cpuMilli: pool.Spec.PodCPUMilli, memoryMB: pool.Spec.PodMemoryMB}
 	if shape.cpuMilli <= 0 || shape.memoryMB <= 0 {
-		return nil, false, nil
+		return nil, false, nil, nil
 	}
 	// A warm spare must not take a sibling's warm runner of its own size or
 	// larger: that runner also needed a whole host, so retiring it only moves
@@ -653,7 +658,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	if !backed {
 		var pools tuistv1.RunnerPoolList
 		if err := r.List(ctx, &pools, client.InNamespace(pool.Namespace)); err != nil {
-			return nil, false, fmt.Errorf("list runner pools for reservation target: %w", err)
+			return nil, false, nil, fmt.Errorf("list runner pools for reservation target: %w", err)
 		}
 		for i := range pools.Items {
 			sibling := &pools.Items[i]
@@ -664,20 +669,24 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	}
 	daemons, err := r.reservationSandboxDaemons(ctx, pool)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 
 	siblings, err := r.fleetShapes(ctx, pool)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 
 	fleetPods, err := r.reservationPods(ctx, pool)
 	if err != nil {
-		return nil, false, fmt.Errorf("list pods for reservation target: %w", err)
+		return nil, false, nil, fmt.Errorf("list pods for reservation target: %w", err)
 	}
 
 	owned := map[string]int{}
+	// Why owned Pods are waited out, for the reservation's log line: a
+	// claimed job, a seat still in flight, else a protected warm runner.
+	claimed := map[string]int{}
+	inFlight := map[string]int{}
 	retirable := map[string]int{}
 	ownPool := map[string]int32{}
 	kept := map[string]corev1.ResourceList{}
@@ -706,6 +715,12 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		if !isIdle(pod) || seatInFlight(pod, now) || protected[pod.Labels["tuist.dev/runner-pool"]] {
 			owned[pod.Spec.NodeName]++
 			addResources(kept, pod.Spec.NodeName, podFootprint(pod))
+			switch {
+			case !isIdle(pod):
+				claimed[pod.Spec.NodeName]++
+			case seatInFlight(pod, now):
+				inFlight[pod.Spec.NodeName]++
+			}
 			continue
 		}
 		retirable[pod.Spec.NodeName]++
@@ -729,12 +744,15 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	}
 
 	candidates := make([]*corev1.Node, 0, len(nodes))
+	excluded := map[string]int{}
 	for i := range nodes {
 		node := &nodes[i]
 		if nodeFilterReason(node) != "" || isReserved(node) {
+			excluded["unavailable"]++
 			continue
 		}
 		if inReservationCooldown(node, now) {
+			excluded["cooldown"]++
 			continue
 		}
 		// Sandbox daemons count at their floor: a reserved host's grant asks
@@ -750,6 +768,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		// The release below uses the same test, so a host it hands back is
 		// never the next one reserved.
 		if !fitsBeside(available, permanent[node.Name], need) {
+			excluded["noFit"]++
 			continue
 		}
 		seats := nodeSeatsForShape(available, shape)
@@ -773,6 +792,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		// would have taken (2026-11-24/25: 26.5, 26.0.1 and 26.1.1 lost
 		// their only warm runner to 27.1 and 27.2 reservations every hour).
 		if seats >= maxSeatsOnNode(available, siblings) {
+			excluded["granular"]++
 			continue
 		}
 		// Seats this reservation could actually end up with. A host
@@ -783,12 +803,13 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		// never clear and burn the fleet's one slot until the timeout.
 		seats -= ownPool[node.Name]
 		if seats < 1 {
+			excluded["ownPool"]++
 			continue
 		}
 		candidates = append(candidates, node)
 	}
 	if len(candidates) == 0 {
-		return nil, false, nil
+		return nil, false, nil, nil
 	}
 
 	golden := podtemplate.GoldenNodeAffinityKey(pool.Spec.Image)
@@ -821,7 +842,20 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		}
 		return candidates[a].Name < candidates[b].Name
 	})
-	return candidates[0], clearsAtOnce(candidates[0]), nil
+	// The ranking behind the choice, logged with the reservation: the pod
+	// logs rotate within minutes, and on 2026-12-04 a 16vcpu-64gb
+	// reservation waited 15 minutes on a host with two claimed jobs while
+	// other hosts had none, and nothing left showed why it ranked first.
+	ranking := make([]string, 0, min(len(candidates), reservationRankingLogged)+1)
+	for _, node := range candidates[:min(len(candidates), reservationRankingLogged)] {
+		name := node.Name
+		ranking = append(ranking, fmt.Sprintf("%s clears=%t claimed=%d inFlight=%d protected=%d retirable=%d sandboxExcessCPU=%dm",
+			name, clearsAtOnce(node), claimed[name], inFlight[name], owned[name]-claimed[name]-inFlight[name], retirable[name], sandboxExcessCPU[name]))
+	}
+	if len(excluded) > 0 {
+		ranking = append(ranking, fmt.Sprintf("excluded %v", excluded))
+	}
+	return candidates[0], clearsAtOnce(candidates[0]), ranking, nil
 }
 
 // queuedJobVolumeHolders names the hosts holding the custom cache volumes of

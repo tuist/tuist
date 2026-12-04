@@ -549,7 +549,14 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		gap = 0
 	}
 
-	logger.Info("reconcile",
+	// Every pool reconciles about once a second, so a steady pass logs at
+	// V(1). At Info those lines rotated the controller's logs within about
+	// ten minutes and took the reservation decisions with them.
+	reconcileLogger := logger.V(1)
+	if gap > 0 || overflow > 0 || reaped > 0 {
+		reconcileLogger = logger
+	}
+	reconcileLogger.Info("reconcile",
 		"target", pool.Spec.Replicas,
 		"observed", alive,
 		"reaped", reaped,
