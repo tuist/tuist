@@ -46,7 +46,7 @@ jobs:
           trap 'rc=$?; echo "SIMPROBE exit $rc"; exit "$rc"' EXIT
           devices="$HOME/Library/Developer/CoreSimulator/Devices"
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
-          xcode=$(xcodebuild -version | head -n1)
+          xcode=$(xcodebuild -version | awk 'NR == 1')
           image=${TUIST_RUNNER_IMAGE:-unknown}
           warm=$(for d in "$devices"/*/; do
             if [ -d "$d/data" ] && [ "$(du -sk "$d/data" | cut -f1)" -gt 512000 ]; then basename "$d"; fi
@@ -69,6 +69,12 @@ jobs:
           data=$(du -sh "$devices/$udid/data" | cut -f1)
           head="SIMPROBE $LABEL|$xcode|$image|attempt $ATTEMPT|$rt|$name|$VARIANT|data $data"
           report "$head|cpus $(sysctl -n hw.ncpu)|memory $(sysctl -n hw.memsize)|udid $udid"
+          # Layer 2 moved the device data but left this host-side directory owned
+          # by admin. Repair only this disposable device, identically in all arms,
+          # before launchd starts so it can save its overrides across a reboot.
+          store="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
+          sudo ls -ld "$store" >"$out/store-owner-before.txt"
+          sudo chown -R "$(id -u):$(id -g)" "$store"
 
           if [ "$MODE" != boot ]; then
             p="$RUNNER_TEMP/probe"; mkdir -p "$p/App" "$p/Tests" "$p/UITests"; cd "$p"
@@ -128,13 +134,14 @@ jobs:
             "$tuist" generate --no-open >"$out/generate.log" 2>&1 || { tail -40 "$out/generate.log"; exit 1; }
             for scheme in unit ui; do
               xcodebuild build-for-testing -project Probe.xcodeproj -scheme "$scheme" -destination "generic/platform=iOS Simulator" \
-                -derivedDataPath "$p/dd" -quiet >"$out/build-$scheme.log" 2>&1 || { tail -40 "$out/build-$scheme.log"; exit 1; }
+                -derivedDataPath "$p/dd-$scheme" -quiet >"$out/build-$scheme.log" 2>&1 || { tail -40 "$out/build-$scheme.log"; exit 1; }
             done
             sleep 20
           fi
 
           # Identical setup boot on every arm: no cold runtime/setup advantage.
           perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl bootstatus "$udid" -b >"$out/setup-boot.log" 2>&1
+          sleep 20
           xcrun simctl spawn "$udid" launchctl list >"$out/services-before.txt"
           xcrun simctl spawn "$udid" launchctl print-disabled system >"$out/disabled-before.txt"
           labels=""
@@ -146,26 +153,40 @@ jobs:
           # Check actual services exist; launchctl disable accepts nonexistent names.
           for label in $labels; do
             awk -v l="$label" '$3 == l { found=1 } END { exit !found }' "$out/services-before.txt"
-            xcrun simctl spawn "$udid" launchctl disable "system/$label"
+            target=$(xcrun simctl spawn "$udid" launchctl print "system/$label" | awk 'NR == 1 {print $1}')
+            xcrun simctl spawn "$udid" launchctl disable "$target"
+          done
+          # launchd flushes the store asynchronously. Read back the persisted
+          # booleans before shutdown instead of assuming disable's success saved it.
+          for label in $labels; do
+            saved=false
+            for retry in $(seq 1 20); do
+              if [ "$(/usr/libexec/PlistBuddy -c "Print :$label" "$store/disabled.plist" 2>/dev/null)" = true ]; then
+                saved=true; break
+              fi
+              sleep 1
+            done
+            "$saved"
           done
           verify_services() {
             local tag=$1 label file
             xcrun simctl spawn "$udid" launchctl print-disabled system >"$out/disabled-$tag.txt"
             xcrun simctl spawn "$udid" launchctl list >"$out/services-$tag.txt"
             for label in $labels; do
-              grep -F "\"$label\" => true" "$out/disabled-$tag.txt"
+              awk -v l="\"$label\"" '$1 == l && ($3 == "disabled" || $3 == "true") { found=1 } END { exit !found }' "$out/disabled-$tag.txt"
               # A disabled override alone is not proof it stopped starting.
               awk -v l="$label" '$3 == l && $1 ~ /^[0-9]+$/ { bad=1 } END { exit bad }' "$out/services-$tag.txt"
             done
-            # Everything except the deliberately changed labels must be unchanged.
+            # Disabled state outside our list must be unchanged. A runtime can
+            # add explicit enabled entries; absence also means enabled.
             for file in before "$tag"; do
-              awk '/=>/ && !/"com.apple\.(PosterBoard|chronod)"/' "$out/disabled-$file.txt" | sort >"$out/kept-$file.txt"
+              awk '($3 == "disabled" || $3 == "true") && !/"com.apple\.(PosterBoard|chronod)"/ {print $1}' "$out/disabled-$file.txt" | sort >"$out/kept-$file.txt"
             done
             diff -u "$out/kept-before.txt" "$out/kept-$tag.txt"
             # diagnosticd is not a simulator launchd label on these stock images;
             # its overrides, if any, are covered by the full unchanged-state diff.
             for label in com.apple.gamed com.apple.sleepd com.apple.apsd; do
-              if grep -F "\"$label\" => true" "$out/disabled-$tag.txt"; then
+              if awk -v l="\"$label\"" '$1 == l && ($3 == "disabled" || $3 == "true") { found=1 } END { exit !found }' "$out/disabled-$tag.txt"; then
                 echo "Required service disabled: $label"; return 1
               fi
               awk -v l="$label" '$3 == l { found=1 } END { exit !found }' "$out/services-$tag.txt"
@@ -189,7 +210,7 @@ jobs:
             s=$(now)
             set +e
             xcodebuild test-without-building -project Probe.xcodeproj -scheme "$scheme" -destination "id=$udid" \
-              -parallel-testing-enabled NO -derivedDataPath "$p/dd" -resultBundlePath "$out/$scheme.xcresult" \
+              -parallel-testing-enabled NO -derivedDataPath "$p/dd-$scheme" -resultBundlePath "$out/$scheme.xcresult" \
               2>&1 | T0=$s stamp >"$out/test-$scheme.log"
             rc=$?
             set -e
