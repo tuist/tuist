@@ -159,7 +159,10 @@ jq -n --arg name "$NAME" --arg image "$IMAGE" --arg listener "$LISTENER" \
         containers: [{
           name: "probe", image: $image,
           command: ["python3", "-u", "-c", $listener, $port],
-          resources: {requests: {cpu: "10m", memory: "32Mi"}, limits: {memory: "64Mi"}}
+          # No CPU request: runner nodes have every CPU requested, so even
+          # 10m left the probe Pending there and the preflight failed
+          # without testing the port. It sleeps almost the whole time.
+          resources: {requests: {memory: "32Mi"}, limits: {memory: "64Mi"}}
         }]
       }
     }
