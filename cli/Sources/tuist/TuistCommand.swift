@@ -191,6 +191,9 @@ public struct TuistCommand: AsyncParsableCommand {
                     try await ScaffoldCommand.preprocess(processedArguments)
                 }
                 let command = try parseAsRoot(processedArguments)
+                if let versionCommand = command as? VersionCommand {
+                    return try versionCommand.run()
+                }
                 let path = try await CommandArguments.path(in: processedArguments, command: command)
                 let config = try await ConfigLoader().loadConfig(path: path)
                 let serverURL = try ServerEnvironmentService().url(configServerURL: config.url)
