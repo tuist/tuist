@@ -2592,6 +2592,9 @@ sandboxes:
     enabled: true
     sizeGB: 320
     nodeLabel: tuist.dev/sandbox-data-encryption
+    # The runners-controller encrypts unlabeled sandbox nodes one at a time.
+    rollout:
+      enabled: true
   checkoutWorkspacesGiB: 20
   # Session cache drives, granted only to accounts with the
   # `sandbox_runner_cache` flag. No template placeholder yet, so only
