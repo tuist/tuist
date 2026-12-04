@@ -2510,6 +2510,7 @@ sandboxes:
   # 16 GiB rootfs reserves about 30 GiB per 2x4096 sandbox of diskGiB.
   ciTemplate:
     enabled: true
+    onDemand: true
   nodePools:
     - runners-linux
   tolerations:
