@@ -89,6 +89,10 @@ struct BinaryCacheStorageTests {
         #expect(selection.fingerprints(withCatalyst) == [
             firstVariant.rawValue: sdkHashes[firstVariant.rawValue]!, "macos-device": "mac-inputs",
         ])
+        // A warm's per-SDK batch still builds macros, which run on the Mac and link their dependencies' macOS slices.
+        #expect(BinaryCacheSDKSelection.variant(firstVariant).fingerprints(withCatalyst) == [
+            firstVariant.rawValue: sdkHashes[firstVariant.rawValue]!, "macos-device": "mac-inputs",
+        ])
         let cold = try await CacheWarmPlan.make(
             targets: targets, fingerprints: inputs, storage: cache, preserving: []
         ).batches
