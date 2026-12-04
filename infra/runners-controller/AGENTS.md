@@ -256,6 +256,14 @@ cancellable and leaves the reserve intact. See
     sandboxd and template Pods and verifies the node before it moves on. It
     keeps its phase in `tuist.dev/sandbox-encryption-phase`; `failed` stops
     the whole rollout and leaves the node in maintenance for a person.
+    While that node's daemon is away (restarted by the rollout, or replaced
+    by a DaemonSet rollout during the drain) it is cordoned, marked
+    `tuist.dev/sandbox-encryption-cordoned`: in maintenance the daemon holds
+    only its floor and an unbound Pod counts for nothing, so on 2026-12-04 a
+    queued 16-vCPU runner took rdtw5's last CPU and its replacement sandboxd
+    (which never preempts CI) sat Pending. DaemonSet Pods tolerate the
+    cordon; it is lifted once the daemon is Ready in the drain, or once the
+    node is done or failed, and never when someone else set it.
     Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick

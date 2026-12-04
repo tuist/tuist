@@ -29,7 +29,19 @@ import (
 //	           CI and the remote execution worker keep running there. The
 //	           server's encryption drain (Archives.encryption_drain/1) must
 //	           report the node empty, errored rows included.
-//	encrypting the opt-in label is set and the node's sandboxd Pod deleted.
+//	           A node whose sandboxd Pod is missing or not Ready meanwhile
+//	           (a DaemonSet rollout replaced it) is cordoned until it is
+//	           back, as below.
+//	encrypting the node is cordoned, the opt-in label set and the node's
+//	           sandboxd Pod deleted. In maintenance the daemon holds only its
+//	           floor, and nothing counts a Pod that is not bound yet, so
+//	           without the cordon a queued CI runner takes the room the
+//	           replacement needs and the daemon (which never preempts CI)
+//	           waits for that job. DaemonSet Pods tolerate the cordon and
+//	           running jobs keep running; the runners-controller retires
+//	           the node's idle runners, as for any cordon. The rollout
+//	           uncordons only nodes it cordoned
+//	           (sandboxEncryptionCordonedAnnotation), once verifying ends.
 //	           Its data-key init container clears the plaintext caches,
 //	           creates the volume and mounts it; the new Pod is Ready only
 //	           once that succeeded.
@@ -47,6 +59,9 @@ const (
 	// the server move the ones it holds, without touching CI or remote
 	// execution, unlike a cordon.
 	sandboxEncryptionMaintenance = "tuist.dev/sandbox-maintenance"
+	// sandboxEncryptionCordonedAnnotation marks a cordon the rollout set, so
+	// it never lifts one a person or Cluster API set.
+	sandboxEncryptionCordonedAnnotation = "tuist.dev/sandbox-encryption-cordoned"
 
 	phaseDraining   = "draining"
 	phaseEncrypting = "encrypting"
@@ -131,13 +146,24 @@ func (r *SandboxEncryptionRollout) Step(ctx context.Context) error {
 	}
 	var lastDone time.Time
 	for _, node := range nodes {
-		switch phase := node.Annotations[sandboxEncryptionPhaseAnnotation]; phase {
+		phase := node.Annotations[sandboxEncryptionPhaseAnnotation]
+		active := phase == phaseDraining || phase == phaseEncrypting || phase == phaseVerifying
+		if !active && node.Annotations[sandboxEncryptionCordonedAnnotation] == "true" {
+			_, err := r.holdRoom(ctx, logger, node, false)
+			return err
+		}
+		switch phase {
 		case phaseFailed:
 			logger.Info("rollout stopped on a failed node; remove its phase annotation to continue",
 				"node", node.Name, "reason", node.Annotations[sandboxEncryptionReasonAnnotation])
 			return nil
 		case phaseDraining, phaseEncrypting, phaseVerifying:
-			return r.advance(ctx, logger, node, phase, daemons[node.Name])
+			daemon := daemons[node.Name]
+			hold := phase != phaseDraining || !podReady(daemon)
+			if changed, err := r.holdRoom(ctx, logger, node, hold); changed || err != nil {
+				return err
+			}
+			return r.advance(ctx, logger, node, phase, daemon)
 		case phaseDone:
 			if since, ok := annotationTime(node, sandboxEncryptionSinceAnnotation); ok && since.After(lastDone) {
 				lastDone = since
@@ -217,7 +243,7 @@ func (r *SandboxEncryptionRollout) begin(ctx context.Context, logger logr.Logger
 		}
 	}
 	logger.Info("draining sandboxes off a node to encrypt it", "node", best.Name, "holding", bestBlocking)
-	return r.setPhase(ctx, best, phaseDraining, "", map[string]*string{sandboxEncryptionMaintenance: ptrTo("true")}, nil)
+	return r.setPhase(ctx, best, phaseDraining, "", map[string]*string{sandboxEncryptionMaintenance: ptrTo("true")}, nil, false)
 }
 
 func (r *SandboxEncryptionRollout) advance(ctx context.Context, logger logr.Logger, node *corev1.Node, phase string, daemon *corev1.Pod) error {
@@ -239,8 +265,8 @@ func (r *SandboxEncryptionRollout) advance(ctx context.Context, logger logr.Logg
 		if daemon == nil {
 			return r.fail(ctx, logger, node, "drained node has no sandboxd Pod")
 		}
-		logger.Info("node drained; opting it in and restarting its sandbox daemon", "node", node.Name)
-		if err := r.setPhase(ctx, node, phaseEncrypting, "", nil, map[string]*string{r.NodeLabel: ptrTo("true")}); err != nil {
+		logger.Info("node drained; cordoning it, opting it in and restarting its sandbox daemon", "node", node.Name)
+		if err := r.setPhase(ctx, node, phaseEncrypting, "", nil, map[string]*string{r.NodeLabel: ptrTo("true")}, true); err != nil {
 			return err
 		}
 		return client.IgnoreNotFound(r.Client.Delete(ctx, daemon, client.Preconditions{UID: &daemon.UID}))
@@ -256,7 +282,7 @@ func (r *SandboxEncryptionRollout) advance(ctx context.Context, logger logr.Logg
 		if err != nil {
 			return err
 		}
-		if err := r.setPhase(ctx, node, phaseVerifying, "", nil, nil); err != nil {
+		if err := r.setPhase(ctx, node, phaseVerifying, "", nil, nil, false); err != nil {
 			return err
 		}
 		for _, pod := range templates {
@@ -272,7 +298,7 @@ func (r *SandboxEncryptionRollout) advance(ctx context.Context, logger logr.Logg
 		}
 		if drain.Connected && drain.TemplateReady && podReady(daemon) {
 			logger.Info("node encrypted; returning it to sandboxes", "node", node.Name)
-			return r.setPhase(ctx, node, phaseDone, "", map[string]*string{sandboxEncryptionMaintenance: nil}, nil)
+			return r.setPhase(ctx, node, phaseDone, "", map[string]*string{sandboxEncryptionMaintenance: nil}, nil, false)
 		}
 		if elapsed > r.StepTimeout {
 			return r.fail(ctx, logger, node, "node did not reconnect with a ready template")
@@ -300,12 +326,13 @@ func (r *SandboxEncryptionRollout) fail(ctx context.Context, logger logr.Logger,
 	logger.Info("sandbox encryption rollout stopped", "node", node.Name, "reason", reason)
 	// The maintenance annotation stays: nothing should land on a node in an
 	// unknown state.
-	return r.setPhase(ctx, node, phaseFailed, reason, nil, nil)
+	return r.setPhase(ctx, node, phaseFailed, reason, nil, nil, false)
 }
 
 // setPhase merge-patches the node's phase, its start time and any other
 // annotations and labels (nil removes one), conditional on the version read.
-func (r *SandboxEncryptionRollout) setPhase(ctx context.Context, node *corev1.Node, phase, reason string, annotations, labels map[string]*string) error {
+// With hold, it also cordons a schedulable node in the same patch.
+func (r *SandboxEncryptionRollout) setPhase(ctx context.Context, node *corev1.Node, phase, reason string, annotations, labels map[string]*string, hold bool) error {
 	all := map[string]*string{
 		sandboxEncryptionPhaseAnnotation: ptrTo(phase),
 		sandboxEncryptionSinceAnnotation: ptrTo(r.now().UTC().Format(time.RFC3339)),
@@ -317,6 +344,10 @@ func (r *SandboxEncryptionRollout) setPhase(ctx context.Context, node *corev1.No
 		all[k] = v
 	}
 	patched := node.DeepCopy()
+	if hold && !node.Spec.Unschedulable {
+		patched.Spec.Unschedulable = true
+		all[sandboxEncryptionCordonedAnnotation] = ptrTo("true")
+	}
 	applyStringMap(&patched.Annotations, all)
 	applyStringMap(&patched.Labels, labels)
 	err := r.Client.Patch(ctx, patched, client.MergeFromWithOptions(node, client.MergeFromWithOptimisticLock{}))
@@ -324,6 +355,31 @@ func (r *SandboxEncryptionRollout) setPhase(ctx context.Context, node *corev1.No
 		return nil // the next step rereads the node
 	}
 	return err
+}
+
+// holdRoom cordons a schedulable node the rollout needs room on (hold) and
+// lifts a cordon it set once it no longer does. It reports whether it
+// patched the node, so the caller rereads it before going on.
+func (r *SandboxEncryptionRollout) holdRoom(ctx context.Context, logger logr.Logger, node *corev1.Node, hold bool) (bool, error) {
+	marked := node.Annotations[sandboxEncryptionCordonedAnnotation] == "true"
+	patched := node.DeepCopy()
+	switch {
+	case hold && !marked && !node.Spec.Unschedulable:
+		logger.Info("cordoning the node so its sandbox daemon keeps room to start", "node", node.Name)
+		patched.Spec.Unschedulable = true
+		applyStringMap(&patched.Annotations, map[string]*string{sandboxEncryptionCordonedAnnotation: ptrTo("true")})
+	case !hold && marked:
+		logger.Info("lifting the rollout's cordon", "node", node.Name)
+		patched.Spec.Unschedulable = false
+		applyStringMap(&patched.Annotations, map[string]*string{sandboxEncryptionCordonedAnnotation: nil})
+	default:
+		return false, nil
+	}
+	err := r.Client.Patch(ctx, patched, client.MergeFromWithOptions(node, client.MergeFromWithOptimisticLock{}))
+	if apierrors.IsConflict(err) {
+		return true, nil
+	}
+	return true, err
 }
 
 func applyStringMap(target *map[string]string, values map[string]*string) {

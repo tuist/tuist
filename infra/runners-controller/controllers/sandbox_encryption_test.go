@@ -118,6 +118,9 @@ func TestSandboxEncryptionRollout_EncryptsOneNodeAtATime(t *testing.T) {
 	if a.Labels[encryptionTestLabel] != "true" || a.Annotations[sandboxEncryptionPhaseAnnotation] != phaseEncrypting {
 		t.Fatalf("a should be labeled and encrypting, got %v %v", a.Labels, a.Annotations)
 	}
+	if !a.Spec.Unschedulable || a.Annotations[sandboxEncryptionCordonedAnnotation] != "true" {
+		t.Fatal("a should be cordoned before its daemon is restarted, so CI cannot take its room")
+	}
 	var p corev1.Pod
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "tuist-sandboxes", Name: "sandboxd-a"}, &p); err == nil {
 		t.Fatal("a's daemon Pod should have been deleted")
@@ -139,6 +142,9 @@ func TestSandboxEncryptionRollout_EncryptsOneNodeAtATime(t *testing.T) {
 	if err := c.Get(ctx, types.NamespacedName{Namespace: "tuist-sandboxes", Name: "template-a"}, &p); err == nil {
 		t.Fatal("a's template Pod should have been deleted")
 	}
+	if !getNode(t, c, "a").Spec.Unschedulable {
+		t.Fatal("a must stay cordoned while its template reseeds")
+	}
 
 	// Not done until the node reconnects with a ready template.
 	now = now.Add(time.Minute)
@@ -151,6 +157,10 @@ func TestSandboxEncryptionRollout_EncryptsOneNodeAtATime(t *testing.T) {
 	a = getNode(t, c, "a")
 	if a.Annotations[sandboxEncryptionPhaseAnnotation] != phaseDone || hasSandboxMaintenance(a) {
 		t.Fatalf("a should be done and back in service, got %v", a.Annotations)
+	}
+	step(t, r)
+	if a = getNode(t, c, "a"); a.Spec.Unschedulable || a.Annotations[sandboxEncryptionCordonedAnnotation] != "" {
+		t.Fatalf("a's cordon should be lifted once it is done, got %v", a.Annotations)
 	}
 
 	// Settle: b waits ten minutes after a finished.
@@ -235,5 +245,79 @@ func TestPlanSandboxAllocation_MaintenanceReclaimsAgentDaemonOnly(t *testing.T) 
 	}
 	if node.Spec.Unschedulable {
 		t.Fatal("maintenance must not cordon the node")
+	}
+}
+
+// A draining node whose daemon a DaemonSet rollout replaced is cordoned until
+// the new daemon is Ready, so a queued CI runner cannot take its room; a
+// cordon the rollout did not set is never lifted.
+func TestSandboxEncryptionRollout_HoldsRoomForAReplacedDaemon(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	server := &fakeDrainServer{drains: map[string]SandboxEncryptionDrain{
+		"a": {ArchiveTier: true, Connected: true, Blocking: []string{"sandbox y paused"}},
+		"b": {ArchiveTier: true, Connected: true, Blocking: []string{"one", "two"}},
+	}}
+	r, c := newRollout(t, server, &now, encryptionNode("a"), encryptionNode("b"),
+		daemonPod("sandboxd-a", "a", now.Add(-time.Hour)), daemonPod("sandboxd-b", "b", now.Add(-time.Hour)))
+
+	step(t, r)
+	if getNode(t, c, "a").Spec.Unschedulable {
+		t.Fatal("draining with a Ready daemon must leave CI on the node")
+	}
+
+	if err := c.Delete(ctx, daemonPod("sandboxd-a", "a", now)); err != nil {
+		t.Fatal(err)
+	}
+	server.drains["a"] = SandboxEncryptionDrain{ArchiveTier: true, Blocking: []string{"node not connected"}}
+	now = now.Add(time.Minute)
+	step(t, r)
+	a := getNode(t, c, "a")
+	if !a.Spec.Unschedulable || a.Annotations[sandboxEncryptionCordonedAnnotation] != "true" {
+		t.Fatalf("a should be cordoned while its daemon is away, got %v", a.Annotations)
+	}
+
+	// The replacement is bound but not Ready yet: still held.
+	pending := daemonPod("sandboxd-a2", "a", now)
+	pending.Status.Conditions = nil
+	if err := c.Create(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	step(t, r)
+	if !getNode(t, c, "a").Spec.Unschedulable {
+		t.Fatal("a must stay cordoned until its new daemon is Ready")
+	}
+
+	pending.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	if err := c.Status().Update(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	step(t, r)
+	if a = getNode(t, c, "a"); a.Spec.Unschedulable || a.Annotations[sandboxEncryptionCordonedAnnotation] != "" {
+		t.Fatalf("a should be uncordoned once its daemon is back, got %v", a.Annotations)
+	}
+	if a.Annotations[sandboxEncryptionPhaseAnnotation] != phaseDraining || a.Labels[encryptionTestLabel] == "true" {
+		t.Fatal("holding room must not move the rollout on")
+	}
+
+	// A person cordons the node: the rollout neither marks nor lifts it.
+	a.Spec.Unschedulable = true
+	if err := c.Update(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Delete(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	step(t, r)
+	if err := c.Create(ctx, daemonPod("sandboxd-a3", "a", now)); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	step(t, r)
+	if a = getNode(t, c, "a"); !a.Spec.Unschedulable || a.Annotations[sandboxEncryptionCordonedAnnotation] != "" {
+		t.Fatalf("a person's cordon must stay and stay unmarked, got %v", a.Annotations)
 	}
 }
