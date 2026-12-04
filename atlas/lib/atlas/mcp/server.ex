@@ -196,6 +196,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetTuistKuraRollout
   alias Atlas.MCP.Tools.GetTuistRunnerBilling
   alias Atlas.MCP.Tools.GetTuistRunnerConcurrencyLimits
+  alias Atlas.MCP.Tools.GetWebJourneys
   alias Atlas.MCP.Tools.GetWebTraffic
   alias Atlas.MCP.Tools.IgnoreErrorIssue
   alias Atlas.MCP.Tools.ImportFinancingSchedule
@@ -640,7 +641,8 @@ defmodule Atlas.MCP.Server do
     GetTuistKuraRollout,
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
-    GetWebTraffic
+    GetWebTraffic,
+    GetWebJourneys
   ]
   # Tuist account tools (runner limits, plans) share the flag tools' scopes and Slack/interface rules.
   @feature_flag_read_tools [
@@ -963,6 +965,7 @@ defmodule Atlas.MCP.Server do
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
     GetWebTraffic,
+    GetWebJourneys,
     ListAssets,
     GetAsset,
     ListAssetFinancings,
