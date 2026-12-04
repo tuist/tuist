@@ -2,11 +2,19 @@ package macosandbox
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
+	authenticationv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -305,5 +313,153 @@ func TestServerConnectionOutlivesItsControlUntilReplaced(t *testing.T) {
 	s.expireConnection(start.Add(retireMax), true)
 	if !*stuck {
 		t.Fatal("kept a connection past retireMax")
+	}
+}
+
+func TestControlHandoverReconnectsDuringTemplatePreparation(t *testing.T) {
+	const image = "ghcr.io/tuist/tuist-runner@sha256:next"
+	const oldImage = "ghcr.io/tuist/tuist-runner@sha256:previous"
+	for _, scenario := range []struct {
+		name             string
+		cached, promoted bool
+	}{
+		{name: "cold default"},
+		{name: "cached previous default", cached: true},
+		{name: "prepared versioned template becomes default", cached: true, promoted: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			capacity, node, _ := capacityFixture()
+			k := capacity.Kube.(*fake.Clientset)
+			k.PrependReactor("create", "serviceaccounts", func(action ktesting.Action) (bool, runtime.Object, error) {
+				request := action.(ktesting.CreateAction).GetObject().(*authenticationv1.TokenRequest)
+				if request.Spec.BoundObjectRef.UID != "replacement" {
+					return true, nil, apierrors.NewForbidden(corev1.Resource("serviceaccounts"), ServiceAccount, fmt.Errorf("deleted control Pod"))
+				}
+				return true, &authenticationv1.TokenRequest{Status: authenticationv1.TokenRequestStatus{Token: "replacement-token"}}, nil
+			})
+			sessions := make(chan *websocket.Conn, 4)
+			endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") != "Bearer replacement-token" {
+					http.Error(w, "unauthorized", http.StatusUnauthorized)
+					return
+				}
+				conn, err := websocket.Accept(w, r, nil)
+				if err == nil {
+					sessions <- conn
+				}
+			}))
+			defer endpoint.Close()
+			previousClient := http.DefaultClient
+			http.DefaultClient = endpoint.Client()
+			defer func() { http.DefaultClient = previousClient }()
+			config := Config{URL: endpoint.URL, Image: image, Template: "macos"}
+			if scenario.promoted {
+				config.Templates = []TemplateConfig{{Template: "macos", Image: image}, {Template: "macos-xcode-27-1", Image: image}}
+			}
+			cfg, _ := json.Marshal(config)
+			control := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+				Name: "control", Namespace: Namespace, UID: "replacement",
+				Labels: map[string]string{RoleLabel: "control"}, Annotations: map[string]string{ConfigAnnotation: string(cfg)},
+			}, Spec: corev1.PodSpec{NodeName: node.Name, ServiceAccountName: ServiceAccount}}
+			if _, err := k.CoreV1().Pods(Namespace).Create(ctx, control, metav1.CreateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			root := t.TempDir()
+			binary := filepath.Join(root, "tart")
+			// Hold image preparation until released, without blocking the real
+			// Kubernetes identity minter, WebSocket transport or template reports.
+			script := fmt.Sprintf(`#!/bin/sh
+touch "$TART_HOME/preparing"
+while [ ! -f "$TART_HOME/release" ]; do sleep 0.01; done
+echo '[{"Name":%q,"Source":"OCI","Disk":80}]'
+`, image)
+			if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			m, _, _, _ := harness(t)
+			m.Capacity = capacity
+			m.Templates = NewTemplates(nil)
+			if scenario.cached {
+				m.Templates.set("macos", oldImage)
+			}
+			if scenario.promoted {
+				m.Templates.set("macos-xcode-27-1", image)
+			}
+			m.Runtime = &TartRuntime{Client: &tart.Client{Binary: binary, HomeDir: root}, Templates: m.Templates}
+			oldCtx, oldStop := context.WithCancel(ctx)
+			s := &Service{Kube: k, Node: node.Name, Root: root, manager: m, capacity: capacity,
+				conn: serverConn{stop: oldStop, control: "deleted"}}
+			uid := "deleted"
+			var stop context.CancelFunc = func() {}
+			done := make(chan error, 1)
+			go func() { done <- s.tick(ctx, ctx, &uid, &stop) }()
+			defer func() {
+				cancel()
+				// Also release a failing baseline's synchronous preparation.
+				_ = os.WriteFile(filepath.Join(root, "release"), nil, 0600)
+				if err := <-done; err != nil && !t.Failed() {
+					t.Error(err)
+				}
+				if stop != nil {
+					stop()
+				}
+				s.closeConnection("test finished")
+			}()
+			connect := func() *websocket.Conn {
+				t.Helper()
+				select {
+				case conn := <-sessions:
+					t.Cleanup(func() { conn.CloseNow() })
+					_, data, err := conn.Read(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var hello protocol.Hello
+					if err := json.Unmarshal(data, &hello); err != nil || hello.ControlUID != "replacement" || len(hello.Templates) != len(config.templates()) {
+						t.Fatalf("bad replacement hello: %s (%v)", data, err)
+					}
+					wantTag := image
+					if scenario.cached && !scenario.promoted {
+						wantTag = oldImage
+					}
+					for _, got := range hello.Templates {
+						if got.Ready != scenario.cached || got.Tag != wantTag {
+							t.Fatalf("wrong template advertised: %+v; want tag %s, ready %v", got, wantTag, scenario.cached)
+						}
+					}
+					return conn
+				case <-time.After(3 * time.Second):
+					t.Fatal("replacement identity could not connect during image preparation")
+					return nil
+				}
+			}
+			conn := connect()
+			if oldCtx.Err() == nil {
+				t.Fatal("replacement did not close the old control connection")
+			}
+			conn.CloseNow()
+			conn = connect()
+			if _, err := os.Stat(filepath.Join(root, "preparing")); err != nil {
+				t.Fatalf("did not exercise pending image preparation: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "release"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				_, data, err := conn.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var report protocol.Report
+				if err := json.Unmarshal(data, &report); err != nil {
+					t.Fatal(err)
+				}
+				if len(report.Templates) == len(config.templates()) && report.Templates[0].Ready && report.Templates[0].Tag == image {
+					break
+				}
+			}
+		})
 	}
 }

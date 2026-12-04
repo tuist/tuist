@@ -242,7 +242,10 @@ func ensureImage(ctx context.Context, c *tart.Client, ciStore, image, sibling st
 	if err != nil || cached {
 		return err
 	}
-	if err = seedImage(ciStore, c.HomeDir, image); err != nil {
+	if err = seedImage(ctx, ciStore, c.HomeDir, image); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		slog.Info("macOS sandbox template not cloned from the CI store", "image", image, "reason", err)
 	} else if cached, err = hasImage(ctx, c, image); err != nil {
 		return err

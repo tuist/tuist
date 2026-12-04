@@ -13,7 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
@@ -95,7 +97,7 @@ func TestSeedImageClonesTheCIStoresCachedStackedImage(t *testing.T) {
 	write(filepath.Join(content, "sha256", unrelated), "another image")
 
 	store := t.TempDir()
-	if err := seedImage(ci, store, image); err == nil {
+	if err := seedImage(context.Background(), ci, store, image); err == nil {
 		t.Fatal("seeded an image whose overlay the CI store lacks")
 	}
 	seeded := filepath.Join(store, "cache", "OCIs", "ghcr.io", "tuist", "tuist-runner", digest)
@@ -104,7 +106,64 @@ func TestSeedImageClonesTheCIStoresCachedStackedImage(t *testing.T) {
 	}
 
 	write(filepath.Join(content, "sha256", overlay), "overlay")
-	if err := seedImage(ci, store, image); err != nil {
+	t.Run("cancellation while CI holds the content lock", func(t *testing.T) {
+		lock, err := os.OpenFile(filepath.Join(content, ".gc.lock"), os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+			t.Fatal(err)
+		}
+		blockedStore := t.TempDir()
+		binary := filepath.Join(blockedStore, "tart")
+		write(binary, "#!/bin/sh\necho '[]'\n")
+		if err := os.Chmod(binary, 0700); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			done <- ensureImage(ctx, &tart.Client{Binary: binary, HomeDir: blockedStore}, ci, image, "")
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("preparation did not preserve cancellation: %v", err)
+			}
+		case <-time.After(2 * time.Second):
+			_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+			<-done
+			t.Fatal("cancelled preparation waited for CI to release its content lock")
+		}
+		if _, err := os.Stat(filepath.Join(blockedStore, "cache")); !os.IsNotExist(err) {
+			t.Fatalf("cancelled preparation installed image files: %v", err)
+		}
+	})
+	t.Run("cancellation before publishing a clone", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		copy := cloneFile
+		cloneFile = func(src, dst string) error {
+			err := copy(src, dst)
+			cancel()
+			return err
+		}
+		defer func() { cloneFile = copy }()
+		cancelledStore := t.TempDir()
+		if err := seedImage(ctx, ci, cancelledStore, image); !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled seeding published an image: %v", err)
+		}
+		entries, err := os.ReadDir(filepath.Join(cancelledStore, "cache", "content", "sha256"))
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("cancelled clone left content or staging files: %v, %v", entries, err)
+		}
+		if _, err := os.Stat(filepath.Join(cancelledStore, "cache", "OCIs")); !os.IsNotExist(err) {
+			t.Fatalf("cancelled clone published an image record: %v", err)
+		}
+	})
+	if err := seedImage(context.Background(), ci, store, image); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{
@@ -121,7 +180,7 @@ func TestSeedImageClonesTheCIStoresCachedStackedImage(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(store, "cache", "content", "sha256", unrelated)); !os.IsNotExist(err) {
 		t.Errorf("seeded content the image does not name: %v", err)
 	}
-	if err := seedImage(ci, store, "ghcr.io/tuist/tuist-runner:26.6"); err == nil {
+	if err := seedImage(context.Background(), ci, store, "ghcr.io/tuist/tuist-runner:26.6"); err == nil {
 		t.Error("seeded an image not pinned by digest")
 	}
 }

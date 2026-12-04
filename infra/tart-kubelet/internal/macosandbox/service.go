@@ -75,12 +75,10 @@ type Service struct {
 }
 
 // serverConn is a control Pod's server connection. It outlives its control
-// Pod while a replacement is prepared: preparing the replacement's default
-// template took up to six minutes in the 2026-12-02 12:17 UTC production
-// deploy, and until then the host was disconnected, so the server could
-// reach none of its sandboxes and answered fleet_busy. The old connection
-// keeps the old control's UID, which the new grant does not match, so the
-// server sends it no new sandboxes; it serves the ones on the host.
+// Pod until a replacement is observed. The replacement connects before image
+// preparation, so reconnects never mint tokens bound to a deleted Pod while
+// waiting for an image. Until then the old connection keeps the old control's
+// UID, which the new grant does not match, and serves existing sandboxes only.
 type serverConn struct {
 	stop     context.CancelFunc
 	control  string
@@ -465,56 +463,43 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		if err = validateConfig(cfg); err != nil {
 			return err
 		}
-		// The default template is prepared before the host connects, so a
-		// connected host always places the default. The others are prepared
-		// after it connects (prepareTemplates) and reported as not ready
-		// until then, so one template whose image cannot be had yet never
-		// keeps the host from serving the rest.
+		// Adopt the new Pod's identity before preparing any images. A server
+		// rollout may close the socket during a cold pull, and the deleted
+		// control Pod can no longer mint the token needed to reconnect.
 		configured := cfg.templates()
 		tartRuntime, _ := m.Runtime.(*TartRuntime)
-		served := configured[0].Image
-		if tartRuntime != nil {
-			if served, err = s.prepareDefault(parent, control, tartRuntime, configured[0].Image); err != nil {
-				return err
-			}
-		}
 		if err = atomicFile(filepath.Join(s.Root, "config.json"), []byte(control.Annotations[ConfigAnnotation])); err != nil {
 			return err
 		}
 		m.Gate.Lock()
 		s.capacity.ControlUID = string(control.UID)
-		// Every name of the default image is ready with it; a runtime
-		// without a store has nothing to prepare. Names of a default the
-		// host could not prepare serve the previous one meanwhile, and move
-		// to the new image once prepareTemplates has it.
+		// Keep prepared images of unchanged templates and the previous default
+		// while its replacement is pulled. New images are never reported ready.
 		prepared, previous := map[string]string{}, map[string]string{}
+		served, _ := m.Templates.Image(cfg.Template)
+		if _, ok := m.Templates.Name(cfg.Image); ok {
+			served = cfg.Image
+		}
 		var pending []TemplateConfig
 		for _, t := range configured {
 			if image, ok := m.Templates.Image(t.Template); ok {
 				previous[t.Template] = image
+				if image == t.Image {
+					prepared[t.Template] = image
+				}
 			}
 			switch {
 			case tartRuntime == nil:
 				prepared[t.Template] = t.Image
-			case t.Image == configured[0].Image:
+			case t.Image == configured[0].Image && served != "":
 				prepared[t.Template] = served
-				if served != t.Image {
-					pending = append(pending, t)
-				}
-			default:
+			}
+			if tartRuntime != nil {
 				pending = append(pending, t)
 			}
 		}
 		m.Templates.replace(prepared)
 		m.Gate.Unlock()
-		// After the default is prepared: the cached image's size is looked up
-		// by name. Until a size is known the server reserves no root disk
-		// here, and checkDisk learns it on the next create, resume or save.
-		if tartRuntime != nil {
-			if err = tartRuntime.learnRootDisk(parent); err != nil {
-				slog.Warn("macOS sandbox root disk size unknown", "image", served, "error", err)
-			}
-		}
 		// A runtime without a store reports no disk budget, which the server does not budget.
 		disk := func(snapshots []protocol.DiskSnapshotInfo) protocol.DiskReport {
 			if tartRuntime == nil {
@@ -533,7 +518,8 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		// The template work stops with the control Pod; the connection is
 		// kept until a replacement connects (serverConn).
 		workCtx, stop := context.WithCancel(parent)
-		*cancel = stop
+		var work sync.WaitGroup
+		*cancel = func() { stop(); work.Wait() }
 		*controlUID = string(control.UID)
 		connCtx, stopConn := context.WithCancel(parent)
 		minter := &satoken.ClientMinter{Client: s.Kube, Audiences: []string{"tuist-sandboxes"}, ExpirationSeconds: 600}
@@ -565,17 +551,34 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		m.Emit = client.Emit
 		m.Gate.Unlock()
 		s.closeConnection("control Pod " + string(control.UID) + " connects")
-		s.conn = serverConn{stop: stopConn, control: string(control.UID)}
-		go client.Run(connCtx)
+		connDone := make(chan struct{})
+		s.conn = serverConn{stop: func() { stopConn(); <-connDone }, control: string(control.UID)}
+		go func() {
+			defer close(connDone)
+			client.Run(connCtx)
+		}()
 		if len(pending) > 0 {
-			go s.prepareTemplates(workCtx, control, tartRuntime, m.Templates, pending, previous)
+			work.Add(1)
+			go func() {
+				defer work.Done()
+				s.prepareTemplates(workCtx, control, tartRuntime, m.Templates, pending, previous)
+			}()
 		}
 		if tartRuntime != nil {
 			images := make([]string, 0, len(configured))
 			for _, t := range configured {
 				images = append(images, t.Image)
 			}
-			go m.collectImages(workCtx, tartRuntime, images)
+			// On restart the recorded fallback is not in Templates until the
+			// default preparation checks it. Do not collect it in the meantime.
+			if previous, err := os.ReadFile(filepath.Join(s.Root, defaultImageFile)); err == nil {
+				images = append(images, string(previous))
+			}
+			work.Add(1)
+			go func() {
+				defer work.Done()
+				m.collectImages(workCtx, tartRuntime, images)
+			}()
 		}
 	}
 	for i := range pods.Items {
