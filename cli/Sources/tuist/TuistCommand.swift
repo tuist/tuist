@@ -12,6 +12,7 @@ import TuistBundleCommand
 import TuistCacheCommand
 import TuistCargoCommand
 import TuistConfigLoader
+import TuistCoverageCommand
 import TuistEnvironment
 import TuistGenerateCommand
 import TuistInitCommand
@@ -25,6 +26,7 @@ import TuistRunCommand
 import TuistRunnerCommand
 import TuistSandboxCommand
 import TuistShareCommand
+import TuistSnapshotsCommand
 import TuistSupport
 import TuistTestCommand
 import TuistVersionCommand
@@ -79,6 +81,7 @@ public struct TuistCommand: AsyncParsableCommand {
                         SandboxCommand.self,
                         ScaffoldCommand.self,
                         SetupCommand.self,
+                        SnapshotsCommand.self,
                         TeardownCommand.self,
                         TestCommand.self,
                         InspectCommand.self,
@@ -114,8 +117,10 @@ public struct TuistCommand: AsyncParsableCommand {
                     RunCommand.self,
                     RunnerCommand.self,
                     SandboxCommand.self,
+                    SnapshotsCommand.self,
                     TestCommand.self,
                     InspectCommand.self,
+                    CoverageCommand.self,
                 ]
             ))
             groups.append(CommandGroup(
@@ -158,7 +163,13 @@ public struct TuistCommand: AsyncParsableCommand {
         _ arguments: [String]? = nil,
         parseAsRoot: ((_ arguments: [String]?) throws -> ParsableCommand) = Self.parseAsRoot
     ) async throws {
-        if let cargoArguments = CargoCommand.delegatedArguments(in: arguments ?? Array(Environment.current.arguments)) {
+        var arguments = arguments ?? Array(Environment.current.arguments)
+        if let coverageComplete = CargoCommand.coverageCompleteArguments(
+            in: arguments, environment: Environment.current.variables
+        ) {
+            arguments = coverageComplete
+        }
+        if let cargoArguments = CargoCommand.delegatedArguments(in: arguments) {
             // Cargo owns its flags and exit status. Compiler hooks must never enter CLI analytics/authentication.
             do {
                 let command = try CargoCommand.parse(cargoArguments)
@@ -200,17 +211,24 @@ public struct TuistCommand: AsyncParsableCommand {
                         && processedArguments.prefix(2) != ["bazel", "credential-helper"]
                         && processedArguments.first != "analytics-upload"
                     let optionalAuthentication = config.project.optionalAuthentication
+                    let compilationCacheVariables = XcodeBuildEnvironment.compilationCacheVariables(
+                        fullHandle: config.fullHandle,
+                        upload: config.xcodeCache.upload,
+                        environment: Environment.current.variables
+                    )
                     let runTrackableCommand = {
                         try await withHARRecorder(
                             networkFilePath: networkFilePath,
                             shouldRecordHAR: shouldRecordHAR
                         ) {
-                            try await trackableCommand.run(
-                                fullHandle: config.fullHandle,
-                                serverURL: serverURL,
-                                shouldTrackAnalytics: shouldTrackAnalytics,
-                                optionalAuthentication: optionalAuthentication
-                            )
+                            try await XcodeBuildEnvironment.$additionalVariables.withValue(compilationCacheVariables) {
+                                try await trackableCommand.run(
+                                    fullHandle: config.fullHandle,
+                                    serverURL: serverURL,
+                                    shouldTrackAnalytics: shouldTrackAnalytics,
+                                    optionalAuthentication: optionalAuthentication
+                                )
+                            }
                         }
                     }
                     if let nooraReadyCommand = command as? NooraReadyCommand {

@@ -154,9 +154,12 @@ public class TrackableCommand {
     ) async {
         do {
             if ServerAuthenticationConfig.current.optionalAuthentication {
+                // Refresh as every other request does: an access token that expired
+                // during a long build is still renewable, and treating it as absent
+                // would drop the run's results.
                 let token = try? await serverAuthenticationController.authenticationToken(
                     serverURL: serverURL,
-                    refreshIfNeeded: false
+                    refreshIfNeeded: true
                 )
                 if token == nil {
                     Logger.current.debug("Skipping run metadata upload: no authentication credentials available.")
@@ -198,7 +201,10 @@ public class TrackableCommand {
             )
             let buildRunURL = await runMetadataStorage.buildRunURL
             let isAnalyticsRequired = (command as? TrackableParsableCommand)?.analyticsRequired == true
-            if isAnalyticsRequired || Environment.current.isCI {
+            // Setup must wait for a usable proxy, not best-effort run reporting.
+            // Keep required reports synchronous, even for a setup command.
+            let isCacheSetup = configuration._superCommandName == "setup" && configuration.commandName == "cache"
+            if isAnalyticsRequired || (Environment.current.isCI && !isCacheSetup) {
                 Logger.current.info("Uploading run metadata...")
                 let serverCommandEvent = try await uploadCommandEvent(
                     commandEvent,

@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/tuist/tuist/infra/sandbox-image/internal/guest"
 )
 
 // Claude Code mode: sandboxd or the macOS host starts sbx-worker with
@@ -136,6 +138,11 @@ func runClaudeCode(ctx context.Context, logger *slog.Logger, workdir, workOrder 
 			logger.Warn("checkout seed failed", slog.Any("error", err), slog.Duration("duration", time.Since(start)))
 		} else {
 			logger.Info("checkout seeded", slog.String("result", result), slog.Duration("duration", time.Since(start)))
+			// Paths a CI job cached relative to its checkout, such as
+			// server/deps, go to the same place in this one.
+			if credential != nil && result != "cold" {
+				guest.BindCheckoutCache(logger, guest.CacheMount, checkout.path, int(credential.Uid), int(credential.Gid))
+			}
 		}
 		defer func() {
 			start := time.Now()
@@ -148,11 +155,11 @@ func runClaudeCode(ctx context.Context, logger *slog.Logger, workdir, workOrder 
 		}()
 	}
 
-	// Only a sandbox wired to Tuist needs the wrapper. It is this binary,
-	// root-owned like the rest of the guest tools, so session code cannot
-	// change what the runner starts.
+	// Only a sandbox wired to Tuist or given a setup script needs the
+	// wrapper. It is this binary, root-owned like the rest of the guest
+	// tools, so session code cannot change what the runner starts.
 	execPath := ""
-	if os.Getenv("TUIST_URL") != "" {
+	if os.Getenv("TUIST_URL") != "" || os.Getenv(setupScriptEnv) != "" {
 		if self, err := os.Executable(); err == nil {
 			execPath = self
 		}
@@ -218,11 +225,16 @@ func sessionEnvironment(environ []string) []string {
 		key, value, _ := strings.Cut(kv, "=")
 		values[key] = value
 	}
+	// The setup script ran before Claude Code (runSessionSetup); the session
+	// does not need it in its environment.
+	environ = slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
+		return strings.HasPrefix(kv, setupScriptEnv+"=")
+	})
 	token := values["CLAUDE_CODE_SESSION_ACCESS_TOKEN"]
 	if values["TUIST_URL"] == "" || values["TUIST_OIDC_TOKEN"] != "" || !strings.HasPrefix(token, "sk-ant-cc-") {
 		return environ
 	}
-	return append(slices.Clone(environ), "TUIST_OIDC_TOKEN="+token)
+	return append(environ, "TUIST_OIDC_TOKEN="+token)
 }
 
 // execSession is the session wrapper: the runner starts it in place of Claude

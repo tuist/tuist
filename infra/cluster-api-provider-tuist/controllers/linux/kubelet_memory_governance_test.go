@@ -1,6 +1,7 @@
 package linux
 
 import (
+	"strings"
 	"testing"
 
 	"sigs.k8s.io/yaml"
@@ -40,6 +41,60 @@ func TestKubeletConfigContentParses(t *testing.T) {
 		// which imagefs eviction starts, so released runner images pile up.
 		if got := parsed["imageMaximumGCAge"]; got != "24h" {
 			t.Fatalf("exclusiveCPUs=%v: imageMaximumGCAge = %v, want 24h", exclusiveCPUs, got)
+		}
+	}
+}
+
+// The disk guard must not stop all admission before space-based image GC can
+// run. Only runner hosts need this policy, including ones still using shared
+// CPUs; Kura hosts intentionally run their filesystem near 80% used.
+func TestKubeletRunnerImageGCPrecedesDiskGuard(t *testing.T) {
+	for _, kata := range []bool{false, true} {
+		for name, render := range map[string]func(linuxCloudInitOptions) string{
+			"cloud-init": renderLinuxCloudInitWithOptions,
+			"bootstrap":  renderLinuxBootstrapScript,
+			"re-push":    renderKubeletConfigRepushScript,
+		} {
+			t.Run(name+map[bool]string{false: "/cache", true: "/runner"}[kata], func(t *testing.T) {
+				out := render(linuxCloudInitOptions{KataRuntime: kata, K8sMinor: "v1.36"})
+				var config string
+				if name == "cloud-init" {
+					var cloud struct {
+						Files []struct{ Path, Content string } `json:"write_files"`
+					}
+					if err := yaml.Unmarshal([]byte(out), &cloud); err != nil {
+						t.Fatal(err)
+					}
+					for _, file := range cloud.Files {
+						if file.Path == "/var/lib/kubelet/config.yaml" {
+							config = file.Content
+						}
+					}
+				} else {
+					_, body, found := strings.Cut(out, "tee /var/lib/kubelet/config.yaml > /dev/null <<'TUIST_EOF'\n")
+					var ended bool
+					config, _, ended = strings.Cut(body, "\nTUIST_EOF")
+					if !found || !ended {
+						t.Fatal("missing kubelet configuration heredoc")
+					}
+				}
+				if config == "" {
+					t.Fatal("missing kubelet configuration")
+				}
+				var parsed map[string]any
+				if err := yaml.UnmarshalStrict([]byte(config), &parsed); err != nil {
+					t.Fatal(err)
+				}
+				for field, want := range map[string]float64{
+					"imageGCHighThresholdPercent": 70,
+					"imageGCLowThresholdPercent":  65,
+				} {
+					got, set := parsed[field]
+					if kata && got != want || !kata && set {
+						t.Fatalf("%s = %v (set=%v), want runner-only %v", field, got, set, want)
+					}
+				}
+			})
 		}
 	}
 }

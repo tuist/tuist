@@ -37,10 +37,6 @@
       height: 200px;
     }
 
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
-
     & [data-part="analytics-chart-empty"] {
       justify-content: center;
       box-shadow: none;

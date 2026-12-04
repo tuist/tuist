@@ -1376,6 +1376,11 @@ pub struct PathState {
     // Objects served through OP_FETCH_OBJECT because a demand load outran the
     // background materializer (or a prune removed a node under a served Hit).
     pub stats_demand_fetched: AtomicU64,
+    // Bytes of the blobs those demand loads pulled from the remote, including
+    // what a root repair batch-read for them. Background materialization is
+    // not in it, which is what tells it apart from the instance's
+    // `batch_download_bytes`.
+    pub stats_demand_fetched_bytes: AtomicU64,
     pub stats_blobs_fetched: AtomicU64,
     // Blobs that arrived inlined in the GetActionResult response instead of
     // through a separate BatchReadBlobs round-trip (kura's
@@ -1722,6 +1727,7 @@ impl PathState {
             stats_reopen_misses: AtomicU64::new(0),
             stats_snapshot_hits: AtomicU64::new(0),
             stats_demand_fetched: AtomicU64::new(0),
+            stats_demand_fetched_bytes: AtomicU64::new(0),
             stats_blobs_fetched: AtomicU64::new(0),
             stats_blobs_inlined: AtomicU64::new(0),
             stats_incomplete_closures: AtomicU64::new(0),
@@ -3815,6 +3821,9 @@ impl Proxy {
             let Some(bytes) = contents.get(&blob.hash) else {
                 continue;
             };
+            state
+                .stats_demand_fetched_bytes
+                .fetch_add(bytes.len() as u64, Ordering::Relaxed);
             pending
                 .entry(child)
                 .and_modify(|instruction| instruction.contents = Some(bytes.clone()))
@@ -4038,7 +4047,12 @@ impl Proxy {
                 };
                 let remote = self.remote_for(&instance);
                 match self.demand_fetch(&instance, &remote, &blob)? {
-                    Some(bytes) => bytes,
+                    Some(bytes) => {
+                        state
+                            .stats_demand_fetched_bytes
+                            .fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                        bytes
+                    }
                     None => {
                         if !remote.declining_reads() {
                             self.distrust_snapshots_advertising(&confirmed_evicted(
@@ -6152,7 +6166,7 @@ impl Proxy {
         let mut parts = Vec::new();
         for (path, state) in paths.iter() {
             parts.push(format!(
-                "{}: resolves={} remote_hits={} snapshot_hits={} misses={} reopen_misses={} demand_fetched={} pending={} blobs={} inlined={} published={} incomplete_closures={} withheld_refused={} withheld_repaired={} prepares={} prepare_misses={} prepare_retained={} | ms action={} filter={} fetch={} decode={} store={} | us publish_local={} nodes_loaded={} shed={} | upload_waited={} upload_unwaited={} upload_wait_ms={}",
+                "{}: resolves={} remote_hits={} snapshot_hits={} misses={} reopen_misses={} demand_fetched={} demand_fetched_bytes={} pending={} blobs={} inlined={} published={} incomplete_closures={} withheld_refused={} withheld_repaired={} prepares={} prepare_misses={} prepare_retained={} | ms action={} filter={} fetch={} decode={} store={} | us publish_local={} nodes_loaded={} shed={} | upload_waited={} upload_unwaited={} upload_wait_ms={}",
                 path,
                 state.stats_resolves.load(Ordering::Relaxed),
                 state.stats_remote_hits.load(Ordering::Relaxed),
@@ -6160,6 +6174,7 @@ impl Proxy {
                 state.stats_misses.load(Ordering::Relaxed),
                 state.stats_reopen_misses.load(Ordering::Relaxed),
                 state.stats_demand_fetched.load(Ordering::Relaxed),
+                state.stats_demand_fetched_bytes.load(Ordering::Relaxed),
                 state.pending_objects.lock().unwrap().len(),
                 state.stats_blobs_fetched.load(Ordering::Relaxed),
                 state.stats_blobs_inlined.load(Ordering::Relaxed),
@@ -6772,6 +6787,46 @@ fn reclaimed_bytes(path: &str, before: &HashMap<String, u64>) -> u64 {
         .filter(|(name, _)| !after.contains_key(*name))
         .map(|(_, size)| size)
         .sum()
+}
+
+/// Refuses a path that is not a compilation-cache store, so `--drain` and
+/// `--prune` cannot answer 0 for a path they did nothing to. A store holds
+/// `v1.N` generation directories, or our publication spool before its first
+/// generation; the directory Xcode is given as COMPILATION_CACHE_CAS_PATH holds
+/// one store per lane (`plugin`, `builtin`, ...), which the error names.
+pub fn check_store_path(cas_path: &str) -> Result<(), String> {
+    let is_store = |path: &Path| {
+        path.join("tuist-spool").is_dir()
+            || std::fs::read_dir(path).is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    entry.file_name().to_string_lossy().starts_with("v1.")
+                        && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                })
+            })
+    };
+    let path = Path::new(cas_path);
+    if is_store(path) {
+        return Ok(());
+    }
+    let mut stores: Vec<String> = std::fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|child| child.is_dir() && is_store(child))
+                .map(|child| child.display().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    stores.sort();
+    Err(if stores.is_empty() {
+        format!("{cas_path} is not a compilation-cache store: it holds no v1.N generation and no tuist-spool")
+    } else {
+        format!(
+            "{cas_path} is not a compilation-cache store but holds the stores {}; pass each one",
+            stores.join(", ")
+        )
+    })
 }
 
 /// What `prune_store` did to a store.

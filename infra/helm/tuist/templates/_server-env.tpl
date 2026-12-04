@@ -1,28 +1,40 @@
 {{/*
-The server container's environment, shared by the server and agents
-Deployments: the same release needs the same database, vault, ClickHouse,
-cluster and integration settings in every mode. Mode-specific variables
-(TUIST_MODE, delegate flags) are set by each Deployment.
+Shard storage targets (rack and public stores). The server and the
+processor both read and write snapshot blobs through them.
+*/}}
+{{- define "tuist.shardStorageEnv" -}}
+{{- if .Values.server.externalSecrets.shardStorage.item }}
+- name: TUIST_SHARD_STORAGE_TARGETS
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "tuist.componentName" (dict "root" . "component" "server-external-secrets") }}
+      key: shard-storage-targets
+{{- else if .Values.server.externalSecrets.shardStorage.secret }}
+# Published by the separate shard-storage release; absent until it syncs.
+- name: TUIST_SHARD_STORAGE_TARGETS
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.server.externalSecrets.shardStorage.secret }}
+      key: targets.json
+      optional: true
+{{- end }}
+{{- with .Values.server.externalSecrets.shardStorage.publicSecret }}
+# Published by the separate public (RustFS) store release.
+- name: TUIST_PUBLIC_SHARD_STORAGE_TARGETS
+  valueFrom:
+    secretKeyRef:
+      name: {{ . }}
+      key: targets.json
+      optional: true
+{{- end }}
+{{- end }}
+
+{{/*
+The server container's database, vault, ClickHouse, cluster and integration
+environment.
 */}}
 {{- define "tuist.serverContainerEnv" }}{{- $objectStorageAccessKey := include "tuist.objectStorageAccessKey" . }}{{- $objectStorageSecretKey := include "tuist.objectStorageSecretKey" . }}{{- $registryRuntimeSecretName := .Values.registry.runtimeSecretName | default (include "tuist.componentName" (dict "root" . "component" "registry-runtime")) }}{{- $secretName := include "tuist.componentName" (dict "root" . "component" "app-secrets") }}
-            {{- if .Values.server.externalSecrets.shardStorage.item }}
-            - name: TUIST_SHARD_STORAGE_TARGETS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "tuist.componentName" (dict "root" . "component" "server-external-secrets") }}
-                  key: shard-storage-targets
-            {{- else if .Values.server.externalSecrets.shardStorage.secret }}
-            # Published by the separate shard-storage release; absent until it syncs.
-            - name: TUIST_SHARD_STORAGE_TARGETS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.server.externalSecrets.shardStorage.secret }}
-                  key: targets.json
-                  optional: true
-            {{- end }}
-            # TUIST_MODE defaults to :web in Tuist.Environment.mode/0, so the
-            # server leaves it unset; the agents Deployment sets it after this
-            # shared list.
+            {{- include "tuist.shardStorageEnv" . | trim | nindent 12 }}
             {{- if eq .Values.postgresql.mode "cnpg" }}
             # Managed CNPG uses the least-privilege runtime role
             # (`tuist_web` by default). Self-hosted chart installs without
@@ -61,9 +73,20 @@ cluster and integration settings in every mode. Mode-specific variables
               value: {{ .Values.server.logLevel | quote }}
             - name: TUIST_HOSTED
               value: {{ .Values.server.hosted | ternary "1" "0" | quote }}
+            {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
             {{- if .Values.server.atlasSupportIngest.enabled }}
             - name: TUIST_ATLAS_SUPPORT_INGEST_TOKEN_PATH
               value: /var/run/secrets/atlas-support-ingest/token
+            {{- end }}
+            {{- if .Values.server.symptoms.enabled }}
+            - name: TUIST_SYMPTOMS_TOKEN_PATH
+              value: /var/run/secrets/tuist-symptoms-api/token
+            - name: TUIST_SYMPTOMS_URL
+              value: {{ required "server.symptoms.url is required when server.symptoms.enabled" .Values.server.symptoms.url | quote }}
+            - name: TUIST_SYMPTOMS_EVALUATOR_NAMESPACE
+              value: {{ required "server.symptoms.evaluatorNamespace is required when server.symptoms.enabled" .Values.server.symptoms.evaluatorNamespace | quote }}
+            - name: TUIST_SYMPTOMS_EVALUATOR_SERVICE_ACCOUNT
+              value: {{ .Values.server.symptoms.evaluatorServiceAccount | quote }}
             {{- end }}
             - name: TUIST_SSO_REQUIRE_LOGIN_DOMAIN_VERIFICATION
               value: {{ .Values.server.ssoRequireLoginDomainVerification | ternary "true" "false" | quote }}
@@ -189,6 +212,10 @@ cluster and integration settings in every mode. Mode-specific variables
             # off the web pods whenever that deployment is enabled.
             - name: TUIST_DELEGATE_PROCESS_BAZEL_TESTS
               value: "1"
+            # Snapshot comparisons decode full-resolution images; keep their
+            # memory off the pods that serve requests.
+            - name: TUIST_DELEGATE_PROCESS_SNAPSHOTS
+              value: "1"
             {{- end }}
             {{- if .Values.xcresultProcessor.enabled }}
             # Hand off the :process_xcresult queue to the macOS xcresult-
@@ -203,8 +230,8 @@ cluster and integration settings in every mode. Mode-specific variables
             {{- if or .Values.runnersFleet.enabled .Values.runnersFleetLinux.enabled }}
             # Runners namespace. The server reads RunnerPool CRs at
             # dispatch time to discover the fleet name; runner
-            # availability is gated by the `:runners` feature flag and
-            # has no chart-level setting.
+            # availability follows `server.hosted` and has no
+            # chart-level setting.
             - name: TUIST_RUNNER_CACHE_VOLUMES_NAMESPACE
               value: {{ include "tuist.runnerCacheVolumesNamespace" . | quote }}
             - name: TUIST_RUNNER_CACHE_VOLUMES_SA_NAME
@@ -247,20 +274,57 @@ cluster and integration settings in every mode. Mode-specific variables
             # `xcode_version` is validated against (Tuist.Sandboxes.Xcode).
             - name: TUIST_MACOS_SANDBOX_XCODE_VERSIONS
               value: {{ include "tuist.macosSandboxXcodeVersions" . | fromJsonArray | join "," | quote }}
+            {{- with include "tuist.macosSandboxBundles" . | fromJsonArray }}
+            # The Xcode bundles macOS sandboxes serve. A create for one of
+            # their Xcodes boots the bundle holding it (Tuist.Sandboxes.Xcode).
+            - name: TUIST_MACOS_SANDBOX_BUNDLES
+              value: {{ . | toJson | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.macosFleet.tailscaleEgress.enabled }}
+            # Where each Mac's egress Service lives. The server dials a Mac's
+            # VNC and sandbox port relays at `<node>.<namespace>.svc.cluster.local`,
+            # never at an address the host reports (Tuist.Environment.macos_relay_host/1).
+            - name: TUIST_MACOS_EGRESS_NAMESPACE
+              value: {{ .Values.macosFleet.tailscaleEgress.namespace | quote }}
             {{- end }}
             {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
             # Sandboxes namespace: the principal namespace the server requires
             # on the sandboxd node connection's TokenReview.
             - name: TUIST_SANDBOXES_NAMESPACE
               value: {{ .Values.sandboxes.namespace | default "tuist-sandboxes" | quote }}
+            {{- if .Values.sandboxes.encryptedData.enabled }}
+            # The only identity POST /_internal/sandboxes/node-key releases
+            # node keys to (Tuist.Sandboxes.NodeKeys).
+            - name: TUIST_SANDBOXD_SERVICE_ACCOUNT_USERNAME
+              value: "system:serviceaccount:{{ .Values.sandboxes.namespace | default "tuist-sandboxes" }}:{{ include "tuist.componentName" (dict "root" . "component" "sandboxd") }}"
+            {{- end }}
+            {{- with .Values.sandboxes.billingStartsAt }}
+            # When sandbox usage starts being billed (Tuist.Sandboxes.Pricing).
+            - name: TUIST_SANDBOXES_BILLING_STARTS_AT
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.sandboxes.archiveAfterHours }}
             # Hours an Amp Orb stays paused on its node before its disks move
             # to object storage (Tuist.Sandboxes.Archives).
             - name: TUIST_SANDBOX_ARCHIVE_AFTER_HOURS
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.sandboxes.archiveCacheAfterMinutes }}
+            # Minutes before a paused Orb's archive is uploaded early and its
+            # jail kept as a cache (Tuist.Sandboxes.Archives).
+            - name: TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES
+              value: {{ . | quote }}
+            {{- end }}
             - name: TUIST_SANDBOX_ARCHIVE_DISK_HIGH_WATER_PERCENT
               value: {{ .Values.sandboxes.archiveDiskHighWaterPercent | quote }}
+            {{- if .Values.sandboxes.enabled }}
+            # The most the server raises a Linux sandbox daemon's CPU request
+            # to (Tuist.Sandboxes.Capacity.sync_cpu/1). Read by the server, so
+            # changing it restarts no daemon and pauses no sandbox.
+            - name: TUIST_SANDBOX_CPU_CEILING_MILLI
+              value: {{ include "tuist.milliCPU" (.Values.sandboxes.maxCpu | default .Values.sandboxes.cpu) | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.runnersFleetLinux.enabled }}
             # Prefix the dispatch path prepends to a shape key to address
@@ -337,12 +401,6 @@ cluster and integration settings in every mode. Mode-specific variables
             - name: TUIST_RUNNERS_SITE_POOLS
               value: {{ join "," . | quote }}
             {{- end }}
-            {{- if eq (include "tuist.runnersFleetRentsMacOS" .) "false" }}
-            # No rented macOS hosts back the site's pools, so their jobs
-            # wait at the site rather than falling back to the rented fleet.
-            - name: TUIST_RUNNERS_RENTED_MACOS_FLEET
-              value: "false"
-            {{- end }}
             {{- with .Values.runnersFleet.shapes }}
             # Same projection as the Linux shapes above, for the macOS
             # fleet. M2-L is the only shape today; this is wired now so
@@ -369,6 +427,26 @@ cluster and integration settings in every mode. Mode-specific variables
             - name: TUIST_RUNNER_MACOS_XCODE_VERSIONS
               value: {{ $serverXcodeVersions | toJson | quote }}
             {{- end }}
+            {{- with include "tuist.macosBundles" . | fromJsonArray }}
+            # The Xcode bundles whose rack pools render, with the Xcodes each
+            # holds. Tahoe profiles are routed to the bundle holding their
+            # Xcode.
+            - name: TUIST_RUNNER_MACOS_BUNDLES
+              value: {{ . | toJson | quote }}
+            {{- end }}
+            {{- with .Values.runnersFleet.prebootedSimulators }}
+            # The simulators each profile's image ships pre-booted, which the
+            # runner images docs list.
+            - name: TUIST_RUNNER_MACOS_PREBOOTED_SIMULATORS
+              value: {{ . | toJson | quote }}
+            {{- end }}
+            {{- with .Values.runnersFleet.macosVersions }}
+            # The macOS releases a macOS profile can pick, each with the
+            # Xcodes built for it: the same list `tuist.macosCatalogImages`
+            # renders the pools from.
+            - name: TUIST_RUNNER_MACOS_OS_VERSIONS
+              value: {{ . | toJson | quote }}
+            {{- end }}
             {{- end }}
             {{- if or .Values.postgresql.cnpg.enabled (eq .Values.postgresql.mode "cnpg") }}
             # Namespace of the CNPG Cluster + Backup CRs (this release's
@@ -383,6 +461,10 @@ cluster and integration settings in every mode. Mode-specific variables
             {{- include "tuist.googleEnv" . | nindent 12 }}
             {{- include "tuist.stripePricesEnv" . | nindent 12 }}
             {{- include "tuist.mailingEnv" . | nindent 12 }}
+            {{- with .Values.server.trustedProxies }}
+            - name: TUIST_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- if .Values.server.cluster.enabled }}
             - name: TUIST_CLUSTER_DNS_SERVICE
               value: {{ include "tuist.serverHeadlessServiceName" . | quote }}
@@ -438,14 +520,14 @@ cluster and integration settings in every mode. Mode-specific variables
                   name: {{ $secretName }}
                   key: object-storage-secret-key
             {{- end }}
-            {{- if or .Values.cache.enabled .Values.server.cacheEndpointUrl }}
+            {{- with .Values.server.cacheEndpointUrl }}
             - name: TUIST_CACHE_ENDPOINTS
-              value: {{ .Values.server.cacheEndpointUrl | default (printf "http://%s:%v" (include "tuist.componentName" (dict "root" . "component" "cache")) .Values.cache.service.port) | quote }}
+              value: {{ . | quote }}
             {{- end }}
             - name: TUIST_CACHE_S3_BUCKET_NAME
-              value: {{ .Values.cache.s3.bucket | quote }}
+              value: {{ .Values.server.cacheS3.bucket | quote }}
             - name: TUIST_CACHE_XCODE_S3_BUCKET_NAME
-              value: {{ .Values.cache.s3.xcodeCacheBucket | quote }}
+              value: {{ .Values.server.cacheS3.xcodeCacheBucket | quote }}
             {{- with .Values.kuraVolumesCSI.lvmRegions }}
             - name: TUIST_KURA_LVM_REGIONS
               value: {{ join "," . | quote }}

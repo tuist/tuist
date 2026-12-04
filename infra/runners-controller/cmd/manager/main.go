@@ -11,6 +11,7 @@ import (
 	"context"
 	"flag"
 	"os"
+	"strconv"
 	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -55,10 +56,14 @@ func main() {
 		sessionsURL         string
 		watchedNS           string
 		dindImage           string
+		sidecarImage        string
 		registryMirror      string
+		executionEndpoint   string
 		clusterDNSIP        string
 		clusterDomain       string
 		sandboxesNS         string
+		executionFloorSlots int
+		executionMaxLearned int
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -74,14 +79,26 @@ func main() {
 		"Namespace the controller watches. Defaults to tuist-runners.")
 	flag.StringVar(&dindImage, "dind-image", envOr("TUIST_RUNNER_DIND_IMAGE", ""),
 		"OCI ref for the dockerd sidecar image stamped on Linux runner Pods (e.g. docker:28-dind@sha256:...). Required when any RunnerPool has spec.os=linux.")
+	// Env, not a chart-passed flag, so a chart that sets it never crashes an
+	// older controller binary whose flag.Parse would reject the flag.
+	flag.StringVar(&sidecarImage, "sidecar-image", envOr("TUIST_RUNNER_SIDECAR_IMAGE", ""),
+		"OCI ref of the Tuist-owned image the poller, metrics and shell sidecars of Linux runner Pods run. They hold the dispatch token, so they never run the job's image. Empty runs them on the pool's image.")
 	flag.StringVar(&registryMirror, "registry-mirror-url", envOr("TUIST_RUNNER_REGISTRY_MIRROR_URL", ""),
 		"In-cluster Docker Hub pull-through cache URL stamped into the dind dockerd's --registry-mirror (with a matching --insecure-registry, since it's http in-cluster). Optional; empty leaves dockerd pulling docker.io directly.")
 	flag.StringVar(&clusterDNSIP, "cluster-dns-ip", envOr("TUIST_RUNNER_CLUSTER_DNS_IP", ""),
 		"kube-dns ClusterIP injected into macOS pool Pods as TUIST_CLUSTER_DNS_IP. dispatch-poll.sh inside the Tart VM writes /etc/resolver/<cluster-domain> from it so the dispatch-provided cache_endpoint_url (*.svc.cluster.local) resolves in the VM. Optional; empty skips the injection (macOS runners then never receive a resolvable in-cluster cache URL — pair with the server's TUIST_RUNNERS_CLUSTER_NETWORK_PLATFORMS gate).")
 	flag.StringVar(&clusterDomain, "cluster-domain", envOr("TUIST_RUNNER_CLUSTER_DOMAIN", "cluster.local"),
 		"Cluster DNS suffix paired with --cluster-dns-ip (TUIST_CLUSTER_DOMAIN in macOS pool Pods; names the /etc/resolver file in the VM).")
+	// Env, not a chart-passed flag, for the same reason as --sidecar-image.
+	flag.StringVar(&executionEndpoint, "execution-endpoint", envOr("TUIST_RUNNER_EXECUTION_ENDPOINT", ""),
+		"In-cluster remote execution gateway (grpc://host:port) set as TUIST_EXECUTION_ENDPOINT in Linux runner containers. Optional; empty leaves clients on the endpoint the server advertises.")
 	flag.StringVar(&sandboxesNS, "sandboxes-namespace", envOr("TUIST_SANDBOXES_NAMESPACE", ""),
 		"Namespace of the sandbox daemons sharing the Linux fleet's nodes, whose memory the autoscaler keeps out of the fleet budget. Optional; empty when no sandboxes run.")
+
+	flag.IntVar(&executionFloorSlots, "remote-execution-floor-slots", envInt("TUIST_REMOTE_EXECUTION_FLOOR_SLOTS", 0),
+		"Fleet-wide floor of remote execution VM slots the compute allocator keeps on shared Linux hosts, ahead of runner warm stock. 0 leaves remote execution workers out of the allocator.")
+	flag.IntVar(&executionMaxLearned, "remote-execution-max-learned-floor-slots", envInt("TUIST_REMOTE_EXECUTION_MAX_LEARNED_FLOOR_SLOTS", 0),
+		"Cap on the remote execution floor the server learns from accounts' recent builds, which raises the floor above --remote-execution-floor-slots while builds run. 0 ignores the learned floor.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -140,7 +157,9 @@ func main() {
 		DispatchURL:         dispatchURL,
 		DispatchInternalURL: dispatchInternalURL,
 		DindImage:           dindImage,
+		SidecarImage:        sidecarImage,
 		RegistryMirror:      registryMirror,
+		ExecutionEndpoint:   executionEndpoint,
 		ClusterDNSIP:        clusterDNSIP,
 		ClusterDomain:       clusterDomain,
 		Recorder:            mgr.GetEventRecorderFor("runnerpool-controller"),
@@ -156,12 +175,14 @@ func main() {
 	// (no scaling-driven changes), static pools work as before.
 	if signalsClient != nil {
 		if err := (&controllers.AutoscalerReconciler{
-			Client:                mgr.GetClient(),
-			Scheme:                mgr.GetScheme(),
-			SignalsClient:         signalsClient,
-			SandboxesNamespace:    sandboxesNS,
-			ReservationsNamespace: reservationsNS,
-			APIReader:             mgr.GetAPIReader(),
+			Client:                        mgr.GetClient(),
+			Scheme:                        mgr.GetScheme(),
+			SignalsClient:                 signalsClient,
+			SandboxesNamespace:            sandboxesNS,
+			ReservationsNamespace:         reservationsNS,
+			ExecutionFloorSlots:           int32(executionFloorSlots),
+			ExecutionMaxLearnedFloorSlots: int32(executionMaxLearned),
+			APIReader:                     mgr.GetAPIReader(),
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup Autoscaler reconciler")
 			os.Exit(1)
@@ -265,4 +286,11 @@ func cacheOptions(watchedNS, sandboxesNS string) cache.Options {
 		}}}
 	}
 	return options
+}
+
+func envInt(key string, fallback int) int {
+	if v, err := strconv.Atoi(os.Getenv(key)); err == nil {
+		return v
+	}
+	return fallback
 }

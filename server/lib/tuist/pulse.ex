@@ -74,7 +74,7 @@ defmodule Tuist.Pulse do
   @doc """
   Forwards a Sentry envelope, posted to the API by one of the enrolled
   account's producers (see `available?/1`), to Pulse's Sentry endpoint and
-  returns Pulse's status and body.
+  returns Pulse's status, body and allowlisted rate-limit response headers.
 
   Pulse's endpoint is internal to the cluster, so the server writes as the
   write-only identity in its own `sentry_pulse_dsn` (the one its web
@@ -91,6 +91,78 @@ defmodule Tuist.Pulse do
           headers: [
             {"x-sentry-auth", "Sentry sentry_version=7, sentry_key=#{writer.key}, sentry_secret=#{writer.secret}"}
             | Enum.filter(headers, fn {name, _} -> name in ["content-type", "content-encoding"] end)
+          ],
+          body: body,
+          compressed: false,
+          decode_body: false,
+          redirect: false,
+          retry: false,
+          receive_timeout: 10_000,
+          connect_options: [timeout: 5_000]
+        )
+
+      case Req.request(request) do
+        {:ok, %Req.Response{status: status, body: body} = response} ->
+          headers =
+            for name <- ["retry-after", "x-sentry-rate-limits"],
+                values = Req.Response.get_header(response, name),
+                values != [],
+                do: {name, Enum.join(values, ", ")}
+
+          {:ok, status, body, headers}
+
+        {:error, _reason} ->
+          {:error, :unavailable}
+      end
+    end
+  end
+
+  @doc """
+  Whether Pulse takes the telemetry of Tuist's own clients, such as Luft:
+  it belongs to the configured Pulse account and follows that account's
+  enrollment (`available?/1`), read at most once a minute per node.
+  """
+  def own_telemetry? do
+    # Every running client asks once a minute; enrollment changes rarely, so
+    # each node may answer from a minute-old reading.
+    case Keyword.get(Environment.pulse_config(), :account_id) do
+      id when is_integer(id) and id > 0 ->
+        KeyValueStore.get_or_update([__MODULE__, :own_telemetry, id], [ttl: to_timeout(minute: 1)], fn ->
+          case Accounts.get_account_by_id(id) do
+            {:ok, account} -> available?(account)
+            {:error, :not_found} -> false
+          end
+        end)
+
+      _ ->
+        false
+    end
+  end
+
+  @doc """
+  Forwards `body`, a protobuf OTLP export request for `signal` (`traces`,
+  `logs` or `metrics`) that its producer's policy already confined (such as
+  `Tuist.Pulse.LuftTelemetry`), to Pulse's OTLP endpoint, into the tables the
+  environment's collectors write, as the server's write-only writer (see
+  `forward_sentry_envelope/4`). Returns Pulse's status and protobuf body.
+  """
+  def forward_otlp(signal, body) when signal in ~w(traces logs metrics) and is_binary(body) do
+    with {:ok, writer} <- sentry_writer() do
+      tables =
+        case signal do
+          "traces" -> [{"x-pulse-pipeline-name", "pulse_trace_v1"}, {"x-pulse-trace-table-name", "opentelemetry_traces"}]
+          "logs" -> [{"x-pulse-log-table-name", "opentelemetry_logs"}]
+          "metrics" -> []
+        end
+
+      request =
+        Req.new(
+          method: :post,
+          url: "#{writer.base_url}/v1/otlp/v1/#{signal}",
+          headers: [
+            {"authorization", "Basic " <> Base.encode64("#{writer.key}:#{writer.secret}")},
+            {"content-type", "application/x-protobuf"},
+            {"x-pulse-db-name", "public"} | tables
           ],
           body: body,
           compressed: false,
@@ -176,14 +248,15 @@ defmodule Tuist.Pulse do
   @doc """
   One error issue, `(service, fingerprint)`, over a window. String-keyed params
   are a required `service`, `range`, an ISO8601 `end_at`, `page` and
-  `page_size`. Returns the issue summary, a 60-bucket occurrence series, the
-  latest event with its scrubbed payload and one page of events, newest first,
+  `page_size`, and an optional `environment` filter on events. Returns the
+  issue summary, a 60-bucket occurrence series, the latest event with its
+  scrubbed payload and one page of events, newest first,
   with pagination `meta`; `:not_found` when the issue has no events in the
   window.
   """
   def error_issue(user, account, fingerprint, params) do
     if authorized?(user, account) do
-      with {:ok, service, opts} <- issue_params(fingerprint, params, ~w(service range end_at page page_size)),
+      with {:ok, service, opts} <- issue_params(fingerprint, params, ~w(service range end_at page page_size environment)),
            {:ok, client} <- credentials() do
         Errors.issue(service, fingerprint, opts, &request(client, "/v1/sql", &1))
       end
@@ -570,13 +643,17 @@ defmodule Tuist.Pulse do
     case Req.request(request) do
       {:ok, %Req.Response{body: :too_large}} -> {:error, :query_result_limit}
       {:ok, %Req.Response{status: 200, body: body}} -> decode_body(body)
-      {:ok, %Req.Response{status: status}} when status in [400, 422] -> {:error, :invalid_query}
-      {:ok, %Req.Response{status: 429}} -> {:error, :rate_limited}
-      {:ok, %Req.Response{}} -> {:error, :upstream_error}
+      {:ok, %Req.Response{status: status}} -> {:error, status_error(status)}
       {:error, %Req.TransportError{reason: :timeout}} -> {:error, :timeout}
       {:error, _reason} -> {:error, :unavailable}
     end
   end
+
+  defp status_error(status) when status in [400, 422], do: :invalid_query
+  defp status_error(429), do: :rate_limited
+  # Pulse answers 408 when a query outlives its HTTP timeout; a proxy answers 504.
+  defp status_error(status) when status in [408, 504], do: :timeout
+  defp status_error(_status), do: :upstream_error
 
   defp bounded_body({:data, data}, {request, response}) do
     body = response.body || ""

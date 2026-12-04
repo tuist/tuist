@@ -7,6 +7,45 @@ defmodule Tuist.MCP.ToolTest do
   alias Tuist.MCP.Components.Tools.ListBundles
   alias Tuist.MCP.Tool
 
+  defmodule TupleTool do
+    @moduledoc false
+    use Tool,
+      name: "tuple_tool",
+      title: "Tuple tool",
+      read_only_hint: true,
+      schema: %{
+        "type" => "object",
+        "properties" => %{
+          "pair" => %{
+            "type" => "array",
+            "prefixItems" => [%{"type" => "string"}, %{"type" => "integer"}],
+            "items" => false,
+            "minItems" => 2
+          }
+        },
+        "required" => ["pair"],
+        "additionalProperties" => false
+      },
+      output_schema: %{
+        "type" => "object",
+        "properties" => %{
+          "pair" => %{
+            "type" => "array",
+            "prefixItems" => [%{"type" => "string"}, %{"type" => "integer"}],
+            "items" => false,
+            "minItems" => 2
+          }
+        },
+        "required" => ["pair"],
+        "additionalProperties" => false
+      }
+
+    @impl EMCP.Tool
+    def description, do: "Exercise JSON Schema 2020-12 tuple validation."
+
+    def execute(_conn, args), do: {:ok, args}
+  end
+
   defp valid_payload do
     %{
       bundles: [
@@ -78,6 +117,19 @@ defmodule Tuist.MCP.ToolTest do
   end
 
   describe "validate_input/2" do
+    test "uses 2020-12 by default for both arguments and structured results" do
+      assert %{"structuredContent" => %{"pair" => ["key", 7]}} =
+               TupleTool.call(Plug.Test.conn(:post, "/mcp"), %{"pair" => ["key", 7]})
+
+      for pair <- [[7, "key"], ["key", 7, 9], ["key"]] do
+        assert %{"isError" => true} = TupleTool.call(Plug.Test.conn(:post, "/mcp"), %{"pair" => pair})
+
+        assert_raise RuntimeError, ~r/tuple_tool returned invalid structured content/, fn ->
+          Tool.json_response(%{"pair" => pair}, TupleTool)
+        end
+      end
+    end
+
     test "accepts valid tool arguments" do
       assert :ok = Tool.validate_input(ListBundles, %{"account_handle" => "acme", "project_handle" => "app"})
     end
@@ -184,7 +236,7 @@ defmodule Tuist.MCP.ToolTest do
   describe "resolved_output_schema/0" do
     test "every tool pre-resolves its output schema at compile time" do
       for {name, module} <- Tuist.MCP.Server.server().tools do
-        assert is_struct(module.resolved_output_schema(), ExJsonSchema.Schema.Root),
+        assert is_struct(module.resolved_output_schema(), JSV.Root),
                "tool #{name} does not pre-resolve its output schema"
       end
     end

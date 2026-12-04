@@ -27,6 +27,7 @@ defmodule TuistWeb.CoverageLive do
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @widgets ~w(coverage covered_lines executable_lines)

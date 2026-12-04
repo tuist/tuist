@@ -51,6 +51,63 @@ enum CachePruner {
         }
     }
 
+    /// Runs an installation, and when it fails for lack of disk space, evicts every entry it did
+    /// not use and runs it once more. The byte budget only applies after an installation
+    /// succeeds, so one that writes more than the room left beside a full cache (new binaries,
+    /// say) fails before it, every time, since the failed job's cache is the next one's too.
+    /// Entries the attempt used are kept, so the retry reuses what it already restored.
+    static func retryingWhenOutOfSpace<T>(
+        cacheDirectory: URL?,
+        _ install: () async throws -> T
+    ) async throws -> T {
+        // Modification times are stored at one-second resolution on some file systems, so an
+        // entry the attempt used in its first second can read as older than its start.
+        let started = Date().addingTimeInterval(-1)
+        do {
+            return try await install()
+        } catch {
+            guard isOutOfSpace(error), let root = try? Cache.resolvedRoot(cacheDirectory) else { throw error }
+            let evicted = try await evict(root: root, unusedSince: started)
+            guard evicted > 0 else { throw error }
+            Environment.warningHandler?(
+                "ran out of disk space; evicted \(evicted) SwifterPM cache entries this installation did not use "
+                    + "and retrying. Give the cache more space if this recurs"
+            )
+            return try await install()
+        }
+    }
+
+    /// Whether `error`, or an error it wraps, says the disk is full. Subprocesses such as `unzip`
+    /// and `git` only report it in their output, which the error carries.
+    static func isOutOfSpace(_ error: any Error) -> Bool {
+        let nsError = error as NSError
+        if (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC))
+            || (nsError.domain == NSCocoaErrorDomain && nsError.code == CocoaError.Code.fileWriteOutOfSpace.rawValue)
+        {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? any Error, isOutOfSpace(underlying) {
+            return true
+        }
+        let description = String(describing: error)
+        return description.contains("No space left on device") || description.contains("disk full")
+    }
+
+    /// Evicts every entry not used since `cutoff` and waits until their space is free. Entries a
+    /// restore holds are skipped, as in `prune`.
+    private static func evict(root: URL, unusedSince cutoff: Date) async throws -> Int {
+        let trash = ScratchTrash(scratchDir: root)
+        var evicted = 0
+        for entry in try await entries(root: root) where entry.evictableByBudget && entry.lastUsed < cutoff {
+            try Task.checkCancellation()
+            if await evict(entry, root: root, ifNotUsedAfter: cutoff, trash: trash) {
+                evicted += 1
+            }
+        }
+        await trash.purge(waiting: true)
+        return evicted
+    }
+
     static func prune(root: URL, maxBytes: Int?, now: Date) async throws {
         try Task.checkCancellation()
         // Evicted directories are renamed into the trash, one operation each, and deleted by a

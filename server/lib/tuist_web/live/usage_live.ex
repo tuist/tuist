@@ -7,9 +7,11 @@ defmodule TuistWeb.UsageLive do
   import TuistWeb.Components.Skeleton
   import TuistWeb.Widget
 
+  alias Phoenix.LiveView.AsyncResult
   alias Tuist.Authorization
   alias Tuist.Billing
   alias Tuist.Billing.UsagePricing
+  alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Projects
   alias Tuist.RemoteExecution.Usage, as: RemoteExecutionUsage
@@ -29,7 +31,7 @@ defmodule TuistWeb.UsageLive do
     end
 
     runner_breakdown = Allowance.period_breakdown(account)
-    runners_enabled = FeatureFlags.runners_enabled?(account)
+    runners_enabled = Environment.runners_available?()
 
     # Twelve is enough history to look back a year without listing
     # periods the account did not exist for; empty ones simply report
@@ -78,32 +80,13 @@ defmodule TuistWeb.UsageLive do
      |> assign(:selected_period, period)
      |> assign(:runner_breakdown, runner_breakdown)
      |> assign(:runner_group_by, runner_group_by_param(params["runner-group-by"]))
-     |> assign(:prepaid_coverage, period_coverage(prepaid_balance, runner_breakdown, period == hd(periods)))
      |> assign_async(:usage_pricing, fn ->
        {:ok, %{usage_pricing: UsagePricing.period_breakdown(account, period)}}
      end)
      |> assign_async(:storage, fn ->
        {:ok, %{storage: CacheVolumeBilling.period_breakdown(account, period)}}
      end)
-     |> assign_sandbox_usage(account, period)
-     |> assign_remote_execution_usage(account, period)}
-  end
-
-  defp assign_remote_execution_usage(%{assigns: %{remote_execution_enabled: false}} = socket, _account, _period),
-    do: socket
-
-  defp assign_remote_execution_usage(socket, account, period) do
-    assign_async(socket, :remote_execution_usage, fn ->
-      {:ok, %{remote_execution_usage: RemoteExecutionUsage.period_breakdown(account, period)}}
-    end)
-  end
-
-  defp assign_sandbox_usage(%{assigns: %{sandboxes_enabled: false}} = socket, _account, _period), do: socket
-
-  defp assign_sandbox_usage(socket, account, period) do
-    assign_async(socket, :sandbox_usage, fn ->
-      {:ok, %{sandbox_usage: SandboxPricing.period_breakdown(account.id, period)}}
-    end)
+     |> assign_metered_usage(account, period, runner_breakdown, period_balance(prepaid_balance, period == hd(periods)))}
   end
 
   # A prepaid balance is what the account holds today, so it describes
@@ -111,8 +94,56 @@ defmodule TuistWeb.UsageLive do
   # period were drawn down when it was invoiced, and today's balance says
   # nothing about what that invoice came to, so a closed period reports
   # its usage charge and no credit at all.
-  defp period_coverage(_balance, _breakdown, false), do: nil
-  defp period_coverage(balance, breakdown, true), do: prepaid_coverage(balance, breakdown)
+  defp period_balance(balance, true = _current?), do: balance
+  defp period_balance(_balance, false), do: nil
+
+  # Remote execution and sandboxes report on the runner meters, so the
+  # runner grants draw down on them too, and the credit can only be split
+  # once all three charges are known. One task loads both cards and the
+  # coverage together rather than three that would have to wait on each
+  # other.
+  defp assign_metered_usage(socket, account, period, runner_breakdown, balance) do
+    %{remote_execution_enabled: remote_execution?, sandboxes_enabled: sandboxes?} = socket.assigns
+
+    keys =
+      Enum.filter(
+        [
+          remote_execution? && :remote_execution_usage,
+          sandboxes? && :sandbox_usage,
+          balance && :prepaid_coverage
+        ],
+        & &1
+      )
+
+    # Without a balance there is nothing to wait for, so the runner card
+    # renders its charge straight away.
+    socket = if balance, do: socket, else: assign(socket, :prepaid_coverage, AsyncResult.ok(nil))
+
+    if keys == [] do
+      socket
+    else
+      assign_async(socket, keys, fn ->
+        remote_execution = if remote_execution?, do: RemoteExecutionUsage.period_breakdown(account, period)
+        sandboxes = if sandboxes?, do: SandboxPricing.period_breakdown(account, period)
+
+        coverage =
+          prepaid_coverage(balance,
+            runners: runner_breakdown.billed,
+            remote_execution: billed_or_zero(remote_execution, runner_breakdown.billed),
+            sandboxes: billed_or_zero(sandboxes, runner_breakdown.billed)
+          )
+
+        {:ok,
+         Map.take(
+           %{remote_execution_usage: remote_execution, sandbox_usage: sandboxes, prepaid_coverage: coverage},
+           keys
+         )}
+      end)
+    end
+  end
+
+  defp billed_or_zero(nil, %Money{currency: currency}), do: Money.new(0, currency)
+  defp billed_or_zero(%{billed: billed}, _), do: billed
 
   @doc """
   The period whose start matches the `period` param, or the current one.
@@ -297,34 +328,80 @@ defmodule TuistWeb.UsageLive do
   defp row_dollars(%{platform: platform, total_ms: total_ms}), do: Prepaid.on_demand_dollars(platform, total_ms)
 
   @doc """
-  How much of this period's runner charge the account's prepaid credit
-  would absorb, and what is left to pay.
+  How much of this period's charges on the runner meters the account's
+  prepaid credit would absorb, and what is left to pay.
 
-  Prepaid credit is held at account level rather than per platform, so
-  this is a whole-period figure rather than a line on any one receipt.
-  It is an estimate: Stripe draws the grant down when it invoices, so
-  what is shown here is what the current balance would cover if the
-  period closed now.
+  `charges` lists what runners, remote execution and sandboxes billed,
+  in the order the credit is spent on them. All three report on the
+  runner meters, so Stripe draws one grant down across them and the
+  order only decides which card shows the credit; `:shares` holds each
+  one's part. Prepaid credit is held at account level rather than per
+  platform, so this is a whole-period figure rather than a line on any
+  one receipt. It is an estimate: Stripe draws the grant down when it
+  invoices, so what is shown here is what the current balance would
+  cover if the period closed now.
   """
-  def prepaid_coverage(nil, _breakdown), do: nil
+  def prepaid_coverage(nil, _charges), do: nil
 
-  def prepaid_coverage(%{available: available}, %{billed: billed}) do
-    covered = if Money.compare(available, billed) == -1, do: available, else: billed
+  def prepaid_coverage(%{available: available}, charges) do
+    {shares, left} =
+      Enum.map_reduce(charges, available, fn {key, billed}, left ->
+        covered = if Money.compare(left, billed) == -1, do: left, else: billed
+        {{key, covered}, Money.subtract(left, covered)}
+      end)
 
-    %{available: available, covered: covered, due: Money.subtract(billed, covered)}
+    covered = Money.subtract(available, left)
+    billed = charges |> Keyword.values() |> Enum.reduce(&Money.add(&2, &1))
+
+    %{available: available, covered: covered, due: Money.subtract(billed, covered), shares: Map.new(shares)}
+  end
+
+  @doc "Whether the prepaid credit takes anything off this period."
+  def covers_usage?(nil), do: false
+  def covers_usage?(%{covered: covered}), do: covered.amount > 0
+
+  attr :coverage, :map, required: true
+
+  def prepaid_receipt(assigns) do
+    ~H"""
+    <div data-part="receipt" data-kind="prepaid">
+      <div data-part="heading">
+        <span data-part="platform">{dgettext("dashboard_usage", "Prepaid credit")}</span>
+      </div>
+      <dl data-part="lines">
+        <div data-part="line">
+          <dt>{dgettext("dashboard_usage", "Balance")}</dt>
+          <dd>{money_label(@coverage.available)}</dd>
+        </div>
+        <div data-part="line" data-kind="credit">
+          <dt>{dgettext("dashboard_usage", "Covers this period")}</dt>
+          <dd>{credit_label(@coverage.covered)}</dd>
+        </div>
+        <div data-part="line" data-kind="total">
+          <dt>{dgettext("dashboard_usage", "Left to pay")}</dt>
+          <dd>{money_label(@coverage.due)}</dd>
+        </div>
+      </dl>
+      <p data-part="footnote">
+        {dgettext(
+          "dashboard_usage",
+          "Covers runner, remote execution, and sandbox usage. Drawn down when the period is invoiced, so this is what your balance would cover today."
+        )}
+      </p>
+    </div>
+    """
   end
 
   @doc """
-  What the account owes for the period: the usage charge less whatever
-  its prepaid balance would cover today.
+  What the account owes for one card's charge: its usage charge less the
+  part of the prepaid balance that would cover it today.
 
   This is the figure a customer reads first, so it has to be the money
-  rather than the line item the money lands on. The receipt below the
-  widget breaks the same number down into balance, drawdown and
-  remainder.
+  rather than the line item the money lands on. The prepaid receipt
+  breaks the period's total down into balance, drawdown and remainder.
   """
-  def amount_due(%{billed: billed}, nil), do: billed
-  def amount_due(_breakdown, %{due: due}), do: due
+  def amount_due(%{billed: billed}, nil, _key), do: billed
+  def amount_due(%{billed: billed}, %{shares: shares}, key), do: Money.subtract(billed, Map.fetch!(shares, key))
 
   @doc """
   The money a runner trial took off this row, or `nil` when it took
@@ -606,7 +683,7 @@ defmodule TuistWeb.UsageLive do
   def vcpu_hours(value), do: CldrHelpers.format_number(value)
 
   @doc """
-  The daily value of the period's sandbox vCPU-hours, followed by the
+  The daily value of the period's sandbox usage, CPU and memory, followed by the
   projection for the days the period has not reached yet.
   """
   def sandbox_chart_series(%{days: days, projected_days: projected_days} = sandboxes) do
@@ -631,8 +708,28 @@ defmodule TuistWeb.UsageLive do
 
   def vcpu_hour_rate_label,
     do:
-      "$#{:erlang.float_to_binary(SandboxPricing.cents_per_vcpu_hour() / 100, decimals: 2)} " <>
+      "$#{:erlang.float_to_binary(SandboxPricing.cents_per_vcpu_hour() / 100, decimals: 3)} " <>
         dgettext("dashboard_usage", "per vCPU-hour")
+
+  def gib_hour_rate_label,
+    do:
+      "$#{:erlang.float_to_binary(SandboxPricing.cents_per_gib_hour() / 100, decimals: 3)} " <>
+        dgettext("dashboard_usage", "per GiB-hour")
+
+  @doc "The period's receipt row for one sandbox platform."
+  def sandbox_row(%{platforms: platforms}, platform), do: Enum.find(platforms, &(&1.platform == platform))
+
+  @doc "The sandbox platforms that ran in the period, macOS first."
+  def sandbox_rows(%{platforms: platforms}), do: Enum.filter(platforms, &(&1.gross.amount > 0))
+
+  def sandbox_rate_label(:macos),
+    do:
+      "$#{:erlang.float_to_binary(SandboxPricing.cents_per_macos_minute() / 100, decimals: 2)} " <>
+        dgettext("dashboard_usage", "per minute, any shape")
+
+  def sandbox_rate_label(:linux), do: vcpu_hour_rate_label()
+
+  def sandbox_pace_label(%{platform: :macos} = row), do: pace_label(row)
 
   def sandbox_pace_label(%{projected_vcpu_hours: nil, previous_vcpu_hours: previous}) when previous > 0,
     do: dgettext("dashboard_usage", "Last period came to %{count} vCPU-hours.", count: vcpu_hours(previous))

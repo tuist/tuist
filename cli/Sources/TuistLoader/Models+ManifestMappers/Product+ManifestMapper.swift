@@ -45,6 +45,8 @@ extension XcodeGraph.Product {
             return .systemExtension
         case .extensionKitExtension:
             return .extensionKitExtension
+        case .loginItem:
+            return .loginItem
         case .macro:
             return .macro
         }

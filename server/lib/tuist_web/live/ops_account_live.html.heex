@@ -470,7 +470,7 @@
       <p>
         {dgettext(
           "dashboard",
-          "Sandbox limits are independent of CI. Creating, resuming and running sandboxes count toward the CPU and memory limits. Disk is budgeted per sandbox node, not per account."
+          "Sandbox limits are independent of CI. Creating, resuming and running Linux sandboxes count toward the Linux vCPU and memory limits; macOS sandboxes count toward the macOS vCPU limit, each at least half a host (8 vCPUs). Disk is budgeted per sandbox node, not per account."
         )}
       </p>
       <.form
@@ -482,7 +482,7 @@
           field={@sandbox_concurrency_form[:sandbox_vcpus_limit]}
           input_type="number"
           min={1}
-          label={dgettext("dashboard", "vCPU limit")}
+          label={dgettext("dashboard", "Linux vCPU limit")}
           required
           show_required
         />
@@ -490,7 +490,15 @@
           field={@sandbox_concurrency_form[:sandbox_memory_gb_limit]}
           input_type="number"
           min={1}
-          label={dgettext("dashboard", "Memory limit (GB)")}
+          label={dgettext("dashboard", "Linux memory limit (GB)")}
+          required
+          show_required
+        />
+        <.text_input
+          field={@sandbox_concurrency_form[:sandbox_macos_vcpus_limit]}
+          input_type="number"
+          min={1}
+          label={dgettext("dashboard", "macOS vCPU limit")}
           required
           show_required
         />
@@ -539,6 +547,36 @@
             type="submit"
             variant="primary"
             label={dgettext("dashboard", "Save remote execution limits")}
+          />
+        </div>
+      </.form>
+    </.card_section>
+  </.card>
+
+  <.card title={dgettext("dashboard", "Cache volume storage")} icon="server">
+    <.card_section>
+      <p>
+        {dgettext(
+          "dashboard",
+          "The cache volume storage included each billing period. Leave it blank for the standard free tier; set it only when the account's contract includes more."
+        )}
+      </p>
+      <.form
+        for={@included_storage_form}
+        id="included-storage-form"
+        phx-submit="update_included_storage"
+      >
+        <.text_input
+          field={@included_storage_form[:runner_cache_volume_included_gigabytes]}
+          input_type="number"
+          min={100}
+          label={dgettext("dashboard", "Included storage (GB-months)")}
+        />
+        <div data-part="actions">
+          <.button
+            type="submit"
+            variant="primary"
+            label={dgettext("dashboard", "Save included storage")}
           />
         </div>
       </.form>
@@ -640,6 +678,13 @@
           :if={@on_runner_trial}
           phx-click="cancel_runner_trial"
           variant="destructive"
+          data-confirm={
+            @on_air &&
+              dgettext(
+                "dashboard",
+                "This account has no paid plan. Cancelling its trial puts it back on Air's free runner allowance and cache caps, and its runner usage stays unbilled until it subscribes. Cancel the trial anyway?"
+              )
+          }
           label={dgettext("dashboard", "Cancel runner trial")}
         />
       </div>

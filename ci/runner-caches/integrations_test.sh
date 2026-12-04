@@ -11,11 +11,8 @@ export CAPTURE_ARGS="$fixture/args"
 cat > "$fixture/bin/tuist-runner-cache" <<'HELPER'
 #!/bin/bash
 if [ "$1" = -h ]; then
-  if [ -n "${HELPER_SUPPORTS_SIZE-1}" ]; then
-    echo 'usage: tuist-runner-cache activate <module|xcode> [--size NGB]' >&2
-    exit 0
-  fi
-  echo 'usage: tuist-runner-cache activate <module|xcode>' >&2
+  echo "usage: tuist-runner-cache activate <module|xcode>${HELPER_SUPPORTS_SIZE- [--size NGB]}${HELPER_SUPPORTS_KEY- [--key NAME]}" >&2
+  [ -n "${HELPER_SUPPORTS_SIZE-1}" ] && exit 0
   exit 2
 fi
 printf '%s\n' "$@" > "$CAPTURE_ARGS"
@@ -56,6 +53,20 @@ for cache in xcode module; do
     grep -q '^Warning: this runner image does not support' "$fixture/err"
   done
   echo "ok: $cache cache passes the size only to a helper that supports it"
+
+  for entry in "buildkite $hook BUILDKITE_PLUGIN_${upper}_CACHE" "bash $fixture/$cache-gitlab.sh TUIST_${upper}_CACHE" "sh $fixture/$cache-gitlab.sh TUIST_${upper}_CACHE"; do
+    read -r shell script prefix <<< "$entry"
+    run() { if [ "$shell" = buildkite ]; then run_buildkite "$script"; else run_gitlab "$script" "$shell"; fi; }
+    [[ $(export "${prefix}_KEY=rider"; run 2> "$fixture/err") == 'after /Users/runner/My Cache|1000' ]]
+    [[ $(cat "$CAPTURE_ARGS") == $'activate\n'"$cache"$'\n--key\nrider' ]]
+    [[ ! -s "$fixture/err" ]]
+    [[ $(export "${prefix}_KEY=rider" "${prefix}_SIZE=50gb"; run 2> "$fixture/err") == 'after /Users/runner/My Cache|1000' ]]
+    [[ $(cat "$CAPTURE_ARGS") == $'activate\n'"$cache"$'\n--size\n50gb\n--key\nrider' ]]
+    [[ $(export "${prefix}_KEY=rider" HELPER_SUPPORTS_KEY=; run 2> "$fixture/err") == 'after /Users/runner/My Cache|1000' ]]
+    [[ $(cat "$CAPTURE_ARGS") == $'activate\n'"$cache" ]]
+    grep -q '^Warning: this runner image does not support' "$fixture/err"
+  done
+  echo "ok: $cache cache passes the key only to a helper that supports it"
 
   for code in 3 1; do
     [[ $(HELPER_EXIT=$code run_buildkite "$hook" 2> "$fixture/err") == 'after |' ]]

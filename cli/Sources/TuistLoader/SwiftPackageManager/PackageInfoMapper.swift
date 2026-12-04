@@ -1519,7 +1519,10 @@ public struct PackageInfoMapper: PackageInfoMapping {
         case .custom, .header: usesDirectoryModuleMap = false
         }
 
-        let headersGlob = "**/*.{h,hh,hpp,h++,hp,hxx,H,ipp,def}"
+        // SwiftPM's header extensions, plus files headers include textually, such as aws-c-common's
+        // `<aws/common/error.inl>`. SwiftPM reaches those through the include directory; cached artifacts
+        // only carry the headers listed here.
+        let headersGlob = "**/*.{h,hh,hpp,h++,hp,hxx,H,ipp,def,inl,inc,tcc,tpp}"
         let excluding: [ProjectDescription.Path] = try await target.exclude.concurrentMap {
             let path = targetPath.appending(try RelativePath(validating: $0))
             let isDirectory = try await fileSystem.exists(path, isDirectory: true)
@@ -2725,6 +2728,7 @@ extension ProjectDescription.Settings {
             "Testing", // https://github.com/apple/swift-testing
             "Cuckoo", // https://github.com/Brightify/Cuckoo
             "SnapshottingTests", // https://github.com/EmergeTools/SnapshotPreviews
+            "TuistSnapshotsTesting", // https://github.com/tuist/snapshots
             "_SwiftSyntaxTestSupport", // https://github.com/swiftlang/swift-syntax
             "SwiftSyntaxMacrosTestSupport", // https://github.com/swiftlang/swift-syntax
         ]
@@ -2960,6 +2964,8 @@ extension ProjectDescription.Product {
             return .extensionKitExtension
         case .macro:
             return .macro
+        case .loginItem:
+            return .loginItem
         }
     }
 }

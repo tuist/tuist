@@ -11,7 +11,7 @@
 msgid ""
 msgstr ""
 
-#: lib/tuist/billing.ex:75
+#: lib/tuist/billing.ex:77
 #: lib/tuist_web/live/billing_live.ex:455
 #, elixir-autogen, elixir-format
 msgid "$0"
@@ -38,20 +38,20 @@ msgstr ""
 msgid "Add payment method"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:175
-#: lib/tuist_web/live/members_live.ex:831
+#: lib/tuist_web/live/members_live.ex:171
+#: lib/tuist_web/live/members_live.ex:817
 #, elixir-autogen, elixir-format
 msgid "Admin"
 msgstr ""
 
-#: lib/tuist/billing.ex:53
+#: lib/tuist/billing.ex:55
 #: lib/tuist_web/live/billing_live.ex:425
 #: lib/tuist_web/live/billing_live.html.heex:169
 #, elixir-autogen, elixir-format
 msgid "Air"
 msgstr ""
 
-#: lib/tuist/billing.ex:62
+#: lib/tuist/billing.ex:64
 #: lib/tuist_web/live/billing_live.ex:430
 #, elixir-autogen, elixir-format
 msgid "All features, no credit card required"
@@ -73,7 +73,7 @@ msgstr ""
 msgid "Are you sure you want to delete this?"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:242
+#: lib/tuist_web/live/members_live.ex:230
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to remove %{name} from this organization?"
 msgstr ""
@@ -97,24 +97,19 @@ msgstr ""
 #: lib/tuist_web/live/account_settings_live.html.heex:303
 #: lib/tuist_web/live/account_token_live.html.heex:49
 #: lib/tuist_web/live/account_tokens_live.html.heex:250
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:247
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:283
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:347
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:404
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:441
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1057
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1196
 #: lib/tuist_web/live/cache_live.ex:376
 #: lib/tuist_web/live/cache_live.ex:441
 #: lib/tuist_web/live/create_organization_live.ex:84
 #: lib/tuist_web/live/create_organization_live.ex:90
-#: lib/tuist_web/live/members_live.ex:204
-#: lib/tuist_web/live/members_live.ex:252
-#: lib/tuist_web/live/members_live.ex:512
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:303
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:401
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:463
-#: lib/tuist_web/live/webhook_live.html.heex:116
-#: lib/tuist_web/live/webhook_live.html.heex:343
+#: lib/tuist_web/live/members_live.ex:192
+#: lib/tuist_web/live/members_live.ex:240
+#: lib/tuist_web/live/members_live.ex:498
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:465
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:563
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:677
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:782
+#: lib/tuist_web/live/webhook_live.html.heex:334
 #: lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Cancel"
@@ -135,7 +130,7 @@ msgstr ""
 msgid "Choose where your artifacts, like module cache binaries, are stored for legal compliance."
 msgstr ""
 
-#: lib/tuist/billing.ex:63
+#: lib/tuist/billing.ex:65
 #, elixir-autogen, elixir-format
 msgid "Community support"
 msgstr ""
@@ -165,7 +160,7 @@ msgstr ""
 msgid "Confirmation instructions"
 msgstr ""
 
-#: lib/tuist/billing.ex:95
+#: lib/tuist/billing.ex:97
 #: lib/tuist_web/live/billing_live.ex:492
 #, elixir-autogen, elixir-format
 msgid "Contact sales"
@@ -181,7 +176,7 @@ msgstr ""
 msgid "Create your plan or self-host your instance"
 msgstr ""
 
-#: lib/tuist/billing.ex:93
+#: lib/tuist/billing.ex:95
 #: lib/tuist_web/live/billing_live.html.heex:199
 #, elixir-autogen, elixir-format
 msgid "Create your plan or self-host your instance."
@@ -194,16 +189,16 @@ msgstr ""
 msgid "Current plan"
 msgstr ""
 
-#: lib/tuist/billing.ex:94
+#: lib/tuist/billing.ex:96
 #: lib/tuist_web/live/billing_live.ex:483
 #: lib/tuist_web/live/billing_live.html.heex:181
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:247
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:409
 #: lib/tuist_web/live/webhook_live.ex:253
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr ""
 
-#: lib/tuist/billing.ex:97
+#: lib/tuist/billing.ex:99
 #: lib/tuist_web/live/billing_live.ex:485
 #, elixir-autogen, elixir-format
 msgid "Custom terms"
@@ -234,72 +229,72 @@ msgstr ""
 msgid "Delete account"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:763
+#: lib/tuist_web/live/authentication_settings_live.html.heex:790
 #, elixir-autogen, elixir-format
 msgid "OAuth2 application client ID"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:422
+#: lib/tuist_web/live/authentication_settings_live.html.heex:449
 #, elixir-autogen, elixir-format
 msgid "Configure your OAuth2 provider to redirect users back to Tuist after authentication."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:432
+#: lib/tuist_web/live/authentication_settings_live.html.heex:459
 #, elixir-autogen, elixir-format
 msgid "Create an OAuth2 application in your identity provider."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:446
+#: lib/tuist_web/live/authentication_settings_live.html.heex:473
 #, elixir-autogen, elixir-format
 msgid "Copy the provider URL, authorize URL, token URL, user info URL, client ID, and client secret into the fields below."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:665
+#: lib/tuist_web/live/authentication_settings_live.html.heex:692
 #, elixir-autogen, elixir-format
 msgid "Provider URL"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:668
+#: lib/tuist_web/live/authentication_settings_live.html.heex:695
 #, elixir-autogen, elixir-format
 msgid "The base URL of your identity provider, for example https://auth.example.com."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:687
+#: lib/tuist_web/live/authentication_settings_live.html.heex:714
 #, elixir-autogen, elixir-format
 msgid "Authorize URL"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:690
+#: lib/tuist_web/live/authentication_settings_live.html.heex:717
 #, elixir-autogen, elixir-format
 msgid "The full authorization endpoint URL used to start the OAuth2 flow."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:709
+#: lib/tuist_web/live/authentication_settings_live.html.heex:736
 #, elixir-autogen, elixir-format
 msgid "Token URL"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:712
+#: lib/tuist_web/live/authentication_settings_live.html.heex:739
 #, elixir-autogen, elixir-format
 msgid "The full token endpoint URL used to exchange the authorization code."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:731
+#: lib/tuist_web/live/authentication_settings_live.html.heex:758
 #, elixir-autogen, elixir-format
 msgid "User info URL"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:734
+#: lib/tuist_web/live/authentication_settings_live.html.heex:761
 #, elixir-autogen, elixir-format
 msgid "The full user info endpoint URL that returns the authenticated user profile."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:756
+#: lib/tuist_web/live/authentication_settings_live.html.heex:783
 #, elixir-autogen, elixir-format
 msgid "The client ID from your OAuth2 application."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:775
+#: lib/tuist_web/live/authentication_settings_live.html.heex:914
 #, elixir-autogen, elixir-format
 msgid "The client secret from your OAuth2 application."
 msgstr ""
@@ -335,12 +330,12 @@ msgstr ""
 msgid "E-mail"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:328
+#: lib/tuist_web/live/members_live.ex:316
 #, elixir-autogen, elixir-format
 msgid "Email"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:477
+#: lib/tuist_web/live/members_live.ex:465
 #, elixir-autogen, elixir-format
 msgid "Email address"
 msgstr ""
@@ -355,7 +350,7 @@ msgstr ""
 msgid "Enter your username to confirm"
 msgstr ""
 
-#: lib/tuist/billing.ex:91
+#: lib/tuist/billing.ex:93
 #: lib/tuist_web/live/billing_live.ex:481
 #: lib/tuist_web/live/billing_live.html.heex:172
 #, elixir-autogen, elixir-format
@@ -367,7 +362,7 @@ msgstr ""
 msgid "Europe"
 msgstr ""
 
-#: lib/tuist/billing.ex:56
+#: lib/tuist/billing.ex:58
 #: lib/tuist_web/live/billing_live.ex:427
 #: lib/tuist_web/live/billing_live.html.heex:178
 #: lib/tuist_web/live/billing_live.html.heex:179
@@ -385,7 +380,7 @@ msgstr ""
 msgid "Free under tier limits"
 msgstr ""
 
-#: lib/tuist/billing.ex:79
+#: lib/tuist/billing.ex:81
 #, elixir-autogen, elixir-format
 msgid "Generous base price"
 msgstr ""
@@ -395,7 +390,7 @@ msgstr ""
 msgid "Generous base price: Pay nothing if below free tier limits"
 msgstr ""
 
-#: lib/tuist/billing.ex:59
+#: lib/tuist/billing.ex:61
 #, elixir-autogen, elixir-format
 msgid "Generous free monthly tier"
 msgstr ""
@@ -405,8 +400,8 @@ msgstr ""
 msgid "Generous free monthly tier: Usage capped at free tier limits"
 msgstr ""
 
-#: lib/tuist/billing.ex:57
-#: lib/tuist/billing.ex:77
+#: lib/tuist/billing.ex:59
+#: lib/tuist/billing.ex:79
 #, elixir-autogen, elixir-format
 msgid "Get started"
 msgstr ""
@@ -416,7 +411,7 @@ msgstr ""
 msgid "Get started with no credit card required"
 msgstr ""
 
-#: lib/tuist/billing.ex:55
+#: lib/tuist/billing.ex:57
 #: lib/tuist_web/live/billing_live.html.heex:190
 #, elixir-autogen, elixir-format
 msgid "Get started with no credit card required—try with no commitment."
@@ -453,22 +448,22 @@ msgstr ""
 msgid "Invitations"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:426
+#: lib/tuist_web/live/members_live.ex:414
 #, elixir-autogen, elixir-format
 msgid "Invite member"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:430
+#: lib/tuist_web/live/members_live.ex:418
 #, elixir-autogen, elixir-format
 msgid "Invite members"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:389
+#: lib/tuist_web/live/members_live.ex:377
 #, elixir-autogen, elixir-format
 msgid "Invite members to your organization"
 msgstr ""
 
-#: lib/tuist/billing.ex:61
+#: lib/tuist/billing.ex:63
 #, elixir-autogen, elixir-format
 msgid "Like, totally free"
 msgstr ""
@@ -479,7 +474,7 @@ msgid "Like, totally free: All features, no credit card required"
 msgstr ""
 
 #: lib/tuist_web/live/members_live.ex:138
-#: lib/tuist_web/live/members_live.ex:282
+#: lib/tuist_web/live/members_live.ex:270
 #, elixir-autogen, elixir-format
 msgid "Manage role"
 msgstr ""
@@ -503,37 +498,36 @@ msgstr ""
 #: lib/tuist_web/components/workload_identities.html.heex:66
 #: lib/tuist_web/live/account_token_live.html.heex:74
 #: lib/tuist_web/live/account_tokens_live.html.heex:277
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:240
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1077
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1216
 #: lib/tuist_web/live/cache_live.ex:354
 #: lib/tuist_web/live/cache_live.ex:395
 #: lib/tuist_web/live/create_organization_live.ex:66
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:31
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:95
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:263
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:356
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:72
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:158
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:425
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:518
 #: lib/tuist_web/live/webhook_endpoint_form.ex:64
 #: lib/tuist_web/live/webhooks_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr ""
 
-#: lib/tuist/billing.ex:67
+#: lib/tuist/billing.ex:69
 #, elixir-autogen, elixir-format
 msgid "No credit card required"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:386
+#: lib/tuist_web/live/members_live.ex:374
 #, elixir-autogen, elixir-format
 msgid "No invitations created"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:308
+#: lib/tuist_web/live/members_live.ex:296
 #, elixir-autogen, elixir-format
 msgid "No members found"
 msgstr ""
 
-#: lib/tuist/billing.ex:99
+#: lib/tuist/billing.ex:101
 #: lib/tuist_web/live/billing_live.ex:486
 #, elixir-autogen, elixir-format
 msgid "On-premise"
@@ -555,18 +549,18 @@ msgstr ""
 msgid "Organization name"
 msgstr ""
 
-#: lib/tuist/accounts/user.ex:141
+#: lib/tuist/accounts/user.ex:126
 #, elixir-autogen, elixir-format
 msgid "Passwords don't match"
 msgstr ""
 
-#: lib/tuist/billing.ex:80
+#: lib/tuist/billing.ex:82
 #: lib/tuist_web/live/billing_live.ex:458
 #, elixir-autogen, elixir-format
 msgid "Pay nothing if below free tier limits"
 msgstr ""
 
-#: lib/tuist/billing.ex:82
+#: lib/tuist/billing.ex:84
 #: lib/tuist_web/live/billing_live.ex:459
 #, elixir-autogen, elixir-format
 msgid "Pay only for what you use per feature"
@@ -582,7 +576,7 @@ msgstr ""
 msgid "Payments for your subscription are made using the default card."
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:827
+#: lib/tuist_web/live/members_live.ex:813
 #, elixir-autogen, elixir-format
 msgid "Pending"
 msgstr ""
@@ -597,7 +591,7 @@ msgstr ""
 msgid "Pricing details"
 msgstr ""
 
-#: lib/tuist/billing.ex:101
+#: lib/tuist/billing.ex:103
 #, elixir-autogen, elixir-format
 msgid "Priority support"
 msgstr ""
@@ -612,7 +606,7 @@ msgstr ""
 msgid "Priority support: Via shared Slack channel"
 msgstr ""
 
-#: lib/tuist/billing.ex:72
+#: lib/tuist/billing.ex:74
 #: lib/tuist_web/live/billing_live.ex:453
 #: lib/tuist_web/live/billing_live.html.heex:171
 #, elixir-autogen, elixir-format
@@ -625,17 +619,15 @@ msgstr ""
 msgid "Region"
 msgstr ""
 
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:187
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:290
-#: lib/tuist_web/live/members_live.ex:260
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:426
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:472
+#: lib/tuist_web/live/members_live.ex:248
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:713
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:794
 #, elixir-autogen, elixir-format
 msgid "Remove"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:225
-#: lib/tuist_web/live/members_live.ex:292
+#: lib/tuist_web/live/members_live.ex:213
+#: lib/tuist_web/live/members_live.ex:280
 #, elixir-autogen, elixir-format
 msgid "Remove member"
 msgstr ""
@@ -678,24 +670,25 @@ msgstr ""
 msgid "Reset your password"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:364
+#: lib/tuist_web/live/members_live.ex:352
 #, elixir-autogen, elixir-format
 msgid "Revoke invite"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:866
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1005
 #: lib/tuist_web/live/members_live.ex:132
 #: lib/tuist_web/live/members_live.ex:156
-#: lib/tuist_web/live/members_live.ex:331
-#: lib/tuist_web/live/members_live.ex:481
+#: lib/tuist_web/live/members_live.ex:319
+#: lib/tuist_web/live/members_live.ex:469
 #, elixir-autogen, elixir-format
 msgid "Role"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:212
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:189
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:314
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:412
+#: lib/tuist_web/live/members_live.ex:200
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:252
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:476
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:574
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:688
 #, elixir-autogen, elixir-format
 msgid "Save"
 msgstr ""
@@ -710,7 +703,7 @@ msgstr ""
 msgid "Select region"
 msgstr ""
 
-#: lib/tuist/billing.ex:100
+#: lib/tuist/billing.ex:102
 #, elixir-autogen, elixir-format
 msgid "Self-host your instance of Tuist"
 msgstr ""
@@ -718,7 +711,6 @@ msgstr ""
 #: lib/tuist_web/live/account_settings_live.ex:43
 #: lib/tuist_web/live/account_settings_live.html.heex:3
 #: lib/tuist_web/live/account_tokens_live.html.heex:3
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:3
 #: lib/tuist_web/live/authentication_settings_live.html.heex:3
 #: lib/tuist_web/live/integrations_live.html.heex:2
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:2
@@ -726,7 +718,7 @@ msgstr ""
 msgid "Settings"
 msgstr ""
 
-#: lib/tuist/billing.ex:83
+#: lib/tuist/billing.ex:85
 #, elixir-autogen, elixir-format
 msgid "Standard support"
 msgstr ""
@@ -742,10 +734,10 @@ msgid "Standard support: Via Slack and email"
 msgstr ""
 
 #: lib/tuist_web/live/cache_live.ex:495
-#: lib/tuist_web/live/members_live.ex:334
+#: lib/tuist_web/live/members_live.ex:322
 #: lib/tuist_web/live/webhook_event_live.html.heex:28
 #: lib/tuist_web/live/webhook_live.ex:265
-#: lib/tuist_web/live/webhook_live.html.heex:274
+#: lib/tuist_web/live/webhook_live.html.heex:265
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr ""
@@ -755,12 +747,12 @@ msgstr ""
 msgid "Storage region"
 msgstr ""
 
-#: lib/tuist/billing.ex:64
+#: lib/tuist/billing.ex:66
 #, elixir-autogen, elixir-format
 msgid "Support via community forum"
 msgstr ""
 
-#: lib/tuist/billing.ex:98
+#: lib/tuist/billing.ex:100
 #, elixir-autogen, elixir-format
 msgid "Tailored agreements to meet your specific needs"
 msgstr ""
@@ -777,14 +769,14 @@ msgid "To start using Tuist, verify your email and you are good to go:"
 msgstr ""
 
 #: lib/tuist_web/live/billing_live.html.heex:340
-#: lib/tuist_web/live/webhook_live.html.heex:138
-#: lib/tuist_web/live/webhook_live.html.heex:206
+#: lib/tuist_web/live/webhook_live.html.heex:129
+#: lib/tuist_web/live/webhook_live.html.heex:197
 #, elixir-autogen, elixir-format
 msgid "Total"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:309
-#: lib/tuist_web/live/members_live.ex:378
+#: lib/tuist_web/live/members_live.ex:297
+#: lib/tuist_web/live/members_live.ex:366
 #, elixir-autogen, elixir-format
 msgid "Try changing your search term"
 msgstr ""
@@ -800,13 +792,13 @@ msgstr ""
 msgid "United States"
 msgstr ""
 
-#: lib/tuist/vcs.ex:907
+#: lib/tuist/vcs.ex:976
 #: lib/tuist_web/live/account_token_helpers.ex:96
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr ""
 
-#: lib/tuist/billing.ex:86
+#: lib/tuist/billing.ex:88
 #, elixir-autogen, elixir-format
 msgid "Unlimited projects"
 msgstr ""
@@ -848,7 +840,7 @@ msgstr ""
 msgid "Usage"
 msgstr ""
 
-#: lib/tuist/billing.ex:60
+#: lib/tuist/billing.ex:62
 #, elixir-autogen, elixir-format
 msgid "Usage capped at free tier limits"
 msgstr ""
@@ -863,7 +855,7 @@ msgstr ""
 msgid "Usage-based"
 msgstr ""
 
-#: lib/tuist/billing.ex:81
+#: lib/tuist/billing.ex:83
 #, elixir-autogen, elixir-format
 msgid "Usage-based pricing"
 msgstr ""
@@ -873,7 +865,7 @@ msgstr ""
 msgid "Usage-based pricing after free tier"
 msgstr ""
 
-#: lib/tuist/billing.ex:74
+#: lib/tuist/billing.ex:76
 #: lib/tuist_web/live/billing_live.html.heex:196
 #, elixir-autogen, elixir-format
 msgid "Usage-based pricing after free tier."
@@ -889,9 +881,9 @@ msgstr ""
 msgid "Use all Tuist features as long as you stay open source."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:869
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1008
 #: lib/tuist_web/live/members_live.ex:163
-#: lib/tuist_web/live/members_live.ex:833
+#: lib/tuist_web/live/members_live.ex:819
 #, elixir-autogen, elixir-format
 msgid "User"
 msgstr ""
@@ -902,12 +894,12 @@ msgstr ""
 msgid "Username"
 msgstr ""
 
-#: lib/tuist/billing.ex:83
+#: lib/tuist/billing.ex:85
 #, elixir-autogen, elixir-format
 msgid "Via Slack and email"
 msgstr ""
 
-#: lib/tuist/billing.ex:101
+#: lib/tuist/billing.ex:103
 #, elixir-autogen, elixir-format
 msgid "Via shared Slack channel"
 msgstr ""
@@ -916,8 +908,8 @@ msgstr ""
 #: lib/tuist_web/live/account_settings_live.ex:19
 #: lib/tuist_web/live/account_token_live.ex:19
 #: lib/tuist_web/live/account_tokens_live.ex:27
-#: lib/tuist_web/live/authentication_settings_live.ex:51
-#: lib/tuist_web/live/authentication_settings_live.ex:100
+#: lib/tuist_web/live/authentication_settings_live.ex:54
+#: lib/tuist_web/live/authentication_settings_live.ex:106
 #: lib/tuist_web/live/billing_live.ex:20
 #: lib/tuist_web/live/cache_live.ex:19
 #: lib/tuist_web/live/members_live.ex:19
@@ -958,7 +950,7 @@ msgstr ""
 msgid "You’ve exceeded your free tier quota and will incur charges for additional usage."
 msgstr ""
 
-#: lib/tuist/billing.ex:76
+#: lib/tuist/billing.ex:78
 #: lib/tuist_web/live/billing_live.ex:456
 #, elixir-autogen, elixir-format
 msgid "and up"
@@ -1038,130 +1030,131 @@ msgstr ""
 msgid "No custom cache endpoints configured. Tuist will use the default Tuist-hosted cache until endpoints are added."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:753
+#: lib/tuist_web/live/authentication_settings_live.html.heex:780
 #: lib/tuist_web/live/cache_live.ex:308
 #: lib/tuist_web/live/cache_live.ex:398
 #, elixir-autogen, elixir-format
 msgid "Client ID"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:772
+#: lib/tuist_web/live/authentication_settings_live.html.heex:826
+#: lib/tuist_web/live/authentication_settings_live.html.heex:911
 #: lib/tuist_web/live/cache_live.ex:328
 #, elixir-autogen, elixir-format
 msgid "Client secret"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:325
+#: lib/tuist_web/live/authentication_settings_live.html.heex:352
 #, elixir-autogen, elixir-format
 msgid "Copy the Client ID and Client Secret from the application settings"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:305
+#: lib/tuist_web/live/authentication_settings_live.html.heex:332
 #, elixir-autogen, elixir-format
 msgid "Go to Applications > Applications > Create App Integration"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:274
+#: lib/tuist_web/live/authentication_settings_live.html.heex:301
 #, elixir-autogen, elixir-format
 msgid "Google Workspace domain"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:619
+#: lib/tuist_web/live/authentication_settings_live.html.heex:646
 #, elixir-autogen, elixir-format
 msgid "Okta domain"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:260
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:98
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:232
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:238
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:362
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:369
+#: lib/tuist_web/live/authentication_settings_live.html.heex:287
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:161
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:394
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:400
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:524
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:531
 #, elixir-autogen, elixir-format
 msgid "Provider"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:311
+#: lib/tuist_web/live/authentication_settings_live.html.heex:338
 #, elixir-autogen, elixir-format
 msgid "Select \"OIDC - OpenID Connect\" and \"Web Application\""
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:217
+#: lib/tuist_web/live/authentication_settings_live.html.heex:244
 #, elixir-autogen, elixir-format
 msgid "Single Sign-On"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:667
+#: lib/tuist_web/live/authentication_settings_live.ex:734
 #, elixir-autogen, elixir-format
 msgid "You must be authenticated with Google using an email tied to this domain. Please sign in with Google first."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:295
+#: lib/tuist_web/live/authentication_settings_live.html.heex:322
 #, elixir-autogen, elixir-format
 msgid "Create an OIDC Web Application in your Okta admin dashboard before configuring the fields below."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:247
+#: lib/tuist_web/live/authentication_settings_live.html.heex:274
 #, elixir-autogen, elixir-format
 msgid "SSO provider"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:919
-#: lib/tuist_web/live/webhook_live.html.heex:350
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1058
+#: lib/tuist_web/live/webhook_live.html.heex:341
 #, elixir-autogen, elixir-format
 msgid "Save changes"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:292
-#: lib/tuist_web/live/authentication_settings_live.html.heex:351
-#: lib/tuist_web/live/authentication_settings_live.html.heex:419
+#: lib/tuist_web/live/authentication_settings_live.html.heex:319
+#: lib/tuist_web/live/authentication_settings_live.html.heex:378
+#: lib/tuist_web/live/authentication_settings_live.html.heex:446
 #, elixir-autogen, elixir-format
 msgid "Setup instructions"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:277
+#: lib/tuist_web/live/authentication_settings_live.html.heex:304
 #, elixir-autogen, elixir-format
 msgid "Users signing in with a Google account from this domain will be automatically added to this organization."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:622
+#: lib/tuist_web/live/authentication_settings_live.html.heex:649
 #, elixir-autogen, elixir-format
 msgid "Your Okta organization URL without the https:// prefix."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:235
+#: lib/tuist_web/live/authentication_settings_live.html.heex:262
 #, elixir-autogen, elixir-format
 msgid "Enable Single Sign-On"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:238
+#: lib/tuist_web/live/authentication_settings_live.html.heex:265
 #, elixir-autogen, elixir-format
 msgid "Enable and configure SSO for your organization."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:331
-#: lib/tuist_web/live/authentication_settings_live.html.heex:452
+#: lib/tuist_web/live/authentication_settings_live.html.heex:358
+#: lib/tuist_web/live/authentication_settings_live.html.heex:479
 #, elixir-autogen, elixir-format
 msgid "Set the initiate login URI to:"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:317
-#: lib/tuist_web/live/authentication_settings_live.html.heex:438
+#: lib/tuist_web/live/authentication_settings_live.html.heex:344
+#: lib/tuist_web/live/authentication_settings_live.html.heex:465
 #, elixir-autogen, elixir-format
 msgid "Set the sign-in redirect URI to:"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:895
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1034
 #, elixir-autogen, elixir-format
 msgid "Enforce SSO"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:906
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1045
 #, elixir-autogen, elixir-format
 msgid "When enabled, organization members will not be able to log in with email and password. They must use SSO instead."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:648
+#: lib/tuist_web/live/authentication_settings_live.ex:715
 #, elixir-autogen, elixir-format
 msgid "You must authenticate with the SSO provider before enforcing SSO. Please sign in with your SSO provider first."
 msgstr ""
@@ -1202,7 +1195,7 @@ msgstr ""
 msgid "Language"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:266
+#: lib/tuist_web/live/authentication_settings_live.html.heex:293
 #, elixir-autogen, elixir-format
 msgid "OAuth2"
 msgstr ""
@@ -1222,37 +1215,37 @@ msgstr ""
 msgid "Wrong account"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:220
+#: lib/tuist_web/live/authentication_settings_live.html.heex:247
 #, elixir-autogen, elixir-format
 msgid "Allow members to sign in to Tuist through your identity provider."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:45
-#: lib/tuist_web/live/authentication_settings_live.ex:75
+#: lib/tuist_web/live/authentication_settings_live.ex:48
+#: lib/tuist_web/live/authentication_settings_live.ex:81
 #, elixir-autogen, elixir-format
 msgid "Authentication"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:947
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1086
 #, elixir-autogen, elixir-format
 msgid "SCIM endpoint URL"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:997
-#: lib/tuist_web/live/webhook_live.html.heex:375
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1136
+#: lib/tuist_web/live/webhook_live.html.heex:366
 #, elixir-autogen, elixir-format
 msgid "Copy it now — it will not be shown again after you close this dialog."
 msgstr ""
 
 #: lib/tuist_web/live/account_tokens_live.html.heex:79
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1013
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1152
 #, elixir-autogen, elixir-format
 msgid "Copy token"
 msgstr ""
 
 #: lib/tuist_web/live/account_token_live.html.heex:92
 #: lib/tuist_web/live/account_tokens_live.html.heex:286
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1080
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1219
 #: lib/tuist_web/live/webhook_live.html.heex:89
 #, elixir-autogen, elixir-format
 msgid "Created"
@@ -1264,34 +1257,34 @@ msgid "Dashboard"
 msgstr ""
 
 #: lib/tuist_web/live/account_tokens_live.html.heex:244
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1051
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1190
 #: lib/tuist_web/live/cache_live.ex:368
-#: lib/tuist_web/live/members_live.ex:504
-#: lib/tuist_web/live/webhook_live.html.heex:404
+#: lib/tuist_web/live/members_live.ex:490
+#: lib/tuist_web/live/webhook_live.html.heex:395
 #: lib/tuist_web/live/webhooks_live.html.heex:104
 #, elixir-autogen, elixir-format
 msgid "Done"
 msgstr ""
 
 #: lib/tuist_web/live/account_tokens_live.html.heex:255
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1062
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1201
 #: lib/tuist_web/live/cache_live.ex:384
 #, elixir-autogen, elixir-format
 msgid "Generate"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:974
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1113
 #, elixir-autogen, elixir-format
 msgid "Generate SCIM token"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1116
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1255
 #, elixir-autogen, elixir-format
 msgid "Generate one above to start provisioning from your IdP."
 msgstr ""
 
 #: lib/tuist_web/live/account_tokens_live.html.heex:47
-#: lib/tuist_web/live/authentication_settings_live.html.heex:980
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1119
 #, elixir-autogen, elixir-format
 msgid "Generate token"
 msgstr ""
@@ -1306,81 +1299,81 @@ msgstr ""
 msgid "Invitation rejected"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:965
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1104
 #, elixir-autogen, elixir-format
 msgid "Issue one bearer token per IdP. Revoke a token if it leaks or is no longer needed."
 msgstr ""
 
 #: lib/tuist_web/live/account_token_live.html.heex:88
 #: lib/tuist_web/live/account_tokens_live.html.heex:283
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1083
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1222
 #, elixir-autogen, elixir-format
 msgid "Last used"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:937
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1076
 #, elixir-autogen, elixir-format
 msgid "Let your IdP (Okta, Azure AD/Entra, JumpCloud, etc.) provision users into this organization at the SCIM endpoint URL below using a bearer token."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1031
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1170
 #, elixir-autogen, elixir-format
 msgid "Name this token so you can identify it later (for example: \"Okta\")."
 msgstr ""
 
 #: lib/tuist_web/live/account_token_helpers.ex:84
 #: lib/tuist_web/live/account_token_helpers.ex:88
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1087
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1226
 #, elixir-autogen, elixir-format
 msgid "Never"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1114
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1253
 #, elixir-autogen, elixir-format
 msgid "No SCIM tokens yet"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1101
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1240
 #, elixir-autogen, elixir-format
 msgid "Revoke this token? This action cannot be undone."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:934
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1073
 #, elixir-autogen, elixir-format
 msgid "SCIM provisioning"
 msgstr ""
 
 #: lib/tuist_web/live/account_tokens_live.html.heex:60
-#: lib/tuist_web/live/authentication_settings_live.html.heex:994
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1133
 #, elixir-autogen, elixir-format
 msgid "Token created"
 msgstr ""
 
 #: lib/tuist_web/live/account_tokens_live.html.heex:95
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1029
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1168
 #, elixir-autogen, elixir-format
 msgid "Token name"
 msgstr ""
 
 #: lib/tuist_web/live/account_tokens_live.ex:156
-#: lib/tuist_web/live/authentication_settings_live.ex:398
+#: lib/tuist_web/live/authentication_settings_live.ex:436
 #, elixir-autogen, elixir-format
 msgid "Token name is required."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:447
+#: lib/tuist_web/live/authentication_settings_live.ex:485
 #, elixir-autogen, elixir-format
 msgid "Token not found."
 msgstr ""
 
 #: lib/tuist_web/live/account_token_live.ex:33
 #: lib/tuist_web/live/account_tokens_live.ex:47
-#: lib/tuist_web/live/authentication_settings_live.html.heex:962
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1101
 #, elixir-autogen, elixir-format
 msgid "Tokens"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1078
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1217
 #, elixir-autogen, elixir-format
 msgid "Unnamed"
 msgstr ""
@@ -1405,20 +1398,20 @@ msgstr ""
 msgid "You won’t be able to access this organization unless invited again."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1036
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1175
 #, elixir-autogen, elixir-format
 msgid "e.g. Okta"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:1099
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1238
 #, elixir-autogen, elixir-format
 msgid "Revoke token"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_live.ex:233
 #: lib/tuist_web/live/webhook_live.ex:270
-#: lib/tuist_web/live/webhook_live.html.heex:143
-#: lib/tuist_web/live/webhook_live.html.heex:216
+#: lib/tuist_web/live/webhook_live.html.heex:134
+#: lib/tuist_web/live/webhook_live.html.heex:207
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr ""
@@ -1435,13 +1428,13 @@ msgstr[1] ""
 msgid "Add one to start receiving events."
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:125
+#: lib/tuist_web/live/webhook_live.html.heex:116
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_event_live.html.heex:49
-#: lib/tuist_web/live/webhook_live.html.heex:280
+#: lib/tuist_web/live/webhook_live.html.heex:271
 #, elixir-autogen, elixir-format
 msgid "Attempt"
 msgstr ""
@@ -1462,7 +1455,7 @@ msgstr ""
 msgid "Copy it now — it will not be shown again after you close this dialog. Use it to verify the Tuist-Signature header on incoming webhooks."
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:391
+#: lib/tuist_web/live/webhook_live.html.heex:382
 #: lib/tuist_web/live/webhooks_live.html.heex:70
 #, elixir-autogen, elixir-format
 msgid "Copy signing secret"
@@ -1502,7 +1495,7 @@ msgid "Duration"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_live.html.heex:18
-#: lib/tuist_web/live/webhook_live.html.heex:311
+#: lib/tuist_web/live/webhook_live.html.heex:302
 #, elixir-autogen, elixir-format
 msgid "Edit endpoint"
 msgstr ""
@@ -1513,12 +1506,12 @@ msgid "Endpoints"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_live.ex:278
-#: lib/tuist_web/live/webhook_live.html.heex:271
+#: lib/tuist_web/live/webhook_live.html.heex:262
 #, elixir-autogen, elixir-format
 msgid "Event"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:268
+#: lib/tuist_web/live/webhook_live.html.heex:259
 #, elixir-autogen, elixir-format
 msgid "Event ID"
 msgstr ""
@@ -1528,7 +1521,7 @@ msgstr ""
 msgid "Event deliveries"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:234
+#: lib/tuist_web/live/webhook_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "Events"
 msgstr ""
@@ -1538,7 +1531,7 @@ msgstr ""
 msgid "Events to listen for"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:251
+#: lib/tuist_web/live/webhook_live.html.heex:242
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr ""
@@ -1579,7 +1572,7 @@ msgstr ""
 msgid "Listening to"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:288
+#: lib/tuist_web/live/webhook_live.html.heex:279
 #, elixir-autogen, elixir-format
 msgid "No deliveries yet"
 msgstr ""
@@ -1589,7 +1582,7 @@ msgstr ""
 msgid "No webhook endpoints yet"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:290
+#: lib/tuist_web/live/webhook_live.html.heex:281
 #, elixir-autogen, elixir-format
 msgid "Once a matching event fires, attempts will show up here."
 msgstr ""
@@ -1626,7 +1619,7 @@ msgstr ""
 msgid "Rotating replaces the signing secret. Existing consumers will fail verification until updated."
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:243
+#: lib/tuist_web/live/webhook_live.html.heex:234
 #, elixir-autogen, elixir-format
 msgid "Search by event ID..."
 msgstr ""
@@ -1637,12 +1630,12 @@ msgid "Select all %{group} events"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_live.html.heex:83
-#: lib/tuist_web/live/webhook_live.html.heex:329
+#: lib/tuist_web/live/webhook_live.html.heex:320
 #, elixir-autogen, elixir-format
 msgid "Selected events"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:283
+#: lib/tuist_web/live/webhook_live.html.heex:274
 #, elixir-autogen, elixir-format
 msgid "Sent"
 msgstr ""
@@ -1653,14 +1646,14 @@ msgid "Sent at"
 msgstr ""
 
 #: lib/tuist_web/live/webhook_live.html.heex:75
-#: lib/tuist_web/live/webhook_live.html.heex:361
+#: lib/tuist_web/live/webhook_live.html.heex:352
 #: lib/tuist_web/live/webhooks_live.html.heex:49
 #: lib/tuist_web/live/webhooks_live.html.heex:140
 #, elixir-autogen, elixir-format
 msgid "Signing secret"
 msgstr ""
 
-#: lib/tuist_web/live/webhook_live.html.heex:373
+#: lib/tuist_web/live/webhook_live.html.heex:364
 #, elixir-autogen, elixir-format
 msgid "Signing secret rotated"
 msgstr ""
@@ -1752,7 +1745,7 @@ msgstr ""
 msgid "You were added to the %{organization_name} Tuist organization"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:377
+#: lib/tuist_web/live/members_live.ex:365
 #, elixir-autogen, elixir-format
 msgid "No invitations found"
 msgstr ""
@@ -1778,8 +1771,8 @@ msgstr ""
 msgid "Copy client secret"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:356
-#: lib/tuist_web/live/members_live.ex:467
+#: lib/tuist_web/live/members_live.ex:344
+#: lib/tuist_web/live/members_live.ex:455
 #, elixir-autogen, elixir-format
 msgid "Copy invite link"
 msgstr ""
@@ -1809,12 +1802,12 @@ msgstr ""
 msgid "Generate one to authorize your self-hosted nodes."
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:439
+#: lib/tuist_web/live/members_live.ex:427
 #, elixir-autogen, elixir-format
 msgid "Invitation link"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:519
+#: lib/tuist_web/live/members_live.ex:505
 #, elixir-autogen, elixir-format
 msgid "Invite"
 msgstr ""
@@ -1907,7 +1900,7 @@ msgstr ""
 msgid "Self-hosted nodes reporting in via registration heartbeats. The CLI routes cache traffic to each node's endpoint, and a node drops off this list when it stops heartbeating."
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:449
+#: lib/tuist_web/live/members_live.ex:437
 #, elixir-autogen, elixir-format
 msgid "Share this link with %{email} so they can join. You'll also find it in the invitations list."
 msgstr ""
@@ -1917,12 +1910,12 @@ msgstr ""
 msgid "Tenant-scoped credentials your nodes present to Tuist. A credential only authorizes this account's traffic."
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:443
+#: lib/tuist_web/live/members_live.ex:431
 #, elixir-autogen, elixir-format
 msgid "We've emailed this invitation to %{email}. You can also share the link directly. It stays in the invitations list."
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:825
+#: lib/tuist_web/live/members_live.ex:811
 #, elixir-autogen, elixir-format
 msgid "Expired"
 msgstr ""
@@ -1932,7 +1925,7 @@ msgstr ""
 msgid "Invitation expired"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:346
+#: lib/tuist_web/live/members_live.ex:334
 #, elixir-autogen, elixir-format
 msgid "Resend invitation"
 msgstr ""
@@ -2391,67 +2384,67 @@ msgstr ""
 msgid "Update the company name, billing address, tax number, and email shown on your invoices."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:814
+#: lib/tuist_web/live/authentication_settings_live.html.heex:953
 #, elixir-autogen, elixir-format
 msgid "Automatic enrollment"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:364
+#: lib/tuist_web/live/authentication_settings_live.ex:402
 #, elixir-autogen, elixir-format
 msgid "Configure and save a login domain first."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:476
+#: lib/tuist_web/live/authentication_settings_live.html.heex:503
 #, elixir-autogen, elixir-format
 msgid "Login email domain"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:499
+#: lib/tuist_web/live/authentication_settings_live.html.heex:526
 #, elixir-autogen, elixir-format
 msgid "Pending verification"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:579
+#: lib/tuist_web/live/authentication_settings_live.html.heex:606
 #, elixir-autogen, elixir-format
 msgid "Record name"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:589
+#: lib/tuist_web/live/authentication_settings_live.html.heex:616
 #, elixir-autogen, elixir-format
 msgid "Record value"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:381
+#: lib/tuist_web/live/authentication_settings_live.ex:419
 #, elixir-autogen, elixir-format
 msgid "Save the login domain before verifying it."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:250
+#: lib/tuist_web/live/authentication_settings_live.html.heex:277
 #, elixir-autogen, elixir-format
 msgid "Select the identity provider that authenticates your organization members."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:495
+#: lib/tuist_web/live/authentication_settings_live.html.heex:522
 #, elixir-autogen, elixir-format
 msgid "Verified"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:536
+#: lib/tuist_web/live/authentication_settings_live.html.heex:563
 #, elixir-autogen, elixir-format
 msgid "Verify domain"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:829
+#: lib/tuist_web/live/authentication_settings_live.html.heex:968
 #, elixir-autogen, elixir-format
 msgid "When enabled, users from the verified login email domain can join this organization automatically. Other users need an invitation."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:819
+#: lib/tuist_web/live/authentication_settings_live.html.heex:958
 #, elixir-autogen, elixir-format
 msgid "When enabled, users whose Google Workspace domain matches can join this organization automatically. Other users need an invitation."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:901
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1040
 #, elixir-autogen, elixir-format
 msgid "Verify a login email domain before enforcing single sign-on for this provider."
 msgstr ""
@@ -2482,47 +2475,47 @@ msgstr ""
 msgid "Self-hosted servers"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:381
+#: lib/tuist_web/live/authentication_settings_live.html.heex:408
 #, elixir-autogen, elixir-format
 msgid "Copy the Directory (tenant) ID and Application (client) ID from the application overview"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:387
+#: lib/tuist_web/live/authentication_settings_live.html.heex:414
 #, elixir-autogen, elixir-format
 msgid "Create a client secret under Certificates & secrets and copy its value"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:642
+#: lib/tuist_web/live/authentication_settings_live.html.heex:669
 #, elixir-autogen, elixir-format
 msgid "Directory (tenant) ID"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:364
+#: lib/tuist_web/live/authentication_settings_live.html.heex:391
 #, elixir-autogen, elixir-format
 msgid "Go to Identity > Applications > App registrations > New registration"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:354
+#: lib/tuist_web/live/authentication_settings_live.html.heex:381
 #, elixir-autogen, elixir-format
 msgid "Register an application in your Microsoft Entra admin center before configuring the fields below."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:370
+#: lib/tuist_web/live/authentication_settings_live.html.heex:397
 #, elixir-autogen, elixir-format
 msgid "Select the \"Web\" platform and set the redirect URI to:"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:399
+#: lib/tuist_web/live/authentication_settings_live.html.heex:426
 #, elixir-autogen, elixir-format
 msgid "Set the home page URL to:"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:645
+#: lib/tuist_web/live/authentication_settings_live.html.heex:672
 #, elixir-autogen, elixir-format
 msgid "The directory (tenant) ID of your Entra application. Tuist derives the authorize, token, and user info endpoints from it."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:393
+#: lib/tuist_web/live/authentication_settings_live.html.heex:420
 #, elixir-autogen, elixir-format
 msgid "Under API permissions, grant the delegated openid, profile, and email permissions"
 msgstr ""
@@ -2567,19 +2560,19 @@ msgstr ""
 msgid "See the breakdown"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:870
-#: lib/tuist_web/live/members_live.ex:187
-#: lib/tuist_web/live/members_live.ex:832
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1009
+#: lib/tuist_web/live/members_live.ex:179
+#: lib/tuist_web/live/members_live.ex:818
 #, elixir-autogen, elixir-format
 msgid "Viewer"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:852
+#: lib/tuist_web/live/authentication_settings_live.html.heex:991
 #, elixir-autogen, elixir-format
 msgid "Role for enrolled members"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:855
+#: lib/tuist_web/live/authentication_settings_live.html.heex:994
 #, elixir-autogen, elixir-format
 msgid "The role members get when they join through automatic enrollment."
 msgstr ""
@@ -2743,82 +2736,82 @@ msgstr ""
 msgid "%{usage} of %{limit} of cache egress used"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:839
+#: lib/tuist_web/live/authentication_settings_live.html.heex:978
 #, elixir-autogen, elixir-format
 msgid "Add and verify a login email domain before enabling automatic enrollment. Until then, the provider cannot create accounts, and members link their existing account after logging in. Existing linked users can continue signing in."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:834
+#: lib/tuist_web/live/authentication_settings_live.html.heex:973
 #, elixir-autogen, elixir-format
 msgid "Automatic enrollment is paused until the login email domain is verified. Existing linked users can continue signing in."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:954
+#: lib/tuist_web/live/authentication_settings_live.html.heex:1093
 #, elixir-autogen, elixir-format
 msgid "Copy SCIM endpoint URL"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:407
+#: lib/tuist_web/live/authentication_settings_live.html.heex:434
 #, elixir-autogen, elixir-format
 msgid "Copy home page URL"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:339
-#: lib/tuist_web/live/authentication_settings_live.html.heex:460
+#: lib/tuist_web/live/authentication_settings_live.html.heex:366
+#: lib/tuist_web/live/authentication_settings_live.html.heex:487
 #, elixir-autogen, elixir-format
 msgid "Copy initiate login URI"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:584
+#: lib/tuist_web/live/authentication_settings_live.html.heex:611
 #, elixir-autogen, elixir-format
 msgid "Copy record name"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:594
+#: lib/tuist_web/live/authentication_settings_live.html.heex:621
 #, elixir-autogen, elixir-format
 msgid "Copy record value"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:321
-#: lib/tuist_web/live/authentication_settings_live.html.heex:377
-#: lib/tuist_web/live/authentication_settings_live.html.heex:442
+#: lib/tuist_web/live/authentication_settings_live.html.heex:348
+#: lib/tuist_web/live/authentication_settings_live.html.heex:404
+#: lib/tuist_web/live/authentication_settings_live.html.heex:469
 #, elixir-autogen, elixir-format
 msgid "Copy redirect URI"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:352
+#: lib/tuist_web/live/authentication_settings_live.ex:390
 #, elixir-autogen, elixir-format
 msgid "No TXT record with the verification value was found at %{record_name}. DNS changes can take a while to propagate, so try again in a few minutes."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:571
+#: lib/tuist_web/live/authentication_settings_live.html.heex:598
 #, elixir-autogen, elixir-format
 msgid "Record type"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:952
+#: lib/tuist_web/live/authentication_settings_live.ex:1029
 #, elixir-autogen, elixir-format
 msgid "Add the TXT record below at your DNS provider, then click Verify domain."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:486
+#: lib/tuist_web/live/authentication_settings_live.html.heex:513
 #, elixir-autogen, elixir-format
 msgid "Expires in %{count} day"
 msgid_plural "Expires in %{count} days"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:511
+#: lib/tuist_web/live/authentication_settings_live.html.heex:538
 #, elixir-autogen, elixir-format
 msgid "Once verified, used to find your provider and to decide which email addresses to trust."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.ex:946
+#: lib/tuist_web/live/authentication_settings_live.ex:1023
 #, elixir-autogen, elixir-format
 msgid "The TXT record below no longer resolves. Publish it again at your DNS provider, then click Verify domain."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:506
+#: lib/tuist_web/live/authentication_settings_live.html.heex:533
 #, elixir-autogen, elixir-format
 msgid "Used to find your provider and to decide which email addresses to trust."
 msgstr ""
@@ -3062,17 +3055,17 @@ msgstr ""
 msgid "Created %{time}"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:608
+#: lib/tuist_web/live/authentication_settings_live.html.heex:635
 #, elixir-autogen, elixir-format
 msgid "Another organization uses this login domain. Email lookup prefers a DNS-verified organization; otherwise, use your organization's SSO sign-in link."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:482
+#: lib/tuist_web/live/authentication_settings_live.html.heex:509
 #, elixir-autogen, elixir-format
 msgid "Trusted by instance configuration"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:824
+#: lib/tuist_web/live/authentication_settings_live.html.heex:963
 #, elixir-autogen, elixir-format
 msgid "When enabled, users from the login email domain trusted by this instance can join this organization automatically. Other users need an invitation."
 msgstr ""
@@ -3149,256 +3142,14 @@ msgstr ""
 msgid "within your %{macos} free macOS and %{linux} free Linux minutes"
 msgstr ""
 
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:338
-#, elixir-autogen, elixir-format
-msgid "Claude token"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:89
-#, elixir-autogen, elixir-format
-msgid "Could not save your Claude token. Please try again."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:52
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:97
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:423
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:448
-#, elixir-autogen, elixir-format
-msgid "Disconnect"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:82
-#, elixir-autogen, elixir-format
-msgid "Paste the token printed by claude setup-token."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:264
-#, elixir-autogen, elixir-format
-msgid "The ChatGPT sign-in did not complete. Please try again."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:24
-#: lib/tuist_web/live/organization_ai_settings_live.ex:27
+#: lib/tuist_web/live/organization_ai_settings_live.ex:32
 #, elixir-autogen, elixir-format
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr ""
 
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:44
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:88
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:177
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:354
-#, elixir-autogen, elixir-format
-msgid "Connect"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:364
-#, elixir-autogen, elixir-format
-msgid "Connect ChatGPT"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:306
-#, elixir-autogen, elixir-format
-msgid "Connect Claude"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:76
-#, elixir-autogen, elixir-format
-msgid "Connected. Threads run on your ChatGPT subscription. Updated %{date}."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:32
-#, elixir-autogen, elixir-format
-msgid "Connected. Threads run on your Claude subscription. Updated %{date}."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:391
-#, elixir-autogen, elixir-format
-msgid "Enter this one-time code:"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:323
-#, elixir-autogen, elixir-format
-msgid "Install Claude Code on your computer."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:411
-#, elixir-autogen, elixir-format
-msgid "Open ChatGPT"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:385
-#, elixir-autogen, elixir-format
-msgid "Open ChatGPT and sign in with the account that has your subscription."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:331
-#, elixir-autogen, elixir-format
-msgid "Paste the token it prints below."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:381
-#, elixir-autogen, elixir-format
-msgid "Requesting a sign-in code from OpenAI…"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:342
-#, elixir-autogen, elixir-format
-msgid "Stored encrypted and never shown again."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:396
-#, elixir-autogen, elixir-format
-msgid "This page updates once you approve. The code expires in 15 minutes; only enter it if you started this sign-in."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:425
-#, elixir-autogen, elixir-format
-msgid "Tuist deletes the credentials it stored for this subscription. To revoke the access itself, do so in your Claude or OpenAI account."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:70
-#, elixir-autogen, elixir-format
-msgid "Use your ChatGPT Plus, Pro, or Team subscription in threads."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:29
-#, elixir-autogen, elixir-format
-msgid "Use your Claude Pro or Max subscription in threads."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:236
-#, elixir-autogen, elixir-format
-msgid "Could not start the ChatGPT sign-in. Please try again in a few minutes."
-msgstr ""
-
-#: lib/tuist_web/live/authentication_settings_live.html.heex:85
+#: lib/tuist_web/live/authentication_settings_live.html.heex:112
 #, elixir-autogen, elixir-format
 msgid "Two-factor authentication"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:325
-#, elixir-autogen, elixir-format
-msgid "Run the following command and sign in with your Claude account."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:13
-#, elixir-autogen, elixir-format
-msgid "Subscriptions"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:204
-#, elixir-autogen, elixir-format
-msgid "Add MCP server"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:254
-#, elixir-autogen, elixir-format
-msgid "Add and sign in"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:121
-#, elixir-autogen, elixir-format
-msgid "Add server"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:112
-#, elixir-autogen, elixir-format
-msgid "Connect MCP servers so AI features can use their tools on your behalf. Tuist manages the sessions for you, so your connections are portable."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:16
-#, elixir-autogen, elixir-format
-msgid "Connect your Claude or ChatGPT subscription so AI features run inference on your subscription's tokens."
-msgstr ""
-
-#: lib/tuist_web/controllers/mcp_server_oauth_controller.ex:20
-#, elixir-autogen, elixir-format
-msgid "Connected to %{name}."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:162
-#, elixir-autogen, elixir-format
-msgid "Connected. Updated %{date}."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:324
-#, elixir-autogen, elixir-format
-msgid "Could not sign in to this server. Check that the URL is right and that the server supports MCP OAuth sign-in with dynamic client registration."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:242
-#, elixir-autogen, elixir-format
-msgid "Defaults to the server's host name."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:312
-#, elixir-autogen, elixir-format
-msgid "Enter the server's HTTPS endpoint, for example https://example.com/mcp."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:109
-#, elixir-autogen, elixir-format
-msgid "MCP servers"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:320
-#, elixir-autogen, elixir-format
-msgid "Names can be up to 64 characters long."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:144
-#, elixir-autogen, elixir-format
-msgid "No MCP servers yet."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:166
-#, elixir-autogen, elixir-format
-msgid "Not connected."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:176
-#, elixir-autogen, elixir-format
-msgid "Reconnect"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:265
-#, elixir-autogen, elixir-format
-msgid "Remove MCP server"
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:231
-#, elixir-autogen, elixir-format
-msgid "Server URL"
-msgstr ""
-
-#: lib/tuist_web/controllers/mcp_server_oauth_controller.ex:32
-#, elixir-autogen, elixir-format
-msgid "The MCP server sign-in did not complete. Please try again."
-msgstr ""
-
-#: lib/tuist_web/controllers/mcp_server_oauth_controller.ex:25
-#, elixir-autogen, elixir-format
-msgid "The MCP server sign-in was cancelled."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:318
-#, elixir-autogen, elixir-format
-msgid "Too many sign-in attempts. Please try again in a few minutes."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:267
-#, elixir-autogen, elixir-format
-msgid "Tuist deletes the server and the session it stored for it. To revoke the access itself, do so on the server."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.html.heex:221
-#, elixir-autogen, elixir-format
-msgid "Tuist signs in to the server with OAuth. You approve access on the server's sign-in page and come back here."
-msgstr ""
-
-#: lib/tuist_web/live/ai_subscriptions_settings_live.ex:315
-#, elixir-autogen, elixir-format
-msgid "You can add up to 25 MCP servers. Remove one to add another."
 msgstr ""
 
 #: lib/tuist/accounts/user_notifier.ex:371
@@ -3406,7 +3157,7 @@ msgstr ""
 msgid "A recovery code was used to access or change security settings on your Tuist account."
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:86
+#: lib/tuist_web/live/authentication_settings_live.html.heex:113
 #, elixir-autogen, elixir-format
 msgid "Add an authenticator code to your password or SSO sign-in. Keep recovery codes as a backup."
 msgstr ""
@@ -3426,7 +3177,7 @@ msgstr ""
 msgid "Not enabled"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:37
+#: lib/tuist_web/live/authentication_settings_live.html.heex:64
 #, elixir-autogen, elixir-format
 msgid "Passkeys"
 msgstr ""
@@ -3441,7 +3192,7 @@ msgstr ""
 msgid "Recovery codes regenerated"
 msgstr ""
 
-#: lib/tuist_web/live/authentication_settings_live.html.heex:38
+#: lib/tuist_web/live/authentication_settings_live.html.heex:65
 #, elixir-autogen, elixir-format
 msgid "Sign in without a password using a passkey saved in your password manager or on a security key."
 msgstr ""
@@ -3456,69 +3207,61 @@ msgstr ""
 msgid "Cache volume storage:"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:34
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:272
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:75
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:434
 #, elixir-autogen, elixir-format
 msgid "API base URL"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:287
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:36
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:449
 #, elixir-autogen, elixir-format
 msgid "API key"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:140
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:203
 #, elixir-autogen, elixir-format
 msgid "Add a model to make it available to organization workflows."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:135
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:198
 #, elixir-autogen, elixir-format
 msgid "Add a provider before adding a model."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:65
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:128
 #, elixir-autogen, elixir-format
 msgid "Add a provider to get started."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:83
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:333
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:411
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:146
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:495
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:573
 #, elixir-autogen, elixir-format
 msgid "Add model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:20
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:206
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:313
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:21
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:45
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:368
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:475
 #, elixir-autogen, elixir-format
 msgid "Add provider"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:75
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:138
 #, elixir-autogen, elixir-format
 msgid "Add the models your organization can use, then choose a default model below."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.ex:66
+#: lib/tuist_web/live/organization_ai_settings_live.ex:71
 #, elixir-autogen, elixir-format
 msgid "Check the provider details and enter a valid API key. Changing the provider or API base URL requires entering the key again."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:371
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:533
 #, elixir-autogen, elixir-format
 msgid "Choose a provider"
-msgstr ""
-
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:154
-#, elixir-autogen, elixir-format
-msgid "Choose the model for organization AI workflows. No requests are sent until a default is selected. Personal AI subscriptions are not affected."
-msgstr ""
-
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:12
-#, elixir-autogen, elixir-format
-msgid "Connect AI providers using your organization's API keys. Each provider can be used by multiple models."
 msgstr ""
 
 #: lib/tuist_web/live/account_token_helpers.ex:198
@@ -3526,56 +3269,59 @@ msgstr ""
 msgid "Create sandboxes and run commands in them."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:153
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:176
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:216
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:239
 #, elixir-autogen, elixir-format
 msgid "Default model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:110
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:334
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:173
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:496
 #, elixir-autogen, elixir-format
 msgid "Edit model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:43
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:207
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:92
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:369
 #, elixir-autogen, elixir-format
 msgid "Edit provider"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.ex:93
+#: lib/tuist_web/live/organization_ai_settings_live.ex:98
 #, elixir-autogen, elixir-format
 msgid "Enter a name and model ID, and select a provider. The model ID must be unique for the provider."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:170
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:233
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:300
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:652
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:659
 #, elixir-autogen, elixir-format
 msgid "Model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:101
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:383
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:164
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:545
 #, elixir-autogen, elixir-format
 msgid "Model ID"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:74
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:137
 #, elixir-autogen, elixir-format
 msgid "Models"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:178
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:241
 #, elixir-autogen, elixir-format
 msgid "No default model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:131
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:194
 #, elixir-autogen, elixir-format
 msgid "No models yet"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:64
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "No providers yet"
 msgstr ""
@@ -3585,27 +3331,27 @@ msgstr ""
 msgid "Providers"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:274
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:436
 #, elixir-autogen, elixir-format
 msgid "Public HTTPS endpoint for an OpenAI-compatible API. Include any /v1 prefix; requests append /chat/completions."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:425
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:710
 #, elixir-autogen, elixir-format
 msgid "Remove %{name}?"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:118
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "Remove model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:51
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:113
 #, elixir-autogen, elixir-format
 msgid "Remove provider"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:454
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:772
 #, elixir-autogen, elixir-format
 msgid "Requests already sent may finish."
 msgstr ""
@@ -3615,29 +3361,19 @@ msgstr ""
 msgid "Sandboxes write"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:289
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:451
 #, elixir-autogen, elixir-format
 msgid "Stored encrypted. Leave blank to keep the current key, unless changing the provider or API base URL. Changes affect all models using this provider."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.ex:117
+#: lib/tuist_web/live/organization_ai_settings_live.ex:156
 #, elixir-autogen, elixir-format
 msgid "That model is no longer available. Choose another model."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:385
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:547
 #, elixir-autogen, elixir-format
 msgid "The model ID from your provider, including any account or model prefix."
-msgstr ""
-
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:443
-#, elixir-autogen, elixir-format
-msgid "This deletes the stored key and all models using this provider. If one is the default, routing stops until you select another. Revoke the key at the provider to revoke access there."
-msgstr ""
-
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:448
-#, elixir-autogen, elixir-format
-msgid "This removes the configured model, not its provider. If it is the default, routing stops until you select another."
 msgstr ""
 
 #: lib/tuist/accounts/user_notifier.ex:506
@@ -3703,4 +3439,277 @@ msgstr ""
 #: lib/tuist_web/live/account_token_helpers.ex:178
 #, elixir-autogen, elixir-format
 msgid "Send errors to the account's Pulse with a Sentry SDK."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.ex:253
+#, elixir-autogen, elixir-format
+msgid "Claude couldn't unlink your organization right now. Try again later."
+msgstr ""
+
+#: lib/tuist_web/controllers/claude_linked_billing_controller.ex:36
+#, elixir-autogen, elixir-format
+msgid "Claude is unavailable right now. Try linking again later."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:12
+#, elixir-autogen, elixir-format
+msgid "Connect AI providers using your organization's API keys, or link your Claude organization so Anthropic bills it directly. Each provider can be used by multiple models."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:78
+#, elixir-autogen, elixir-format
+msgid "Linked Claude organization"
+msgstr ""
+
+#: lib/tuist_web/controllers/claude_linked_billing_controller.ex:61
+#, elixir-autogen, elixir-format
+msgid "Linked your Claude organization."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:101
+#, elixir-autogen, elixir-format
+msgid "Manage spend limit"
+msgstr ""
+
+#: lib/tuist_web/controllers/claude_linked_billing_controller.ex:97
+#, elixir-autogen, elixir-format
+msgid "That Claude organization is already linked to another Tuist organization. Unlink it there first."
+msgstr ""
+
+#: lib/tuist_web/controllers/claude_linked_billing_controller.ex:112
+#, elixir-autogen, elixir-format
+msgid "The Claude linking request is invalid or has expired."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:112
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:793
+#, elixir-autogen, elixir-format
+msgid "Unlink"
+msgstr ""
+
+#: lib/tuist_web/controllers/claude_linked_billing_controller.ex:85
+#, elixir-autogen, elixir-format
+msgid "You no longer have permission to link a Claude organization."
+msgstr ""
+
+#: lib/tuist_web/controllers/claude_linked_billing_controller.ex:104
+#, elixir-autogen, elixir-format
+msgid "Your Claude organization wasn't linked. Linking needs an Admin or Billing role in a Claude organization that pays Anthropic directly."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:702
+#, elixir-autogen, elixir-format
+msgid "Unlink your Claude organization?"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:339
+#, elixir-autogen, elixir-format
+msgid "Add a model before adding a route."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:269
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:594
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:687
+#, elixir-autogen, elixir-format
+msgid "Add route"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:733
+#, elixir-autogen, elixir-format
+msgid "Anthropic stops billing your Claude organization for Tuist, and models using it are removed, along with their task routes. If one is the default, tasks without a route stop sending requests until you select another."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:294
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:615
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:622
+#, elixir-autogen, elixir-format
+msgid "Category"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:661
+#, elixir-autogen, elixir-format
+msgid "Choose a model"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:642
+#, elixir-autogen, elixir-format
+msgid "Choose a task"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.ex:132
+#, elixir-autogen, elixir-format
+msgid "Choose a task and a model. Each task can have only one route."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:217
+#, elixir-autogen, elixir-format
+msgid "Choose the model for organization AI tasks without a task route. Without a default, only routed tasks send requests. Personal AI subscriptions are not affected."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:314
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:595
+#, elixir-autogen, elixir-format
+msgid "Edit route"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:348
+#, elixir-autogen, elixir-format
+msgid "Every task uses the default model."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.ex:391
+#, elixir-autogen, elixir-format
+msgid "Group related observations"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.ex:392
+#, elixir-autogen, elixir-format
+msgid "Name and explain symptoms"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:283
+#, elixir-autogen, elixir-format
+msgid "No default model is selected, so tasks without a route don't send requests."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:752
+#, elixir-autogen, elixir-format
+msgid "No default model is selected, so this task stops sending requests until you add a route or select a default."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:335
+#, elixir-autogen, elixir-format
+msgid "No task routes yet"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:322
+#, elixir-autogen, elixir-format
+msgid "Remove route"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:705
+#, elixir-autogen, elixir-format
+msgid "Remove the route for %{name}?"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:261
+#, elixir-autogen, elixir-format
+msgid "Send a specific task to a different model. Tasks without a route use the default model."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:297
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:633
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:640
+#, elixir-autogen, elixir-format
+msgid "Task"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:260
+#, elixir-autogen, elixir-format
+msgid "Task routing"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:758
+#, elixir-autogen, elixir-format
+msgid "This task uses the default model instead."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:342
+#, elixir-autogen, elixir-format
+msgid "Add a route or select a default model to send requests."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:746
+#, elixir-autogen, elixir-format
+msgid "This deletes the stored key, all models using this provider and their task routes. Those tasks fall back to the default model, and if no default remains, they and other tasks without a route stop sending requests until you select one. Revoke the key at the provider to revoke access there."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:764
+#, elixir-autogen, elixir-format
+msgid "This removes the configured model, not its provider, and its task routes. Those tasks fall back to the default model, and if no default remains, they and other tasks without a route stop sending requests until you select one."
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:29
+#, elixir-autogen, elixir-format
+msgid "Anthropic bills your Claude organization directly"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:27
+#, elixir-autogen, elixir-format
+msgid "Claude organization"
+msgstr ""
+
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:38
+#, elixir-autogen, elixir-format
+msgid "Use your organization's key for any provider"
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:807
+#, elixir-autogen, elixir-format
+msgid "Client authentication"
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:885
+#, elixir-autogen, elixir-format
+msgid "Copy JWKS URL"
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:891
+#, elixir-autogen, elixir-format
+msgid "Download certificate %{key_id}"
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:810
+#, elixir-autogen, elixir-format
+msgid "How Tuist proves its identity to your provider. With a public key, you register Tuist's key with your provider and Tuist stores no secret."
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:850
+#, elixir-autogen, elixir-format
+msgid "In your app registration, open Certificates & secrets and upload each certificate below. Tuist signs with the first one; any other is the next key during a rotation."
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:821
+#, elixir-autogen, elixir-format
+msgid "Method"
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:870
+#, elixir-autogen, elixir-format
+msgid "Register these keys with your provider before you save"
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:855
+#, elixir-autogen, elixir-format
+msgid "Set your application's client authentication to private key JWT and add Tuist's public keys, preferably through the JWKS URL below so key rotations need no action from you."
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:36
+#, elixir-autogen, elixir-format
+msgid "Stop sharing your SSO client secret with Tuist"
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:47
+#, elixir-autogen, elixir-format
+msgid "Switch to Tuist's public key"
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:846
+#, elixir-autogen, elixir-format
+msgid "Tuist public key"
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:830
+#, elixir-autogen, elixir-format
+msgid "Tuist public key (private_key_jwt)"
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:38
+#, elixir-autogen, elixir-format
+msgid "Tuist stores your identity provider's client secret to sign your members in. Register Tuist's public key with your provider instead. After the first sign-in with the key succeeds, Tuist deletes the secret and keeps nothing that could be used to sign in to your provider."
+msgstr ""
+
+#: lib/tuist_web/live/authentication_settings_live.html.heex:876
+#, elixir-autogen, elixir-format
+msgid "Until a sign-in with the key succeeds, Tuist keeps your client secret and uses it if your provider rejects the key. After that sign-in, Tuist deletes the secret."
 msgstr ""

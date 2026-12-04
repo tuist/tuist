@@ -165,6 +165,15 @@ struct BuildPhaseGenerator: BuildPhaseGenerating {
             )
         }
 
+        try generateEmbedLoginItemsBuildPhase(
+            path: path,
+            target: target,
+            graphTraverser: graphTraverser,
+            pbxTarget: pbxTarget,
+            fileElements: fileElements,
+            pbxproj: pbxproj
+        )
+
         generateRawScriptBuildPhases(
             target.rawScriptBuildPhases,
             pbxTarget: pbxTarget,
@@ -322,7 +331,7 @@ struct BuildPhaseGenerator: BuildPhaseGenerating {
         // such as `.framework`
         switch target.product {
         case .app, .appClip, .appExtension, .watch2App, .watch2AppContainer, .watch2Extension, .tvTopShelfExtension,
-             .messagesExtension, .systemExtension, .commandLineTool, .stickerPackExtension, .extensionKitExtension:
+             .messagesExtension, .systemExtension, .commandLineTool, .stickerPackExtension, .extensionKitExtension, .loginItem:
             if pbxBuildFiles.isEmpty { return }
             pbxproj.add(object: sourcesBuildPhase)
             pbxTarget.buildPhases.append(sourcesBuildPhase)
@@ -793,6 +802,44 @@ struct BuildPhaseGenerator: BuildPhaseGenerating {
 
         pbxBuildFiles.forEach { pbxproj.add(object: $0) }
         embedSystemExtensionsBuildPhase.files = pbxBuildFiles
+    }
+
+    func generateEmbedLoginItemsBuildPhase(
+        path: AbsolutePath,
+        target: Target,
+        graphTraverser: GraphTraversing,
+        pbxTarget: PBXTarget,
+        fileElements: ProjectFileElements,
+        pbxproj: PBXProj
+    ) throws {
+        guard target.product == .app, target.supports(.macOS) else { return }
+
+        let loginItems = graphTraverser.loginItemDependencies(path: path, name: target.name).sorted()
+        guard !loginItems.isEmpty else { return }
+
+        let embedLoginItemsBuildPhase = PBXCopyFilesBuildPhase(
+            dstPath: "$(CONTENTS_FOLDER_PATH)/Library/LoginItems",
+            dstSubfolderSpec: .productsDirectory,
+            name: "Embed Login Items"
+        )
+        pbxproj.add(object: embedLoginItemsBuildPhase)
+        pbxTarget.buildPhases.append(embedLoginItemsBuildPhase)
+
+        let pbxBuildFiles: [PBXBuildFile] = loginItems.compactMap { loginItemTargetReference in
+            guard let fileReference = fileElements.product(target: loginItemTargetReference.target.name) else { return nil }
+
+            let pbxBuildFile = PBXBuildFile(
+                file: fileReference,
+                settings: ["ATTRIBUTES": ["CodeSignOnCopy", "RemoveHeadersOnCopy"]]
+            )
+            if !target.isExclusiveTo(.macOS) {
+                pbxBuildFile.applyPlatformFilters([.macos])
+            }
+            return pbxBuildFile
+        }
+
+        pbxBuildFiles.forEach { pbxproj.add(object: $0) }
+        embedLoginItemsBuildPhase.files = pbxBuildFiles
     }
 
     func generateExtensionKitExtensionsBuildPhase(

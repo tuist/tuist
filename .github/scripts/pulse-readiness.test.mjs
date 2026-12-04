@@ -11,7 +11,7 @@ test('managed product configuration scopes Pulse to each environment\'s Tuist ac
       '-f', 'infra/helm/tuist/values-managed-common.yaml',
       '-f', `infra/helm/tuist/values-managed-${environment}.yaml`,
       '-f', 'infra/helm/tuist/values-ci.yaml']);
-    const objects = JSON.parse(execFileSync('yq', ['ea', '-o=json', '-I=0', '[.]', '-'], {input: yaml}));
+    const objects = JSON.parse(execFileSync('yq', ['ea', '-o=json', '-I=0', '[.]', '-'], {input: yaml})).filter(Boolean);
     const server = objects.find(object => object.kind === 'Deployment' &&
       object.metadata.labels?.['app.kubernetes.io/component'] === 'server');
     const container = server.spec.template.spec.containers.find(container => container.name === 'server');

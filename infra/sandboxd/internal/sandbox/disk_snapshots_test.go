@@ -145,3 +145,156 @@ func TestRecoverRemovesPartialDiskSnapshots(t *testing.T) {
 		t.Fatal("recover must remove a partial disk snapshot")
 	}
 }
+
+func TestCacheImageDrive(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.create(t, "source", 10)
+	if err := os.WriteFile(filepath.Join(vm.RootDir(h.jailBase, "source"), "workspace.ext4"), []byte("workspace"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	clone := protocol.CreateArgs{SandboxID: "cached", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, FromDiskSnapshot: "snap1", CacheImage: "go-cache"}
+	if _, err := h.m.Create(ctx, clone); !errors.Is(err, ErrCacheImage) {
+		t.Fatalf("a daemon without a cache image directory must refuse, got %v", err)
+	}
+
+	h.m.cfg.CacheImageDir = filepath.Join(h.dataDir, "cache-images")
+	if err := os.MkdirAll(h.m.cfg.CacheImageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	master := filepath.Join(h.m.cfg.CacheImageDir, "go-cache")
+	if err := os.WriteFile(master, []byte("warm cache"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(master, filepath.Join(h.m.cfg.CacheImageDir, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	fromTemplate := protocol.CreateArgs{SandboxID: "warm", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, CacheImage: "go-cache"}
+	if _, err := h.m.Create(ctx, fromTemplate); !errors.Is(err, ErrCacheImage) {
+		t.Fatalf("a memory-snapshot create cannot gain a drive, got %v", err)
+	}
+	linked := clone
+	linked.SandboxID, linked.CacheImage = "linked", "linked"
+	if _, err := h.m.Create(ctx, linked); !errors.Is(err, ErrCacheImage) {
+		t.Fatalf("a symlinked cache image must be refused, got %v", err)
+	}
+
+	if _, err := h.m.Create(ctx, clone); err != nil {
+		t.Fatalf("create with a cache drive: %v", err)
+	}
+	attached := filepath.Join(vm.RootDir(h.jailBase, "cached"), "cache.ext4")
+	if err := os.WriteFile(attached, []byte("guest writes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(master); string(data) != "warm cache" {
+		t.Fatalf("guest writes must not reach the master, got %q", data)
+	}
+	var drive bool
+	for _, call := range h.launcher.Last().Calls() {
+		if call.Path == "/drives/cache" {
+			drive = true
+		}
+	}
+	if !drive {
+		t.Fatal("the cold boot must attach the cache drive")
+	}
+	if err := h.m.Delete(ctx, "cached"); err != nil {
+		t.Fatal(err)
+	}
+	if vm.Exists(attached) {
+		t.Fatal("deleting the sandbox must discard its cache clone")
+	}
+}
+
+// A disk snapshot of an older tag boots the current template's kernel,
+// initramfs and tools drive, and takes its tag, only when the server says it
+// was saved from a rootfs of the current template's source.
+func TestDiskSnapshotBootsCurrentToolsOfTheSameRootfsSource(t *testing.T) {
+	h := newHarness(t)
+	h.m.cfg.ToolsDrive = true
+	ctx := context.Background()
+	if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.create(t, "source", 10)
+	if err := os.WriteFile(filepath.Join(vm.RootDir(h.jailBase, "source"), "workspace.ext4"), []byte("workspace"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	t2 := filepath.Join(filepath.Dir(h.tmplDir), "t2")
+	if err := os.MkdirAll(t2, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		"vmlinux": "kernel t2", "rootfs.ext4": "rootfs t2", "initrd": "initrd t2", "tools.ext4": "tools t2",
+		"metadata.json": `{"name":"default","rootfs_source":"sha-rootfs"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(t2, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.m.SetDefaultTemplateTag("t2")
+	for _, info := range h.m.Templates() {
+		if want := map[string]string{"t1": "", "t2": "sha-rootfs"}[info.Tag]; info.RootfsSource != want {
+			t.Fatalf("template %s reports rootfs source %q, want %q", info.Tag, info.RootfsSource, want)
+		}
+	}
+
+	clone := func(id, source string) (string, Metadata) {
+		t.Helper()
+		if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: id, Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10, FromDiskSnapshot: "snap1", RootfsSource: source}); err != nil {
+			t.Fatalf("create %s: %v", id, err)
+		}
+		root := vm.RootDir(h.jailBase, id)
+		meta, _ := LoadMetadata(root)
+		return root, meta
+	}
+
+	root, meta := clone("same", "sha-rootfs")
+	if meta.Tag != "t2" {
+		t.Fatalf("a snapshot of the same rootfs source must boot the current tag, got %q", meta.Tag)
+	}
+	for name, want := range map[string]string{"vmlinux": "kernel t2", "initrd": "initrd t2", "tools.ext4": "tools t2"} {
+		if data, _ := os.ReadFile(filepath.Join(root, name)); string(data) != want {
+			t.Fatalf("%s is %q, want the current template's %q", name, data, want)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "rootfs.ext4")); string(data) == "rootfs t2" {
+		t.Fatal("the clone must keep the snapshot's rootfs")
+	}
+	var initrd bool
+	for _, call := range h.launcher.Last().Calls() {
+		if call.Path == "/boot-source" && call.Body["initrd_path"] != nil {
+			initrd = true
+		}
+	}
+	if !initrd {
+		t.Fatal("the clone must boot through the current template's initramfs")
+	}
+
+	root, meta = clone("other", "sha-other")
+	if meta.Tag != "t1" {
+		t.Fatalf("a snapshot of another rootfs source must keep its tag, got %q", meta.Tag)
+	}
+	if data, _ := os.ReadFile(filepath.Join(root, "vmlinux")); string(data) != "kernel" || vm.Exists(filepath.Join(root, "tools.ext4")) {
+		t.Fatalf("a snapshot of another rootfs source must boot its own kernel (%q) and no tools drive", data)
+	}
+	if data, _ := os.ReadFile(filepath.Join(h.tmplDir, "vmlinux")); string(data) != "kernel" {
+		t.Fatal("adopting boot files must not touch the snapshot's template")
+	}
+}

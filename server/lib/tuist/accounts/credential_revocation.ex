@@ -3,8 +3,9 @@ defmodule Tuist.Accounts.CredentialRevocation do
   Revokes customer-facing credentials in bulk, for an incident where they may
   have leaked: browser sessions and pending sign-in links, CLI and app refresh
   tokens, OAuth grants, device codes, agent credentials, account tokens
-  (including SCIM), project tokens, and legacy user and project tokens.
-  Run it through `Tuist.Release.revoke_credentials/1`.
+  (including SCIM) and project tokens.
+  Run it through `Tuist.Release.revoke_credentials/1`, following the runbook in
+  `server/docs/credential-revocation.md`.
 
   Access tokens are signed and not stored, so `users.credentials_revoked_at`
   and `accounts.credentials_revoked_at` reject every one issued at or before
@@ -41,7 +42,7 @@ defmodule Tuist.Accounts.CredentialRevocation do
 
     counts = %{
       accounts: count(Repo.update_all(from(a in Account), set: [credentials_revoked_at: now])),
-      users: count(Repo.update_all(from(u in "users"), set: [token: nil, token_hash: nil, credentials_revoked_at: now])),
+      users: count(Repo.update_all(from(u in "users"), set: [credentials_revoked_at: now])),
       browser_tokens: count(Repo.delete_all(UserToken)),
       refresh_tokens: count(Repo.delete_all("guardian_tokens")),
       oauth_tokens: count(Repo.update_all(unrevoked_oauth_tokens(), set: oauth_revocation(now))),
@@ -49,13 +50,7 @@ defmodule Tuist.Accounts.CredentialRevocation do
       agent_credentials:
         count(Repo.update_all(from(c in AgentAuthCredential, where: is_nil(c.revoked_at)), set: [revoked_at: now])),
       account_tokens: count(Repo.delete_all(AccountToken)),
-      project_tokens: count(Repo.delete_all(ProjectToken)),
-      legacy_project_tokens:
-        count(
-          Repo.update_all(from(p in "projects", where: not is_nil(p.token) or not is_nil(p.token_hash)),
-            set: [token: nil, token_hash: nil]
-          )
-        )
+      project_tokens: count(Repo.delete_all(ProjectToken))
     }
 
     disconnect(session_tokens)
@@ -63,8 +58,7 @@ defmodule Tuist.Accounts.CredentialRevocation do
   end
 
   @doc """
-  Revokes the credentials of one account: its account, project and legacy
-  project tokens and its account JWTs, plus the user credentials of its owner
+  Revokes the credentials of one account: its account and project tokens and its account JWTs, plus the user credentials of its owner
   or, for an organization, of its members.
   """
   def revoke_account(account_id) do
@@ -87,16 +81,7 @@ defmodule Tuist.Accounts.CredentialRevocation do
         counts = %{
           users: length(users),
           account_tokens: count(Repo.delete_all(from(t in AccountToken, where: t.account_id == ^account_id))),
-          project_tokens: count(Repo.delete_all(from(t in ProjectToken, where: t.project_id in subquery(project_ids)))),
-          legacy_project_tokens:
-            count(
-              Repo.update_all(
-                from(p in "projects",
-                  where: p.account_id == ^account_id and (not is_nil(p.token) or not is_nil(p.token_hash))
-                ),
-                set: [token: nil, token_hash: nil]
-              )
-            )
+          project_tokens: count(Repo.delete_all(from(t in ProjectToken, where: t.project_id in subquery(project_ids))))
         }
 
         {counts, session_tokens}

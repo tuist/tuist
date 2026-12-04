@@ -1,10 +1,10 @@
 <div id="test-run-detail" phx-hook="PageFavicon" data-favicon-status={@run.status}>
   <.button
-    label={dgettext("dashboard_tests", "Test Runs")}
+    label={@back.label}
     data-part="back-button"
     variant="secondary"
     size="medium"
-    navigate={~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs"}
+    navigate={@back.href}
   >
     <:icon_left>
       <.icon name="arrow_left" />
@@ -1115,7 +1115,12 @@
                         <.link
                           :if={run.test_run_id != @run.id}
                           navigate={
-                            ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{run.test_run_id}"
+                            href(
+                              @selected_account,
+                              @selected_project,
+                              run.test_run_id,
+                              @current_path_and_query
+                            )
                           }
                           data-part="test-run-link"
                         >
@@ -1163,7 +1168,7 @@
                       context={@run}
                     />
                   </div>
-                  <.line_divider :if={index < length(group.runs) - 1} />
+                  <.content_divider :if={index < length(group.runs) - 1} />
                 </div>
               </div>
             </div>
@@ -1224,22 +1229,18 @@
             }
             secondary_text={dgettext("dashboard_tests", "Sort by:")}
           >
-            <.dropdown_item
+            <.menu_item
               value="name"
               label={dgettext("dashboard_tests", "Test case")}
               patch={test_cases_dropdown_item_patch_sort("name", @uri)}
-              data-selected={@test_cases_sort_by == "name"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@test_cases_sort_by == "name"}
+            />
+            <.menu_item
               value="duration"
               label={dgettext("dashboard_tests", "Duration")}
               patch={test_cases_dropdown_item_patch_sort("duration", @uri)}
-              data-selected={@test_cases_sort_by == "duration"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@test_cases_sort_by == "duration"}
+            />
           </.dropdown>
           <.filter_dropdown
             id="test-cases-filter-dropdown"
@@ -1257,7 +1258,7 @@
           row_navigate={
             fn test_case ->
               url(
-                ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-cases/runs/#{test_case.id}"
+                ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-cases/runs/#{test_case.id}?#{[from: @current_path_and_query]}"
               )
             end
           }
@@ -1430,38 +1431,30 @@
             }
             secondary_text={dgettext("dashboard_tests", "Sort by:")}
           >
-            <.dropdown_item
+            <.menu_item
               value="name"
               label={test_suite_label(@selected_project)}
               patch={test_suites_dropdown_item_patch_sort("name", @uri)}
-              data-selected={@test_suites_sort_by == "name"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@test_suites_sort_by == "name"}
+            />
+            <.menu_item
               value="test_case_count"
               label={dgettext("dashboard_tests", "Test cases")}
               patch={test_suites_dropdown_item_patch_sort("test_case_count", @uri)}
-              data-selected={@test_suites_sort_by == "test_case_count"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@test_suites_sort_by == "test_case_count"}
+            />
+            <.menu_item
               value="avg_test_case_duration"
               label={dgettext("dashboard_tests", "Avg. test case duration")}
               patch={test_suites_dropdown_item_patch_sort("avg_test_case_duration", @uri)}
-              data-selected={@test_suites_sort_by == "avg_test_case_duration"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@test_suites_sort_by == "avg_test_case_duration"}
+            />
+            <.menu_item
               value="duration"
               label={dgettext("dashboard_tests", "Duration")}
               patch={test_suites_dropdown_item_patch_sort("duration", @uri)}
-              data-selected={@test_suites_sort_by == "duration"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@test_suites_sort_by == "duration"}
+            />
           </.dropdown>
           <.filter_dropdown
             id="test-suites-filter-dropdown"
@@ -1638,46 +1631,36 @@
             }
             secondary_text={dgettext("dashboard_tests", "Sort by:")}
           >
-            <.dropdown_item
+            <.menu_item
               value="name"
               label={module_label(@selected_project)}
               patch={test_modules_dropdown_item_patch_sort("name", @uri)}
-              data-selected={@test_modules_sort_by == "name"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@test_modules_sort_by == "name"}
+            />
+            <.menu_item
               value="test_suite_count"
               label={test_suites_label(@selected_project)}
               patch={test_modules_dropdown_item_patch_sort("test_suite_count", @uri)}
-              data-selected={@test_modules_sort_by == "test_suite_count"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@test_modules_sort_by == "test_suite_count"}
+            />
+            <.menu_item
               value="test_case_count"
               label={dgettext("dashboard_tests", "Test cases")}
               patch={test_modules_dropdown_item_patch_sort("test_case_count", @uri)}
-              data-selected={@test_modules_sort_by == "test_case_count"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@test_modules_sort_by == "test_case_count"}
+            />
+            <.menu_item
               value="avg_test_case_duration"
               label={dgettext("dashboard_tests", "Avg. test case duration")}
               patch={test_modules_dropdown_item_patch_sort("avg_test_case_duration", @uri)}
-              data-selected={@test_modules_sort_by == "avg_test_case_duration"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@test_modules_sort_by == "avg_test_case_duration"}
+            />
+            <.menu_item
               value="duration"
               label={dgettext("dashboard_tests", "Duration")}
               patch={test_modules_dropdown_item_patch_sort("duration", @uri)}
-              data-selected={@test_modules_sort_by == "duration"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@test_modules_sort_by == "duration"}
+            />
           </.dropdown>
           <.filter_dropdown
             id="test-modules-filter-dropdown"
@@ -1837,6 +1820,7 @@
       uri={@uri}
       project={@selected_project}
       account={@selected_account}
+      test_run_id={@run.id}
       filters={@selection_filters}
       tests={@selection_tests}
       tests_meta={@selection_tests_meta}
@@ -2261,7 +2245,12 @@
                     <.link
                       :if={run.test_run_id != @run.id}
                       navigate={
-                        ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{run.test_run_id}"
+                        href(
+                          @selected_account,
+                          @selected_project,
+                          run.test_run_id,
+                          @current_path_and_query
+                        )
                       }
                       data-part="test-run-link"
                     >
@@ -2309,7 +2298,7 @@
                   context={@run}
                 />
               </div>
-              <.line_divider :if={index < length(group.runs) - 1} />
+              <.content_divider :if={index < length(group.runs) - 1} />
             </div>
           </div>
         </div>

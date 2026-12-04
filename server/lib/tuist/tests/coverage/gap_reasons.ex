@@ -17,8 +17,7 @@ defmodule Tuist.Tests.Coverage.GapReasons do
   - `not_linked`: ancestor runs collected evidence, but none of the test's
     target's tests recorded evidence of its own there
     (`test_case_runs.coverage_evidence`): the target doesn't link
-    TestCoverageAttribution. Its `target` scope doesn't count, since the
-    client reads every target's from Xcode's raw profiles.
+    TestCoverageAttribution.
   - `test_failed`: the test failed in the run its evidence comes from.
   - `evidence_without_lines`: the evidence names files but not the lines.
   - `executed_file_changed`: a file the test executed changed since.
@@ -33,18 +32,19 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     listing, or no ancestor measured the schemes).
   - `unbuilt_file_uncarried`: a file no run at the commit compiled is
     unchanged, but tests whose coverage wasn't carried covered some of it.
-  - `evidence_expired`: ancestor runs collected evidence, but no test map
+  - `evidence_expired`: ancestor runs collected evidence, but no baseline
     that hasn't expired holds any of them
-    (`Tuist.TestImpactAnalysis.Snapshots`).
+    (`Tuist.TestImpactAnalysis.Baseline`).
   - `overlapped`: an ancestor run recorded the test only as overlapping
     another test of its process (Swift Testing running in parallel), so
     nothing could be attributed to it.
   - `dirty_run_excluded`: a scheme's coverage only came from CI runs on a
-    dirty checkout, which measured code that is not the commit's and never
-    count.
-  - `target_without_history`: selective testing skipped a test target that
-    no run was recorded under with its hash and the commit's baseline did
-    not execute, so which tests it holds is unknown.
+    dirty checkout, or the commit's only from dirty runs, local or CI, which
+    measured code that is not the commit's and never count.
+  - `target_without_history`: selective testing skipped a test target the
+    commit's baseline did not execute, so which tests it holds is unknown. A target a passed
+    baseline run built under the same hash without recording a test holds
+    none, and isn't one.
   - `caller_selected_tests`: every run of a scheme executed only the tests
     its caller selected (`-only-testing`), so what the rest would have
     covered is unknown.
@@ -52,8 +52,10 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     coverage counters (a binary cache), and none of them ran every test from
     sources (`Tuist.Tests.Coverage.Instrumentation`).
   - `test_list_changed`: a skipped test target's test files changed since
-    the commit's baseline, and no run was recorded under its hash, so which
-    tests it holds now is unknown.
+    the commit's baseline, so which tests it holds now is unknown.
+  - `run_data_unavailable`: some of a run's data never reached every
+    database replica in time (`Tuist.Tests.Coverage.RunInputs`), so the
+    commit was folded without it.
   """
   import Bitwise
 
@@ -76,7 +78,8 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     :target_without_history,
     :caller_selected_tests,
     :uninstrumented_code,
-    :test_list_changed
+    :test_list_changed,
+    :run_data_unavailable
   ]
 
   @bits @reasons |> Enum.with_index() |> Map.new(fn {reason, index} -> {reason, 1 <<< index} end)

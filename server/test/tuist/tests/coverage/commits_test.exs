@@ -4,19 +4,26 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
   import Ecto.Query
 
+  alias Tuist.ClickHouse.Insert
+  alias Tuist.ClickHouse.Inserts
+  alias Tuist.ClickHouseRepo
   alias Tuist.GitHistory
   alias Tuist.IngestRepo
-  alias Tuist.TestImpactAnalysis.Snapshot
-  alias Tuist.TestImpactAnalysis.Snapshots
+  alias Tuist.TestImpactAnalysis.Baseline
+  alias Tuist.TestImpactAnalysis.Baselines
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Reported
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.CoverageCommit
+  alias Tuist.Tests.CoverageRun
   alias Tuist.Tests.CoverageRunFile
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.CommandEventsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
+  alias TuistTestSupport.Fixtures.TestSelectionFixtures
+  alias TuistTestSupport.Fixtures.XcodeFixtures
 
   setup do
     account = AccountsFixtures.user_fixture(preload: [:account]).account
@@ -67,7 +74,13 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       CoverageFixtures.run_with_coverage(
         project,
         account,
-        [file("Sources/A.swift", [0, 1, 0], targets: ["Other"]), file("Sources/C.swift", [0, 0], targets: ["Other"])],
+        [
+          file("Sources/A.swift", [0, 1, 0], targets: ["Other"]),
+          file("Sources/C.swift", [0, 0], targets: ["Other"]),
+          # A file without executable lines, as a Mix module's external
+          # resource is reported, is evidence only: no file list holds it.
+          file("priv/gettext/en/LC_MESSAGES/default.po", [], targets: ["Other"])
+        ],
         %{scheme: "Other", partial: true}
       )
 
@@ -103,33 +116,10 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     assert {[%{path: "Sources/B.swift"}], 1} = Commits.list_files(project.id, "abc123", 1, 10, search: "b.SWIFT")
     assert {[], 0} = Commits.list_files(project.id, "abc123", 1, 10, search: "missing")
 
-    assert Commits.line_counts(project.id, "abc123", ["Sources/A.swift"]) == %{
-             "Sources/A.swift" => [{1, 1}, {2, 1}, {3, 0}]
-           }
-
     assert %{lines: [{1, 1}, {2, 1}, {3, 0}]} =
              Commits.file_detail(project.id, "abc123", "Sources/A.swift")
 
     assert Commits.file_detail(project.id, "abc123", "Missing.swift") == nil
-  end
-
-  test "reads the line counts of more paths than one query binds", %{project: project, account: account} do
-    # More paths than one chunk of hashes, and past the 128 KiB a single list
-    # of the paths themselves would take. Non-ASCII and quoted paths check
-    # that the server hashes them as ClickHouse does.
-    paths =
-      ["Sources/Café/Ünïcödé.swift", "Sources/It's/Quoted.swift"] ++
-        for index <- 1..5_100, do: "Sources/Feature#{div(index, 40)}/Implementation/File#{index}.swift"
-
-    CoverageFixtures.run_with_coverage(project, account, Enum.map(paths, &file(&1, [1, 0])))
-    CoverageFixtures.run_with_coverage(project, account, [file(List.last(paths), [2, 3])], %{scheme: "Other"})
-
-    counts = Commits.line_counts(project.id, "abc123", ["Sources/Missing.swift" | paths] ++ [hd(paths)])
-
-    assert map_size(counts) == length(paths)
-    assert counts[hd(paths)] == [{1, 1}, {2, 0}]
-    assert counts["Sources/It's/Quoted.swift"] == [{1, 1}, {2, 0}]
-    assert counts[List.last(paths)] == [{1, 3}, {2, 3}]
   end
 
   test "reads a run's scheme off the run, which a client-reported run gets after its coverage published", %{
@@ -188,24 +178,105 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
              [{run.id, 0}]
   end
 
+  test "lists the runs set up to collect coverage that selective testing skipped whole as partial, filtered and paged with the measured ones",
+       %{project: project, account: account} do
+    now = NaiveDateTime.utc_now()
+    at = &NaiveDateTime.add(now, -&1, :minute)
+
+    # A run selective testing skipped whole measured nothing, so it has no coverage row.
+    unmeasured = fn attrs ->
+      CoverageFixtures.run_with_coverage(project, account, [], Map.merge(%{xcode_coverage: nil, recompute: false}, attrs))
+    end
+
+    full = CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])], %{ran_at: at.(5)})
+
+    partial =
+      CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 1])], %{
+        scheme: "Kit",
+        partial: true,
+        ran_at: at.(4)
+      })
+
+    acceptance = unmeasured.(%{scheme: "Acceptance", coverage_enabled: true, ran_at: at.(3)})
+    snapshots = unmeasured.(%{scheme: "Snapshots", coverage_enabled: true, ran_at: at.(2)})
+    # Only `coverage_enabled` tells a skipped run from one with coverage off: a run with it
+    # off, one that didn't say, and a dirty run that measured nothing aren't listed.
+    unmeasured.(%{scheme: "Deploy", coverage_enabled: false, ran_at: at.(1)})
+    unmeasured.(%{scheme: "Unsaid", ran_at: at.(1)})
+    unmeasured.(%{scheme: "Local", git_dirty: true, coverage_enabled: true, ran_at: at.(1)})
+
+    list = fn scope, opts ->
+      project.id
+      |> Commits.run_cursor_page(scope, opts)
+      |> Map.fetch!(:runs)
+      |> Enum.map(&{&1.test_run_id, &1.partial, &1.executable_lines})
+    end
+
+    commit = {:commit, "abc123"}
+    skipped = [{snapshots.id, true, 0}, {acceptance.id, true, 0}]
+    partial_row = {partial.id, true, 2}
+    full_row = {full.id, false, 2}
+
+    assert list.(commit, dirty: true) == skipped ++ [partial_row, full_row]
+    assert list.(commit, []) == skipped ++ [partial_row, full_row]
+    assert list.({:branch, "main"}, since: at.(10)) == skipped ++ [partial_row, full_row]
+    # A run that skipped every test is partial, as one that skipped some is.
+    assert list.(commit, kind: {:==, :partial}) == skipped ++ [partial_row]
+    assert list.(commit, kind: {:!=, :full}) == skipped ++ [partial_row]
+    assert list.(commit, kind: {:==, :full}) == [full_row]
+    assert list.(commit, kind: {:!=, :partial}) == [full_row]
+    assert list.(commit, search: "accept") == [{acceptance.id, true, 0}]
+    assert list.(commit, scheme: {:!=, "Snapshots"}) == [{acceptance.id, true, 0}, partial_row, full_row]
+    assert Commits.run_schemes(project.id, commit, dirty: true) == ["Acceptance", "App", "Kit", "Snapshots"]
+
+    assert %{scheme: "Acceptance", git_commit_sha: "abc123", covered_lines: 0, executable_lines: 0, git_dirty: false} =
+             project.id |> Commits.run_cursor_page(commit, search: "accept") |> Map.fetch!(:runs) |> hd()
+
+    # The cursor walks skipped and measured runs as one list.
+    first = Commits.run_cursor_page(project.id, commit, page_size: 3)
+
+    assert {Enum.map(first.runs, & &1.test_run_id), first.has_next_page?} ==
+             {[snapshots.id, acceptance.id, partial.id], true}
+
+    second = Commits.run_cursor_page(project.id, commit, page_size: 3, after: first.end_cursor)
+
+    assert {Enum.map(second.runs, & &1.test_run_id), second.has_previous_page?, second.has_next_page?} ==
+             {[full.id], true, false}
+
+    back = Commits.run_cursor_page(project.id, commit, page_size: 3, before: second.start_cursor)
+    assert Enum.map(back.runs, & &1.test_run_id) == [snapshots.id, acceptance.id, partial.id]
+  end
+
   test "a scheme only runs from a dirty checkout measured leaves the figure a lower bound, and its runs are listed on request",
        %{project: project, account: account} do
-    # Alone, a dirty run folds nothing: no run that counts measured the commit.
+    # Alone, a dirty CI run counts for nothing: the figure is a lower bound of nothing,
+    # labelled with where the run ran, out of every comparison.
     dirty =
       CoverageFixtures.run_with_coverage(project, account, [file("Sources/B.swift", [1, 1])], %{
         scheme: "AppTests",
-        git_dirty: true
+        git_dirty: true,
+        git_branch: "feature",
+        is_pull_request: true,
+        pull_request_number: 9
       })
 
-    assert Commits.summary(project.id, "abc123") == nil
+    summary = Commits.summary(project.id, "abc123")
+
+    assert {summary.reported_kind, Commits.gap_reasons(summary), summary.schemes, summary.test_run_ids} ==
+             {"partial", [:dirty_run_excluded], [], []}
+
+    assert {summary.executable_lines, summary.reported_executable_lines} == {0, 0}
+    assert {summary.git_branch, summary.pull_request_number} == {"feature", 9}
+    assert Commits.status(Commits.signal_complete(project, "abc123")) == :incomplete
+    assert Commits.by_shas(project.id, ["abc123"]) == %{}
+    assert Map.has_key?(Commits.by_shas(project.id, ["abc123"], listed: true), "abc123")
 
     clean = CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
 
     summary = Commits.summary(project.id, "abc123")
     assert {summary.schemes, summary.covered_lines, summary.executable_lines} == {["App"], 1, 2}
     assert {summary.reported_kind, Commits.gap_reasons(summary)} == {"partial", [:dirty_run_excluded]}
-    assert Commits.status(summary) == :in_progress
-    assert Commits.status(Commits.signal_complete(project, "abc123")) == :incomplete
+    assert Commits.status(summary) == :incomplete
 
     assert Enum.map(Commits.run_cursor_page(project.id, {:commit, "abc123"}).runs, &{&1.test_run_id, &1.git_dirty}) ==
              [{clean.id, false}]
@@ -240,23 +311,51 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     assert Commits.status(summary) == :incomplete
   end
 
-  test "a local dirty run of a scheme CI never ran leaves a complete commit whole", %{
+  test "a local dirty run publishes a commit nothing else measured, but never turns one incomplete", %{
     project: project,
     account: account
   } do
-    CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
-    Commits.signal_complete(project, "abc123")
+    repository_id =
+      CoverageFixtures.seed_history(account, [CoverageFixtures.commit("abc123", [], 0)],
+        branch_heads: [{"main", "abc123"}]
+      )
 
     local =
-      CoverageFixtures.run_with_coverage(project, account, [file("Sources/B.swift", [1])], %{
-        scheme: "LocalScheme",
+      CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])], %{
         is_ci: false,
         git_dirty: true
       })
 
-    assert Commits.enqueue_recompute(local) == :skipped
-    summary = Commits.recompute(project, "abc123")
-    assert {Commits.status(summary), Commits.gap_reasons(summary)} == {:complete, []}
+    assert {:ok, _job} = Commits.enqueue_recompute(local)
+    summary = Commits.summary(project.id, "abc123")
+
+    assert {summary.reported_kind, Commits.gap_reasons(summary), summary.executable_lines} ==
+             {"partial", [:dirty_run_excluded], 0}
+
+    # Placed on its ref like any commit, so the branch's commits list it.
+    {ref_id, position} = GitHistory.position(repository_id, "abc123")
+    assert {summary.repository_id, summary.ref_id, summary.position} == {repository_id, ref_id, position}
+
+    CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
+
+    assert {:complete, []} ==
+             then(Commits.signal_complete(project, "abc123"), &{Commits.status(&1), Commits.gap_reasons(&1)})
+
+    # A later dirty run of a scheme a clean run measured changes nothing.
+    CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 1])], %{git_dirty: true})
+    summary = Commits.summary(project.id, "abc123")
+    assert {Commits.status(summary), Commits.gap_reasons(summary), summary.covered_lines} == {:complete, [], 1}
+
+    # Nor does a local dirty run of a scheme no clean run measured, such as
+    # one a developer is adding.
+    CoverageFixtures.run_with_coverage(project, account, [file("Sources/B.swift", [1])], %{
+      scheme: "LocalScheme",
+      is_ci: false,
+      git_dirty: true
+    })
+
+    summary = Commits.summary(project.id, "abc123")
+    assert {Commits.status(summary), Commits.gap_reasons(summary), summary.schemes} == {:complete, [], ["App"]}
   end
 
   test "signals completion and keeps it across recomputes", %{project: project, account: account} do
@@ -444,19 +543,51 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     end
   end
 
-  test "a completion signal is not lost when the first run folds while the signal reads", %{
+  test "a completion signal is not lost when the first run reports while the signal folds", %{
     project: project,
     account: account
   } do
     stub(Reported, :compute, fn project, sha, opts -> Mimic.call_original(Reported, :compute, [project, sha, opts]) end)
 
     expect(Reported, :compute, fn project, sha, opts ->
-      CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
+      CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])], %{recompute: false})
       Mimic.call_original(Reported, :compute, [project, sha, opts])
     end)
 
-    assert %{complete: true, completeness: "signal"} = Commits.signal_complete(project, "abc123")
-    assert %{complete: true, completeness: "signal"} = Commits.summary(project.id, "abc123")
+    # The run was declared after the signal's gate, so the signal's fold may
+    # have read part of it: it publishes nothing and leaves the signal to the
+    # commit's fold job, which gates again.
+    assert Commits.signal_complete(project, "abc123") == nil
+    assert Commits.summary(project.id, "abc123") == nil
+
+    assert [job] = all_enqueued(worker: CommitWorker)
+    assert :ok = perform_job(CommitWorker, job.args)
+    assert %{complete: true, completeness: "signal", covered_lines: 1} = Commits.summary(project.id, "abc123")
+  end
+
+  test "a fold that read a run declared after its gate publishes nothing and gates again", %{
+    project: project,
+    account: account
+  } do
+    CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])], %{recompute: false})
+    Repo.delete_all(Oban.Job)
+    key = "#{UUIDv7.generate()}/0"
+
+    # Another shard of the commit declares its rows while the fold reads.
+    stub(Reported, :compute, fn project, sha, opts -> Mimic.call_original(Reported, :compute, [project, sha, opts]) end)
+
+    expect(Reported, :compute, fn project, sha, opts ->
+      Inserts.record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: sha)
+      Mimic.call_original(Reported, :compute, [project, sha, opts])
+    end)
+
+    args = %{"project_id" => project.id, "git_commit_sha" => "abc123"}
+    assert perform_job(CommitWorker, args) == {:snooze, 5}
+    assert Commits.summary(project.id, "abc123") == nil
+
+    Inserts.record("test_case_runs", key, project.id, NaiveDateTime.utc_now(), sha: "abc123", rows: 0)
+    assert perform_job(CommitWorker, args) == :ok
+    assert %{covered_lines: 1} = Commits.summary(project.id, "abc123")
   end
 
   test "a fold computes outside a transaction and never overwrites what was written meanwhile", %{
@@ -542,7 +673,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
     assert {:ok, _job} = Commits.enqueue_recompute(%{run | git_dirty: nil})
     assert {:ok, _job} = Commits.enqueue_recompute(%{run | git_dirty: true})
-    assert Commits.enqueue_recompute(%{run | git_dirty: true, is_ci: false}) == :skipped
+    assert {:ok, _job} = Commits.enqueue_recompute(%{run | git_dirty: true, is_ci: false})
     assert Commits.enqueue_recompute(%{run | git_commit_sha: ""}) == :skipped
   end
 
@@ -555,11 +686,76 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     assert deduped.id == pending.id
 
     # Once that job is running, the fold it would be deduped into has already
-    # read the runs, so the report cannot wait for it.
-    Repo.update_all(from(j in Oban.Job, where: j.id == ^pending.id), set: [state: "executing"])
+    # read the runs, so the report cannot wait for it: it gets a job of its
+    # own, held back until the running fold has published.
+    running = start(pending)
     {:ok, own} = Commits.enqueue_recompute(run)
     assert own.id != pending.id
     assert own.state == "scheduled"
+    assert DateTime.diff(own.scheduled_at, DateTime.utc_now()) in 590..600
+
+    # Every later report lands in that one job.
+    {:ok, again} = Commits.enqueue_recompute(run)
+    assert again.id == own.id
+
+    # The fold publishes, then lets the pending one go at once.
+    assert :ok = perform_job(running)
+    assert [next] = all_enqueued(worker: CommitWorker)
+    assert next.id == own.id
+    assert DateTime.diff(next.scheduled_at, DateTime.utc_now()) <= 0
+    assert %{covered_lines: 1} = Commits.summary(project.id, "abc123")
+
+    # A report after the fold published, while its job is still finishing,
+    # is folded after the usual delay.
+    Repo.delete_all(from(j in Oban.Job, where: j.id == ^own.id))
+    {:ok, after_release} = Commits.enqueue_recompute(run)
+    assert after_release.id != pending.id
+    assert DateTime.diff(after_release.scheduled_at, DateTime.utc_now()) < 60
+  end
+
+  test "a fold that must wait for its runs' inputs ends when a fold is pending after it", %{project: project} do
+    {:ok, pending} = CommitWorker.enqueue(project.id, "abc123")
+    running = start(pending)
+    {:ok, next} = CommitWorker.enqueue(project.id, "abc123")
+    Inserts.record("test_case_runs", "#{UUIDv7.generate()}/0", project.id, NaiveDateTime.utc_now(), sha: "abc123")
+
+    assert :ok = perform_job(running)
+    assert [%{id: id, scheduled_at: scheduled_at}] = all_enqueued(worker: CommitWorker)
+    assert id == next.id
+    assert DateTime.diff(scheduled_at, DateTime.utc_now()) <= 0
+  end
+
+  test "a fold retried after its node died holds new reports back again", %{project: project} do
+    {:ok, pending} = CommitWorker.enqueue(project.id, "abc123")
+    running = start(pending)
+    assert :ok = perform_job(running)
+
+    # Released on its first attempt; Oban fetching it again starts another.
+    start(Repo.get!(Oban.Job, pending.id))
+    {:ok, held} = CommitWorker.enqueue(project.id, "abc123")
+    assert DateTime.diff(held.scheduled_at, DateTime.utc_now()) in 590..600
+  end
+
+  test "a report whose job another insert of the commit's job is writing leaves that one pending", %{project: project} do
+    # What Oban returns when another transaction holds its unique lock on the
+    # job (never in tests, which run without it): the job, unsaved.
+    expect(Oban, :insert, fn changeset ->
+      {:ok, job} = Ecto.Changeset.apply_action(changeset, :insert)
+      {:ok, %{job | conflict?: true}}
+    end)
+
+    assert {:ok, %Oban.Job{id: nil, conflict?: true}} = CommitWorker.enqueue(project.id, "abc123")
+  end
+
+  # A job as Oban hands it to a worker: executing, its attempt counted.
+  defp start(job) do
+    {1, [started]} =
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id, select: j),
+        set: [state: "executing", attempted_at: DateTime.utc_now()],
+        inc: [attempt: 1]
+      )
+
+    started
   end
 
   test "the worker republishes the commit and is scheduled once per commit", %{project: project, account: account} do
@@ -585,7 +781,9 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
   end
 
   test "a later report never pulls a later scheduled fold forward", %{project: project} do
-    assert {:ok, refold} = CommitWorker.enqueue_refold(project.id, "abc123", 600)
+    assert {:ok, refold} =
+             %{project_id: project.id, git_commit_sha: "abc123"} |> CommitWorker.new(schedule_in: 600) |> Oban.insert()
+
     assert {:ok, _job} = CommitWorker.enqueue(project.id, "abc123")
 
     assert [job] = all_enqueued(worker: CommitWorker)
@@ -623,13 +821,38 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
         projects: [%{"targets" => [%{"name" => "AppTests", "selective_testing_metadata" => %{"hit" => hit}}]}]
       }
 
+    # The command event as the client reports it (`refold_after_selective_testing/3`
+    # also needs the graph it stored only for its targets' count and time).
+    defp event(run),
+      do: %{
+        id: UUIDv7.generate(),
+        project_id: run.project_id,
+        test_run_id: run.id,
+        git_commit_sha: "abc123",
+        created_at: NaiveDateTime.utc_now()
+      }
+
+    defp stored, do: %{targets: 0, inserted_at: NaiveDateTime.utc_now()}
+
     test "refold the commit once they are stored", %{project: project, account: account} do
       run = CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
       Commits.signal_complete(project, "abc123")
       Oban.drain_queue(queue: :default, with_scheduled: true)
 
-      assert {:ok, %Oban.Job{} = job} =
-               Coverage.refold_after_selective_testing(%{test_run_id: run.id, project_id: project.id}, graph("local"))
+      event =
+        CommandEventsFixtures.command_event_fixture(
+          project_id: project.id,
+          name: "test",
+          test_run_id: run.id,
+          git_commit_sha: "abc123"
+        )
+
+      {:ok, stored} =
+        with_flushed_ingestion_buffers(fn ->
+          Tuist.Xcode.create_xcode_graph(%{command_event: event, xcode_graph: graph("local")})
+        end)
+
+      assert {:ok, %Oban.Job{} = job} = Coverage.refold_after_selective_testing(event, graph("local"), stored)
 
       assert %{git_commit_sha: "abc123"} = job.args
       assert DateTime.after?(job.scheduled_at, DateTime.utc_now())
@@ -659,23 +882,70 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       }
 
       assert {:ok, %Oban.Job{}} =
-               Coverage.refold_after_selective_testing(%{test_run_id: run.id, project_id: project.id}, cached)
+               Coverage.refold_after_selective_testing(event(run), cached, stored())
 
       remote_package_only = update_in(cached, [:projects, Access.at(0), "targets"], &tl/1)
 
-      assert Coverage.refold_after_selective_testing(%{test_run_id: run.id, project_id: project.id}, remote_package_only) ==
+      assert Coverage.refold_after_selective_testing(event(run), remote_package_only, stored()) ==
                :skipped
+    end
+
+    test "declare the event to its commit's fold only when the fold derives anything from its targets", %{
+      project: project,
+      account: account
+    } do
+      measured =
+        CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])], %{recompute: false})
+
+      # A run that tested every target and reported no coverage, as one not set up to collect it does.
+      unmeasured = %{measured | id: UUIDv7.generate()}
+
+      Coverage.refold_after_selective_testing(event(unmeasured), graph("miss"), stored())
+      # Every target skipped: the run reports no coverage, but the fold carries its commit's from the hits.
+      skipped = event(unmeasured)
+      Coverage.refold_after_selective_testing(skipped, graph("local"), stored())
+      # Nothing skipped, but the run's test map records the hash each target ran under.
+      full = event(measured)
+      Coverage.refold_after_selective_testing(full, graph("miss"), stored())
+
+      declared =
+        Repo.all(
+          from(i in Insert,
+            where:
+              i.project_id == ^project.id and i.git_commit_sha == "abc123" and
+                i.clickhouse_table in ["command_events", "xcode_targets"],
+            select: {i.clickhouse_table, i.key}
+          )
+        )
+
+      assert Enum.sort(declared) ==
+               Enum.sort(
+                 for table <- ["command_events", "xcode_targets"], event <- [skipped, full], do: {table, event.id}
+               )
     end
 
     test "schedule nothing when no target was skipped, or the event has no run", %{project: project, account: account} do
       run = CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
 
-      assert Coverage.refold_after_selective_testing(%{test_run_id: run.id, project_id: project.id}, graph("miss")) ==
+      assert Coverage.refold_after_selective_testing(event(run), graph("miss"), stored()) ==
                :skipped
 
-      assert Coverage.refold_after_selective_testing(%{test_run_id: nil, project_id: project.id}, graph("local")) ==
+      assert Coverage.refold_after_selective_testing(%{event(run) | test_run_id: nil}, graph("local"), stored()) ==
                :skipped
     end
+  end
+
+  defp baselines(project, sha \\ nil) do
+    query = from(b in Baseline, where: b.project_id == ^project.id, order_by: b.ran_at)
+    query = if sha, do: where(query, [b], b.commit_sha == ^sha), else: query
+    Repo.all(query)
+  end
+
+  defp confirmed_commits(project) do
+    "SELECT DISTINCT commit_sha FROM test_evidence_confirmations FINAL WHERE project_id = {project_id:Int64}"
+    |> IngestRepo.query!(%{project_id: project.id})
+    |> Map.fetch!(:rows)
+    |> Enum.map(&hd/1)
   end
 
   describe "folding a commit whose evidence may have expired" do
@@ -708,15 +978,29 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       )
     end
 
-    # A report of the run three days old: its evidence is past the two days
-    # `coverage_files` keeps it, so merges may have deleted any of it.
+    # A shard report of the run three days old, which its totals cover: its
+    # evidence is past the two days `coverage_files` keeps it, so merges may
+    # have deleted any of it.
     defp report_days_ago(run, days) do
       inserted_at = NaiveDateTime.add(NaiveDateTime.utc_now(), -days * 86_400)
+
+      [totals] =
+        ClickHouseRepo.all(from(c in CoverageRun, where: c.test_run_id == ^run.id, order_by: [desc: c.version], limit: 1))
+
+      IngestRepo.insert_all(CoverageRun, [
+        %{
+          Map.take(totals, CoverageRun.__schema__(:fields))
+          | version: totals.version + 1,
+            report_shards: totals.report_shards ++ [1],
+            report_inserted_at: totals.report_inserted_at ++ [inserted_at]
+        }
+      ])
 
       IngestRepo.insert_all(CoverageRunFile, [
         %{
           test_run_id: run.id,
           project_id: run.project_id,
+          shard_index: 1,
           build_system: "xcode",
           path: "Sources/Old.swift",
           layout_id: 1,
@@ -732,43 +1016,376 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       ])
     end
 
-    defp snapshots(project), do: Repo.all(from(s in Snapshot, where: s.project_id == ^project.id, order_by: s.id))
+    defp confirmations(project) do
+      [[count]] =
+        IngestRepo.query!(
+          "SELECT count() FROM test_evidence_confirmations FINAL WHERE project_id = {project_id:Int64}",
+          %{project_id: project.id}
+        ).rows
 
-    test "writes no test map from a run whose evidence may be gone", %{account: account, project: project} do
+      count
+    end
+
+    test "records no evidence or baseline from a run whose evidence may be gone", %{account: account, project: project} do
       CoverageFixtures.seed_history(account, [CoverageFixtures.commit("old", [], 0)])
       run = evidenced_run(project, account, "old", %{recompute: false})
       report_days_ago(run, 3)
 
       Commits.recompute(project, "old")
 
-      assert snapshots(project) == []
+      assert baselines(project) == []
+      assert confirmations(project) == 0
     end
 
-    test "keeps the commit's checkpoint when a run arrives beside one whose evidence may be gone",
+    test "never makes a baseline over a run whose evidence may be gone",
          %{account: account, project: project} do
       CoverageFixtures.seed_history(account, [CoverageFixtures.commit("old", [], 0)])
       first = evidenced_run(project, account, "old")
-      assert [%Snapshot{kind: :checkpoint} = checkpoint] = snapshots(project)
+      assert [%Baseline{test_run_ids: [first_id]}] = baselines(project)
+      assert first_id == first.id
 
       # Days later the first run's evidence is expiring and another full run
-      # of the scope reports at the commit: a checkpoint over both would
-      # read whatever is left of the first run's evidence.
+      # of the scope reports at the commit: a baseline over both would hold
+      # a run whose evidence may be gone.
       report_days_ago(first, 3)
-      evidenced_run(project, account, "old")
+      second = evidenced_run(project, account, "old")
 
-      assert snapshots(project) == [checkpoint]
-      assert %{checkpoint: ^checkpoint} = Snapshots.at(project.id, "old", "App", "")
+      assert project |> baselines() |> Enum.map(& &1.test_run_ids) |> Enum.sort() ==
+               Enum.sort([[first.id], [second.id]])
     end
 
-    test "writes the checkpoint of a scope that has none from its runs whose evidence is whole",
+    test "makes the baseline of a scope that has none from its runs whose evidence is whole",
          %{account: account, project: project} do
       CoverageFixtures.seed_history(account, [CoverageFixtures.commit("old", [], 0)])
       first = evidenced_run(project, account, "old", %{recompute: false})
       report_days_ago(first, 3)
       second = evidenced_run(project, account, "old")
 
-      assert [%Snapshot{kind: :checkpoint, test_run_ids: [run_id], tests_count: 1}] = snapshots(project)
+      assert [%Baseline{test_run_ids: [run_id]}] = baselines(project)
       assert run_id == second.id
+      assert confirmations(project) == 1
+    end
+
+    test "the completion signal leaves the evidence to the fold the run's report scheduled",
+         %{account: account, project: project} do
+      CoverageFixtures.seed_history(account, [CoverageFixtures.commit("old", [], 0)])
+      evidenced_run(project, account, "old", %{recompute: false})
+
+      assert %{complete: true} = Commits.signal_complete(project, "old", wait_ms: 0)
+      assert confirmations(project) == 0
+      assert baselines(project) == []
+
+      Commits.recompute(project, "old")
+
+      assert confirmations(project) == 1
+      assert [%Baseline{}] = baselines(project)
+    end
+  end
+
+  describe "a selective run whose every skip was carried" do
+    setup %{account: account} do
+      CoverageFixtures.seed_history(account, [
+        CoverageFixtures.commit("base", [], 0),
+        CoverageFixtures.commit("mid", ["base"], 1),
+        CoverageFixtures.commit("head", ["mid"], 2),
+        CoverageFixtures.commit("tip", ["head"], 3)
+      ])
+
+      stub(GitHistory, :settings, fn project ->
+        GitHistory |> call_original(:settings, [project]) |> Map.put(:tracked_file_globs, [])
+      end)
+
+      :ok
+    end
+
+    defp case_run(name, suite), do: %{name: name, test_suite_name: suite, status: "success", duration: 1}
+
+    defp text_kit_tests,
+      do: %{
+        name: "TextKitTests",
+        status: "success",
+        duration: 1,
+        test_cases: [case_run("testPad()", "TextTests"), case_run("testTrim()", "TextTests")]
+      }
+
+    defp hashed(project, run, hits) do
+      event = CommandEventsFixtures.command_event_fixture(project_id: project.id, name: "test", test_run_id: run.id)
+
+      for {target, hit, hash} <- hits do
+        XcodeFixtures.xcode_target_fixture(
+          command_event_id: event.id,
+          name: target,
+          selective_testing_hash: hash,
+          selective_testing_hit: hit
+        )
+      end
+
+      CoverageFixtures.recompute_commit(run)
+      run
+    end
+
+    # AppTests and TextKitTests run whole at `base`, with each TextKitTests
+    # test's lines in Text.swift, its suite's setup's (3) and its target's
+    # outside any test (5).
+    # `opts` sets its `status` and the other targets it built (`hits`).
+    defp full_run(project, account, ran_at, opts \\ %{}) do
+      run =
+        CoverageFixtures.run_with_coverage(
+          project,
+          account,
+          [file("Sources/Math.swift", [1, 1, 0]), file("Sources/Text.swift", [1, 1, 1, 0, 1])],
+          %{
+            git_commit_sha: "base",
+            ran_at: ran_at,
+            status: Map.get(opts, :status, "success"),
+            recompute: false,
+            test_modules: [
+              %{name: "AppTests", status: "success", duration: 1, test_cases: [case_run("testAdd()", "MathTests")]},
+              text_kit_tests()
+            ],
+            coverage_evidence: %{
+              paths: ["Sources/Math.swift", "Sources/Text.swift"],
+              scopes: [
+                %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[1, 2]]},
+                %{
+                  kind: "test",
+                  module: "TextKitTests",
+                  suite: "TextTests",
+                  name: "testPad()",
+                  files: [1],
+                  lines: [[2, 2]]
+                },
+                %{
+                  kind: "test",
+                  module: "TextKitTests",
+                  suite: "TextTests",
+                  name: "testTrim()",
+                  files: [1],
+                  lines: [[1, 1]]
+                },
+                %{kind: "suite", module: "TextKitTests", suite: "TextTests", name: "", files: [1], lines: [[3, 3]]}
+              ]
+            }
+          }
+        )
+
+      hashed(project, run, [{"AppTests", :miss, "app"}, {"TextKitTests", :miss, "text"} | Map.get(opts, :hits, [])])
+    end
+
+    # AppTests runs at `sha` and selective testing skips TextKitTests under
+    # `text_hash` (or builds it, with `text_hit: :miss`), and the other
+    # targets `attrs` name (`hits`).
+    defp selective_run(project, account, sha, text_hash, attrs \\ %{}) do
+      {hits, attrs} = Map.pop(attrs, :hits, [])
+      {text_hit, attrs} = Map.pop(attrs, :text_hit, :remote)
+      # A test skipped by hash is checked against the commit's blobs like any
+      # other, so the commit has a listing holding Text.swift unchanged.
+      CoverageFixtures.seed_listing(account, sha, ["Sources/Math.swift", "Sources/Text.swift"])
+
+      run =
+        CoverageFixtures.run_with_coverage(
+          project,
+          account,
+          [file("Sources/Math.swift", [1, 1, 0])],
+          Map.merge(
+            %{
+              git_commit_sha: sha,
+              partial: true,
+              recompute: false,
+              test_modules: [
+                %{name: "AppTests", status: "success", duration: 1, test_cases: [case_run("testAdd()", "MathTests")]}
+              ],
+              coverage_evidence: %{
+                paths: ["Sources/Math.swift"],
+                scopes: [
+                  %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[1, 2]]}
+                ]
+              }
+            },
+            attrs
+          )
+        )
+
+      hashed(project, run, [{"AppTests", :miss, "app-" <> sha}, {"TextKitTests", text_hit, text_hash} | hits])
+    end
+
+    # An impact run at `sha` deciding the tests of the `requested` modules
+    # against `base`'s baseline: those of the `skipped` ones skipped one by
+    # one, the others selected. `attrs` add to it (`skipped_modules`).
+    defp impact_run(project, sha, requested, skipped, attrs \\ []) do
+      [baseline] = baselines(project, "base")
+
+      tests =
+        """
+        SELECT DISTINCT toString(assumeNotNull(test_case_id)), module_name, suite_name, name FROM test_case_runs
+        WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
+          AND module_name IN {modules:Array(String)} AND test_case_id IS NOT NULL
+        """
+        |> IngestRepo.query!(%{project_id: project.id, run_ids: baseline.test_run_ids, modules: requested})
+        |> Map.fetch!(:rows)
+        |> Enum.map(fn [id, module, suite, name] ->
+          %{test_case_id: id, module_name: module, suite_name: suite, name: name, matched_path: ""}
+        end)
+
+      {skip, select} = Enum.split_with(tests, &(&1.module_name in skipped))
+      hashed = attrs |> Keyword.get(:skipped_modules, %{}) |> Map.values() |> Enum.sum()
+
+      impact =
+        TestSelectionFixtures.run_fixture(
+          [
+            project_id: project.id,
+            commit_sha: sha,
+            baseline_sha: "base",
+            baseline_run_ids: baseline.test_run_ids,
+            requested_modules: requested,
+            selected: Enum.map(select, &Map.put(&1, :reason, "impacted")),
+            skipped: skip,
+            skipped_count: length(skip) + hashed
+          ] ++ attrs
+        )
+
+      TestSelectionFixtures.diff_fixture(project_id: project.id, commit_sha: sha, baseline_sha: "base")
+      impact
+    end
+
+    test "makes no baseline of a run whose every skip was carried, so selection keeps the full run's", %{
+      account: account,
+      project: project
+    } do
+      full_run(project, account, NaiveDateTime.utc_now())
+      selective_run(project, account, "head", "text")
+
+      assert baselines(project, "head") == []
+      assert %{carried_tests_count: 2, carried_from: ["base"]} = Reported.compute(project, "head")
+      assert {:ok, %{sha: "base", distance: 3}} = Baselines.resolve(project, %{commit_sha: "tip", scheme: "App"})
+    end
+
+    test "makes no baseline of a run whose impact run skipped only targets by hash, even reported full",
+         %{account: account, project: project} do
+      full_run(project, account, NaiveDateTime.utc_now())
+      impact = impact_run(project, "head", ["AppTests"], [], skipped_modules: %{"TextKitTests" => 2})
+      selective_run(project, account, "head", "text", %{partial: false, test_impact_run_id: impact.id})
+
+      assert baselines(project, "head") == []
+      # Its evidence still counts: testAdd() passed at head.
+      assert "head" in confirmed_commits(project)
+    end
+
+    test "makes no baseline of a run whose impact run skipped single tests, though reported full",
+         %{account: account, project: project} do
+      full_run(project, account, NaiveDateTime.utc_now())
+      impact = impact_run(project, "head", ["AppTests", "TextKitTests"], ["TextKitTests"])
+
+      # TextKitTests changed, so it was built, and its tests were skipped in
+      # the test process. Xcode clients report such a run's coverage as full.
+      selective_run(project, account, "head", "text-head", %{
+        partial: false,
+        text_hit: :miss,
+        test_impact_run_id: impact.id
+      })
+
+      assert baselines(project, "head") == []
+      assert "head" in confirmed_commits(project)
+      assert {:ok, %{sha: "base", distance: 3}} = Baselines.resolve(project, %{commit_sha: "tip", scheme: "App"})
+      assert %{carried_tests_count: 2} = Reported.compute(project, "head")
+    end
+
+    test "makes no baseline of a run whose impact run counts single tests skipped, though its decision is unreadable",
+         %{account: account, project: project} do
+      full_run(project, account, NaiveDateTime.utc_now())
+
+      # TextKitTests's two tests skipped by hash, and one more test by the
+      # decision, which isn't stored.
+      impact =
+        TestSelectionFixtures.run_fixture(
+          project_id: project.id,
+          commit_sha: "head",
+          baseline_sha: "base",
+          skipped_modules: %{"TextKitTests" => 2},
+          skipped_count: 3
+        )
+
+      TestSelectionFixtures.diff_fixture(project_id: project.id, commit_sha: "head", baseline_sha: "base")
+      selective_run(project, account, "head", "text", %{test_impact_run_id: impact.id})
+
+      assert baselines(project, "head") == []
+      assert "head" in confirmed_commits(project)
+    end
+
+    test "carries a target without tests it skipped without a gap, at its commit and the next that skips it", %{
+      account: account,
+      project: project
+    } do
+      full_run(project, account, NaiveDateTime.utc_now(), %{hits: [{"EmptyKitTests", :miss, "empty"}]})
+      selective_run(project, account, "head", "text", %{hits: [{"EmptyKitTests", :local, "empty"}]})
+
+      assert %{carried_tests_count: 2, gap_reasons: reasons} = Reported.compute(project, "head")
+      refute :target_without_history in Coverage.GapReasons.decode(reasons)
+      assert baselines(project, "head") == []
+
+      selective_run(project, account, "tip", "text", %{hits: [{"EmptyKitTests", :local, "empty"}]})
+
+      assert %{carried_tests_count: 2, gap_reasons: reasons} = Reported.compute(project, "tip")
+      refute :target_without_history in Coverage.GapReasons.decode(reasons)
+      assert baselines(project, "tip") == []
+    end
+
+    test "makes no baseline of a run whose only skip is a target without tests", %{
+      account: account,
+      project: project
+    } do
+      full_run(project, account, NaiveDateTime.utc_now(), %{hits: [{"EmptyKitTests", :miss, "empty"}]})
+
+      head =
+        CoverageFixtures.run_with_coverage(project, account, [file("Sources/Math.swift", [1, 1, 0])], %{
+          git_commit_sha: "head",
+          partial: true,
+          recompute: false,
+          test_modules: [
+            %{name: "AppTests", status: "success", duration: 1, test_cases: [case_run("testAdd()", "MathTests")]}
+          ]
+        })
+
+      hashed(project, head, [{"AppTests", :miss, "app-head"}, {"EmptyKitTests", :local, "empty"}])
+
+      assert %{kind: "measured"} = Reported.compute(project, "head")
+      assert baselines(project, "head") == []
+    end
+
+    test "makes no baseline when a target without tests it skipped was built under another hash", %{
+      account: account,
+      project: project
+    } do
+      full_run(project, account, NaiveDateTime.utc_now(), %{hits: [{"EmptyKitTests", :miss, "old"}]})
+      selective_run(project, account, "head", "text", %{hits: [{"EmptyKitTests", :local, "empty"}]})
+
+      assert %{carried_tests_count: 2, gap_reasons: reasons} = Reported.compute(project, "head")
+      assert :target_without_history in Coverage.GapReasons.decode(reasons)
+      assert baselines(project, "head") == []
+    end
+
+    test "makes no baseline when only a failed run built a target without tests it skipped", %{
+      account: account,
+      project: project
+    } do
+      full_run(project, account, NaiveDateTime.utc_now(), %{
+        status: "failure",
+        hits: [{"EmptyKitTests", :miss, "empty"}]
+      })
+
+      selective_run(project, account, "head", "text", %{hits: [{"EmptyKitTests", :local, "empty"}]})
+
+      assert %{carried_tests_count: 2, gap_reasons: reasons} = Reported.compute(project, "head")
+      assert :target_without_history in Coverage.GapReasons.decode(reasons)
+      assert baselines(project, "head") == []
+    end
+
+    test "on a pull request's merge checkout makes no baseline", %{account: account, project: project} do
+      full_run(project, account, NaiveDateTime.utc_now())
+      selective_run(project, account, "head", "text", %{git_ref: "refs/pull/7/merge"})
+
+      assert %{carried_tests_count: 2} = Reported.compute(project, "head")
+      assert baselines(project, "head") == []
     end
   end
 
@@ -808,6 +1425,27 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       # x1's own run, older than y1's.
       Commits.recompute(project, "x1")
       assert CoverageFixtures.branch_head(repository_id, "feature") == "y1"
+    end
+
+    test "makes the project's default branch the root once the project names it", %{
+      account: account,
+      project: project
+    } do
+      repository_id =
+        CoverageFixtures.seed_history(account, [
+          CoverageFixtures.commit("a", [], 0),
+          CoverageFixtures.commit("b", ["a"], 1)
+        ])
+
+      file = [CoverageFixtures.file("Sources/A.swift", [1, 0])]
+      CoverageFixtures.run_with_coverage(project, account, file, %{git_commit_sha: "a", git_branch: "develop"})
+      assert GitHistory.ref(repository_id, "develop").parent_ref_id
+
+      project = project |> Ecto.Changeset.change(default_branch: "develop") |> Repo.update!()
+      CoverageFixtures.run_with_coverage(project, account, file, %{git_commit_sha: "b", git_branch: "develop"})
+
+      assert GitHistory.ref(repository_id, "develop").parent_ref_id == nil
+      assert GitHistory.position(repository_id, "a") == {GitHistory.ref(repository_id, "develop").id, 1}
     end
 
     test "publishes no place for a commit only a detached ref holds", %{account: account, project: project} do

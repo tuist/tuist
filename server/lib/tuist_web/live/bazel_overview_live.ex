@@ -13,6 +13,7 @@ defmodule TuistWeb.BazelOverviewLive do
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.PublicOverviewCache
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   def assign_handle_params(socket, params, uri_path) do
@@ -122,15 +123,13 @@ defmodule TuistWeb.BazelOverviewLive do
             label={@analytics_environment_label}
             secondary_text={dgettext("dashboard_projects", "Environment:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={{value, label} <- environment_options()}
               value={value}
               label={label}
               patch={"?#{Query.put(@uri.query, "analytics-environment", value)}"}
-              data-selected={@analytics_environment == value}
-            >
-              <:right_icon :if={@analytics_environment == value}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@analytics_environment == value}
+            />
           </.dropdown>
           <.date_picker
             id="bazel-analytics-date-range-picker"
@@ -142,15 +141,6 @@ defmodule TuistWeb.BazelOverviewLive do
             max={Date.utc_today()}
           >
             <:actions>
-              <.button
-                label={dgettext("dashboard_projects", "Cancel")}
-                variant="secondary"
-                phx-click={
-                  JS.dispatch("phx:date-picker-cancel",
-                    detail: %{id: "bazel-analytics-date-range-picker"}
-                  )
-                }
-              />
               <.button
                 label={dgettext("dashboard_projects", "Apply")}
                 phx-click={
@@ -323,15 +313,13 @@ defmodule TuistWeb.BazelOverviewLive do
             label={@invocations_environment_label}
             secondary_text={dgettext("dashboard_projects", "Environment:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={{value, label} <- environment_options()}
               value={value}
               label={label}
               patch={"?#{Query.put(@uri.query, "builds-environment", value)}"}
-              data-selected={@invocations_environment == value}
-            >
-              <:right_icon :if={@invocations_environment == value}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@invocations_environment == value}
+            />
           </.dropdown>
           <.date_picker
             id="bazel-invocations-date-range-picker"
@@ -343,15 +331,6 @@ defmodule TuistWeb.BazelOverviewLive do
             max={Date.utc_today()}
           >
             <:actions>
-              <.button
-                label={dgettext("dashboard_projects", "Cancel")}
-                variant="secondary"
-                phx-click={
-                  JS.dispatch("phx:date-picker-cancel",
-                    detail: %{id: "bazel-invocations-date-range-picker"}
-                  )
-                }
-              />
               <.button
                 label={dgettext("dashboard_projects", "Apply")}
                 phx-click={
@@ -604,7 +583,7 @@ defmodule TuistWeb.BazelOverviewLive do
         value: test_run.duration / 1000,
         itemStyle: %{color: color},
         date: test_run.ran_at,
-        url: ~p"/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run.id}"
+        url: TestRunLive.href(project.account, project, test_run.id, "/#{project.account.name}/#{project.name}")
       }
     end)
   end

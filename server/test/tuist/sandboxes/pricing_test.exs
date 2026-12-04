@@ -1,0 +1,192 @@
+defmodule Tuist.Sandboxes.PricingTest do
+  use TuistTestSupport.Cases.DataCase, async: true
+  use Mimic
+
+  import TuistTestSupport.Fixtures.AccountsFixtures
+
+  alias Tuist.Billing
+  alias Tuist.Environment
+  alias Tuist.RemoteExecution.Usage, as: RemoteExecutionUsage
+  alias Tuist.Runners.Allowance
+  alias Tuist.Runners.Billing, as: RunnerBilling
+  alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Pricing
+  alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.SandboxEvent
+
+  @period {~U[2026-10-01 00:00:00Z], ~U[2026-11-01 00:00:00Z]}
+
+  setup do
+    stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-09-01 00:00:00Z] end)
+    stub(RunnerBilling, :compute_units_by_platform, fn _account_id, _from, _to -> [] end)
+    %{account: account_fixture()}
+  end
+
+  # One run of a sandbox between `started` and `paused`.
+  defp ran(account, platform, {vcpus, memory_mb}, from, to, guaranteed_cpu_milli \\ nil) do
+    sandbox_id = Ecto.UUID.generate()
+
+    SandboxEvent.Buffer.insert_all(
+      for {event, at} <- [{"started", from}, {"paused", to}] do
+        %{
+          id: UUIDv7.generate(),
+          account_id: account.id,
+          sandbox_id: sandbox_id,
+          event: event,
+          source: "api",
+          vcpus: vcpus,
+          memory_mb: memory_mb,
+          workspace_gb: 10,
+          boot_source: "",
+          duration_ms: 0,
+          guaranteed_cpu_milli: guaranteed_cpu_milli || vcpus * 1000,
+          error_message: "",
+          node_name: "",
+          template: "",
+          platform: platform,
+          inserted_at: %{DateTime.to_naive(at) | microsecond: {0, 6}}
+        }
+      end
+    )
+  end
+
+  defp runner_minutes(by_platform) do
+    stub(RunnerBilling, :compute_units_by_platform, fn _account_id, _from, _to ->
+      for {platform, minutes} <- by_platform, do: %{platform: platform, total_units: minutes * 60_000}
+    end)
+  end
+
+  describe "metered_units/3" do
+    test "counts a Mac's minutes whatever its shape, and a Linux sandbox's value in baseline minutes", %{
+      account: account
+    } do
+      # An hour on the smallest Mac and one on the largest are both an hour.
+      ran(account, "darwin", {8, 8192}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z])
+      # Events from before the platform was recorded carry none: a Mac's
+      # shape, never bursting, tells it apart.
+      ran(account, "", {8, 24_576}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z])
+      # 10 hours on 4 vCPUs and 8 GiB: 40 vCPU-hours ($1.92) and 80 GiB-hours
+      # ($0.48) are $2.40, 1,000 minutes of the $0.0024 Linux baseline.
+      ran(account, "linux", {4, 8192}, ~U[2026-10-06 00:00:00Z], ~U[2026-10-06 10:00:00Z])
+
+      {from, to} = @period
+
+      assert Pricing.metered_units(account.id, from, to) == %{macos: 120 * 60_000, linux: 1_000 * 60_000}
+    end
+
+    test "counts nothing before billing starts, and nothing at all while it is unset", %{account: account} do
+      ran(account, "darwin", {8, 8192}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z])
+      {from, to} = @period
+
+      stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-10-05 10:45:00Z] end)
+      assert Pricing.metered_units(account.id, from, to) == %{macos: 15 * 60_000}
+
+      stub(Environment, :sandboxes_billing_starts_at, fn -> nil end)
+      assert Pricing.metered_units(account.id, from, to) == %{}
+    end
+
+    test "rides on the runner meters' values", %{account: account} do
+      runner_minutes(macos: 10)
+      ran(account, "darwin", {8, 16_384}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 10:30:00Z])
+      {from, to} = @period
+
+      assert RemoteExecutionUsage.metered_units_by_platform(account.id, from, to) == [
+               %{platform: :macos, total_units: 40 * 60_000}
+             ]
+    end
+  end
+
+  describe "Allowance.sandbox_charges/3" do
+    setup do
+      stub(Billing, :current_billing_period, fn _account -> nil end)
+      :ok
+    end
+
+    test "sandboxes spend the free minutes runners left", %{account: account} do
+      # 80 of the 100 free macOS minutes went on runners: the Mac's hour uses
+      # the other 20 and bills 40 at $0.05. 2,000 of the 2,500 free Linux
+      # minutes went on runners: the Linux sandbox's 1,000 minutes bill 500
+      # at $0.0024.
+      runner_minutes(macos: 80, linux: 2_000)
+      ran(account, "darwin", {8, 8192}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z])
+      ran(account, "linux", {4, 8192}, ~U[2026-10-06 00:00:00Z], ~U[2026-10-06 10:00:00Z])
+      {from, to} = @period
+
+      assert %{
+               macos: %{billed: macos_billed, trial_covered: macos_trial},
+               linux: %{billed: linux_billed}
+             } = Allowance.sandbox_charges(account, from, to)
+
+      assert macos_billed == Money.new(200, :USD)
+      assert macos_trial == Money.new(0, :USD)
+      assert linux_billed == Money.new(120, :USD)
+    end
+
+    test "a runner trial covers them", %{account: account} do
+      runner_minutes(macos: 200)
+      ran(account, "darwin", {8, 8192}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z])
+      {from, to} = @period
+
+      account =
+        account
+        |> Ecto.Changeset.change(runner_trial_started_at: ~U[2026-09-20 00:00:00Z])
+        |> Tuist.Repo.update!()
+
+      assert %{macos: %{billed: billed, trial_covered: trial_covered}} = Allowance.sandbox_charges(account, from, to)
+      assert billed == Money.new(0, :USD)
+      assert trial_covered == Money.new(300, :USD)
+    end
+  end
+
+  describe "period_breakdown/2" do
+    test "splits a period across early access, the free minutes and what is billed", %{account: account} do
+      stub(DateTime, :utc_now, fn -> ~U[2026-11-02 00:00:00.000000Z] end)
+      stub(Billing, :current_billing_period, fn _account -> nil end)
+      stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-10-10 00:00:00Z] end)
+      runner_minutes(macos: 60)
+
+      # Before billing started: covered during early access.
+      ran(account, "darwin", {8, 8192}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 12:00:00Z])
+      # After: 40 of the 100 free minutes are left, the other 20 bill $1.00.
+      ran(account, "darwin", {8, 8192}, ~U[2026-10-12 10:00:00Z], ~U[2026-10-12 11:00:00Z])
+
+      breakdown = Pricing.period_breakdown(account, @period)
+      macos = Enum.find(breakdown.platforms, &(&1.platform == :macos))
+
+      assert macos.minutes == 180
+      assert macos.gross == Money.new(900, :USD)
+      assert macos.early_access_credit == Money.new(600, :USD)
+      assert macos.included_credit == Money.new(200, :USD)
+      assert macos.billed == Money.new(100, :USD)
+      assert breakdown.billed == Money.new(100, :USD)
+    end
+  end
+
+  describe "the free tier" do
+    setup %{account: account} do
+      stub(DateTime, :utc_now, fn -> ~U[2026-10-20 12:00:00.000000Z] end)
+      stub(Billing, :effective_plan, fn _account -> :air end)
+      stub(Billing, :current_billing_period, fn _account -> nil end)
+      # 40 free macOS minutes left after runners; the Mac's hour spends them.
+      runner_minutes(macos: 60)
+      ran(account, "darwin", {8, 8192}, ~U[2026-10-05 10:00:00Z], ~U[2026-10-05 11:00:00Z])
+      :ok
+    end
+
+    test "a free account's Macs spend the runners' allowance and then refuse new sandboxes", %{account: account} do
+      assert Allowance.exhausted?(account)
+      reject(&Capacity.place/1)
+
+      assert {:error, :allowance_exhausted} = Sandboxes.create_sandbox(account, %{})
+      assert Sandboxes.list_sandboxes(account) == []
+      assert %{status: :forbidden, code: "allowance_exhausted"} = Query.error(:allowance_exhausted)
+    end
+
+    test "sandbox usage before billing starts spends none of it", %{account: account} do
+      stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-12-01 00:00:00Z] end)
+
+      refute Allowance.exhausted?(account)
+    end
+  end
+end

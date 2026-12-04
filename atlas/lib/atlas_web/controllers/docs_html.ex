@@ -94,26 +94,24 @@ defmodule AtlasWeb.DocsHTML do
         data-markdown-source-id="docs-page-markdown"
       >
         <:icon_left><.copy /></:icon_left>
-        <.dropdown_item
+        <.menu_item
           label="Copy page"
           description="Copy page as Markdown"
           value="copy-markdown"
-          size="large"
         >
-          <:left_icon><.copy /></:left_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          <:icon><.copy /></:icon>
+        </.menu_item>
+        <.menu_item
           label="View as Markdown"
           description="View this page as plain text"
           value="view-markdown"
           href={if(@slug == "", do: ~p"/docs-markdown", else: ~p"/docs-markdown/#{@slug}")}
-          size="large"
           target="_blank"
           rel="noopener noreferrer"
         >
-          <:left_icon><.icon name="markdown" /></:left_icon>
-          <:right_icon><.external_link /></:right_icon>
-        </.dropdown_item>
+          <:icon><.icon name="markdown" /></:icon>
+          <:extra><.external_link /></:extra>
+        </.menu_item>
       </.button_dropdown>
     </div>
     """

@@ -386,7 +386,7 @@ defmodule TuistWeb.ProjectsLive do
             {attrs}
           />
         </:trigger>
-        <.line_divider />
+        <.content_divider />
         <div style="display: flex; flex-direction: column; gap: var(--noora-spacing-6); padding: var(--noora-spacing-9) 0 var(--noora-spacing-9) 0;">
           <.text_input
             id={"#{@id}-input"}
@@ -412,11 +412,11 @@ defmodule TuistWeb.ProjectsLive do
               <:item value="bazel" label="Bazel" />
               <:item value="mix" label="Mix (Elixir)" />
               <:item value="cargo" label="Cargo (Rust)" />
-              <:item value="once" label="Once" />
+              <:item value="once" label="Struo" />
             </.select>
           </div>
         </div>
-        <.line_divider />
+        <.content_divider />
         <:footer>
           <.modal_footer>
             <:action>
@@ -517,7 +517,7 @@ defmodule TuistWeb.ProjectsLive do
   defp build_system_badge(:bazel), do: %{label: "Bazel", color: "warning"}
   defp build_system_badge(:mix), do: %{label: "Mix", color: "information"}
   defp build_system_badge(:cargo), do: %{label: "Cargo", color: "information"}
-  defp build_system_badge(:once), do: %{label: "Once", color: "primary"}
+  defp build_system_badge(:once), do: %{label: "Struo", color: "primary"}
   defp build_system_badge(_), do: nil
 
   # Signed-out visitors on a public account see the account's public

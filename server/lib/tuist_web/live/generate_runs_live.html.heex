@@ -16,22 +16,18 @@
           }
           secondary_text={dgettext("dashboard_builds", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="duration"
             label={dgettext("dashboard_builds", "Duration")}
             patch={generate_runs_dropdown_item_patch_sort("duration", @uri)}
-            data-selected={@generate_runs_sort_by == "duration"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@generate_runs_sort_by == "duration"}
+          />
+          <.menu_item
             value="ran_at"
             label={dgettext("dashboard_builds", "Ran at")}
             patch={generate_runs_dropdown_item_patch_sort("ran_at", @uri)}
-            data-selected={@generate_runs_sort_by == "ran_at"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@generate_runs_sort_by == "ran_at"}
+          />
         </.dropdown>
         <.filter_dropdown
           id="filter-dropdown"

@@ -122,6 +122,14 @@ It never reformats or resizes an existing image; growing one is an operator
 step ("Changing the cache size"). A dedicated block device with
 XFS is also supported with automatic provisioning disabled.
 
+Kata runner hosts collect unused container images at 70% host-filesystem usage,
+targeting 65%, before the disk guard stops admission at 80% (cleared at 75%).
+The 24-hour image age limit alone is insufficient after kubelet restarts, which
+reset its in-memory last-use times. Kura cache hosts retain the default image-GC
+thresholds. This policy does not shrink the preallocated cache or delete active
+containers or sandboxes. Deploying the provider change uses the existing drained
+kubelet-config rollout; a live diagnostic session does not apply it.
+
 Managed production sets `cacheVolumes.provisioning.enabled=true`. A privileged
 init container runs this same script in the host mount namespace before the
 agent starts, covering both current and replacement hosts. It requires the XFS
@@ -135,9 +143,15 @@ the host cannot advertise volume readiness. Each reconcile also labels the Node
 `tuist.dev/cache-volume-<scope prefix>` for every lineage with an installed
 master and removes the labels of evicted ones. Disabling provisioning never deletes
 the backing file or unmounts existing storage. Runner scheduling prefers ready
-hosts but does not require them; jobs on other hosts fall back to ordinary
-directories. If unprovisioned hosts have accumulated pod directories, drain those
-pods and remove only their confirmed-unused directories before retrying setup.
+hosts but does not require them. The agent creates `pods/` only after it has
+verified the dedicated filesystem, and runner Pods mount it as `Directory`, so on
+a host whose agent is not up yet they wait in volume setup instead of starting.
+Kubelet used to create `pods/` itself (`DirectoryOrCreate`): on a freshly
+installed host the warm runner Pods scheduled before provisioning, created it on
+the host disk, and the init container then refused the nonempty root on every
+retry. Hosts that accumulated pod directories that way before this change still
+need the manual step: drain those pods and remove only their confirmed-unused
+directories before retrying setup.
 
 ### Changing the cache size
 
@@ -627,6 +641,20 @@ Pod's address and NetworkPolicy identity.
   export's intake slots, admission and 5-minute bound, and queues the build. It
   answers 202 `{"ok":true}` once queued, 507 without room, 400 for an invalid
   export, 409 while the same use's export is still being received.
+- `POST /sandbox-cache/image` with `{"pod_name": ..., "grant": {"id",
+  "scope", "base_generation", "image_digest", "content_digest"}, "held":
+  [generations]}` copies a volume's saved master for a sandbox's cache drive:
+  the head's, or the newest older master of the lineage when the node keeps
+  only that (prefetch holds refreshed masters instead of downloading every
+  head). It reflinks the master under the scope lock into
+  `.sandbox-cache/<id>/master.img`, marks it used, names its generation in
+  `Tuist-Cache-Generation`, and answers 200 with the clone in the sparse zstd
+  format the host publishes masters in, deleting the clone afterwards, or 204
+  without a clone when that generation is in `held`. It never fetches a
+  master: without one of the lineage it answers 404 `{"error":"cold"}`, and 400
+  for an invalid grant. It shares the seeds' four slots; clones left by a
+  restarted agent are abandoned at start. No use is recorded and nothing comes
+  back.
 
 ## Docker cache volumes
 
@@ -705,8 +733,9 @@ only for its default `2vcpu-8gb` pool, using a bounded 200 GB host store with th
 probe fails if authorization or a profile opt-out prevents mounting. Do not
 bypass that failure.
 
-The normal production cascade runs native and actual job-container Linux probes,
-then three separate jobs on that canary pool: cold (which also builds the changed
+The normal production cascade runs native and actual job-container Linux probes
+and, beside them (they only read the Docker cache), three separate jobs on that
+canary pool: cold (which also builds the changed
 source within the job), same-size write, and final reuse. Each job checks both the embedded Docker driver
 and a stable-key docker-container builder, sequentially in one snapshot to avoid
 their seed jobs overwriting each other's state. An experiment key is unique to

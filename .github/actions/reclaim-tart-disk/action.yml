@@ -33,7 +33,8 @@ inputs:
       first: the base this bake clones, then the bases of the bakes
       that follow it on this host. Below `free-floor-gb`, every other
       cached image goes first, then these from the end of the list,
-      never the first, before the cache is pruned as without it.
+      never the first. While the first is cached the cache is not pruned
+      further; otherwise it is pruned as without the list.
     required: false
     default: ""
 
@@ -81,6 +82,16 @@ runs:
             fi
           done
           echo "free disk after evicting cached images: ${FREE_GB}G"
+          # Pruning the cache now would only delete the base this bake
+          # clones, and pulling it back takes the same disk: on a 1 GB
+          # shortfall it re-pulled bundle-26's 171 GB for 30 minutes
+          # (runner-image-release 47130462922).
+          if [ "$FREE_GB" -lt "$FREE_FLOOR_GB" ] && [ "${#keep[@]}" -gt 0 ] \
+            && tart list --source oci --quiet | grep -qxF "${keep[0]}"; then
+            echo "below floor; keeping ${keep[0]}, which this bake clones"
+            df -h /
+            exit 0
+          fi
         fi
         if [ "$FREE_GB" -lt "$FREE_FLOOR_GB" ]; then
           echo "below floor; pruning OCI caches older than 1 day"

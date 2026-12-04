@@ -51,7 +51,12 @@ defmodule TuistWeb.SandboxNodeWebSock do
       firecracker_version: nil,
       snapshot_compat: nil,
       lazy_disks: false,
-      archives: false
+      sealed_archives: false,
+      archives: false,
+      cpu_guarantees: false,
+      cache_grants: false,
+      cache_drive_in_template: false,
+      cache_grants_from_archive: false
     }
   end
 
@@ -242,7 +247,12 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:firecracker_version, frame["firecracker_version"], & &1)
     |> maybe_merge(:snapshot_compat, frame["snapshot_compat"], &string/1)
     |> maybe_merge(:lazy_disks, frame["lazy_disks"], &(&1 == true))
+    |> maybe_merge(:sealed_archives, frame["sealed_archives"], &(&1 == true))
     |> maybe_merge(:archives, frame["archives"], &(&1 == true))
+    |> maybe_merge(:cpu_guarantees, frame["cpu_guarantees"], &(&1 == true))
+    |> maybe_merge(:cache_grants, frame["cache_grants"], &(&1 == true))
+    |> maybe_merge(:cache_drive_in_template, frame["cache_drive_in_template"], &(&1 == true))
+    |> maybe_merge(:cache_grants_from_archive, frame["cache_grants_from_archive"], &(&1 == true))
     |> maybe_merge(:direct_exec_endpoint, frame["direct_exec_endpoint"], &direct_exec_endpoint/1)
   end
 
@@ -262,7 +272,9 @@ defmodule TuistWeb.SandboxNodeWebSock do
     %{
       pod_name: elastic["pod_name"],
       memory_floor_bytes: elastic["memory_floor_bytes"],
-      memory_ceiling_bytes: elastic["memory_ceiling_bytes"]
+      memory_ceiling_bytes: elastic["memory_ceiling_bytes"],
+      cpu_floor_milli: elastic["cpu_floor_milli"],
+      cpu_ceiling_milli: elastic["cpu_ceiling_milli"]
     }
   end
 
@@ -291,6 +303,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
         tag: template["tag"],
         ready: template["ready"] == true,
         rootfs_bytes: template["rootfs_bytes"],
+        rootfs_source: if(is_binary(template["rootfs_source"]), do: template["rootfs_source"]),
         warm: for(shape <- List.wrap(template["warm"]), is_binary(shape), do: shape)
       }
     end
@@ -308,7 +321,8 @@ defmodule TuistWeb.SandboxNodeWebSock do
         vcpus: sandbox["vcpus"],
         memory_mb: sandbox["memory_mb"],
         workspace_gb: sandbox["workspace_gb"],
-        worker_running: sandbox["worker_running"] == true
+        worker_running: sandbox["worker_running"] == true,
+        disk_bytes: sandbox["disk_bytes"]
       }
     end
   end

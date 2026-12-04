@@ -73,7 +73,7 @@ defmodule Tuist.Docs.SidebarTest do
              {"Elixir project", "/en/guides/get-started/elixir-project"},
              {"Rust project", "/en/guides/get-started/rust-project"},
              {"Bazel project", "/en/guides/get-started/bazel-project"},
-             {"Once project", "/en/guides/get-started/once-project"}
+             {"Struo project", "/en/guides/get-started/struo-project"}
            ]
 
     assert Enum.find(chooser.items, &(&1.label == "Rust project")).icon == "brand_rust"
@@ -95,7 +95,7 @@ defmodule Tuist.Docs.SidebarTest do
              {"Xcode", "/en/guides/features/previews/xcode", "brand_apple"},
              {"Gradle", "/en/guides/features/previews/gradle", "brand_gradle"},
              {"Bazel", "/en/guides/features/previews/bazel", "brand_bazel"},
-             {"Once", "/en/guides/features/previews/once", "brand_once"}
+             {"Struo", "/en/guides/features/previews/struo", "brand_once"}
            ]
 
     assert Enum.map(run.items, &{&1.label, &1.slug}) == [
@@ -121,7 +121,8 @@ defmodule Tuist.Docs.SidebarTest do
                "/en/guides/features/test-insights/rust",
                "/en/guides/features/test-insights/flaky-tests/rust",
                "/en/guides/features/test-sharding/rust",
-               "/en/guides/features/test-code-coverage/rust"
+               "/en/guides/features/test-code-coverage/rust",
+               "/en/guides/features/selective-testing/rust"
              ])
   end
 
@@ -216,6 +217,39 @@ defmodule Tuist.Docs.SidebarTest do
     assert Sidebar.category_for_slug("/ko/guides/install-tuist") == "Guides"
     assert Sidebar.category_for_slug("/en/guides/get-started/ask") == "Guides"
     assert Sidebar.category_for_slug("/en/not-in-the-sidebar") == "Docs"
+  end
+
+  @tag :locale
+  test "localized Struo navigation prefers current translations while keeping Once pages accessible" do
+    paths = [
+      "get-started/struo-project",
+      "features/cache/struo",
+      "features/build-insights/struo",
+      "features/test-insights/struo",
+      "features/test-insights/flaky-tests/struo",
+      "features/test-sharding/struo",
+      "features/runners/struo",
+      "features/previews/struo"
+    ]
+
+    for locale <- ~w(ja es) do
+      slugs = collect_slugs(Sidebar.tree_for_tab(:guides, locale))
+
+      for path <- paths do
+        slug = "/#{locale}/guides/#{path}"
+        assert slug in slugs
+        assert %{slug: ^slug} = Docs.get_page(slug)
+
+        legacy_slug = String.replace(slug, "struo", "once")
+        refute legacy_slug in slugs
+        assert %{slug: ^legacy_slug} = Docs.get_page(legacy_slug)
+      end
+    end
+
+    # Without either translation, keep the current name for the English fallback.
+    assert "/untranslated/guides/get-started/struo-project" in collect_slugs(
+             Sidebar.tree_for_tab(:guides, "untranslated")
+           )
   end
 
   defp collect_slugs(groups) do

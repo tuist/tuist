@@ -22,7 +22,7 @@ const lvmMigrationNodeAnnotation = "tuist.dev/kura-lvm-migrate"
 // own host is selected, and one whose pod the new template can no longer place
 // is rebuilt on its own (lvmLegacyReplicaStranded).
 func (r *KuraInstanceReconciler) lvmMigrationTemplateHeld(ctx context.Context, instance *kurav1.KuraInstance) (bool, error) {
-	if diskResource(instance) != kuraDiskResource || fencedServing(instance) {
+	if diskResource(instance) != kuraDiskResource {
 		return false, nil
 	}
 	replacements, _, err := r.dataVolumesToReplace(ctx, instance, storageQuantity(instance))
@@ -156,6 +156,13 @@ func lvmHeldTemplate(instance *kurav1.KuraInstance, sts *appsv1.StatefulSet) *ku
 	held.Spec.DiskResource = ""
 	if request := kuraDiskRequest(sts.Spec.Template.Spec, kuraDiskResource); !request.IsZero() {
 		held.Spec.DiskResource = string(kuraDiskResource)
+	}
+	// Replica placement is held with the storage: no volume can be rebuilt
+	// while the migration holds, so a spread the template does not already
+	// require cannot move a colocated standby, and requiring it would leave
+	// the next pod it rolls Pending beside its sibling's pinned volume.
+	if affinity := sts.Spec.Template.Spec.Affinity; affinity == nil || affinity.PodAntiAffinity == nil || len(affinity.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution) == 0 {
+		held.Spec.ReplicaSpreadTopologyKey = ""
 	}
 	return held
 }

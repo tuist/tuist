@@ -30,6 +30,16 @@ var archivedFiles = []string{"config.json", "nvram.bin", "overlay.asif"}
 // 31 minutes for an archive.
 const archiveTimeout = 30 * time.Minute
 
+// A restore is on a waiting session's path and a rack Mac has the memory and
+// the 10G link for it: on 2026-12-01 one fetched 248 MB/s from account
+// storage over 8 streams and 415 MB/s over 32 (256 MiB of segments), and
+// decoded 409 MB/s with one zstd goroutine and 643 MB/s with one per CPU.
+// Restores ran at 77 to 124 MB/s with sandboxd's defaults.
+func init() {
+	archive.DownloadStreams = 32
+	archive.DecoderConcurrency = 0
+}
+
 var (
 	ErrNotArchivable      = errors.New("sandbox is not archivable")
 	ErrArchiveInterrupted = errors.New("archive interrupted by a resume or delete")
@@ -177,6 +187,28 @@ func (t *TartRuntime) restore(ctx context.Context, r *Record) error {
 	return err
 }
 
+// PrepareRestore pulls the earlier image an archive of template made on tag
+// needs, outside the host gate (Manager.Create). Holding images keeps
+// collectImages from deleting it mid-pull. A collection between this and the
+// clone only means cloneArchived pulls it again; an archive this host cannot
+// restore is left for cloneArchived to refuse.
+func (t *TartRuntime) PrepareRestore(ctx context.Context, template, tag string) error {
+	t.images.RLock()
+	defer t.images.RUnlock()
+	current, ok := t.Templates.Image(template)
+	if !ok {
+		return nil
+	}
+	image, err := restoreImage(current, tag)
+	if err != nil || image == current {
+		return nil
+	}
+	if err := ensureImage(ctx, t.Client, t.CIStore, image, current); err != nil {
+		return fmt.Errorf("preparing archived image %s: %w", image, err)
+	}
+	return nil
+}
+
 // cloneArchived clones the image an archive was made on into vm, then puts
 // the archived files in place of the clone's: the VM a restore boots and a
 // disk snapshot copy keeps. It answers the archive's header, the image and
@@ -186,6 +218,13 @@ func (t *TartRuntime) cloneArchived(ctx context.Context, c *tart.Client, vm, tem
 	if src.URL == "" || src.Bytes <= 0 || src.SHA256 == "" {
 		return header, "", false, errors.New("from_archive needs a URL, a size and a checksum")
 	}
+	t.images.RLock()
+	cloned := false
+	defer func() {
+		if !cloned {
+			t.images.RUnlock()
+		}
+	}()
 	current, ok := t.Templates.Image(template)
 	if !ok {
 		return header, "", false, fmt.Errorf("%w: the host has no template %s", ErrArchiveMismatch, template)
@@ -197,14 +236,17 @@ func (t *TartRuntime) cloneArchived(ctx context.Context, c *tart.Client, vm, tem
 	// The overlay holds only the blocks the session wrote, so it needs the
 	// exact image it was cloned from. A release since then moved the
 	// template on; the old image comes from the CI store or the registry,
-	// where its base chunks are usually shared with the current one, and
-	// stays in the sandbox store for the next restore.
+	// where it usually shares the current one's base, so only its overlay
+	// is pulled. collectImages removes it again once nothing uses it.
 	if image != current {
-		if err := ensureImage(ctx, t.Client, t.CIStore, image); err != nil {
+		if err := ensureImage(ctx, t.Client, t.CIStore, image, current); err != nil {
 			return header, "", false, fmt.Errorf("preparing archived image %s: %w", image, err)
 		}
 	}
-	if err := c.Clone(ctx, image, vm); err != nil {
+	err = c.Clone(ctx, image, vm)
+	cloned = true
+	t.images.RUnlock()
+	if err != nil {
 		return header, "", false, err
 	}
 	dir := filepath.Join(c.HomeDir, "vms", vm)

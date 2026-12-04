@@ -2,7 +2,7 @@
 {
   "title": "Telemetría",
   "titleTemplate": ":title | Autoalojamiento | Servidor | Guías | Tuist",
-  "description": "Monitoriza tu servidor de Tuist con métricas de Prometheus, trazas de OpenTelemetry y reenvío de registros."
+  "description": "Supervisa tu servidor de Tuist con métricas de Prometheus, trazas de OpenTelemetry y reenvío de registros."
 }
 ---
 # Telemetría {#telemetry}
@@ -11,7 +11,7 @@ Tuist ofrece tres señales de observabilidad complementarias: **métricas** (Pro
 
 ## Trazado distribuido (OpenTelemetry) {#opentelemetry}
 
-Tuist admite [OpenTelemetry](https://opentelemetry.io/) para el trazado distribuido. Cuando está habilitado, el servidor emite trazas para las solicitudes HTTP (Phoenix y Bandit), las consultas a la base de datos (Ecto), las llamadas HTTP salientes (Finch) y el procesamiento de mensajes de Broadway. Estas trazas te permiten comprender la latencia de las solicitudes, identificar consultas lentas y seguir las solicitudes entre servicios.
+Tuist admite [OpenTelemetry](https://opentelemetry.io/) para el trazado distribuido. Cuando está habilitado, el servidor emite trazas para solicitudes HTTP (Phoenix y Bandit), consultas a la base de datos (Ecto), llamadas HTTP salientes (Finch) y procesamiento de mensajes de Broadway. Estas trazas te permiten comprender la latencia de las solicitudes, identificar consultas lentas y seguir las solicitudes entre servicios.
 
 ### Configuración {#opentelemetry-configuration}
 
@@ -21,7 +21,7 @@ Establece la siguiente variable de entorno para habilitar la exportación de tra
 | --- | --- | --- | --- | --- |
 | `TUIST_OTEL_EXPORTER_OTLP_ENDPOINT` | El extremo gRPC de un recopilador de OpenTelemetry (por ejemplo, Grafana Alloy, Jaeger o cualquier recopilador compatible con OTLP) | No | | `http://localhost:4317` |
 
-Cuando esta variable no está definida, el trazado está deshabilitado y no añade sobrecarga.
+Cuando esta variable no está establecida, el trazado está deshabilitado y no añade sobrecarga.
 
 ### Bibliotecas instrumentadas {#opentelemetry-instrumented-libraries}
 
@@ -33,7 +33,7 @@ Las siguientes bibliotecas se instrumentan automáticamente cuando el trazado es
 - **Finch**: spans de solicitudes HTTP salientes del cliente
 - **Broadway**: spans de la canalización de procesamiento de mensajes
 
-### Ejemplo de configuración con Grafana Alloy {#opentelemetry-alloy-example}
+### Configuración de ejemplo con Grafana Alloy {#opentelemetry-alloy-example}
 
 Si usas [Grafana Alloy](https://grafana.com/docs/alloy/latest/) como recopilador, configúralo para recibir trazas OTLP y reenviarlas a tu backend de trazado (por ejemplo, Grafana Cloud Tempo):
 
@@ -60,9 +60,9 @@ Tuist puede reenviar los registros de la aplicación a un extremo compatible con
 | --- | --- | --- | --- | --- |
 | `TUIST_LOKI_URL` | La URL base de un extremo de API push compatible con Loki | No | | `http://localhost:3100` |
 
-Cuando esta variable no está definida, el reenvío de registros está deshabilitado.
+Cuando esta variable no está establecida, el reenvío de registros está deshabilitado.
 
-### Ejemplo de configuración con Grafana Alloy {#log-forwarding-alloy-example}
+### Configuración de ejemplo con Grafana Alloy {#log-forwarding-alloy-example}
 
 Grafana Alloy puede actuar como un relé local de registros usando su componente [`loki.source.api`](https://grafana.com/docs/alloy/latest/reference/components/loki/loki.source.api/):
 
@@ -95,9 +95,9 @@ También puedes apuntar `TUIST_LOKI_URL` directamente a una instancia de Loki si
 
 Puedes ingerir las métricas recopiladas por el servidor de Tuist usando [Prometheus](https://prometheus.io/) y una herramienta de visualización como [Grafana](https://grafana.com/) para crear un panel personalizado adaptado a tus necesidades. Las métricas de Prometheus se sirven a través del extremo `/metrics` en el puerto 9091. El [scrape_interval](https://prometheus.io/docs/introduction/first_steps/#configuring-prometheus) de Prometheus debe configurarse en menos de 10_000 segundos (recomendamos 30 segundos para equilibrar la observabilidad con los costes de ingesta de métricas).
 
-## Monitorización de usuarios reales {#real-user-monitoring}
+## Monitoreo de usuarios reales {#real-user-monitoring}
 
-Tuist puede informar del rendimiento del navegador desde el sitio de marketing, la documentación y el panel usando el SDK web de [Grafana Faro](https://grafana.com/oss/faro/), que está incluido en el JavaScript servido. Captura las Core Web Vitals (incluido Largest Contentful Paint), errores no capturados y vistas de página, y los envía a un [receptor de Faro](https://grafana.com/docs/alloy/latest/reference/components/faro/faro.receiver/) que ejecutes; por ejemplo, el componente `faro.receiver` en Grafana Alloy, que reenvía los datos a Loki y Tempo.
+Tuist puede informar sobre el rendimiento del navegador desde el sitio de marketing, la documentación y el panel usando el SDK web de [Grafana Faro](https://grafana.com/oss/faro/), que está incluido en el JavaScript servido. Captura las Core Web Vitals (incluido Largest Contentful Paint), errores no capturados y vistas de página, y los envía a un [receptor de Faro](https://grafana.com/docs/alloy/latest/reference/components/faro/faro.receiver/) que ejecutes, por ejemplo, el componente `faro.receiver` en Grafana Alloy, que reenvía a Loki y Tempo.
 
 ### Configuración {#real-user-monitoring-configuration}
 
@@ -106,7 +106,7 @@ Tuist puede informar del rendimiento del navegador desde el sitio de marketing, 
 | `TUIST_FARO_COLLECTOR_URL` | URL a la que el navegador envía las cargas de Faro | No | | `/-/faro` |
 
 > [!NOTE]
-> La monitorización de usuarios reales solo está habilitada cuando `TUIST_FARO_COLLECTOR_URL` está definida. Sin ella, no se recopila telemetría del navegador ni se carga ningún script de terceros.
+> El monitoreo de usuarios reales solo está habilitado cuando `TUIST_FARO_COLLECTOR_URL` está establecida. Sin ella, no se recopila telemetría del navegador ni se carga ningún script de terceros.
 
 Una ruta del mismo origen como `/-/faro` evita solicitudes entre orígenes y mantiene sin cambios la Política de Seguridad de Contenido del navegador. Apúntala a tu receptor de Faro a través de tu ingress.
 
@@ -114,27 +114,27 @@ Una ruta del mismo origen como `/-/faro` evita solicitudes entre orígenes y man
 
 - **Métricas web**: LCP, CLS, INP, FCP y TTFB, capturadas automáticamente por el navegador
 - **Vistas de página**: registradas al cargar y durante la navegación de Phoenix LiveView
-- **Vistas**: cada carga incluye la sección que la generó: `marketing`, `docs`, `dashboard` o `api-docs`
+- **Vistas**: cada carga lleva la sección que la produjo: `marketing`, `docs`, `dashboard` o `api-docs`
 - **Errores**: excepciones no capturadas y rechazos de promesas no manejados
 
 ### Consideraciones de privacidad {#real-user-monitoring-privacy}
 
 - No se adjunta identidad de usuario: las cargas no incluyen ID de usuario, correo electrónico ni cuenta
 - Las sesiones no se persisten entre visitas, por lo que no se escribe nada en el almacenamiento del navegador
-- La captura de la consola está desactivada, por lo que la salida de los registros de la aplicación nunca se envía desde el navegador
+- La captura de la consola está desactivada, por lo que la salida de registros de la aplicación nunca se envía desde el navegador
 
 ## Métricas de Elixir {#elixir-metrics}
 
-De forma predeterminada incluimos métricas del runtime de Elixir, BEAM, Elixir y algunas de las bibliotecas que usamos. Estas son algunas de las métricas que puedes esperar ver:
+Por defecto incluimos métricas del runtime de Elixir, BEAM, Elixir y algunas de las bibliotecas que usamos. A continuación se muestran algunas de las métricas que puedes esperar ver:
 
-- [Application](https://hexdocs.pm/prom_ex/PromEx.Plugins.Application.html)
+- [Aplicación](https://hexdocs.pm/prom_ex/PromEx.Plugins.Application.html)
 - [BEAM](https://hexdocs.pm/prom_ex/PromEx.Plugins.Beam.html)
 - [Phoenix](https://hexdocs.pm/prom_ex/PromEx.Plugins.Phoenix.html)
 - [Phoenix LiveView](https://hexdocs.pm/prom_ex/PromEx.Plugins.PhoenixLiveView.html)
 - [Ecto](https://hexdocs.pm/prom_ex/PromEx.Plugins.Ecto.html)
 - [Oban](https://hexdocs.pm/prom_ex/PromEx.Plugins.Oban.html)
 
-Te recomendamos consultar esas páginas para saber qué métricas están disponibles y cómo usarlas.
+Te recomendamos revisar esas páginas para saber qué métricas están disponibles y cómo usarlas.
 
 ## Métricas de ejecuciones {#runs-metrics}
 
@@ -149,7 +149,7 @@ El número total de ejecuciones de Tuist.
 | Etiqueta | Descripción |
 |--- | ---- |
 | `name` | El nombre del comando `tuist` que se ejecutó, como `build`, `test`, etc. |
-| `is_ci` | Un valor booleano que indica si el ejecutor era un entorno de CI o la máquina de un desarrollador. |
+| `is_ci` | Un booleano que indica si el ejecutor era una CI o la máquina de un desarrollador. |
 | `status` | `0` en caso de `success`, `1` en caso de `failure`. |
 
 ### `tuist_runs_duration_milliseconds` (histograma) {#tuist_runs_duration_milliseconds-histogram}
@@ -161,7 +161,7 @@ La duración total de cada ejecución de tuist en milisegundos.
 | Etiqueta | Descripción |
 |--- | ---- |
 | `name` | El nombre del comando `tuist` que se ejecutó, como `build`, `test`, etc. |
-| `is_ci` | Un valor booleano que indica si el ejecutor era un entorno de CI o la máquina de un desarrollador. |
+| `is_ci` | Un booleano que indica si el ejecutor era una CI o la máquina de un desarrollador. |
 | `status` | `0` en caso de `success`, `1` en caso de `failure`. |
 
 ## Métricas de caché {#cache-metrics}
@@ -188,25 +188,25 @@ El número de bytes subidos a la caché binaria.
 
 ### `tuist_cache_downloads_total` (contador) {#tuist_cache_downloads_total-counter}
 
-El número de descargas desde la caché binaria.
+El número de descargas de la caché binaria.
 
 ### `tuist_cache_downloaded_bytes` (suma) {#tuist_cache_downloaded_bytes-sum}
 
-El número de bytes descargados desde la caché binaria.
+El número de bytes descargados de la caché binaria.
 
 ---
 
-## Métricas de previsualizaciones {#previews-metrics}
+## Métricas de Previews {#previews-metrics}
 
-Un conjunto de métricas relacionadas con la función de previsualizaciones.
+Un conjunto de métricas relacionadas con la funcionalidad de Previews.
 
 ### `tuist_previews_uploads_total` (suma) {#tuist_previews_uploads_total-counter}
 
-El número total de previsualizaciones subidas.
+El número total de Previews subidos.
 
 ### `tuist_previews_downloads_total` (suma) {#tuist_previews_downloads_total-counter}
 
-El número total de previsualizaciones descargadas.
+El número total de Previews descargados.
 
 ---
 
@@ -220,7 +220,7 @@ Un conjunto de métricas relacionadas con el almacenamiento de artefactos en un 
 
 ### `tuist_storage_get_object_size_size_bytes` (histograma) {#tuist_storage_get_object_size_size_bytes-histogram}
 
-El tamaño (en bytes) de un objeto obtenido desde el almacenamiento remoto.
+El tamaño (en bytes) de un objeto obtenido del almacenamiento remoto.
 
 #### Etiquetas {#tuist-storage-get-object-size-size-bytes-tags}
 
@@ -303,7 +303,7 @@ La duración (en milisegundos) de obtener un objeto como cadena desde el almacen
 |--- | ---- |
 | `object_key` | La clave de búsqueda del objeto en el almacenamiento remoto. |
 
-### `tuist_storage_get_object_as_string_count` (conteo) {#tuist_storage_get_object_as_string_count-count}
+### `tuist_storage_get_object_as_string_count` (contador) {#tuist_storage_get_object_as_string_count-count}
 
 El número de veces que se obtuvo un objeto como cadena desde el almacenamiento remoto.
 
@@ -324,7 +324,7 @@ La duración (en milisegundos) de comprobar la existencia de un objeto en el alm
 |--- | ---- |
 | `object_key` | La clave de búsqueda del objeto en el almacenamiento remoto. |
 
-### `tuist_storage_check_object_existence_count` (conteo) {#tuist_storage_check_object_existence_count-count}
+### `tuist_storage_check_object_existence_count` (contador) {#tuist_storage_check_object_existence_count-count}
 
 El número de veces que se comprobó la existencia de un objeto en el almacenamiento remoto.
 
@@ -345,7 +345,7 @@ La duración (en milisegundos) de generar una URL prefirmada de descarga para un
 | `object_key` | La clave de búsqueda del objeto en el almacenamiento remoto. |
 
 
-### `tuist_storage_generate_download_presigned_url_count` (conteo) {#tuist_storage_generate_download_presigned_url_count-count}
+### `tuist_storage_generate_download_presigned_url_count` (contador) {#tuist_storage_generate_download_presigned_url_count-count}
 
 El número de veces que se generó una URL prefirmada de descarga para un objeto en el almacenamiento remoto.
 
@@ -367,7 +367,7 @@ La duración (en milisegundos) de generar una URL prefirmada de subida de parte 
 | `part_number` | El número de parte del objeto que se está subiendo. |
 | `upload_id` | El ID de subida de la subida multiparte. |
 
-### `tuist_storage_multipart_generate_upload_part_presigned_url_count` (conteo) {#tuist_storage_multipart_generate_upload_part_presigned_url_count-count}
+### `tuist_storage_multipart_generate_upload_part_presigned_url_count` (contador) {#tuist_storage_multipart_generate_upload_part_presigned_url_count-count}
 
 El número de veces que se generó una URL prefirmada de subida de parte para un objeto en el almacenamiento remoto.
 
@@ -391,7 +391,7 @@ La duración (en milisegundos) de completar una subida al almacenamiento remoto.
 | `upload_id` | El ID de subida de la subida multiparte. |
 
 
-### `tuist_storage_multipart_complete_upload_count` (conteo) {#tuist_storage_multipart_complete_upload_count-count}
+### `tuist_storage_multipart_complete_upload_count` (contador) {#tuist_storage_multipart_complete_upload_count-count}
 
 El número total de veces que se completó una subida al almacenamiento remoto.
 
@@ -448,7 +448,7 @@ El número total de usuarios.
 
 Un conjunto de métricas relacionadas con la conexión a la base de datos.
 
-Las métricas del pool de repositorios se muestrean internamente cada 100 ms y luego se exponen a Prometheus en `/metrics`. Las métricas de `last_value` que aparecen más abajo muestran el estado más reciente del pool en el momento del muestreo. Las métricas de presión que aparecen más adelante son sumas derivadas de esas muestras de 100 ms, lo que facilita detectar ventanas cortas de saturación incluso cuando se recuperan antes del siguiente muestreo.
+Las métricas del pool de repositorios se muestrean internamente cada 100 ms y luego se exponen a Prometheus en `/metrics`. Las métricas `last_value` siguientes muestran el estado más reciente del pool en el momento del sondeo. Las métricas de presión que aparecen más abajo son sumas derivadas de esas muestras de 100 ms, lo que facilita detectar ventanas cortas de saturación incluso cuando se recuperan antes del siguiente sondeo.
 
 ### `tuist_repo_pool_checkout_queue_length` (último_valor) {#tuist_repo_pool_checkout_queue_length-last_value}
 
@@ -463,7 +463,7 @@ El número de consultas a la base de datos que están en cola esperando ser asig
 
 ### `tuist_repo_pool_ready_conn_count` (último_valor) {#tuist_repo_pool_ready_conn_count-last_value}
 
-El número de conexiones a la base de datos que están listas para ser asignadas a una consulta de base de datos.
+El número de conexiones a la base de datos que están listas para ser asignadas a una consulta.
 
 #### Etiquetas {#tuist_repo_pool_ready_conn_count-tags}
 

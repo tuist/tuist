@@ -11,6 +11,7 @@ defmodule TuistWeb.GradleOverviewLive do
   alias Tuist.Tests.Analytics, as: TestsAnalytics
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.PublicOverviewCache
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @doc """
@@ -110,7 +111,7 @@ defmodule TuistWeb.GradleOverviewLive do
           value: value,
           itemStyle: %{color: color},
           date: run.ran_at,
-          url: ~p"/#{project.account.name}/#{project.name}/tests/test-runs/#{run.id}"
+          url: TestRunLive.href(project.account, project, run.id, "/#{project.account.name}/#{project.name}")
         }
       end)
 
@@ -162,7 +163,11 @@ defmodule TuistWeb.GradleOverviewLive do
   defp analytics_trend_label("last-7-days"), do: dgettext("dashboard_gradle", "since last week")
   defp analytics_trend_label("last-12-months"), do: dgettext("dashboard_gradle", "since last year")
   defp analytics_trend_label("custom"), do: dgettext("dashboard_gradle", "since last period")
-  defp analytics_trend_label(_), do: dgettext("dashboard_gradle", "since last month")
+
+  defp analytics_trend_label(preset) when preset in [nil, "last-30-days"],
+    do: dgettext("dashboard_gradle", "since last month")
+
+  defp analytics_trend_label(_), do: dgettext("dashboard_gradle", "since last period")
 
   defp environment_label("any"), do: dgettext("dashboard_gradle", "Any")
   defp environment_label("local"), do: dgettext("dashboard_gradle", "Local")

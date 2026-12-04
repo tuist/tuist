@@ -1,0 +1,137 @@
+name: Server Production Stage
+
+# The production stage of the production cascade (server-production-deployment.yml):
+# the server deploy and then remote execution, for both the standard and the
+# hotfix leg. The cascade calls it under one production lock, so no job of a
+# newer run touches production while an older run is in any of these, and a
+# manual production dispatch of server-deployment.yml waits for the same lock.
+
+on:
+  workflow_call:
+    inputs:
+      commit_sha:
+        required: true
+        type: string
+      image_tag:
+        required: true
+        type: string
+      codebase_search_image_tag:
+        required: true
+        type: string
+      registry_image_tag:
+        required: true
+        type: string
+      sandbox_template_image_tag:
+        required: true
+        type: string
+      sandboxd_image_tag:
+        required: true
+        type: string
+      xcresult_processor_release_digest:
+        required: true
+        type: string
+      install_platform:
+        required: true
+        type: boolean
+      install_observability:
+        required: true
+        type: boolean
+      install_tailscale_operator:
+        required: true
+        type: boolean
+    outputs:
+      macos_line_probes:
+        description: JSON array of the macOS catalog lines the deploy moved, for runner-image-line-probes.yml
+        value: ${{ jobs.production.outputs.macos_line_probes }}
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+  GITHUB_TOKEN: ${{ github.token }}
+  TUIST_ENABLE_CACHING: "true"
+  MISE_GITHUB_ATTESTATIONS: 0
+  # Skip mise's SLSA provenance verification for github-backend tools only.
+  # The verification resolves the release through
+  # api.github.com/repos/<owner>/<repo>/releases/tags/<tag>, which mise.lock
+  # cannot replace: the lockfile only supplies the download URL, and mise
+  # already prefers that CDN URL over url_api. So this API call is the last
+  # one standing on the install path, and it 403s once the shared deploy
+  # token's 5000/hr budget is spent across a fan-out - failing the install of
+  # `github:endevco/aube` and `github:pomerium/cli`, which every job here
+  # picks up from the merged root toolset. Aqua-backend SLSA stays ON:
+  # mise.lock records slsa provenance for aqua tools (e.g. getsops/sops), and
+  # disabling it trips mise's downgrade-attack guard. Same setting as
+  # server.yml and server-deployment.yml.
+  MISE_GITHUB_SLSA: 0
+  # Used by the production deploy cascade's build job.
+  REGISTRY: ghcr.io
+  IMAGE_NAME: tuist/tuist
+
+jobs:
+  # Runs inside the stage's lock. Runs reach it in push order almost always,
+  # but a run whose builds were slower can arrive after a newer one; this
+  # keeps it from deploying an older commit over the newer one. A hotfix that
+  # overtook an older run is the usual case.
+  order:
+    name: Deploy only commits newer than the last
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      proceed: ${{ steps.guard.outputs.proceed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ inputs.commit_sha }}
+        run: bash .github/scripts/cascade-order-guard.sh "Deploy to tuist"
+
+  production:
+    needs: order
+    if: needs.order.outputs.proceed == 'true'
+    # See server-canary-stage.yml: grant the callee's full permission union.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/server-deployment.yml
+    with:
+      environment: production
+      commit_sha: ${{ inputs.commit_sha }}
+      image_tag: ${{ inputs.image_tag }}
+      kura_controller_image_tag: ${{ inputs.image_tag }}
+      codebase_search_image_tag: ${{ inputs.codebase_search_image_tag }}
+      registry_image_tag: ${{ inputs.registry_image_tag }}
+      sandbox_template_image_tag: ${{ inputs.sandbox_template_image_tag }}
+      sandboxd_image_tag: ${{ inputs.sandboxd_image_tag }}
+      xcresult_processor_release_digest: ${{ inputs.xcresult_processor_release_digest }}
+      install_platform: ${{ inputs.install_platform }}
+      install_observability: ${{ inputs.install_observability }}
+      install_tailscale_operator: ${{ inputs.install_tailscale_operator }}
+    secrets: inherit
+
+  # Remote execution is its own Helm release. It runs after production so the
+  # runners controller that recognises its workers is already deployed, and
+  # reuses the template and sandboxd images that deploy published. It is a
+  # no-op while values-managed-production.yaml says `enabled: false`.
+  remote-execution:
+    name: Remote execution (production)
+    needs: production
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/remote-execution-deployment.yml
+    with:
+      environment: production
+      commit_sha: ${{ inputs.commit_sha }}
+      template_image_tag: ${{ inputs.sandbox_template_image_tag }}
+      sandboxd_image_tag: ${{ inputs.sandboxd_image_tag }}
+    secrets: inherit

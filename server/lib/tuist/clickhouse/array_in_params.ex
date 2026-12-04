@@ -19,6 +19,11 @@ defmodule Tuist.ClickHouse.ArrayInParams do
   A single array parameter is still subject to `http_max_field_value_size`
   (128 KiB), which caps a list at roughly 3,000 UUIDs or 10,000 integers.
   Queries over lists that can grow past that must chunk them.
+
+  It also sends the parameters of every query, Ecto-built or raw, in a
+  `multipart/form-data` body instead of the URL. URL-encoded, a parameter near
+  that cap exceeds the request-line limits of proxies in front of ClickHouse,
+  such as Envoy's 60 KiB `max_request_headers_kb` in Istio meshes.
   """
 
   alias Ecto.Query.BooleanExpr
@@ -29,7 +34,22 @@ defmodule Tuist.ClickHouse.ArrayInParams do
   defmacro __using__(_opts) do
     quote do
       @impl Ecto.Repo
-      def prepare_query(_operation, query, opts), do: {Tuist.ClickHouse.ArrayInParams.rewrite(query), opts}
+      def prepare_query(_operation, query, opts),
+        do: {Tuist.ClickHouse.ArrayInParams.rewrite(query), Keyword.put_new(opts, :multipart, true)}
+
+      # `query/3` and `query!/3` only exist once the adapter's own
+      # `__before_compile__` has run.
+      @before_compile Tuist.ClickHouse.ArrayInParams
+    end
+  end
+
+  defmacro __before_compile__(_env) do
+    quote do
+      defoverridable query: 1, query: 2, query: 3, query!: 1, query!: 2, query!: 3
+
+      def query(sql, params \\ [], opts \\ []), do: super(sql, params, Keyword.put_new(opts, :multipart, true))
+
+      def query!(sql, params \\ [], opts \\ []), do: super(sql, params, Keyword.put_new(opts, :multipart, true))
     end
   end
 

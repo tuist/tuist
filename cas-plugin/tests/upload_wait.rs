@@ -1,6 +1,6 @@
-//! The wire half of synchronous uploads: a compiler's put asks the proxy to
-//! publish its record and waits for the answer. The unit tests cover when the
-//! proxy waits; this one covers the answers a plugin acts on. A proxy that took
+//! Compatibility with older plugins that wait for synchronous uploads.
+//! Current plugins queue uploads in the background, but the proxy must still
+//! answer older clients. A proxy that took
 //! the record answers either way and the put is done. A proxy that could not take
 //! it (none listening, or one older than the op) has to read as an error, because
 //! that is what makes the plugin fall back to an ordinary PUBLISH instead of

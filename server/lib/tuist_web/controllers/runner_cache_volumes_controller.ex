@@ -70,6 +70,28 @@ defmodule TuistWeb.RunnerCacheVolumesController do
     end
   end
 
+  # The cache-signing grant for the job the pod actually executes, asked by the
+  # node agent for the job-started hook. 404: the job gets none (a fork's).
+  def grant(conn, params) do
+    with :ok <- authenticate(conn),
+         {:ok, grant} <- CacheVolumes.cache_grant(params) do
+      conn |> put_resp_header("cache-control", "no-store") |> json(%{cache_signing_grant: grant})
+    else
+      {:error, :pending} ->
+        conn
+        |> put_resp_header("cache-control", "no-store")
+        |> put_resp_header("retry-after", "1")
+        |> put_status(425)
+        |> json(%{error: "job execution pending"})
+
+      {:error, :untrusted} ->
+        conn |> put_resp_header("cache-control", "no-store") |> put_status(:not_found) |> json(%{error: "no grant"})
+
+      _ ->
+        conn |> put_status(:forbidden) |> json(%{error: "cache grant unavailable"})
+    end
+  end
+
   # A job's GitHub Actions OIDC token, forwarded by the node agent from the
   # job-started hook, binding the pod's session to the job it names.
   def execution(conn, params) do

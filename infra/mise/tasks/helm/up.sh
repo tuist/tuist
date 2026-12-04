@@ -17,14 +17,11 @@ PLATFORM="linux/$(uname -m | sed 's/x86_64/amd64/' | sed 's/aarch64/arm64/')"
 
 if [ "${usage_remote:-}" = "true" ]; then
     SERVER_REPO="ghcr.io/tuist/tuist"
-    CACHE_REPO="ghcr.io/tuist/cache"
     IMAGE_TAG="${usage_version}"
     echo "==> Pulling remote images for ${PLATFORM}..."
     docker pull --platform "$PLATFORM" "${SERVER_REPO}:${IMAGE_TAG}"
-    docker pull --platform "$PLATFORM" "${CACHE_REPO}:${IMAGE_TAG}"
 else
     SERVER_REPO="tuist-server"
-    CACHE_REPO="tuist-cache"
     IMAGE_TAG="latest"
 
     echo "==> Building images locally..."
@@ -40,19 +37,16 @@ fi
 
 echo "==> Loading images into kind..."
 if [ "${usage_remote:-}" = "true" ]; then
-    kind load docker-image "${SERVER_REPO}:${IMAGE_TAG}" "${CACHE_REPO}:${IMAGE_TAG}" --name "$CLUSTER_NAME"
+    kind load docker-image "${SERVER_REPO}:${IMAGE_TAG}" --name "$CLUSTER_NAME"
 else
-    kind load docker-image tuist-server:latest tuist-cache:latest --name "$CLUSTER_NAME"
+    kind load docker-image tuist-server:latest --name "$CLUSTER_NAME"
 fi
 
 HELM_ARGS=(
     --set "server.image.repository=${SERVER_REPO}"
     --set "server.image.tag=${IMAGE_TAG}"
-    --set "cache.image.repository=${CACHE_REPO}"
-    --set "cache.image.tag=${IMAGE_TAG}"
     --set "server.license.key=${usage_license}"
     --set "server.appUrl=http://localhost:8080"
-    --set "server.cacheEndpointUrl=http://localhost:8090"
 )
 
 if [ "${usage_observability:-}" = "true" ]; then
@@ -81,8 +75,6 @@ sleep 1
 echo "==> Starting port-forwards..."
 kubectl port-forward svc/${RELEASE_NAME}-tuist-server 8080:80 &>/dev/null &
 echo "    Server  → http://localhost:8080"
-kubectl port-forward svc/${RELEASE_NAME}-tuist-cache 8090:80 &>/dev/null &
-echo "    Cache   → http://localhost:8090"
 if [ "${usage_observability:-}" = "true" ]; then
     kubectl port-forward svc/${RELEASE_NAME}-tuist-grafana 3001:3000 &>/dev/null &
     echo "    Grafana → http://localhost:3001"

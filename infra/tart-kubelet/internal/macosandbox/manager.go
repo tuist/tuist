@@ -39,6 +39,9 @@ type Runtime interface {
 	Resume(context.Context, *Record) error
 	Pause(context.Context, *Record) error
 	Save(context.Context, *Record) error
+	// Shutdown resumes a resident paused VM, shuts its guest down cleanly
+	// and waits for its process to exit, leaving no checkpoint.
+	Shutdown(context.Context, *Record) error
 	// SaveDisks copies a fenced VM's disks into a disk snapshot, which
 	// creates with FromDiskSnapshot clone; DeleteDisks removes one.
 	SaveDisks(context.Context, *Record, string) (protocol.DiskSnapshotInfo, error)
@@ -115,6 +118,9 @@ type Record struct {
 	// archive carries no checkpoint, so only such a sandbox is archived, and only
 	// such a sandbox is saved as a disk snapshot.
 	DisksSynced bool `json:"disks_synced,omitempty"`
+	// ShutDown: a disk snapshot save shut the guest down (SaveDisks with
+	// shutdown), so the VM has no checkpoint and the sandbox cannot resume.
+	ShutDown bool `json:"shut_down,omitempty"`
 }
 
 // Warm VMs carry their own prefix: a host restart deletes the unclaimed ones
@@ -165,9 +171,24 @@ type Manager struct {
 	// Ready and booting warm VMs by Pod UID, and whether one is booting.
 	warm        map[types.UID]*warmVM
 	warmBooting bool
+	// The warm shapes reports last read per template, answered while the
+	// gate is held (warmShapes).
+	warmShapesMu   sync.Mutex
+	lastWarmShapes map[string][]string
 
 	cpuMu sync.Mutex
 	cpu   map[string]cpuReading
+
+	// PortRelay is the host:port the server dials with a port ticket
+	// (ports.go); empty disables port forwarding.
+	PortRelay string
+	portsMu   sync.Mutex
+	ports     map[string]portTicket
+	// reverse holds the connections reverse forwards announced, by the
+	// random ID the host gave each, until a ticket claims them.
+	reverse map[string]reverseConnection
+	// sessions holds resumable connections by ID (sessions.go).
+	sessions map[string]*portSession
 }
 
 // cpuReading integrates sampled guest CPU use into a monotonic total, the
@@ -301,6 +322,11 @@ func (m *Manager) begin(r *Record, op string) error {
 	return m.persist(r)
 }
 func (m *Manager) finish(r *Record, err error) error {
+	if errors.Is(err, errGuestBusy) {
+		// The guest refused before anything changed: the VM still runs.
+		r.Operation = ""
+		return errors.Join(err, m.persist(r))
+	}
 	if err != nil {
 		r.State = "error"
 		r.Error = err.Error()
@@ -339,7 +365,23 @@ func sameCreate(a, b protocol.CreateArgs) bool {
 	a.FromArchive, b.FromArchive = nil, nil
 	return a == b
 }
+
+// restorePreparer is a Runtime that fetches the image a restore clones before
+// the host gate is taken.
+type restorePreparer interface {
+	PrepareRestore(ctx context.Context, template, tag string) error
+}
+
 func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
+	// A restore of an archive made on an earlier image first pulls that image,
+	// which took 23 minutes on ber1 b03 on 2026-12-02. CI launches need the
+	// gate (LaunchGuard), so under it the host refused every CI runner that
+	// long. The pull reserves nothing; under the gate it is only a cache check.
+	if p, ok := m.Runtime.(restorePreparer); ok && a.FromArchive != nil {
+		if err := p.PrepareRestore(ctx, a.Template, a.TemplateTag); err != nil {
+			return err
+		}
+	}
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
 	if !validID(a.SandboxID) || a.VCPUs != 8 || (a.MemoryMB != 8192 && a.MemoryMB != 16384 && a.MemoryMB != 24576) || a.WorkspaceGB < 1 || a.WorkspaceGB > 100 {
@@ -384,13 +426,22 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 	if err := m.Capacity.Reserve(ctx, r); err != nil {
 		// No runtime side effect has happened yet. A failed reservation can be
 		// released without touching a VM, so queued CI is never blocked by it.
-		releaseErr := m.Capacity.Release(ctx, r)
-		r.State = "error"
-		r.Operation = ""
-		if releaseErr != nil {
+		if releaseErr := m.Capacity.Release(ctx, r); releaseErr != nil {
+			r.State = "error"
 			r.Operation = "release"
+			return m.finish(r, errors.Join(err, releaseErr))
 		}
-		return m.finish(r, errors.Join(err, releaseErr))
+		// Released, the refused create leaves nothing behind: the server's
+		// capacity wait places the same sandbox again, often on this host, and
+		// that create must start afresh instead of meeting this record.
+		if removeErr := removeJournal(filepath.Join(m.Root, a.SandboxID+".json")); removeErr != nil {
+			r.State = "error"
+			r.Operation = ""
+			return m.finish(r, errors.Join(err, removeErr))
+		}
+		delete(m.records, a.SandboxID)
+		m.publish()
+		return err
 	}
 	r.Resident = true // An uncertain start must retain its reservation.
 	if err := m.persist(r); err != nil {
@@ -448,6 +499,9 @@ func (m *Manager) resume(ctx context.Context, r *Record) error {
 	m.interruptArchive(r.SandboxID)
 	if r.Operation != "" || r.State == "error" {
 		return errors.New("sandbox requires reconciliation")
+	}
+	if r.ShutDown {
+		return errors.New("sandbox was shut down for a disk snapshot and cannot resume")
 	}
 	// A running VM already holds its charge; only a paused one asks for it.
 	if r.State == "running" {
@@ -509,8 +563,11 @@ func (m *Manager) Pause(ctx context.Context, id string) error {
 
 // SaveDisks saves a paused sandbox's disks as disk snapshot snapshotID. The
 // pause must have synced them. A resident VM is evicted first: Tart copies
-// only a stopped VM's disks, and its process may still hold writes.
-func (m *Manager) SaveDisks(ctx context.Context, sandboxID, snapshotID string) (protocol.DiskSnapshotInfo, error) {
+// only a stopped VM's disks, and its process may still hold writes. With
+// shutdown, a resident VM's guest is shut down cleanly instead, so the saved
+// disks hold unmounted file systems rather than ones a running guest synced;
+// the sandbox cannot resume afterwards.
+func (m *Manager) SaveDisks(ctx context.Context, sandboxID, snapshotID string, shutdown bool) (protocol.DiskSnapshotInfo, error) {
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
 	r, err := m.get(sandboxID)
@@ -524,7 +581,11 @@ func (m *Manager) SaveDisks(ctx context.Context, sandboxID, snapshotID string) (
 		return protocol.DiskSnapshotInfo{}, errors.New("sandbox is not paused with synced disks")
 	}
 	if r.Resident {
-		if err = m.evict(ctx, r); err != nil {
+		stop := m.evict
+		if shutdown {
+			stop = m.shutdown
+		}
+		if err = stop(ctx, r); err != nil {
 			return protocol.DiskSnapshotInfo{}, err
 		}
 		if r.Resident {
@@ -532,6 +593,29 @@ func (m *Manager) SaveDisks(ctx context.Context, sandboxID, snapshotID string) (
 		}
 	}
 	return m.Runtime.SaveDisks(ctx, r, snapshotID)
+}
+
+// shutdown stops a resident paused VM as evict does, but through a clean
+// guest shutdown and without a checkpoint, for SaveDisks.
+func (m *Manager) shutdown(ctx context.Context, r *Record) error {
+	if r.WorkerID != "" || r.HoldID != "" || m.active[r.SandboxID] > 0 {
+		return nil
+	}
+	if err := m.begin(r, "shutdown"); err != nil {
+		return err
+	}
+	if err := m.Runtime.Shutdown(ctx, r); err != nil {
+		return m.finish(r, err)
+	}
+	m.collectCheckout(r)
+	r.Resident = false
+	r.ShutDown = true
+	r.PID = 0
+	r.Instance = ""
+	if err := m.finish(r, nil); err != nil {
+		return err
+	}
+	return m.Capacity.Release(ctx, r)
 }
 
 // DeleteDisks removes a disk snapshot, waiting out a create cloning it.
@@ -601,6 +685,11 @@ func (m *Manager) evict(ctx context.Context, r *Record) error {
 		return err
 	}
 	if err := m.Runtime.Save(ctx, r); err != nil {
+		if errors.Is(err, errGuestBusy) {
+			// Like a worker, a command the guest still runs keeps the VM
+			// resident; look again after another idle grace.
+			r.IdleAt = time.Now().UTC()
+		}
 		return m.finish(r, err)
 	}
 	m.collectCheckout(r)
@@ -873,8 +962,20 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 func (m *Manager) Exec(ctx context.Context, a protocol.ExecArgs, out func(protocol.Stream)) (protocol.ExecResult, error) {
+	r, done, err := m.startGuestWork(ctx, a.SandboxID)
+	if err != nil {
+		return protocol.ExecResult{}, err
+	}
+	defer done()
+	return m.Runtime.Exec(ctx, r, a, out)
+}
+
+// startGuestWork resumes a paused sandbox and counts guest work on it until done, so
+// eviction waits for the work and the idle clock starts when it ends. It
+// returns a copy of the record for the runtime.
+func (m *Manager) startGuestWork(ctx context.Context, id string) (*Record, func(), error) {
 	m.Gate.Lock()
-	r, err := m.get(a.SandboxID)
+	r, err := m.get(id)
 	// Only a resume takes capacity, and resume asks for the grant. A running VM
 	// already holds its charge, so its commands work while CI holds the grant;
 	// eviction waits for them (active work).
@@ -886,22 +987,21 @@ func (m *Manager) Exec(ctx context.Context, a protocol.ExecArgs, out func(protoc
 	}
 	if err != nil {
 		m.Gate.Unlock()
-		return protocol.ExecResult{}, err
+		return nil, nil, err
 	}
-	m.active[a.SandboxID]++
+	m.active[id]++
 	copy := *r
 	m.Gate.Unlock()
-	defer func() {
+	return &copy, func() {
 		m.Gate.Lock()
 		defer m.Gate.Unlock()
-		m.active[a.SandboxID]--
-		if m.records[a.SandboxID] != r {
+		m.active[id]--
+		if m.records[id] != r {
 			return
 		}
 		r.IdleAt = time.Now().UTC()
 		_ = m.persist(r)
-	}()
-	return m.Runtime.Exec(ctx, &copy, a, out)
+	}, nil
 }
 func (m *Manager) Worker(ctx context.Context, id, action string, env map[string]string) (WorkerStatus, error) {
 	return m.worker(ctx, id, action, env, nil)

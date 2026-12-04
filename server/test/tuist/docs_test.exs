@@ -20,6 +20,167 @@ defmodule Tuist.DocsTest do
       assert page.body =~ "Install Tuist"
     end
 
+    test "exported onboarding links point at public documentation routes" do
+      page = Docs.get_page("/en/guides/get-started")
+
+      assert page.markdown =~ "](/en/docs/guides/install-tuist)"
+      refute page.markdown =~ "<.localized_link"
+    end
+
+    test "existing setup pages expose MCP provisioning and distinguish local build authentication" do
+      starting = Docs.get_page("/en/guides/get-started").markdown
+
+      for tool <- ~w(list_accounts create_organization list_projects create_project get_project connect_amp_workspace) do
+        assert starting =~ "`#{tool}`"
+      end
+
+      assert starting =~ "can_create_projects: true"
+      assert starting =~ "all current and future Tuist projects"
+      assert starting =~ "An MCP credential does not sign in local build tools"
+
+      for slug <- ["get-started/elixir-project", "install-hex-package"] do
+        markdown = Docs.get_page("/en/guides/" <> slug).markdown
+        assert markdown =~ ~s({:tuist_ex, "~> 1.1", runtime: false})
+        assert markdown =~ ~s(build_system: "mix")
+        assert markdown =~ "`create_project`"
+        refute markdown =~ "agentic-coding/onboarding"
+        refute markdown =~ ~s({:tuist_ex, "~> 0.)
+      end
+
+      mix_setup = Docs.get_page("/en/guides/get-started/elixir-project").markdown
+      assert mix_setup =~ "`list_mix_builds`"
+      assert mix_setup =~ "`get_mix_build`"
+      assert mix_setup =~ "`list_test_runs`"
+      assert mix_setup =~ "successful `mix test` proves the tests passed, not that Tuist accepted"
+
+      for {slug, build_system} <- [
+            {"existing-xcode-project", "xcode"},
+            {"generated-xcode-project", "xcode"},
+            {"gradle-project", "gradle"},
+            {"bazel-project", "bazel"},
+            {"rust-project", "cargo"},
+            {"struo-project", "once"}
+          ] do
+        markdown = Docs.get_page("/en/guides/get-started/" <> slug).markdown
+        assert markdown =~ ~s(build_system: "#{build_system}")
+        assert markdown =~ "/en/docs/guides/get-started#account-and-project"
+        assert markdown =~ "TUIST_TOKEN"
+      end
+
+      gradle = Docs.get_page("/en/guides/get-started/gradle-project").markdown
+      assert gradle =~ "neither browser login nor the Tuist CLI"
+      bazel = Docs.get_page("/en/guides/get-started/bazel-project").markdown
+      assert bazel =~ "Tuist CLI is still needed for setup and its credential helper"
+      generated = Docs.get_page("/en/guides/get-started/generated-xcode-project").markdown
+      assert generated =~ "--platform ios --no-server"
+      assert generated =~ "CLI scaffolding choice, not an MCP build-system value"
+    end
+
+    @tag :tmp_dir
+    test "exported component links preserve explicit locales, external URLs and code", %{tmp_dir: tmp_dir} do
+      source_path = Path.join(tmp_dir, "links.md")
+
+      File.write!(source_path, """
+      # Links
+
+      Español: <.localized_link locale="es" href="/guides/install-tuist">Install</.localized_link>.
+      <LocalizedLink to="https://example.com/docs">External</LocalizedLink>
+      `<.localized_link href="/example">Inline example</.localized_link>`
+
+      ~~~~html
+      <.localized_link href="/example">Fenced example</.localized_link>
+      ~~~~
+
+          <.localized_link href="/example">Indented example</.localized_link>
+      """)
+
+      page = Loader.load_page_source!({:page, source_path})
+
+      assert page.markdown =~ "Español: [Install](/es/docs/guides/install-tuist)"
+      assert page.markdown =~ "[External](https://example.com/docs)"
+
+      for label <- ["Inline", "Fenced", "Indented"] do
+        assert page.markdown =~ ~s(<.localized_link href="/example">#{label} example</.localized_link>)
+      end
+    end
+
+    @tag :tmp_dir
+    test "lists the pre-booted simulators of the deployed runner images", %{tmp_dir: tmp_dir} do
+      source_path = Path.join(tmp_dir, "prebooted.md")
+      File.write!(source_path, "# Images\n\n{{runner_macos_prebooted_simulators}}\n")
+
+      stub(Tuist.Environment, :runner_macos_bundles, fn ->
+        [
+          %{name: "bundle-27", os_version: "macos-26", xcode_versions: ["27.0", "27.2"], flagged: false},
+          %{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.0", "27.2"], flagged: false}
+        ]
+      end)
+
+      stub(Tuist.Environment, :runner_macos_prebooted_simulators, fn ->
+        %{
+          "bundle-27" => [
+            %{runtime: "iOS 27.0", name: "iPhone 18 Pro"},
+            %{runtime: "iOS 27.2", name: "iPhone 18 Pro"},
+            %{runtime: "iOS 27.2", name: "iPhone Duo"}
+          ],
+          "bundle-27-macos-27" => [%{runtime: "iOS 27.2", name: "iPhone 17"}],
+          "26.6" => []
+        }
+      end)
+
+      page = Loader.load_page_source!({:page, source_path})
+
+      assert page.markdown =~ "| Tahoe | 27.0, 27.2 | iPhone 18 Pro (iOS 27.0, iOS 27.2); iPhone Duo (iOS 27.2) |"
+      assert page.markdown =~ "| Golden Gate | 27.0, 27.2 | iPhone 17 (iOS 27.2) |"
+      refute page.markdown =~ "26.6"
+      assert page.body |> Floki.parse_fragment!() |> Floki.find("table tbody tr") |> length() == 2
+
+      stub(Tuist.Environment, :runner_macos_prebooted_simulators, fn -> %{} end)
+
+      assert Loader.load_page_source!({:page, source_path}).markdown =~
+               "No runner image ships pre-booted simulators yet."
+    end
+
+    test "Struo guides retain legacy fragments while using the renamed commands and configuration" do
+      for {path, fragment} <- [
+            {"get-started/struo-project", "project"},
+            {"features/cache/struo", "cache"},
+            {"features/build-insights/struo", "build-insights"},
+            {"features/test-insights/struo", "test-insights"},
+            {"features/test-insights/flaky-tests/struo", "flaky-tests"},
+            {"features/test-sharding/struo", "test-sharding"},
+            {"features/previews/struo", "previews"},
+            {"features/runners/struo", "remote-execution"}
+          ] do
+        page = Docs.get_page("/en/guides/" <> path)
+        assert page.title =~ "Struo"
+        assert page.body =~ ~s(id="once-#{fragment}")
+        assert page.body =~ ~s(id="struo-#{fragment}")
+        refute page.markdown =~ "https://buildonce.dev"
+      end
+
+      onboarding = Docs.get_page("/en/guides/get-started/struo-project").markdown
+      assert onboarding =~ "github:tuist/struo@1.0.0"
+      assert onboarding =~ "struo connect --provider tuist --create"
+      assert onboarding =~ "`struo.toml`"
+      assert onboarding =~ "`STRUO_CACHE_PROVIDER`"
+      assert onboarding =~ "`~/.cache/struo/cas`"
+      assert onboarding =~ "cold local cache"
+      assert onboarding =~ "`once.events.v1`"
+      assert onboarding =~ "`/api/.../once`"
+
+      previews = Docs.get_page("/en/guides/features/previews/struo").markdown
+      assert previews =~ "dev.struo.apple-install.v2"
+      assert previews =~ "dev.struo.android-install.v1"
+
+      tools = Docs.get_page("/en/guides/features/agentic-coding/mcp").markdown
+      assert tools =~ "`list_once_runs`"
+      assert tools =~ "`get_once_run`"
+      assert tools =~ "`once_version`"
+      assert tools =~ "`once_actions`"
+      assert tools =~ "`.../once/runs`"
+    end
+
     @tag :tmp_dir
     test "localized headings retain explicit IDs with or without a separating space", %{tmp_dir: tmp_dir} do
       source_path = Path.join(tmp_dir, "localized-headings.md")
@@ -137,17 +298,17 @@ defmodule Tuist.DocsTest do
       assert overview.markdown =~ "bundle-id=com.example.app"
       assert overview.markdown =~ "/guides/features/previews/run/cli"
 
-      for system <- ["xcode", "gradle", "bazel", "once"] do
+      for system <- ["xcode", "gradle", "bazel", "struo"] do
         page = Docs.get_page("/en/guides/features/previews/" <> system)
 
         for anchor <- ["run-a-preview", "visibility", "tracks", "readme-badge"] do
           refute Enum.any?(page.headings, &(&1.id == anchor))
         end
 
-        assert page.markdown =~ ~s(href="/guides/features/previews#run-a-preview")
+        assert page.markdown =~ "](/en/docs/guides/features/previews#run-a-preview)"
         refute page.markdown =~ "<!-- @snippet:"
 
-        if system in ["bazel", "once"] do
+        if system in ["bazel", "struo"] do
           refute page.markdown =~ "--release-notes"
           refute page.markdown =~ "tuist share --json"
           refute page.markdown =~ "monitorPreviewUpdates"
@@ -269,7 +430,7 @@ defmodule Tuist.DocsTest do
 
     test "cache documentation exposes Rust with its experimental qualification" do
       index = Docs.get_page("/en/index").markdown
-      assert index =~ "supported_for=\"apple,gradle,bazel,elixir,rust,once\""
+      assert index =~ "supported_for=\"apple,gradle,bazel,elixir,rust,struo\""
       assert index =~ "Rust's experimental compilation cache"
 
       cache = Docs.get_page("/en/guides/features/cache").markdown
@@ -279,6 +440,11 @@ defmodule Tuist.DocsTest do
 
       assert Docs.get_page("/en/guides/features/cache/rust").markdown =~
                "/guides/features/build-insights/rust#cache-measurements"
+
+      rust_cache = Docs.get_page("/en/guides/features/cache/rust")
+      assert rust_cache.description =~ "Experimental"
+      assert rust_cache.description =~ "same-machine"
+      assert rust_cache.description =~ "Cross-machine reuse is not supported"
 
       guide = Docs.get_page("/en/guides/features/build-insights/rust").markdown
       assert guide =~ "{#cache-measurements}"
@@ -304,6 +470,10 @@ defmodule Tuist.DocsTest do
         refute is_nil(page), "missing page: #{slug}"
         assert page.markdown =~ "[Agent prompt]"
         assert page.markdown =~ "## Prerequisites"
+      end
+
+      for slug <- ["/en/guides/get-started/elixir-project", "/en/guides/install-hex-package"] do
+        assert Docs.get_page(slug).markdown =~ ~s({:tuist_ex, "~> 1.1", runtime: false})
       end
     end
 

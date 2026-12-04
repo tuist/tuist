@@ -6,6 +6,11 @@ defmodule TuistOpsWeb.Router do
     plug TuistOpsWeb.Plugs.SlackWebhookPlug
   end
 
+  pipeline :oncall_slack_webhook do
+    plug :accepts, ["json"]
+    plug TuistOpsWeb.Plugs.SlackWebhookPlug, app: :oncall
+  end
+
   pipeline :pomerium_authz do
     # Called by each env's kube-impersonator sidecar from inside
     # the workload cluster, over the tailnet. No Accept header
@@ -18,6 +23,7 @@ defmodule TuistOpsWeb.Router do
 
   pipeline :atlas_api do
     plug :accepts, ["json"]
+    plug TuistOpsWeb.Plugs.AtlasIdentityPlug
   end
 
   pipeline :health do
@@ -59,6 +65,14 @@ defmodule TuistOpsWeb.Router do
     post "/interactive", SlackController, :interactive
   end
 
+  # Events from the customer-facing "Tuist On-call" app (TuistOps.Paging),
+  # signed with that app's own secret.
+  scope "/webhooks/slack/oncall", TuistOpsWeb do
+    pipe_through :oncall_slack_webhook
+
+    post "/events", SlackEventsController, :create
+  end
+
   scope "/api/v1", TuistOpsWeb do
     pipe_through :pomerium_authz
 
@@ -69,15 +83,20 @@ defmodule TuistOpsWeb.Router do
     # header and x-pomerium-claim-email, so the path is ignored.
     match :*, "/policy", PolicyController, :evaluate
     match :*, "/policy/*_path", PolicyController, :evaluate
+
+    # The sidecar's `/orb-ssh/<machine>` tunnel asks whether the orb's
+    # thread holds an unexpired host SSH grant (`TuistOps.HostSSH`).
+    get "/ssh-grants/:machine", SSHGrantController, :show
   end
 
-  # Atlas calls this after a person approved the exact call there.
-  # Publicly routed through Pomerium; the controller requires Atlas'
+  # Atlas calls these after a person approved the exact call there.
+  # Publicly routed through Pomerium; the pipeline requires Atlas'
   # ServiceAccount token for the `ops.tuist.dev` audience.
   scope "/api/v1/atlas", TuistOpsWeb do
     pipe_through :atlas_api
 
     post "/elevations", AtlasElevationController, :create
+    post "/ssh-certificates", AtlasSSHCertificateController, :create
   end
 
   scope "/api/v1", TuistOpsWeb do

@@ -19,7 +19,7 @@ func TestCheckoutStateIsRecordedOnlyWithAGrant(t *testing.T) {
 		state := filepath.Join(t.TempDir(), "state.json")
 		data, _ := json.Marshal(macResponse{Error: "unavailable", Reason: reason})
 		respondMac(t, share, data)
-		checkoutMacAt(context.Background(), filepath.Join(t.TempDir(), "repo"), share, state, never)
+		checkoutMacAt(context.Background(), filepath.Join(t.TempDir(), "repo"), share, state, never, nil)
 		if _, err := os.Stat(state); (err == nil) != recorded {
 			t.Errorf("reason %q: state recorded %v, want %v", reason, err == nil, recorded)
 		}

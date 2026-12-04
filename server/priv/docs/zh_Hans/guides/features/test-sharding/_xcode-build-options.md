@@ -1,6 +1,6 @@
 ### 构建选项 {#build-options}
 
-| 标志 | 环境变量 | 说明 |
+| 标志 | 环境变量 | 描述 |
 |------|---------------------|-------------|
 | `--shard-max <N>` | `TUIST_TEST_SHARD_MAX` | 最大分片数。与 `--shard-max-duration` 配合使用以限制分片数量 |
 | `--shard-min <N>` | `TUIST_TEST_SHARD_MIN` | 最小分片数 |

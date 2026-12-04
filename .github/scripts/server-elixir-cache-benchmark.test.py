@@ -18,6 +18,41 @@ spec.loader.exec_module(benchmark)
 class BenchmarkTest(unittest.TestCase):
     source = 'tuist: [project: "tuist/server", cache: true]'
 
+    def test_cross_worker_restore_reuses_the_seed_namespace_on_failed_job_reruns(self):
+        probe = pathlib.Path(__file__).with_name("tuist-ex-remote-cache.sh")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            evidence = root / "evidence"
+            evidence.mkdir()
+            (evidence / "namespace.txt").write_text("mix-cross-worker-123-1\n")
+            (evidence / "mix.lock").write_text("%{}\n")
+            mix = root / "mix"
+            mix.write_text('''#!/usr/bin/env bash
+set -euo pipefail
+if [ "$1" = new ]; then mkdir -p consumer; exit 0; fi
+if [ "$1" = deps.get ]; then
+  cmp probe-input.txt "$PROBE_EVIDENCE/namespace.txt"
+  cmp mix.lock "$PROBE_EVIDENCE/mix.lock"
+  echo 'Reached dependency fetch with seed namespace and lock'
+  exit 42
+fi
+exit 99
+''')
+            mix.chmod(0o755)
+            for namespace in ("mix-cross-worker-123-1", "mix-cross-worker-123-2", None):
+                with self.subTest(namespace=namespace):
+                    env = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
+                               PROBE_EVIDENCE=str(evidence), RUNNER_TEMP=str(root),
+                               TUIST_CACHE_ENDPOINT="http://127.0.0.1:1")
+                    env.pop("PROBE_NAMESPACE", None)
+                    if namespace is not None:
+                        env["PROBE_NAMESPACE"] = namespace
+                    run = subprocess.run(["bash", str(probe.resolve()), "restore"], env=env,
+                                         capture_output=True, text=True, timeout=10)
+                    self.assertEqual(run.returncode, 42, run.stdout + run.stderr)
+                    self.assertIn("Reached dependency fetch with seed namespace and lock", run.stdout)
+                    self.assertFalse((root / "tuist-ex-remote-restore").exists())
+
     def test_remote_configuration_is_unfiltered_and_run_scoped(self):
         for mode in ("remote", "seed"):
             config = benchmark.cache_config(self.source, mode, pathlib.Path("/tmp/cache"))

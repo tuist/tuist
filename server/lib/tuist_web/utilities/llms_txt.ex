@@ -19,7 +19,7 @@ defmodule TuistWeb.Utilities.LlmsTxt do
 
   @locale "en"
 
-  @summary "Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more. Shared caching, build and test insights, and app previews connect building, testing, and review, with capabilities and prerequisites that vary by feature."
+  @summary "Tuist is build infrastructure for engineering teams and coding agents. Managed CI runners, shared caching, build and test insights, and app previews connect building, testing, and review across Xcode, Gradle, Bazel, Cargo, Mix, and more, with capabilities and prerequisites that vary by feature."
 
   @notes [
     "Every documentation page has a plain-Markdown twin: swap `/docs/` for `/docs-markdown/` in any documentation URL to get the Markdown source instead of the rendered HTML page.",
@@ -30,7 +30,7 @@ defmodule TuistWeb.Utilities.LlmsTxt do
   @product_pages [
     {"/", "What Tuist solves, which products to adopt, and how to get started."},
     {"/cache", "Reuse compatible build artifacts across machines and CI with Xcode, Gradle, and Bazel."},
-    {"/runners", "Managed macOS and Linux CI runners with a colocated cache; currently invite-only."},
+    {"/runners", "Managed macOS and Linux CI runners with a colocated cache."},
     {"/tests", "Test insights, flaky-test tracking, sharding, and selective testing, with toolchain-specific support."},
     {"/previews", "Share iOS and Android app builds through a URL for feedback before store distribution."}
   ]

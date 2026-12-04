@@ -16,16 +16,13 @@ defmodule Tuist.Runners.Dispatch do
 
     1. Resolve the Tuist account. The authoritative link is the
        webhook's `installation.id` → `github_app_installations`
-       row → `account_id`, so we resolve by installation first and
-       only fall back to the legacy `repository.owner.login ==
-       account.name` convention when no installation row is found.
-       The convention silently strands any customer whose Tuist
-       handle differs from their GitHub org login (the dominant
-       `no_account` webhook outcome); installation resolution has
-       no such coupling.
-    2. Reject if runners aren't enabled for the customer
-       (`FeatureFlags.runners_enabled?/1`, gated by the `:runners`
-       flag in canary and production).
+       row → `account_id`. A delivery from an installation with no
+       row resolves to no account, never to the account whose handle
+       matches the repository owner: the App is public, so an
+       organization login says nothing about who owns a handle.
+    2. Reject if this deployment doesn't offer runners
+       (`Environment.runners_available?/0`: self-hosted canary and
+       production servers don't).
     3. LIST RunnerPool CRs in the runners namespace and find the
        one whose `spec.dispatchLabel` is in the workflow_job's
        `labels` array. Reject when nothing matches (the
@@ -45,13 +42,11 @@ defmodule Tuist.Runners.Dispatch do
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Claims
-  alias Tuist.Runners.Concurrency
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.JobSteps
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RunnerSessions
-  alias Tuist.Runners.Sites
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.Workers.FetchLogsWorker
   alias Tuist.Runners.WorkflowJobs
@@ -64,12 +59,9 @@ defmodule Tuist.Runners.Dispatch do
   # to ~2/min while keeping post-deploy propagation under a minute.
   @pools_cache_ttl_ms 30_000
 
-  # Account lookups by org login are cached to keep the webhook path
-  # off Postgres. Enablement isn't part of the cached value — it's
-  # evaluated per call via `FeatureFlags.runners_enabled?/1` (the
-  # `:runners` flag has its own cache + invalidation), so flipping a
-  # customer on takes effect on their next webhook regardless of this
-  # TTL.
+  # Account lookups by installation are cached to keep the webhook path
+  # off Postgres. Runner availability isn't part of the cached value;
+  # it's evaluated per call via `Environment.runners_available?/0`.
   @account_cache_ttl_ms 60_000
 
   @doc """
@@ -80,7 +72,7 @@ defmodule Tuist.Runners.Dispatch do
   writes the payload itself, so the account comes from that row and never
   from the payload. Without it the delivery was verified with the github.com
   App's secret, and the account is resolved from the github.com installation
-  row for `installation_id`, falling back to the repository owner's handle.
+  row for `installation_id`, and to none when that installation has no row.
   """
   def handle_webhook(payload, installation_id, account_id \\ nil)
 
@@ -142,10 +134,54 @@ defmodule Tuist.Runners.Dispatch do
   defp webhook_outcome({:error, reason}) when is_atom(reason), do: Atom.to_string(reason)
   defp webhook_outcome(_), do: "unknown"
 
-  defp check_shape_fits_limit(account, %{platform: platform} = target) do
-    if Concurrency.fits?(%{vcpus: 0, memory_gb: 0}, Concurrency.limits_for(account, platform), target),
-      do: :ok,
-      else: {:error, :shape_exceeds_limit}
+  @doc """
+  Counts `count` jobs of `provider` that were not queued for `reason`
+  (`:allowance_exhausted` or `:runners_disabled`), or were parked because
+  their runner credential cannot be minted until the account acts
+  (`:account_mint_failed`, `:repository_mint_failed`), on
+  `tuist_runners_dispatch_refused_count`. A job over its account's
+  concurrency limit is queued instead and waits as withheld work.
+
+  The counter has no series until its first event on a server replica, and
+  every deploy resets it, so an absent series means no refusals since the
+  replicas started.
+  """
+  def report_refused(provider, reason, count \\ 1) when is_binary(provider) and is_atom(reason) do
+    :telemetry.execute(Telemetry.event_name_dispatch_refused(), %{count: count}, %{
+      provider: provider,
+      reason: Atom.to_string(reason)
+    })
+  end
+
+  @doc """
+  Makes the parked jobs (`WorkflowJobs.hold_dispatch/2`) of the account
+  behind a GitHub App installation dispatchable again. Called on the
+  `installation.new_permissions_accepted` webhook: a job parked because the
+  installation lacked a permission the App requests can run as soon as the
+  customer accepts it, instead of waiting out its park. A personal-account
+  repository's 403 is not such a case: the Tuist App never requests the
+  permission it would need. `account_id` is the account of the
+  installation row whose secret verified the delivery, nil for github.com.
+  Returns the number of jobs released.
+  """
+  def release_dispatch_holds(installation_id, account_id) when is_integer(installation_id) do
+    case resolve_account(%{id: installation_id, account_id: account_id}) do
+      nil ->
+        0
+
+      account ->
+        released = WorkflowJobs.release_dispatch_holds(account.id)
+
+        if released > 0 do
+          Logger.info("runners: installation accepted new permissions; released parked jobs",
+            account: account.name,
+            installation_id: installation_id,
+            released: released
+          )
+        end
+
+        released
+    end
   end
 
   # Only an account with no paid plan is ever blocked: exceeding the
@@ -169,14 +205,15 @@ defmodule Tuist.Runners.Dispatch do
     {owner, _repo_name} = parse_full_name(full_name)
     requested = Map.get(job, "labels", [])
 
-    with {:ok, account} <- fetch_enabled_account(installation, owner),
+    with {:ok, account} <- fetch_enabled_account(installation),
          :ok <- check_allowance(account),
          {:ok, target} <- resolve_dispatch_target(account, requested),
-         :ok <- check_shape_fits_limit(account, target),
          :ok <- enqueue_fun.(enqueue_attrs(account, target, full_name, job)) do
       Logger.info("runners: enqueued",
         account: account.name,
         repo: full_name,
+        installation_id: installation.id,
+        sender: sender_login(payload),
         fleet: target.pool_name,
         dispatch_label: target.requested_dispatch_label,
         workflow_job_id: Map.get(job, "id")
@@ -185,8 +222,12 @@ defmodule Tuist.Runners.Dispatch do
       {:ok, :queued}
     else
       {:error, :no_account} ->
-        Logger.info("runners: no account match for webhook installation or owner; ignoring",
+        # The sender is who triggered the job on GitHub. With no account
+        # behind the installation it is the one name that says who is
+        # sending work at us.
+        Logger.info("runners: no account for webhook installation; ignoring",
           installation_id: installation.id,
+          sender: sender_login(payload),
           owner: owner,
           repo: full_name,
           requested_labels: requested
@@ -207,19 +248,8 @@ defmodule Tuist.Runners.Dispatch do
           workflow_job_id: Map.get(job, "id")
         )
 
+        report_refused("github", :allowance_exhausted)
         {:ignored, :allowance_exhausted}
-
-      {:error, :shape_exceeds_limit} ->
-        # Admission could never claim it, so queueing it would only hold
-        # it until GitHub times it out. Air's macOS limit fits one baseline
-        # guest, not the larger shape.
-        Logger.info("runners: job shape exceeds the account's concurrency limit; not dispatching",
-          owner: owner,
-          repo: full_name,
-          workflow_job_id: Map.get(job, "id")
-        )
-
-        {:ignored, :shape_exceeds_limit}
 
       {:error, :runners_disabled} ->
         Logger.info("runners: runners not enabled for account; ignoring",
@@ -227,6 +257,7 @@ defmodule Tuist.Runners.Dispatch do
           repo: full_name
         )
 
+        report_refused("github", :runners_disabled)
         {:ignored, :runners_disabled}
 
       {:error, :no_matching_pool} ->
@@ -279,7 +310,7 @@ defmodule Tuist.Runners.Dispatch do
     runner_name = Map.get(job, "runner_name", "") || ""
 
     with true <- is_integer(workflow_job_id) and runner_name != "",
-         {:ok, account} <- webhook_account(payload, installation) do
+         {:ok, account} <- webhook_account(installation) do
       record_execution(runner_name, workflow_job_id, account.id)
     else
       _ -> :ignored
@@ -291,15 +322,8 @@ defmodule Tuist.Runners.Dispatch do
   # every other account controls the names of its own self-hosted
   # runners — so attribution and release must be scoped to the account
   # the delivery authenticates as, never matched globally by name.
-  defp webhook_account(payload, installation) do
-    owner =
-      payload
-      |> Map.get("repository", %{})
-      |> Map.get("full_name", "")
-      |> parse_full_name()
-      |> elem(0)
-
-    case resolve_account(installation, owner) do
+  defp webhook_account(installation) do
+    case resolve_account(installation) do
       nil -> {:error, :no_account}
       account -> {:ok, account}
     end
@@ -421,7 +445,7 @@ defmodule Tuist.Runners.Dispatch do
       # still transition the customer-facing job row, but must touch no
       # runner state.
       account_id =
-        case webhook_account(payload, installation) do
+        case webhook_account(installation) do
           {:ok, account} -> account.id
           {:error, _} -> nil
         end
@@ -576,10 +600,9 @@ defmodule Tuist.Runners.Dispatch do
     job = Map.get(payload, "workflow_job", %{})
     repo = Map.get(payload, "repository", %{})
     full_name = Map.get(repo, "full_name", "")
-    {owner, _repo_name} = parse_full_name(full_name)
     requested = Map.get(job, "labels", [])
 
-    with {:ok, account} <- fetch_enabled_account(installation, owner),
+    with {:ok, account} <- fetch_enabled_account(installation),
          {:ok, target} <- resolve_dispatch_target(account, requested),
          :ok <- Jobs.record_completed(enqueue_attrs(account, target, full_name, job), conclusion) do
       {:ok, account.id}
@@ -672,13 +695,11 @@ defmodule Tuist.Runners.Dispatch do
        `linux` and `macos` default profiles mean `<prefix>linux` /
        `<prefix>macos` (`tuist-linux` / `tuist-macos` on production,
        env-prefixed elsewhere) resolve here too — no separate legacy
-       alias path needed. An account on the `runner_site` flag gets the
-       rack pool for the same Xcode and shape when the rack runs one
-       (`Catalog.site_pool_name/1`) and the rack can serve it
-       (`Sites.available?/1`), or always when the env rents no macOS fleet
-       (`Environment.runners_rented_macos_fleet?/0`). The rack pool spans
-       every site whose runners are on, so the job names no site: the
-       Node of the runner that claims it decides (`Sites.claim_site/2`).
+       alias path needed. A macOS profile gets the rack pool for the same
+       Xcode and shape (`Catalog.site_pool_name/1`), and waits there while
+       every site is down. The rack pool spans every site whose runners
+       are on, so the job names no site: the Node of the runner that
+       claims it decides (`Sites.claim_site/2`).
     2. **Legacy pool match** — `spec.dispatchLabel` matched against a
        Helm-rendered `RunnerPool`. Backstop for any out-of-rotation
        pool the operator manually renders via `runnersFleet.pools[]`
@@ -708,19 +729,41 @@ defmodule Tuist.Runners.Dispatch do
     end
   end
 
-  defp profile_pool_name(_account, %{platform: :linux} = profile), do: Catalog.pool_name(profile)
+  # A profile runs on the rack pool of the bundle that holds its Xcode
+  # (`Catalog.bundle_site_pool_name/1`); the claim selects the profile's Xcode
+  # inside it. A profile whose Xcode or shape no site racks keeps its catalog
+  # name, which no RunnerPool serves, so its job waits until the rack runs
+  # that pool.
+  defp profile_pool_name(account, %{platform: :macos} = profile) do
+    pool = bundle_pool_name(account, profile) || Catalog.site_pool_name(profile)
+    candidate_pool_name(account, pool) || pool || Catalog.pool_name(profile)
+  end
 
-  # An account on the `runner_site` flag runs on the rack whenever it runs the
-  # profile's pool and can serve it, and on the rented fleet otherwise. In an
-  # env that rents no macOS fleet the rack is the only home, so its jobs wait
-  # for it while every site is down.
-  defp profile_pool_name(account, profile) do
-    with true <- FeatureFlags.runner_site_enabled?(account),
-         site_pool when is_binary(site_pool) <- Catalog.site_pool_name(profile),
-         true <- not Environment.runners_rented_macos_fleet?() or Sites.available?(site_pool) do
-      site_pool
-    else
-      _ -> Catalog.pool_name(profile)
+  defp profile_pool_name(_account, profile), do: Catalog.pool_name(profile)
+
+  # A line whose next runner image is in rollout runs it on a second rack pool
+  # beside its own, `<pool>-candidate` (`runnersFleet.runnerImageCandidateDigests`),
+  # on its default shape only. Accounts on `runner_image_candidate_rollout` take
+  # it; every other account, and every other shape, keeps the line's own pool.
+  defp candidate_pool_name(_account, nil), do: nil
+
+  defp candidate_pool_name(account, pool) do
+    candidate = pool <> "-candidate"
+
+    if Map.has_key?(Environment.runners_site_pools(), candidate) and
+         FeatureFlags.runner_image_candidate_rollout_enabled?(account),
+       do: candidate
+  end
+
+  # A bundle in rollout (`flagged`) takes only accounts on
+  # `runner_xcode_bundle_rollout`; its Xcodes keep their own pools for the rest.
+  defp bundle_pool_name(account, profile) do
+    case Catalog.macos_bundle(profile) do
+      %{flagged: true} ->
+        if FeatureFlags.runner_xcode_bundle_rollout_enabled?(account), do: Catalog.bundle_site_pool_name(profile)
+
+      _ ->
+        Catalog.bundle_site_pool_name(profile)
     end
   end
 
@@ -817,17 +860,16 @@ defmodule Tuist.Runners.Dispatch do
     end
   end
 
-  # Resolve by installation first (the authoritative link the customer
-  # established at connect time), then fall back to the legacy
-  # `owner == account.name` convention. Enablement is checked once the
-  # account resolves, regardless of which path found it.
-  defp fetch_enabled_account(installation, owner) do
-    case resolve_account(installation, owner) do
+  # Resolve by installation, the authoritative link the customer
+  # established at connect time. Enablement is checked once the account
+  # resolves.
+  defp fetch_enabled_account(installation) do
+    case resolve_account(installation) do
       nil ->
         {:error, :no_account}
 
       account ->
-        if FeatureFlags.runners_enabled?(account) do
+        if Environment.runners_available?() do
           {:ok, account}
         else
           {:error, :runners_disabled}
@@ -838,7 +880,7 @@ defmodule Tuist.Runners.Dispatch do
   # A delivery verified by an installation row's own secret is bound to that
   # row's account. Its sender controls every payload field, including the
   # installation id and the repository owner, so neither may pick the account.
-  defp resolve_account(%{account_id: account_id}, _owner) when is_integer(account_id) do
+  defp resolve_account(%{account_id: account_id}) when is_integer(account_id) do
     cached_account([__MODULE__, :account_by_id, account_id], fn ->
       case Accounts.get_account_by_id(account_id) do
         {:ok, account} -> account
@@ -847,12 +889,17 @@ defmodule Tuist.Runners.Dispatch do
     end)
   end
 
-  defp resolve_account(%{id: installation_id}, owner) do
-    account_by_installation_cached(installation_id) || account_by_handle(owner)
-  end
-
-  defp account_by_handle(owner) when is_binary(owner) and owner != "", do: get_account_by_handle_cached(owner)
-  defp account_by_handle(_), do: nil
+  # A github.com delivery is signed with the Tuist App's secret, so its
+  # installation id is GitHub's word, and only the installation row says
+  # which account that installation belongs to. The repository owner's
+  # login used to stand in when no row existed, but the App is public:
+  # anyone can install it on an organization whose login equals another
+  # account's handle and skip the setup callback, and its deliveries then
+  # queued work, bound runners and recorded billable windows for that
+  # account. An installation without a row could never mint a runner
+  # either (`Tuist.Runners` mints through the account's installation row),
+  # so the fallback served no legitimate delivery.
+  defp resolve_account(%{id: installation_id}), do: account_by_installation_cached(installation_id)
 
   # We deliberately do NOT cache `{:error, _}` returns from the K8s
   # client. A transient apiserver hiccup should retry on the next
@@ -883,10 +930,9 @@ defmodule Tuist.Runners.Dispatch do
   # to, keyed by `installation_id`. This is the authoritative link
   # (`github_app_installations.account_id`), so it works even when the
   # customer's Tuist handle differs from their GitHub org login. Same
-  # caching contract as the handle cache: only successful resolutions
+  # caching contract as every account cache here: only successful resolutions
   # are memoised, and enablement is re-evaluated per webhook by the
-  # caller. A nil/absent installation row falls through to the handle
-  # convention.
+  # caller.
   defp account_by_installation_cached(installation_id) when is_integer(installation_id) do
     cached_account([__MODULE__, :account_by_installation, installation_id], fn ->
       account_for_installation(installation_id)
@@ -927,32 +973,6 @@ defmodule Tuist.Runners.Dispatch do
     end
   end
 
-  # Caches any account resolved for an org login. Enablement is a
-  # feature-flag decision the caller makes per webhook, not a property
-  # of the cached row, so caching every account is safe and a flag
-  # flip still takes effect immediately. Unknown handles aren't cached
-  # — `KeyValueStore.get/1` can't distinguish "cached nil" from "no
-  # entry" anyway.
-  defp get_account_by_handle_cached(owner) do
-    cache_key = [__MODULE__, :account, owner]
-    cache_opts = [cache: __MODULE__.cache_name()]
-
-    case KeyValueStore.get(cache_key, cache_opts) do
-      nil ->
-        case Accounts.get_account_by_handle(owner) do
-          nil ->
-            nil
-
-          account ->
-            KeyValueStore.put(cache_key, account, Keyword.put(cache_opts, :ttl, @account_cache_ttl_ms))
-            account
-        end
-
-      cached ->
-        cached
-    end
-  end
-
   @doc """
   Name of the Cachex instance backing the dispatch caches. Returns
   the application-wide `:tuist` cache in prod; tests can `stub/3`
@@ -977,7 +997,8 @@ defmodule Tuist.Runners.Dispatch do
       platform: platform,
       vcpus: extract_pool_vcpus(spec, default_shape.vcpus),
       memory_gb: extract_pool_memory_gb(spec, default_shape.memory_gb),
-      xcode_version: extract_pool_xcode_version(metadata)
+      xcode_version: extract_pool_xcode_version(metadata),
+      xcode_bundle: get_in(metadata, ["labels", "tuist.dev/xcode-bundle"])
     }
   end
 
@@ -1017,6 +1038,13 @@ defmodule Tuist.Runners.Dispatch do
   defp extract_pool_memory_gb(_spec, default), do: default
 
   defp namespace, do: Environment.runners_namespace()
+
+  defp sender_login(payload) do
+    case Map.get(payload, "sender") do
+      %{"login" => login} when is_binary(login) -> login
+      _ -> nil
+    end
+  end
 
   defp parse_full_name(full_name) when is_binary(full_name) do
     case String.split(full_name, "/", parts: 2) do

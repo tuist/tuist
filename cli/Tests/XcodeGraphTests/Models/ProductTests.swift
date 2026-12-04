@@ -71,6 +71,7 @@ final class ProductTests: XCTestCase {
             .xpc,
             .systemExtension,
             .macro,
+            .loginItem,
         ]
         XCTAssertEqual(got, Set(expected))
     }
@@ -116,6 +117,7 @@ final class ProductTests: XCTestCase {
             .watch2Extension,
             .extensionKitExtension,
             .macro,
+            .loginItem,
         ]
         for product in Product.allCases {
             if runnables.contains(product) {
@@ -143,6 +145,10 @@ final class ProductTests: XCTestCase {
 
         // App Clip
         subject = Product.appClip
+        XCTAssert(subject.canHostTests())
+
+        // Login Item
+        subject = Product.loginItem
         XCTAssert(subject.canHostTests())
 
         // App Extension

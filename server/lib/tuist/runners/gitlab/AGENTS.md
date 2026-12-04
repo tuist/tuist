@@ -27,8 +27,18 @@ assignment upstream if persistence fails.
   response.
 - Poll-worker uniqueness expires after two minutes so a server restart does
   not block a connection until the global Oban rescue interval elapses.
-- Clear execution payloads on completion and after twelve hours. Retain only
-  identity metadata for dashboard links and history. UI queries omit payloads.
+- Never hold a database connection or row lock during coordinator HTTP calls.
+  Before failing an unstarted assignment, atomically complete it locally and
+  retain a stripped payload with `tuist_settlement_pending`; poll terminal
+  rows carrying that marker until acknowledgment or retention cleanup.
+  Keep pending-settlement-aware polling when rolling back so reports are not
+  abandoned after local completion. Keepalive errors must recheck waiting
+  state before completing a job that could have started during the HTTP wait.
+- Strip execution payloads to the job ID, job token, job info, runner info and
+  git ref/SHA/protection once dispatch commits (`strip_dispatched_payload/1`);
+  anything a later reader needs must survive that. Clear them on completion and
+  after twelve hours. Retain only identity metadata for dashboard links and
+  history. UI queries omit payloads.
 - Parse GitLab's per-line UTC timestamp, hexadecimal stream ID and continuation
   flag before section markers. Keep ANSI colors for the shared log renderer,
   but remove erase-line controls used around section boundaries.

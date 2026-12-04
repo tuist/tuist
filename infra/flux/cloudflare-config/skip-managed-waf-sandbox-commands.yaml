@@ -1,0 +1,46 @@
+# Exempts the sandbox command endpoints from Cloudflare's managed WAF
+# rules. Their JSON bodies carry arbitrary shell scripts by design, so a
+# script containing `curl` and a few URLs reads to the managed
+# command-injection signatures like an attack and gets a 403 before it
+# reaches the server (Trade Me, Ray ID a6399f1adb3b80f2; the same script
+# uploaded as a file went through). Stdin writes carry base64, but they
+# are exempt too: decoded content is equally arbitrary and the encoding
+# is a client choice, not a guarantee.
+#
+# Scope:
+#   POST /api/accounts/:account/sandboxes/:sandbox/commands
+#   POST /api/accounts/:account/sandboxes/:sandbox/exec
+#   POST /api/accounts/:account/sandboxes/:sandbox/commands/:command/stdin
+# The server authenticates every one of them and authorizes the caller
+# against the sandbox's account (members, or `account:sandboxes:write`
+# tokens; integration sandboxes need an administrator). See
+# server/lib/tuist_web/controllers/api/sandboxes_controller.ex. No other
+# Phoenix route has these shapes, so the regex cannot exempt anything else.
+#
+# Skip semantics: only `http_request_firewall_managed` is skipped. Custom
+# firewall rules (this rule's own phase), rate limits and SBFM handling
+# stay as they are. Skipping a phase does not stop the remaining custom
+# rules, so rule order does not matter.
+# https://developers.cloudflare.com/waf/custom-rules/skip/options/
+#
+# Security Events confirmed the cause: Ray ID a6399f1adb3b80f2 (POST
+# .../sandboxes/:id/commands, 2026-12-02) was blocked by managed rule
+# 64fa151963064ea09fc8a7df851d2f71, "Command Injection - Common Attack
+# Commands", which blocked other sandbox command POSTs the same way.
+apiVersion: cloudflare.tuist.dev/v1alpha1
+kind: CloudflareCustomRule
+metadata:
+  name: skip-managed-waf-sandbox-commands
+spec:
+  zoneId: 4421110085237b867a891bd0a40da106
+  description: "Skip managed WAF rules on authenticated sandbox command endpoints"
+  expression: |-
+    (http.request.method eq "POST" and http.request.uri.path matches r"^/api/accounts/[^/]+/sandboxes/[^/]+/(exec|commands|commands/[^/]+/stdin)$")
+  action: skip
+  actionParameters:
+    phases:
+      - http_request_firewall_managed
+  enabled: true
+  mode: active
+  createNewRule: true
+  retainOnDelete: false

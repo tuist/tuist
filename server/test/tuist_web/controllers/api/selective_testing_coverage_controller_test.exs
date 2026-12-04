@@ -20,6 +20,55 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
     %{conn: conn, user: user, project: project}
   end
 
+  # A full run at `base` on iOS, which its fold makes the baseline: each test
+  # `{module, suite, name, files}` passes with evidence over its files.
+  defp baseline_run(user, project, tests, attrs \\ %{}) do
+    paths = tests |> Enum.flat_map(&elem(&1, 3)) |> Enum.uniq()
+    index = paths |> Enum.with_index() |> Map.new()
+
+    modules =
+      tests
+      |> Enum.group_by(&elem(&1, 0))
+      |> Enum.map(fn {module, module_tests} ->
+        %{
+          name: module,
+          status: "success",
+          duration: 1,
+          test_cases:
+            Enum.map(module_tests, fn {_, suite, name, _} ->
+              %{name: name, test_suite_name: suite, status: "success", duration: 1}
+            end)
+        }
+      end)
+
+    scopes =
+      Enum.map(tests, fn {module, suite, name, files} ->
+        %{
+          kind: "test",
+          module: module,
+          suite: suite,
+          name: name,
+          files: Enum.map(files, &index[&1]),
+          lines: Enum.map(files, fn _ -> [1, 1] end)
+        }
+      end)
+
+    CoverageFixtures.run_with_coverage(
+      project,
+      user.account,
+      Enum.map(paths, &CoverageFixtures.file(&1, [1])),
+      Map.merge(
+        %{
+          git_commit_sha: "base",
+          platform: "ios",
+          test_modules: modules,
+          coverage_evidence: %{paths: paths, scopes: scopes}
+        },
+        attrs
+      )
+    )
+  end
+
   describe "POST /api/projects/:account_handle/:project_handle/tests/selective-testing/coverage/baseline" do
     test "answers not_enabled when test impact analysis isn't enabled for the project", %{
       conn: conn,
@@ -57,7 +106,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
           CoverageFixtures.commit("head", ["base"], 2)
         ])
 
-      TestSelectionFixtures.snapshot_fixture(project_id: project.id, repository_id: repository_id, commit_sha: "base")
+      TestSelectionFixtures.baseline_record_fixture(
+        project_id: project.id,
+        repository_id: repository_id,
+        commit_sha: "base"
+      )
+
       path = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/baseline"
 
       params = %{
@@ -78,6 +132,63 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert conn |> post(path, params) |> json_response(:ok) == %{"baseline_sha" => "base", "diff_cached" => true}
     end
 
+    test "scopes a Mix request's baseline to its block's scheme", %{conn: conn, user: user, project: project} do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+
+      repository_id =
+        CoverageFixtures.seed_history(user.account, [
+          CoverageFixtures.commit("base", [], 0),
+          CoverageFixtures.commit("head", ["base"], 1)
+        ])
+
+      TestSelectionFixtures.baseline_record_fixture(
+        project_id: project.id,
+        repository_id: repository_id,
+        commit_sha: "base",
+        scheme: "postgres-16",
+        platform: ""
+      )
+
+      path = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/baseline"
+      params = &%{build_system: "mix", commit_sha: "head", mix: %{scheme: &1, app: "my_app"}}
+
+      assert conn |> post(path, params.("postgres-16")) |> json_response(:ok) ==
+               %{"baseline_sha" => "base", "diff_cached" => false}
+
+      assert conn |> post(path, params.("postgres-17")) |> json_response(:ok) ==
+               %{"baseline_sha" => nil, "reason" => "no_baseline", "diff_cached" => false}
+
+      assert conn |> post(path, %{build_system: "mix", commit_sha: "head"}) |> json_response(:ok) ==
+               %{"baseline_sha" => "base", "diff_cached" => false}
+    end
+
+    test "scopes a Gradle request's baseline to its block's scheme", %{conn: conn, user: user, project: project} do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+
+      repository_id =
+        CoverageFixtures.seed_history(user.account, [
+          CoverageFixtures.commit("base", [], 0),
+          CoverageFixtures.commit("head", ["base"], 1)
+        ])
+
+      TestSelectionFixtures.baseline_record_fixture(
+        project_id: project.id,
+        repository_id: repository_id,
+        commit_sha: "base",
+        scheme: "jadx",
+        platform: ""
+      )
+
+      path = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/baseline"
+      params = &%{build_system: "gradle", commit_sha: "head", gradle: %{scheme: &1}}
+
+      assert conn |> post(path, params.("jadx")) |> json_response(:ok) ==
+               %{"baseline_sha" => "base", "diff_cached" => false}
+
+      assert conn |> post(path, params.("other")) |> json_response(:ok) ==
+               %{"baseline_sha" => nil, "reason" => "no_baseline", "diff_cached" => false}
+    end
+
     test "returns the reason there's no baseline", %{conn: conn, user: user, project: project} do
       stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
 
@@ -87,7 +198,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
           CoverageFixtures.commit("head", ["base"], 1)
         ])
 
-      TestSelectionFixtures.snapshot_fixture(
+      TestSelectionFixtures.baseline_record_fixture(
         project_id: project.id,
         repository_id: repository_id,
         commit_sha: "base",
@@ -101,6 +212,40 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
 
       assert conn |> post(path, %{build_system: "xcode", commit_sha: "unknown", platform: "ios"}) |> json_response(:ok) ==
                %{"baseline_sha" => nil, "reason" => "history_unknown", "diff_cached" => false}
+    end
+
+    test "resolves a generic scope without borrowing another scope's baseline", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      {:ok, project} = Tuist.Projects.update_project(project, %{build_system: :once})
+
+      repository_id =
+        CoverageFixtures.seed_history(user.account, [
+          CoverageFixtures.commit("base", [], 0),
+          CoverageFixtures.commit("head", ["base"], 1)
+        ])
+
+      TestSelectionFixtures.baseline_record_fixture(
+        project_id: project.id,
+        repository_id: repository_id,
+        commit_sha: "base",
+        scheme: "workspace-tests",
+        platform: "linux"
+      )
+
+      path = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/baseline"
+      params = %{build_system: "once", commit_sha: "head", scope: "workspace-tests", platform: "linux"}
+
+      assert conn |> post(path, params) |> json_response(:ok) == %{"baseline_sha" => "base", "diff_cached" => false}
+
+      assert conn
+             |> post(path, Map.put(params, :xcode, %{scheme: "other-tests"}))
+             |> json_response(:ok) == %{"baseline_sha" => "base", "diff_cached" => false}
+
+      assert conn |> post(path, %{params | scope: "other-tests"}) |> json_response(:ok) ==
+               %{"baseline_sha" => nil, "reason" => "no_baseline", "diff_cached" => false}
     end
 
     test "requires the build system and the checked-out commit", %{conn: conn, user: user, project: project} do
@@ -169,7 +314,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert {:ok, %{outcome: "fallback", baseline_sha: nil}} = Storage.get_run(project.id, id)
     end
 
-    test "records a selection against the baseline with its counts and skip list", %{
+    test "asks for the client's diff when it can't diff the stored files itself", %{
       conn: conn,
       user: user,
       project: project
@@ -182,23 +327,48 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
           CoverageFixtures.commit("head", ["base"], 1)
         ])
 
-      baseline_run_id = UUIDv7.generate()
-
-      test = fn module, suite, name, files ->
-        %{test_case_id: UUIDv7.generate(), module_name: module, suite_name: suite, name: name, files: files}
-      end
-
-      TestSelectionFixtures.snapshot_fixture(
+      TestSelectionFixtures.baseline_record_fixture(
         project_id: project.id,
         repository_id: repository_id,
-        commit_sha: "base",
-        test_run_ids: [baseline_run_id],
-        tests: [
-          test.("AppTests", "LoginTests", "testLogin", ["App/Sources/Login.swift"]),
-          test.("AppTests", "LoginTests", "testLogout", ["App/Sources/Logout.swift"]),
-          test.("CoreTests", "CoreSuite", "testCore", ["Core/Sources/Core.swift"])
-        ]
+        commit_sha: "base"
       )
+
+      response =
+        conn
+        |> post(
+          ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs",
+          %{
+            @run_params
+            | head_sha: "head",
+              commit_sha: "head"
+          }
+          |> Map.drop([:baseline_sha, :changed_files, :changed_files_count, :parent_shas])
+          |> Map.put(:resolve_baseline, true)
+        )
+        |> json_response(:conflict)
+
+      assert response == %{"reason" => "diff_required", "baseline_sha" => "base"}
+      assert_schema(response, "TestImpactDiffRequired", Spec.spec())
+    end
+
+    test "records a selection against the baseline with its counts and skip list", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+
+      CoverageFixtures.seed_history(user.account, [
+        CoverageFixtures.commit("base", [], 0),
+        CoverageFixtures.commit("head", ["base"], 1)
+      ])
+
+      %{id: baseline_run_id} =
+        baseline_run(user, project, [
+          {"AppTests", "LoginTests", "testLogin", ["App/Sources/Login.swift"]},
+          {"AppTests", "LoginTests", "testLogout", ["App/Sources/Logout.swift"]},
+          {"CoreTests", "CoreSuite", "testCore", ["Core/Sources/Core.swift"]}
+        ])
 
       response =
         conn
@@ -225,6 +395,102 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
                Storage.get_run(project.id, id)
 
       assert {:ok, %{changed_files_count: 3}} = Storage.get_diff(project.id, "head", "base")
+    end
+
+    test "falls back when a changed file matches a project's tracked pattern", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+
+      CoverageFixtures.seed_history(user.account, [
+        CoverageFixtures.commit("base", [], 0),
+        CoverageFixtures.commit("head", ["base"], 1)
+      ])
+
+      baseline_run(user, project, [{"AppTests", "LoginTests", "testLogin", ["App/Sources/Login.swift"]}])
+
+      response =
+        conn
+        |> post(
+          ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs",
+          Map.put(
+            %{
+              @run_params
+              | head_sha: "head",
+                commit_sha: "head",
+                baseline_sha: "base",
+                changed_files: [%{path: "Fixtures/users.json", status: "M", blob: "b1", affected_modules: []}],
+                changed_files_count: 1
+            },
+            :tracked_files,
+            ["Fixtures/**", "!Fixtures/README.md"]
+          )
+        )
+        |> json_response(:ok)
+
+      assert %{
+               "id" => id,
+               "outcome" => "fallback",
+               "reason" => "tracked_file_changed",
+               "matched_path" => "Fixtures/users.json",
+               "matched_pattern" => "Fixtures/**",
+               "matched_pattern_default" => false
+             } = response
+
+      assert_schema(response, "TestImpactRun", Spec.spec())
+
+      assert {:ok, %{tracked_files: ["Fixtures/**", "!Fixtures/README.md"], matched_pattern: "Fixtures/**"}} =
+               Storage.get_run(project.id, id)
+    end
+
+    test "uses and retains the generic scope when deciding a run", %{conn: conn, user: user, project: project} do
+      {:ok, project} = Tuist.Projects.update_project(project, %{build_system: :once})
+
+      CoverageFixtures.seed_history(user.account, [
+        CoverageFixtures.commit("base", [], 0),
+        CoverageFixtures.commit("head", ["base"], 1)
+      ])
+
+      baseline_run(
+        user,
+        project,
+        [{"tests", "math", "adds", ["src/add.go"]}, {"tests", "math", "subtracts", ["src/subtract.go"]}],
+        %{scheme: "workspace-tests", platform: "linux"}
+      )
+
+      path = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs"
+
+      params = %{
+        build_system: "once",
+        head_sha: "head",
+        baseline_sha: "base",
+        scope: "workspace-tests",
+        coverage_policy: "instrumented",
+        platform: "linux",
+        modules: [%{name: "tests"}],
+        changed_files: [%{path: "src/add.go", status: "M", blob: "new-add", affected_modules: ["tests"]}]
+      }
+
+      response = conn |> post(path, params) |> json_response(:ok)
+
+      assert %{
+               "id" => id,
+               "outcome" => "selected",
+               "counts" => %{"requested" => 2, "selected" => 1, "skipped" => 1},
+               "skipped_tests" => [%{"module" => "tests", "suite" => "math", "name" => "subtracts"}]
+             } = response
+
+      assert {:ok,
+              %{
+                build_context: %{"scheme" => "workspace-tests", "coverage_policy" => "instrumented"},
+                build_system: "once"
+              }} =
+               Storage.get_run(project.id, id)
+
+      assert conn |> post(path, %{params | scope: "other-tests"}) |> json_response(:ok) |> Map.take(["outcome", "reason"]) ==
+               %{"outcome" => "fallback", "reason" => "no_baseline"}
     end
 
     test "rejects a changed file without a path or status", %{conn: conn, user: user, project: project} do
@@ -271,7 +537,9 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
           "id" => UUIDv7.generate(),
           "outcome" => "fallback",
           "reason" => "tracked_file_changed",
-          "matched_path" => "Package.resolved"
+          "matched_path" => "Package.resolved",
+          "matched_pattern" => "**/Package.resolved",
+          "matched_pattern_default" => true
         },
         "TestImpactRun",
         Spec.spec()

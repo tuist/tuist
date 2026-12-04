@@ -47,6 +47,7 @@ defmodule TuistWeb.AppLayoutComponents do
         if once?,
           do: ~p"/#{@selected_account.name}/#{@selected_project.name}/once/tests",
           else: ~p"/#{@selected_account.name}/#{@selected_project.name}/tests" %>
+      <% snapshots_path = ~p"/#{@selected_account.name}/#{@selected_project.name}/snapshots" %>
       <% test_runs_path =
         if once?,
           do: ~p"/#{@selected_account.name}/#{@selected_project.name}/once/test-runs",
@@ -104,7 +105,10 @@ defmodule TuistWeb.AppLayoutComponents do
         icon="subtask"
         navigate={tests_root}
         selected={@current_path == tests_root}
-        default_open={String.starts_with?(@current_path, tests_root)}
+        default_open={
+          String.starts_with?(@current_path, tests_root) or
+            String.starts_with?(@current_path, snapshots_path)
+        }
         phx-update="ignore"
       >
         <.sidebar_item
@@ -195,6 +199,13 @@ defmodule TuistWeb.AppLayoutComponents do
             )
           }
         />
+        <.sidebar_item
+          :if={Tuist.FeatureFlags.snapshots_enabled?(@selected_account)}
+          label={dgettext("dashboard", "Snapshots")}
+          icon="photo"
+          navigate={snapshots_path}
+          selected={String.starts_with?(@current_path, snapshots_path)}
+        />
       </.sidebar_group>
       <.sidebar_item
         :if={Project.bazel_project?(@selected_project)}
@@ -210,7 +221,7 @@ defmodule TuistWeb.AppLayoutComponents do
       />
       <.sidebar_item
         :if={Project.once_project?(@selected_project)}
-        label={dgettext("dashboard", "Once Cache")}
+        label={dgettext("dashboard", "Struo Cache")}
         icon="server"
         navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/once-cache"}
         selected={
@@ -364,7 +375,7 @@ defmodule TuistWeb.AppLayoutComponents do
           String.starts_with?(
             @current_path,
             ~p"/#{@selected_account.name}/#{@selected_project.name}/tests"
-          )
+          ) or String.starts_with?(@current_path, snapshots_path)
         }
         phx-update="ignore"
       >
@@ -411,6 +422,18 @@ defmodule TuistWeb.AppLayoutComponents do
           }
         />
         <.sidebar_item
+          :if={TuistWeb.TestSelectionsLive.enabled?(@selected_account, @selected_project)}
+          label={dgettext("dashboard", "Test Selection")}
+          icon="filter"
+          navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-selection"}
+          selected={
+            String.starts_with?(
+              @current_path,
+              ~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-selection"
+            )
+          }
+        />
+        <.sidebar_item
           label={dgettext("dashboard", "Flaky Tests")}
           icon="progress_x"
           navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/tests/flaky-tests"}
@@ -442,6 +465,13 @@ defmodule TuistWeb.AppLayoutComponents do
               ~p"/#{@selected_account.name}/#{@selected_project.name}/tests/shards"
             )
           }
+        />
+        <.sidebar_item
+          :if={Tuist.FeatureFlags.snapshots_enabled?(@selected_account)}
+          label={dgettext("dashboard", "Snapshots")}
+          icon="photo"
+          navigate={snapshots_path}
+          selected={String.starts_with?(@current_path, snapshots_path)}
         />
       </.sidebar_group>
       <.sidebar_item
@@ -511,7 +541,11 @@ defmodule TuistWeb.AppLayoutComponents do
             label={item.title}
             icon={item.icon}
             navigate={item.path}
-            selected={item.path == @current_path}
+            selected={
+              item.path == @current_path or
+                (item.id == "sidebar-pulse" and
+                   String.starts_with?(@current_path, item.path <> "/symptoms/"))
+            }
             default_open={
               Enum.any?(item.children, &String.starts_with?(@current_path, &1.path)) or
                 (not is_nil(item.path) and String.starts_with?(@current_path, item.path))
@@ -525,8 +559,9 @@ defmodule TuistWeb.AppLayoutComponents do
               navigate={child.path}
               selected={
                 cond do
-                  item.id == "sidebar-sandboxes" ->
-                    String.starts_with?(@current_path, item.path <> "/")
+                  item.id == "sidebar-sandboxes" and child.path == item.path <> "/instances" ->
+                    String.starts_with?(@current_path, item.path <> "/") and
+                      not String.starts_with?(@current_path, item.path <> "/prebuilds")
 
                   item.id == "sidebar-pulse" ->
                     @current_path == child.path or
@@ -566,8 +601,7 @@ defmodule TuistWeb.AppLayoutComponents do
       <% tokens_path = ~p"/#{@selected_account.name}/settings/tokens" %>
       <% integrations_path = ~p"/#{@selected_account.name}/settings/integrations" %>
       <% authentication_path = ~p"/#{@selected_account.name}/settings/authentication" %>
-      <% ai_path = ~p"/#{@selected_account.name}/settings/ai" %>
-      <% organization_ai? = not is_nil(@selected_account.organization_id) %>
+      <% ai_path = ~p"/#{@selected_account.name}/settings/ai/routing" %>
       <.tab_menu_horizontal_item
         label={dgettext("dashboard", "General")}
         selected={@current_path == general_path}
@@ -593,19 +627,13 @@ defmodule TuistWeb.AppLayoutComponents do
       />
       <.tab_menu_horizontal_item
         :if={
-          if organization_ai?,
-            do:
-              Authorization.authorize(:account_update, @current_user, @selected_account) == :ok and
-                FeatureFlags.organization_guild_enabled?(@selected_account),
-            else:
-              @selected_account.user_id == @current_user.id and
-                FeatureFlags.guild_enabled?(@current_user)
+          not is_nil(@selected_account.organization_id) and
+            Authorization.authorize(:account_update, @current_user, @selected_account) == :ok and
+            FeatureFlags.organization_luft_enabled?(@selected_account)
         }
         label={dgettext("dashboard", "AI")}
         selected={String.starts_with?(@current_path, ai_path)}
-        navigate={
-          if organization_ai?, do: ~p"/#{@selected_account.name}/settings/ai/routing", else: ai_path
-        }
+        navigate={ai_path}
       />
     </.tab_menu_horizontal>
     """
@@ -684,7 +712,7 @@ defmodule TuistWeb.AppLayoutComponents do
       <.sidebar_item
         label={dgettext("dashboard", "Errors")}
         icon="alert_triangle"
-        href="https://hive.tuist.dev/errors"
+        href="https://atlas.tuist.dev/engineering/errors"
         target="_blank"
         rel="noopener noreferrer"
         external
@@ -793,7 +821,7 @@ defmodule TuistWeb.AppLayoutComponents do
           <% end %>
         </div>
       </div>
-      <.line_divider />
+      <.content_divider />
       <div data-part="second-row">
         <.headerbar_breadcrumbs breadcrumbs={@breadcrumbs} id="mobile-headerbar-breadcrumbs" />
       </div>
@@ -839,7 +867,7 @@ defmodule TuistWeb.AppLayoutComponents do
           <:icon :if={Map.get(breadcrumb, :icon)}><.icon name={Map.get(breadcrumb, :icon)} /></:icon>
           <.breadcrumb_item
             :for={breadcrumb_item <- breadcrumb.items}
-            id={"#{@id}-#{breadcrumb_item.value}"}
+            id={"#{@id}-#{index}-item-#{breadcrumb_item.value}"}
             value={breadcrumb_item.value}
             label={breadcrumb_item.label}
             selected={breadcrumb_item.selected}
@@ -852,7 +880,7 @@ defmodule TuistWeb.AppLayoutComponents do
           <:footer :if={Map.get(breadcrumb, :footer_items)}>
             <.breadcrumb_item
               :for={breadcrumb_item <- breadcrumb.footer_items}
-              id={"#{@id}-#{breadcrumb_item.value}"}
+              id={"#{@id}-#{index}-footer-#{breadcrumb_item.value}"}
               value={breadcrumb_item.value}
               label={breadcrumb_item.label}
               selected={breadcrumb_item.selected}

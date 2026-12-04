@@ -23,9 +23,6 @@
   }
 
   & > [data-part="analytics"] {
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & [data-part="analytics-content"] {
@@ -92,9 +89,6 @@
 
   & > [data-part="quarantined-tests"] {
     overflow-x: hidden;
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & [data-part="empty-quarantined-tests-table-card-section"] {

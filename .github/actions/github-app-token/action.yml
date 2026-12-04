@@ -1,0 +1,82 @@
+name: github-app-token
+description: |
+  Mints a Tuist Automation GitHub App installation token. It expires after an
+  hour and is revoked when the job ends. Use it, not a personal access token,
+  when a job needs more than its own GITHUB_TOKEN allows: writing to another
+  tuist repository, dispatching its workflows, or creating a ref whose push
+  must trigger workflows or pass a ruleset that lists the App as a bypass actor.
+
+  The App's private key is TUIST_AUTOMATION_APP_PRIVATE_KEY, a secret of the
+  main-only environments github-automation, gradle-plugin-portal and
+  hex-publish, and of nothing else. A job outside them gets an empty key and
+  this action fails. Jobs that also run on pull requests use the read-only
+  Tuist CI App instead (infra/credential-rotation.md, "GitHub tokens in CI").
+  .github/scripts/main-only-secrets-check.py fails CI when a job outside those environments
+  uses this action or the secret.
+
+  Name every repository and permission the job needs. At least one permission
+  is required: without one, the token would carry every permission the App has.
+
+inputs:
+  private-key:
+    description: secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY
+    required: true
+  repositories:
+    description: Comma-separated repository names under the tuist organization. Empty means the current repository only.
+    required: false
+    default: ""
+  permission-actions:
+    description: read or write. write dispatches workflows.
+    required: false
+    default: ""
+  permission-contents:
+    description: read or write
+    required: false
+    default: ""
+  permission-pull-requests:
+    description: read or write
+    required: false
+    default: ""
+  permission-workflows:
+    description: write, to push changes under .github/workflows
+    required: false
+    default: ""
+
+outputs:
+  token:
+    description: The installation token
+    value: ${{ steps.token.outputs.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Require explicit permissions
+      shell: bash
+      env:
+        PERMISSIONS: ${{ inputs.permission-actions }}${{ inputs.permission-contents }}${{ inputs.permission-pull-requests }}${{ inputs.permission-workflows }}
+      run: |
+        if [ -z "$PERMISSIONS" ]; then
+          echo "::error::github-app-token needs at least one permission-* input"
+          exit 1
+        fi
+    - name: Require the environment's key
+      shell: bash
+      env:
+        PRIVATE_KEY: ${{ inputs.private-key }}
+      run: |
+        if [ -z "$PRIVATE_KEY" ]; then
+          echo "::error::TUIST_AUTOMATION_APP_PRIVATE_KEY is empty: the job must run in the github-automation environment, on main"
+          exit 1
+        fi
+    - name: Mint a GitHub App token
+      id: token
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        # The Tuist Automation App's ID (not a secret).
+        app-id: 4086013
+        private-key: ${{ inputs.private-key }}
+        repositories: ${{ inputs.repositories }}
+        permission-actions: ${{ inputs.permission-actions }}
+        permission-contents: ${{ inputs.permission-contents }}
+        permission-pull-requests: ${{ inputs.permission-pull-requests }}
+        permission-workflows: ${{ inputs.permission-workflows }}

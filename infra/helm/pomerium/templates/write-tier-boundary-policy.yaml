@@ -1,0 +1,192 @@
+{{- if .Values.writeTierBoundary.enabled }}
+{{- /*
+Admission fence for the write tier (`tuist-<env>-write`, bound to
+`tuist-write` in access-tiers.yaml), whether it arrives through Pomerium,
+the orb door or staging's Tailscale proxy: all three impersonate that group.
+
+`tuist-write` withholds Secrets and ServiceAccount identity, but its pod and
+workload verbs hand both back cluster-wide:
+
+  * a Pod (or a Deployment, Job, ... template) that runs as another
+    namespace's ServiceAccount: `platform-external-secrets` reads every
+    Secret and mints tokens, `k8s-monitoring-alloy-operator` writes RBAC;
+  * a privileged, hostPID, hostNetwork or hostPath pod, or a privileged
+    ephemeral container (`kubectl debug --profile=sysadmin`): root on the
+    node, and so every token and Secret mounted there;
+  * `exec` into a pod that already is one of those;
+  * `nodes/proxy` get: the kubelet's /exec, /run and /attach take a
+    WebSocket GET, so `get nodes/proxy` is command execution in any
+    container on the node, and the kubelet's own exec is neither admitted
+    nor audited (kubernetes.io/docs/concepts/security/api-server-bypass-risks).
+
+The two policies below keep the tier's incident actions (exec and debug
+containers into application pods, rollout restart/undo, scale, deleting pods,
+kubelet stats and metrics) and refuse those. They apply only to requests
+carrying the write group; controllers, Helm deploys and CI act as
+ServiceAccounts or cluster-admin and are never matched. Node-level debugging
+(`kubectl debug node/...`) becomes a break-glass step for a person with the
+admin kubeconfig.
+
+Not covered here: Secrets an application pod mounts or has in its
+environment stay readable by exec or by a pod that mounts them, as
+access-tiers.yaml already accepts, and application ServiceAccounts the tier
+can exec into keep their own permissions.
+
+failurePolicy is Fail so a broken expression denies rather than reopens.
+*/}}
+{{- $v := .Values.writeTierBoundary }}
+{{- $group := printf "tuist-%s-write" .Values.tuistEnv }}
+{{- $ns := printf "^(%s)$" (join "|" $v.workloadNamespaces) }}
+{{- $sas := printf "^(%s)$" (join "|" $v.protectedServiceAccounts) }}
+{{- $pods := printf "^(%s)$" (join "|" $v.protectedPods) }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-write-tier-pod-specs
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "pods/ephemeralcontainers", "replicationcontrollers"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "daemonsets", "statefulsets", "replicasets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+  matchConditions:
+    - name: write-tier
+      expression: {{ printf "request.userInfo.groups.exists(g, g == '%s')" $group | quote }}
+  variables:
+    - name: spec
+      expression: >-
+        request.resource.resource == 'pods' ? object.spec :
+        request.resource.resource == 'cronjobs' ? object.spec.jobTemplate.spec.template.spec :
+        object.spec.template.spec
+    - name: oldSpec
+      expression: >-
+        oldObject == null ? null :
+        request.resource.resource == 'pods' ? oldObject.spec :
+        request.resource.resource == 'cronjobs' ? oldObject.spec.jobTemplate.spec.template.spec :
+        oldObject.spec.template.spec
+    # A rollout restart only touches template metadata, scale uses /scale and
+    # status is a subresource, so an unchanged spec is always allowed: that
+    # keeps restarts of the privileged DaemonSets working.
+    - name: changed
+      expression: "variables.oldSpec == null || variables.spec != variables.oldSpec"
+    - name: workloadNamespace
+      expression: {{ printf "request.namespace.matches('%s')" $ns | quote }}
+    - name: serviceAccount
+      expression: >-
+        variables.spec.?serviceAccountName.orValue(variables.spec.?serviceAccount.orValue('default'))
+    - name: hostAccess
+      expression: >-
+        variables.spec.?hostNetwork.orValue(false) || variables.spec.?hostPID.orValue(false) ||
+        variables.spec.?hostIPC.orValue(false) ||
+        variables.spec.?volumes.orValue([]).exists(v, has(v.hostPath))
+    # PodSecurity baseline's capability list. Ephemeral containers may also add
+    # SYS_PTRACE, which `kubectl debug`'s default `general` profile sets: with
+    # host namespaces refused it only reaches the pod's own processes, which
+    # exec reaches anyway.
+    - name: baselineCaps
+      expression: >-
+        ['AUDIT_WRITE', 'CHOWN', 'DAC_OVERRIDE', 'FOWNER', 'FSETID', 'KILL', 'MKNOD',
+         'NET_BIND_SERVICE', 'SETFCAP', 'SETGID', 'SETPCAP', 'SETUID', 'SYS_CHROOT']
+    - name: privilegedContainer
+      expression: >-
+        variables.spec.?containers.orValue([]).exists(c,
+          c.?securityContext.?privileged.orValue(false) ||
+          c.?securityContext.?capabilities.?add.orValue([]).exists(k, !(k in variables.baselineCaps)) ||
+          c.?ports.orValue([]).exists(p, p.?hostPort.orValue(0) != 0)) ||
+        variables.spec.?initContainers.orValue([]).exists(c,
+          c.?securityContext.?privileged.orValue(false) ||
+          c.?securityContext.?capabilities.?add.orValue([]).exists(k, !(k in variables.baselineCaps)) ||
+          c.?ports.orValue([]).exists(p, p.?hostPort.orValue(0) != 0)) ||
+        variables.spec.?ephemeralContainers.orValue([]).exists(c,
+          c.?securityContext.?privileged.orValue(false) ||
+          c.?securityContext.?capabilities.?add.orValue([]).exists(k,
+            !(k in variables.baselineCaps) && k != 'SYS_PTRACE'))
+  validations:
+    - expression: "!variables.changed || variables.workloadNamespace"
+      messageExpression: >-
+        'The write tier may not create or change pods or pod templates in namespace ' +
+        request.namespace + '; deletes and rollout restarts are still allowed.'
+      reason: Forbidden
+    - expression: {{ printf "!variables.changed || !variables.serviceAccount.matches('%s')" $sas | quote }}
+      messageExpression: >-
+        'The write tier may not run a pod as ServiceAccount ' + variables.serviceAccount +
+        ', which holds more than the tier.'
+      reason: Forbidden
+    - expression: "!variables.changed || !(variables.hostAccess || variables.privilegedContainer)"
+      message: >-
+        The write tier may not create or change a pod that is privileged, adds
+        capabilities beyond PodSecurity baseline, or uses the host's network,
+        PID or IPC namespace, hostPath volumes or host ports. Node-level
+        debugging is a break-glass step.
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-write-tier-connect
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec", "pods/attach", "pods/portforward", "pods/proxy", "services/proxy", "nodes/proxy"]
+  matchConditions:
+    - name: write-tier
+      expression: {{ printf "request.userInfo.groups.exists(g, g == '%s')" $group | quote }}
+  validations:
+    - expression: {{ printf "request.resource.resource == 'nodes' || request.namespace.matches('%s')" $ns | quote }}
+      messageExpression: >-
+        'The write tier may not exec, attach, port-forward or proxy into namespace ' +
+        request.namespace + '.'
+      reason: Forbidden
+    - expression: {{ printf "request.resource.resource != 'pods' || !request.name.matches('%s')" $pods | quote }}
+      messageExpression: >-
+        'The write tier may not exec, attach, port-forward or proxy into ' + request.name +
+        ', which runs privileged, on the host or as a ServiceAccount that holds more than the tier.'
+      reason: Forbidden
+    # The kubelet's read endpoints only. /exec, /run, /attach, /portforward
+    # and /cri take a WebSocket GET, which `get nodes/proxy` authorizes.
+    - expression: >-
+        request.resource.resource != 'nodes' ||
+        object.?path.orValue('').matches('^/?(stats|metrics|healthz|configz|pods|runningpods|spec|logs)(/[^.]*)?$')
+      messageExpression: >-
+        'The write tier may only read kubelet stats, metrics, health, config, pods, spec and logs through nodes/proxy, not ' +
+        object.?path.orValue('') + '.'
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-write-tier-pod-specs
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+spec:
+  policyName: tuist-write-tier-pod-specs
+  validationActions: {{ toJson $v.validationActions }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-write-tier-connect
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+spec:
+  policyName: tuist-write-tier-connect
+  validationActions: {{ toJson $v.validationActions }}
+{{- end }}

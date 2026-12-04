@@ -763,10 +763,7 @@ async fn classify_route(
     state: &SharedState,
     header_buffer: &mut [u8],
 ) -> Option<(ParsedRequest, ArtifactRequest)> {
-    if !cfg!(target_os = "linux")
-        || state.runtime.is_draining()
-        || state.runtime.authority.enabled()
-    {
+    if !cfg!(target_os = "linux") || state.runtime.is_draining() {
         return None;
     }
     let parsed = match peek_request(stream, header_buffer).await {
@@ -1521,7 +1518,7 @@ fn artifact_kind_for_usage(producer: ArtifactProducer) -> &'static str {
 
 fn artifact_request(target: &str, tenant_id: &str) -> Option<ArtifactRequest> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    let params = parse_query_map(query);
+    let params = parse_query_map(query)?;
     if let Some(hash) = one_segment_after(path, "/v1/cache/") {
         return Some(ArtifactRequest {
             producer: ArtifactProducer::Nx,
@@ -1656,15 +1653,28 @@ fn param_with_aliases<'a>(
         .filter(|value| !value.is_empty())
 }
 
-fn parse_query_map(query: &str) -> BTreeMap<String, String> {
-    query
-        .split('&')
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| match pair.split_once('=') {
-            Some((key, value)) => (key.to_owned(), value.to_owned()),
-            None => (pair.to_owned(), String::new()),
-        })
-        .collect()
+/// Decodes the query as the router's `Query` extractor and authorization do,
+/// and declines (leaving the request to the router, which refuses it) a query
+/// that names the tenant, namespace or upload more than once, so both paths
+/// answer the same request the same way.
+fn parse_query_map(query: &str) -> Option<BTreeMap<String, String>> {
+    let mut params = BTreeMap::new();
+    let mut seen_targets = [false; 3];
+    for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+        let target = match key.as_ref() {
+            "tenant_id" | "account_handle" => Some(0),
+            "namespace_id" | "project_handle" => Some(1),
+            "upload_id" => Some(2),
+            _ => None,
+        };
+        if let Some(target) = target
+            && std::mem::replace(&mut seen_targets[target], true)
+        {
+            return None;
+        }
+        params.insert(key.into_owned(), value.into_owned());
+    }
+    Some(params)
 }
 
 async fn write_response(
@@ -1687,9 +1697,12 @@ async fn write_response(
     stream.write_all(&response).await
 }
 
+/// Room for a response head with every optional header present.
+const RESPONSE_HEAD_CAPACITY_BYTES: usize = 512;
+
 #[allow(clippy::too_many_arguments)]
 fn write_headers(
-    stream: &mut std::net::TcpStream,
+    stream: &mut impl Write,
     status: u16,
     reason: &str,
     content_type: &str,
@@ -1701,28 +1714,33 @@ fn write_headers(
     keep_alive: bool,
 ) -> std::io::Result<()> {
     let connection = if keep_alive { "keep-alive" } else { "close" };
+    // The socket is unbuffered and has `TCP_NODELAY` set, so formatting into
+    // it sends every literal and argument as its own system call and segment.
+    // Build the head once and send it whole.
+    let mut head = Vec::with_capacity(RESPONSE_HEAD_CAPACITY_BYTES);
     // `accept-ranges` rides on the full response too: a client only knows it
     // may resume a download if the server said so before the download died.
     write!(
-        stream,
+        head,
         "HTTP/1.1 {status} {reason}\r\ncontent-length: {content_length}\r\ncontent-type: {content_type}\r\naccept-ranges: bytes\r\nx-request-id: {request_id}\r\nconnection: {connection}\r\n"
     )?;
     if let Some(content_range) = content_range {
-        write!(stream, "content-range: {content_range}\r\n")?;
+        write!(head, "content-range: {content_range}\r\n")?;
     }
     // Paired with `accept-ranges`: the validator the client echoes in
     // `If-Range` so a resume can be refused when the artifact moved on.
     if let Some(etag) = etag {
-        write!(stream, "etag: {etag}\r\n")?;
+        write!(head, "etag: {etag}\r\n")?;
     }
     // The uploader's digest of the WHOLE object, on partial responses too. Only
     // hex is written, since these header lines go to the socket unescaped.
     if let Some(content_sha256) =
         content_sha256.filter(|value| value.bytes().all(|byte| byte.is_ascii_hexdigit()))
     {
-        write!(stream, "tuist-checksum-sha256: {content_sha256}\r\n")?;
+        write!(head, "tuist-checksum-sha256: {content_sha256}\r\n")?;
     }
-    stream.write_all(b"\r\n")
+    head.extend_from_slice(b"\r\n");
+    stream.write_all(&head)
 }
 
 fn append_headers(
@@ -2864,6 +2882,34 @@ mod tests {
     }
 
     #[test]
+    fn decodes_the_query_like_the_router_and_declines_repeated_targets() {
+        let request = artifact_request(
+            "/api/cache/cas/hash?account%5Fhandle=ac%6De&project_handle=app%2Da",
+            "acme",
+        )
+        .expect("request should parse");
+        assert_eq!(request.tenant_id, "acme");
+        assert_eq!(request.namespace_id, "app-a");
+
+        for query in [
+            "tenant_id=acme&namespace_id=app-a&namespace_id=app-a",
+            "tenant_id=acme&namespace_id=app-a&namespace%5Fid=app-b",
+            "tenant_id=acme&namespace_id=app-a&project_handle=app-b",
+            "tenant_id=acme&account_handle=acme&namespace_id=app-a",
+            "tenant_id=acme&namespace_id=app-a&upload_id=a&upload_id=b",
+        ] {
+            assert!(
+                artifact_request(&format!("/api/cache/cas/hash?{query}"), "acme").is_none(),
+                "{query}"
+            );
+            assert!(
+                artifact_request(&format!("/v1/cache/hash?{query}"), "acme").is_none(),
+                "{query}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_cross_tenant_requests() {
         assert!(artifact_request("/api/cache/gradle/cache?tenant_id=other", "acme").is_none());
     }
@@ -3080,5 +3126,52 @@ mod tests {
         assert_eq!(probe(&[b"PRI * HTTP"]), None);
         assert_eq!(probe(&[b"GET /up HTTP/1.1\r\n"]), Some(false));
         assert_eq!(probe(&[b"PRI", b""]), Some(false));
+    }
+
+    // The transfer socket is unbuffered with `TCP_NODELAY`, so each write is
+    // a system call and a segment of its own.
+    #[test]
+    fn response_head_reaches_the_socket_in_one_write() {
+        #[derive(Default)]
+        struct CountingWriter {
+            writes: usize,
+            bytes: Vec<u8>,
+        }
+
+        impl std::io::Write for CountingWriter {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.writes += 1;
+                self.bytes.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let checksum = "ab".repeat(32);
+        let mut socket = CountingWriter::default();
+        super::write_headers(
+            &mut socket,
+            206,
+            "Partial Content",
+            "application/octet-stream",
+            100,
+            Some("bytes 5-104/2000"),
+            Some("\"17-2000\""),
+            Some(&checksum),
+            "request-1",
+            true,
+        )
+        .expect("head should be written");
+
+        assert_eq!(socket.writes, 1);
+        assert_eq!(
+            String::from_utf8(socket.bytes).expect("head is ASCII"),
+            format!(
+                "HTTP/1.1 206 Partial Content\r\ncontent-length: 100\r\ncontent-type: application/octet-stream\r\naccept-ranges: bytes\r\nx-request-id: request-1\r\nconnection: keep-alive\r\ncontent-range: bytes 5-104/2000\r\netag: \"17-2000\"\r\ntuist-checksum-sha256: {checksum}\r\n\r\n"
+            )
+        );
     }
 }

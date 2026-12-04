@@ -23,20 +23,21 @@ defmodule Tuist.Sandboxes.MacosCapacity do
   @free_disk_reserve_bytes 20 * 1024 * @mib
 
   @doc """
-  Reserves the first macOS host that takes the sandbox. `claims_warm: false`
-  is for a create that cannot claim a warm VM (a restore): the warm VM keeps
-  one of the host's slots, so hosts without one are tried first.
+  Reserves the first macOS host that takes the sandbox, trying the hosts
+  with the most free granted slots first, in random order among equals, so
+  creates spread across every site's hosts instead of filling them in name
+  order. `claims_warm: false` is for a create that cannot claim a warm VM
+  (a restore): the warm VM keeps one of the host's slots, so hosts without
+  one are tried first.
   """
   def place(sandbox, node_filter \\ fn _node -> true end, opts \\ []) do
     darwin = Enum.filter(Nodes.connected_nodes(), &(&1[:platform] == "darwin"))
     claims_warm = Keyword.get(opts, :claims_warm, true)
 
-    # A host with a booted warm VM of this shape claims it instead of
-    # cold-booting, so it is tried first.
     nodes =
       darwin
       |> Enum.filter(&(ready?(&1, sandbox.template) and node_filter.(&1)))
-      |> Enum.sort_by(&(warm?(&1, sandbox) != claims_warm))
+      |> rank(sandbox, claims_warm)
 
     {result, refused} =
       Enum.reduce_while(nodes, {{:error, :no_capacity}, %{}}, fn node, {_result, refused} ->
@@ -48,6 +49,32 @@ defmodule Tuist.Sandboxes.MacosCapacity do
 
     log_placement(sandbox, darwin, node_filter, result, refused)
     result
+  end
+
+  # A host with a booted warm VM of this shape claims it instead of
+  # cold-booting, so it is tried first; then the host with the most granted
+  # slots its VMs leave free. The shuffle breaks ties at random, so equally
+  # free hosts share the creates and concurrent ones don't all queue on one
+  # host's lock.
+  defp rank(nodes, sandbox, claims_warm) do
+    names = Enum.map(nodes, & &1.name)
+
+    held =
+      from(s in Sandbox,
+        where: s.node_name in ^names and (s.state in ^@charged or s.resident) and s.id != ^sandbox.id,
+        group_by: s.node_name,
+        select: {s.node_name, count(s.id)}
+      )
+      |> Repo.all()
+      |> Map.new()
+
+    nodes
+    |> Enum.shuffle()
+    |> Enum.sort_by(fn node ->
+      slots = get_in(node, [:admission, "slots"])
+      free = if is_integer(slots), do: min(2, slots) - Map.get(held, node.name, 0), else: 0
+      {warm?(node, sandbox) != claims_warm, -free}
+    end)
   end
 
   # One line per macOS placement naming every connected host, whether it
@@ -62,7 +89,7 @@ defmodule Tuist.Sandboxes.MacosCapacity do
       |> Enum.map_join(" ", fn node ->
         warm = if warm?(node, sandbox), do: "warm:", else: ""
 
-        "#{node.name |> String.split("-") |> List.last()}=#{warm}#{host_reason(node, sandbox, node_filter, chosen, refused)}"
+        "#{host_label(node.name)}=#{warm}#{host_reason(node, sandbox, node_filter, chosen, refused)}"
       end)
 
     Logger.info("sandboxes: macOS placement",
@@ -71,6 +98,16 @@ defmodule Tuist.Sandboxes.MacosCapacity do
       node: chosen,
       hosts: hosts
     )
+  end
+
+  # Rack hosts are named `…-<site>-runner-<host>`, and host names repeat
+  # across sites (ber1 and larch both have b01–b05), so the label keeps the
+  # site: `ber1/b03`.
+  defp host_label(name) do
+    case name |> String.split("-") |> Enum.reverse() do
+      [host, "runner", site | _rest] -> "#{site}/#{host}"
+      [host | _rest] -> host
+    end
   end
 
   defp host_reason(%{name: chosen}, _sandbox, _node_filter, chosen, _refused), do: "chosen"
@@ -94,9 +131,19 @@ defmodule Tuist.Sandboxes.MacosCapacity do
         node = Map.put(info, :name, sandbox.node_name)
 
         case grant_status(node) do
-          :ok -> sandbox |> reserve(node, :resuming) |> host_full()
-          :grant_denied -> {:error, {:host_busy, :ci}}
-          _stale_or_missing -> {:error, {:host_busy, :no_grant}}
+          # The refusal rolled back the reservation's transaction, so it is
+          # recorded here.
+          :ok ->
+            sandbox
+            |> reserve(node, :resuming)
+            |> Concurrency.recorded(sandbox.account_id, sandbox)
+            |> host_full()
+
+          :grant_denied ->
+            {:error, {:host_busy, :ci}}
+
+          _stale_or_missing ->
+            {:error, {:host_busy, :no_grant}}
         end
 
       {:ok, _pid, _info} ->
@@ -136,10 +183,12 @@ defmodule Tuist.Sandboxes.MacosCapacity do
       %Sandbox{state: :archived} = sandbox ->
         with :ok <- quota(sandbox), do: placement(environment)
 
-      %Sandbox{} = sandbox ->
+      %Sandbox{state: state, node_name: node_name} = sandbox when state != :error or is_binary(node_name) ->
         with :ok <- quota(sandbox), do: host_admission(sandbox)
 
-      nil ->
+      # Nothing, or an errored one without a node, which is replaced
+      # (`Router.find_or_create_sandbox/3`).
+      _new ->
         with :ok <- Capacity.quota(environment.account_id, environment), do: placement(environment)
     end
   end
@@ -189,6 +238,11 @@ defmodule Tuist.Sandboxes.MacosCapacity do
       %{ready: true} -> :ok
       _building -> :template_not_ready
     end
+  end
+
+  @doc "Whether a connected macOS host has `template` ready, whatever its grant or room."
+  def template_ready?(template) do
+    Enum.any?(Nodes.connected_nodes(), &(&1[:platform] == "darwin" and template_status(&1, template) == :ok))
   end
 
   defp ready?(node, template) do
@@ -246,7 +300,9 @@ defmodule Tuist.Sandboxes.MacosCapacity do
         true -> :ok
       end
     else
-      %{"node_uid" => _} -> :grant_mismatch
+      # tart-kubelet forwards an empty grant when its Node has no grant
+      # annotation, so an empty `node_uid` means no grant, not another Node's.
+      %{"node_uid" => uid} when uid not in [nil, ""] -> :grant_mismatch
       _ -> :no_grant
     end
   end

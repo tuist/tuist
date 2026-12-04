@@ -294,6 +294,14 @@ func TestRenderLaunchdPlist_RendersVNCRelayAddress(t *testing.T) {
 	if !strings.Contains(out, "<string>--vnc-relay-port=5900</string>") {
 		t.Fatalf("expected --vnc-relay-port flag in plist\n%s", out)
 	}
+	// Sandbox port forwarding stays off, and the plist unchanged, until a fleet turns it on.
+	if strings.Contains(out, "--sandbox-port-relay-port") {
+		t.Fatalf("expected no --sandbox-port-relay-port flag without a port\n%s", out)
+	}
+	out = renderLaunchdPlist(Config{NodeName: "n1", SSHUser: "m1", SandboxPortRelayPort: 5910})
+	if !strings.Contains(out, "<string>--sandbox-port-relay-port=5910</string>") {
+		t.Fatalf("expected --sandbox-port-relay-port flag in plist\n%s", out)
+	}
 }
 
 func TestRenderLaunchdPlist_RendersFleetLabel(t *testing.T) {
@@ -1345,6 +1353,7 @@ var hashPartInstaller = map[string]string{
 	"tart-kubelet-probe":      "installTartKubelet",
 	"ssh-reachability":        "installSSHReachability",
 	"ssh-ingress-guard":       "installSSHIngressGuard",
+	"host-ssh":                "installHostSSH",
 	"tart-install":            "installTart",
 	"tart-prune":              "installTart",
 
@@ -1540,7 +1549,7 @@ func TestHostConfigHash_ChangesWithGuestSizedFields(t *testing.T) {
 // rather than decoding them, because decoding needed /usr/bin/python3 and that
 // is a Command Line Tools shim: on a host without Xcode it fails with
 // "xcode-select: error: No developer tools were found" and takes the whole
-// bootstrap with it. That is what stopped the BER1 prototype on 2026-09-09.
+// bootstrap with it. That is what stopped the alder prototype on 2026-09-09.
 //
 // Hardcoding is only safe if the constant really is the encoding of the marker,
 // so derive it here from the same encoder the writer uses instead of restating
@@ -1713,7 +1722,9 @@ func TestRenderVMEgressFirewallScript_GuardsGuestsInboundBeforeNAT(t *testing.T)
 // A rack guest leaves through the same public address the storage node uses
 // as its cluster InternalIP, so every Cilium node would take its packets for
 // the storage node's. The guard drops the cluster's node ports to every
-// destination.
+// destination. WireGuard's is among them: a guest sending from 51871 to a
+// node's 51871 would take the edge's masquerade mapping for that pair, and
+// the node's WireGuard replies to the storage node would go to the guest.
 func TestRenderVMEgressFirewallScript_GuardDropsClusterNodePorts(t *testing.T) {
 	script, err := renderVMEgressFirewallScript(Config{VMCacheGatewayCIDRs: []string{"10.10.0.11/32"}})
 	if err != nil {
@@ -1721,7 +1732,7 @@ func TestRenderVMEgressFirewallScript_GuardDropsClusterNodePorts(t *testing.T) {
 	}
 	anchor := vmGuardAnchor(t, script)
 	for _, drop := range []string{
-		"block drop in quick proto udp from <vm_sources> to any port 8472",
+		"block drop in quick proto udp from <vm_sources> to any port { 8472, 51871 }",
 		"block drop in quick proto tcp from <vm_sources> to any port { 4240, 10250 }",
 	} {
 		at := strings.Index(anchor, drop)
@@ -1739,6 +1750,7 @@ func TestRenderVMEgressFirewallScript_GuardDropsClusterNodePorts(t *testing.T) {
 	}
 	for _, rule := range []string{
 		"block drop in quick proto udp from <vm_sources> to any port = 8472",
+		"block drop in quick proto udp from <vm_sources> to any port = 51871",
 		"block drop in quick proto tcp from <vm_sources> to any port = 4240",
 		"block drop in quick proto tcp from <vm_sources> to any port = 10250",
 	} {
@@ -1883,6 +1895,33 @@ func TestRenderVMEgressFirewallScript_GuardDropsHostBeforeCarveOuts(t *testing.T
 	}
 	if gatewayDNS < 0 || gatewayDNS > selfBlock {
 		t.Errorf("DNS and DHCP to the vmnet gateway must pass before the drop to the host\n%s", anchor)
+	}
+}
+
+// A host that serves the Actions cache passes its guests to its own port 8090
+// ahead of the drop to the host, and tart-kubelet gets the store. A host that
+// does not renders what it rendered before, so it does not drift.
+func TestRenderActionsCache_PassesGuestsToTheHostsListener(t *testing.T) {
+	cfg := Config{NodeName: "n1", SSHUser: "m1", RunnerCacheVolumeGiB: 400, CustomCacheURL: "https://tuist.dev/api/internal/runners/cache-volumes", VMCacheGatewayCIDRs: []string{"10.20.0.11/32"}}
+	off, err := renderVMEgressFirewallScript(cfg)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if strings.Contains(off, "port 8090") || strings.Contains(renderLaunchdPlist(cfg), "--actions-cache-store") {
+		t.Fatal("a host without an Actions cache store renders the Actions cache")
+	}
+	cfg.ActionsCacheStoreURL = "https://s3-larch.tuist.dev/actions-cache/"
+	script, err := renderVMEgressFirewallScript(cfg)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	anchor := vmGuardAnchor(t, script)
+	pass := strings.Index(anchor, "pass in quick proto tcp from <vm_sources> to <vm_sources> port 8090 keep state")
+	if pass < 0 || pass > strings.Index(anchor, "block drop in quick from <vm_sources> to self") {
+		t.Fatalf("guests must pass to the host's port 8090 before the drop to the host\n%s", anchor)
+	}
+	if !strings.Contains(renderLaunchdPlist(cfg), "<string>--actions-cache-store=https://s3-larch.tuist.dev/actions-cache/</string>") {
+		t.Fatal("tart-kubelet does not get the Actions cache store")
 	}
 }
 

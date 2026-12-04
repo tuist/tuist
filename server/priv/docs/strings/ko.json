@@ -22,23 +22,24 @@
       "claude": { "text": "Claude" },
       "compatibility": { "text": "호환성" },
       "coverage": { "text": "커버리지" },
-      "data-retention": { "text": "데이터 보존" },
+      "data-retention": { "text": "데이터 보관" },
       "docker": { "text": "Docker" },
       "elixir": { "text": "Elixir" },
       "elixir-cache": { "text": "Elixir 캐시" },
-      "entire": { "text": "전체" },
+      "entire": { "text": "Entire" },
       "github-actions": { "text": "GitHub Actions" },
       "gitlab-ci": { "text": "GitLab CI" },
       "gradle": { "text": "Gradle" },
       "grafana": { "text": "Grafana" },
+      "images": { "text": "이미지" },
       "implicit-dependencies": { "text": "암시적 의존성" },
       "iphone-app": { "text": "iPhone 앱" },
       "macos-app": { "text": "macOS 앱" },
       "new-project": { "text": "새 프로젝트" },
-      "once": { "text": "Once" },
-      "once-cache": { "text": "Once 캐시" },
-      "once-project": { "text": "Once 프로젝트" },
-      "once-remote-execution": { "text": "Once 원격 실행" },
+      "once": { "text": "Struo" },
+      "once-cache": { "text": "Struo 캐시" },
+      "once-project": { "text": "Struo 프로젝트" },
+      "once-remote-execution": { "text": "Struo 원격 실행" },
       "origin": { "text": "Origin" },
       "profiles": { "text": "프로파일" },
       "project-description": { "text": "프로젝트 설명" },
@@ -52,7 +53,7 @@
       "sandboxes": { "text": "샌드박스" },
       "scim-provisioning": { "text": "SCIM 프로비저닝" },
       "server-api": { "text": "서버 API" },
-      "single-sign-on": { "text": "SSO" },
+      "single-sign-on": { "text": "싱글 사인온" },
       "supported-types": { "text": "지원 유형" },
       "webhooks": { "text": "웹훅" },
       "xcodegen-project": { "text": "XcodeGen 프로젝트" },
@@ -91,9 +92,9 @@
           "recent-searches-title": "검색 기록",
           "no-recent-searches-text": "검색 기록 없음",
           "save-recent-search-button-title": "검색 기록에 저장",
-          "remove-recent-search-button-title": "검색 기록에서 삭제",
+          "remove-recent-search-button-title": "검색 기록에서 제거",
           "favorite-searches-title": "즐겨찾기",
-          "remove-favorite-search-button-title": "즐겨찾기에서 삭제"
+          "remove-favorite-search-button-title": "즐겨찾기에서 제거"
         },
         "error-screen": {
           "title-text": "결과를 가져올 수 없습니다",
@@ -131,13 +132,13 @@
       "text": "리소스",
       "items": {
         "references": {
-          "text": "참조"
+          "text": "레퍼런스"
         },
         "contributors": {
           "text": "기여자"
         },
         "changelog": {
-          "text": "변경 로그"
+          "text": "변경 내역"
         }
       }
     }
@@ -165,7 +166,7 @@
       }
     },
     "references": {
-      "text": "참조",
+      "text": "레퍼런스",
       "items": {
         "xcode": {
           "text": "Xcode",
@@ -177,6 +178,17 @@
         },
         "examples": {
           "text": "예제"
+        },
+        "concepts": {
+          "text": "개념",
+          "items": {
+            "flaky-test": {
+              "text": "불안정한 테스트"
+            },
+            "build-cache": {
+              "text": "빌드 캐시"
+            }
+          }
         },
         "libraries": {
           "text": "라이브러리"
@@ -190,7 +202,7 @@
           }
         },
         "configuration": {
-          "text": "구성",
+          "text": "설정",
           "items": {
             "tuist-toml": {
               "text": "tuist.toml"
@@ -253,7 +265,7 @@
           "text": "소개",
           "items": {
             "why-server": {
-              "text": "왜 서버인가?"
+              "text": "왜 서버인가요?"
             },
             "accounts-and-projects": {
               "text": "계정 및 프로젝트"
@@ -282,9 +294,6 @@
         },
         "status": {
           "text": "상태"
-        },
-        "metrics-dashboard": {
-          "text": "메트릭 대시보드"
         }
       }
     },
@@ -413,7 +422,7 @@
                   "text": "생성된 파일"
                 },
                 "dynamic-configuration": {
-                  "text": "동적 구성"
+                  "text": "동적 설정"
                 },
                 "templates": {
                   "text": "템플릿"
@@ -498,6 +507,14 @@
             },
             "test-sharding": {
               "text": "샤딩",
+              "items": {
+                "generated-xcode-project": {
+                  "text": "생성된 Xcode 프로젝트"
+                }
+              }
+            },
+            "snapshots": {
+              "text": "스냅샷",
               "items": {
                 "generated-xcode-project": {
                   "text": "생성된 Xcode 프로젝트"

@@ -14,6 +14,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
@@ -21,6 +22,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
   alias Tuist.Sandboxes.Workers.ArchiveDiskSnapshotWorker
   alias Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker
   alias Tuist.Sandboxes.Workers.CopyDiskSnapshotWorker
+  alias Tuist.Sandboxes.Workers.PauseRestoredOrbWorker
   alias Tuist.Storage
 
   setup do
@@ -118,7 +120,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
 
   test "resume uses the existing disk and passes a fresh token and custom URL", %{account: account} do
     sandbox = sandbox_fixture(account: account, amp_orb_id: "amp-thread", state: :paused, node_name: "node-a")
-    expect(Capacity, :admit, fn actual -> {:ok, actual} end)
+    expect(Capacity, :admit, fn actual, _opts -> {:ok, actual} end)
 
     expect(Nodes, :call, fn "node-a", "resume", %{sandbox_id: id}, _opts ->
       assert id == sandbox.id
@@ -194,6 +196,31 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
              AmpOrbs.dispatch(account, "amp-thread", %{operation: "pause"})
 
     assert {:ok, %{state: :paused}} = AmpOrbs.dispatch(account, "amp-thread", %{operation: "pause"})
+  end
+
+  test "refuses a pause while a restore's disks still load and keeps the Orb running", %{account: account} do
+    sandbox =
+      sandbox_fixture(
+        account: account,
+        amp_orb_id: "amp-thread",
+        node_name: "node-a",
+        residency_work_id: "amp:amp-thread"
+      )
+
+    expect_setup_read()
+
+    expect(Nodes, :call, fn "node-a", "pause", _args, _opts ->
+      {:error, "sandbox disks are still loading from its archive: #{sandbox.id}"}
+    end)
+
+    assert {:error, :restoring} = AmpOrbs.dispatch(account, "amp-thread", %{operation: "pause"})
+    assert %{state: :running, residency_work_id: "amp:amp-thread"} = Repo.reload!(sandbox)
+
+    # Amp does not send the pause again, so Tuist finishes it.
+    assert_enqueued(
+      worker: PauseRestoredOrbWorker,
+      args: %{sandbox_id: sandbox.id, residency_epoch: sandbox.residency_epoch}
+    )
   end
 
   test "records the setup that ran in the Orb from its log before pausing", %{account: account} do
@@ -347,6 +374,8 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     expect(Nodes, :call, fn "mac-a", "save_disks", args, _opts ->
       assert %{sandbox_id: id, node_uid: "uid"} = args
       assert id == sandbox.id
+      # An Orb resumes after its save, so its guest is never shut down.
+      refute Map.has_key?(args, :shutdown)
       {:ok, %{"duration_ms" => 900, "bytes" => 4_000_000_000}}
     end)
 
@@ -407,6 +436,9 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
   test "a new macOS Orb boots the template on another host when the snapshot's host cannot take it", %{
     account: account
   } do
+    # Three Macs run at once here, more than Air's two.
+    {:ok, account} = Concurrency.update_limits(account, %{sandbox_macos_vcpus_limit: 48})
+
     disk_snapshot_fixture(
       account: account,
       amp_snapshot_id: "proj-1",
@@ -450,6 +482,20 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     expect(Nodes, :call, fn "mac-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
 
     assert {:ok, %{node_name: "mac-b"}} = AmpOrbs.dispatch(account, "amp-other", params)
+
+    # A clone its host dropped (a daemon restart) clones again once the host
+    # is back and deleted what the create left, rather than restoring the
+    # archive elsewhere, which that create's reservation would refuse.
+    expect(Nodes, :await_lookup, fn "mac-a", _wait_ms -> {:ok, self(), %{name: "mac-a"}} end)
+    expect(Capacity, :place, 2, fn %Sandbox{}, _held -> {:ok, "mac-a"} end)
+    expect(Nodes, :call, fn "mac-a", "create", %{from_disk_snapshot: _}, _opts -> {:error, :node_disconnected} end)
+    expect(Nodes, :call, fn "mac-a", "delete", %{sandbox_id: _}, _opts -> {:ok, %{}} end)
+    expect(Nodes, :call, fn "mac-a", "create", %{from_disk_snapshot: _}, _opts -> {:ok, %{"boot_ms" => 19_000}} end)
+    expect(Nodes, :call, fn "mac-a", "hold_residency", _args, _opts -> {:ok, %{}} end)
+    expect(Nodes, :call, fn "mac-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+
+    assert {:ok, %{node_name: "mac-a"}} = AmpOrbs.dispatch(account, "amp-third", params)
+    assert [%{boot_source: "disk_snapshot"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-third"), "started")
   end
 
   # As on Linux, an archived snapshot is restored on another host when its
@@ -459,6 +505,9 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
   test "a new macOS Orb is restored from the snapshot's archive when its holders cannot take it", %{
     account: account
   } do
+    # Three Macs run at once here, more than Air's two.
+    {:ok, account} = Concurrency.update_limits(account, %{sandbox_macos_vcpus_limit: 48})
+
     snapshot =
       archived_snapshot(account,
         node_name: "mac-a",

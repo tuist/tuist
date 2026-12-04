@@ -415,6 +415,7 @@ final class TargetLinterTests: TuistUnitTestCase {
         let invalidTargets: [Target] = [
             .empty(name: "WatchApp_for_iOS", destinations: .iOS, product: .watch2App),
             .empty(name: "Watch2Extension_for_iOS", destinations: .iOS, product: .watch2Extension),
+            .empty(name: "LoginItem_for_macCatalyst", destinations: [.mac, .macCatalyst], product: .loginItem),
         ]
 
         // When
@@ -430,6 +431,10 @@ final class TargetLinterTests: TuistUnitTestCase {
             ),
             LintingIssue(
                 reason: "'Watch2Extension_for_iOS' for platform 'iOS' can't have a product type 'watch 2 extension'",
+                severity: .error
+            ),
+            LintingIssue(
+                reason: "'LoginItem_for_macCatalyst' can't have a product type 'login item' because it is only supported on macOS. Use only the 'mac' destination.",
                 severity: .error
             ),
         ]
