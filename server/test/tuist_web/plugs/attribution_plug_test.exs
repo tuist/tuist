@@ -158,8 +158,30 @@ defmodule TuistWeb.Plugs.AttributionPlugTest do
     end
   end
 
-  test "leaves sign-up pages with a campaign, or reached from within the site, alone", %{conn: conn} do
+  test "leaves sign-up pages with a campaign and their page, or reached from outside the public site, alone", %{
+    conn: conn
+  } do
     assert conn |> visit("/users/register?utm_source=newsletter", "https://news.ycombinator.com/") |> html_response(200)
-    assert build_conn() |> visit("/users/register", "http://www.example.com/pricing") |> html_response(200)
+    assert build_conn() |> visit("/users/register?from_page=/pricing", "http://www.example.com/") |> html_response(200)
+    assert build_conn() |> visit("/users/register", "http://www.example.com/users/log_in") |> html_response(200)
+  end
+
+  test "puts the marketing or documentation page a sign-up started from into its URL, without a trailing slash" do
+    assert build_conn() |> visit("/users/register?x=1", "http://www.example.com/pricing/") |> redirected_to() ==
+             "/users/register?x=1&from_page=%2Fpricing"
+
+    assert build_conn() |> visit("/users/log_in", "http://www.example.com/") |> redirected_to() ==
+             "/users/log_in?from_page=%2F"
+
+    # A page from another site is a referral, never a page of this one.
+    query =
+      build_conn()
+      |> visit("/users/register", "https://example.org/pricing")
+      |> redirected_to()
+      |> URI.parse()
+      |> Map.fetch!(:query)
+      |> URI.decode_query()
+
+    assert query == %{"utm_source" => "example.org", "utm_medium" => "referral"}
   end
 end

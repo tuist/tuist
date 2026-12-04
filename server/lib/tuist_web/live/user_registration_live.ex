@@ -319,7 +319,7 @@ defmodule TuistWeb.UserRegistrationLive do
         |> assign(:errors, %{})
         |> assign(:registration_session_token, Map.get(session, "_csrf_token"))
         # The campaign rides in the page's URL, so it needs no cookie or session.
-        |> assign(:signup_attribution, Attribution.from_params(params))
+        |> assign(:signup_attribution, Attribution.signup_from_params(params))
         |> assign(:campaign_params, Attribution.campaign_query(params))
         |> assign(:turnstile_required?, Turnstile.required?())
         |> assign(:turnstile_site_key, Turnstile.site_key())

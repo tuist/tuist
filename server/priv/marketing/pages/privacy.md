@@ -31,7 +31,9 @@ To understand how our website is used, we count page visits without cookies or a
 
 To count unique visitors per day, we combine a random value that changes every day with the website's domain, your IP address and your browser's user agent, and turn them into a one-way hash. We store only that hash, never your IP address or user agent. The random value is deleted shortly after each day ends (UTC), after which nobody, including us, can link a hash to an IP address, and the same browser gets a different hash every day. This means we cannot follow a visitor from one day to the next or across other websites.
 
-We use this data only for aggregate statistics about our website, such as how many people visited a page and where they came from, on the basis of our legitimate interest in understanding and improving our website. It is kept for up to two years.
+We use this data only for aggregate statistics about our website, such as how many people visited a page, where they came from and which pages visitors move between within a day, on the basis of our legitimate interest in understanding and improving our website. It is kept for up to two years.
+
+We also count sign-ups and clicks on links to book a call with us by the page of our website that led to them, and the week. These counts contain no hash, IP address, user agent or account identifier, so they cannot be linked to a visitor's page views or to an account.
 
 ### Signup Attribution and Advertising Measurement
 

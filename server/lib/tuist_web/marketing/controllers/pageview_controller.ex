@@ -6,7 +6,10 @@ defmodule TuistWeb.Marketing.PageviewController do
   `Tuist.Marketing.Attribution.record_pageview/1`.
 
   The beacon sends the page URL and `document.referrer` as a `text/plain`
-  body, so a cross-site page needs no CORS preflight. The IP address and user
+  body, so a cross-site page needs no CORS preflight. A click on a "Talk to
+  us" booking link sends the page URL with `k` set to `talk_to_us`, which is
+  counted through `Tuist.Marketing.Attribution.record_conversion/3` instead of
+  as a view. The IP address and user
   agent are never stored or logged: the address keys a rate limit, the user
   agent filters out declared crawlers, and both go only into the daily visitor
   hash (`Tuist.Marketing.Attribution.visitor_hash/4`). Every request is
@@ -71,22 +74,33 @@ defmodule TuistWeb.Marketing.PageviewController do
            ),
          {:allow, _count} <-
            RateLimit.hit("pageview-site:#{site}", limit: @views_per_site_per_hour, window: to_timeout(hour: 1)) do
-      referrer = if is_binary(payload["r"]), do: payload["r"]
-      entrance = not same_site?(referrer, site)
-      referrer_host = Attribution.external_referrer_host(referrer, site)
-      attribution = query |> decode_query() |> Attribution.from_params()
+      case payload["k"] do
+        # A click on a "Talk to us" booking link, counted by the page it was
+        # clicked on, with no visitor hash, instead of as a view of that page.
+        "talk_to_us" ->
+          Attribution.record_conversion("talk_to_us", site, page)
 
-      Attribution.record_pageview(%{
-        site: site,
-        path: page,
-        locale: locale,
-        entrance: entrance,
-        referrer_host: referrer_host,
-        attribution: attribution,
-        visitor_hash: Attribution.visitor_hash(site, ip, user_agent)
-      })
+        nil ->
+          referrer = if is_binary(payload["r"]), do: payload["r"]
+          entrance = not same_site?(referrer, site)
+          referrer_host = Attribution.external_referrer_host(referrer, site)
+          attribution = query |> decode_query() |> Attribution.from_params()
 
-      if site == "struo.run" and entrance, do: maybe_record_landing(conn, attribution, page, referrer_host)
+          Attribution.record_pageview(%{
+            site: site,
+            path: page,
+            locale: locale,
+            entrance: entrance,
+            referrer_host: referrer_host,
+            attribution: attribution,
+            visitor_hash: Attribution.visitor_hash(site, ip, user_agent)
+          })
+
+          if site == "struo.run" and entrance, do: maybe_record_landing(conn, attribution, page, referrer_host)
+
+        _unknown ->
+          :ok
+      end
     end
   end
 

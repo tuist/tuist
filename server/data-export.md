@@ -1099,6 +1099,16 @@ page's campaign parameters along links within the site.
   holds the salt after its day, a person's rows cannot be found from their
   address, so rows are not part of a personal export. Rows expire after 730
   days.
+- Public site conversions (`marketing_conversions`, ClickHouse): one row per
+  browser sign-up or click on a "Talk to us" booking link, holding the site,
+  the kind (`signup` or `talk_to_us`), the plain page path that led to it
+  (for a sign-up, the marketing or documentation page the visit left for the
+  sign-up form, carried in the sign-up URL as `from_page` and read once from
+  the same-site `Referer`) and the week (its Monday). No time, visitor hash, IP
+  address, user agent, cookie, session or account identifier is stored, so a
+  row cannot be tied to a person or matched to a sign-up and rows are not part
+  of a personal export. `from_page` is not stored with the user. Rows expire
+  730 days after their week.
 
 Atlas reads these through its read-only Tuist database access and joins
 signups with subscriptions; it stores none of this data itself.

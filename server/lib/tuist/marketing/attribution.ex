@@ -23,12 +23,18 @@ defmodule Tuist.Marketing.Attribution do
     * `Tuist.Marketing.Attribution.SignupAttribution`: the first-touch
       campaign or referring site of a user who signed up in the browser,
       stored with the user and deleted with them.
+    * `Tuist.Marketing.Attribution.Conversion`: one anonymous ClickHouse row
+      per browser sign-up or "Talk to us" click, holding only the page that
+      led to it and the week. A sign-up's page is the marketing or
+      documentation page the visitor left for the sign-up form; links carry it
+      as `from_page` like a campaign (`signup_from_params/1`).
 
   Atlas joins both with subscriptions to measure landings, signups and
   paying customers per source and campaign.
   """
 
   alias Tuist.KeyValueStore
+  alias Tuist.Marketing.Attribution.Conversion
   alias Tuist.Marketing.Attribution.Landing
   alias Tuist.Marketing.Attribution.Pageview
   alias Tuist.Marketing.Attribution.SignupAttribution
@@ -42,6 +48,10 @@ defmodule Tuist.Marketing.Attribution do
     "utm_content" => :content,
     "utm_term" => :term
   }
+
+  @signup_page_param "from_page"
+
+  @conversion_kinds ["signup", "talk_to_us"]
 
   @max_length 200
 
@@ -62,6 +72,8 @@ defmodule Tuist.Marketing.Attribution do
   @salt_grace_seconds 600
 
   def campaign_param_names, do: Map.keys(@campaign_params) ++ ["ref"]
+
+  def signup_page_param, do: @signup_page_param
 
   @doc """
   The campaign a URL's query parameters name, or nil when they name no
@@ -102,10 +114,32 @@ defmodule Tuist.Marketing.Attribution do
   def external_referrer_host(_referer, _own_host), do: nil
 
   @doc """
-  The campaign parameters of `params`, to carry the campaign along a link.
+  What a sign-up keeps from its URL's `params`: `from_params/1`'s campaign,
+  plus `:page`, the public site page the visit left for the sign-up form
+  (`from_page`), when it is a plain page path. Nil when there is neither.
+  """
+  def signup_from_params(params) when is_map(params) do
+    attribution = from_params(params)
+
+    case params[@signup_page_param] do
+      page when is_binary(page) -> if page_path?(page), do: Map.put(attribution || %{}, :page, page), else: attribution
+      _ -> attribution
+    end
+  end
+
+  def signup_from_params(_params), do: nil
+
+  @doc """
+  The campaign parameters of `params`, and the sign-up's `from_page`, to carry
+  them along a link.
   """
   def campaign_query(params) when is_map(params) do
-    for name <- campaign_param_names(), value = clean(params[name]), into: %{}, do: {name, value}
+    campaign = for name <- campaign_param_names(), value = clean(params[name]), into: %{}, do: {name, value}
+
+    case params[@signup_page_param] do
+      page when is_binary(page) -> if page_path?(page), do: Map.put(campaign, @signup_page_param, page), else: campaign
+      _ -> campaign
+    end
   end
 
   def campaign_query(_params), do: %{}
@@ -207,6 +241,42 @@ defmodule Tuist.Marketing.Attribution do
 
     :ok
   end
+
+  @doc """
+  Counts a step toward becoming a user on `site` by the page that led to it:
+  `kind` "signup" or "talk_to_us" and a plain page `path`. Only the week is
+  kept, so the row cannot be matched to a sign-up by its time. Buffered into
+  ClickHouse; anything else is dropped.
+  """
+  def record_conversion(kind, site, path) when kind in @conversion_kinds and is_binary(site) and is_binary(path) do
+    if page_path?(path) do
+      today = Date.utc_today()
+
+      Conversion.Buffer.insert(%{
+        id: UUIDv7.generate(),
+        site: site,
+        kind: kind,
+        path: path,
+        week: Date.beginning_of_week(today, :monday)
+      })
+    end
+
+    :ok
+  end
+
+  def record_conversion(_kind, _site, _path), do: :ok
+
+  @doc """
+  Counts a browser sign-up by the page its `signup_from_params/1` attribution
+  names, if it names one. Call it once the user exists.
+  """
+  def record_signup(%{page: page}) when is_binary(page) do
+    site = pageview_site(URI.parse(Tuist.Environment.app_url()).host || "")
+
+    if Tuist.Environment.tuist_hosted?() and is_binary(site), do: record_conversion("signup", site, page), else: :ok
+  end
+
+  def record_signup(_attribution), do: :ok
 
   @doc """
   The daily visitor hash of a pageview on `site` from `ip` with `user_agent`
