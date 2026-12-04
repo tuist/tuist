@@ -53,6 +53,11 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  # The trixie image (OpenSSL 3.5), so Erlang TLS offers x25519mlkem768.
+  # Revert: delete this, or dispatch server-deployment.yml with
+  # debian_suite=bookworm and the previous image_tag.
+  image:
+    debianSuite: trixie
   cacheS3:
     bucket: tuist-cas-canary
     xcodeCacheBucket: tuist-xcode-cache-canary
