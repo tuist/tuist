@@ -96,6 +96,12 @@ spec:
           envFrom:
             - secretRef:
                 name: {{ include "tuist-ops.runtimeSecretName" . }}
+            # Operator-owned switches the chart never renders (for example
+            # PROJECT_ACCESS_KEY_ID), so turning one off is `kubectl edit`
+            # plus a rollout restart, and a deploy leaves it as it is.
+            - configMapRef:
+                name: {{ include "tuist-ops.fullname" . }}-overrides
+                optional: true
           startupProbe:
             httpGet:
               path: {{ .Values.probes.startup.path }}

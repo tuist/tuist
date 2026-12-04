@@ -1079,9 +1079,10 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  PEM-encoded Ed25519 PUBLIC key used to verify operator access grant
-  tokens minted by ops.tuist.dev. nil when unset, in which case grant
-  verification fails closed (no operator grants are honoured).
+  PEM-encoded PUBLIC keys used to verify operator access grant tokens
+  minted by ops.tuist.dev: one Ed25519 key, or several PEM blocks one after
+  another while a key or algorithm rolls over. nil when unset, in which case
+  grant verification fails closed (no operator grants are honoured).
   """
   def operator_grant_public_key(secrets \\ secrets()) do
     get([:operator_grant, :public_key], secrets)
@@ -1094,6 +1095,34 @@ defmodule Tuist.Environment do
   """
   def operator_grant_audience(secrets \\ secrets()) do
     get([:operator_grant, :audience], secrets, default_value: "tuist-server")
+  end
+
+  @doc """
+  Extra PEM public keys operator grants may be signed with, beside
+  `operator_grant_public_key/1`: a successor key during a rollover. Read from
+  `TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS`, which managed environments
+  keep in the operator-owned `tuist-server-overrides` Secret rather than the
+  chart, so adding or dropping a key is a Secret edit plus a rollout restart.
+  """
+  def operator_grant_additional_public_keys(secrets \\ secrets()) do
+    get([:operator_grant, :additional_public_keys], secrets)
+  end
+
+  @doc """
+  The JWS algorithms operator grants may use, as the comma-separated
+  `TUIST_OPERATOR_GRANT_ALGORITHMS`, or nil when unset, which accepts every
+  algorithm this release knows (`TuistWeb.OperatorGrant.accepted_algorithms/0`).
+  Names the release doesn't know are dropped there, so a list of only unknown
+  names accepts no grant.
+  """
+  def operator_grant_algorithms(secrets \\ secrets()) do
+    case get([:operator_grant, :algorithms], secrets) do
+      value when is_binary(value) and value != "" ->
+        value |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+      _ ->
+        nil
+    end
   end
 
   @doc """
