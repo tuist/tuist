@@ -4139,6 +4139,11 @@ postgresql:
     # initdb'd with the C collation (localeCollate/localeCType = C), so the
     # glibc change does not reorder the default-collation indexes and needs
     # no collation REINDEX.
+    #
+    # Environments move to the `-standard-trixie` operand (OpenSSL 3.5,
+    # glibc 2.41) by overriding the tag in their overlay; keep those
+    # overrides on this version. See "Operand Debian release and post-quantum
+    # TLS" in infra/cnpg/README.md.
     image:
       repository: ghcr.io/cloudnative-pg/postgresql
       tag: "16.16-standard-bookworm"

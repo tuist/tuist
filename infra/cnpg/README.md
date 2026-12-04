@@ -314,6 +314,51 @@ Apply the manifest, wait for `phase: Cluster in healthy state`, run the
 validation queries, then `kubectl delete cluster` it. Backup state shows in the
 `ObjectStore`/`Cluster` status.
 
+## Operand Debian release and post-quantum TLS
+
+Postgres's TLS key exchange is decided by the server, and PostgreSQL 16 and 17
+can offer only one classical curve (`ssl_ecdh_curve`, which CNPG fixes at its
+default `prime256v1`). So clients that connect straight to the `-rw` Service get
+`secp256r1` even when they offer `X25519MLKEM768`. Only PostgreSQL 18's
+`ssl_groups` takes a list of groups, and the operand needs OpenSSL 3.5 (the
+`-trixie` images) for ML-KEM. The PgBouncer pooler already runs OpenSSL 3.5, so
+its clients negotiate ML-KEM today; its own link to Postgres does not.
+
+That takes two steps per environment, staging first:
+
+1. **Same major, trixie operand.** Set `postgresql.cnpg.image.tag` to the
+   current version's `-standard-trixie` tag in the environment's overlay. CNPG
+   rolls it like a minor update: replicas first, then a switchover. Nothing
+   changes for clients. The clusters are initdb'd with the C collation and the
+   migrations set no other collation, so glibc 2.36 → 2.41 reorders no index
+   and needs no REINDEX. Revert: drop the override (or set the bookworm tag)
+   and deploy; it rolls back the same way. Check an environment's collations
+   before its step:
+   `select datname, datlocprovider, datcollate from pg_database;` and
+   `select count(*) from pg_attribute where attcollation not in (0, 100, 950, 951);`
+   (100 is `default`, 950 `C`, 951 `POSIX`).
+2. **PostgreSQL 18 with `ssl_groups`.** CNPG's in-place major upgrade
+   (`imageName` 16 → 18) works only between images of the same Debian release,
+   which is why step 1 comes first. It stops every instance, runs
+   `pg_upgrade --link` on the primary, deletes the replicas' volumes and
+   re-clones them. Requirements:
+   - 18.7 or later. 16.16 stores a `pg_attver` attribute option on every
+     column it creates (the CVE-2026-6460 fix), and older 18.x releases
+     reject it, so `pg_upgrade` fails during the schema restore.
+   - A new barman `serverName` in the same change, so the PG18 WAL archive
+     doesn't overwrite the PG16 one (pre-upgrade backups can't do PITR past
+     the upgrade).
+   - `ssl_groups: "X25519MLKEM768:X25519:prime256v1"` in
+     `postgresql.cnpg.parameters`, in a later deploy. CNPG rejects a change to
+     the image and the parameters in the same apply, and PG16 doesn't know the
+     parameter.
+   - Writes stall until a re-cloned replica catches up, because sync
+     replication uses `dataDurability: required`.
+   If `pg_upgrade` fails, setting the 16 image back restarts the old data
+   untouched. After a successful upgrade there is no fast way back: the
+   revert is a recovery of the pre-upgrade backup into PG16, and writes made
+   on PG18 are lost.
+
 ## Operator version & upgrade path
 
 The CNPG operator version is pinned by the `cloudnative-pg` dependency in
