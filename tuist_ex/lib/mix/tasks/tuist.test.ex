@@ -85,6 +85,13 @@ defmodule Mix.Tasks.Tuist.Test do
   runs every test and still records evidence for later runs. Umbrella roots
   are not selected.
 
+  In a repository that holds other projects, `coverage: [paths: ["**",
+  "../shared/**"]]` limits coverage and selection to those globs, relative
+  to the project (a `!` pattern excludes). Files outside them are left out
+  of the coverage figures and the evidence, and a change to them neither
+  selects a test nor runs every test. In-repository path dependencies are
+  added automatically.
+
   ## Quarantined tests
 
   Before the run, the task reads the tests the project quarantines in Tuist.

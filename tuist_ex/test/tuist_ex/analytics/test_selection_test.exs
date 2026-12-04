@@ -411,6 +411,8 @@ defmodule TuistEx.Analytics.TestSelectionTest do
       assert body.changed_files_count == 5
       # The project's patterns, resolved from its directory to the repository.
       assert body.tracked_files == ["app/priv/gettext/*.pot", "!app/lib/generated/**"]
+      # No coverage paths configured: the whole repository.
+      refute Map.has_key?(body, :paths)
 
       assert Map.new(body.changed_files, &{&1.path, &1.affected_modules}) == %{
                # A test file is the test code of the modules it defines; any
@@ -671,6 +673,22 @@ defmodule TuistEx.Analytics.TestSelectionTest do
 
       assert output({:failed, "No Tuist project configured"}) == ""
       assert output(:not_enabled) == ""
+    end
+  end
+
+  describe "coverage_paths/3" do
+    test "resolves patterns from the project's directory, `..` and `!` included", %{repo: repo} do
+      config = [tuist: [coverage: [paths: ["**", "../shared/**", "!priv/static/**", "/mix.exs"]]]]
+
+      assert TestSelection.coverage_paths(repo, config, Path.join(repo, "app")) ==
+               ["app/**", "shared/**", "!app/priv/static/**", "app/mix.exs"]
+    end
+
+    test "is empty without configured paths, and keeps only excludes as given", %{repo: repo} do
+      assert TestSelection.coverage_paths(repo, [], Path.join(repo, "app")) == []
+
+      assert TestSelection.coverage_paths(repo, [tuist: [coverage: [paths: ["!docs/**"]]]], repo) ==
+               ["!docs/**"]
     end
   end
 end
