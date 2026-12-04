@@ -1041,6 +1041,11 @@ sandboxes:
     tag: "sha-bea84a441ea2"
   templateImage:
     tag: "sha-56965cb61732"
+  # The ci template, installed by sandboxd on first use (step 3 of the
+  # custom guest images plan).
+  ciTemplate:
+    enabled: true
+    onDemand: true
   nodePools:
     - runners-linux
   tolerations:
