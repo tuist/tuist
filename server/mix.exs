@@ -25,7 +25,13 @@ defmodule Tuist.MixProject do
         # can't reach; server.yml's nightly run plans with
         # --no-selective-testing and gives them their baseline (see
         # docs/coverage-test-selection.md).
-        selective_testing: [strategy: :coverage]
+        selective_testing: [strategy: :coverage],
+        # Coverage and selection only look at the server and its in-repository
+        # path dependencies (added for us), so changes to the repository's
+        # other projects neither appear in coverage nor make selection fall
+        # back. The root mise.toml pins the Erlang and Elixir the tests run on;
+        # laws/ is a separate Lean project the tests never load.
+        coverage: [paths: ["**", "../mise.toml", "!laws/**"]]
       ],
       deps: deps(),
       compilers: compilers(Mix.env()),
