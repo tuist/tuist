@@ -672,7 +672,7 @@ postgresql:
     # TLS to CNPG verified against the cluster CA. Turned on per env, staging
     # first, in its own deploy; false reverts it. See "Encrypting internal
     # links" in README.md.
-    clientTLS: false
+    clientTLS: true
     instances: 3
     # Route the processor through the transaction-mode PgBouncer pooler.
     # Web tier stays direct on `-rw` (it holds a long-lived ~75-conn pool
