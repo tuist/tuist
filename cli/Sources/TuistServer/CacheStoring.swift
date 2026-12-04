@@ -117,6 +117,13 @@
             cacheCategory: RemoteCacheCategory,
             preserving resolvedHashes: Set<String>
         ) async throws -> [CacheItem: AbsolutePath]
+        /// Which of `items` the storage has, without downloading remote ones: a local hit maps to its path, like
+        /// `fetch`, and a remote hit to `nil`. For callers such as cache warming that only need to know what to build.
+        func lookup(
+            _ items: Set<CacheStorableItem>,
+            cacheCategory: RemoteCacheCategory,
+            preserving resolvedHashes: Set<String>
+        ) async throws -> [CacheItem: AbsolutePath?]
         /// A remote storage attempts every item and then throws `CacheUploadError` if any of them failed to upload.
         func store(
             _ items: [CacheStorableItem: [AbsolutePath]],
@@ -144,6 +151,15 @@
             preserving _: Set<String>
         ) async throws -> [CacheItem: AbsolutePath] {
             try await fetch(items, cacheCategory: cacheCategory)
+        }
+
+        /// A storage that cannot tell what its remote has without downloading it fetches.
+        public func lookup(
+            _ items: Set<CacheStorableItem>,
+            cacheCategory: RemoteCacheCategory,
+            preserving resolvedHashes: Set<String>
+        ) async throws -> [CacheItem: AbsolutePath?] {
+            try await fetch(items, cacheCategory: cacheCategory, preserving: resolvedHashes).mapValues { $0 }
         }
 
         public func fetch(

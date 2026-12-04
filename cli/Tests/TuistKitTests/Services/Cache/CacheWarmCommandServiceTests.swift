@@ -82,13 +82,17 @@
                 )
                 .called(1)
             verify(cacheStorage)
-                .fetch(
+                .lookup(
                     .matching { items in
                         items.count == 1 && items.first?.metadata.binaryCacheFingerprints == fingerprints
                     },
-                    cacheCategory: .value(.binaries)
+                    cacheCategory: .value(.binaries),
+                    preserving: .value([])
                 )
                 .called(1)
+            verify(cacheStorage)
+                .fetch(.any, cacheCategory: .any)
+                .called(0)
         }
 
         /// Hashing a target runs its `additionalHashingInputs` scripts, and excluding one also makes its
@@ -139,7 +143,7 @@
                     coverage: .value(.off)
                 )
                 .willReturn([externalGraphTarget: .test(hash: "external-hash")])
-            given(cacheStorage).fetch(.any, cacheCategory: .value(.binaries)).willReturn([:])
+            given(cacheStorage).lookup(.any, cacheCategory: .value(.binaries), preserving: .any).willReturn([:])
             given(cacheStorage).republishIfNeeded(.any, cacheCategory: .value(.binaries)).willReturn()
             given(generatorFactory)
                 .binaryCacheWarming(
@@ -1270,11 +1274,8 @@
                 )
                 .willReturn(hashes)
             given(cacheStorage)
-                .fetch(.any, cacheCategory: .value(.binaries))
-                .willReturn(fetched)
-            given(cacheStorage)
-                .fetch(.any, cacheCategory: .value(.binaries), preserving: .any)
-                .willReturn([:])
+                .lookup(.any, cacheCategory: .value(.binaries), preserving: .any)
+                .willReturn(fetched.mapValues { $0 })
             if let republishError {
                 given(cacheStorage)
                     .republishIfNeeded(.any, cacheCategory: .value(.binaries))

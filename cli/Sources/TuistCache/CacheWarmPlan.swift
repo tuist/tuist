@@ -42,10 +42,10 @@ public struct CacheWarmPlan {
                     binaryCacheArchitectures: architectures[hash]?.filter { $0.key == variant.rawValue } ?? [:]
                 ))
             })
-            let hits = try await storage.fetch(requested, cacheCategory: .binaries, preserving: resolvedHashes)
+            let hits = try await storage.lookup(requested, cacheCategory: .binaries, preserving: resolvedHashes)
             foundSlice = foundSlice || !hits.isEmpty
-            let localPaths = Dictionary(uniqueKeysWithValues: hits.filter { $0.key.source == .local }.map {
-                (CacheStorableItem(name: $0.key.name, hash: $0.key.hash), $0.value)
+            let localPaths = Dictionary(uniqueKeysWithValues: hits.compactMap { item, path in
+                item.source == .local ? path.map { (CacheStorableItem(name: item.name, hash: item.hash), $0) } : nil
             })
             localHits.append(Dictionary(uniqueKeysWithValues: requested.compactMap { item in
                 localPaths[item].map { (item, $0) }

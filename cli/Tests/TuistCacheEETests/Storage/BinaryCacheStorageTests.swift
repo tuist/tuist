@@ -362,6 +362,42 @@ struct BinaryCacheStorageTests {
         ).batches.map(\.variant) == [.iosSimulator])
     }
 
+    @Test(.inTemporaryDirectory) func warmPlanSkipsRemoteSlicesWithoutDownloadingThem() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let remote = MemoryREAPICache()
+        let artifact = directory.appending(component: "Shared.xcframework")
+        try await makeArtifact(at: artifact, variants: Set(fingerprints.keys))
+        _ = try await subject(directory.appending(component: "producer"), remote: remote)
+            .store([item("producer-hash", fingerprints): [artifact]], cacheCategory: .binaries)
+        let reader = subject(directory.appending(component: "reader"), remote: remote)
+
+        let plan = try await CacheWarmPlan.make(
+            targets: [(GraphTarget.test(target: .test(name: "Shared", product: .framework)), "reader-hash")],
+            fingerprints: ["reader-hash": fingerprints],
+            storage: reader,
+            preserving: []
+        )
+
+        #expect(plan.batches.isEmpty)
+        #expect(plan.localHits.isEmpty)
+        #expect(await remote.downloads.isEmpty)
+    }
+
+    @Test(.inTemporaryDirectory) func lookupReturnsLocalOnlyTargetsWithThePathRepublishingNeeds() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let cache = subject(directory.appending(component: "cache"))
+        let artifact = directory.appending(component: "Shared.xcframework")
+        try await makeArtifact(at: artifact, variants: Set(fingerprints.keys))
+        let target = item("target-hash", fingerprints)
+        _ = try await cache.store([target: [artifact]], cacheCategory: .binaries)
+
+        let hits = try await cache.lookup([target], cacheCategory: .binaries, preserving: [])
+
+        #expect(hits.keys.map(\.source) == [.local])
+        let path = try #require(hits.values.first ?? nil)
+        #expect(try await FileSystem().exists(path))
+    }
+
     @Test(.inTemporaryDirectory) func consumersBuildingStandardArchitecturesNeverReadReducedSlices() async throws {
         let directory = try #require(FileSystem.temporaryTestDirectory)
         let artifact = directory.appending(component: "Shared.xcframework")
