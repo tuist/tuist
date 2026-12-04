@@ -103,7 +103,12 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods]
+    {{- if .Values.sandboxes.encryptedData.rollout.enabled }}
+    # The encryption rollout restarts one drained node's daemon and template Pods.
+    verbs: [get, list, delete]
+    {{- else }}
     verbs: [get, list]
+    {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -153,6 +158,9 @@ with new configuration (a Pod's environment cannot change).
 {{- $encrypted := .Values.sandboxes.encryptedData.enabled }}
 {{- $dataKeyImageTag := .Values.sandboxes.encryptedData.image.tag | default $imageTag }}
 {{- $dataKeyPublic := .Values.sandboxes.encryptedData.keyServicePublicKey | default .Values.kuraVolumesCSI.keyServicePublicKey }}
+{{- if and .Values.sandboxes.encryptedData.rollout.enabled (or (not $encrypted) (not .Values.sandboxes.encryptedData.nodeLabel)) }}
+{{- fail "sandboxes.encryptedData.rollout needs encryptedData.enabled and a nodeLabel." }}
+{{- end }}
 {{- if and $encrypted (or (lt (int .Values.sandboxes.encryptedData.sizeGB) 64) (not $dataKeyPublic)) }}
 {{- fail "sandboxes.encryptedData needs sizeGB (at least 64) and a keyServicePublicKey (or kuraVolumesCSI.keyServicePublicKey)." }}
 {{- end }}
@@ -347,6 +355,10 @@ spec:
           env:
             - name: NODE_LABEL
               value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}
+            {{- if .Values.sandboxes.encryptedData.rollout.enabled }}
+            - name: CLEAR_PLAINTEXT_CACHES
+              value: "1"
+            {{- end }}
             - name: TUIST_URL
               value: {{ $serverURL | quote }}
             - name: KEY_SERVICE_PUBLIC_KEY

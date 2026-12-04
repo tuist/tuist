@@ -245,7 +245,18 @@ cancellable and leaves the reserve intact. See
     other host can, and remote execution's warm slots go there last. Nothing
     is revoked or refused, so the host empties as its sessions end while the
     rest of the fleet has room. The annotation comes off once the floor is
-    seated. Retired runners are
+    seated. A node annotated `tuist.dev/sandbox-maintenance=true` has its
+    agent sandboxd grant reclaimed, never the remote execution worker's,
+    and is not cordoned, so CI and remote execution keep it. The sandbox
+    encryption rollout (`controllers/sandbox_encryption.go`, chart
+    `sandboxes.encryptedData.rollout`, off by default) sets it on one node
+    at a time, waits for the server's strict drain check
+    (`Sandboxes.encryption_drain/1`: errored rows, snapshots and the node's
+    own report all block), labels the node, restarts only that node's
+    sandboxd and template Pods and verifies the node before it moves on. It
+    keeps its phase in `tuist.dev/sandbox-encryption-phase`; `failed` stops
+    the whole rollout and leaves the node in maintenance for a person.
+    Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick
     would otherwise retire another runner for it. While a growth waits, and

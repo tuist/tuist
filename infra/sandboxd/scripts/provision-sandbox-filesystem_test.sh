@@ -58,6 +58,19 @@ reject "$key" 100 'plaintext data in the directory'
 [[ $(cat "$root/leftover") == plaintext && ! -e "$root.img" ]]
 rm "$root/leftover"
 
+# Clearing caches never touches a jail or snapshot that holds a file, nor
+# anything it does not know.
+mkdir -p "$root/templates/default/sha-1" "$root/blobs" "$root/jail/firecracker/sbx1" "$root/snapshots"
+touch "$root/templates/default/sha-1/rootfs.ext4" "$root/blobs/b" "$root/.unencrypted" "$root/jail/firecracker/sbx1/workspace.ext4"
+CLEAR_PLAINTEXT_CACHES=1 reject "$key" 100 'a jail holding a sandbox'
+[[ -f "$root/jail/firecracker/sbx1/workspace.ext4" && -f "$root/blobs/b" && ! -e "$root.img" ]]
+rm "$root/jail/firecracker/sbx1/workspace.ext4"; touch "$root/unknown"
+CLEAR_PLAINTEXT_CACHES=1 reject "$key" 100 'an unknown entry'
+[[ -f "$root/unknown" && ! -e "$root/templates" && ! -e "$root/jail" && ! -e "$root.img" ]]
+rm "$root/unknown"; mkdir -p "$root/blobs"; touch "$root/blobs/b"
+reject "$key" 100 'caches without CLEAR_PLAINTEXT_CACHES'
+[[ -f "$root/blobs/b" ]]; rm -r "$root/blobs"
+
 reject "$key" 10 'size below 64 GB'
 PROVISION_TEST_AVAILABLE=39000000000 reject "$key" 100 'less than the host floor of 40 GB free'
 [[ ! -e "$root.img" && ! -e "$root.img.new" ]]
@@ -109,4 +122,4 @@ reject "$key" 100 'backing file without a LUKS header'
 # A symlinked backing file is refused.
 mv "$root.img" "$scratch/elsewhere.img"; ln -s "$scratch/elsewhere.img" "$root.img"
 reject "$key" 100 'symlink backing file'
-echo 'Sandbox provisioning checks passed: key checks, plaintext leftovers, size and space, create, key on stdin only, already mounted, reboot reopen, wrong key, foreign mount, non-LUKS backing file, symlink.'
+echo 'Sandbox provisioning checks passed: key checks, plaintext leftovers, cache clearing, size and space, create, key on stdin only, already mounted, reboot reopen, wrong key, foreign mount, non-LUKS backing file, symlink.'

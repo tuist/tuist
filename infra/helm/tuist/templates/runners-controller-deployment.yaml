@@ -314,6 +314,10 @@ spec:
               value: {{ .Values.sandboxes.remoteExecutionFloorSlots | default 0 | quote }}
             - name: TUIST_REMOTE_EXECUTION_MAX_LEARNED_FLOOR_SLOTS
               value: {{ .Values.sandboxes.remoteExecutionMaxLearnedFloorSlots | default 0 | quote }}
+            {{- if .Values.sandboxes.encryptedData.rollout.enabled }}
+            - name: TUIST_SANDBOX_ENCRYPTION_ROLLOUT_LABEL
+              value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}
+            {{- end }}
             {{- end }}
           {{- end }}
           ports:

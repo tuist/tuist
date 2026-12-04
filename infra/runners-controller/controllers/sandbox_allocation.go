@@ -101,6 +101,11 @@ func (r *AutoscalerReconciler) reportsSandboxAllocations(pool *tuistv1.RunnerPoo
 func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev1.Pod, fleet *fleetAllocation) scaling.SandboxAllocation {
 	guarded := hasDiskGuardTaint(node)
 	allocation := scaling.SandboxAllocation{Node: daemon.grantNode(), Pod: daemon.name, DiskGuard: guarded, Reclaim: fleet == nil || isReserved(node) || node.Spec.Unschedulable || guarded || daemon.terminating}
+	// The encryption rollout's maintenance takes agent sandboxes off the
+	// node; the remote execution worker beside them keeps its grant.
+	if !daemon.execution && hasSandboxMaintenance(node) {
+		allocation.Reclaim = true
+	}
 	ready := false
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {

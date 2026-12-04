@@ -62,6 +62,7 @@ func main() {
 		clusterDNSIP        string
 		clusterDomain       string
 		sandboxesNS         string
+		encryptionRollout   string
 		executionFloorSlots int
 		executionMaxLearned int
 	)
@@ -99,6 +100,9 @@ func main() {
 		"Fleet-wide floor of remote execution VM slots the compute allocator keeps on shared Linux hosts, ahead of runner warm stock. 0 leaves remote execution workers out of the allocator.")
 	flag.IntVar(&executionMaxLearned, "remote-execution-max-learned-floor-slots", envInt("TUIST_REMOTE_EXECUTION_MAX_LEARNED_FLOOR_SLOTS", 0),
 		"Cap on the remote execution floor the server learns from accounts' recent builds, which raises the floor above --remote-execution-floor-slots while builds run. 0 ignores the learned floor.")
+
+	flag.StringVar(&encryptionRollout, "sandbox-encryption-rollout-label", envOr("TUIST_SANDBOX_ENCRYPTION_ROLLOUT_LABEL", ""),
+		"Node label (encryptedData.nodeLabel) the sandbox encryption rollout sets on each node it encrypts, one at a time. Empty leaves the rollout off.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -213,6 +217,27 @@ func main() {
 			Logs:           clientset,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup PodLifecycle reconciler")
+			os.Exit(1)
+		}
+	}
+
+	if encryptionRollout != "" {
+		if signalsClient == nil || sandboxesNS == "" {
+			setupLog.Error(nil, "the sandbox encryption rollout needs --scaling-signals-url and --sandboxes-namespace")
+			os.Exit(1)
+		}
+		if err := mgr.Add(&controllers.SandboxEncryptionRollout{
+			Client:             mgr.GetClient(),
+			Reader:             mgr.GetAPIReader(),
+			Server:             controllers.ScalingDrainServer{Client: signalsClient},
+			SandboxesNamespace: sandboxesNS,
+			NodeLabel:          encryptionRollout,
+			Interval:           30 * time.Second,
+			DrainTimeout:       6 * time.Hour,
+			StepTimeout:        15 * time.Minute,
+			Settle:             10 * time.Minute,
+		}); err != nil {
+			setupLog.Error(err, "set up sandbox encryption rollout")
 			os.Exit(1)
 		}
 	}

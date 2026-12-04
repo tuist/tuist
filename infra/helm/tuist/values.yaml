@@ -3146,6 +3146,16 @@ sandboxes:
     # Guest traffic to it is dropped on every address, as is guest traffic
     # to the Service itself; guests could not reach it before either.
     kubeAPIServerPort: 6443
+    # The runners-controller encrypts the nodes for you, one at a time: it
+    # takes agent sandboxes off a node (not CI or remote execution), waits
+    # for the server to report it empty, sets nodeLabel, restarts only that
+    # node's sandboxd and template Pods and checks the node comes back. Any
+    # step it cannot confirm stops it on that node with
+    # tuist.dev/sandbox-encryption-phase=failed for a person. Needs
+    # nodeLabel. Also lets the data-key init container clear the plaintext
+    # caches of a node it encrypts (never jails or snapshots).
+    rollout:
+      enabled: false
   # With Linux cache volumes on, the daemon keeps a prepared workspace image
   # per repository from the first seed of its checkout master on the node,
   # and a fresh sandbox's first worker starts from a reflink of it instead of

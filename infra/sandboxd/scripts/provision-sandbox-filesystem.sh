@@ -45,6 +45,20 @@ fi
 # plaintext: sandboxes from before encryption, or a daemon that started without
 # its volume. Drain the node (paused sandboxes archived) and remove it first.
 mkdir -p "$root"
+# With CLEAR_PLAINTEXT_CACHES=1 (set when the node is opted in), a node that
+# has no volume yet first loses what is disposable there: template copies,
+# shape snapshots, the blob cache, prepared checkouts and cache images, which
+# the installer and daemon rebuild on the volume. Only when no jail and no
+# disk snapshot holds a file and nothing is mounted below the directory:
+# those hold sandboxes, which the drain must have archived. Anything else
+# still refuses below.
+if [[ ! -e "$image" && "${CLEAR_PLAINTEXT_CACHES:-}" == 1 ]] &&
+  [[ -z $(find "$root/jail" "$root/snapshots" ! -type d -print -quit 2>/dev/null) ]] &&
+  [[ -z $({ findmnt -rn -o TARGET 2>/dev/null || true; } | awk -v r="$root/" 'index($0, r) == 1') ]]; then
+  for entry in templates blobs checkouts cache-images jail snapshots .unencrypted; do
+    rm -rf --one-file-system -- "${root:?}/$entry"
+  done
+fi
 [[ -z $(find "$root" -mindepth 1 -maxdepth 1 -print -quit) ]] ||
   { echo 'Sandbox directory must be empty: drain the node and remove its plaintext sandboxes first.' >&2; exit 1; }
 

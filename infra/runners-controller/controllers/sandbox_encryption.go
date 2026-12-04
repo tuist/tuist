@@ -1,0 +1,396 @@
+package controllers
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/go-logr/logr"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+)
+
+// The sandbox encryption rollout moves the Linux fleet's /data/sandboxes onto
+// the encrypted volume one node at a time, the runbook operators followed by
+// hand (infra/sandboxd/AGENTS.md, encryptedData). It is off unless
+// --sandbox-encryption-rollout is set, and it only ever advances: a step it
+// cannot confirm marks the node failed and stops the rollout for a person.
+//
+// Progress lives on the Node, so a restarted or re-elected controller picks
+// it up where it was:
+//
+//	draining   sandboxEncryptionMaintenance is set, so the agent daemon's
+//	           grant asks for a reclaim (planSandboxAllocation) and the server
+//	           pauses and archives its sandboxes. The node is NOT cordoned:
+//	           CI and the remote execution worker keep running there. The
+//	           server's encryption drain (Archives.encryption_drain/1) must
+//	           report the node empty, errored rows included.
+//	encrypting the opt-in label is set and the node's sandboxd Pod deleted.
+//	           Its data-key init container clears the plaintext caches,
+//	           creates the volume and mounts it; the new Pod is Ready only
+//	           once that succeeded.
+//	verifying  the template installer Pod is deleted so it seeds the
+//	           encrypted volume; the node must reconnect with a ready
+//	           template.
+//	done       the maintenance annotation is removed.
+//	failed     a step timed out or found something unexpected. Nothing else
+//	           moves until a person removes the phase annotation.
+const (
+	sandboxEncryptionPhaseAnnotation  = "tuist.dev/sandbox-encryption-phase"
+	sandboxEncryptionSinceAnnotation  = "tuist.dev/sandbox-encryption-since"
+	sandboxEncryptionReasonAnnotation = "tuist.dev/sandbox-encryption-reason"
+	// sandboxEncryptionMaintenance keeps agent sandboxes off a node and has
+	// the server move the ones it holds, without touching CI or remote
+	// execution, unlike a cordon.
+	sandboxEncryptionMaintenance = "tuist.dev/sandbox-maintenance"
+
+	phaseDraining   = "draining"
+	phaseEncrypting = "encrypting"
+	phaseVerifying  = "verifying"
+	phaseDone       = "done"
+	phaseFailed     = "failed"
+
+	sandboxTemplateComponent = "sandbox-template"
+)
+
+// SandboxEncryptionDrain is the server's answer for one node.
+type SandboxEncryptionDrain struct {
+	Reclaiming    bool     `json:"reclaiming"`
+	ArchiveTier   bool     `json:"archive_tier"`
+	Connected     bool     `json:"connected"`
+	TemplateReady bool     `json:"template_ready"`
+	Blocking      []string `json:"blocking"`
+	Empty         bool     `json:"empty"`
+}
+
+// SandboxEncryptionServer is the slice of the server the rollout needs.
+type SandboxEncryptionServer interface {
+	EncryptionDrain(ctx context.Context, node string) (*SandboxEncryptionDrain, error)
+}
+
+// SandboxEncryptionRollout drives the rollout. Start runs it as a
+// leader-elected manager Runnable.
+type SandboxEncryptionRollout struct {
+	Client client.Client
+	// Reader reads uncached: the manager caches only the runners namespace.
+	Reader             client.Reader
+	Server             SandboxEncryptionServer
+	SandboxesNamespace string
+	// NodeLabel is encryptedData.nodeLabel: the data-key init container
+	// creates the volume only on nodes labeled <NodeLabel>=true.
+	NodeLabel string
+	Interval  time.Duration
+	// DrainTimeout bounds how long a node may hold sandboxes (a turn that
+	// never ends, an errored row) before the rollout stops for a person.
+	DrainTimeout time.Duration
+	// StepTimeout bounds encrypting and verifying.
+	StepTimeout time.Duration
+	// Settle is the pause after a node finishes before the next starts.
+	Settle time.Duration
+	Now    func() time.Time
+}
+
+func (r *SandboxEncryptionRollout) NeedLeaderElection() bool { return true }
+
+func (r *SandboxEncryptionRollout) Start(ctx context.Context) error {
+	logger := log.FromContext(ctx).WithName("sandbox-encryption")
+	ticker := time.NewTicker(r.Interval)
+	defer ticker.Stop()
+	for {
+		if err := r.Step(ctx); err != nil {
+			logger.Error(err, "sandbox encryption rollout step")
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+func (r *SandboxEncryptionRollout) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+// Step advances the rollout by at most one transition.
+func (r *SandboxEncryptionRollout) Step(ctx context.Context) error {
+	logger := log.FromContext(ctx).WithName("sandbox-encryption")
+	if r.NodeLabel == "" || r.SandboxesNamespace == "" {
+		return fmt.Errorf("sandbox encryption rollout needs a node label and the sandboxes namespace")
+	}
+	nodes, daemons, err := r.fleet(ctx)
+	if err != nil {
+		return err
+	}
+	var lastDone time.Time
+	for _, node := range nodes {
+		switch phase := node.Annotations[sandboxEncryptionPhaseAnnotation]; phase {
+		case phaseFailed:
+			logger.Info("rollout stopped on a failed node; remove its phase annotation to continue",
+				"node", node.Name, "reason", node.Annotations[sandboxEncryptionReasonAnnotation])
+			return nil
+		case phaseDraining, phaseEncrypting, phaseVerifying:
+			return r.advance(ctx, logger, node, phase, daemons[node.Name])
+		case phaseDone:
+			if since, ok := annotationTime(node, sandboxEncryptionSinceAnnotation); ok && since.After(lastDone) {
+				lastDone = since
+			}
+		}
+	}
+	if !lastDone.IsZero() && r.now().Sub(lastDone) < r.Settle {
+		return nil
+	}
+	return r.begin(ctx, logger, nodes, daemons)
+}
+
+// fleet returns the nodes running an agent sandbox daemon, by name, and
+// each one's daemon Pod.
+func (r *SandboxEncryptionRollout) fleet(ctx context.Context) ([]*corev1.Node, map[string]*corev1.Pod, error) {
+	var pods corev1.PodList
+	if err := r.Reader.List(ctx, &pods, client.InNamespace(r.SandboxesNamespace), client.MatchingLabels{sandboxdLabel: "true"}); err != nil {
+		return nil, nil, err
+	}
+	daemons := map[string]*corev1.Pod{}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.Spec.NodeName != "" && pod.DeletionTimestamp == nil {
+			daemons[pod.Spec.NodeName] = pod
+		}
+	}
+	var list corev1.NodeList
+	if err := r.Reader.List(ctx, &list); err != nil {
+		return nil, nil, err
+	}
+	var nodes []*corev1.Node
+	for i := range list.Items {
+		node := &list.Items[i]
+		// A node mid-rollout has no daemon while its Pod is recreated.
+		if _, ok := daemons[node.Name]; ok || node.Annotations[sandboxEncryptionPhaseAnnotation] != "" {
+			nodes = append(nodes, node)
+		}
+	}
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
+	return nodes, daemons, nil
+}
+
+// begin starts the next node: the healthy, unencrypted one the server finds
+// holding the least, while at least one other node stays healthy.
+func (r *SandboxEncryptionRollout) begin(ctx context.Context, logger logr.Logger, nodes []*corev1.Node, daemons map[string]*corev1.Pod) error {
+	healthy := 0
+	var candidates []*corev1.Node
+	for _, node := range nodes {
+		if !encryptionNodeHealthy(node) {
+			continue
+		}
+		healthy++
+		if node.Labels[r.NodeLabel] != "true" && node.Annotations[sandboxEncryptionPhaseAnnotation] == "" && podReady(daemons[node.Name]) {
+			candidates = append(candidates, node)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	if healthy < 2 {
+		logger.Info("not starting a node: the fleet would have no other healthy sandbox node")
+		return nil
+	}
+	var best *corev1.Node
+	bestBlocking := -1
+	for _, node := range candidates {
+		drain, err := r.Server.EncryptionDrain(ctx, node.Name)
+		if err != nil {
+			return err
+		}
+		if !drain.ArchiveTier {
+			logger.Info("not starting a node: the server's archive tier is off, so paused sandboxes cannot leave")
+			return nil
+		}
+		if bestBlocking < 0 || len(drain.Blocking) < bestBlocking {
+			best, bestBlocking = node, len(drain.Blocking)
+		}
+	}
+	logger.Info("draining sandboxes off a node to encrypt it", "node", best.Name, "holding", bestBlocking)
+	return r.setPhase(ctx, best, phaseDraining, "", map[string]*string{sandboxEncryptionMaintenance: ptrTo("true")}, nil)
+}
+
+func (r *SandboxEncryptionRollout) advance(ctx context.Context, logger logr.Logger, node *corev1.Node, phase string, daemon *corev1.Pod) error {
+	since, _ := annotationTime(node, sandboxEncryptionSinceAnnotation)
+	elapsed := r.now().Sub(since)
+	switch phase {
+	case phaseDraining:
+		drain, err := r.Server.EncryptionDrain(ctx, node.Name)
+		if err != nil {
+			return err
+		}
+		if !drain.Empty {
+			if elapsed > r.DrainTimeout {
+				return r.fail(ctx, logger, node, "drain did not finish: "+strings.Join(drain.Blocking, "; "))
+			}
+			logger.Info("waiting for the node's sandboxes to leave", "node", node.Name, "blocking", drain.Blocking)
+			return nil
+		}
+		if daemon == nil {
+			return r.fail(ctx, logger, node, "drained node has no sandboxd Pod")
+		}
+		logger.Info("node drained; opting it in and restarting its sandbox daemon", "node", node.Name)
+		if err := r.setPhase(ctx, node, phaseEncrypting, "", nil, map[string]*string{r.NodeLabel: ptrTo("true")}); err != nil {
+			return err
+		}
+		return client.IgnoreNotFound(r.Client.Delete(ctx, daemon, client.Preconditions{UID: &daemon.UID}))
+	case phaseEncrypting:
+		// A daemon created before the label was set must not count.
+		if daemon == nil || daemon.CreationTimestamp.Time.Before(since) || !podReady(daemon) {
+			if elapsed > r.StepTimeout {
+				return r.fail(ctx, logger, node, "sandbox daemon did not come back on the encrypted volume")
+			}
+			return nil
+		}
+		templates, err := r.templatePods(ctx, node.Name)
+		if err != nil {
+			return err
+		}
+		if err := r.setPhase(ctx, node, phaseVerifying, "", nil, nil); err != nil {
+			return err
+		}
+		for _, pod := range templates {
+			if err := client.IgnoreNotFound(r.Client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID})); err != nil {
+				return err
+			}
+		}
+		return nil
+	case phaseVerifying:
+		drain, err := r.Server.EncryptionDrain(ctx, node.Name)
+		if err != nil {
+			return err
+		}
+		if drain.Connected && drain.TemplateReady && podReady(daemon) {
+			logger.Info("node encrypted; returning it to sandboxes", "node", node.Name)
+			return r.setPhase(ctx, node, phaseDone, "", map[string]*string{sandboxEncryptionMaintenance: nil}, nil)
+		}
+		if elapsed > r.StepTimeout {
+			return r.fail(ctx, logger, node, "node did not reconnect with a ready template")
+		}
+	}
+	return nil
+}
+
+func (r *SandboxEncryptionRollout) templatePods(ctx context.Context, nodeName string) ([]*corev1.Pod, error) {
+	var pods corev1.PodList
+	if err := r.Reader.List(ctx, &pods, client.InNamespace(r.SandboxesNamespace),
+		client.MatchingLabels{"app.kubernetes.io/component": sandboxTemplateComponent}); err != nil {
+		return nil, err
+	}
+	var out []*corev1.Pod
+	for i := range pods.Items {
+		if pods.Items[i].Spec.NodeName == nodeName {
+			out = append(out, &pods.Items[i])
+		}
+	}
+	return out, nil
+}
+
+func (r *SandboxEncryptionRollout) fail(ctx context.Context, logger logr.Logger, node *corev1.Node, reason string) error {
+	logger.Info("sandbox encryption rollout stopped", "node", node.Name, "reason", reason)
+	// The maintenance annotation stays: nothing should land on a node in an
+	// unknown state.
+	return r.setPhase(ctx, node, phaseFailed, reason, nil, nil)
+}
+
+// setPhase merge-patches the node's phase, its start time and any other
+// annotations and labels (nil removes one), conditional on the version read.
+func (r *SandboxEncryptionRollout) setPhase(ctx context.Context, node *corev1.Node, phase, reason string, annotations, labels map[string]*string) error {
+	all := map[string]*string{
+		sandboxEncryptionPhaseAnnotation: ptrTo(phase),
+		sandboxEncryptionSinceAnnotation: ptrTo(r.now().UTC().Format(time.RFC3339)),
+	}
+	if reason != "" {
+		all[sandboxEncryptionReasonAnnotation] = ptrTo(reason)
+	}
+	for k, v := range annotations {
+		all[k] = v
+	}
+	patched := node.DeepCopy()
+	applyStringMap(&patched.Annotations, all)
+	applyStringMap(&patched.Labels, labels)
+	err := r.Client.Patch(ctx, patched, client.MergeFromWithOptions(node, client.MergeFromWithOptimisticLock{}))
+	if apierrors.IsConflict(err) {
+		return nil // the next step rereads the node
+	}
+	return err
+}
+
+func applyStringMap(target *map[string]string, values map[string]*string) {
+	if len(values) == 0 {
+		return
+	}
+	if *target == nil {
+		*target = map[string]string{}
+	}
+	for k, v := range values {
+		if v == nil {
+			delete(*target, k)
+		} else {
+			(*target)[k] = *v
+		}
+	}
+}
+
+func encryptionNodeHealthy(node *corev1.Node) bool {
+	if node.Spec.Unschedulable || isReserved(node) || hasDiskGuardTaint(node) {
+		return false
+	}
+	for _, c := range node.Status.Conditions {
+		if c.Type == corev1.NodeReady && c.Status != corev1.ConditionTrue {
+			return false
+		}
+		if (c.Type == corev1.NodeDiskPressure || c.Type == corev1.NodeMemoryPressure) && c.Status == corev1.ConditionTrue {
+			return false
+		}
+	}
+	return true
+}
+
+func hasSandboxMaintenance(node *corev1.Node) bool {
+	return node.Annotations[sandboxEncryptionMaintenance] == "true"
+}
+
+func podReady(pod *corev1.Pod) bool {
+	if pod == nil || pod.DeletionTimestamp != nil {
+		return false
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodReady {
+			return c.Status == corev1.ConditionTrue
+		}
+	}
+	return false
+}
+
+func annotationTime(node *corev1.Node, key string) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339, node.Annotations[key])
+	return t, err == nil
+}
+
+func ptrTo(s string) *string { return &s }
+
+// ScalingDrainServer adapts the scaling client to SandboxEncryptionServer.
+type ScalingDrainServer struct {
+	Client interface {
+		EncryptionDrain(ctx context.Context, node string, out any) error
+	}
+}
+
+func (s ScalingDrainServer) EncryptionDrain(ctx context.Context, node string) (*SandboxEncryptionDrain, error) {
+	var drain SandboxEncryptionDrain
+	if err := s.Client.EncryptionDrain(ctx, node, &drain); err != nil {
+		return nil, err
+	}
+	return &drain, nil
+}
