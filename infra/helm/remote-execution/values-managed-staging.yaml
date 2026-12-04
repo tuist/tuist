@@ -4,6 +4,11 @@
 # stop installing or upgrading it.
 enabled: true
 serverURL: http://tuist-tuist-server.tuist-staging.svc.cluster.local:80
+# Call the server's internal API over TLS once the tuist release's
+# server.internalTLS.mode is serve; false first when stepping it back to off.
+# See "Internal API" in infra/helm/tuist/README.md.
+serverTLS:
+  enabled: false
 serverNamespace: tuist-staging
 gateway:
   ingress:

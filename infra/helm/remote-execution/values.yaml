@@ -3,6 +3,19 @@ enabled: false
 serverURL: ""
 serverNamespace: tuist
 serverPort: 8080
+# Call serverURL's Service over TLS (https on 443) instead, trusting the CA
+# the tuist chart publishes in this namespace as `caConfigMap` once its
+# server.internalTLS.mode is serve. Move it after the tuist release reaches
+# serve, and back to false before that release steps down to off; both charts
+# refuse the other order. Gateways and workers move in one deploy: gateways
+# roll, and workers restart in place (vmm) because only their ConfigMap moves.
+serverTLS:
+  enabled: false
+  caConfigMap: tuist-tuist-server-internal-ca
+  serverTLSPort: 8443
+  # CI renders only (values-ci.yaml): a CA used instead of reading the
+  # ConfigMap and the live server, which offline renders cannot reach.
+  ciCA: ""
 gateway:
   replicas: 2
   image: ghcr.io/tuist/tuist-remote-execution
