@@ -29,11 +29,13 @@ jobs:
       max-parallel: 6
       matrix:
         runner: [tuist-macos, tuist-macos-27-1, tuist-macos-26-6]
-        # split: time each likely pre-test step on its own, then xcodebuild twice.
-        # plain: xcodebuild twice, nothing before it.
+        # plain: xcodebuild twice. launch: simctl launch of the app between the two runs.
+        # warmup: install, launch and uninstall a throwaway app (another bundle ID) first.
+        # warmup-install: warmup, then time the real app's first install.
+        # warmup-reboot: warmup, then shut the device down, as an image build would.
         kind: [warm]
-        variant: [split, plain]
-        mode: [unit, ui]
+        variant: [plain, launch, warmup, warmup-install, warmup-reboot]
+        mode: [unit]
         attempt: [1, 2, 3]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -170,17 +172,35 @@ jobs:
               echo "run$n first $(grep -m1 -iE 'test case .*started' /tmp/test$n.log | cut -d' ' -f1) wall $(t "$s") rc $rc"
               [ "$rc" = 0 ] || tail -30 /tmp/test$n.log
             }
-            if [ "$VARIANT" = split ]; then
-              STEP=xcodebuild-list step xcodebuild -list -project Probe.xcodeproj
+            warmup() {
+              local dummy="$RUNNER_TEMP/Warm.app"
+              rm -rf "$dummy"; cp -R "$prods/ProbeApp.app" "$dummy"; rm -rf "$dummy/PlugIns"
+              /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.tuist.warm" "$dummy/Info.plist"
+              codesign --force --sign - "$dummy" >/dev/null 2>&1 || echo "codesign of the throwaway app failed"
               STEP=boot step xcrun simctl bootstatus "$udid" -b
-              STEP=install-app step xcrun simctl install "$udid" "$prods/ProbeApp.app"
-              STEP=install-app-again step xcrun simctl install "$udid" "$prods/ProbeApp.app"
-              if [ "$MODE" = ui ]; then STEP=install-runner step xcrun simctl install "$udid" "$prods/ProbeAppUITests-Runner.app"; fi
-              STEP=launch-app step xcrun simctl launch "$udid" dev.tuist.probe.app
-              STEP=launch-app-again step sh -c "xcrun simctl terminate $udid dev.tuist.probe.app; xcrun simctl launch $udid dev.tuist.probe.app"
-              xcrun simctl terminate "$udid" dev.tuist.probe.app >/dev/null 2>&1
-            fi
-            r1=$(run_xcb 1); r2=$(run_xcb 2)
+              STEP=warm-install step xcrun simctl install "$udid" "$dummy"
+              STEP=warm-launch step xcrun simctl launch "$udid" dev.tuist.warm
+              STEP=warm-uninstall step sh -c "xcrun simctl terminate $udid dev.tuist.warm; xcrun simctl uninstall $udid dev.tuist.warm"
+            }
+            r1=""; r2=""
+            case "$VARIANT" in
+              plain) r1=$(run_xcb 1); r2=$(run_xcb 2) ;;
+              launch)
+                r1=$(run_xcb 1)
+                STEP=launch-app step xcrun simctl launch "$udid" dev.tuist.probe.app
+                xcrun simctl terminate "$udid" dev.tuist.probe.app >/dev/null 2>&1
+                r2=$(run_xcb 2) ;;
+              warmup) warmup; r1=$(run_xcb 1); r2=$(run_xcb 2) ;;
+              warmup-install)
+                warmup
+                STEP=install-app step xcrun simctl install "$udid" "$prods/ProbeApp.app"
+                r1=$(run_xcb 1); r2=$(run_xcb 2) ;;
+              warmup-reboot)
+                warmup
+                STEP=shutdown step xcrun simctl shutdown "$udid"
+                sleep 10
+                r1=$(run_xcb 1); r2=$(run_xcb 2) ;;
+            esac
             kill $watcher 2>/dev/null
             echo "$head|$VARIANT|steps$steps|$r1|$r2|procs $(tr '\n' ' ' < /tmp/procs)"
           fi
