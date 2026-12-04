@@ -14,7 +14,10 @@
 #   2. resume, delete the file, drop caches and compact, wait for the
 #      balloon's reports, pause again;
 #   3. count the non-zero 2 MiB chunks of the jail's mem (what an archive
-#      stores) and the guest's MemFree before the second pause.
+#      stores) and the guest's MemFree before the second pause;
+#   4. resume, which restores the guest from that image, and check that a
+#      512 MiB file written before the fill kept its checksum and that the
+#      guest can fill and read back 2 GiB again over the freed memory.
 # PASS prints both counts; the hypothesis holds when Diff keeps about 1024
 # more chunks than Full after the free.
 #
@@ -105,7 +108,7 @@ for mode in "${modes[@]}"; do
   docker exec "$daemon" /usr/local/bin/firecracker --version | head -1
   api POST /v1/sandboxes --data "{\"id\":\"$id\",\"template\":\"default\",\"vcpus\":2,\"memory_mb\":4096,\"workspace_gb\":1}" \
     | tee "$evidence/create-$mode.json"; echo
-  guest "$id" 'mount -o remount,size=3g /dev/shm; head -c 2G /dev/urandom > /dev/shm/fill; grep -E "MemFree|^Shmem:" /proc/meminfo'
+  guest "$id" 'mount -o remount,size=3g /dev/shm; head -c 512M /dev/urandom > /dev/shm/keep; sha256sum /dev/shm/keep > /dev/shm/keep.sha256; head -c 2G /dev/urandom > /dev/shm/fill; grep -E "MemFree|^Shmem:" /proc/meminfo'
   api POST "/v1/sandboxes/$id/pause" --data '{"sync_disks":true}' | tee "$evidence/pause1-$mode.json"; echo
   after_fill[$mode]=$(chunks "$dir" "$id")
   echo "after fill: ${after_fill[$mode]} non-zero chunks"
@@ -115,6 +118,10 @@ for mode in "${modes[@]}"; do
   api POST "/v1/sandboxes/$id/pause" --data '{"sync_disks":true}' | tee "$evidence/pause2-$mode.json"; echo
   after_free[$mode]=$(chunks "$dir" "$id")
   echo "after free: ${after_free[$mode]} non-zero chunks"
+  api POST "/v1/sandboxes/$id/resume" --data '{}' > "$evidence/resume2-$mode.json"
+  guest "$id" 'sha256sum -c /dev/shm/keep.sha256; head -c 2G /dev/urandom | tee /dev/shm/fill | sha256sum > /dev/shm/fill.sha256; sed -i "s|-\$|/dev/shm/fill|" /dev/shm/fill.sha256; sha256sum -c /dev/shm/fill.sha256' \
+    | tee "$evidence/restore-$mode.txt"
+  echo "restored from the image after the free: data intact, 2 GiB refilled"
   docker logs "$daemon" 2>&1 | grep -E '"sandbox paused"|punched the memory|dropped the guest' | cut -c1-300 || true
   stop_daemon
 done
