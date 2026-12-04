@@ -331,8 +331,13 @@ That takes two steps per environment, staging first:
    rolls it like a minor update: replicas first, then a switchover. Nothing
    changes for clients. The clusters are initdb'd with the C collation and the
    migrations set no other collation, so glibc 2.36 → 2.41 reorders no index
-   and needs no REINDEX. Revert: drop the override (or set the bookworm tag)
-   and deploy; it rolls back the same way. Check an environment's collations
+   and needs no REINDEX. Revert without a deploy:
+   `infra/helm/tuist/scripts/cnpg-operand-switch.sh <context> <namespace>
+   <version>-standard-bookworm` records the tag in the
+   `<release>-server-overrides` ConfigMap, which later deploys render, and
+   patches the Cluster. It rolls back the same way (80–100 seconds on
+   staging, with about 30 seconds of connection errors at the switchover).
+   See the chart README's "Post-quantum key exchange". Check an environment's collations
    before its step:
    `select datname, datlocprovider, datcollate from pg_database;` and
    `select count(*) from pg_attribute where attcollation not in (0, 100, 950, 951);`
@@ -356,7 +361,11 @@ cluster current for a fast revert. One environment at a time, staging first.
    `<cluster>-ca` Secret, and check the certificate against the `-rw` name
    (`tuist.cnpgTLSEnv`). Add chart-owned Services (`<release>-pg-active-rw`
    and `<release>-pg-active-pooler-rw`) whose selectors pick the active
-   cluster's primary and pooler, and move every client to them: web,
+   cluster's primary and pooler, and move every client to them. The active
+   cluster comes from the `TUIST_PG_ACTIVE_CLUSTER` key of the
+   `<release>-server-overrides` ConfigMap, read with `lookup` like the
+   operand switch, with the PG16 cluster as the default, so a cutover or
+   revert set at runtime holds through later deploys. The clients are: web,
    processor, migrations, swift-registry-sync, the xcresult VMs' tailnet
    proxy, tuist-ops, and Grafana's read-only role over PDC. Cutting over is
    then a selector change, not a rolling restart of every client.
@@ -419,15 +428,18 @@ Check `priv/repo/migrations` before each deploy in that period.
 5. Disable the subscription on PG18. Create a `Publication` on PG18 and a
    `Subscription` on PG16 with `copy_data = false`, which keeps PG16 current
    from this point for the revert.
-6. Switch the `pg-active` Services' selectors to PG18. Pools reconnect and
-   write.
+6. Set `TUIST_PG_ACTIVE_CLUSTER` to the PG18 cluster and patch the
+   `pg-active` Services' selectors to it with `kubectl` (no deploy). Pools
+   reconnect and write.
 7. Take a PG18 base backup right away, then compare row counts on both
    sides.
 
 **Revert window.** While the reverse subscription runs, a revert is the same
 cutover backwards: fence PG18, wait for PG16 to catch up, sync sequences into
 PG16, lift the PG16 fence (`ALTER DATABASE tuist RESET
-default_transaction_read_only`), and switch the selectors back. Keep it open
+default_transaction_read_only`), and set the key and the selectors back. It
+needs no deploy, and a deploy during the window keeps the selectors where the
+key points. Keep it open
 for 7 days, then drop the reverse subscription and the PG16 cluster. The
 publisher's replication slot retains WAL whenever the subscriber falls
 behind, so set `max_slot_wal_keep_size` on both clusters and alert on slot
