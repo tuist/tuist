@@ -10,10 +10,12 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -54,6 +56,13 @@ func listenReverse(port int, in io.Reader, out io.Writer) error {
 	if port < 1 || port > 65535 {
 		return errors.New("invalid port")
 	}
+	// When the host's `tart exec` is gone, the next heartbeat goes to a closed
+	// stdout, and Go ends a process whose write to fd 1 fails with SIGPIPE,
+	// taking the claimed connections with it (staging, 2026-12-04: every -R
+	// connection cut about 5 s after a server deploy). Ignored, the write
+	// fails and stops the listener instead. The listen op starts no process
+	// that would inherit it.
+	signal.Ignore(syscall.SIGPIPE)
 	tcp, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return fmt.Errorf("cannot listen on port %d: %w", port, err)

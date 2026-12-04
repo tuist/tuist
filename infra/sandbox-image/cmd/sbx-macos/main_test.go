@@ -62,7 +62,106 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}
+	// A listen op in its own process, as the host runs it.
+	if dir := os.Getenv("SBX_TEST_LISTEN_DIR"); dir != "" {
+		reverseDir = func() string { return dir }
+		listenHeartbeat = 50 * time.Millisecond
+		port, _ := strconv.Atoi(os.Getenv("SBX_TEST_LISTEN_PORT"))
+		if listenReverse(port, os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
+}
+
+// The host ending a forward kills its `tart exec`, which closes the listen
+// op's stdout; the connections the listen op handed out must outlive it.
+func TestReverseForwardKeepsClaimedConnectionsAfterStdoutCloses(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	previous := reverseDir
+	reverseDir = func() string { return dir }
+	defer func() { reverseDir = previous }()
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+
+	listen := exec.Command(os.Args[0])
+	listen.Env = append(os.Environ(), "SBX_TEST_LISTEN_DIR="+dir, "SBX_TEST_LISTEN_PORT="+strconv.Itoa(port))
+	stdin, err := listen.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	stdout, err := listen.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = listen.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer listen.Process.Kill()
+	lines := bufio.NewReader(stdout)
+	next := func() response {
+		t.Helper()
+		for {
+			line, err := lines.ReadBytes('\n')
+			var r response
+			if err != nil || json.Unmarshal(line, &r) != nil {
+				t.Fatalf("line %q, %v", line, err)
+			}
+			if r.Type != "alive" {
+				return r
+			}
+		}
+	}
+	if r := next(); r.Type != "listening" {
+		t.Fatalf("first line %+v", r)
+	}
+	app, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	accepted := next()
+	clientIn, clientStdin := io.Pipe()
+	clientOut, clientStdout := io.Pipe()
+	go func() { _ = take(port, accepted.ID, clientIn, clientStdout); clientStdout.Close() }()
+	fromGuest := bufio.NewReader(clientOut)
+	if line, err := fromGuest.ReadBytes('\n'); err != nil || !bytes.Contains(line, []byte(`"connected"`)) {
+		t.Fatalf("take line %q, %v", line, err)
+	}
+
+	// The host's `tart exec` is gone; heartbeats now fail.
+	stdout.Close()
+	time.Sleep(500 * time.Millisecond)
+
+	if _, err = clientStdin.Write([]byte("after the drop")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len("after the drop"))
+	_ = app.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err = io.ReadFull(app, got); err != nil || string(got) != "after the drop" {
+		t.Fatalf("app got %q, %v", got, err)
+	}
+	if _, err = app.Write([]byte("reply")); err != nil {
+		t.Fatal(err)
+	}
+	app.(*net.TCPConn).CloseWrite()
+	clientStdin.Close()
+	if reply, _ := io.ReadAll(fromGuest); string(reply) != "reply" {
+		t.Fatalf("client got %q", reply)
+	}
+	if err = listen.Wait(); err != nil {
+		t.Fatalf("listen op: %v", err)
+	}
 }
 func TestStartReusesOnlyARunningWorkerWithTheSameID(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
