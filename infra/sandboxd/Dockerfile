@@ -35,7 +35,34 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     && GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
        go build -trimpath -ldflags="-s -w" -o /out/sandbox-data-key ./cmd/sandbox-data-key
 
-# Firecracker release binaries. The tarball unpacks to
+# Build only the VMM from the pinned release source with our discard fix.
+# Keep the release's toolchain and version: the patch changes no snapshot format.
+# Remove this stage and its COPY below once an upstream release includes #6535.
+FROM rust:1.95.0-bookworm AS firecracker-patched
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends \
+         musl-tools cmake clang libclang-dev linux-libc-dev libseccomp-dev \
+    && rm -rf /var/lib/apt/lists/* \
+    && for dir in linux asm asm-generic; do \
+         src=/usr/include/$dir; test -d "$src" || src=/usr/include/x86_64-linux-gnu/$dir; \
+         ln -s "$src" "/usr/include/x86_64-linux-musl/$dir"; \
+       done
+ARG FIRECRACKER_VERSION
+ARG FIRECRACKER_COMMIT=911f019ed7bbe99798729632b75f90982227c541
+RUN git clone -q --depth 1 --branch "$FIRECRACKER_VERSION" \
+      https://github.com/firecracker-microvm/firecracker /fc \
+    && test "$(git -C /fc rev-parse HEAD)" = "$FIRECRACKER_COMMIT"
+WORKDIR /fc
+COPY infra/sandboxd/firecracker/*.patch /patches/
+RUN git apply --verbose /patches/*.patch \
+    && cargo test --locked -q --target x86_64-unknown-linux-musl -p vmm --lib \
+         vstate::memory::tests::test_discard_range \
+    && cargo build --locked --release --target x86_64-unknown-linux-musl -p firecracker \
+    && install -D -m 0755 build/cargo_target/x86_64-unknown-linux-musl/release/firecracker /out/firecracker \
+    && /out/firecracker --version
+
+# Firecracker release binaries. Jailer and snapshot-editor stay unmodified.
+# The tarball unpacks to
 # release-<version>-x86_64/{firecracker,jailer,snapshot-editor}-<version>-x86_64.
 FROM alpine:${ALPINE_VERSION} AS firecracker
 ARG FIRECRACKER_VERSION
@@ -49,6 +76,10 @@ RUN apk add --no-cache curl \
     && install -m 0755 "/tmp/fc/release-${FIRECRACKER_VERSION}-x86_64/jailer-${FIRECRACKER_VERSION}-x86_64" /usr/local/bin/jailer \
     && install -m 0755 "/tmp/fc/release-${FIRECRACKER_VERSION}-x86_64/snapshot-editor-${FIRECRACKER_VERSION}-x86_64" /usr/local/bin/snapshot-editor
 
+# Export the stock binary only for the KVM regression test's negative control.
+FROM scratch AS firecracker-stock-binary
+COPY --from=firecracker /usr/local/bin/firecracker /firecracker
+
 FROM alpine:${ALPINE_VERSION}
 
 # e2fsprogs-extra carries resize2fs, which grows a template installed on
@@ -59,6 +90,7 @@ RUN apk add --no-cache iproute2 iptables e2fsprogs e2fsprogs-extra coreutils cur
     bash cryptsetup xfsprogs util-linux findutils
 
 COPY --from=firecracker /usr/local/bin/firecracker /usr/local/bin/jailer /usr/local/bin/snapshot-editor /usr/local/bin/
+COPY --from=firecracker-patched /out/firecracker /usr/local/bin/firecracker
 COPY --from=builder /out/sandboxd /out/vmm /out/sandbox-data-key /usr/local/bin/
 COPY infra/sandboxd/scripts/provision-sandbox-filesystem.sh /usr/local/bin/provision-sandbox-filesystem
 
