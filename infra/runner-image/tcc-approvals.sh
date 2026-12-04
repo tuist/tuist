@@ -4,7 +4,7 @@
 #   tcc-approvals.sh wait    wait for runner's login session to create its TCC.db
 #   tcc-approvals.sh seed    write the approvals into it and read them back
 #   tcc-approvals.sh check   list missing approvals; exit 1 when any are
-#   tcc-approvals.sh guest-agent  preserve the base agent's grants for our binary (root)
+#   tcc-approvals.sh guest-agent [base-path]  preserve the base agent's grants (root)
 #
 # The image build runs `wait` and `seed` while `runner` is logged in, and
 # `check` after a further reboot. dispatch-poll.sh runs `check` at boot.
@@ -88,15 +88,16 @@ check() {
 }
 
 guest_agent() {
-  /usr/bin/python3 - <<'PY'
+  /usr/bin/python3 - "$1" <<'PY'
 import os
 import re
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 
-original = os.path.realpath('/opt/homebrew/bin/tart-guest-agent')
+original = os.path.realpath(sys.argv[1])
 replacement = '/opt/tuist/tart-guest-agent'
 signature = subprocess.run(['/usr/bin/codesign', '-dr', '-', replacement],
                            capture_output=True, text=True, check=True)
@@ -130,7 +131,7 @@ case "${1:-}" in
   wait) wait_for_database ;;
   seed) resolve_database && seed ;;
   check) resolve_database && check ;;
-  guest-agent) guest_agent ;;
+  guest-agent) guest_agent "${2:-/opt/homebrew/bin/tart-guest-agent}" ;;
   *)
     echo "usage: $0 wait|seed|check|guest-agent" >&2
     exit 64

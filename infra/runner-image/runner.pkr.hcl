@@ -381,6 +381,9 @@ build {
       "echo 'admin' | sudo -S install -m 0644 /tmp/tuist-cacerts.pem /etc/ssl/cert.pem",
       "rm /tmp/tuist-cacerts.pem",
       "/opt/homebrew/bin/brew update",
+      # TCC names the base agent's versioned Cellar path. Preserve it before
+      # brew upgrades the symlink and cleanup removes that version.
+      "/usr/bin/python3 -c 'import os; print(os.path.realpath(\"/opt/homebrew/bin/tart-guest-agent\"))' > /var/tmp/tuist-base-guest-agent-path",
       # Upgrade every formula, not only ca-certificates: Layer 1 rebuilds only
       # for a new Xcode, so its formulae go stale, and a job's `brew install`
       # then has to upgrade the outdated dependencies its bottles link against
@@ -950,8 +953,8 @@ build {
     inline = [
       "set -euo pipefail",
       "sudo install -m 0755 -o root -g wheel /tmp/tcc-approvals.sh /opt/tuist/tcc-approvals.sh",
-      "sudo /opt/tuist/tcc-approvals.sh guest-agent",
-      "rm -f /tmp/tcc-approvals.sh"
+      "sudo /opt/tuist/tcc-approvals.sh guest-agent \"$(cat /var/tmp/tuist-base-guest-agent-path)\"",
+      "rm -f /tmp/tcc-approvals.sh /var/tmp/tuist-base-guest-agent-path"
     ]
   }
 
