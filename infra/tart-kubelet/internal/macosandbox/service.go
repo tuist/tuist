@@ -193,6 +193,9 @@ func (s *Service) Start(ctx context.Context) error {
 		opCtx, done := context.WithTimeout(ctx, 30*time.Minute)
 		err := s.tick(opCtx, ctx, &controlUID, &cancel)
 		done()
+		s.mu.Lock()
+		s.err = err
+		s.mu.Unlock()
 		if err != nil {
 			slog.Warn("macOS sandbox reconcile", "error", err)
 		}
@@ -655,9 +658,14 @@ func (s *Service) repairReservations(ctx context.Context, m *Manager) error {
 // LaunchGuard is installed on the CI Tart client. It never checkpoints inline.
 func (s *Service) LaunchGuard(ctx context.Context, _ string) (func(), error) {
 	s.mu.Lock()
-	ready, m, cap := s.ready, s.manager, s.capacity
+	ready, m, cap, recoveryErr := s.ready, s.manager, s.capacity, s.err
 	s.mu.Unlock()
 	if !ready {
+		// The reason recovery is stuck, such as another Node's journal, is
+		// what an operator needs to see on the failing Pod.
+		if recoveryErr != nil {
+			return nil, fmt.Errorf("sandbox ownership recovery pending: %w", recoveryErr)
+		}
 		return nil, errors.New("sandbox ownership recovery pending")
 	}
 	if m == nil {
