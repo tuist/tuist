@@ -58,7 +58,7 @@ msgid "Disk"
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.ex:318
-#: lib/tuist_web/live/prebuilds_live.ex:368
+#: lib/tuist_web/live/prebuilds_live.ex:381
 #: lib/tuist_web/live/sandbox_instances_live.ex:138
 #: lib/tuist_web/live/sandboxes_live.ex:909
 #, elixir-autogen, elixir-format
@@ -547,7 +547,7 @@ msgid "Platform"
 msgstr ""
 
 #: lib/tuist_web/live/prebuilds_live.ex:317
-#: lib/tuist_web/live/prebuilds_live.ex:367
+#: lib/tuist_web/live/prebuilds_live.ex:380
 #, elixir-autogen, elixir-format
 msgid "Ready"
 msgstr ""
@@ -629,7 +629,7 @@ msgstr ""
 msgid "Prebuild success rate"
 msgstr ""
 
-#: lib/tuist_web/live/prebuilds_live.ex:345
+#: lib/tuist_web/live/prebuilds_live.ex:358
 #, elixir-autogen, elixir-format
 msgid "Success rate"
 msgstr ""
