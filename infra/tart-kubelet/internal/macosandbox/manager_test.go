@@ -588,8 +588,17 @@ func TestRecoveryRefusesWrongOwnerAndNeverFreesUnknownVM(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrong := &Manager{Root: m.Root, NodeUID: "replacement", Runtime: r, Capacity: c}
-	if wrong.Load(ctx) == nil {
+	err := wrong.Load(ctx)
+	if err == nil {
 		t.Fatal("accepted previous Node incarnation")
+	}
+	// The operator has to know which sandbox and which Node to reconcile.
+	if !strings.Contains(err.Error(), a.SandboxID) || !strings.Contains(err.Error(), m.NodeUID) {
+		t.Fatalf("error %q names neither the sandbox nor its Node", err)
+	}
+	guard := &Service{err: err}
+	if _, gerr := guard.LaunchGuard(ctx, "ci"); gerr == nil || !strings.Contains(gerr.Error(), a.SandboxID) {
+		t.Fatalf("launch refused with %v, want the foreign sandbox named", gerr)
 	}
 	r.errorRecovery = errors.New("runtime unreachable")
 	recovered := &Manager{Root: m.Root, NodeUID: m.NodeUID, Runtime: r, Capacity: c}

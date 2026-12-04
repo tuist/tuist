@@ -226,7 +226,12 @@ func (m *Manager) Load(ctx context.Context) error {
 		if err = json.Unmarshal(data, &r); err != nil {
 			return fmt.Errorf("invalid sandbox journal %s: %w", entry.Name(), err)
 		}
-		if !validID(r.SandboxID) || entry.Name() != r.SandboxID+".json" || r.NodeUID != m.NodeUID {
+		if validID(r.SandboxID) && entry.Name() == r.SandboxID+".json" && r.NodeUID != m.NodeUID {
+			// A host moved between envs, or re-registered, keeps journals bound
+			// to its previous Node; the server that owns them has to archive them.
+			return fmt.Errorf("sandbox journal ownership mismatch: sandbox %s belongs to Node %s, not this Node %s; operator reconciliation required", r.SandboxID, r.NodeUID, m.NodeUID)
+		}
+		if !validID(r.SandboxID) || entry.Name() != r.SandboxID+".json" {
 			return errors.New("sandbox journal ownership mismatch; operator reconciliation required")
 		}
 		m.records[r.SandboxID] = &r

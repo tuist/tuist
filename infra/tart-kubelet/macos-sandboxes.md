@@ -340,7 +340,10 @@ Native runtime stdout/stderr use regular files, so loss of the kubelet does not
 break a live VM’s output pipes. A missing process without a valid checkpoint is
 an error; it never silently cold boots a replacement. An interrupted initial creation requires explicit deletion
 and retry. Unknown VMs or journals from another Node incarnation require operator
-reconciliation and keep CI admission closed on that host.
+reconciliation and keep CI admission closed on that host; every refused launch
+names the sandbox and the Node its journal belongs to. Lending a rack host to
+another env, and returning it, wait for its sandboxes to be archived so this
+does not happen there.
 
 Resident pause/resume uses Apple Virtualization in a private Tart 2.41.1 build,
 pinned to commit `543453404cd1b15c1338b6b70e162d000c8ba5e2`. It does not replace the
