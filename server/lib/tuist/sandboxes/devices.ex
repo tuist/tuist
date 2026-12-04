@@ -246,10 +246,15 @@ defmodule Tuist.Sandboxes.Devices do
   fi
   """
 
-  # A clone, under the same name, of the image's newest Pro iPhone (iPhone 18
-  # Pro on Xcode 27.2), else of its first iPhone, picked as `create_device`
-  # picks (a warm one first), so the warm original stays shut down for
-  # `create_device` to clone. It must come after `@pick_source` is defined.
+  # The image's newest Pro iPhone (iPhone 18 Pro on Xcode 27.2), else its
+  # first iPhone, picked as `create_device` picks (a warm one first), booted
+  # itself rather than a clone. A clone under the same name on the same
+  # runtime made every `-destination 'platform=iOS Simulator,name=iPhone 18
+  # Pro'` fail with "multiple devices matched the request" (production,
+  # 2026-12-03), which broke repository setups and agents' builds, and a clone
+  # under another name leaves that destination on the shut-down original.
+  # `create_device` then clones another shut-down device, or creates one.
+  # It must come after `@pick_source` is defined.
   # It boots without PosterBoard, which renders the wallpaper posters on
   # every boot and kept the device busy for the session's first test:
   # TuistNavigation's first run 30 s after the boot took 11–26 s with it
@@ -270,12 +275,10 @@ defmodule Tuist.Sandboxes.Devices do
                             [ -n "$TUIST_DEVICE" ] || exit #{@device_not_found}
                             #{@pick_source}
                             [ -n "$src" ] || exit #{@device_not_found}
-                            clone="$(xcrun simctl clone "$src" "$TUIST_DEVICE")" || exit 1
-                            echo "$clone" >> "$created"
-                            overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$clone"
+                            overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$src"
                             mkdir -p "$overrides" && /usr/libexec/PlistBuddy -c 'Delete :com.apple.PosterBoard' -c 'Add :com.apple.PosterBoard bool true' "$overrides/disabled.plist" >/dev/null 2>&1
-                            xcrun simctl boot "$clone" || exit 1
-                            xcrun simctl bootstatus "$clone" -b >/dev/null
+                            xcrun simctl boot "$src" || exit 1
+                            xcrun simctl bootstatus "$src" -b >/dev/null
                             """
 
   @doc false
