@@ -89,11 +89,14 @@ def project do
 end
 ```
 
-- A changed file outside the paths selects no test and never runs every test.
-- Tracked-file patterns, Tuist's defaults included, only match files inside the paths.
-- The `lib` and `priv` directories of your path dependencies inside the repository are added for you.
+Tuist applies them in two steps:
 
-A test that runs code outside your paths isn't selected when that code changes, so list the shared code your tests run. Without `paths`, the whole repository counts.
+1. **Paths first.** The changed files outside your paths are dropped: they select no test and never run every test.
+2. **Tracked files on what's left.** Tracked-file patterns, Tuist's defaults included, are matched against the changed files that remain.
+
+`paths` doesn't turn any default off; it decides which files the defaults see. For a project in `server/` with `paths: ["**"]`, a change to `atlas/mise.toml` is dropped in the first step, while a change to `server/mise.toml` still matches the default `**/mise.toml` and runs every test. To stop tracking one of your own files, add a `!` pattern to [`tracked_files`](#tracked-files).
+
+The `lib` and `priv` directories of your path dependencies inside the repository are added to your paths for you. A test that runs code outside your paths isn't selected when that code changes, so list the shared code your tests run. Without `paths`, the whole repository counts.
 
 ## How it works {#how-it-works}
 
