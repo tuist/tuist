@@ -107,6 +107,7 @@ defmodule Tuist.Sandboxes.Archives do
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.DiskSnapshot
+  alias Tuist.Sandboxes.DiskSnapshotCopy
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.MacosCapacity
@@ -391,6 +392,70 @@ defmodule Tuist.Sandboxes.Archives do
       archive_tier: not is_nil(Environment.sandbox_archive_after_hours()),
       sandboxes: sandboxes,
       drained: Enum.all?(sandboxes, &(&1.state == :error))
+    }
+  end
+
+  @doc """
+  The runners controller's check before it encrypts a node's
+  `/data/sandboxes` (`infra/runners-controller`, the sandbox encryption
+  rollout). Stricter than `node_drain/2`: the volume is created on an empty
+  directory, so anything still on the node that is not disposable is lost.
+
+  Moves the node's sandboxes like `node_drain/2` (only while its grant asks
+  for a reclaim) and, while it does, gives up disposable disk on the node: a
+  snapshot copy, then an archived snapshot's node copy, one of each per call.
+
+  `empty` is true only when no agent sandbox row in any live or errored state
+  names the node (errored rows block: their jail cannot be archived, and a
+  person decides), no disk snapshot or copy is placed there, and the node is
+  connected and reports no sandbox and no snapshot bytes. `blocking` lists what
+  holds it. `connected` and `template_ready` let the controller check a node
+  it just encrypted.
+  """
+  def encryption_drain(node_name) when is_binary(node_name) do
+    drain = node_drain(node_name)
+
+    if drain.reclaiming do
+      DiskSnapshots.drop_copy([node_name])
+      DiskSnapshots.drop_archived_node_copy([node_name])
+    end
+
+    snapshots = Repo.aggregate(from(s in DiskSnapshot, where: s.node_name == ^node_name), :count)
+
+    copies =
+      Repo.aggregate(from(c in DiskSnapshotCopy, where: c.node_name == ^node_name), :count)
+
+    {connected, reported, snapshot_bytes, template_ready} =
+      case Nodes.lookup(node_name) do
+        {:ok, _pid, info} ->
+          {true, length(Map.get(info, :sandboxes, [])), get_in(info, [:disk, :snapshots_bytes]) || 0,
+           Enum.any?(Map.get(info, :templates, []), & &1.ready)}
+
+        {:error, _reason} ->
+          {false, 0, 0, false}
+      end
+
+    blocking =
+      if(connected, do: [], else: ["node not connected"]) ++
+        Enum.map(drain.sandboxes, &"sandbox #{&1.id} #{&1.state}") ++
+        Enum.flat_map(
+          [
+            {snapshots, "#{snapshots} disk snapshots"},
+            {copies, "#{copies} disk snapshot copies"},
+            {reported, "node reports #{reported} sandboxes"},
+            {snapshot_bytes, "node reports #{snapshot_bytes} snapshot bytes"}
+          ],
+          fn {count, reason} -> if count > 0, do: [reason], else: [] end
+        )
+
+    %{
+      node: node_name,
+      reclaiming: drain.reclaiming,
+      archive_tier: drain.archive_tier,
+      connected: connected,
+      template_ready: template_ready,
+      blocking: blocking,
+      empty: blocking == []
     }
   end
 

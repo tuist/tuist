@@ -115,6 +115,7 @@ defmodule Tuist.Sandboxes do
   """
   defdelegate archive(sandbox), to: Archives, as: :request
   defdelegate archivable?(sandbox), to: Archives
+  defdelegate encryption_drain(node_name), to: Archives
 
   # ----- Agent environments -----
 

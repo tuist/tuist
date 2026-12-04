@@ -1189,6 +1189,12 @@ socket, the poller and the caller share a replica:
   from the pod-bound token only. Kura's transport and root keys seal and wrap
   it. One key per node, not per account: one filesystem holds every
   account's sandboxes there.
+- `SandboxAllocationsController.drain`
+  (`GET /api/internal/sandboxes/nodes/:node_name/encryption-drain`, controller
+  token): the encryption rollout's drain check. Unlike `node_drain`, errored
+  rows, disk snapshots and copies on the node, and anything the node still
+  reports block it, because the next step erases the node's disk; a node
+  copy that an archive or another node also holds is dropped one per call.
 - `TuistWeb.Plugs.RequireSandboxesPlug` gates both account APIs on
   `FeatureFlags.sandboxes_enabled?/1` (on canary and production, any of
   `:sandboxes`, `:linux_sandboxes` or `:macos_sandboxes`), and the poller

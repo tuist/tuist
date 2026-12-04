@@ -1552,6 +1552,7 @@ defmodule TuistWeb.Router do
     post "/claude-code-runners/spawn", ClaudeCodeRunnersController, :spawn
     get "/sandboxes/nodes/connect", SandboxNodesController, :connect
     post "/sandboxes/allocation", SandboxAllocationsController, :update
+    get "/sandboxes/nodes/:node_name/encryption-drain", SandboxAllocationsController, :drain
     # The symptoms evaluator reads human state back (projected token, TokenReview).
     get "/symptoms/state", Internal.SymptomsStateController, :show
   end

@@ -19,6 +19,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DiskSnapshot
+  alias Tuist.Sandboxes.DiskSnapshotCopy
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.ProviderEnvironment
@@ -363,6 +364,44 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       assert %{reclaiming: false, drained: false} = Archives.node_drain("node-a")
       assert [] = all_enqueued(worker: ArchiveSandboxesWorker)
+    end
+
+    test "the encryption drain waits for errored rows, snapshots and the node's own report", %{account: account} do
+      info = %{sandboxes: [], disk: %{snapshots_bytes: 0}, templates: [%{name: "default", ready: true}]}
+      stub(Nodes, :lookup, fn "node-a" -> {:error, :not_connected} end)
+      stub(Nodes, :call, fn "node-a", "delete_disks", _args, _opts -> {:ok, %{}} end)
+
+      errored = sandbox_fixture(account: account, state: :error, node_name: "node-a")
+      unarchived = disk_snapshot_fixture(account: account)
+      archived = disk_snapshot_fixture(account: account, archived_at: DateTime.utc_now())
+      disk_snapshot_copy_fixture(unarchived, node_name: "node-a")
+
+      # node_drain lets an errored row through; erasing the disk under it must not.
+      assert %{drained: true} = Archives.node_drain("node-a")
+      drain = Archives.encryption_drain("node-a")
+      assert %{empty: false, connected: false, template_ready: false} = drain
+      assert "node not connected" in drain.blocking
+      assert "sandbox #{errored.id} error" in drain.blocking
+
+      # Each call drops one copy and one archived snapshot's node copy, never a snapshot only the node holds.
+      refute Repo.exists?(from(c in DiskSnapshotCopy, where: c.node_name == "node-a"))
+      assert Repo.reload!(archived).node_name == nil
+      assert Repo.reload!(unarchived).node_name == "node-a"
+      assert "1 disk snapshots" in drain.blocking
+
+      Repo.delete!(errored)
+      Repo.delete!(unarchived)
+
+      stub(Nodes, :lookup, fn "node-a" ->
+        {:ok, self(), %{info | sandboxes: [%{id: "left"}], disk: %{snapshots_bytes: 7}}}
+      end)
+
+      assert %{empty: false, connected: true, blocking: ["node reports 1 sandboxes", "node reports 7 snapshot bytes"]} =
+               Archives.encryption_drain("node-a")
+
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), info} end)
+
+      assert %{empty: true, connected: true, template_ready: true, blocking: []} = Archives.encryption_drain("node-a")
     end
 
     test "a resume its node refuses for room queues that sandbox's archive", %{account: account} do
