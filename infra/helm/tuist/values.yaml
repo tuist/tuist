@@ -3046,6 +3046,12 @@ sandboxes:
     enabled: false
     tagSuffix: "-ci"
     rootfsGiB: 16
+    # Installed by sandboxd on a node the first time a `ci` sandbox is placed
+    # there (sandboxd's `install_template`), instead of by the installer on
+    # every node. The server prefers nodes that hold it, and a node drops it
+    # once the default template moves to a tag no `ci` sandbox there uses.
+    # Needs a sandboxd that reports `installable_templates`.
+    onDemand: false
   # Pull secrets for the two images, e.g. while a freshly created ghcr package
   # is still private. Names of docker-registry Secrets in the sandboxes
   # namespace.

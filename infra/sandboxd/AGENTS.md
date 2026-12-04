@@ -293,6 +293,23 @@ memory image until they cold boot.
   disk chunk that cannot be fetched kills the VM; a daemon restart during
   the fill leaves the sandbox in error. Without root and `/dev/fuse`, and
   for a cold boot, the disks are filled before the VM starts.
+- `install_template {name, tag, image, rootfs_bytes}`: install a template
+  tag the node lacks from its template image (`internal/template/install.go`,
+  `internal/registry`), only for a template `INSTALLABLE_TEMPLATES` lists and an
+  image in `TEMPLATE_IMAGE_REPOSITORY`. It reads the image's `/template` files
+  straight from the registry (every blob checked against its digest, all-zero
+  blocks written as holes), grows the rootfs to `rootfs_bytes` as
+  `install-template.sh` does, renames the tag into place whole and names it in
+  the template's `current` file. Concurrent installs of one tag share one pull.
+  Answers `{installed, rootfs_bytes, duration_ms}` and sends a report, so the
+  server sees the tag before the create. Hello and report carry
+  `installable_templates`: those templates at the default template's current
+  tag with their exact args. The server counts such a node as ready for the
+  template, prefers nodes that hold it, and sends `install_template` before the
+  create, outside its deadline (the `ci` image took 140 s from ghcr.io on
+  staging). Once the default moves past an on-demand template's tag, the tags
+  no sandbox or disk snapshot uses are removed, so a node that stopped running
+  it gets its disk back; the next create installs the new tag.
 - `delete {sandbox_id}`: kill the VM if running, tear down the netns, remove
   the jail dir. Deleting an id the node does not hold succeeds and removes
   whatever is left on disk under it.
@@ -908,6 +925,7 @@ agent so the manager runs end to end without KVM).
 | `CACHE_DRIVE_IN_TEMPLATE` | `false` | Experimental, needs `CACHE_IMAGE_DIR`. Shape snapshots carry an empty 1 MiB `cache` drive (`cache_drive` in their metadata), and every template create puts one in its jail. A template create with `cache_image` clones the image there instead and `PATCH /drives/cache` makes the guest see its size, so it restores from memory (about 166 ms) instead of cold booting (about 1.2 s). The guest's `configure` drops its `/dev/vdc` buffers before mounting, since the guest may hold the placeholder's blocks, and leaves the blank placeholder unmounted. Startup removes shapes built the other way. Archives with memory record `cache_placeholder`, and a warm restore recreates the placeholder; daemons older than that field cannot warm restore such archives, so enable it only after every node runs a daemon that reads it. `validation/validate-cache-snapshot.sh` measures it. |
 | `POD_INTERFACE` | default route | Pod egress device for the slot-range MASQUERADE. |
 | `DAEMON_ONLY_TCP_PORTS` | | Comma-separated TCP ports the daemon reaches through the pod and the guests may not, on any address: forwarded guest traffic to them is dropped. The chart lists the server Pods' target port (unless `guestServerAccess`) and the in-rack archive store's port when `sandboxes.networkPolicy.archiveStoreEgress` is on. `DAEMON_ONLY_TCP_PORT`, the single port an older chart sets, is still read. |
+| `TEMPLATE_IMAGE_REPOSITORY`, `INSTALLABLE_TEMPLATES` | | The only repository `install_template` pulls from (`host/path`), and the templates installed on demand as `<name>:<tag suffix>:<rootfs GiB>` entries, e.g. `ci:-ci:16` (`sandboxes.ciTemplate.onDemand`). Either empty refuses installs. The default template is never installed this way. |
 | `CHECKOUT_AGENT_URL` | | The node's runner-cache agent, e.g. `http://<runner-cache-volumes Service>.tuist-runners.svc.cluster.local:8090`; see "Guest to host: checkout". Needs `POD_NAME`. Empty ignores checkout grants. The chart sets it, and lists 8090 in `DAEMON_ONLY_TCP_PORTS`, when Linux cache volumes are enabled. |
 | `CHECKOUT_WORKSPACES_GIB` | `0` | Budget for prepared checkout workspaces under `DATA_DIR/checkouts`, taken out of `DISK_BUDGET_GIB` (the daemon reports the budget less this and the blob cache, and refuses to start unless both fit). Needs `CHECKOUT_AGENT_URL`. `0` disables them. A build also needs free space for four times the budget plus 10 GiB. |
 | `CHECKOUT_WORKSPACES_TTL` | `6h` | How long a prepared workspace is used after it is built. |

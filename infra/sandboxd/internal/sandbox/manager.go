@@ -131,12 +131,16 @@ type Deps struct {
 	// CacheImages copies granted runner-cache masters onto the node: the
 	// node's runner-cache agent. Nil refuses cache grants.
 	CacheImages CacheImageSource
+	// Installer, when set, installs template tags on demand
+	// (OpInstallTemplate). Nil refuses installs.
+	Installer *template.Installer
 }
 
 type Manager struct {
 	cfg       Config
 	store     *template.Store
 	builder   *template.Builder
+	installer *template.Installer
 	launcher  vm.Launcher
 	net       network.Interface
 	slots     *network.Slots
@@ -270,7 +274,7 @@ func New(cfg Config, deps Deps) *Manager {
 		deps.HTTPClient = defaultHTTPClient()
 	}
 	m := &Manager{
-		cfg: cfg, store: deps.Store, builder: deps.Builder, launcher: deps.Launcher, net: deps.Network,
+		cfg: cfg, store: deps.Store, builder: deps.Builder, installer: deps.Installer, launcher: deps.Launcher, net: deps.Network,
 		slots: deps.Slots, agent: deps.Agent, metrics: deps.Metrics, events: deps.Events, log: deps.Log,
 		cloneFile: deps.CloneFile,
 		http:      deps.HTTPClient,
@@ -2152,6 +2156,32 @@ func (m *Manager) Templates() []protocol.TemplateInfo {
 		infos = append(infos, info)
 	}
 	return infos
+}
+
+// InstallTemplate installs a template tag from its image when the node lacks
+// it. The server sends it before a create that names a template the node does
+// not report, so the download never runs inside a create's deadline.
+func (m *Manager) InstallTemplate(ctx context.Context, args protocol.InstallTemplateArgs) (protocol.InstallTemplateResult, error) {
+	if m.installer == nil {
+		return protocol.InstallTemplateResult{}, errors.New("this daemon does not install templates")
+	}
+	if args.Name == "" || args.Tag == "" || args.Image == "" {
+		return protocol.InstallTemplateResult{}, errors.New("install_template needs a name, a tag and an image")
+	}
+	if args.Name == m.cfg.DefaultTemplate {
+		return protocol.InstallTemplateResult{}, fmt.Errorf("the default template %q is installed by its DaemonSet", args.Name)
+	}
+	start := time.Now()
+	tmpl, installed, err := m.installer.Ensure(ctx, args.Name, args.Tag, args.Image, args.RootfsBytes)
+	if err != nil {
+		m.log.Warn("template install failed", "template", args.Name, "tag", args.Tag, "image", args.Image, "error", err)
+		return protocol.InstallTemplateResult{}, err
+	}
+	res := protocol.InstallTemplateResult{Installed: installed, RootfsBytes: vm.FileSize(tmpl.Rootfs()), DurationMs: time.Since(start).Milliseconds()}
+	if installed {
+		m.log.Info("template installed", "template", args.Name, "tag", args.Tag, "image", args.Image, "rootfs_bytes", res.RootfsBytes, "duration", time.Since(start))
+	}
+	return res, nil
 }
 
 // BuildTemplate builds a shape snapshot on demand (admin API, prebuild).

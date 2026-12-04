@@ -462,6 +462,20 @@ func (s *Store) CurrentTag(name string) (string, error) {
 	return tag, nil
 }
 
+// ClearCurrent removes template name's current file when it still names tag,
+// after that tag was removed.
+func (s *Store) ClearCurrent(name, tag string) error {
+	current, err := s.CurrentTag(name)
+	if err != nil || current != tag {
+		return err
+	}
+	err = os.Remove(filepath.Join(s.Dir, name, CurrentFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 // RemoveStaleTags deletes every tag directory of template `name` other than
 // `current` and the tags `inUse` reports, and returns the tags it removed.
 // The init container seeds a new tag directory on every template upgrade and

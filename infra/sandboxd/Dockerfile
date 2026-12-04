@@ -51,10 +51,11 @@ RUN apk add --no-cache curl \
 
 FROM alpine:${ALPINE_VERSION}
 
-# bash, cryptsetup, xfsprogs, util-linux and findutils serve the init
+# e2fsprogs-extra carries resize2fs, which grows a template installed on
+# demand (internal/template/install.go). bash, cryptsetup, xfsprogs, util-linux and findutils serve the init
 # container that opens the node's encrypted /data/sandboxes
 # (cmd/sandbox-data-key, scripts/provision-sandbox-filesystem.sh).
-RUN apk add --no-cache iproute2 iptables e2fsprogs coreutils curl util-linux-misc \
+RUN apk add --no-cache iproute2 iptables e2fsprogs e2fsprogs-extra coreutils curl util-linux-misc \
     bash cryptsetup xfsprogs util-linux findutils
 
 COPY --from=firecracker /usr/local/bin/firecracker /usr/local/bin/jailer /usr/local/bin/snapshot-editor /usr/local/bin/

@@ -254,7 +254,18 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:cache_drive_in_template, frame["cache_drive_in_template"], &(&1 == true))
     |> maybe_merge(:cache_grants_from_archive, frame["cache_grants_from_archive"], &(&1 == true))
     |> maybe_merge(:direct_exec_endpoint, frame["direct_exec_endpoint"], &direct_exec_endpoint/1)
+    |> maybe_merge(:installable_templates, frame["installable_templates"], &installable_templates/1)
   end
+
+  # The templates the node installs on demand, with the exact args
+  # `install_template` takes (sandboxd's `InstallTemplateArgs`).
+  defp installable_templates(templates) when is_list(templates) do
+    for %{"name" => name, "tag" => tag, "image" => image, "rootfs_bytes" => bytes} <- templates,
+        is_binary(name) and is_binary(tag) and is_binary(image) and is_integer(bytes),
+        do: %{name: name, tag: tag, image: image, rootfs_bytes: bytes}
+  end
+
+  defp installable_templates(_templates), do: []
 
   defp direct_exec_endpoint("http://" <> _ = endpoint), do: endpoint
   defp direct_exec_endpoint(_endpoint), do: nil

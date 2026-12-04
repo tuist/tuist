@@ -210,6 +210,12 @@ running daemons alone. */}}
 {{- $_ := set $config "TOOLS_PMEM" "true" }}
 {{- end }}
 {{- end }}
+{{- /* The ci template installed by sandboxd on the nodes that run it,
+instead of by the installer DaemonSet on every node. */}}
+{{- if and .Values.sandboxes.ciTemplate.enabled .Values.sandboxes.ciTemplate.onDemand }}
+{{- $_ := set $config "TEMPLATE_IMAGE_REPOSITORY" (.Values.sandboxes.templateImage.repository | toString) }}
+{{- $_ := set $config "INSTALLABLE_TEMPLATES" (printf "ci:%s:%v" .Values.sandboxes.ciTemplate.tagSuffix .Values.sandboxes.ciTemplate.rootfsGiB) }}
+{{- end }}
 {{- if .Values.sandboxes.uffdResumes }}
 {{- $_ := set $config "UFFD_RESUMES" "true" }}
 {{- end }}
@@ -795,7 +801,7 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /host
-        {{- if .Values.sandboxes.ciTemplate.enabled }}
+        {{- if and .Values.sandboxes.ciTemplate.enabled (not .Values.sandboxes.ciTemplate.onDemand) }}
         # The CI-parity template, installed under its own name with the same
         # tag. The daemon serves it to creates that name it and prunes its
         # older tags itself; the default template stays what creates get.

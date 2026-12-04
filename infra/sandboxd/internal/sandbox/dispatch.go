@@ -47,6 +47,9 @@ const (
 	// An archive streams up to the sandbox's full disk ceiling to object
 	// storage.
 	archiveTimeout = 30 * time.Minute
+	// An install pulls a template image of several GiB (the ci template's
+	// rootfs layer is 2.2 GB compressed, 140 s from ghcr.io on staging).
+	installTimeout = 30 * time.Minute
 
 	maxExecStreamBytes = 2 << 20
 )
@@ -246,6 +249,24 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 		opCtx, cancel := detached(archiveTimeout)
 		defer cancel()
 		res, err := ops.CopyDisks(opCtx, args)
+		if err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		return protocol.OKResult(cmd.ID, res)
+	case protocol.OpInstallTemplate:
+		var args protocol.InstallTemplateArgs
+		if err := decode(&args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		installer, ok := ops.(interface {
+			InstallTemplate(context.Context, protocol.InstallTemplateArgs) (protocol.InstallTemplateResult, error)
+		})
+		if !ok {
+			return protocol.ErrorResult(cmd.ID, fmt.Errorf("unknown op %q", cmd.Op))
+		}
+		opCtx, cancel := detached(installTimeout)
+		defer cancel()
+		res, err := installer.InstallTemplate(opCtx, args)
 		if err != nil {
 			return protocol.ErrorResult(cmd.ID, err)
 		}
