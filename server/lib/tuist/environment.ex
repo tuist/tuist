@@ -1160,6 +1160,17 @@ defmodule Tuist.Environment do
     end
   end
 
+  @doc """
+  Whether cache-signing grants carry a `kid` header: the RFC 7638 thumbprint
+  of the signing key, which lets a CLI that pins several keys (Ed25519 now,
+  ML-DSA later) pick the one that signed. Off by default, so a release changes
+  no grant until an environment sets `TUIST_CACHE_GRANT_KEY_ID=1`. Released
+  CLIs ignore the header, so turning it on or off changes nothing for them.
+  """
+  def cache_grant_key_id_enabled?(secrets \\ secrets()) do
+    [:cache_grant, :key_id] |> get(secrets) |> to_string() |> truthy?()
+  end
+
   def faro_collector_url(secrets \\ secrets()) do
     System.get_env("TUIST_FARO_COLLECTOR_URL") || get([:faro, :collector_url], secrets)
   end
