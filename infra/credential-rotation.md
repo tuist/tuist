@@ -730,7 +730,7 @@ does not rotate them. Pick by what leaked:
   skip one: a member that stops verifying a key rejects every live token that
   key signed. Each abort is meant to be a runtime change on the management
   cluster plus a roll (set the KCP's `spec.rollout.after` to now), about ten
-  minutes, with no deploy, once the pieces below exist:
+  minutes, with no deploy, once the patch below exists:
 
   | Abort during | Go back to | Change |
   | --- | --- | --- |
@@ -741,15 +741,14 @@ does not rotate them. Pick by what leaked:
   Going from step 2 straight back to before step 1 rejects every token the
   new key signed until a member verifies it again.
 
-  **Not possible yet; do not start a rotation.** Two pieces are still to
-  come: the extra-key ClusterClass patch, shipped dark as a variable unset
-  everywhere whose key comes from a management-cluster Secret, and a task
-  that sets or unsets a ClusterClass variable on a live Cluster without a
-  deploy (it has to suspend the cluster's Flux Kustomization with field
-  manager `flux-client-side-apply` first, or Flux puts main's value back).
-  Until both exist, neither step 1 nor its abort can be done without a
-  deploy. **Cleanup later:** once a rotation finishes, unset the variable and
-  delete its Secret.
+  **Not possible yet; do not start a rotation.** The extra-key ClusterClass
+  patch is still to come: it has to ship dark, as a variable unset everywhere
+  whose key comes from a management-cluster Secret, so that
+  `mise run k8s:cluster-variable` can set and unset it without a deploy (see
+  "Changing a variable without a deploy" in `k8s/clusters/README.md`). Until
+  then neither step 1 nor its abort can be done without a deploy.
+  **Cleanup later:** once a rotation finishes, unset the variable and delete
+  its Secret.
 
   Rehearsed on 2026-12-04 against Kubernetes 1.36.6 API servers only
   (no controller-manager, no Cluster API): with members changed one at a
