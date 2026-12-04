@@ -327,7 +327,7 @@ A surviving single replica should still serve requests. Do not make readiness de
 
 ## Encrypting internal links
 
-Three links from the server run in plaintext by default: to CNPG Postgres, to the embedded Valkey that backs the rate limiter, and between server pods (Erlang distribution). So do the in-cluster calls to the server's internal API. Each has its own value, off by default, and each turns on in steps that a rolling deploy can take with old and new pods mixed. Change one link by one step per deploy, staging first, then canary, then production, and let a step run in every pod before taking the next. `helm rollback` does not render templates, so it skips the chart's checks: roll back one revision at a time, or deploy the previous value.
+Four links run in plaintext by default: from the server to CNPG Postgres, to the embedded Valkey that backs the rate limiter, and to the managed ClickHouse, and between server pods (Erlang distribution). So do the in-cluster calls to the server's internal API. Each has its own value, off by default, and each turns on in steps that a rolling deploy can take with old and new pods mixed. Change one link by one step per deploy, staging first, then canary, then production, and let a step run in every pod before taking the next. `helm rollback` does not render templates, so it skips the chart's checks: roll back one revision at a time, or deploy the previous value.
 
 ### Postgres (`postgresql.cnpg.clientTLS`)
 
@@ -351,6 +351,27 @@ Only `serve` to `use` and back roll the server pods; the other steps only add or
 - Revert from `only`: `use` brings the plaintext Valkey back with nothing using it.
 - Revert from `use`: `serve` rolls the servers back to plaintext.
 - Revert from `serve`: `off` removes the TLS Valkey.
+
+### ClickHouse (`clickhouse.managed.tls.mode`)
+
+Covers the managed ClickHouse and its Keepers: the server and every other client, part fetches between replicas, `clusterAllReplicas` queries, Keeper sessions and backups. Keeper's raft port stays plaintext, because raft TLS is every member or none and would drop the quorum while members roll; pod-to-pod encryption covers it.
+
+| Mode | ClickHouse and Keeper listen on | Clients use | Replicas fetch parts, query peers and reach Keeper on | NetworkPolicy admits |
+| --- | --- | --- | --- | --- |
+| `off` | 8123, 9000, 9009; Keeper 9181 | `http://…:8123` | 9009, 9000, 9181 | plaintext |
+| `serve` | adds 8443, 9440; Keeper adds 9281 | `http://…:8123` | 9009, 9000, 9181 | both |
+| `use` | 8123, 9000, 8443, 9440, 9010 (not 9009); Keeper both | `https://…:8443`, CA-verified | 9010, 9440, 9281 | both |
+| `only` | as `use` | as `use` | as `use` | TLS ports only |
+
+`off`↔`serve` rolls ClickHouse and the Keepers, `serve`↔`use` rolls ClickHouse and the clients, and `use`↔`only` changes only the NetworkPolicies. The chart refuses `use` until both StatefulSets have finished rolling onto `serve`. The CA and certificate are generated once into `<release>-clickhouse-tls`, read back on every upgrade, re-signed by the same CA when the names they must cover change, and kept by Helm when the mode returns to `off`. Clients read the CA from `TUIST_CLICKHOUSE_CA_CERT_PEM`, which needs a server image that verifies `https://` ClickHouse URLs against it.
+
+Part fetches are the one link with no accept-both: ClickHouse refuses to fetch a part from a replica registered with the other scheme, and refuses to start with both interserver ports. While `serve`↔`use` rolls, parts written on one replica wait in the other's queue until both have restarted, then catch up; queries and inserts keep working, but a read can miss the newest parts written on the other replica for that window. On one replica there is nothing to fetch.
+
+Before `use`, the tailnet policy (`infra/tailscale/acls.json`) must admit 8443 from the Mac minis, which the xcresult VMs then dial. Before `only`, move anything else that reads 8123 from outside the chart, such as a Grafana data source through the PDC agent.
+
+- Revert from `only`: `use` admits the plaintext ports again.
+- Revert from `use`: `serve` moves clients and replicas back to plaintext.
+- Revert from `serve`: `off` stops the TLS listeners.
 
 ### Distribution (`server.cluster.tls.mode`)
 

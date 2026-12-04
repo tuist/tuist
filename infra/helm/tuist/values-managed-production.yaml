@@ -759,6 +759,11 @@ postgresql:
 clickhouse:
   managed:
     enabled: true
+    # TLS to ClickHouse and Keeper, one step per deploy:
+    # off -> serve -> use -> only. Back the same way. See "Encrypting
+    # internal links" in README.md.
+    tls:
+      mode: "off"
     # Two from the start, one per AX102-4 in the `clickhouse` pool
     # (#3080350 and #3080353, FSN1-DC5). Canary proved the shape on
     # 2026-09-22: a joining replica clones from its peer and stays out of the

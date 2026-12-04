@@ -196,7 +196,13 @@ spec:
                   ch() {
                     clickhouse-client \
                       --host {{ $chName }} \
+{{- if include "tuist.clickhouseTLSUsed" $ }}
+                      --port {{ $m.tls.nativePort }} \
+                      --secure \
+                      --config-file /etc/clickhouse-client-tls/client-tls.xml \
+{{- else }}
                       --port 9000 \
+{{- end }}
                       --user backup \
                       --password "$CLICKHOUSE_PASSWORD" \
                       --receive_timeout {{ $m.backup.timeoutSeconds }} \
@@ -227,5 +233,27 @@ spec:
 {{- end }}
               resources:
                 {{- toYaml $m.backup.resources | nindent 16 }}
+{{- if include "tuist.clickhouseTLSUsed" $ }}
+              volumeMounts:
+                - name: client-tls
+                  mountPath: /etc/clickhouse-client-tls
+                  readOnly: true
+                - name: tls
+                  mountPath: /etc/clickhouse-tls
+                  readOnly: true
+          volumes:
+            - name: client-tls
+              configMap:
+                name: {{ $chName }}-config
+                items:
+                  - key: client-tls.xml
+                    path: client-tls.xml
+            - name: tls
+              secret:
+                secretName: {{ include "tuist.clickhouseTLSSecretName" $ }}
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+{{- end }}
 {{- end }}
 {{- end }}

@@ -4527,6 +4527,32 @@ clickhouse:
         # re-bootstrap of that replica, and a stale name here leaves the claim
         # Pending rather than quietly binding somewhere empty.
         nodeNames: []
+    # TLS on the links to and between the managed ClickHouse and Keeper, from a
+    # CA the chart generates once and keeps in `<release>-clickhouse-tls`.
+    # Staged one deploy per step, like `redis.embedded.tls.mode`, so every
+    # running pod keeps a path it can use while the next step rolls:
+    #   off:   plaintext only (HTTP 8123, native 9000, interserver 9009,
+    #          Keeper client 9181).
+    #   serve: ClickHouse also serves HTTPS 8443 and native TLS 9440, Keeper
+    #          TLS 9281. Nothing uses them yet.
+    #   use:   clients dial https://...:8443 and verify the CA; replicas
+    #          register HTTPS 9010 for part fetches, reach each other on 9440
+    #          and Keeper on 9281; backups use 9440.
+    #   only:  the NetworkPolicies stop admitting the plaintext ports. The
+    #          listeners stay for the pods' own probes on loopback.
+    # Revert one step at a time. Keeper's raft port stays plaintext: raft TLS
+    # is all members or none, so turning it on would drop the quorum while
+    # members roll; pod-to-pod encryption covers it instead.
+    # `only` also cuts off anything reading 8123 from outside the chart, such
+    # as Grafana's data source through the PDC agent: move it first.
+    tls:
+      mode: "off"
+      # Skips the one-step check, for a cluster that serves nothing yet.
+      allowModeJump: false
+      httpsPort: 8443
+      nativePort: 9440
+      interserverPort: 9010
+      keeperPort: 9281
     keeper:
       # One member is not a quorum and cannot tolerate a loss. It is the right
       # shape for staging, whose job is to exercise the replicated engines and

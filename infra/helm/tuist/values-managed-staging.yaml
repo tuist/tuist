@@ -558,6 +558,11 @@ clickhouse:
   # cache than as a reservation nothing fills.
   managed:
     enabled: true
+    # TLS to ClickHouse and Keeper, one step per deploy:
+    # off -> serve -> use -> only. Back the same way. See "Encrypting
+    # internal links" in README.md.
+    tls:
+      mode: "off"
     persistence:
       size: 60Gi
       localVolume:

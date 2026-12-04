@@ -129,8 +129,14 @@ spec:
         {{- include "tuist.dataTailnetProxies" (dict "namespace" $np.tailscaleNamespace "releaseNamespace" $ns "service" (printf "%s-tailnet" $chName) "proxyGroup" $tailscale.proxyGroup) | nindent 8 }}
         {{- end }}
       ports:
+        {{- if include "tuist.clickhousePlaintextAdmitted" . }}
         - protocol: TCP
           port: http
+        {{- end }}
+        {{- if include "tuist.clickhouseTLSServed" . }}
+        - protocol: TCP
+          port: https
+        {{- end }}
     - from:
         - podSelector:
             matchLabels:
@@ -139,15 +145,27 @@ spec:
             matchLabels:
               {{- $clickhouse | nindent 14 }}
       ports:
+        {{- if include "tuist.clickhousePlaintextAdmitted" . }}
         - protocol: TCP
           port: native
+        {{- end }}
+        {{- if include "tuist.clickhouseTLSServed" . }}
+        - protocol: TCP
+          port: native-tls
+        {{- end }}
     - from:
         - podSelector:
             matchLabels:
               {{- $clickhouse | nindent 14 }}
       ports:
+        {{- if include "tuist.clickhousePlaintextAdmitted" . }}
         - protocol: TCP
           port: interserver
+        {{- end }}
+        {{- if include "tuist.clickhouseTLSServed" . }}
+        - protocol: TCP
+          port: interserver-tls
+        {{- end }}
     - from:
         - {{- toYaml $metricsFrom | nindent 10 }}
       ports:
@@ -172,8 +190,14 @@ spec:
             matchLabels:
               {{- $clickhouse | nindent 14 }}
       ports:
+        {{- if include "tuist.clickhousePlaintextAdmitted" . }}
         - protocol: TCP
           port: client
+        {{- end }}
+        {{- if include "tuist.clickhouseTLSServed" . }}
+        - protocol: TCP
+          port: client-tls
+        {{- end }}
     - from:
         - podSelector:
             matchLabels:

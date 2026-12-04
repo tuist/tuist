@@ -9,6 +9,8 @@
 {{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use" "only") "mode" $redisTLSMode "annotation" "tuist.dev/redis-tls-mode" "value" "redis.embedded.tls.mode" "allowJump" .Values.redis.embedded.tls.allowModeJump) }}
 {{- $internalTLSMode := include "tuist.internalTLSMode" . }}
 {{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use") "mode" $internalTLSMode "annotation" "tuist.dev/internal-tls-mode" "value" "server.internalTLS.mode" "allowJump" .Values.server.internalTLS.allowModeJump) }}
+{{- $clickhouseTLSMode := include "tuist.clickhouseTLSMode" . }}
+{{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use" "only") "mode" $clickhouseTLSMode "annotation" "tuist.dev/clickhouse-tls-mode" "value" "clickhouse.managed.tls.mode" "allowJump" .Values.clickhouse.managed.tls.allowModeJump) }}
 {{- $liveServer := lookup "apps/v1" "Deployment" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server")) }}
 {{- if $liveServer }}
 {{- $liveAnnotations := $liveServer.metadata.annotations | default dict }}
@@ -40,6 +42,19 @@ was generated with, so neither can change while TLS runs.
 {{- fail "redis.embedded.tls.mode moves to use, but the TLS Valkey is not available yet. Wait for it and deploy again." }}
 {{- end }}
 {{- end }}
+{{- /*
+Clients and replicas move to ClickHouse's TLS ports only once every ClickHouse
+and Keeper pod has rolled onto `serve` and listens on them.
+*/}}
+{{- if and (eq $clickhouseTLSMode "use") (eq (get $liveAnnotations "tuist.dev/clickhouse-tls-mode") "serve") (not .Values.clickhouse.managed.tls.allowModeJump) }}
+{{- range $component := list "clickhouse" "clickhouse-keeper" }}
+{{- $sts := lookup "apps/v1" "StatefulSet" $.Release.Namespace (include "tuist.componentName" (dict "root" $ "component" $component)) }}
+{{- $st := ($sts.status | default dict) }}
+{{- if or (not $sts) (ne (get $st "currentRevision") (get $st "updateRevision")) (ne (get $st "readyReplicas" | default 0 | int) ($sts.spec.replicas | int)) }}
+{{- fail (printf "clickhouse.managed.tls.mode moves to use, but %s has not finished rolling onto serve. Wait for it (kubectl rollout status statefulset) and deploy again." $component) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- $secretName := include "tuist.componentName" (dict "root" . "component" "app-secrets") }}
 {{- $objectStorageAccessKey := include "tuist.objectStorageAccessKey" . -}}
@@ -59,6 +74,7 @@ metadata:
     tuist.dev/distribution-tls-port: {{ $clusterTLS.port | toString | quote }}
     tuist.dev/redis-tls-mode: {{ $redisTLSMode | quote }}
     tuist.dev/internal-tls-mode: {{ $internalTLSMode | quote }}
+    tuist.dev/clickhouse-tls-mode: {{ $clickhouseTLSMode | quote }}
 spec:
   {{- if not .Values.server.autoscaling.enabled }}
   replicas: {{ .Values.server.replicaCount }}

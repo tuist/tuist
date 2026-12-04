@@ -39,7 +39,7 @@ data:
   # reads every replica's system tables. The replicated database's own cluster
   # cannot serve this: it connects as `default` with no password.
   cluster.xml: |
-    {{- include "tuist.clickhouseManagedClusterXml" (dict "name" $chName "namespace" .Release.Namespace "replicas" $m.replicas) | nindent 4 }}
+    {{- include "tuist.clickhouseManagedClusterXml" (dict "name" $chName "namespace" .Release.Namespace "replicas" $m.replicas "securePort" (ternary $m.tls.nativePort 0 (eq (include "tuist.clickhouseTLSUsed" .) "true"))) | nindent 4 }}
 ---
 {{- /*
 The `default` user's password lives in a Secret rather than the ConfigMap
@@ -79,6 +79,17 @@ stringData:
   # is only how the host is reached.
   url-tailnet: {{ printf "http://default:%s@%s:8123/%s" $password (include "tuist.clickhouseTailnetHost" .) $m.database | quote }}
 {{- end }}
+{{- if include "tuist.clickhouseTLSServed" . }}
+  # The same, over HTTPS, which clients read from `clickhouse.managed.tls.mode`
+  # use on. Present from serve so they exist before any pod reads them.
+  url-tls: {{ printf "https://default:%s@%s:%d/%s" $password $chName (int $m.tls.httpsPort) $m.database | quote }}
+{{- if $m.tailscale.enabled }}
+  url-tailnet-tls: {{ printf "https://default:%s@%s:%d/%s" $password (include "tuist.clickhouseTailnetHost" .) (int $m.tls.httpsPort) $m.database | quote }}
+{{- end }}
+  # The CA the URLs above verify against, beside them so a client is granted
+  # this Secret alone and never the CA's key.
+  ca.crt: {{ get (include "tuist.clickhouseTLSData" . | fromJson) "ca.crt" | quote }}
+{{- end }}
   # What replicas present to each other when fetching parts. Generated and
   # preserved like the password; nothing outside the server reads it.
   interserver-password: {{ $interserverPassword | quote }}
@@ -99,6 +110,9 @@ data:
       <listen_host>0.0.0.0</listen_host>
       <keeper_server>
         <tcp_port>{{ $m.keeper.clientPort }}</tcp_port>
+        {{- if include "tuist.clickhouseTLSServed" . }}
+        <tcp_port_secure>{{ $m.tls.keeperPort }}</tcp_port_secure>
+        {{- end }}
         <server_id from_env="KEEPER_SERVER_ID"></server_id>
         <log_storage_path>/var/lib/clickhouse-keeper/log</log_storage_path>
         <snapshot_storage_path>/var/lib/clickhouse-keeper/snapshots</snapshot_storage_path>
@@ -123,6 +137,9 @@ data:
         <events>true</events>
         <asynchronous_metrics>true</asynchronous_metrics>
       </prometheus>
+      {{- if include "tuist.clickhouseTLSServed" . }}
+      {{- include "tuist.clickhouseTLSOpenSSL" . | nindent 6 }}
+      {{- end }}
     </clickhouse>
 {{- if $m.persistence.localVolume.enabled }}
 {{- $nodeNames := $m.persistence.localVolume.nodeNames | default list }}
@@ -254,6 +271,14 @@ spec:
     - name: native
       port: 9000
       targetPort: 9000
+{{- if include "tuist.clickhouseTLSServed" $ }}
+    - name: interserver-tls
+      port: {{ $m.tls.interserverPort }}
+      targetPort: {{ $m.tls.interserverPort }}
+    - name: native-tls
+      port: {{ $m.tls.nativePort }}
+      targetPort: {{ $m.tls.nativePort }}
+{{- end }}
 {{- end }}
 ---
 apiVersion: v1
@@ -273,6 +298,14 @@ spec:
     - name: native
       port: 9000
       targetPort: 9000
+{{- if include "tuist.clickhouseTLSServed" . }}
+    - name: https
+      port: {{ $m.tls.httpsPort }}
+      targetPort: {{ $m.tls.httpsPort }}
+    - name: native-tls
+      port: {{ $m.tls.nativePort }}
+      targetPort: {{ $m.tls.nativePort }}
+{{- end }}
     - name: metrics
       port: {{ $m.metricsPort }}
       targetPort: {{ $m.metricsPort }}
@@ -327,6 +360,14 @@ spec:
       # Explicitly delete an existing allocation during Helm upgrades too.
       nodePort: null
 {{- end }}
+{{- if include "tuist.clickhouseTLSServed" . }}
+    - name: https
+      port: {{ $m.tls.httpsPort }}
+      targetPort: {{ $m.tls.httpsPort }}
+{{- if $m.tailscale.proxyGroup }}
+      nodePort: null
+{{- end }}
+{{- end }}
 {{- end }}
 ---
 apiVersion: v1
@@ -346,6 +387,10 @@ spec:
       port: {{ $m.keeper.raftPort }}
     - name: client
       port: {{ $m.keeper.clientPort }}
+{{- if include "tuist.clickhouseTLSServed" . }}
+    - name: client-tls
+      port: {{ $m.tls.keeperPort }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -361,6 +406,11 @@ spec:
     - name: client
       port: {{ $m.keeper.clientPort }}
       targetPort: {{ $m.keeper.clientPort }}
+{{- if include "tuist.clickhouseTLSServed" . }}
+    - name: client-tls
+      port: {{ $m.tls.keeperPort }}
+      targetPort: {{ $m.tls.keeperPort }}
+{{- end }}
     - name: metrics
       port: {{ $m.metricsPort }}
       targetPort: {{ $m.metricsPort }}
@@ -396,6 +446,12 @@ spec:
         prometheus.io/scrape: "true"
         prometheus.io/port: {{ $m.metricsPort | quote }}
         prometheus.io/path: /metrics
+        {{- if include "tuist.clickhouseTLSServed" . }}
+        # Keeper reads its listeners at startup, so `serve` rolls it once
+        # (one member at a time; a one-member staging quorum blips for the
+        # restart, as on any Keeper restart).
+        tuist.dev/keeper-tls: "served"
+        {{- end }}
     spec:
       {{- with $m.keeper.nodeSelector }}
       nodeSelector:
@@ -429,6 +485,10 @@ spec:
               containerPort: {{ $m.keeper.clientPort }}
             - name: raft
               containerPort: {{ $m.keeper.raftPort }}
+            {{- if include "tuist.clickhouseTLSServed" . }}
+            - name: client-tls
+              containerPort: {{ $m.tls.keeperPort }}
+            {{- end }}
             - name: metrics
               containerPort: {{ $m.metricsPort }}
           readinessProbe:
@@ -445,12 +505,28 @@ spec:
               subPath: keeper.xml
             - name: data
               mountPath: /var/lib/clickhouse-keeper
+            {{- if include "tuist.clickhouseTLSServed" . }}
+            - name: tls
+              mountPath: /etc/clickhouse-tls
+              readOnly: true
+            {{- end }}
           resources:
             {{- toYaml $m.keeper.resources | nindent 12 }}
       volumes:
         - name: config
           configMap:
             name: {{ $keeperName }}-config
+        {{- if include "tuist.clickhouseTLSServed" . }}
+        - name: tls
+          secret:
+            secretName: {{ include "tuist.clickhouseTLSSecretName" . }}
+            # Never the CA key.
+            items:
+              - {key: ca.crt, path: ca.crt}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+            defaultMode: 0440
+        {{- end }}
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -517,7 +593,7 @@ spec:
         # reason `replicas` is omitted. A replica added later is therefore in
         # its peers' `default` cluster only from their next restart, while it
         # sees all of them from its first start.
-        checksum/config: {{ printf "%s|%s|%s|%s|%s|%s" (omit $m "replicas" "persistence" | toYaml) $password (include "tuist.clickhouseManagedUsersXml" (dict "password" $password "backup" $m.backup)) $interserverPassword (include "tuist.clickhouseManagedClusterXml" (dict "name" $chName "namespace" .Release.Namespace "replicas" 0)) (include "tuist.clickhouseManagedConfigFiles" .) | sha256sum | trunc 32 }}
+        checksum/config: {{ printf "%s|%s|%s|%s|%s|%s" (omit $m "replicas" "persistence" "tls" | toYaml) $password (include "tuist.clickhouseManagedUsersXml" (dict "password" $password "backup" $m.backup)) $interserverPassword (include "tuist.clickhouseManagedClusterXml" (dict "name" $chName "namespace" .Release.Namespace "replicas" 0 "securePort" (ternary $m.tls.nativePort 0 (eq (include "tuist.clickhouseTLSUsed" .) "true")))) (include "tuist.clickhouseManagedConfigFiles" .) | sha256sum | trunc 32 }}
     spec:
       nodeSelector:
         node.cluster.x-k8s.io/pool: {{ $m.nodePool }}
@@ -557,6 +633,14 @@ spec:
               containerPort: 9000
             - name: interserver
               containerPort: 9009
+            {{- if include "tuist.clickhouseTLSServed" . }}
+            - name: https
+              containerPort: {{ $m.tls.httpsPort }}
+            - name: native-tls
+              containerPort: {{ $m.tls.nativePort }}
+            - name: interserver-tls
+              containerPort: {{ $m.tls.interserverPort }}
+            {{- end }}
             - name: metrics
               containerPort: {{ $m.metricsPort }}
           env:
@@ -626,6 +710,19 @@ spec:
             - name: credentials
               mountPath: /etc/clickhouse-server/users.d/tuist-users.xml
               subPath: users.xml
+{{- if include "tuist.clickhouseTLSServed" . }}
+            - name: config
+              mountPath: /etc/clickhouse-server/config.d/tuist-tls.xml
+              subPath: tls.xml
+            - name: config
+              mountPath: /etc/clickhouse-client/config.d/tuist-tls.xml
+              subPath: client-tls.xml
+            # Whole directory, no subPath: the kubelet refreshes it, and
+            # ClickHouse reloads its certificate when the files change.
+            - name: tls
+              mountPath: /etc/clickhouse-tls
+              readOnly: true
+{{- end }}
 {{- if $m.backup.enabled }}
             - name: config
               mountPath: /etc/clickhouse-server/config.d/tuist-backups.xml
@@ -731,6 +828,18 @@ spec:
         - name: credentials
           secret:
             secretName: {{ $chSecretName }}
+{{- if include "tuist.clickhouseTLSServed" . }}
+        - name: tls
+          secret:
+            secretName: {{ include "tuist.clickhouseTLSSecretName" . }}
+            # Never the CA key.
+            items:
+              - {key: ca.crt, path: ca.crt}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+            # Group-readable for the `clickhouse` group (fsGroup 101).
+            defaultMode: 0440
+{{- end }}
         - name: host-data
           hostPath:
             path: {{ $m.persistence.localVolume.path }}

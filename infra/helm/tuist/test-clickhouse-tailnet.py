@@ -54,6 +54,27 @@ class ClickHouseTailnetTests(unittest.TestCase):
         self.assertNotIn("allocateLoadBalancerNodePorts:", service)
         self.assertNotIn("nodePort:", service)
 
+    def test_tls_serves_https_on_the_tailnet_and_moves_part_fetches_at_use(self):
+        serve = render(overrides=["clickhouse.managed.tls.mode=serve", "clickhouse.managed.tls.allowModeJump=true"])
+        use = render(overrides=["clickhouse.managed.tls.mode=use", "clickhouse.managed.tls.allowModeJump=true"])
+        service = tailnet_service(serve)
+        self.assertEqual(re.findall(r"^    - name: (.+)$", service, re.M), ["http", "https"])
+        self.assertIn("      port: 8443\n      targetPort: 8443\n      nodePort: null\n", service)
+        # ClickHouse refuses to start with both interserver ports (the image's
+        # config.xml sets 9009), and registers interserver_https_host, not
+        # interserver_http_host, for its HTTPS listener.
+        self.assertIn("<interserver_http_port>9009</interserver_http_port>", serve)
+        self.assertNotIn("<interserver_https_port>", serve)
+        self.assertIn('<interserver_http_port remove="1"/>', use)
+        self.assertNotIn("<interserver_http_port>9009", use)
+        self.assertIn("<interserver_https_port>9010</interserver_https_port>", use)
+        self.assertIn('<interserver_https_host from_env="INTERSERVER_HTTP_HOST">', use)
+        # Clients read the CA beside their URL: a macOS host is granted every
+        # Secret its Pod's env names, and the TLS Secret holds the CA's key.
+        refs = re.findall(r"- name: TUIST_CLICKHOUSE_CA_CERT_PEM\n.*\n.*\n\s+name: (\S+)\n\s+key: (\S+)", use)
+        self.assertTrue(refs)
+        self.assertEqual(set(refs), {("tailnet-validation-tuist-clickhouse-credentials", "ca.crt")})
+
     def test_disabled_tailnet_and_self_hosted_defaults_have_no_tailnet_service(self):
         self.assertFalse(tailnet_service(render(overrides=["clickhouse.managed.tailscale.enabled=false"])))
         self.assertFalse(tailnet_service(render(environment=None)))
