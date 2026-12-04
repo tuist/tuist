@@ -364,6 +364,29 @@ jobs:
             | tail -30 || true
           echo "::endgroup::"
 
+      - name: Verify Postgres rollout
+        # --wait=legacy skips the CNPG Cluster and the app's /ready never
+        # touches the database, so nothing above notices a stuck Postgres
+        # rollout. Check it here, after Helm, so a slow standby fails the job
+        # without rolling the release back: the primary must run the chart's
+        # image and CNPG must report healthy.
+        run: |
+          set -euo pipefail
+          cluster=atlas-postgres
+          want=$(kubectl -n "$NAMESPACE" get cluster.postgresql.cnpg.io "$cluster" -o jsonpath='{.spec.imageName}')
+          for _ in $(seq 1 60); do
+            phase=$(kubectl -n "$NAMESPACE" get cluster.postgresql.cnpg.io "$cluster" -o jsonpath='{.status.phase}')
+            image=$(kubectl -n "$NAMESPACE" get pods -l "cnpg.io/cluster=$cluster,cnpg.io/instanceRole=primary" \
+              -o jsonpath='{.items[0].spec.containers[?(@.name=="postgres")].image}' 2>/dev/null || true)
+            echo "phase=${phase:-<none>} primary image=${image:-<none>}"
+            if [ "$phase" = "Cluster in healthy state" ] && [ "$image" = "$want" ]; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::CNPG cluster $cluster did not become healthy on $want within 10 minutes."
+          exit 1
+
       - name: Smoke test
         run: |
           kubectl -n "$NAMESPACE" rollout status deploy/atlas --timeout=10m
