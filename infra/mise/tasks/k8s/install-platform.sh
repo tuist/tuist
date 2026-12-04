@@ -338,6 +338,12 @@ if ! proxy_trust_current; then
   fi
 fi
 
+# The origin key policy (originCertificateKeys) acts only on writes: rewrite
+# the existing Let's Encrypt Certificates through it so a mode change reaches
+# them in this deploy. A no-op when the cluster has no policy.
+log "Applying the origin certificate key policy"
+bash "$REPO_ROOT/infra/mise/tasks/k8s/origin-certificate-keys.sh" "$WL_KUBECONFIG" apply
+
 # The Kura gateways on rack nodes (infra/helm/rack-cache-gateways), from the
 # same values, as a release nothing waits on. A rack is down for days at a
 # time, and the wait above holds a DaemonSet until every pod it wants is Ready,

@@ -1,0 +1,75 @@
+{{- /*
+Sets the private key of every Let's Encrypt cert-manager Certificate in the
+cluster (ingress-shim's, Helm charts', the operator-free ones) through a
+MutatingAdmissionPolicy, so one value per cluster switches all of them.
+
+  mode: ecdsa-p384  ECDSA P-384 keys, which Let's Encrypt issues from its P-384
+                    intermediates (YE1/YE2).
+  mode: rsa-2048    The revert: back to RSA-2048 keys (YR1/YR2 chains).
+
+Both set rotationPolicy Always. cert-manager refuses to renew a Certificate
+whose Secret holds a key of another type while the policy is Never (its
+default), and ingress-shim resets the key fields of the Certificates it owns
+to that default on its next sync. So never drop the policy straight from
+ecdsa-p384: deploy rsa-2048 first, let every Certificate reissue, then unset.
+
+The policy only acts on writes. k8s:install-platform touches each matching
+Certificate after the upgrade so existing ones are rewritten through it.
+Certificates that set their own key type (the Kura wildcard, ECDSA P-256)
+are left alone, as are those listed in excludeCertificates.
+*/ -}}
+{{- $mode := .Values.originCertificateKeys.mode -}}
+{{- if $mode }}
+{{- $keys := dict "ecdsa-p384" (dict "algorithm" "ECDSA" "size" 384) "rsa-2048" (dict "algorithm" "RSA" "size" 2048) -}}
+{{- $key := required (printf "originCertificateKeys.mode must be ecdsa-p384 or rsa-2048, got %q" $mode) (get $keys $mode) -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: tuist-origin-certificate-keys
+  annotations:
+    tuist.dev/origin-key-policy: {{ $mode | quote }}
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cert-manager.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["certificates"]
+  matchConditions:
+    - name: lets-encrypt-issuer
+      expression: object.spec.issuerRef.name.startsWith('letsencrypt')
+    - name: not-excluded
+      expression: >-
+        !((object.metadata.namespace + '/' + object.metadata.name) in {{ .Values.originCertificateKeys.excludeCertificates | toJson }})
+    # cert-manager's default key or one this policy set: never a key type
+    # the Certificate's owner chose itself.
+    - name: key-not-chosen-by-owner
+      expression: >-
+        !has(object.spec.privateKey) || !has(object.spec.privateKey.algorithm) ||
+        (has(object.metadata.annotations) && 'tuist.dev/origin-key-policy' in object.metadata.annotations)
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {"tuist.dev/origin-key-policy": {{ $mode | quote }}}
+            },
+            spec: Object.spec{
+              privateKey: Object.spec.privateKey{
+                algorithm: {{ $key.algorithm | quote }},
+                size: {{ $key.size }},
+                rotationPolicy: "Always"
+              }
+            }
+          }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: tuist-origin-certificate-keys
+spec:
+  policyName: tuist-origin-certificate-keys
+{{- end }}

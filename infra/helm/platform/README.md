@@ -84,6 +84,37 @@ platform values overlay and reproduces the failure through a real HTTP/2 nginx
 `grpc_pass` proxy. Set `TUIST_TEST_NGINX` to a local nginx binary to include the
 transport regression; the values checks do not require nginx.
 
+## Origin certificate keys
+
+`originCertificateKeys.mode` sets the key type of every Let's Encrypt
+Certificate in the cluster (issuer name starting with `letsencrypt`): unset
+keeps cert-manager's default RSA-2048 (Let's Encrypt YR1/YR2), `ecdsa-p384`
+moves them to P-384 keys, which Let's Encrypt signs from its P-384 YE1/YE2
+intermediates. A MutatingAdmissionPolicy does it, so ingress-shim's
+Certificates and chart-rendered ones switch together, and
+`k8s:origin-certificate-keys <kubeconfig> apply` (run by `k8s:install-platform`)
+rewrites the existing ones through it; each reissues within minutes. A
+Certificate that chooses its own key type (the Kura wildcard, ECDSA P-256) or is
+listed in `excludeCertificates` is left alone. P-384 is not post-quantum; it
+raises the chain to the NSA's interim CNSA level and the grade of
+[ismywebsitepostquantum](https://ismywebsitepostquantum.vercel.app).
+
+Rollout is one value per cluster overlay (`values-tuist-staging.yaml`, then
+`values-tuist-canary.yaml`, then `values-tuist.yaml`), deployed by the normal
+server deployment. Check with `mise -C infra run k8s:origin-certificate-keys
+<kubeconfig> status` (Certificates only; it reads no Secrets) and
+`openssl s_client -connect <host>:443 -servername <host>` on a DNS-only host
+such as registry-staging.tuist.dev.
+
+Revert by setting `mode: rsa-2048` in the same overlay, not by removing the
+value. Every Certificate reissues as RSA-2048 with `rotationPolicy: Always`.
+Removing the value straight from `ecdsa-p384` strands them: ingress-shim resets
+the key fields of its Certificates to cert-manager's default (RSA, rotation
+`Never`), and cert-manager then refuses to renew a Secret holding an ECDSA key
+("User intervention required"). Once every Certificate is RSA again, the value
+can be removed without another reissue. Both paths, and that failure, were
+reproduced on k3s v1.36 with cert-manager v1.16.2 and Pebble.
+
 ## Local validation
 
 ```bash
