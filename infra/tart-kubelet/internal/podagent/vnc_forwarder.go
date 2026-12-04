@@ -92,7 +92,9 @@ func bridgeVNCHandshake(clientReader io.Reader, client io.Writer, upstream net.C
 		return fmt.Errorf("write upstream version: %w", err)
 	}
 
-	if err := authenticateUpstreamVNC(upstream, upstreamVersion, password); err != nil {
+	// The client can select an older version than the server advertised. Parse
+	// authentication using that negotiated version, as the upstream server does.
+	if err := authenticateUpstreamVNC(upstream, clientVersion, password); err != nil {
 		return err
 	}
 	if err := presentNoAuthToClient(clientReader, client, clientVersion); err != nil {
