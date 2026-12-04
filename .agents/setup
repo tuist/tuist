@@ -160,10 +160,6 @@ fi
 # install fails; authenticate with the orb's gh login when there is one.
 if [[ -z "${GITHUB_TOKEN:-}${MISE_GITHUB_TOKEN:-}" ]] && token="$(gh auth token 2>/dev/null)"; then
   export MISE_GITHUB_TOKEN="$token"
-elif [[ -z "${GITHUB_TOKEN:-}${MISE_GITHUB_TOKEN:-}" ]]; then
-  # Without a login the anonymous 60/hour limit fails the install (seen,
-  # 2026-12). The committed lockfiles still pin every asset's SHA-256.
-  export MISE_GITHUB_ATTESTATIONS=false MISE_SLSA=false
 fi
 
 profile_marker="# tuist: mise toolchain"

@@ -138,16 +138,12 @@ export MISE_YES=1
 if [[ "$(. /etc/os-release && echo "$ID-$VERSION_ID")" == debian-12 ]]; then
   export ImageOS=ubuntu22
 fi
-# github: tools (ClickHouse, MinIO) verify attestations through api.github.com.
-# Sandboxes share egress IPs, so anonymous requests hit the 60/hour limit and
-# the install fails (seen on an Orb's setup, 2026-12). The builder has no
-# GitHub login, so skip attestation and SLSA checks unless a token is given.
-# The committed lockfiles pin every asset's SHA-256, which mise still
-# verifies, and the downloads go to github.com release URLs, which the API
-# limit does not cover.
-if [[ -z "${GITHUB_TOKEN:-}${MISE_GITHUB_TOKEN:-}" ]]; then
-  export MISE_GITHUB_ATTESTATIONS=false MISE_SLSA=false
-fi
+# github: tools (ClickHouse, MinIO) verify attestations through api.github.com
+# anonymously, under a 60/hour limit that sandboxes share (it failed an Orb's
+# setup, 2026-12). Keep the checks: the lockfiles require SLSA provenance for
+# sops and GitHub attestations for fnox, so turning either off fails the
+# install as a downgrade. A prebuild makes these calls once per build rather
+# than once per Orb.
 
 profile_marker="# tuist: mise toolchain"
 if ! grep -Fqx "$profile_marker" "$HOME/.bash_profile" 2>/dev/null; then
