@@ -21,6 +21,11 @@ runners that are not Tuist runners they do nothing, and a cache problem never
 fails the job: the step logs a warning and the job continues with an empty
 cache.
 
+> [!NOTE]
+> Runners on macOS 27 don't attach cache volumes or cached checkouts yet. Their
+> cache steps log a warning and the job continues with an empty cache, and
+> `actions/checkout` clones the repository as usual.
+
 ## Managed caches {#managed-caches}
 
 The steps only decide where the caches live. Keep your existing cache setup:
@@ -127,6 +132,40 @@ test:
 ```
 <!-- -->
 :::
+
+### Separate caches per app {#separate-caches-per-app}
+
+Jobs of one repository share its Xcode cache and its module cache. When jobs
+build different apps, give each app its own cache with `key`, so a job restores
+the cache its app filled. Each key is a separate volume, `tuist-xcode-<key>` or
+`tuist-module-<key>`, with its own capacity, saves and retention. A key is up
+to 64 letters, digits, `.`, `_` or `-`; jobs without one keep sharing the
+default cache.
+
+::: code-group
+
+```yaml [GitHub Actions]
+- uses: tuist/xcode-cache@v1
+  with:
+    key: rider
+```
+
+```yaml [Buildkite]
+plugins:
+  - tuist/xcode-cache#v1:
+      key: rider
+```
+
+```yaml [GitLab CI]
+build-rider:
+  variables:
+    TUIST_XCODE_CACHE_KEY: rider
+```
+<!-- -->
+:::
+
+The module cache takes the same input (`TUIST_MODULE_CACHE_KEY` in GitLab CI).
+Runner images without key support warn and use the shared cache.
 
 ### Gradle cache {#gradle-cache}
 
@@ -337,7 +376,8 @@ your own repository, on any branch:
 Other jobs can use the cache, but their changes are discarded. These include
 fork pull requests, `pull_request_target` jobs, Buildkite builds started from
 the API or the dashboard, GitLab merge requests from forks or without an API
-access token, and tags. A job that doesn't change a volume leaves the saved
+access token, and Buildkite and GitLab tag builds. On GitHub Actions, jobs of a
+tag push save like jobs of a branch push. A job that doesn't change a volume leaves the saved
 version in place. You can narrow which branches save on the runner profile; see
 [Choose which branches save](#choose-which-branches-save).
 

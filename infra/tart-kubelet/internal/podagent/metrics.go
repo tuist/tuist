@@ -136,13 +136,16 @@ var vmProvisionWorkSeconds = prometheus.NewHistogramVec(
 	[]string{"pool", "path"},
 )
 
-// cacheVolumeRootFreeBytes is the runner-cache volume's free space within its
-// budget (--runner-cache-budget-gib, or the quota without one) — the ground
-// truth behind admission and eviction.
+// cacheVolumeRootFreeBytes is the space cache admission sees
+// (CacheSpace.availableBytes): the runner-cache volume's free space within its
+// budget (--runner-cache-budget-gib, or the quota without one), capped by the
+// host's free space above the 15% floor. Until 2026-11-29 it left out the host
+// cap: on 2026-11-28 rack hosts at the floor reported 250 GB free while every
+// background prefetch was refused for capacity.
 var cacheVolumeRootFreeBytes = prometheus.NewGauge(
 	prometheus.GaugeOpts{
 		Name: "tart_kubelet_cache_volume_root_free_bytes",
-		Help: "Free bytes on the runner-cache root volume within its budget.",
+		Help: "Free bytes cache admission sees: the runner-cache volume's free space within its budget, capped by the host's free space above the 15% floor.",
 	},
 )
 
@@ -211,6 +214,28 @@ var goldenStagedTotal = prometheus.NewCounterVec(
 	[]string{"result"},
 )
 
+// runnerXcodeSelectionTotal counts the claims whose guest reported how its
+// `select-xcode.sh select` went, by pool and result (`selected`, `missing`,
+// `failed`). Read from the status share when the VM ends, so it counts each
+// job once. Any `missing` or `failed` means a runner image does not hold, or
+// cannot switch to, an Xcode its pool's profiles ask for: the job ran on
+// another Xcode. It is what a runner image rollout gates on.
+var runnerXcodeSelectionTotal = prometheus.NewCounterVec(
+	prometheus.CounterOpts{
+		Name: "tart_kubelet_runner_xcode_selection_total",
+		Help: "Runner claims by the outcome of selecting the job's Xcode in the guest (selected, missing, failed).",
+	},
+	[]string{"pool", "result"},
+)
+
+// recordXcodeSelection counts the guest's Xcode selection report, if it left
+// one. Call it before the status share is deleted.
+func recordXcodeSelection(pool, statusDir string) {
+	if result, ok := readXcodeSelection(statusDir); ok {
+		runnerXcodeSelectionTotal.WithLabelValues(pool, result).Inc()
+	}
+}
+
 func recordGoldenStaged(result string) {
 	goldenStagedTotal.WithLabelValues(result).Inc()
 }
@@ -241,10 +266,11 @@ func init() {
 		imageMirrorProbeTotal,
 		imagePullSeconds,
 		goldenStagedTotal,
+		runnerXcodeSelectionTotal,
 	)
 }
 
-// RecordVolumeRootFree publishes the runner-cache volume's free bytes within its budget.
+// RecordVolumeRootFree publishes the free bytes cache admission sees.
 func RecordVolumeRootFree(freeBytes uint64) {
 	cacheVolumeRootFreeBytes.Set(float64(freeBytes))
 }

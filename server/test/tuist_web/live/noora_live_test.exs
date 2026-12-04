@@ -77,6 +77,20 @@ defmodule TuistWeb.Noora.NooraLiveTest do
              ~s(&lt;.button label=&quot;Primary&quot; variant=&quot;primary&quot; /&gt;)
   end
 
+  test "shows a mobile example in a frame that renders the example alone", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/noora/date-picker")
+
+    assert has_element?(view, ~s(#mobile iframe[data-part=device-frame][src="/noora/date-picker?example=mobile"]))
+    refute has_element?(view, "#date-picker-mobile")
+
+    {:ok, frame, _html} = live(conn, ~p"/noora/date-picker?example=mobile")
+
+    assert has_element?(frame, ".noora-docs-device-preview #date-picker-mobile")
+    refute has_element?(frame, "#noora-docs-nav")
+    refute has_element?(frame, "#date-picker-desktop")
+    assert_raise NotFoundError, fn -> live(conn, ~p"/noora/date-picker?example=unknown") end
+  end
+
   test "documents the attributes and slots declared by the component", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/noora/button")
 
@@ -142,6 +156,28 @@ defmodule TuistWeb.Noora.NooraLiveTest do
 
       assert has_element?(view, ~s(#noora-docs-nav a[href="/noora/icons"]), "Icons")
       assert has_element?(view, "[data-part=page-header] h1", "Icons")
+    end
+  end
+
+  describe "redesign markers" do
+    test "are hidden from visitors and people outside the Tuist team", %{conn: conn} do
+      {:ok, view, _html} = live(conn, ~p"/noora")
+      refute has_element?(view, ~s(#noora-docs-nav [data-part="redesigned-dot"]))
+
+      stub(Accounts, :tuist_operator?, fn _user -> false end)
+      conn = log_in_user(conn, AccountsFixtures.user_fixture(preload: [:account]))
+      {:ok, view, _html} = live(conn, ~p"/noora")
+      refute has_element?(view, ~s(#noora-docs-nav [data-part="redesigned-dot"]))
+    end
+
+    test "mark the redesigned components for the Tuist team", %{conn: conn} do
+      stub(Accounts, :tuist_operator?, fn _user -> true end)
+      conn = log_in_user(conn, AccountsFixtures.user_fixture(preload: [:account]))
+
+      {:ok, view, _html} = live(conn, ~p"/noora")
+
+      assert has_element?(view, ~s(#noora-docs-nav a[href="/noora/button"] [data-part="redesigned-dot"]))
+      refute has_element?(view, ~s(#noora-docs-nav a[href="/noora/card"] [data-part="redesigned-dot"]))
     end
   end
 

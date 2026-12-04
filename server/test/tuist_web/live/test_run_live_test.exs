@@ -143,6 +143,75 @@ defmodule TuistWeb.TestRunLiveTest do
     assert has_element?(lv, "h1")
   end
 
+  describe "back button" do
+    setup %{organization: organization, project: project} do
+      {:ok, test_run} = RunsFixtures.test_fixture(project_id: project.id)
+      project_path = "/#{organization.account.name}/#{project.name}"
+      %{path: "#{project_path}/tests/test-runs/#{test_run.id}", project_path: project_path}
+    end
+
+    test "leads to the Test Runs page when the run wasn't opened from another page", %{
+      conn: conn,
+      path: path,
+      project_path: project_path
+    } do
+      {:ok, lv, _html} = live(conn, path)
+
+      assert has_element?(lv, "[data-part='back-button'][href='#{project_path}/tests/test-runs']", "Test Runs")
+    end
+
+    test "leads back to the page the run was opened from, named for it, on every tab", %{
+      conn: conn,
+      path: path,
+      project_path: project_path
+    } do
+      from = project_path <> "/tests/test-selection?page=2"
+      {:ok, lv, _html} = live(conn, path <> "?" <> URI.encode_query(tab: "logs", from: from))
+
+      assert has_element?(lv, "[data-part='back-button'][href='#{from}']", "Test Selection")
+
+      lv |> element(".noora-tab-menu-horizontal-item", "Overview") |> render_click()
+
+      assert URI.decode_query(URI.parse(assert_patch(lv)).query)["from"] == from
+      assert has_element?(lv, "[data-part='back-button'][href='#{from}']", "Test Selection")
+    end
+
+    test "names a coverage commit it was opened from by its short SHA", %{
+      conn: conn,
+      path: path,
+      project_path: project_path
+    } do
+      from =
+        project_path <>
+          "/tests/coverage/commits/abcdef0123456789?" <>
+          URI.encode_query(from: project_path <> "/tests/coverage/commits")
+
+      {:ok, lv, _html} = live(conn, path <> "?" <> URI.encode_query(from: from))
+
+      assert has_element?(lv, "[data-part='back-button'][href='#{from}']", "Commit abcdef0")
+    end
+
+    test "leads to the Test Runs page when the origin is not one of the project's pages", %{
+      conn: conn,
+      path: path,
+      project_path: project_path
+    } do
+      for from <- [
+            "https://example.com#{project_path}/tests",
+            "//example.com#{project_path}/tests",
+            "javascript:alert(1)",
+            "/another-account/another-project/tests",
+            "#{project_path}-other/tests",
+            "#{project_path}/tests\\..\\example.com"
+          ] do
+        {:ok, lv, _html} = live(conn, path <> "?" <> URI.encode_query(from: from))
+
+        assert has_element?(lv, "[data-part='back-button'][href='#{project_path}/tests/test-runs']", "Test Runs"),
+               "followed #{inspect(from)}"
+      end
+    end
+  end
+
   test "shows the stress gate's verdict and the candidate that disagreed", %{
     conn: conn,
     organization: organization,

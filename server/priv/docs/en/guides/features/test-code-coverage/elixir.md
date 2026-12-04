@@ -43,6 +43,28 @@ Tuist tracks coverage per commit, so it needs your project in a Git repository: 
 
 Coverage relies on the <.localized_link href="/guides/features/test-insights/elixir#git-history">Git history</.localized_link> the package uploads, which places the commit on its branch. Runs on continuous integration always upload it, and `--cover` runs upload it on any machine. With `--cover`, the package also finds where a pull request branched off: it fetches the base branch and deepens a shallow clone as far as it needs. On continuous integration, a shallow checkout is also deepened, without file contents, until it reaches the commits Tuist already has, so a commit is never uploaded without the parent it sits on. Set `TUIST_GIT_UNSHALLOW_ENABLED=false` to keep it from contacting the remote.
 
+### Coverage paths {#coverage-paths}
+
+By default, Tuist measures every file of your repository that your tests run. When the repository holds other projects too, as a monorepo does, limit coverage and <.localized_link href="/guides/features/selective-testing/elixir#monorepos">coverage-based test selection</.localized_link> to the files that belong to your project with `paths`:
+
+```elixir
+def project do
+  [
+    tuist: [
+      coverage: [paths: ["**", "../shared/**", "!lib/generated/**"]]
+    ]
+  ]
+end
+```
+
+- **Patterns.** Globs relative to the directory of your `mix.exs`, so `**` is the whole project and `../shared/**` reaches a sibling directory. `*` and `?` stay within a directory, and `**` matches any number of directories.
+- **Exclusions.** A pattern starting with `!` leaves out the files it matches, and wins over the other patterns. A list with only exclusions keeps everything else.
+- **Path dependencies.** When `paths` has at least one pattern that isn't an exclusion, the `lib` and `priv` directories of every path dependency inside the repository are added for you.
+
+Files outside `paths` are never stored, so they don't appear in any figure, on the file list or in the per-test record that selection reads. When you leave `paths` out, nothing is filtered.
+
+Changing `paths` doesn't make a commit incomplete or force a full run. Files you add start counting from the next run that measures them.
+
 ### Sharded runs {#sharded-runs}
 
 When you <.localized_link href="/guides/features/test-sharding/elixir">shard your tests</.localized_link>, run each shard with `--cover`:
@@ -91,6 +113,7 @@ The package falls back to Mix's coverage tool, with the same upload, for:
 - **Product code only.** Files under your test paths are test code. Tuist stores them but leaves them out of every figure.
 - **Lines per file.** A line counts once per file, however many modules it belongs to.
 - **Functions.** Each line belongs to the function whose clause starts closest above it. Functions the compiler or a macro generates, such as `__info__/1` or `__schema__/1`, aren't listed, but their lines still count for their file.
+- **Templates.** With native counting, a template compiled into a module, such as a LiveView's `.html.heex`, `embed_templates` or `EEx.function_from_file`, is measured as a file of its own, with its own lines and no functions. Mix's coverage tool doesn't measure templates, so the summary and threshold leave them out.
 
 So Tuist's figures differ from Mix's own coverage report in a few ways: they leave test code out and count lines per file rather than per module. Native counting also sees the code that runs while your application starts, and leaves out the lines the compiler proves can never run, which Mix's tool reports as never covered.
 

@@ -73,10 +73,10 @@ def triggers(path):
             selected = not pattern.startswith("!")
     return selected
 
-for path in ["guild/gpui/src/main.rs", "guild/crates/core/src/lib.rs",
-             "guild/apple/Sources/AppWorkspace.swift", "guild/android/src/dev/tuist/guild/MainActivity.kt",
-             "guild/once.toml", "guild/mise.toml", "guild/README.md"]:
-    assert not triggers(path), f"Tuist Guild triggers shipping release: {path}"
+for path in ["luft/gpui/src/main.rs", "luft/crates/core/src/lib.rs",
+             "luft/apple/Sources/AppWorkspace.swift", "luft/android/src/dev/tuist/guild/MainActivity.kt",
+             "luft/struo.toml", "luft/mise.toml", "luft/README.md"]:
+    assert not triggers(path), f"Luft triggers shipping release: {path}"
     assert not releases(path), path
 
 for path in ["app/Sources/TuistApp/App.swift", "app/Resources/TuistApp/icon.png",
@@ -86,31 +86,31 @@ for path in ["app/Sources/TuistApp/App.swift", "app/Resources/TuistApp/icon.png"
     assert triggers(path), f"Shipping release no longer triggers: {path}"
     assert releases(path), path
 PY
-ok 'Tuist Guild cannot trigger or influence shipping release detection'
+ok 'Luft cannot trigger or influence shipping release detection'
 
 # shellcheck disable=SC2016 # Keep the runner workspace expression literal.
-test "$(yq -r '.env.MISE_CEILING_PATHS' "$root/.github/workflows/guild.yml")" = '${{ github.workspace }}' ||
-  fail 'Tuist Guild CI must stop mise before the parent toolchain on every platform'
+test "$(yq -r '.env.MISE_CEILING_PATHS' "$root/.github/workflows/luft.yml")" = '${{ github.workspace }}' ||
+  fail 'Luft CI must stop mise before the parent toolchain on every platform'
 physical_root=$(cd "$root" && pwd -P)
 MISE_IGNORED_CONFIG_PATHS='' MISE_CEILING_PATHS="$physical_root" \
-  mise -C "$root/guild" config ls --json > "$scratch/guild-configs.json"
-jq -e --arg code "$physical_root/guild/mise.toml" --arg parent "$physical_root/mise.toml" \
-  'any(.[]; .path == $code) and all(.[]; .path != $parent)' "$scratch/guild-configs.json" >/dev/null ||
-  fail 'Tuist Guild CI loaded the parent toolchain or lost its own toolchain'
-ok 'Tuist Guild CI retains its toolchain without loading the parent configuration'
+  mise -C "$root/luft" config ls --json > "$scratch/luft-configs.json"
+jq -e --arg code "$physical_root/luft/mise.toml" --arg parent "$physical_root/mise.toml" \
+  'any(.[]; .path == $code) and all(.[]; .path != $parent)' "$scratch/luft-configs.json" >/dev/null ||
+  fail 'Luft CI loaded the parent toolchain or lost its own toolchain'
+ok 'Luft CI retains its toolchain without loading the parent configuration'
 
 # shellcheck disable=SC2016 # Assert literal GitHub expressions, never interpolate them.
 jq -e '
   . as $root |
   all(["release-app", "publish-app"][]; . as $job |
-    any($root.jobs[$job].steps[]; .uses == "actions/checkout@v4" and .with.ref == "${{ needs.check-releases.outputs.source-sha }}")) and
+    any($root.jobs[$job].steps[]; (.uses // "" | startswith("actions/checkout@")) and .with.ref == "${{ needs.check-releases.outputs.source-sha }}")) and
   any(.jobs["publish-app"].steps[]; .name == "Create App GitHub Release" and
     .with.target_commitish == "${{ needs.check-releases.outputs.source-sha }}" and
-    .with.token == "${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}")
-' "$scratch/workflow.json" >/dev/null || fail 'Lost immutable build/tag source or explicit release-token fallback'
+    .with.token == "${{ steps.release-token.outputs.token }}")
+' "$scratch/workflow.json" >/dev/null || fail 'Lost immutable build/tag source or explicit App release token'
 jq -er '.jobs["check-releases"].if' "$scratch/workflow.json" |
   grep -Fq "github.ref == 'refs/heads/main'" || fail 'Lost main-only planning guard'
-ok 'build/tag source stays immutable with explicit release-token fallback and main-only planning'
+ok 'build/tag source stays immutable with explicit App release token and main-only planning'
 
 jq -e '.concurrency.group == "app-release-refs/heads/main" and .concurrency["cancel-in-progress"] == false' \
   "$scratch/workflow.json" >/dev/null || fail 'Lost the legacy main concurrency lock or disabled serialization'

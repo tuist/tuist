@@ -53,6 +53,27 @@
   transform: rotate(0);
 }
 
+/* crossfade_scale: the outgoing icon shrinks to half size as it fades and
+   the incoming one grows from half size, over 200ms, like the code window's
+   copy button. */
+.noora-icon-transition[data-transition="crossfade_scale"] {
+  &[data-ready] > [data-part="icon-from"],
+  &[data-ready] > [data-part="icon-to"] {
+    transition:
+      opacity 200ms ease-in-out,
+      transform 200ms ease-in-out;
+  }
+
+  & > [data-part="icon-to"],
+  &[data-active] > [data-part="icon-from"] {
+    transform: scale(0.5);
+  }
+
+  &[data-active] > [data-part="icon-to"] {
+    transform: scale(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .noora-icon-transition > [data-part="icon-from"],
   .noora-icon-transition > [data-part="icon-to"] {

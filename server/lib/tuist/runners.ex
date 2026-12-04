@@ -16,8 +16,8 @@ defmodule Tuist.Runners do
       each pool's Pods + per-Pod ServiceAccounts directly via
       owner refs — no `RunnerAssignment` CRD. Pod terminates →
       reconciler reaps the Pod + SA, then boots a replacement.
-    * **Runner availability is gated by the `:runners` feature
-      flag** (`Tuist.FeatureFlags.runners_enabled?/1`). Independent
+    * **Every account can use runners** on deployments that offer
+      them (`Tuist.Environment.runners_available?/0`). Independent
       Linux and macOS vCPU/RAM budgets protect shared capacity from
       a single account consuming every runner.
     * **Postgres is the workflow_job lifecycle store.** One
@@ -105,8 +105,13 @@ defmodule Tuist.Runners do
   """
 
   alias Tuist.Accounts
+  alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
+  alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: K8sClient
+  alias Tuist.RemoteExecution.LearnedFloor
+  alias Tuist.Runners.AirShare
+  alias Tuist.Runners.Allowance
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Bitrise
   alias Tuist.Runners.Buildkite
@@ -119,6 +124,8 @@ defmodule Tuist.Runners do
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.LearnedWarmFloors
   alias Tuist.Runners.MacosSandboxWarmPools
+  alias Tuist.Runners.Profile
+  alias Tuist.Runners.Profiles
   alias Tuist.Runners.RunnerSessions
   alias Tuist.Runners.Sites
   alias Tuist.Runners.Telemetry
@@ -128,6 +135,7 @@ defmodule Tuist.Runners do
   alias Tuist.Runners.Workers.AbortVolumeMasterUploadWorker
   alias Tuist.Runners.Workers.PruneVolumeMasterOrphanWorker
   alias Tuist.Runners.Workers.PruneVolumeMasterWorker
+  alias Tuist.Runners.WorkflowJobs
   alias Tuist.Storage
   alias Tuist.VCS
 
@@ -160,6 +168,8 @@ defmodule Tuist.Runners do
   @operator_drain_label "tuist.dev/runner-operator-drain"
   @drain_eligible_label "tuist.dev/drain-eligible"
   @max_claim_attempts_per_dispatch 16
+  @mint_hold_ttl to_timeout(minute: 1)
+  @dispatch_hold_ttl to_timeout(minute: 30)
 
   # Dispatch-time volume affinity. `pick_queued` fetches the K
   # oldest queued jobs; the server hands the polling runner the oldest one
@@ -683,13 +693,25 @@ defmodule Tuist.Runners do
       the last hour (Postgres). Keeps sparse but real bursts warm
       and includes post-job cache and teardown time.
     * `learned_warm_floor` — the burst this fleet's jobs arrive in, or 0
-      when it had no job in the last day (`LearnedWarmFloors`). The
-      controller keeps up to that many runners idle above load, capped per
-      pool by `maxLearnedWarmPoolFloor`.
+      when it had no job in the last day (`LearnedWarmFloors`), capped at
+      the jobs the accounts that ran on it in the last 14 days can still
+      claim under their concurrency limits. The controller keeps up to
+      that many runners idle above load, capped per pool by
+      `maxLearnedWarmPoolFloor`.
+    * `cold_jobs` — how many of this fleet's jobs of the last 14 days
+      arrived with another of its jobs in the 30 s before them, the jobs
+      one warm runner does not cover, or 0 when it had no job in the last
+      day (`LearnedWarmFloors`). The controller funds warm floors on a full
+      fleet most cold jobs first.
     * `hours_with_jobs` — how many hours of the last 14 days had one of
       this fleet's jobs, or 0 when it had no job in the last day
-      (`LearnedWarmFloors`). The controller funds idle pools' floors on a
-      full fleet in this order, most used first.
+      (`LearnedWarmFloors`). Breaks ties between equal `cold_jobs`.
+    * `remote_execution_floor_slots` — the remote execution floor learned
+      from the first wave of the accounts' recent builds, in worker slots,
+      or 0 when no account started a build in the last 30 minutes
+      (`Tuist.RemoteExecution.LearnedFloor`). Fleet-wide, the same for
+      every fleet. The controller keeps up to that many slots warm on
+      shared Linux hosts, capped by `--remote-execution-max-learned-floor-slots`.
     * `preferred_nodes` — for a macOS fleet, one Node per oldest queued
       job, most imminent first, that holds the custom volumes the job is
       predicted to attach and has cache room for them
@@ -716,12 +738,36 @@ defmodule Tuist.Runners do
         queued: queued,
         withheld: withheld,
         p95_concurrent_last_hour: RunnerSessions.p95_concurrent_last_hour(fleet_name),
-        learned_warm_floor: LearnedWarmFloors.for_fleet(fleet_name),
+        learned_warm_floor: claimable_learned_warm_floor(fleet_name),
         hours_with_jobs: LearnedWarmFloors.hours_with_jobs(fleet_name),
+        cold_jobs: LearnedWarmFloors.cold_jobs(fleet_name),
+        remote_execution_floor_slots: LearnedFloor.slots(),
         preferred_nodes: preferred_nodes(fleet_name)
       },
       macos_sandbox_warm_signals(fleet_name)
     )
+  end
+
+  # Warm runners beyond what the pool's accounts can claim go unused while
+  # they hold seats: on 2026-11-18 the internal-only 27.0 and 27.2 pools
+  # kept their learned floors while their one account sat at its limit, and
+  # outranked 27.1, whose customer bursts then booted cold. Headroom is
+  # account-wide, so an account using several pools counts in each of them.
+  defp claimable_learned_warm_floor(fleet_name) do
+    with floor when floor > 0 <- LearnedWarmFloors.for_fleet(fleet_name),
+         {:ok, resources} <- Catalog.resources_for_fleet(fleet_name) do
+      claimable =
+        fleet_name
+        |> LearnedWarmFloors.account_ids()
+        |> Concurrency.headroom_jobs_by_account(resources)
+        |> Map.values()
+        |> Enum.sum()
+
+      min(floor, claimable)
+    else
+      0 -> 0
+      {:error, _reason} -> LearnedWarmFloors.for_fleet(fleet_name)
+    end
   end
 
   # A warm macOS sandbox pool runs no job; its usage is the sandbox creates
@@ -777,11 +823,21 @@ defmodule Tuist.Runners do
       case Catalog.resources_for_fleet(fleet_name) do
         {:ok, resources} ->
           headrooms = Concurrency.headroom_jobs_by_account(Map.keys(queued_by_account), resources)
+          air_ids = AirShare.air_account_ids(Map.keys(queued_by_account))
 
-          dispatchable =
-            Enum.reduce(queued_by_account, 0, fn {account_id, count}, acc ->
-              acc + min(count, Map.get(headrooms, account_id, 0))
+          {paid, air} =
+            Enum.reduce(queued_by_account, {0, 0}, fn {account_id, count}, {paid, air} ->
+              jobs = min(count, Map.get(headrooms, account_id, 0))
+              if MapSet.member?(air_ids, account_id), do: {paid, air + jobs}, else: {paid + jobs, air}
             end)
+
+          # Air jobs past the Air fleet share are no more claimable than
+          # jobs past their account's own limit.
+          dispatchable =
+            case air do
+              0 -> paid
+              _ -> paid + capped(air, AirShare.remaining_jobs(resources))
+            end
 
           {dispatchable, raw - dispatchable}
 
@@ -797,6 +853,9 @@ defmodule Tuist.Runners do
 
     {dispatchable, withheld}
   end
+
+  defp capped(count, :unlimited), do: count
+  defp capped(count, remaining), do: min(count, remaining)
 
   @doc """
   Claims the next eligible queued job for the SA's fleet and mints the
@@ -936,14 +995,85 @@ defmodule Tuist.Runners do
   end
 
   defp claim_candidate(%{candidate: candidate, fleet_name: fleet_name} = context) do
-    case candidate_resources(candidate, fleet_name) do
-      {:ok, resources} ->
-        attempt_candidate(context, resources)
-
-      {:error, reason} ->
-        {:error, reason}
+    with nil <- mint_hold(candidate),
+         :ok <- check_allowance(candidate),
+         {:ok, resources} <- candidate_resources(candidate, fleet_name) do
+      attempt_candidate(context, resources)
+    else
+      scope when scope in [:account, :repository] -> retry_claim_and_serve(context, scope)
+      {:error, :allowance_exhausted} -> retry_claim_and_serve(context, :account)
+      {:error, reason} -> {:error, reason}
     end
   end
+
+  # Enqueue checks the allowance too, but a free account can queue many
+  # jobs while its minutes are unspent, and every one of them would then
+  # run. Checked again here, counting the jobs it has running, so the
+  # account stops getting runners once its usage reaches the allowance.
+  # `Allowance.minutes_used/1` is cached for 30 seconds, which bounds the
+  # overshoot to what the account starts in that time. An account that no
+  # longer loads is left to the claim, which refuses it.
+  defp check_allowance(%{account_id: account_id} = candidate) do
+    with {:ok, account} <- Accounts.get_account_by_id(account_id),
+         true <- Allowance.exhausted?(account) do
+      Logger.info("runners: free runner allowance exhausted; not claiming queued job",
+        account_id: account_id,
+        workflow_job_id: candidate.workflow_job_id
+      )
+
+      Dispatch.report_refused(provider(candidate), :allowance_exhausted)
+      {:error, :allowance_exhausted}
+    else
+      _ -> :ok
+    end
+  end
+
+  # A mint that failed for the account or repository (the GitHub App lacks a
+  # permission, is uninstalled, the repository runner endpoint is missing)
+  # fails the same way on the next poll. Without a hold, each idle runner's
+  # poll claims the job, mints, fails and re-queues it, about once a second
+  # for as long as the job stays queued. The hold skips that account or
+  # repository before the claim for `@mint_hold_ttl`, covering the account's
+  # other queued jobs on this node, while the failed job itself is parked
+  # cluster-wide (`park_refused_job/2`). It is node-local Cachex on purpose:
+  # losing it in a deploy costs one failed mint per node.
+  defp mint_hold(candidate) do
+    cond do
+      KeyValueStore.get(mint_hold_key(candidate, :account)) -> :account
+      KeyValueStore.get(mint_hold_key(candidate, :repository)) -> :repository
+      true -> nil
+    end
+  end
+
+  defp hold_mint(candidate, scope) do
+    KeyValueStore.put(mint_hold_key(candidate, scope), true, ttl: @mint_hold_ttl)
+  end
+
+  # The node-local hold above keeps this node's polls off the account for a
+  # minute; the job itself stays queued, so before the park every server node
+  # claimed it again each minute, and the queue counts kept a runner scaled
+  # for it. Parked, the job leaves dispatch and the queue counts on every
+  # node for `@dispatch_hold_ttl`, after which one runner tries it again. The
+  # GitHub `installation.new_permissions_accepted` webhook ends the park early
+  # (`Dispatch.release_dispatch_holds/2`).
+  defp park_refused_job(candidate, scope) do
+    until = DateTime.add(DateTime.utc_now(), @dispatch_hold_ttl, :millisecond)
+
+    if WorkflowJobs.hold_dispatch(candidate.workflow_job_id, until) == :ok do
+      Logger.warning("runners: parked a queued job whose runner credential cannot be minted",
+        account_id: candidate.account_id,
+        repo: Map.get(candidate, :repository),
+        workflow_job_id: candidate.workflow_job_id
+      )
+
+      Dispatch.report_refused(provider(candidate), :"#{scope}_mint_failed")
+    end
+  end
+
+  defp mint_hold_key(candidate, :account), do: [__MODULE__, :mint_hold, candidate.account_id]
+
+  defp mint_hold_key(candidate, :repository),
+    do: [__MODULE__, :mint_hold, candidate.account_id, Map.get(candidate, :repository)]
 
   defp attempt_candidate(%{candidate: candidate, fleet_name: fleet_name, sa_name: sa_name} = context, resources) do
     # The machine shape the claim was admitted under rides along to
@@ -1007,6 +1137,31 @@ defmodule Tuist.Runners do
     retry_claim_and_serve(context, :account)
   end
 
+  defp handle_claim_attempt({:error, {:air_fleet_share_reached, details}}, context) do
+    %{fleet_name: fleet_name, sa_name: sa_name, candidate: candidate} = context
+
+    Logger.debug("runners: Air accounts hold their fleet share; trying next account",
+      fleet: fleet_name,
+      sa: sa_name,
+      account_id: candidate.account_id,
+      reason: inspect({:air_fleet_share_reached, details})
+    )
+
+    retry_claim_and_serve(context, :account)
+  end
+
+  defp handle_claim_attempt({:error, :pod_committed}, %{fleet_name: fleet_name, sa_name: sa_name}) do
+    # The Pod was handed a credential, yet check_not_stale/3 did not refuse it:
+    # its account label stamp failed, or the Pod could not be read. A poll
+    # after that is a lost dispatch response or a replayed dispatch token.
+    Logger.warning("runners: refused a claim from a Pod that was already handed a credential",
+      fleet: fleet_name,
+      sa: sa_name
+    )
+
+    {:error, :pod_committed}
+  end
+
   defp handle_claim_attempt({:error, :pod_in_use}, %{fleet_name: fleet_name, sa_name: sa_name}) do
     Logger.debug("runners: claim attempt declined",
       reason: :pod_in_use,
@@ -1034,6 +1189,11 @@ defmodule Tuist.Runners do
               :bitrise_mint_failed,
               :api_job_mint_failed
             ] and exclusion_scope in [:account, :repository, :workflow_job] do
+    if exclusion_scope in [:account, :repository] do
+      hold_mint(context.candidate, exclusion_scope)
+      park_refused_job(context.candidate, exclusion_scope)
+    end
+
     retry_claim_and_serve(context, exclusion_scope)
   end
 
@@ -1155,37 +1315,34 @@ defmodule Tuist.Runners do
   # pick the one to hand this node: the oldest candidate whose master this node
   # likely holds, unless the head has waited past the age tolerance, else the
   # head. With no node identity or no residency, this is exactly today's
-  # "oldest queued job". A runner at a rack site first passes over, for a short
-  # while, the jobs whose runner cache is warm at another site
-  # (`Sites.prefer_cache_site/3`).
+  # "oldest queued job".
   defp pick_affine_candidate(
          fleet_name,
-         %{node_name: node_name, site: site},
+         %{node_name: node_name},
          excluded_account_ids,
          excluded_repositories,
          excluded_workflow_job_ids
        ) do
     result =
-      with {:ok, candidates} <-
-             Jobs.pick_queued_top_k(
-               fleet_name,
-               excluded_account_ids,
-               excluded_repositories,
-               excluded_workflow_job_ids,
-               volume_affinity_top_k()
-             ),
-           [_ | _] = candidates <- Sites.prefer_cache_site(candidates, site) do
-        if volume_affinity_enabled?(fleet_name) do
-          select_affine_candidate(candidates, fleet_name, node_name)
-        else
-          # No volumes on this fleet: hand out the plain oldest-queued head, no
-          # affinity scoring or reordering. A nil outcome means "affinity never
-          # ran here", which is what suppresses the metric for this fleet.
-          {:ok, List.first(candidates), nil}
-        end
-      else
-        {:error, :empty} -> {:error, :empty}
-        [] -> {:error, :empty}
+      case Jobs.pick_queued_top_k(
+             fleet_name,
+             excluded_account_ids,
+             excluded_repositories,
+             excluded_workflow_job_ids,
+             volume_affinity_top_k()
+           ) do
+        {:ok, candidates} ->
+          if volume_affinity_enabled?(fleet_name) do
+            select_affine_candidate(candidates, fleet_name, node_name)
+          else
+            # No volumes on this fleet: hand out the plain oldest-queued head, no
+            # affinity scoring or reordering. A nil outcome means "affinity never
+            # ran here", which is what suppresses the metric for this fleet.
+            {:ok, List.first(candidates), nil}
+          end
+
+        {:error, :empty} ->
+          {:error, :empty}
       end
 
     note_poll(fleet_name, node_name, result)
@@ -1268,12 +1425,18 @@ defmodule Tuist.Runners do
         with {:ok, %{dispatch_label: pool_dispatch_label, runner_labels: runner_labels} = pool} <-
                Dispatch.pool_summary_by_name(fleet_name),
              dispatch_label = pick_dispatch_label(candidate, pool_dispatch_label),
-             name_prefix = runner_name_prefix(sa_name, resources, pool, Map.get(context, :guest, %{})),
+             xcode_version = job_xcode_version(candidate, resources, pool),
+             name_prefix =
+               runner_name_prefix(sa_name, resources, named_pool(pool, xcode_version), Map.get(context, :guest, %{})),
              :ok <- stamp_owner_label(namespace, pod_name, account),
              {:ok, credential, runner_name} <-
                mint_credential(account, candidate, name_prefix, dispatch_label, runner_labels),
              :ok <- Claims.mark_running(candidate.workflow_job_id, runner_name, claim.claimed_at),
-             :ok <- record_running_safe(candidate.workflow_job_id, runner_name) do
+             :ok <- record_running_safe(candidate.workflow_job_id, runner_name),
+             # Last, so only a Pod that receives its credential is recorded: an
+             # earlier failure leaves it free to poll again. Durable, unlike the
+             # account label below: Claims.attempt/6 refuses the Pod for good.
+             :ok <- Claims.record_dispatch(pod_name, candidate.account_id, candidate.workflow_job_id) do
           # Fork-exclusion: only a trusted (same-repo, non-fork) job gets the
           # account's cache-signing grant. Trust is determined fail-closed.
           trusted = job_trusted?(candidate, account)
@@ -1319,6 +1482,8 @@ defmodule Tuist.Runners do
             Claims.record_execution(runner_name, candidate.workflow_job_id, candidate.account_id)
           end
 
+          clear_dispatched_payload(candidate)
+
           if provider(candidate) == "api", do: dispatch_api_job_started(candidate.workflow_job_id)
 
           Logger.info("runners: dispatched",
@@ -1338,12 +1503,16 @@ defmodule Tuist.Runners do
              fleet_on_cluster_network: Catalog.fleet_on_cluster_network?(fleet_name),
              fleet_platform: Catalog.fleet_platform(fleet_name),
              fleet_site: Map.get(context, :site),
+             xcode_version: xcode_version,
              # Per-account cache-signing grant — trusted jobs only. nil for an
              # untrusted (fork) job or when minting is unconfigured; the runner
              # then falls back to the MAC default (machine-local), so an
              # untrusted job's cache is never account-portable.
+             # GitHub may run another job on this runner than the one claimed, so
+             # a poller that says its runner asks for the grant of the job it
+             # actually executes (`CacheVolumes.cache_grant/1`) gets none here.
              cache_signing_grant:
-               if(trusted,
+               if(trusted and not execution_grant?(candidate, fleet_name, context),
                  do:
                    CacheGrant.mint(candidate.account_id,
                      site: runner_grant_site(fleet_name, context),
@@ -1354,6 +1523,7 @@ defmodule Tuist.Runners do
         else
           {:error, reason} = err ->
             release_safely(candidate, claim, reason)
+            unstamp_owner_label(namespace, pod_name)
             err
         end
 
@@ -1367,6 +1537,28 @@ defmodule Tuist.Runners do
         {:error, :unknown_account}
     end
   end
+
+  # The Xcode the guest selects as the job's default before the runner starts
+  # (`infra/runner-image/select-xcode.sh`): the one the job's profile names, so
+  # a pool whose image holds several Xcodes runs each job on its own. It is a
+  # default, not a pin: a workflow that switches Xcode itself is respected. A
+  # job routed to a legacy pool, or whose profile is gone, gets the pool's
+  # Xcode, and a pool on a hand-picked image has none, which keeps the image's.
+  defp job_xcode_version(candidate, %{platform: :macos}, pool) do
+    case Profiles.get_for_dispatch_label(candidate.account_id, Map.get(candidate, :requested_dispatch_label)) do
+      %Profile{platform: :macos, xcode_version: version} when is_binary(version) and version != "" -> version
+      _ -> Map.get(pool, :xcode_version)
+    end
+  end
+
+  defp job_xcode_version(_candidate, _resources, _pool), do: nil
+
+  # A bundle pool holds several Xcodes, so its runners are named after the
+  # Xcode the job selects, like a catalog pool's.
+  defp named_pool(%{xcode_bundle: bundle} = pool, xcode_version) when is_binary(bundle),
+    do: %{pool | xcode_version: xcode_version}
+
+  defp named_pool(pool, _xcode_version), do: pool
 
   defp runner_grant_site(fleet_name, context) do
     case Catalog.fleet_platform(fleet_name) do
@@ -1441,6 +1633,19 @@ defmodule Tuist.Runners do
   defp stamp_owner_label(namespace, pod_name, account) do
     patch = %{"metadata" => %{"labels" => %{@owner_label => account.name}}}
     patch_pod_labels(namespace, pod_name, patch, @owner_label_stamp_attempts)
+  end
+
+  # A dispatch that fails after the stamp returns the job to the queue but the
+  # Pod never received a credential, so it is idle again. Left stamped, the
+  # Pod reads as busy: the pool cannot scale it down or count it as warm, and
+  # `OrphanedStampedPodsWorker` deletes it, so every failed mint cost a runner.
+  defp unstamp_owner_label(namespace, pod_name) do
+    patch_pod_labels(
+      namespace,
+      pod_name,
+      %{"metadata" => %{"labels" => %{@owner_label => nil}}},
+      @owner_label_stamp_attempts
+    )
   end
 
   # The account label marks a Pod as committed (`committed?/1`), so a Pod that
@@ -1541,6 +1746,14 @@ defmodule Tuist.Runners do
 
   defp provider(candidate), do: Map.get(candidate, :provider) || "github"
 
+  # The runner gets its grant from the node's cache agent, which only Linux
+  # cache volumes deploy.
+  defp execution_grant?(candidate, fleet_name, context) do
+    provider(candidate) == "github" and Catalog.fleet_platform(fleet_name) == :linux and
+      Map.get(Map.get(context, :guest, %{}), :execution_grant) == true and
+      Tuist.Environment.runner_cache_volumes_enabled?(:linux)
+  end
+
   # The one place the two CI providers genuinely diverge. Both hand the Pod
   # a short-lived credential that lets it take exactly one unit of work;
   # what differs is how tightly that credential is bound. GitHub mints a
@@ -1583,10 +1796,32 @@ defmodule Tuist.Runners do
   defp mint_api_acquisition(account, candidate, name_prefix) do
     case APIJobs.mint_acquisition(account.id, candidate.workflow_job_id) do
       {:ok, job} -> {:ok, %{kind: :api, job: job}, runner_name(name_prefix)}
-      # A missing payload is that one job settling (cancelled or expired) while
-      # it was being claimed, so only it is passed over.
+      # A missing payload is a settled job, or a previously dispatched job that
+      # reconciliation requeued. APIJobs settles the latter instead of replaying.
       {:error, _reason} -> {:error, {:api_job_mint_failed, :workflow_job}}
     end
+  end
+
+  # Drop secrets only the executor needed. A pre-commit failure can still retry
+  # from the full payload. If reconciliation requeues a dispatched job later,
+  # acquisition fails it rather than replaying a cleared or stripped payload.
+  # A Pod polling after a lost response gets a 410. Best effort:
+  # completion and the expiry sweeps clear whatever this misses.
+  defp clear_dispatched_payload(candidate) do
+    if provider(candidate) in ["api", "gitlab"] and FeatureFlags.runner_payload_minimization_enabled?() do
+      case provider(candidate) do
+        "api" -> APIJobs.purge_payload(candidate.workflow_job_id)
+        "gitlab" -> GitLab.strip_dispatched_payload(candidate.workflow_job_id)
+      end
+    end
+  rescue
+    exception ->
+      Logger.warning("runners: clearing dispatched payload failed",
+        workflow_job_id: candidate.workflow_job_id,
+        reason: inspect(exception.__struct__)
+      )
+
+      :ok
   end
 
   # Best effort, after the dispatch committed: a lost event costs the caller
@@ -1693,7 +1928,13 @@ defmodule Tuist.Runners do
         {:error, {:github_mint_failed, :account}}
 
       {:error, {:repository_administration_permission_required, status, _body}} ->
-        Logger.error("runners: GitHub App installation must accept repository administration permission",
+        # The repository endpoint is only tried after the organization one
+        # 404s, i.e. for a personal account. It needs `administration: write`,
+        # which the Tuist App does not request, so there is nothing for the
+        # customer to accept: runners need an organization-owned repository.
+        Logger.error(
+          "runners: GitHub refused a repository runner (403); the repository is not owned by a " <>
+            "GitHub organization, which Tuist runners require",
           account: account.name,
           repo: Map.get(candidate, :repository),
           status: status,

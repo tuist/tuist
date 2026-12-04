@@ -1,8 +1,8 @@
 ---
 {
-  "title": "HTTP proxy",
+  "title": "HTTP vekil sunucusu",
   "titleTemplate": ":title | Entegrasyonlar | Kılavuzlar | Tuist",
-  "description": "HTTPS_PROXY veya HTTP_PROXY ayarlandığında Tuist'in HTTP trafiğini kurumsal bir proxy üzerinden nasıl yönlendirdiğini öğrenin."
+  "description": "HTTPS_PROXY veya HTTP_PROXY ayarlandığında Tuist'in HTTP trafiğini kurumsal bir vekil sunucu üzerinden nasıl yönlendirdiğini öğrenin."
 }
 ---
 # HTTP proxy {#http-proxy}
@@ -11,9 +11,9 @@ Ortamda `HTTPS_PROXY` veya `HTTP_PROXY` ayarlandığında, Tuist yönettiği HTT
 
 Davranış, `curl`, `git` ve çoğu geliştirici aracının kullandığı gelenekle eşleşir; bu nedenle bu değişkenleri diğer araçlar için zaten ayarlayan herhangi bir ortam, Tuist ile kutudan çıkar çıkmaz çalışır.
 
-## Neler proxy üzerinden yönlendirilir {#what-is-proxied}
+## Proxy üzerinden geçenler {#what-is-proxied}
 
-Yalnızca Tuist’e ait olan HTTP istemcileri proxy üzerinden yönlendirilir:
+Yalnızca Tuist’in sahibi olduğu HTTP istemcileri proxy üzerinden yönlendirilir:
 
 - önbellek, önizlemeler, analitik ve kayıt defteri uç noktaları,
 - ve Gradle eklentisinin Tuist hizmetlerine yaptığı çağrılar (uzak derleme önbelleği, derleme içgörüler, test içgörüler, test karantinası, test parçalama).

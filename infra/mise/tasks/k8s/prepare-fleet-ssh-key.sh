@@ -60,14 +60,14 @@ case "$ENV" in
   *) echo "ERROR: env must be one of staging|canary|production" >&2; exit 64 ;;
 esac
 
-# Map env -> 1Password vault + workload kubeconfig item. Matches
-# the convention used by infra/mise/tasks/k8s/bootstrap-workload.sh
-# and the `op document get "kubeconfig: tuist-${env}"` line in
-# .github/workflows/server-deployment.yml.
+# Map env -> admin vault + workload kubeconfig item. The admin kubeconfig
+# lives in tuist-k8s-<env>-admin, which the ESO and CI 1Password tokens
+# cannot read (infra/k8s/ci-deployers.md). Matches
+# infra/mise/tasks/k8s/bootstrap-workload.sh.
 case "$ENV" in
-  staging)    VAULT_NAME="tuist-k8s-staging"    ;  KUBECONFIG_ITEM="kubeconfig: tuist-staging" ;;
-  canary)     VAULT_NAME="tuist-k8s-canary"     ;  KUBECONFIG_ITEM="kubeconfig: tuist-canary" ;;
-  production) VAULT_NAME="tuist-k8s-production" ;  KUBECONFIG_ITEM="kubeconfig: tuist-production" ;;
+  staging)    VAULT_NAME="tuist-k8s-staging-admin"    ;  KUBECONFIG_ITEM="kubeconfig: tuist-staging" ;;
+  canary)     VAULT_NAME="tuist-k8s-canary-admin"     ;  KUBECONFIG_ITEM="kubeconfig: tuist-canary" ;;
+  production) VAULT_NAME="tuist-k8s-production-admin" ;  KUBECONFIG_ITEM="kubeconfig: tuist-production" ;;
 esac
 
 # Namespace where the chart's CAPI provider deployment runs. Matches

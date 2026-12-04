@@ -1,28 +1,28 @@
 ---
 {
-  "title": "Derleme Analizleri",
+  "title": "Derleme İçgörüleri",
   "titleTemplate": ":title · Özellikler · Kılavuzlar · Tuist",
-  "description": "Tuist Derleme Analizleri ile Xcode, Gradle, Bazel, Elixir, Rust ve Once projelerinin derleme performansını izleyin."
+  "description": "Xcode, Gradle, Bazel, Elixir, Rust ve Struo projelerinin derleme performansını Tuist Derleme İçgörüleri ile takip edin."
 }
 ---
-# Derleme İçgörüleri {#build-insights}
+# Derleme Analizleri {#build-insights}
 
-Yerel ve CI derleme performansını izlemek için Derleme İçgörüleri'ni kullanın. Şu anda Xcode, Gradle, Bazel, Elixir, Rust ve Once desteklenmektedir.
+Yerel ve CI derleme performansını izlemek için Derleme Analizlerini kullanın. Şu anda Xcode, Gradle, Bazel, Elixir, Rust ve Struo'yu desteklemektedir. Yavaş derlemeler ve artan CI maliyetlerinin adım adım incelenmesi için [Yavaş derlemeler](https://tuist.dev/solutions/slow-builds) ve [CI maliyetleri](https://tuist.dev/solutions/ci-costs) bölümlerine bakın.
 
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="Tuist panosunda Xcode şema son işlem sürelerini, derleme ayarlarını ve derleme meta verilerini takip edin."
+    details="Tuist kontrol panelinde Xcode şema son eylem sürelerini, derleme ayarlarını ve derleme meta verilerini takip edin."
     link="/guides/features/build-insights/xcode"
 />
   <.home_card
     title="Oluşturulan projeler"
-    details="Özel şemalarla Tuist tarafından oluşturulan projelerde derleme içgörülerini takip edin."
+    details="Özel şemalarla Tuist tarafından oluşturulan projelerde derleme analizlerini takip edin."
     link="/guides/features/build-insights/generated-xcode-project"
 />
   <.home_card
     title="Gradle"
-    details="Tuist Gradle eklentisiyle Gradle görev sürelerini ve önbellek etkinliğini takip edin."
+    details="Tuist Gradle eklentisi ile Gradle görev sürelerini ve önbellek etkinliğini takip edin."
     link="/guides/features/build-insights/gradle"
 />
   <.home_card
@@ -41,8 +41,8 @@ Yerel ve CI derleme performansını izlemek için Derleme İçgörüleri'ni kull
     link="/guides/features/build-insights/rust"
 />
   <.home_card
-    title="Once"
-    details="Çalıştırmaları canlı olarak izleyin; grafik eylemlerini, süreleri, hataları ve önbellek kararlarını inceleyin."
-    link="/guides/features/build-insights/once"
+    title="Struo"
+    details="Çalıştırmaları canlı olarak izleyin ve graf eylemlerini, süreleri, hataları ve önbellek kararlarını inceleyin."
+    link="/guides/features/build-insights/struo"
 />
 </.home_cards>

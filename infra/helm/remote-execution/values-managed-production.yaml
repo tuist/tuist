@@ -6,25 +6,63 @@ enabled: true
 serverURL: http://tuist-tuist-server.tuist.svc.cluster.local:80
 serverNamespace: tuist
 gateway:
+  # Beside the workers and eu-west Kura, all in OVH Gravelines, instead of
+  # the general fsn1 pool: clients there, the gateway's Kura reads and its
+  # claims on leased VMs then stay in one data center.
+  nodeSelector:
+    node.cluster.x-k8s.io/pool: runners-linux
+  tolerations:
+    - {key: tuist.dev/runner-tier, operator: Equal, value: bare-metal, effect: NoSchedule}
   ingress:
     enabled: true
     host: execution.tuist.dev
+    # Stays on the nginx-grpc load balancer. The runner hosts' execution-eu-west
+    # controller publishes node addresses, and the runners' egress policy only
+    # allows world addresses on 443, so in-cluster runners could not connect.
 workers:
-  # Four slots' rootfs clones, 30 GiB workspaces and memory images (185 GiB of
+  # Six slots' rootfs clones, 30 GiB workspaces and memory images (277 GiB of
   # ceilings) plus the 20 GiB input blob cache, which comes out of this budget.
-  # Ceilings, not use: the images are sparse files that fill as VMs write.
-  # Runner hosts had 222-325 GiB free on /data in November 2026.
-  diskGiB: 205
-  # Every runners-linux host: 1 VM each always (5 GiB, 2 CPUs), up to 4 each
-  # (17 GiB) ahead of queued CI. Ten hosts give 40 slots (167 GiB). In the
+  # Ceilings, not use: the images are sparse files that fill as VMs write, and
+  # placement also checks the free space a worker reports. Runner hosts had
+  # 316-363 GiB free on /data, and a worker's VMs held at most 16 GiB, in the
+  # week to 2026-11-25.
+  diskGiB: 300
+  # Every runners-linux host: up to 6 VMs each (25 GiB) ahead of queued CI.
+  # No VM per host is held always: the fleet-wide floor
+  # (sandboxes.remoteExecutionFloorSlots in infra/helm/tuist) is packed onto
+  # as few workers as it fits, so a host without warm slots keeps only the
+  # daemon's 250m and 1 GiB and has the 15 whole cores a 16 vCPU runner
+  # needs. Ten hosts give 60 slots (250 GiB). In the
   # week to 2026-11-13, busy runners peaked at 608 GiB, which left about
-  # 224 GiB of the autoscaler's budget with one host down; 4 slots also leave
-  # each host room for the largest runner shape (16 vCPU / 64 GiB).
+  # 224 GiB of the autoscaler's budget with one host down, about what the
+  # other nine hosts' 225 GiB of ceilings take; a growth that does not fit is
+  # deferred, never evicting a running job. A host whose worker holds warm
+  # slots or a build's VMs cannot also hold a 16 vCPU runner; the
+  # runners controller reserves another host for it. Builds grew
+  # every host to a 4-slot ceiling within their first minute (November 2026).
   sharedHosts:
     enabled: true
     nodeSelector:
       node.cluster.x-k8s.io/pool: runners-linux
-    floorSlots: 1
-    ceilingSlots: 4
+    floorSlots: 0
+    ceilingSlots: 6
     tolerations:
       - {key: tuist.dev/runner-tier, operator: Equal, value: bare-metal, effect: NoSchedule}
+  # Firecracker in its own vmm container and in-place daemon upgrades,
+  # qualified on staging and canary: the deploy restarts only the daemon
+  # container and the workers' VMs survive (infra/sandbox-image/
+  # remote-execution.md, "Worker upgrades"). Turning it on replaces each
+  # worker once, after it drains.
+  vmm:
+    enabled: true
+    inPlaceUpgrades: true
+    # vmm holds Firecracker under the running VMs; moving it replaces every
+    # worker, so it moves only on purpose.
+    tag: sha-70ff16fcc8b8
+    # 100m, not the chart's 250m: with floorSlots 0 this and vmm's 100m are
+    # all a worker without warm slots reserves, so a host keeps room for a
+    # 16 vCPU runner on 15 dedicated cores. The daemon used 16m on average
+    # in the week to 2026-11-30; it bursts into idle cores above it.
+    daemonResources:
+      requests: {cpu: 100m, memory: 512Mi}
+      limits: {memory: 2Gi}

@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Fails when a credential that must stay on main can reach other jobs.
+
+Repository secrets, including the repository-level OP_SERVICE_ACCOUNT_TOKEN,
+reach every workflow run in this repository except fork pull requests, so a
+modified workflow on any branch can read them. Credentials that can write to
+main or to production therefore live only as secrets of environments whose
+branch policies admit only main (MAIN_ONLY_SECRETS), and nowhere a branch can
+read them:
+
+- A job that uses one of them names one of its environments, either literally
+  or as `${{ github.ref == 'refs/heads/main' && '<environment>' || '' }}` for
+  jobs that also run on pull requests.
+- They never appear in workflow or job env, and are never passed to a reusable
+  workflow; the called workflow's job names the environment itself.
+- Their former 1Password items (FORBIDDEN_OP_ITEMS) are never read, and a
+  vault in MAIN_ONLY_VAULTS is read only from its environment.
+- A job that uses OP_SERVICE_ACCOUNT_TOKEN names an environment, so it gets
+  that environment's own token; jobs that also run on pull requests may enter
+  it only on main and get no token elsewhere.
+
+See infra/credential-rotation.md, "GitHub tokens in CI".
+
+Usage: main-only-secrets-check.py [repository root]
+"""
+
+import pathlib
+import re
+import sys
+
+import yaml
+
+AUTOMATION_ENVIRONMENTS = {"github-automation", "gradle-plugin-portal", "hex-publish"}
+MAIN_ONLY_SECRETS = {
+    "TUIST_AUTOMATION_APP_PRIVATE_KEY": AUTOMATION_ENVIRONMENTS,
+}
+# The github-app-token composite takes TUIST_AUTOMATION_APP_PRIVATE_KEY.
+ACTION = ("actions/github-app-token", "TUIST_AUTOMATION_APP_PRIVATE_KEY")
+# Items that a broader 1Password token could reach; each moved to a vault only
+# its environment's own token reads (MAIN_ONLY_VAULTS).
+FORBIDDEN_OP_ITEMS = re.compile(r"op://(?:[^/\s]+/Tuist Automation GitHub App|tuist/Cloudflare)/")
+MAIN_ONLY_VAULTS = {"tuist-cloudflare": {"cloudflare"}}
+MAIN_GATED = re.compile(r"^\$\{\{\s*github\.ref == 'refs/heads/main' && '([A-Za-z0-9_-]+)' \|\| ''\s*\}\}$")
+OP_TOKEN = "secrets.OP_SERVICE_ACCOUNT_TOKEN"
+
+
+def text(value):
+    return yaml.safe_dump(value, width=10_000) if value is not None else ""
+
+
+def environment_name(job):
+    environment = job.get("environment")
+    if isinstance(environment, dict):
+        environment = environment.get("name")
+    return environment
+
+
+def check(root):
+    errors = []
+    github = root / ".github"
+    files = sorted(github.glob("workflows/*.y*ml")) + sorted(github.glob("actions/**/*.y*ml"))
+    for path in files:
+        source = path.read_text()
+        name = path.relative_to(root)
+        match = FORBIDDEN_OP_ITEMS.search(source)
+        if match:
+            errors.append(f"{name}: reads {match.group(0)} from 1Password; use the secret of its main-only environment")
+        if path.parent.name != "workflows":
+            if path.parent.name == "github-app-token" and "OP_SERVICE_ACCOUNT_TOKEN" in source:
+                errors.append(f"{name}: the composite must take the key as an input, not read 1Password")
+            continue
+        workflow = yaml.safe_load(source) or {}
+        workflow_env = text(workflow.get("env"))
+        for secret in MAIN_ONLY_SECRETS:
+            if f"secrets.{secret}" in workflow_env:
+                errors.append(f"{name}: {secret} in workflow-level env")
+        for job_id, job in (workflow.get("jobs") or {}).items():
+            if not isinstance(job, dict):
+                continue
+            if "uses" in job:
+                # Reusable workflow calls: the called workflow's jobs are checked in their own file.
+                passed = text(job.get("secrets"))
+                for secret in MAIN_ONLY_SECRETS:
+                    if f"secrets.{secret}" in passed:
+                        errors.append(f"{name}: job {job_id} passes {secret} to a reusable workflow")
+                continue
+            body = text(job)
+            environment = environment_name(job)
+            used = {secret for secret in MAIN_ONLY_SECRETS if f"secrets.{secret}" in body}
+            if ACTION[0] in body:
+                used.add(ACTION[1])
+            gated = MAIN_GATED.match(environment) if isinstance(environment, str) else None
+            effective = gated.group(1) if gated else environment
+            for vault, allowed in MAIN_ONLY_VAULTS.items():
+                if f"op://{vault}/" in body and effective not in allowed:
+                    errors.append(f"{name}: job {job_id} reads vault {vault} with environment {environment!r}; it must name one of {sorted(allowed)}")
+            for secret in sorted(used):
+                allowed = MAIN_ONLY_SECRETS[secret]
+                if effective not in allowed:
+                    errors.append(
+                        f"{name}: job {job_id} uses {secret} with environment {environment!r}; it must name one of "
+                        f"{sorted(allowed)} literally or as ${{{{ github.ref == 'refs/heads/main' && '<name>' || '' }}}}"
+                    )
+                if f"secrets.{secret}" in text(job.get("env")):
+                    errors.append(f"{name}: job {job_id} puts {secret} in job-level env")
+            if OP_TOKEN in body and not environment:
+                errors.append(
+                    f"{name}: job {job_id} uses OP_SERVICE_ACCOUNT_TOKEN with environment {environment!r}; "
+                    "it must run in an environment that holds its own token, never the repository-level one"
+                )
+    return errors
+
+
+def main():
+    root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+    errors = check(root)
+    for error in errors:
+        print(f"::error::{error}")
+    if errors:
+        return 1
+    print("Main-only secrets are only used in their main-only environments.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

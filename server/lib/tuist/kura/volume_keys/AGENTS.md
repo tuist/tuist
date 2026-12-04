@@ -18,3 +18,7 @@ volume passphrases and key-service sealing.
   plus volume id and key version as AAD. Never accept a key-independent audience.
 - An already-mounted LUKS volume remains accessible after key-service denial.
   Never promise immediate revocation or protection against a privileged node.
+- `Tuist.Sandboxes.NodeKeys` wraps Linux sandbox node keys
+  (`sandbox_node_keys`) with the same `tuist_root` roots and transport keys.
+  `Rotation` does not rewrap them yet: rewrap them before retiring a root, or
+  every encrypted sandbox node loses its data on its next restart.

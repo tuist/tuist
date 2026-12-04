@@ -17,6 +17,10 @@ defmodule Condukt.MCP.Transport.Stdio do
 
   def send_message(pid, envelope), do: GenServer.call(pid, {:send, envelope})
 
+  def cancel_request(pid, id) do
+    send_message(pid, JSONRPC.notification("notifications/cancelled", %{"requestId" => id}))
+  end
+
   def close(pid) do
     GenServer.cast(pid, :stop)
     :ok
@@ -124,6 +128,8 @@ defmodule Condukt.MCP.Transport.Stdio do
     send(state.owner, {:mcp_transport_down, {:exit, status}})
     {:stop, :normal, %{state | port: nil}}
   end
+
+  def handle_info({:EXIT, pid, _}, %{owner: pid} = state), do: {:stop, :normal, state}
 
   def handle_info(_msg, state), do: {:noreply, state}
 

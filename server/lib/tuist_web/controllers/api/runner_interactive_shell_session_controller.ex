@@ -104,7 +104,8 @@ defmodule TuistWeb.API.RunnerInteractiveShellSessionController do
     conn |> put_status(:bad_request) |> json(%{message: "A non-empty job_ref is required."})
   end
 
-  defp resolve_job(job_ref) do
+  @doc false
+  def resolve_job(job_ref) do
     case parse_dashboard_job_url(job_ref) do
       {:ok, account_handle, workflow_run_id, workflow_job_id} ->
         with account when not is_nil(account) <- Accounts.get_account_by_handle(account_handle),
@@ -173,7 +174,8 @@ defmodule TuistWeb.API.RunnerInteractiveShellSessionController do
     end
   end
 
-  defp websocket_url(path) do
+  @doc false
+  def websocket_url(path) do
     uri = URI.parse(Environment.app_url(path: path, route_type: :app))
     scheme = if uri.scheme == "https", do: "wss", else: "ws"
 

@@ -77,11 +77,14 @@ defmodule Tuist.Runners.Claims do
 
   alias Tuist.Accounts.Account
   alias Tuist.Repo
+  alias Tuist.Runners.AirShare
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Claim
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.ConcurrencyLimit
   alias Tuist.Runners.JobCompletion
+  alias Tuist.Runners.PodDispatch
+  alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
 
   require Logger
@@ -108,8 +111,16 @@ defmodule Tuist.Runners.Claims do
     * `{:error, {:concurrency_limit_reached, details}}` — adding the
       requested shape would exceed either the platform's vCPU or
       memory limit.
+    * `{:error, {:air_fleet_share_reached, details}}` — the account is
+      on Air and Air accounts together already hold their share of the
+      platform's fleet (`Tuist.Runners.AirShare`).
     * `{:error, :pod_in_use}` — `pod_name` already owns a live
       claim. Closes the SA-token-reuse path.
+    * `{:error, :pod_committed}` — `pod_name` was already handed a
+      runner credential (`record_dispatch/3`), whether or not its claim
+      row still exists. A Pod runs one job, so a later claim can only
+      be its dispatch token, which shares a guest with the tenant's
+      code, being replayed.
 
   `site` is the rack site of the Node the claiming Pod runs on, nil off the
   rack. The claim and the job's lifecycle row record it, and so does the row of
@@ -118,12 +129,17 @@ defmodule Tuist.Runners.Claims do
   def attempt(workflow_job_id, account_id, fleet_name, pod_name, resources, site \\ nil) do
     with :ok <- validate_claim_inputs(workflow_job_id, account_id, fleet_name, pod_name, resources),
          :ok <- validate_resources(resources) do
+      # Read before the transaction: it may reach the cluster on a cache miss.
+      air_budget = AirShare.budget(resources.platform)
+
       Repo.transaction(fn ->
         result =
-          with {:ok, account} <- fetch_account(account_id),
+          with :ok <- check_pod_not_dispatched(pod_name),
+               {:ok, account} <- fetch_account(account_id),
                {:ok, claim} <- insert_claim(workflow_job_id, account.id, fleet_name, pod_name, resources, site),
                {:ok, limit} <- try_lock_concurrency_limit(account.id, resources.platform),
-               :ok <- check_reserved_capacity(account.id, limit, resources) do
+               :ok <- check_reserved_capacity(account.id, limit, resources),
+               :ok <- AirShare.check(account, resources, air_budget) do
             # Same transaction as the claim insert, so the claim and the
             # lifecycle row's `queued → claimed` commit or roll back
             # together. A `:noop` does not fail the claim — a completion
@@ -192,6 +208,82 @@ defmodule Tuist.Runners.Claims do
           {:error, :concurrency_limit_missing}
         end
     end
+  end
+
+  # The claim row's primary key only refuses a second claim while the first
+  # is live. It is deleted when the job completes, while the Pod's
+  # ServiceAccount, and so the token the job could have read, still exists.
+  defp check_pod_not_dispatched(pod_name) do
+    if Repo.exists?(from(d in PodDispatch, where: d.pod_name == ^pod_name)),
+      do: {:error, :pod_committed},
+      else: :ok
+  end
+
+  @doc """
+  Records that `pod_name` was handed a runner credential for
+  `workflow_job_id`. The dispatch's last step before the credential is
+  returned to the Pod, so a Pod never runs a job without this row: when
+  the write fails the caller releases the claim and returns no
+  credential. From then on `attempt/6` refuses the Pod.
+
+  Not done earlier, because a dispatch that fails before the credential is
+  returned (a failed mint, a lifecycle write) releases the claim and the
+  same Pod polls again.
+
+  Returns `:ok`, or `{:error, :pod_dispatch_not_recorded}`.
+  """
+  def record_dispatch(pod_name, account_id, workflow_job_id)
+      when is_binary(pod_name) and is_integer(account_id) and is_integer(workflow_job_id) do
+    Repo.insert_all(
+      PodDispatch,
+      [
+        %{
+          pod_name: pod_name,
+          account_id: account_id,
+          workflow_job_id: workflow_job_id,
+          dispatched_at: DateTime.utc_now()
+        }
+      ],
+      on_conflict: :nothing
+    )
+
+    :ok
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.error("runners: could not record a Pod's dispatch; withholding its credential",
+        pod: pod_name,
+        workflow_job_id: workflow_job_id,
+        reason: Exception.message(error)
+      )
+
+      {:error, :pod_dispatch_not_recorded}
+  end
+
+  @doc """
+  The Pods with a dispatch record written before `written_before`, for
+  `PodReconciliationWorker` to compare against the Pods that exist.
+  """
+  def list_dispatched_pod_names(%DateTime{} = written_before) do
+    Repo.all(
+      from(d in PodDispatch,
+        where: d.dispatched_at < ^written_before,
+        order_by: [asc: d.dispatched_at],
+        select: d.pod_name
+      )
+    )
+  end
+
+  @doc """
+  Deletes the dispatch records of `pod_names`. Only for Pods confirmed
+  gone: a projected token is bound to its Pod and stops authenticating
+  once the Pod is deleted, so the record has nothing left to refuse.
+  Returns the row count.
+  """
+  def delete_dispatches([]), do: 0
+
+  def delete_dispatches(pod_names) when is_list(pod_names) do
+    {count, _} = Repo.delete_all(from(d in PodDispatch, where: d.pod_name in ^pod_names))
+    count
   end
 
   defp fetch_account(account_id) do
@@ -344,16 +436,15 @@ defmodule Tuist.Runners.Claims do
   neither, rather than stamping the losing runner's name on the
   winner's claim and lifecycle row.
 
-  Returns `:ok` whether or not the row is still around (the
-  `workflow_job.completed` webhook can arrive between mint and
-  the call to `mark_running/3`, deleting the row out from
-  under us).
+  Returns `{:error, :stale_claim}` if the claim disappeared or was replaced
+  while minting. Dispatch must stop before handing out credentials or clearing
+  the payload belonging to the replacement claim.
   """
   def mark_running(workflow_job_id, runner_name, %DateTime{} = claimed_at)
       when is_integer(workflow_job_id) and is_binary(runner_name) do
-    {:ok, _} =
+    {:ok, result} =
       Repo.transaction(fn ->
-        {_count, _} =
+        {count, _} =
           Repo.update_all(
             from(c in Claim,
               where:
@@ -363,10 +454,15 @@ defmodule Tuist.Runners.Claims do
             set: [lifecycle_state: "running", runner_name: runner_name]
           )
 
-        WorkflowJobs.transition_running(workflow_job_id, runner_name, claimed_at)
+        if count == 1 do
+          WorkflowJobs.transition_running(workflow_job_id, runner_name, claimed_at)
+          :ok
+        else
+          {:error, :stale_claim}
+        end
       end)
 
-    :ok
+    result
   end
 
   @doc """
@@ -419,10 +515,13 @@ defmodule Tuist.Runners.Claims do
 
   **Recovery path only.** This releases the claim of whichever Pod
   *claimed* the job, which is not necessarily the Pod that *ran* it —
-  GitHub assigns jobs to any label-eligible runner. The completed
-  webhook must therefore NOT use this (see `complete_by_runner_name/3`);
-  it exists for `OrphanedRunnersWorker`, where a GitHub-side terminal
-  status has already proven the claim is stale and the slot is leaked.
+  GitHub assigns jobs to any label-eligible runner. Neither the completed
+  webhook nor `OrphanedRunnersWorker`'s GitHub recovery may use it for a
+  GitHub job (see `complete_by_runner_name/3`): a GitHub-side terminal
+  status proves the job is over, not that the runner behind the claim
+  naming it is idle. It is for providers whose claim is bound to exactly
+  one job at mint (Buildkite, GitLab, Bitrise, API jobs) and for jobs no
+  runner could have taken.
 
   Job-keyed, like `release/2`: a claim whose job was displaced no longer
   names it and is left alone, which is right — that Pod's slot is held for
@@ -467,13 +566,21 @@ defmodule Tuist.Runners.Claims do
   still running. This is the same trap `complete/1` warns about and that
   `executing?/1` guards for the queued-side recovery.
 
-  So the claim is released only when the claimed job AND the executed job
-  (whichever of the two the claim still names) are both complete. A runner
-  minted for a single-shot JIT runs at most one job, so those two cover
-  everything the claim can be holding the slot for. A displaced claim names
-  no job at all — `record_execution/3` cleared it — and is held purely for
-  the executed one; a claim naming neither is not this pass's to release,
-  since nothing proves the runner is finished.
+  So the claim is released only once the job its runner executed is
+  complete, and the claimed job too while the claim still names it. A
+  runner minted for a single-shot JIT runs at most one job, so a completed
+  executed job proves the runner is finished.
+
+  A claim with no recorded execution is never released here, even when its
+  claimed job completed. That job may have run on another runner, and the
+  runner behind this claim may be idle, still registered with GitHub, or
+  already running a job whose `in_progress` webhook has not landed yet.
+  The runner's idle timeout (300 s) counts from its registration, after the
+  VM boots, while `threshold` counts from the claim, so an idle runner
+  outlives a claim this pass would have released, and the next job GitHub
+  hands it would run with no claim charging its slot. Such a claim is freed
+  when its Pod stops (`release_by_pod_name/1`), or by
+  `PodClaimReconciliationWorker` when that report is lost.
 
   `threshold` only avoids racing the webhook's own release between the
   completion insert and the delete; it is not the staleness signal.
@@ -485,11 +592,8 @@ defmodule Tuist.Runners.Claims do
       Repo.delete_all(
         from(c in Claim,
           where: c.claimed_at < ^threshold,
-          where: not (is_nil(c.workflow_job_id) and is_nil(c.executed_workflow_job_id)),
-          where: is_nil(c.workflow_job_id) or c.workflow_job_id in subquery(completed),
-          where:
-            is_nil(c.executed_workflow_job_id) or
-              c.executed_workflow_job_id in subquery(completed)
+          where: c.executed_workflow_job_id in subquery(completed),
+          where: is_nil(c.workflow_job_id) or c.workflow_job_id in subquery(completed)
         )
       )
 
@@ -1033,6 +1137,88 @@ defmodule Tuist.Runners.Claims do
   end
 
   def record_execution(_runner_name, _executed_workflow_job_id, _account_id), do: :unknown_runner
+
+  @doc """
+  Records the workflow run of the job the runner on `pod_name` started, as
+  its job-started hook reports it, and frees the claimed job when that run
+  is not the claimed job's.
+
+  This covers the runner shuffle when GitHub gives the runner a job we never
+  hear about. Our JIT runners register at the organization, so any queued job
+  whose labels the runner satisfies can take one, including jobs from a
+  repository the App does not see or jobs without a Tuist label, whose
+  `in_progress` webhook the webhook controller drops. Nothing then names the
+  executed job: `record_execution/3` never runs and `ExecutionLookupWorker`
+  searches only runs we recorded. The claimed job stays attached until the
+  Pod stops and `OrphanedRunnersWorker` confirms with GitHub a minute later,
+  about two minutes after the claim. On 2026-11-22 and 11-23 this produced
+  customer macOS waits of 130 to 252 s.
+
+  The runner sets `GITHUB_RUN_ID` for the job it runs before any step, and a
+  run id is unique on its GitHub host, so a different run is proof the
+  claimed job is not running here. The claim then stops naming the job and
+  the job goes back to the queue in the same transaction, as the detach in
+  `record_execution/3` does; the claim keeps the Pod's slot for the job it
+  took. A runner of the same run is left to GitHub's report and the lookup,
+  which list that run's jobs and can name the executed one.
+
+  The report comes from the guest, so it can only ever detach the reporting
+  Pod's own claim, and a false one costs its account one idle runner.
+
+  Returns:
+
+    * `{:displaced, %{workflow_job_id: id, requeued: boolean}}` — the claimed
+      job was detached; `requeued` is false when its row had already moved on.
+    * `:same_run` — the runner took a job of the claimed job's run.
+    * `:noop` — the Pod holds no running claim naming a job, its execution is
+      already recorded, or the claimed job's run is unknown.
+  """
+  def record_started_run(pod_name, run_id)
+      when is_binary(pod_name) and pod_name != "" and is_integer(run_id) and run_id > 0 do
+    case Repo.get_by(Claim, pod_name: pod_name) do
+      %Claim{account_id: account_id} ->
+        {:ok, outcome} =
+          Repo.transaction(fn ->
+            # The lock `record_execution/3` takes, so a report and GitHub's
+            # webhook for the same runner never interleave.
+            Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["runner_executions:#{account_id}"])
+
+            from(c in Claim, where: c.pod_name == ^pod_name, lock: "FOR UPDATE")
+            |> Repo.one()
+            |> detach_from_other_run(run_id)
+          end)
+
+        outcome
+
+      nil ->
+        :noop
+    end
+  end
+
+  defp detach_from_other_run(
+         %Claim{lifecycle_state: "running", executed_workflow_job_id: nil, workflow_job_id: claimed_job_id} = claim,
+         run_id
+       )
+       when is_integer(claimed_job_id) do
+    case Repo.get_by(WorkflowJob, workflow_job_id: claimed_job_id, account_id: claim.account_id) do
+      %WorkflowJob{workflow_run_id: ^run_id} ->
+        :same_run
+
+      %WorkflowJob{workflow_run_id: claimed_run_id} when is_integer(claimed_run_id) and claimed_run_id > 0 ->
+        1 = bind_execution(claim, workflow_job_id: nil)
+
+        {:displaced,
+         %{
+           workflow_job_id: claimed_job_id,
+           requeued: WorkflowJobs.requeue_by_handle(claimed_job_id, claim.claimed_at) == :ok
+         }}
+
+      _ ->
+        :noop
+    end
+  end
+
+  defp detach_from_other_run(_claim, _run_id), do: :noop
 
   # The runner's claim together with any stale claim naming the executed
   # job: dispatch can hand out a job GitHub has already started elsewhere,

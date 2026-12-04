@@ -196,3 +196,45 @@ fn a_bare_start_replaces_a_stale_socket_and_serves() {
     assert!(replaced, "the proxy listened without replacing the stale socket");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Vedran passed the directory Xcode is given (which holds `plugin` and
+/// `builtin`) and both commands answered 0 having done nothing; `--prune` even
+/// left a `lock` file behind in it.
+#[test]
+fn drain_and_prune_refuse_a_path_that_is_not_a_store_and_name_the_stores_in_it() {
+    let _serial = serial();
+    let dir = scratch("not-a-store");
+    let root = dir.join("CompilationCache.noindex");
+    std::fs::create_dir_all(root.join("plugin/v1.1")).unwrap();
+    std::fs::create_dir_all(root.join("builtin/tuist-spool")).unwrap();
+    let root_arg = root.to_str().unwrap();
+    for arguments in [vec!["--drain", root_arg, "--timeout-ms", "100"], vec!["--prune", root_arg]] {
+        let output = run(&dir, &arguments);
+        assert_eq!(output.status.code(), Some(64), "{arguments:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(&root.join("plugin").display().to_string()), "{arguments:?}: {stderr}");
+        assert!(stderr.contains(&root.join("builtin").display().to_string()), "{arguments:?}: {stderr}");
+        assert!(!root.join("lock").exists(), "{arguments:?} wrote into a non-store");
+    }
+    let output = run(&dir, &["--prune", dir.join("missing").to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(64), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not a compilation-cache store"));
+}
+
+/// A store something else holds open cannot rotate, so a prune of it changed
+/// nothing a caller asked for and must not answer 0.
+#[test]
+fn prune_of_a_store_held_open_elsewhere_exits_4() {
+    let _serial = serial();
+    let dir = scratch("held-open");
+    let store = dir.join("plugin");
+    std::fs::create_dir_all(store.join("v1.1")).unwrap();
+    let lock = std::fs::File::create(store.join("lock")).unwrap();
+    lock.lock_shared().unwrap();
+    let output = run(&dir, &["--prune", store.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("held open"), "{output:?}");
+    drop(lock);
+    let output = run(&dir, &["--prune", store.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+}

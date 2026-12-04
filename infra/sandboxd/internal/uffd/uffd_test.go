@@ -55,6 +55,8 @@ const (
 	ioctlAPI   = 0xC018AA3F
 	ioctlReg   = 0xC020AA00
 	modeMissed = 1
+
+	featureEventRemove = 1 << 3
 )
 
 func guest(sock string) error {
@@ -62,7 +64,9 @@ func guest(sock string) error {
 	if errno != 0 {
 		return fmt.Errorf("userfaultfd: %w", errno)
 	}
-	api := [3]uint64{0xAA, 0, 0}
+	// Firecracker asks for remove events, so a balloon's madvise reaches
+	// the handler.
+	api := [3]uint64{0xAA, featureEventRemove, 0}
 	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, ioctlAPI, uintptr(unsafe.Pointer(&api))); errno != 0 {
 		return fmt.Errorf("UFFDIO_API: %w", errno)
 	}
@@ -98,6 +102,15 @@ func guest(sock string) error {
 		return err
 	}
 	hash := sha256.New()
+	if line == "drop" {
+		// What Firecracker's balloon does to pages the guest freed.
+		for _, mem := range mems {
+			if err := syscall.Madvise(mem[:pageSize], syscall.MADV_DONTNEED); err != nil {
+				return err
+			}
+		}
+		line = "all"
+	}
 	if line == "all" {
 		for _, mem := range mems {
 			hash.Write(mem)
@@ -132,6 +145,11 @@ func newSource() *memSource {
 	src := &memSource{data: data, zero: map[int]bool{2: true, 6: true}}
 	for i := range src.zero {
 		clear(data[i*testChunk : (i+1)*testChunk])
+	}
+	// Zero pages inside chunks with data, where the install switches from
+	// copying to zero pages and back.
+	for _, at := range []int{4*testChunk + 3*pageSize, 4*testChunk + 4*pageSize, 5*testChunk - pageSize} {
+		clear(data[at : at+pageSize])
 	}
 	return src
 }
@@ -194,6 +212,12 @@ func start(t *testing.T, src Source, opts Options) *run {
 
 func (r *run) touch(t *testing.T, what string) string {
 	t.Helper()
+	return r.touchWith(t, what, r.done)
+}
+
+// touchWith fails when ended closes while the guest still waits.
+func (r *run) touchWith(t *testing.T, what string, ended <-chan struct{}) string {
+	t.Helper()
 	fmt.Fprintln(r.stdin, what)
 	waited := make(chan error, 1)
 	go func() { waited <- r.cmd.Wait() }()
@@ -202,7 +226,7 @@ func (r *run) touch(t *testing.T, what string) string {
 		if err != nil {
 			t.Fatalf("guest: %v: %s", err, r.out)
 		}
-	case <-r.done:
+	case <-ended:
 		t.Fatalf("serve ended while the guest waited: %v", r.err)
 	case <-time.After(20 * time.Second):
 		t.Fatalf("guest still waiting on its memory: %+v", r.srv.Stats())
@@ -256,6 +280,90 @@ func TestFillInstallsEverythingBeforeTheGuestLooks(t *testing.T) {
 	src.fail.Store(true)
 	if got := r.touch(t, "all"); got != digest(src.data) {
 		t.Fatalf("guest memory differs from the image")
+	}
+}
+
+func TestReleasedMemoryNoLongerNeedsTheServer(t *testing.T) {
+	src := newSource()
+	loaded := make(chan Stats, 1)
+	r := start(t, src, Options{FaultWorkers: 1, FillWorkers: 2, Release: true, OnLoaded: func(s Stats) { loaded <- s }})
+	select {
+	case stats := <-loaded:
+		if !stats.Released {
+			t.Fatalf("stats %+v, expected the memory released", stats)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("fill never finished")
+	}
+	select {
+	case <-r.done:
+		if r.err != nil {
+			t.Fatalf("serve answered %v after the release", r.err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("serve kept running after the release")
+	}
+	// The guest still holds its own copy of the descriptor, as Firecracker
+	// does. Pages it drops now come back as zeros with no server running;
+	// still registered, they would wait on the server forever.
+	want := bytes.Clone(src.data)
+	clear(want[:pageSize])
+	clear(want[testSplit : testSplit+pageSize])
+	if got := r.touchWith(t, "drop", nil); got != digest(want) {
+		t.Fatalf("guest memory differs from the image with its dropped pages zeroed")
+	}
+}
+
+func TestPagesDiscardedBeforeTheirChunkArrivesStayZero(t *testing.T) {
+	src := newSource()
+	r := start(t, src, Options{FaultWorkers: 1})
+	// The guest drops the first page of each region before anything is
+	// installed, as a balloon inflating right after a restore does, then
+	// reads everything: the install must not hand those pages their image.
+	want := bytes.Clone(src.data)
+	clear(want[:pageSize])
+	clear(want[testSplit : testSplit+pageSize])
+	if got := r.touch(t, "drop"); got != digest(want) {
+		t.Fatalf("guest memory differs from the image with its dropped pages zeroed")
+	}
+}
+
+func TestFileServesTheImageAndSkipsItsHoles(t *testing.T) {
+	src := newSource()
+	path := filepath.Join(t.TempDir(), "mem")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Zero chunks are holes, as in a memory image a pause punched.
+	for i := range (testSize + testChunk - 1) / testChunk {
+		if !src.zero[i] {
+			if _, err := f.WriteAt(src.data[i*testChunk:min((i+1)*testChunk, testSize)], int64(i*testChunk)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := f.Truncate(testSize); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	file, err := OpenFile(path, testChunk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	loaded := make(chan Stats, 1)
+	r := start(t, file, Options{FaultWorkers: 1, FillWorkers: 2, Release: true, OnLoaded: func(s Stats) { loaded <- s }})
+	select {
+	case stats := <-loaded:
+		if !stats.Released || stats.Zero != len(src.zero) || stats.Filled+stats.Faulted != stats.Chunks {
+			t.Fatalf("stats %+v, expected every chunk installed, the %d holes as zero chunks, and the memory released", stats, len(src.zero))
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("fill never finished")
+	}
+	if got := r.touchWith(t, "all", nil); got != digest(src.data) {
+		t.Fatalf("guest memory differs from the file")
 	}
 }
 

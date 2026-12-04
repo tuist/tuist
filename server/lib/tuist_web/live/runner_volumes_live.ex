@@ -7,7 +7,7 @@ defmodule TuistWeb.RunnerVolumesLive do
   import TuistWeb.Widget
 
   alias Tuist.Authorization
-  alias Tuist.FeatureFlags
+  alias Tuist.Environment
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.DockerCache
   alias Tuist.Utilities.ByteFormatter
@@ -20,7 +20,7 @@ defmodule TuistWeb.RunnerVolumesLive do
 
   @impl true
   def mount(_params, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
-    if !(Authorization.authorize(:runners_read, user, account) == :ok and FeatureFlags.runners_enabled?(account)) do
+    if !(Authorization.authorize(:runners_read, user, account) == :ok and Environment.runners_available?()) do
       raise NotFoundError
     end
 
@@ -277,15 +277,6 @@ defmodule TuistWeb.RunnerVolumesLive do
     >
       <:actions>
         <.button
-          label={dgettext("dashboard_runners", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel",
-              detail: %{id: @id}
-            )
-          }
-        />
-        <.button
           label={dgettext("dashboard_runners", "Apply")}
           phx-click={
             JS.dispatch("phx:date-picker-apply",
@@ -525,6 +516,11 @@ defmodule TuistWeb.RunnerVolumesLive do
   # Managed caches show what they hold rather than their storage key.
   def display_name(%{key: "tuist-xcode"}), do: dgettext("dashboard_runners", "Xcode cache")
   def display_name(%{key: "tuist-module"}), do: dgettext("dashboard_runners", "Module cache")
+  def display_name(%{key: "tuist-xcode-" <> name}), do: dgettext("dashboard_runners", "Xcode cache (%{name})", name: name)
+
+  def display_name(%{key: "tuist-module-" <> name}),
+    do: dgettext("dashboard_runners", "Module cache (%{name})", name: name)
+
   def display_name(%{key: "tuist-gradle"}), do: dgettext("dashboard_runners", "Gradle cache")
   def display_name(%{key: "docker"}), do: dgettext("dashboard_runners", "Image cache")
   def display_name(%{key: key}), do: key

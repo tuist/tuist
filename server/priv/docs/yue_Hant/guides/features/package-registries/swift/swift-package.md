@@ -1,13 +1,13 @@
 ---
 {
   "title": "Swift 套件",
-  "titleTemplate": ":title · Swift · Package Registries · 功能 · Guides · Tuist",
+  "titleTemplate": ":title · Swift · 套件註冊表 · 功能 · 指南 · Tuist",
   "description": "了解如何在 Swift 套件中使用 Tuist Registry。"
 }
 ---
 # Swift 套件 {#swift-package}
 
-如果你正在開發 Swift 套件，可以使用 `--replace-scm-with-registry` 旗標從註冊表解析依賴項（如果可用）：
+如果你正在開發 Swift 套件，可以使用 `--replace-scm-with-registry` 旗標，從註冊表解析可用的依賴項：
 
 ```bash
 swift package --replace-scm-with-registry resolve

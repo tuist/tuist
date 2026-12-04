@@ -271,7 +271,7 @@
           trend_label={@analytics_trend_label}
         >
           <:select>
-            <.dropdown_item
+            <.menu_item
               :for={
                 {field, label} <- [
                   {"avg_duration_ms", dgettext("dashboard_builds", "Average")},
@@ -284,10 +284,8 @@
               label={label}
               phx-click="select_duration"
               phx-value-duration={field}
-              data-selected={@duration_field == field}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@duration_field == field}
+            />
           </:select>
         </.widget>
       </div>
@@ -369,15 +367,13 @@
           }
           secondary_text={dgettext("dashboard_builds", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={{field, label} <- inventory_sort_options(assigns)}
             value={field}
             label={label}
             patch={inventory_sort_patch(assigns, field)}
-            data-selected={@inventory_sort_by == field}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@inventory_sort_by == field}
+          />
         </.dropdown>
       </div>
       <.async_section :let={ready?} results={[@entries]} chart_frame="small">
@@ -520,7 +516,7 @@
           }
           secondary_text={dgettext("dashboard_builds", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={
               {field, label} <-
                 [{"observed_at", dgettext("dashboard_builds", "Recorded at")}] ++
@@ -532,10 +528,8 @@
             value={field}
             label={label}
             patch={sort_patch(assigns, field)}
-            data-selected={@sort_by == field}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@sort_by == field}
+          />
         </.dropdown>
         <.filter_dropdown
           id="entity-activity-filter"

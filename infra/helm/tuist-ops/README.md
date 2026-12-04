@@ -25,7 +25,7 @@ cross-call this deployment via the tailnet for the policy lookup.
 - **ExternalSecrets** — three of them:
   - `tuist-ops-runtime` — Slack, Tailscale, and GitHub credentials from `TUIST_OPS_BOT`
   - `tuist-ops-app`     — `SECRET_KEY_BASE` from the same 1P item
-  - `tuist-ops-backup-credentials` — Tigris keys from the shared `S3_BACKUP_CREDENTIALS`
+  - `tuist-ops-backup-credentials` — tuist-ops's own Tigris key from `TUIST_OPS_PG_BACKUP`, scoped to the `tuist-ops/` prefix (see "Backup key")
 
 ## Manual prereqs (do these before first deploy)
 
@@ -52,6 +52,41 @@ cross-call this deployment via the tailnet for the policy lookup.
    the cluster egress feature enabled (it is — same operator as the
    workload clusters).
 6. **CloudNativePG operator** is already present (deployed by `infra/helm/platform/`; same operator the main Tuist server's CNPG cluster uses). No bootstrap needed.
+
+## Customer paging
+
+`paging` lets an enterprise customer's named contacts page on-call by
+mentioning the **Tuist On-call** Slack app in their shared Slack Connect
+channel (`TuistOps.Paging`). It is a separate app from Tuist Ops, so the
+app in customers' channels holds only `app_mentions:read` and `chat:write`.
+To set it up:
+
+1. Create the app from `tuist-ops/slack-oncall-app-manifest.yaml`, first
+   without `event_subscriptions` (Slack checks the events URL with the app's
+   own signature), and install it. Store its signing secret and bot token
+   as `oncall_slack_signing_secret` and `oncall_slack_bot_token` in
+   `TUIST_OPS_BOT`, deploy, then save the full manifest.
+2. In Grafana IRM, create an OnCall API token (a user token; service account
+   tokens can't direct-page) and store it as `irm_api_token` in
+   `TUIST_OPS_BOT`. Set `paging.irm.apiUrl` to the OnCall API URL.
+3. Make sure the team's Direct Paging integration routes important
+   escalations (`payload.oncall.important`) to a chain that wakes on-call.
+4. Add Tuist On-call to the customer's channel (channel → Integrations →
+   Add an app).
+5. Add the customer and its contacts' Slack user IDs to `paging.customers`
+   in `values-managed-production.yaml`.
+
+## Backup key
+
+The CNPG cluster archives to `s3://tuist-prod-pg-backups/tuist-ops` with a
+Tigris key of its own, the `TUIST_OPS_PG_BACKUP` item (fields `access_key_id`,
+`secret_access_key`) in `tuist-k8s-production`. The chart refuses the shared
+`S3_BACKUP_CREDENTIALS`, which covers the whole bucket, the server's customer
+backups included. Create the key exactly as in
+[`../symptoms/README.md`](../symptoms/README.md#backup-key) ("Backup key"),
+with `tuist-ops` in place of `symptoms` and `prod` as the environment, before
+the next tuist-ops deploy: until the item exists the backup ExternalSecret
+fails and WAL archiving stops.
 
 ## Image + deploy
 

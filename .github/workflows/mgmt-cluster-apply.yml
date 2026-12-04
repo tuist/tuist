@@ -31,8 +31,10 @@ name: Mgmt Cluster Apply
 #
 # Required secrets (on the mgmt-cluster-apply GitHub Environment):
 #   OP_SERVICE_ACCOUNT_TOKEN - 1Password SA scoped read-only to the
-#     tuist-k8s-mgmt vault, where the mgmt cluster's kubeconfig is
-#     stored as `kubeconfig: tuist-mgmt`.
+#     tuist-k8s-mgmt-admin vault, where the mgmt cluster's kubeconfig is
+#     stored as `kubeconfig: tuist-mgmt`. The mgmt cluster's External
+#     Secrets token reads tuist-k8s-mgmt only, so it cannot reach the
+#     admin kubeconfig (infra/k8s/ci-deployers.md).
 #
 # Required secrets (on the mgmt-hetzner GitHub Environment, used by the
 # `hetzner` job only):
@@ -99,12 +101,12 @@ jobs:
       name: mgmt-hetzner
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked hcloud jq yq"
           cache: "false"
-      - uses: 1password/install-cli-action@v2
+      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
       - name: Planned changes
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -137,18 +139,18 @@ jobs:
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked kubectl jq yq"
           cache: "false"
-      - uses: 1password/install-cli-action@v2
+      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
       - name: Load mgmt kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
           mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt --output "$KUBECONFIG"
+          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin --output "$KUBECONFIG"
           chmod 600 "$KUBECONFIG"
       - name: Planned changes
         run: infra/mise/tasks/mgmt/reconcile-talos.sh
@@ -174,18 +176,24 @@ jobs:
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked helm kubectl jq yq"
+          install_args: "--locked go helm kubectl jq yq"
           cache: "false"
-      - uses: 1password/install-cli-action@v2
+      - name: Check ClusterClass patches keep each other's API server flags and volumes
+        # Several opt-in features rewrite the whole apiServer extraArgs or
+        # extraVolumes array, so a later patch can silently drop an earlier
+        # one's entries and roll every control plane without it. Runs before
+        # any credential is loaded or anything is applied.
+        run: bash infra/mise/tasks/k8s/lint-clusterclass-patches.sh
+      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
       - name: Load mgmt kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
           mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt --output "$KUBECONFIG"
+          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin --output "$KUBECONFIG"
           chmod 600 "$KUBECONFIG"
       - name: Guard management Tailscale DaemonSet replacement
         id: tailscale

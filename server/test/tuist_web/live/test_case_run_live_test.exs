@@ -317,6 +317,32 @@ defmodule TuistWeb.TestCaseRunLiveTest do
       assert html =~ "test-runs/#{test_case_run.test_run_id}"
     end
 
+    test "leads back to its test run as it was shown when opened from it, and to the run otherwise", %{
+      conn: conn,
+      account: account,
+      project: project
+    } do
+      {:ok, test_run} = RunsFixtures.test_fixture(project_id: project.id, account_id: account.id)
+      test_run = Tuist.ClickHouseRepo.preload(test_run, :test_case_runs)
+      [test_case_run | _] = test_run.test_case_runs
+      path = ~p"/#{account.name}/#{project.name}/tests/test-cases/runs/#{test_case_run.id}"
+      run_path = ~p"/#{account.name}/#{project.name}/tests/test-runs/#{test_run.id}"
+
+      # The run's page keeps its tab and its own origin, so its back button
+      # still returns to the page the run was opened from.
+      from =
+        run_path <>
+          "?" <>
+          URI.encode_query(tab: "test-optimizations", from: "/#{account.name}/#{project.name}/tests/test-selection")
+
+      {:ok, lv, _html} = live(conn, path <> "?" <> URI.encode_query(from: from))
+      assert has_element?(lv, "[data-part='back-button'][href='#{from}']")
+
+      # Another page of the project is not this run, which the button names.
+      {:ok, lv, _html} = live(conn, path <> "?" <> URI.encode_query(from: "/#{account.name}/#{project.name}/tests"))
+      assert has_element?(lv, "[data-part='back-button'][href='#{run_path}']")
+    end
+
     test "raises not found for non-existent test case run", %{
       conn: conn,
       account: account,

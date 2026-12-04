@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,8 +56,11 @@ var keepaliveParams = keepalive.ClientParameters{Time: 15 * time.Second, Timeout
 
 // minFreeFraction is the share of the data filesystem the cache leaves free.
 // It shares the filesystem with runner cache volumes, containerd and kubelet,
-// and kubelet evicts Pods below 15% free, so the cache steps aside first.
-const minFreeFraction = 0.20
+// and kubelet evicts Pods below 15% free, so the cache steps aside just
+// before that. Its own bytes already come out of the workers' disk budget, so
+// a higher floor only turns the cache off on busy runner hosts, which sends
+// every VM there to read its inputs from Kura.
+const minFreeFraction = 0.16
 
 var (
 	ErrInvalid = errors.New("invalid blob request")
@@ -76,7 +80,8 @@ type Scope struct {
 	Token    string
 }
 
-func (s Scope) key() string {
+// Key names the scope's directory in the cache, and identifies it in logs.
+func (s Scope) Key() string {
 	h := sha256.Sum256([]byte(s.Endpoint + "\n" + s.Account + "\n" + s.Instance))
 	return hex.EncodeToString(h[:16])
 }
@@ -88,6 +93,8 @@ type entry struct {
 	ready chan struct{}
 	err   error
 	elem  *list.Element // in lru once ready
+	// hits counts the requests that found or waited for it; see Image.
+	hits int
 }
 
 type Metrics struct {
@@ -133,21 +140,139 @@ type Cache struct {
 	pending int64     // reserved bytes not yet on disk
 	conns   map[string]*grpc.ClientConn
 	tmp     int
+	images  map[string]*imageState // by scope key; see Image
+	// Mkfs formats an inputs image around a tree; tests replace it.
+	Mkfs func(ctx context.Context, image, root string) error
+	// restored closes once restore indexed what a previous daemon left.
+	restored chan struct{}
 }
 
-// New empties dir and returns a cache bounded to budget bytes. Nothing in it
-// survives a restart: the index of what each scope may read is in memory.
+// New returns a cache bounded to budget bytes in dir, and restores the blobs a
+// previous daemon left there (see restore): workers restart at every deploy,
+// and an empty cache sends every node's inputs back to the CAS at once.
+// Downloads in flight and inputs images are removed; images are rebuilt from
+// the blobs.
 func New(dir string, budget int64, log *slog.Logger, metrics *Metrics) (*Cache, error) {
-	if err := os.RemoveAll(dir); err != nil {
-		return nil, err
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}}, nil
+	found, err := leftBlobs(dir)
+	if err != nil {
+		return nil, err
+	}
+	c := &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}, restored: make(chan struct{})}
+	go c.restore(found)
+	return c, nil
+}
+
+type leftBlob struct {
+	key, path, hash string
+	size            int64
+	modified        time.Time
+}
+
+// leftBlobs lists the blobs a previous daemon kept, newest first, and removes
+// everything else: downloads it did not finish (a blob takes its name only
+// once its digest matched), inputs images and their staging trees, and files
+// whose size differs from their name.
+func leftBlobs(dir string) ([]leftBlob, error) {
+	top, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var found []leftBlob
+	for _, ns := range top {
+		nsPath := filepath.Join(dir, ns.Name())
+		if !ns.IsDir() || !validScopeKey(ns.Name()) {
+			os.RemoveAll(nsPath)
+			continue
+		}
+		files, err := os.ReadDir(nsPath)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			path := filepath.Join(nsPath, file.Name())
+			hash, sizeText, _ := strings.Cut(file.Name(), "-")
+			size, sizeErr := strconv.ParseInt(sizeText, 10, 64)
+			info, infoErr := file.Info()
+			if !validHash(hash) || sizeErr != nil || infoErr != nil || !info.Mode().IsRegular() || info.Size() != size || size <= 0 {
+				os.RemoveAll(path)
+				continue
+			}
+			found = append(found, leftBlob{key: ns.Name() + "/" + file.Name(), path: path, hash: hash, size: size, modified: info.ModTime()})
+		}
+	}
+	slices.SortFunc(found, func(a, b leftBlob) int { return b.modified.Compare(a.modified) })
+	return found, nil
+}
+
+// restore indexes the blobs a previous daemon kept, newest first, each only
+// once its content hashes to its name again: the daemon never synced a
+// download to disk, so a crash can leave a blob with its size and the wrong
+// bytes. A request meanwhile downloads as on a miss. Blobs past the budget
+// are removed, oldest first, and the restored order is least recently
+// written first.
+func (c *Cache) restore(found []leftBlob) {
+	defer close(c.restored)
+	if len(found) == 0 {
+		return
+	}
+	start := time.Now()
+	var restored, dropped int
+	var bytes int64
+	// The request counts that put a blob in its scope's inputs image are
+	// not kept, so restored blobs count as hot, newest first up to the
+	// image's bound: the first builds after a restart read the inputs the
+	// last ones did, and would otherwise read them over vsock until each
+	// was requested again and the image rebuilt, minutes into the build.
+	hotBytes := map[string]int64{}
+	for _, b := range found {
+		ok := fileHashes(b.path, b.hash)
+		c.mu.Lock()
+		switch {
+		case c.entries[b.key] != nil:
+			// Downloaded again meanwhile, to the same path.
+		case !ok || c.used+b.size > c.budget:
+			os.Remove(b.path)
+			dropped++
+		default:
+			e := &entry{key: b.key, path: b.path, size: b.size, ready: make(chan struct{})}
+			close(e.ready)
+			if ns, _, _ := strings.Cut(b.key, "/"); hotBytes[ns]+b.size <= maxImageBlobBytes {
+				hotBytes[ns] += b.size
+				e.hits = hotRequests
+			}
+			e.elem = c.lru.PushFront(e)
+			c.entries[b.key] = e
+			c.used += b.size
+			restored++
+			bytes += b.size
+		}
+		c.gauge()
+		c.mu.Unlock()
+	}
+	c.log.Info("restored blob cache", "blobs", restored, "bytes", bytes, "dropped", dropped, "duration", time.Since(start))
+}
+
+func fileHashes(path, hash string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return hex.EncodeToString(h.Sum(nil)) == hash
+}
+
+func validScopeKey(name string) bool {
+	return len(name) == 32 && validHash(name+strings.Repeat("0", 32))
 }
 
 // Dir is where the cache keeps its files, for disk accounting.
@@ -164,7 +289,7 @@ func (c *Cache) Open(ctx context.Context, s Scope, hash string, size int64) (*os
 		c.count("full")
 		return nil, ErrFull
 	}
-	ns := s.key()
+	ns := s.Key()
 	name := hash + "-" + strconv.FormatInt(size, 10)
 	key := ns + "/" + name
 	result := "hit"
@@ -204,6 +329,7 @@ func (c *Cache) Open(ctx context.Context, s Scope, hash string, size int64) (*os
 			continue
 		}
 		c.lru.MoveToBack(e.elem)
+		e.hits++
 		f, err := os.Open(e.path)
 		c.mu.Unlock()
 		if err != nil {
@@ -228,6 +354,11 @@ func (c *Cache) reserve(key, path string, size int64) (*entry, error) {
 	for c.used+size > c.budget || c.shortOfDisk(size) {
 		oldest := c.lru.Front()
 		if oldest == nil {
+			// Inputs images count in the budget too; blobs come first.
+			if st := c.oldestImage(nil); st != nil {
+				c.dropImage(st)
+				continue
+			}
 			c.gauge()
 			return nil, ErrFull
 		}

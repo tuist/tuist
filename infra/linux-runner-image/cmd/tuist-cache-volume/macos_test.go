@@ -46,7 +46,7 @@ func TestMacAttachAndDetach(t *testing.T) {
 		}
 		return nil
 	}
-	dir, id, warm, err := acquireMacAt(context.Background(), "key", 0, share, mount, attachImage)
+	dir, id, warm, err := acquireMacAt(context.Background(), "key", 0, share, mount, attachImage, nil)
 	if err != nil || dir != response.Directory || id != "lease" || !warm {
 		t.Fatal(dir, id, warm, err)
 	}
@@ -84,7 +84,7 @@ func TestMacRequestCarriesTheRequestedSizeOnlyWhenGiven(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 		}()
-		if _, _, _, err := acquireMacAt(context.Background(), "key", size, share, mount, func(string, string) error { return nil }); err == nil {
+		if _, _, _, err := acquireMacAt(context.Background(), "key", size, share, mount, func(string, string) error { return nil }, nil); err == nil {
 			t.Fatal("unavailable volume attached")
 		}
 		<-done
@@ -100,6 +100,9 @@ type fakeMacTools struct {
 	calls    []string
 	limits   string
 	failures map[string]error
+	// mountedAt is where diskutil info reports disk7s1 mounted, one entry per
+	// call; the last one repeats.
+	mountedAt []string
 }
 
 func (f *fakeMacTools) run(_ context.Context, stdin []byte, name string, args ...string) ([]byte, error) {
@@ -116,6 +119,14 @@ func (f *fakeMacTools) run(_ context.Context, stdin []byte, name string, args ..
 	switch {
 	case strings.HasPrefix(call, "hdiutil attach"):
 		return []byte(`{"system-entities":[{"dev-entry":"/dev/disk6","content-hint":"GUID_partition_scheme"},{"dev-entry":"/dev/disk6s1","content-hint":"EFI"},{"dev-entry":"/dev/disk6s2","content-hint":"Apple_APFS"},{"dev-entry":"/dev/disk7s1","content-hint":"41504653-0000-11AA-AA11-00306543ECAC","volume-kind":"apfs"},{"dev-entry":"/dev/disk7","content-hint":"EF57347C-0000-11AA-AA11-00306543ECAC"}]}`), nil
+	case strings.HasPrefix(call, "diskutil info -plist TuistCache-"):
+		return []byte(`{"DeviceIdentifier":"disk7s1"}`), nil
+	case call == "diskutil info -plist disk7s1":
+		at := f.mountedAt[0]
+		if len(f.mountedAt) > 1 {
+			f.mountedAt = f.mountedAt[1:]
+		}
+		return json.Marshal(map[string]string{"DeviceIdentifier": "disk7s1", "MountPoint": at})
 	case strings.HasPrefix(call, "diskutil apfs resizeContainer disk7 limits"):
 		return []byte(f.limits), nil
 	}
@@ -135,6 +146,37 @@ func TestMacAttachGrowsTheContainerBeforeMounting(t *testing.T) {
 	}
 	if fmt.Sprint(tools.calls) != fmt.Sprint(want) {
 		t.Fatalf("calls = %q", tools.calls)
+	}
+}
+
+func TestMacBlockVolumeGrowsTheContainerAndMountsItWhereTheJobWantsIt(t *testing.T) {
+	mount, _ := filepath.EvalSymlinks(t.TempDir())
+	// Disk Arbitration takes the volume back to /Volumes after the first mount.
+	tools := &fakeMacTools{limits: `{"CurrentSize":19999997952,"MaximumSize":49999998976}`, mountedAt: []string{"/Volumes/TuistCache-0123456789ab", mount}}
+	if err := mountMacBlockVolume(context.Background(), "TuistCache-0123456789ab", mount, tools.run); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"diskutil info -plist TuistCache-0123456789ab",
+		"sudo -n /sbin/umount /dev/disk7s1",
+		"diskutil apfs resizeContainer disk7 limits -plist",
+		"diskutil apfs resizeContainer disk7 0",
+		"sudo -n /sbin/umount /dev/disk7s1",
+		"diskutil mount nobrowse -mountPoint " + mount + " disk7s1",
+		"diskutil info -plist disk7s1",
+		"sudo -n /sbin/umount /dev/disk7s1",
+		"diskutil mount nobrowse -mountPoint " + mount + " disk7s1",
+		"diskutil info -plist disk7s1",
+	}
+	if fmt.Sprint(tools.calls) != fmt.Sprint(want) {
+		t.Fatalf("calls = %q", tools.calls)
+	}
+}
+
+func TestMacBlockVolumeFailsWhenItNeverStaysAtTheJobsPath(t *testing.T) {
+	tools := &fakeMacTools{limits: `{"CurrentSize":1,"MaximumSize":1}`, mountedAt: []string{"/Volumes/TuistCache-0123456789ab"}}
+	if err := mountMacBlockVolume(context.Background(), "TuistCache-0123456789ab", t.TempDir(), tools.run); err == nil {
+		t.Fatal("reported a volume mounted elsewhere as attached")
 	}
 }
 
@@ -192,7 +234,7 @@ func TestMacCancelledAcquisitionNeverMountsLateResponse(t *testing.T) {
 	_, _, _, err := acquireMacAt(ctx, "key", 0, share, mount, func(string, string) error {
 		t.Fatal("mounted after cancellation")
 		return nil
-	})
+	}, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -241,7 +283,7 @@ func TestMacRetryIgnoresStaleResponseAndCleansMailbox(t *testing.T) {
 	respondMac(t, share, data)
 	for range 2 {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_, _, warm, err := acquireMacAt(ctx, "key", 0, share, mount, func(string, string) error { return nil })
+		_, _, warm, err := acquireMacAt(ctx, "key", 0, share, mount, func(string, string) error { return nil }, nil)
 		cancel()
 		if err != nil || !warm {
 			t.Fatal(warm, err)
@@ -298,7 +340,7 @@ func TestMacCheckoutMountsAtTheWorkspaceParent(t *testing.T) {
 	result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), func(args ...string) error {
 		attached = args
 		return nil
-	})
+	}, nil)
 	if result != "reused" {
 		t.Fatal(result)
 	}
@@ -310,6 +352,72 @@ func TestMacCheckoutMountsAtTheWorkspaceParent(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(workspace); len(entries) != 0 {
 		t.Fatal("wrote into the workspace")
+	}
+}
+
+func TestMacBlockCheckoutMountsTheUSBVolumeAtTheWorkspaceParent(t *testing.T) {
+	share := t.TempDir()
+	workspace := filepath.Join(t.TempDir(), "repo", "repo")
+	response := macResponse{Directory: digest("checkout"), ID: "lease", Warm: true, Volume: "TuistCheckout"}
+	data, _ := json.Marshal(response)
+	makeShare(t, share, response.Directory)
+	asked := make(chan map[string]any, 1)
+	go func() {
+		for {
+			paths, _ := filepath.Glob(filepath.Join(share, "*.request"))
+			for _, path := range paths {
+				var request map[string]any
+				body, _ := os.ReadFile(path)
+				if json.Unmarshal(body, &request) == nil {
+					asked <- request
+					_ = os.WriteFile(path+".response", data, 0600)
+					return
+				}
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	var mounted []string
+	result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), func(args ...string) error {
+		t.Fatalf("attached an image in the share: %v", args)
+		return nil
+	}, func(volume, mountPoint string) error {
+		mounted = []string{volume, mountPoint}
+		writeFile(t, filepath.Join(mountPoint, "README.md"), "readme")
+		writeFile(t, filepath.Join(mountPoint, ".metadata_never_index"), "")
+		return nil
+	})
+	if result != "reused" {
+		t.Fatal(result)
+	}
+	if request := <-asked; request["checkout"] != true || request["block"] != true {
+		t.Fatalf("asked for %v", request)
+	}
+	if strings.Join(mounted, ",") != "TuistCheckout,"+filepath.Dir(workspace) {
+		t.Fatal(mounted)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "README.md")); err != nil {
+		t.Fatal("the tree did not move into the workspace")
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".metadata_never_index")); err == nil {
+		t.Fatal("the volume's Spotlight marker moved into the workspace")
+	}
+}
+
+func TestMacBlockCheckoutWithoutAVolumeLeavesTheWorkspaceAlone(t *testing.T) {
+	share := t.TempDir()
+	workspace := filepath.Join(t.TempDir(), "repo", "repo")
+	response := macResponse{Directory: digest("checkout"), ID: "lease"}
+	data, _ := json.Marshal(response)
+	respondMac(t, share, data)
+	makeShare(t, share, response.Directory)
+	never := func(...string) error { t.Fatal("attached an image in the share"); return nil }
+	result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never, func(string, string) error {
+		t.Fatal("mounted a volume the host never named")
+		return nil
+	})
+	if result != "unavailable (attach)" {
+		t.Fatal(result)
 	}
 }
 
@@ -329,7 +437,7 @@ func TestMacCheckoutMovesTheTreeIntoTheWorkspace(t *testing.T) {
 		writeFile(t, filepath.Join(root, "repo", "Sources", "App.swift"), "app")
 		writeFile(t, filepath.Join(root, ".fseventsd", "fseventsd-uuid"), "")
 		return nil
-	})
+	}, nil)
 	if result != "reused" {
 		t.Fatal(result)
 	}
@@ -357,7 +465,7 @@ func TestMacCheckoutSkipsAWorkspaceWhoseParentHoldsMore(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(parent, "other", "file"), "")
 	never := func(...string) error { t.Fatal("mounted over the workspace's parent"); return nil }
-	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never); result != "skipped (workspace parent is not empty)" {
+	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never, nil); result != "skipped (workspace parent is not empty)" {
 		t.Fatal(result)
 	}
 	if requests, _ := filepath.Glob(filepath.Join(share, "*.request")); len(requests) != 0 {
@@ -382,7 +490,7 @@ func TestMacCheckoutDetachesWhenTheTreeCannotMove(t *testing.T) {
 		}
 		// A volume that vanishes under the move fails it for any user, root included.
 		return os.RemoveAll(args[len(args)-1])
-	})
+	}, nil)
 	if result != "unavailable (layout)" {
 		t.Fatal(result)
 	}
@@ -402,7 +510,7 @@ func TestMacCheckoutLeavesTheWorkspaceAloneWhenUnavailable(t *testing.T) {
 	workspace := filepath.Join(t.TempDir(), "repo")
 	respondMac(t, share, []byte(`{"error":"unavailable","reason":"cold"}`))
 	never := func(...string) error { t.Fatal("attached without a checkout"); return nil }
-	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never); result != "unavailable (cold)" {
+	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never, nil); result != "unavailable (cold)" {
 		t.Fatal(result)
 	}
 	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
@@ -415,10 +523,10 @@ func TestMacCheckoutNeverMountsOverExistingContent(t *testing.T) {
 	workspace := t.TempDir()
 	_ = os.WriteFile(filepath.Join(workspace, "file"), nil, 0644)
 	never := func(...string) error { t.Fatal("mounted over a workspace"); return nil }
-	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never); !strings.HasPrefix(result, "skipped") {
+	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never, nil); !strings.HasPrefix(result, "skipped") {
 		t.Fatal(result)
 	}
-	if result := checkoutMacAt(context.Background(), "relative/path", share, filepath.Join(t.TempDir(), "state.json"), never); !strings.HasPrefix(result, "skipped") {
+	if result := checkoutMacAt(context.Background(), "relative/path", share, filepath.Join(t.TempDir(), "state.json"), never, nil); !strings.HasPrefix(result, "skipped") {
 		t.Fatal(result)
 	}
 }
@@ -427,7 +535,7 @@ func TestMacCheckoutTimesOutWithoutAnAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	never := func(...string) error { t.Fatal("attached without an answer"); return nil }
-	if result := checkoutMacAt(ctx, filepath.Join(t.TempDir(), "repo"), t.TempDir(), filepath.Join(t.TempDir(), "state.json"), never); result != "unavailable (timeout)" {
+	if result := checkoutMacAt(ctx, filepath.Join(t.TempDir(), "repo"), t.TempDir(), filepath.Join(t.TempDir(), "state.json"), never, nil); result != "unavailable (timeout)" {
 		t.Fatal(result)
 	}
 }
@@ -436,7 +544,7 @@ func TestMacCheckoutSanitizesHostReasons(t *testing.T) {
 	share := t.TempDir()
 	respondMac(t, share, []byte(`{"error":"unavailable","reason":"::error::injected"}`))
 	never := func(...string) error { return errors.New("unexpected") }
-	if result := checkoutMacAt(context.Background(), filepath.Join(t.TempDir(), "repo"), share, filepath.Join(t.TempDir(), "state.json"), never); result != "unavailable (error)" {
+	if result := checkoutMacAt(context.Background(), filepath.Join(t.TempDir(), "repo"), share, filepath.Join(t.TempDir(), "state.json"), never, nil); result != "unavailable (error)" {
 		t.Fatal(result)
 	}
 }
@@ -455,7 +563,7 @@ func TestMacUnavailableExplainsTheHostReason(t *testing.T) {
 		_, _, _, err := acquireMacAt(context.Background(), "key", 0, share, mount, func(string, string) error {
 			t.Fatal("mounted an unavailable volume")
 			return nil
-		})
+		}, nil)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatal(reason, err)
 		}
@@ -548,5 +656,59 @@ func TestMacFlushesADetachedImageTheGuestCannotWrite(t *testing.T) {
 	}
 	if err := syncSharedImage(image); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMacBlockDetachUnmountsWithoutDiskArbitrationAndWaitsForTheHost(t *testing.T) {
+	share, mount := t.TempDir(), t.TempDir()
+	block, image := digest("block"), digest("image")
+	for _, scope := range []string{block, image} {
+		_ = os.Mkdir(filepath.Join(mount, scope), 0755)
+		_ = os.WriteFile(filepath.Join(mount, scope, ".tuist-volume"), []byte("lease-"+scope[:4]), 0600)
+	}
+	// A hot-plugged volume has no image in the share, only the host's mark.
+	_ = os.MkdirAll(filepath.Join(share, block), 0755)
+	_ = os.WriteFile(filepath.Join(share, block, ".block"), nil, 0644)
+	makeShare(t, share, image)
+	var unmounts, hdiutil []string
+	busy := true
+	run := func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+		unmounts = append(unmounts, name+" "+strings.Join(args, " "))
+		if busy {
+			return nil, errors.New("umount: Resource busy")
+		}
+		return nil, nil
+	}
+	command := macDetachCommand(context.Background(), share, run, func(args ...string) error {
+		hdiutil = append(hdiutil, strings.Join(args, " "))
+		return nil
+	})
+	var releases []bool
+	err := detachMacAt(share, mount, command, fakeMacMeasure, func(base string, kill bool) {
+		if base != filepath.Join(mount, block) {
+			t.Fatal(base)
+		}
+		releases = append(releases, kill)
+		busy = false
+	}, func() {
+		// The host lets go of the disk only once the guest marked it detached.
+		if id, err := os.ReadFile(filepath.Join(share, block, ".detached")); err == nil {
+			_ = os.WriteFile(filepath.Join(share, block, ".released"), id, 0644)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(mount, block)
+	if want := "sudo -n /sbin/umount " + base; fmt.Sprint(unmounts) != fmt.Sprint([]string{want, want}) || fmt.Sprint(releases) != "[false]" {
+		t.Fatal(unmounts, releases)
+	}
+	if fmt.Sprint(hdiutil) != fmt.Sprint([]string{"detach " + filepath.Join(mount, image) + " -quiet"}) {
+		t.Fatal(hdiutil)
+	}
+	for _, scope := range []string{block, image} {
+		if marker, _ := os.ReadFile(filepath.Join(share, scope, ".detached")); string(marker) != "lease-"+scope[:4] {
+			t.Fatal(scope, string(marker))
+		}
 	}
 }

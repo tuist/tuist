@@ -1,0 +1,88 @@
+[
+  {
+    "uid": "sandboxes-linux-refused-for-room",
+    "orgID": 1,
+    "folderUID": "df5dn1g4rckxsf",
+    "ruleGroup": "Sandboxes",
+    "title": "Linux sandboxes refused for room fleet-wide",
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "sum by (cluster, env) (increase(tuist_sandboxes_refusals_total{env=\"production\", platform=\"linux\"}[15m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  2
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "isPaused": false,
+    "labels": {
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "{{ $values.A.Value | printf \"%.0f\" }} Linux sandbox creates or archive restores found no node with room in 15 minutes",
+      "description": "Every Linux node refused the placement (disk_budget, cpu, memory or growth_failed), so Amp Orbs fail to start or to resume from their archive until room frees up.\n\nCheck: the server logs for reason=:no_capacity and their per-node refusals= list; which nodes carry the tuist.dev/disk-guard or tuist.dev/reserved-for taint; errored rows still holding jails; whether a sandboxd rollout or a node replacement just shrank the fleet.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#linux-sandboxes-refused-for-room-fleet-wide"
+    }
+  }
+]

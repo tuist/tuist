@@ -5,8 +5,10 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
   alias OpenApiSpex.Schema
   alias Tuist.FeatureFlags
   alias Tuist.TestImpactAnalysis.Baselines
+  alias Tuist.TestImpactAnalysis.BuildSystem
   alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
+  alias Tuist.Tests.Selections
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
   alias TuistWeb.API.Schemas.Tests.TestImpact.Baseline
@@ -44,6 +46,39 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
       scheme: %Schema{type: :string, description: "The scheme being tested."},
       test_plan: %Schema{type: :string, description: "The test plan being run."},
       destination: %Schema{type: :string, description: "The destination the tests run on."}
+    }
+  }
+
+  @scope_schema %Schema{
+    type: :string,
+    minLength: 1,
+    maxLength: 1_024,
+    description:
+      "The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline."
+  }
+
+  @mix_schema %Schema{
+    type: :object,
+    description: "Mix only: the scope the invocation tests.",
+    properties: %{
+      scheme: %Schema{
+        type: :string,
+        description:
+          "The execution variant `mix tuist.test --scheme` names, such as a database version. Only a baseline of the same scheme is picked; absent, any."
+      },
+      app: %Schema{type: :string, description: "The OTP application whose suite runs, for display."}
+    }
+  }
+
+  @gradle_schema %Schema{
+    type: :object,
+    description: "Gradle only: the scope the invocation tests.",
+    properties: %{
+      scheme: %Schema{
+        type: :string,
+        description:
+          "The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any."
+      }
     }
   }
 
@@ -85,7 +120,10 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
              description:
                "The platform the tests run on. Only a baseline on the same platform is picked. Absent where the build system has none."
            },
-           xcode: @xcode_schema
+           scope: @scope_schema,
+           xcode: @xcode_schema,
+           mix: @mix_schema,
+           gradle: @gradle_schema
          },
          required: [:build_system, :commit_sha]
        }},
@@ -115,7 +153,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
       parent_shas: Map.get(params, :parent_shas) || [],
       ancestor_shas: Map.get(params, :ancestor_shas) || [],
       platform: Map.get(params, :platform),
-      scheme: get_in(params, [:xcode, :scheme])
+      scheme: BuildSystem.scheme(params)
     }
 
     case Baselines.resolve(project, scope) do
@@ -172,6 +210,11 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
              type: :string,
              description: "The baseline the baseline request returned. When absent, `fallback_reason` says why."
            },
+           resolve_baseline: %Schema{
+             type: :boolean,
+             description:
+               "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff."
+           },
            fallback_reason: %Schema{
              type: :string,
              description:
@@ -194,7 +237,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
                    type: :array,
                    items: %Schema{type: :string},
                    description:
-                     "The test modules the file can affect, from the client's project graph. An empty list means no target owns the file; absent means the client couldn't classify it."
+                     "The test modules the file is test code of, from the client's project graph; empty when it's none's. A module that gained a file (status `A`) is never skipped whole, so a test the file adds runs. Selection doesn't otherwise read it: a changed file no coverage evidence includes selects nothing unless it's a tracked file."
+                 },
+                 dirty: %Schema{
+                   type: :boolean,
+                   description:
+                     "Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell."
                  }
                },
                required: [:path, :status]
@@ -208,7 +256,8 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
            dirty: %Schema{
              type: :boolean,
              default: false,
-             description: "Whether the checkout had dirty or untracked files. When true, the diff isn't stored or reused."
+             description:
+               "Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run."
            },
            modules: %Schema{
              type: :array,
@@ -231,12 +280,45 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
              description: "The platform the tests run on. Absent where the build system has none."
            },
            git_branch: %Schema{type: :string, description: "The git branch, shown on the overview."},
-           xcode: @xcode_schema
+           scope: @scope_schema,
+           coverage_policy: %Schema{
+             type: :string,
+             enum: ["strict", "instrumented"],
+             description:
+               "Defaults to strict. Recorded on the impact run's build context. It no longer changes the decision: a changed file no coverage evidence includes selects nothing unless it's a tracked file, whatever the policy."
+           },
+           tracked_files: %Schema{
+             type: :array,
+             items: %Schema{type: :string},
+             description:
+               "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
+           },
+           paths: %Schema{
+             type: :array,
+             items: %Schema{type: :string},
+             description:
+               "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run."
+           },
+           xcode: @xcode_schema,
+           mix: @mix_schema,
+           gradle: @gradle_schema
          },
          required: [:build_system, :head_sha, :modules]
        }},
     responses: %{
       ok: {"The impact run", "application/json", Run},
+      conflict:
+        {"With `resolve_baseline`, the server can't diff the stored files: send the diff from `baseline_sha`",
+         "application/json",
+         %Schema{
+           title: "TestImpactDiffRequired",
+           type: :object,
+           properties: %{
+             reason: %Schema{type: :string, description: "`diff_required`."},
+             baseline_sha: %Schema{type: :string, description: "The baseline to diff the checkout against."}
+           },
+           required: [:reason, :baseline_sha]
+         }},
       unauthorized: {"You need to be authenticated", "application/json", Error},
       forbidden: {"The authenticated subject is not authorized to perform this action", "application/json", Error},
       too_many_requests: Responses.authorization_throttled(),
@@ -247,8 +329,13 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
 
   def create_run(%{assigns: %{selected_project: selected_project}} = conn, _params) do
     if FeatureFlags.test_impact_analysis_enabled?(selected_project.account, selected_project) do
-      {:ok, %{run: run, skipped_tests: skipped_tests}} = Runs.create(selected_project, conn.body_params)
-      json(conn, run_response(run, skipped_tests))
+      case Runs.create(selected_project, conn.body_params) do
+        {:ok, %{run: run, skipped_tests: skipped_tests}} ->
+          json(conn, run_response(run, skipped_tests))
+
+        {:diff_required, baseline_sha} ->
+          conn |> put_status(:conflict) |> json(%{reason: "diff_required", baseline_sha: baseline_sha})
+      end
     else
       conn
       |> put_status(:not_found)
@@ -269,6 +356,8 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
     %{id: run.id, outcome: run.outcome}
     |> put_present(:reason, run.reason)
     |> put_present(:matched_path, run.matched_path)
+    |> put_present(:matched_pattern, run.matched_pattern)
+    |> put_present(:matched_pattern_default, Selections.matched_pattern_default?(run))
   end
 
   defp put_present(response, _key, value) when value in [nil, ""], do: response

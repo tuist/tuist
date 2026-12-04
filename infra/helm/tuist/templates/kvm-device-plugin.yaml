@@ -9,6 +9,7 @@ to the guest kernel's KVM device. Source: infra/runners-controller/cmd/kvm-devic
 {{- $name := include "tuist.componentName" (dict "root" . "component" "kvm-device-plugin") }}
 {{- $namespace := .Values.runnersFleetLinux.namespace | default .Values.runnersFleet.namespace | default "tuist-runners" }}
 {{- $imageTag := required "runnersController.image.tag is required for the kvm device plugin" .Values.runnersController.image.tag }}
+{{- if ne .Chart.Name "runner-nodes" }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -45,6 +46,8 @@ subjects:
   - kind: ServiceAccount
     name: {{ $name }}
     namespace: {{ $namespace }}
+{{- end }}
+{{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -77,6 +80,9 @@ spec:
         - key: tuist.dev/runner-tier
           operator: Exists
         - key: tuist.dev/reserved-for
+          operator: Exists
+        # Running jobs on a host held for low disk keep their KVM devices.
+        - key: tuist.dev/disk-guard
           operator: Exists
       containers:
         - name: plugin
@@ -129,4 +135,5 @@ spec:
           hostPath:
             path: /dev/kvm
             type: CharDevice
+{{- end }}
 {{- end }}

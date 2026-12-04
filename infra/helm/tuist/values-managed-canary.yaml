@@ -9,6 +9,10 @@
 #     -f infra/helm/tuist/values-managed-canary.yaml \
 #     --set server.image.tag=$GIT_SHA
 
+dataNetworkPolicy:
+  # Enabled on staging 2026-11-25 with no drops; production follows canary.
+  enabled: true
+
 # Sweeps this env's abandoned tailnet devices only; production and staging run
 # their own. Starts in dry-run -- read a run's logs, then set dryRun: false.
 tailscaleDeviceReaper:
@@ -37,17 +41,28 @@ registry:
     rollingUpdate:
       maxSurge: 0
       maxUnavailable: 1
-  # Point registry's Sentry envelopes at the Registry domain DSN in the
-  # self-hosted Hive ingest (hive.tuist.dev). Prereq (MUST land before this
-  # merges): add a SENTRY_DSN_REGISTRY_HIVE field to the REGISTRY 1Password
-  # item in `tuist-k8s-canary` holding the Registry-domain Hive DSN;
-  # otherwise the ES sync errors on a missing remoteRef. Rollback is a
-  # revert; the old SENTRY_DSN_REGISTRY field on the same item stays put.
+  # Point registry's Sentry envelopes at the Registry domain DSN of the
+  # Tuist project in the self-hosted Atlas ingest (atlas.tuist.dev); Hive
+  # is retired. Prereq (MUST land before this merges): add a
+  # SENTRY_DSN_REGISTRY_ATLAS field to the REGISTRY 1Password item in
+  # `tuist-k8s-canary` holding that DSN; otherwise the ES sync errors on a
+  # missing remoteRef. The old SENTRY_DSN_REGISTRY_HIVE field stays put
+  # until the Hive cluster is deleted.
   externalSecrets:
     fields:
-      sentryDsn: SENTRY_DSN_REGISTRY_HIVE
+      sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  cacheS3:
+    bucket: tuist-cas-canary
+    xcodeCacheBucket: tuist-xcode-cache-canary
+  # The Symptoms evaluator (infra/helm/symptoms, release `symptoms` in
+  # `symptoms-canary`) trusts this server's exact ServiceAccount principal.
+  # Sync stays disabled until this environment enrolls a Pulse account.
+  symptoms:
+    enabled: false
+    url: http://symptoms.symptoms-canary.svc.cluster.local
+    evaluatorNamespace: symptoms-canary
   # Exercise distribution between real replicas before production promotion.
   replicaCount: 2
   cluster:
@@ -70,7 +85,16 @@ server:
     # Static key authenticating sealed volume-key responses (KURA_VOLUME_TRANSPORT_KEYS).
     kuraVolumeTransportKeys:
       enabled: true
+    # Cloak key rotation off V1, step 2 of the Tuist.Vault moduledoc: new
+    # writes use k2026-11 (SECRET_KEYS/encryption_keys); V1 stays to read
+    # existing values until they are re-encrypted.
+    encryptionKeys:
+      enabled: true
+      keyIds: [V1, k2026-11]
+      currentKeyId: k2026-11
     originAppKey:
+      enabled: true
+    ssoClientAssertion:
       enabled: true
     apns:
       enabled: true
@@ -200,6 +224,9 @@ server:
     className: nginx
     host: canary.tuist.dev
     tlsSecretName: tuist-tls-cloudflare-origin
+    # Cloudflare proxies this host; the origin refuses everyone else.
+    # registry-canary and events-canary are DNS-only, so they stay open.
+    cloudflareOnly: true
     annotations:
       nginx.ingress.kubernetes.io/proxy-connect-timeout: "10"
       nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
@@ -269,6 +296,10 @@ server:
       # scw-fr-par-runners is retired (Tuist.Kura.Regions); the reconciler
       # tears down its leftovers whether or not it is listed here.
       value: ca-east
+    # The remote-execution chart's gateway Ingress host, which accounts'
+    # Bazel workspaces use as --remote_executor (capabilities API).
+    - name: TUIST_REMOTE_EXECUTION_ENDPOINT
+      value: grpcs://execution-canary.tuist.dev
     - name: TUIST_KURA_INACTIVE_DAYS
       # Every account this environment provisions comes from an acceptance
       # test run, and a test account never builds again. On the production
@@ -364,15 +395,6 @@ clickhouse:
   # smaller pre-production budget.
   maxMemoryUsageForUserBytes: "4294967296"
 
-cache:
-  extraEnv:
-    - name: XCODE_DATABASE_INTERACTIONS_ENABLED
-      value: "false"
-  s3:
-    bucket: tuist-cas-canary
-    xcodeCacheBucket: tuist-xcode-cache-canary
-    registryBucket: tuist-registry-canary
-
 # Docker Hub pull-through cache. Reuses the canary object-storage bucket
 # under a `docker-mirror` prefix. Runner `docker pull`s route through it
 # (runnersController.features.registryMirror below).
@@ -450,14 +472,14 @@ kuraController:
   sentry:
     externalSecret:
       enabled: true
-      # Points at the self-hosted Hive ingest (../hive) so Kura errors land in
-      # the Kura project on hive.tuist.dev. The `kura-sentry-hive` 1P item in
-      # `tuist-k8s-canary` holds the Hive DSN under the default
-      # `KURA_SENTRY_DSN` field and MUST exist before this merges; a
-      # remoteRef whose item is missing fails the whole `kura-shared-secrets`
-      # sync. The prior `kura-sentry` item is kept in the vault as a rollback:
-      # flip this back to `kura-sentry` and reroll.
-      item: kura-sentry-hive
+      # Points at the self-hosted Atlas ingest (../atlas) so Kura errors land in
+      # the Kura project on atlas.tuist.dev, matching production. The
+      # `kura-sentry-atlas` 1P item in `tuist-k8s-canary` holds the Atlas DSN
+      # under the default `KURA_SENTRY_DSN` field and MUST exist before this
+      # merges; a remoteRef whose item is missing fails the whole
+      # `kura-shared-secrets` sync. The prior `kura-sentry` (hosted sentry.io)
+      # item is kept in the vault as a rollback: flip this back and reroll.
+      item: kura-sentry-atlas
 
 # Only the shared mesh cache pools are listed: every budget here is denominated
 # in their public bandwidth.
@@ -553,26 +575,6 @@ postgresql:
         memory: "8Gi"
     backup:
       destinationPath: s3://tuist-can-pg-backups/
-
-agents:
-  enabled: true
-  # Two pods, as production would run, so sessions hand off between real
-  # replicas on every deploy and scale-down; a third under load.
-  autoscaling:
-    enabled: true
-    minReplicas: 2
-    maxReplicas: 3
-  podDisruptionBudget:
-    enabled: true
-  # An idle pod holds about 750Mi. Requests equal limits, as the memory
-  # autoscaler requires.
-  resources:
-    requests:
-      cpu: "100m"
-      memory: "2Gi"
-    limits:
-      cpu: "1000m"
-      memory: "2Gi"
 
 processor:
   replicaCount: 1
@@ -755,14 +757,19 @@ ovhFleets:
 
 # Mac mini fleet — declarative via CAPI.
 macosFleet:
-  # Every Mac host this env runs, including the BER1 rack hosts production
-  # lends it. Keep the three envs on one release.
+  # Every Mac host this env runs, including the alder rack hosts production
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # with USB disk hot-plug (infra/tart-build), which block cache volumes
+  # need; tart-kubelet uses it only on macOS 27 hosts.
   tart:
-    version: "2.41.1"
+    version: "2.41.1-tuist.3"
   # The cluster's own tag, for a proxy the Tailscale operator runs for one
   # Service (values.yaml).
   tailscaleEgress:
     proxyTags: tag:tuist-k8s-canary
+  # macOS sandbox port forwarding (values.yaml). Needs tcp:5910 in the
+  # tailnet ACL (infra/tailscale/acls.json, applied by hand).
+  sandboxPortRelay: true
   replicas: 1
   # The minis drop inbound :22 from everything except the tailnet, loopback
   # and this list, so internet SSH scan traffic can't exhaust launchd's ssh
@@ -812,33 +819,30 @@ macosFleet:
     name: tuist-runner-cache
     cidr: 172.16.0.0/22
 
-# Canary rents no Scaleway hosts for its macOS runners: they run on the BER1
-# rack host production lends it (`rackFleet`), and every canary account runs
-# there (`runner_site`). `enabled` stays on, since it also renders the runners
-# controller, the runner namespace and the rack's RunnerPools. With
-# `hostCount: 0` the chart renders no rented macOS pools, and the
-# MachineDeployment stays at zero, so a host released from it goes back to
-# the `tuist-pool-` pool.
+# Canary's macOS runners run on the alder rack host production lends it
+# (`rackFleet`). `enabled` stays on, since it also renders the runners
+# controller, the runner namespace and the rack's RunnerPools.
 runnersFleet:
   customCacheVolumes:
     enabled: true
+    # macOS 27 guests get their volumes as USB disks Tart hot-plugs, since
+    # they lose writes to images on the share (podagent.BlockVolumes).
+    block: true
   enabled: true
-  hostCount: 0
-  # Pre-ordered pool. Operator pre-orders Mac minis named with the
-  # `tuist-pool-` prefix; the CAPI controller adopts them on demand.
-  # No auto-order fallback — see values.yaml for the full workflow.
-  adoptPoolPrefix: "tuist-pool-"
   networkPolicy:
     enabled: true
     exceptCIDRs:
       - "10.0.0.0/8"
       - "172.16.0.0/12"
       - "192.168.0.0/16"
+      # Link-local (cloud metadata) and CGNAT (tailnet).
+      - "169.254.0.0/16"
+      - "100.64.0.0/10"
   # Resolved at deploy time from the latest `runner-image@` git tag.
   runnerImageSemver: ""
   pools: []
 
-# BER1 rack host borrowed from production ("Lending a host to another env" in
+# Alder rack host borrowed from production ("Lending a host to another env" in
 # infra/rack-nodes/AGENTS.md): ber1-runner-b02 stays in production's rack fleet
 # but registers its Node here, so canary's runner pools and server drive its
 # guests and the deploy cascade's runners acceptance gate runs on rack hardware.
@@ -857,15 +861,13 @@ rackFleet:
     enabled: true
     hosts:
       - ber1-runner-b02
-  # The identity ber1-runner-b02 ran under while it was lent by hand. Canary
-  # deploys before production in the cascade, and its runners acceptance gate
-  # runs on b02 before production lends it with `lendTo`, so this stays until
-  # canary's lease is Active, and goes in a later change.
-  joiningNodes:
-    - tuist-tuist-rack-fleet-ber1-runner-b02
+  # The manual-lend identity ber1-runner-b02 ran under before the lease
+  # (tart-kubelet-tuist-tuist-rack-fleet-ber1-runner-b02) is gone: the lease is
+  # Active and the host runs as tuist-canary-rack-fleet-ber1-runner-b02.
+  joiningNodes: []
   runners:
     enabled: true
-    # Every BER1 host runs macOS 27 and Tart 2.41.1.
+    # Every alder host runs macOS 27 and Tart 2.41.1.
     stackedImages: true
     # The host's production sizing (16 CPU / 48 GB) fits two 8 vCPU / 24 GB
     # guests.
@@ -874,6 +876,24 @@ rackFleet:
       enabled: true
       minWarmPoolFloor: 0
       maxReplicas: 2
+    # Runners acceptance (`tuist-canary-macos`) runs tuist's `macos` profile,
+    # Xcode 26.5, which runs on bundle-26, before every production deploy. One
+    # warm guest keeps the bundle's image (about 200 GB) on the host, so
+    # acceptance never waits on its pull: a cold pull outlasts the probe's
+    # 15-minute pickup window, and the cancelled probe's scale-down reaps the
+    # half-pulled guest. bundle-27, which the `macos-27` profile runs on,
+    # keeps the host's other slot.
+    xcodeOverrides:
+      "bundle-26":
+        autoscaling:
+          enabled: true
+          minWarmPoolFloor: 1
+          maxReplicas: 2
+      "bundle-27":
+        autoscaling:
+          enabled: true
+          minWarmPoolFloor: 1
+          maxReplicas: 2
 
 # Bare-metal vm-image-builder fleet. Disabled in canary: the baked
 # Tart images are global GHCR artifacts, so only the production fleet
@@ -910,13 +930,44 @@ sandboxes:
       value: bare-metal
       effect: NoSchedule
   maxMemoryGiB: 48
+  # The CI-parity `ci` template beside the default, for sessions that ask
+  # for `template: "ci"`. Enabled here first; production followed once a ci
+  # session ran here.
+  ciTemplate:
+    enabled: true
+  # Firecracker in its own vmm container (step 2a of seamless daemon
+  # restarts), after qualifying on staging.
+  vmm:
+    enabled: true
+    # In-place daemon upgrades (step 2b), qualified on staging.
+    inPlaceUpgrades: true
+    # vmm holds Firecracker under the running VMs; moving it replaces the
+    # daemon Pod and pauses its sandboxes, so it moves only on purpose.
+    image:
+      tag: sha-424ca4b74de3
   # Two `linux` Orbs (38 GiB each with the 20 GiB rootfs) next to the
   # checkout workspaces, on the runner node's ~410 GiB data disk.
-  diskGiB: 100
+  diskGiB: 130
   checkoutWorkspacesGiB: 10
+  # Rollout of session cache drives: copies of CI cache volumes on this one
+  # node, attached to template creates without a cold boot.
+  cacheImagesGiB: 30
+  cacheDriveInTemplate: true
+  # Memory bursting: guests return the memory they free (and, once idle,
+  # their page cache) to the host, and pauses punch zeros out of images.
+  balloonFreePageReporting: true
+  # Pauses of a VM restored from its own memory image write only the pages
+  # it changed, merged onto a clone of that image.
+  diffSnapshots: true
+  # New sandboxes run the guest binaries from the template's read-only tools
+  # drive instead of its rootfs (custom images, step 2). Canary first.
+  toolsDrive: true
   # Short so canary exercises archive and restore through the in-rack store
   # within an hour of a pause.
   archiveAfterHours: 1
+  # Upload a paused Orb's archive after 15 idle minutes and keep its jail as
+  # a cache that disk pressure, CI or a placement drops instead of uploading.
+  archiveCacheAfterMinutes: 15
   networkPolicy:
     # Amp Orb archives go to the in-rack shard-storage release.
     archiveStoreEgress: true
@@ -924,6 +975,10 @@ sandboxes:
 # Kata Containers + QEMU runtime for the Linux runner microVM pool.
 kataContainers:
   enabled: true
+  # Exclusive-CPU Pods' host cgroup is their budget plus this, so it must
+  # cover Kata's 2 GiB guest base plus QEMU's page tables and slab.
+  podFixed:
+    memory: "3584Mi"
 
 runnersController:
   features:
@@ -1010,11 +1065,13 @@ ampOrbProvider:
   enabled: true
   url: https://canary.tuist.dev
 
-# A copy of every error from the server's web instances and Kura to Pulse,
+# A copy of every error from the server (web, processor and registry sync
+# pods), the registry and Kura to Pulse,
 # beside their primary DSN, to compare the two (sentryPulse in values.yaml).
 # Needs PULSE_SENTRY_WRITER/password in this vault and canary in the Pulse
 # chart's sentryWriter.environments.
 sentryPulse:
   services:
     server: true
+    registry: true
     kura: true

@@ -15,6 +15,11 @@ on:
       - cli/Sources/TuistServer/OpenAPI/server.yml
       - .github/workflows/android.yml
   merge_group:
+  # Nightly, every unit test of main's head runs, so coverage-based selection on main and pull
+  # requests has a baseline at most a day old. `--rerun` executes the test task even when it is
+  # up to date or cached: a restored test task runs no test, which would make the run partial.
+  schedule:
+    - cron: "15 4 * * *"
 
 concurrency:
   group: android-${{ github.head_ref || github.run_id }}
@@ -34,13 +39,9 @@ defaults:
     working-directory: android
 
 jobs:
-  # All android jobs stay on GitHub-hosted runners: gradle needs the
-  # Android SDK (ANDROID_HOME), which the hosted image pre-installs but
-  # the in-house tuist-linux runner image does not. Moving them onto
-  # the fleet needs the SDK baked into that image first.
   test:
     name: Test
-    runs-on: ubuntu-latest
+    runs-on: tuist-linux-large
     timeout-minutes: 15
     permissions:
       contents: read
@@ -62,9 +63,12 @@ jobs:
           cache: "false"
       - name: Authenticate with Tuist
         run: tuist auth login
-      # settings.gradle.kts turns coverage on, so the unit tests report it to tuist/android.
+      # settings.gradle.kts turns coverage and coverage-based selection on, so the unit tests
+      # report their coverage to tuist/android.
       - id: test
-        run: ./gradlew testDebugUnitTest assembleDebugAndroidTest
+        env:
+          TUIST_TEST_SELECTIVE_TESTING: ${{ github.event_name == 'schedule' && 'false' || '' }}
+        run: ./gradlew testDebugUnitTest ${{ github.event_name == 'schedule' && '--rerun' || '' }} assembleDebugAndroidTest
       # Tells the server the commit's coverage is all in once the run reported,
       # failing tests included. A failed signal leaves the commit in progress
       # without turning the run red.
@@ -91,13 +95,14 @@ jobs:
 
   build:
     name: Build
-    runs-on: ubuntu-latest
+    runs-on: tuist-linux-large
     timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
     if: |
       github.repository == 'tuist/tuist' &&
+      github.event_name != 'schedule' &&
       (github.event.pull_request.draft == false || github.event_name != 'pull_request') &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork != true)
     steps:

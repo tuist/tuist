@@ -9,6 +9,7 @@ defmodule Tuist.Kura.PlacerClaims do
 
   alias Tuist.Accounts.Account
   alias Tuist.Kura.AccountPolicies
+  alias Tuist.Kura.ClaimCeiling
   alias Tuist.Kura.PlacerClaim
   alias Tuist.Kura.Regions
   alias Tuist.Kura.Server
@@ -114,6 +115,39 @@ defmodule Tuist.Kura.PlacerClaims do
     )
     |> case do
       {:ok, _claim} -> :ok
+      {:error, changeset} -> {:error, changeset}
+    end
+  end
+
+  @doc """
+  The ceiling staff set for each account, by account id, for the accounts that
+  have one (see `Tuist.Kura.ClaimCeiling`). An absent account grows to its
+  plan's ceiling.
+  """
+  def ceilings(account_ids) do
+    ClaimCeiling
+    |> where([ceiling], ceiling.account_id in ^account_ids)
+    |> select([ceiling], {ceiling.account_id, ceiling.ceiling})
+    |> Repo.all()
+    |> Map.new()
+  end
+
+  @doc """
+  Sets how far sizing may grow the account's claim, or with `nil` hands the
+  ceiling back to its plan. Leaves the sized claim and its evidence window
+  alone: the next sweep grows the account if its rollups already ask for it.
+  """
+  def put_ceiling(%Account{id: account_id}, nil) do
+    Repo.delete_all(where(ClaimCeiling, [ceiling], ceiling.account_id == ^account_id))
+    :ok
+  end
+
+  def put_ceiling(%Account{id: account_id}, ceiling) when is_binary(ceiling) do
+    %ClaimCeiling{}
+    |> ClaimCeiling.changeset(%{account_id: account_id, ceiling: ceiling})
+    |> Repo.insert(on_conflict: {:replace, [:ceiling, :updated_at]}, conflict_target: :account_id)
+    |> case do
+      {:ok, _ceiling} -> :ok
       {:error, changeset} -> {:error, changeset}
     end
   end

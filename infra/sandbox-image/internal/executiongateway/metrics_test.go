@@ -2,6 +2,7 @@ package executiongateway
 
 import (
 	"bytes"
+	"encoding/base64"
 	"log"
 	"net/http"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	dto "github.com/prometheus/client_model/go"
+	rpc "google.golang.org/genproto/googleapis/rpc/status"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -40,26 +43,73 @@ func TestExecutionsAreCountedByPathAndStatus(t *testing.T) {
 	}
 }
 
+// An executor that gives up at its session deadline answers a completed
+// operation whose response alone carries DEADLINE_EXCEEDED, so the Execute call
+// counts as OK; a command killed at its timeout still returns a result.
+func TestActionsTheExecutorGaveUpOnAreCounted(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		response *re.ExecuteResponse
+		counted  float64
+	}{
+		{"deadline without a result", &re.ExecuteResponse{Status: &rpc.Status{Code: int32(codes.DeadlineExceeded), Message: "DeadlineExceeded"}}, 1},
+		{"command timed out", &re.ExecuteResponse{Status: &rpc.Status{}, Result: &re.ActionResult{ExitCode: 124}}, 0},
+		{"other failure without a result", &re.ExecuteResponse{Status: &rpc.Status{Code: int32(codes.Unavailable)}}, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			b, _ := proto.Marshal(test.response)
+			g := New("https://control.example")
+			client, _ := gatewayWith(t, g, func(*http.Request) (*http.Response, error) {
+				return response(202, `{"id":"`+id+`","state":"completed","done":true,"response":"`+base64.StdEncoding.EncodeToString(b)+`"}`), nil
+			})
+			stream, err := client.Execute(authenticated(), &re.ExecuteRequest{InstanceName: "app", ActionDigest: &re.Digest{Hash: strings.Repeat("a", 64), SizeBytes: 5}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if finished, err := stream.Recv(); err != nil || !finished.Done {
+				t.Fatalf("completion: %v %v", finished, err)
+			}
+			if n := testutil.ToFloat64(g.metrics.deadlines); n != test.counted {
+				t.Fatalf("%v actions counted as given up; want %v", n, test.counted)
+			}
+		})
+	}
+}
+
 func TestPrefetchesAreCountedByHowTheInputsWereRead(t *testing.T) {
 	for _, test := range []struct {
 		name  string
 		store *blobStore
+		// dropAction removes the action from the cache before the prefetch.
+		dropAction bool
 	}{
-		{"inputs", &blobStore{blobs: map[string][]byte{}, tree: true, inputs: true}},
-		{"tree", &blobStore{blobs: map[string][]byte{}, tree: true}},
-		{"walk", &blobStore{blobs: map[string][]byte{}}},
+		{"inputs", &blobStore{blobs: map[string][]byte{}, tree: true, inputs: true}, false},
+		{"tree", &blobStore{blobs: map[string][]byte{}, tree: true}, false},
+		{"walk", &blobStore{blobs: map[string][]byte{}}, false},
+		{"timeout", &blobStore{blobs: map[string][]byte{}, inputs: true, delay: time.Minute}, false},
+		{"missing", &blobStore{blobs: map[string][]byte{}, inputs: true}, true},
+		{"failed", &blobStore{blobs: map[string][]byte{}, inputs: true, fail: true}, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			prefetch, _, g := prefetchLab(t, test.store)
+			prefetch, digests, g := prefetchLab(t, test.store)
+			if test.dropAction {
+				delete(test.store.blobs, digests[0].Hash)
+			}
 			prefetch()
 			if n := testutil.ToFloat64(g.metrics.prefetches.WithLabelValues(test.name)); n != 1 {
 				t.Fatalf("%v prefetches counted as %s", n, test.name)
+			}
+			if n := testutil.CollectAndCount(g.metrics.prefetchDuration); n != 1 {
+				t.Fatalf("%d prefetch duration series; want one, for %s", n, test.name)
 			}
 		})
 	}
 }
 
 func TestExecutedActionPhasesAreAttributed(t *testing.T) {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
 	m := newMetrics(prometheus.NewRegistry())
 	at := func(s float64) *timestamppb.Timestamp {
 		return timestamppb.New(time.Unix(1_000, 0).Add(time.Duration(s * float64(time.Second))))
@@ -73,8 +123,11 @@ func TestExecutedActionPhasesAreAttributed(t *testing.T) {
 		ExecutionCompletedTimestamp:    at(176),
 		OutputUploadStartTimestamp:     at(177),
 		OutputUploadCompletedTimestamp: at(176), // reversed: skipped
-	})
-	m.observePhases(nil)
+	}, map[string]int64{"vm_preparing": 1500, "account_limit": 500})
+	m.observePhases(nil, nil)
+	if got, want := strings.TrimSpace(out.String()), "waits=account_limit:500,vm_preparing:1500"; !strings.HasSuffix(got, want) {
+		t.Fatalf("phase line %q; want it to end with %q", got, want)
+	}
 
 	for phase, want := range map[string]float64{"queued": 2, "input_fetch": 170, "execution": 3.5} {
 		var metric dto.Metric
@@ -105,7 +158,7 @@ func TestPhaseLogIncludesCASReadsOnlyForSlowInputFetches(t *testing.T) {
 		newMetrics(prometheus.NewRegistry()).observePhases(&re.ExecutedActionMetadata{
 			InputFetchStartTimestamp: timestamppb.New(start), InputFetchCompletedTimestamp: timestamppb.New(start.Add(fetch)),
 			AuxiliaryMetadata: []*anypb.Any{otherAny, readsAny},
-		})
+		}, nil)
 		line := strings.TrimSpace(out.String())
 		_, suffix, logged := strings.Cut(line, " cas_reads=")
 		if slow := fetch >= slowInputFetch; logged != slow {

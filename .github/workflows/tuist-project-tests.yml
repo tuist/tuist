@@ -16,18 +16,24 @@ name: tuist/tuist Tests
 #   full runs or the pull request's earlier ones (all record per-target
 #   coverage evidence). A new push cancels the run in progress, so a superseded
 #   commit is never signalled.
-# - Pushes to main: every test runs in full (`--no-selective-testing`).
-#   `tuist cache` warms the coverage variant first, then the unit and app tests
-#   run against that warm, and `tuist coverage complete` follows when both
-#   passed and acceptance, which runs alongside the warm, has reported. Every
-#   merge runs on its own, so every merge is measured; the full runs hold two
-#   macOS runners for up to two hours.
+# - Pushes to main: unit, app and acceptance tests run selectively, like a
+#   pull request, against the nightly full run's checkpoint. `tuist cache`
+#   warms the coverage variant first, then the unit and app tests run against
+#   that warm, and `tuist coverage complete` follows when both passed and
+#   acceptance, which runs alongside the warm, has reported. A run in progress
+#   finishes, and only the newest push waits behind it: the pushes in between
+#   are never run, and their changes are in the next run's diff.
+# - Nightly, off the macOS peak: every test of main's head runs in full
+#   (`--no-selective-testing`), so coverage-based selection has a checkpoint
+#   at most a day old. The full runs hold two macOS runners for up to two hours.
 #
 # Nothing in a deploy or release waits on this workflow. The checkout is the
 # default one, so every job resolves the same commit: on main the pushed commit,
 # on a pull request the run's merge commit (GITHUB_SHA), since the depth-1
 # checkout hides its parents and the CLI can't read the head from HEAD^2.
 on:
+  schedule:
+    - cron: "0 3 * * *"
   push:
     branches:
       - main
@@ -90,8 +96,7 @@ permissions:
 
 env:
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
-  TUIST_GITHUB_TOKEN: ${{ secrets.TUIST_CLI_GITHUB_TOKEN }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
   TUIST_ENABLE_CACHING: ${{ github.event.pull_request.head.repo.fork != true }}
   # Forks don't authenticate, so their coverage could never be uploaded; this
   # skips the export too. Any value overrides Tuist.swift, and an empty one reads
@@ -102,8 +107,8 @@ env:
   TUIST_DEV_INSTANCE: "1"
 
 concurrency:
-  group: tuist-project-tests-${{ github.head_ref || github.run_id }}
-  cancel-in-progress: true
+  group: tuist-project-tests-${{ github.head_ref || format('{0}-{1}', github.ref, github.event_name) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   acceptance-scope:
@@ -146,10 +151,11 @@ jobs:
                   ...context.repo, pull_number,
                 });
                 const translation = path => [
-                  /^\.glossia\/.*\.lock$/,
+                  /^\.(?:10n|glossia)\/.*\.lock$/,
                   /^app\/Resources\/[^/]+\/(?!en\.lproj\/)[^/]+\.lproj\/[^/]+\.strings(dict)?$/,
                   /^server\/priv\/gettext\/(?!en\/)[^/]+\/LC_MESSAGES\/[^/]+\.po$/,
                   /^server\/priv\/docs\/(?!en\/)[^/]+\/.*\.md$/,
+                  /^server\/priv\/docs\/strings\/(?!en\.json$)[^/]+\.json$/,
                   /^android\/app\/src\/main\/res\/values-[^/]+\/strings\.xml$/,
                 ].some(pattern => pattern.test(path));
                 required = !(
@@ -167,21 +173,32 @@ jobs:
 
   cache:
     name: Cache
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
-    if: github.repository == 'tuist/tuist' && github.event_name == 'push'
+    if: github.repository == 'tuist/tuist' && github.event_name != 'pull_request'
     env:
       TUIST_EE: "1"
     steps:
+      # TuistCacheEE is private: a read-only Tuist CI App token checks out
+      # this repository and clones the submodule.
+      - id: ee-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TUIST_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TUIST_CI_APP_PRIVATE_KEY }}
+          repositories: tuist,TuistCacheEE
+          permission-contents: read
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
+          token: ${{ steps.ee-token.outputs.token }}
       - uses: tuist/xcode-cache@v1
       - uses: tuist/module-cache@v1
       - name: Initialize TuistCacheEE submodule
+        env:
+          TUIST_GITHUB_TOKEN: ${{ steps.ee-token.outputs.token }}
         run: bash mise/tasks/cli/ee.sh
       - uses: ./.github/actions/mise
         with:
@@ -212,30 +229,42 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Selective on pull requests; in full on main, after the warm. A failed warm
-  # doesn't stop the full run: it builds what the cache lacks from source.
+  # In full nightly, selective otherwise; on main after the warm. A failed warm
+  # doesn't stop the run: it builds what the cache lacks from source.
   unit-tests:
     name: Unit Tests
     needs: cache
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 120
     permissions:
       contents: read
       id-token: write
     if: >-
       !cancelled() && github.repository == 'tuist/tuist' &&
-      (github.event_name == 'push' || github.event.pull_request.draft == false)
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     env:
       TUIST_EE: ${{ github.event.pull_request.head.repo.fork != true && '1' || '' }}
-      SELECTIVE_TESTING: ${{ github.event_name == 'push' && '--no-selective-testing' || '' }}
+      SELECTIVE_TESTING: ${{ github.event_name == 'schedule' && '--no-selective-testing' || '' }}
     steps:
+      # TuistCacheEE is private: a read-only Tuist CI App token checks out
+      # this repository and clones the submodule. Forks get no secrets and skip both.
+      - id: ee-token
+        if: github.event.pull_request.head.repo.fork != true
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TUIST_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TUIST_CI_APP_PRIVATE_KEY }}
+          repositories: tuist,TuistCacheEE
+          permission-contents: read
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
+          token: ${{ steps.ee-token.outputs.token || github.token }}
       - uses: tuist/xcode-cache@v1
       - uses: tuist/module-cache@v1
       - name: Initialize TuistCacheEE submodule
         if: github.event.pull_request.head.repo.fork != true
+        env:
+          TUIST_GITHUB_TOKEN: ${{ steps.ee-token.outputs.token }}
         run: bash mise/tasks/cli/ee.sh
       - uses: ./.github/actions/mise
         with:
@@ -269,6 +298,12 @@ jobs:
           bash cli/Tests/Fixtures/ProcessSchemeIntegration/test.sh
       - name: Install loopback TLS test dependency
         run: brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+      # Installing Rust unlocked rewrites mise.lock, which doesn't change the
+      # measured code but would make the CLI report the run from a dirty
+      # checkout and the server leave its coverage out of the commit. Git is
+      # told to ignore it, as server.yml does for its coverage shards.
+      - name: Ignore lockfile changes for coverage
+        run: git update-index --assume-unchanged mise.lock
       # The scheme leaves its test action's coverage unset, so it follows
       # Tuist.swift's `coverage` option. The CLI makes the coverage counters atomic itself
       # (`AtomicCoverageCounters`): tests run in parallel in one process, and plain
@@ -283,17 +318,17 @@ jobs:
   app-tests:
     name: App Tests
     needs: cache
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
     if: >-
       !cancelled() && github.repository == 'tuist/tuist' &&
-      (github.event_name == 'push' || github.event.pull_request.draft == false)
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     env:
-      MISE_GITHUB_TOKEN: ${{ secrets.TUIST_APP_GITHUB_TOKEN || github.token }}
-      SELECTIVE_TESTING: ${{ github.event_name == 'push' && '--no-selective-testing' || '' }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      SELECTIVE_TESTING: ${{ github.event_name == 'schedule' && '--no-selective-testing' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: tuist/xcode-cache@v1
@@ -326,11 +361,24 @@ jobs:
       # while XCTest stays parallel.
       - name: Run tests
         run: tuist test TuistApp ${SELECTIVE_TESTING:+"$SELECTIVE_TESTING"} -- -retry-tests-on-failure -test-iterations 4 -parallel-testing-enabled NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+      # Renders the iOS app's SwiftUI previews (tuist/snapshots) and uploads them to Tuist
+      # Snapshots, which `tuist test` does by itself in CI. Main's runs are the baseline; on a
+      # pull request, changed previews fail this step until they are approved on the
+      # `tuist/snapshots (TuistAppSnapshots)` check or in the dashboard.
+      - name: Run snapshot tests
+        if: ${{ !cancelled() && github.event.pull_request.head.repo.fork != true }}
+        # Snapshots render at the simulator's screen size, so every run must use the same
+        # device: without --device, tuist test takes whichever one it finds first, which
+        # differs between runners. This picks the first available iPhone by name.
+        run: |
+          device=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS-")) | .value[].name | select(startswith("iPhone "))] | unique | first')
+          echo "Rendering snapshots on: $device"
+          tuist test TuistAppSnapshots --platform iOS --device "$device" ${SELECTIVE_TESTING:+"$SELECTIVE_TESTING"} -- CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
 
   acceptance-tests-build:
     name: Build Acceptance Tests
     needs: acceptance-scope
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 90
     permissions:
       contents: read
@@ -343,16 +391,27 @@ jobs:
       github.event.pull_request.head.repo.fork != true
     env:
       TUIST_EE: "1"
-      SELECTIVE_TESTING: ${{ github.event_name == 'push' && '--no-selective-testing' || '' }}
+      SELECTIVE_TESTING: ${{ github.event_name == 'schedule' && '--no-selective-testing' || '' }}
     outputs:
       matrix: ${{ steps.shard.outputs.matrix }}
     steps:
+      # TuistCacheEE is private: a read-only Tuist CI App token checks out
+      # this repository and clones the submodule.
+      - id: ee-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TUIST_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TUIST_CI_APP_PRIVATE_KEY }}
+          repositories: tuist,TuistCacheEE
+          permission-contents: read
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
+          token: ${{ steps.ee-token.outputs.token }}
       - uses: tuist/xcode-cache@v1
       - uses: tuist/module-cache@v1
       - name: Initialize TuistCacheEE submodule
+        env:
+          TUIST_GITHUB_TOKEN: ${{ steps.ee-token.outputs.token }}
         run: bash mise/tasks/cli/ee.sh
       - uses: ./.github/actions/mise
         with:
@@ -380,7 +439,7 @@ jobs:
 
   acceptance-tests:
     name: Acceptance Tests
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 60
     needs: acceptance-tests-build
     permissions:
@@ -393,12 +452,23 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.acceptance-tests-build.outputs.matrix) }}
     steps:
+      # TuistCacheEE is private: a read-only Tuist CI App token checks out
+      # this repository and clones the submodule.
+      - id: ee-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TUIST_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TUIST_CI_APP_PRIVATE_KEY }}
+          repositories: tuist,TuistCacheEE
+          permission-contents: read
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
+          token: ${{ steps.ee-token.outputs.token }}
       - uses: tuist/xcode-cache@v1
       - uses: tuist/module-cache@v1
       - name: Initialize TuistCacheEE submodule
+        env:
+          TUIST_GITHUB_TOKEN: ${{ steps.ee-token.outputs.token }}
         run: bash mise/tasks/cli/ee.sh
       - uses: ./.github/actions/mise
         with:
@@ -467,18 +537,30 @@ jobs:
       # xcodebuild, so parallel runners also multiplied compiler processes: uncapped on a 6-core
       # runner that reached 78 concurrent swift-frontend processes
       # (https://github.com/tuist/tuist/issues/12512).
+      # Like the unit tests: the unlocked Rust install above rewrites mise.lock.
+      - name: Ignore lockfile changes for coverage
+        run: git update-index --assume-unchanged mise.lock
       - name: Run shard ${{ matrix.shard }}
         run: tuist test --without-building --platform macOS --shard-reference "$TUIST_ACCEPTANCE_SHARD_REFERENCE" TuistAcceptanceTests -- -retry-tests-on-failure -test-iterations 2 -parallel-testing-enabled NO
         env:
+          # xcodebuild hands TEST_RUNNER_-prefixed variables to the test process
+          # without the prefix, at test time, so they stay out of the xctestrun.
+          TEST_RUNNER_TUIST_AUTH_EMAIL: ${{ secrets.TUIST_CANARY_ACCEPTANCE_EMAIL }}
+          TEST_RUNNER_TUIST_AUTH_PASSWORD: ${{ secrets.TUIST_CANARY_ACCEPTANCE_PASSWORD }}
           TUIST_SHARD_INDEX: ${{ matrix.shard }}
           TUIST_ACCEPTANCE_SHARD_REFERENCE: github-${{ github.run_id }}-${{ github.sha }}
+      # The CLI logs how it fetched the shard's test products at debug level only,
+      # so users never see it. Surface it here to compare shard stores and racks.
+      - name: Shard fetch timings
+        if: always()
+        run: grep -h "test products artifact(s)" ~/.local/state/tuist/sessions/*/logs.txt || true
 
   # Forks don't check out the EE submodule, so the suite that needs the
   # cas-plugin isn't in the scheme there, and they don't authenticate.
   acceptance-tests-fork:
     name: Acceptance Tests (Fork)
     needs: acceptance-scope
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 60
     if: >-
       !cancelled() && needs.acceptance-scope.outputs.required != 'false' &&
@@ -511,6 +593,9 @@ jobs:
           security unlock-keychain -p $KEYCHAIN_PASSWORD $KEYCHAIN_PATH
       - name: Run tests
         run: tuist test --platform macOS TuistAcceptanceTests -- -retry-tests-on-failure -test-iterations 2
+        env:
+          # Forks get no secrets, so the tests that sign in to canary are cancelled.
+          TEST_RUNNER_TUIST_ACCEPTANCE_SKIP_CANARY: "1"
 
   # Compiles the coverage-based test selection acceptance tests without running
   # them: canary doesn't serve the selection endpoints yet, so they can't join
@@ -519,7 +604,7 @@ jobs:
   coverage-selection-acceptance-tests-build:
     name: Build Coverage Selection Acceptance Tests
     needs: acceptance-scope
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 60
     permissions:
       contents: read
@@ -532,12 +617,23 @@ jobs:
     env:
       TUIST_EE: "1"
     steps:
+      # TuistCacheEE is private: a read-only Tuist CI App token checks out
+      # this repository and clones the submodule.
+      - id: ee-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TUIST_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TUIST_CI_APP_PRIVATE_KEY }}
+          repositories: tuist,TuistCacheEE
+          permission-contents: read
       - uses: actions/checkout@v4
         with:
-          token: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
+          token: ${{ steps.ee-token.outputs.token }}
       - uses: tuist/xcode-cache@v1
       - uses: tuist/module-cache@v1
       - name: Initialize TuistCacheEE submodule
+        env:
+          TUIST_GITHUB_TOKEN: ${{ steps.ee-token.outputs.token }}
         run: bash mise/tasks/cli/ee.sh
       - uses: ./.github/actions/mise
         with:
@@ -565,13 +661,15 @@ jobs:
   # Only a complete commit joins the coverage trend, and pull request gates wait
   # for it. On a pull request it follows the unit, app and acceptance tests
   # whatever they concluded (a fork's runs report nothing, so it has nothing to
-  # complete); on main only when both full runs passed, after acceptance has
+  # complete); on main only when unit and app passed, after acceptance has
   # reported. A CLI release older than `tuist coverage complete` skips the
-  # signal, and the commit stays in progress.
+  # signal, and the commit stays in progress. It only calls the server, so it
+  # runs on Linux and keeps a macOS slot free at peak; the Linux CLI reads
+  # tuist.toml, not Tuist.swift, so the project's handle is passed explicitly.
   coverage-complete:
     name: Complete Coverage
     needs: [unit-tests, app-tests, acceptance-tests]
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-linux
     timeout-minutes: 15
     permissions:
       contents: read
@@ -581,7 +679,7 @@ jobs:
         (github.event_name == 'pull_request' &&
           github.event.pull_request.draft == false &&
           github.event.pull_request.head.repo.fork != true) ||
-        (github.event_name == 'push' &&
+        (github.event_name != 'pull_request' &&
           needs.unit-tests.result == 'success' &&
           needs.app-tests.result == 'success')
       )
@@ -601,7 +699,7 @@ jobs:
         run: |
           help=$(tuist coverage complete --help 2>/dev/null || true)
           if grep -qE "^USAGE: tuist coverage complete( |$)" <<< "$help"; then
-            tuist coverage complete
+            tuist coverage complete --full-handle tuist/tuist
           else
             echo "::notice::$(tuist version) has no 'tuist coverage complete'; the commit stays in progress until a release with it is pinned."
           fi

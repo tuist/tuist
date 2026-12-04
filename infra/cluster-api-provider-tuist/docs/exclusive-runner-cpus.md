@@ -11,12 +11,18 @@ and the Firecracker guests it runs included, shares the cores left over.
 - `cpuManagerPolicy: static` with `full-pcpus-only: "true"`. A request that is
   not a multiple of the SMT level (2 on these boxes) is rejected at admission
   with `SMTAlignmentError`.
-- `reservedSystemCPUs` is cpu0 and its hyperthread sibling, read from
+- `reservedSystemCPUs` is cpu0 alone. It replaces the 500m + 500m CPU
+  reservation, so allocatable CPU stays 31 on a 32-thread box. The kubelet
+  counts every core with a reserved thread as reserved
+  (`reservedPhysicalCPUs` in the static policy), so cpu0's sibling never goes
+  to an exclusive Pod and stays in the shared pool. Exclusive Pods can take
+  the other 15 whole cores (30 CPUs), which a 16 vCPU runner on 15 dedicated
+  cores needs; reserving the whole core left allocatable at 30, too little
+  for 15 cores beside the shared Pods. The runners-controller reads live
+  allocatable for its shape caps, so nothing there changes.
+- `system.slice` is pinned to cpu0's whole core, read from
   `/sys/devices/system/cpu/cpu0/topology/thread_siblings_list` on the host
-  (`0,16` on a Ryzen 9950X). It replaces the 500m + 500m CPU reservation, so
-  allocatable CPU goes from 31 to 30 on a 32-thread box. The runners-controller
-  reads live allocatable for its shape caps, so nothing there changes.
-- `system.slice` is pinned to the reserved core (`systemctl set-property
+  (`0,16` on a Ryzen 9950X) (`systemctl set-property
   system.slice AllowedCPUs=...`), so kubelet, containerd and sshd stay off the
   cores Pods get. The reserved core stays in the shared pool.
 - This depends on Kata's `sandbox_cgroup_only = true`
@@ -47,7 +53,7 @@ need `/elevate` (see `infra/AGENTS.md`, "Cluster access for agents").
    minutes the controller re-pushes, finds no checkpoint, writes the static
    config, pins `system.slice` and restarts kubelet.
 4. Check `sudo cat /var/lib/kubelet/cpu_manager_state` shows
-   `"policyName":"static"` and the node reports 30 allocatable CPUs, then
+   `"policyName":"static"` and the node reports 31 allocatable CPUs, then
    uncordon it.
 
 Reprovisioning a box does the same, since a fresh join has no checkpoint.
@@ -109,11 +115,18 @@ Cordon it first and wait until its runner Pods are gone: the runners-controller
 retires idle ones, and claimed jobs finish. That covers a manual
 `systemctl restart kubelet`, a reboot, and any change to the kubelet config.
 The drift loop (`kubelet_config_drift.go`) re-pushes a changed config and
-restarts the kubelet on every Ready node, so it holds the re-push while a
-runner Pod with a Pod-level CPU budget is on the node and logs `holding kubelet
-config re-push`. Such a node keeps its old config, and its
-`tuist.dev/kubelet-config-hash` annotation, until it is cordoned and empty; the
-re-push then lands within 10 minutes, and you uncordon it.
+restarts the kubelet, so on Kata runner hosts it drains each box first, a few at
+a time, without anyone cordoning it. A drifted box takes a rollout slot
+(`tuist.dev/kubelet-config-draining` on the Node), shared with the devmapper
+conversion: at most `--linux-rollout-max-draining` (`macosFleet.linuxRolloutMaxDraining`;
+2 in production) boxes hold one across the cluster. It is cordoned, the
+runners-controller retires its idle runners and its jobs finish, and while any
+runner Pod with a Pod-level CPU budget is left it logs `holding kubelet config
+re-push` and looks again every minute. Once none is, it pushes, stamps
+`tuist.dev/kubelet-config-hash`, gives the slot back and uncordons, unless the box
+was cordoned before the rollout took it. A failed push leaves the box cordoned
+and in its slot, so a bad config stops the rollout at the boxes already holding
+one. Check them with `kubectl get nodes -L tuist.dev/kubelet-config-draining`.
 
 Unattended upgrades were an unplanned source of kubelet restarts. Ubuntu's
 needrestart restarted the kubelet and containerd on a production runner host after a
@@ -152,7 +165,22 @@ A Kata host whose kubelet is v1.36 or newer (`podLevelResourceManagers`) adds:
 
 The CPU manager reads the budget from `.spec.resources` and ignores the
 RuntimeClass overhead (250m, 2560Mi), so the overhead does not stop the Pod
-from getting integer CPUs. A v1.34 kubelet panics on the unknown gate, so the
+from getting integer CPUs. The Pod's host memory cgroup, though, is the budget
+plus that overhead, and the guest alone is the budget plus Kata's 2 GiB. With
+2560Mi a full 16vcpu-32gb guest (33.4 GiB of guest RAM plus about 1 GiB of host
+page tables and slab) hit the cgroup limit, and the host OOM killer stopped
+QEMU mid-job, which GitHub reports as "runner lost communication". The chart
+therefore requires `kataContainers.podFixed.memory` of at least 3584Mi
+whenever a pool is exclusive. That floor is not enough for large guests: the
+guest's kernel memory and virtiofsd's page cache grow with it, and on
+2026-11-19 a full 64 GiB guest under 3584Mi (65.7 GiB of guest RAM, 0.66 GiB
+of kernel memory, 1.1 GiB of dirty and writeback page cache) was OOM-killed
+about 90 s into the probe. So every exclusive pool runs under its own
+`kata-qemu-<size>` RuntimeClass (same handler) whose podFixed is that floor
+plus `kataContainers.exclusivePodFixedMemoryPercent` (4%) of the budget,
+rounded up to 256 MiB: 6400Mi for 64 GiB, 5120Mi for 32 GiB. The scheduler
+and the runners-controller reserve that overhead per Pod, and shared-CPU pools
+keep `kata-qemu`. A v1.34 kubelet panics on the unknown gate, so the
 config is always rendered for the kubelet a node runs: the drift loop uses the
 Node's reported kubelet version, and nodes below v1.36 render and hash exactly
 as before.
@@ -206,7 +234,7 @@ API server). A fresh OVH join installs the kubelet minor of its CAPI Machine's
    `sandboxes: could not move a sandbox off a node CI reclaims` with the
    `sandbox_id` and reason.
 
-3. Check the Node reports the new kubelet version, 30 allocatable CPUs on a
+3. Check the Node reports the new kubelet version, 31 allocatable CPUs on a
    32-thread box, and the `tuist.dev/pod-level-resource-managers` label.
 
 ## Validation on a v1.36 runner node
@@ -250,3 +278,23 @@ turns it on for every Linux pool and shape with an even vCPU count (odd
 shapes such as 1 vCPU keep shared cores). A pool or shape can set
 `exclusiveCPUs` itself. Turn it on only once every box in the fleet carries
 the label, or the opted-in pools only fit on the boxes that do.
+
+### One physical core per vCPU
+
+The CPU manager counts SMT threads, so an exclusive Pod of 4 CPUs gets two
+cores with both threads each. Those threads share execution units: on a
+production 9950X a 4 CPU exclusive runner scored 11.8k in sysbench's
+all-threads run and built Redis in 36 s, against 26.6k and 22.8 s for a
+shared-core runner on a quiet box.
+
+A Linux pool's `guestVCPUs` gives each vCPU a core of its own. Set
+`pod.cpuMilli` to twice the vCPUs (8000 pins four cores) and `guestVCPUs` to
+the vCPUs. Kata still sizes the VM from the budget (1 + 8 vCPUs), and the
+runners-controller appends `maxcpus=<guestVCPUs>` to the guest kernel command
+line, so the guest brings only that many online and the rest stay halted.
+The host scheduler then spreads the busy vCPU threads one per core. On staging
+fw2x7 (9900X) the guest showed `present=0-8 online=0-3` and `nproc=4`, kept
+the others offline through a build, and scored 26.7k against 6.8k for one
+thread. The cost is twice the host threads per runner, which halves how many
+fit on a box, and a 16 vCPU runner needs 16 cores, more than a 9950X box has
+left after its reserved core.

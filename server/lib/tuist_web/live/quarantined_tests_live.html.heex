@@ -33,15 +33,6 @@
     >
       <:actions>
         <.button
-          label={dgettext("dashboard_tests", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel",
-              detail: %{id: "quarantined-tests-analytics-date-range-picker"}
-            )
-          }
-        />
-        <.button
           label={dgettext("dashboard_tests", "Apply")}
           phx-click={
             JS.dispatch("phx:date-picker-apply",
@@ -286,30 +277,24 @@
           }
           secondary_text={dgettext("dashboard_tests", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="last_ran_at"
             label={dgettext("dashboard_tests", "Last run")}
             patch={sort_by_patch(@uri, "last_ran_at")}
-            data-selected={@quarantined_tests_sort_by == "last_ran_at"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@quarantined_tests_sort_by == "last_ran_at"}
+          />
+          <.menu_item
             value="name"
             label={dgettext("dashboard_tests", "Test Case")}
             patch={sort_by_patch(@uri, "name")}
-            data-selected={@quarantined_tests_sort_by == "name"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@quarantined_tests_sort_by == "name"}
+          />
+          <.menu_item
             value="quarantined_at"
             label={dgettext("dashboard_tests", "Quarantined at")}
             patch={sort_by_patch(@uri, "quarantined_at")}
-            data-selected={@quarantined_tests_sort_by == "quarantined_at"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@quarantined_tests_sort_by == "quarantined_at"}
+          />
         </.dropdown>
         <.filter_dropdown
           id="filter-dropdown"

@@ -191,6 +191,43 @@ func TestIsStaleExclusiveCPUs(t *testing.T) {
 	if !isStaleExclusiveCPUs(shared, pool) || isStaleExclusiveCPUs(exclusive, pool) {
 		t.Fatal("with exclusive CPUs on, only the container-level Pod should be stale")
 	}
+
+	exclusive.Annotations = map[string]string{podtemplate.KataKernelParamsAnnotation: "psi=1"}
+	if isStaleExclusiveCPUs(exclusive, pool) {
+		t.Fatal("a Pod built with the pool's kernel params should not be stale")
+	}
+	pool.Spec.GuestVCPUs = 2
+	if !isStaleExclusiveCPUs(exclusive, pool) {
+		t.Fatal("a Pod built before guestVCPUs was set should be stale")
+	}
+	exclusive.Annotations[podtemplate.KataKernelParamsAnnotation] = podtemplate.KataKernelParams(pool)
+	if isStaleExclusiveCPUs(exclusive, pool) {
+		t.Fatal("a Pod built with guestVCPUs should not be stale")
+	}
+}
+
+func TestIsStaleAgentImage(t *testing.T) {
+	pool := newLinuxKataPool("pool", 1, 1)
+	pod := warmLinuxRunnerPod("pod", "image", pool.Name, "")
+	if isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod without an agent is current for a pool without one")
+	}
+	pool.Spec.AgentImage = "agent@sha256:a"
+	if !isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod built before the pool gained an agent image should be stale")
+	}
+	pod.Annotations = map[string]string{podtemplate.AgentImageAnnotation: "agent@sha256:a"}
+	if isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod built with the pool's agent image should not be stale")
+	}
+	pool.Spec.AgentImage = "agent@sha256:b"
+	if !isStaleAgentImage(pod, pool) || !isStaleRunner(pod, pool) {
+		t.Fatal("a Pod built with an older agent image should be stale")
+	}
+	pool.Spec.AgentImage = ""
+	if !isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod with an agent should be stale once the pool drops it")
+	}
 }
 
 func TestPodPhaseReplicaCounts(t *testing.T) {
@@ -2105,6 +2142,32 @@ func TestReconcile_CacheMountRollPreservesClaimedPods(t *testing.T) {
 			if pod.Annotations["tuist.dev/cache-volume-revision"] != podtemplate.CacheVolumeRevision(pool) {
 				t.Fatal("replacement did not get desired cache configuration")
 			}
+		}
+	}
+}
+
+func TestRunnerTerminationOutcome(t *testing.T) {
+	// A macOS guest that never reported its exit code publishes
+	// TartRunExited with code 0; counting that as clean would hide exactly
+	// the runner deaths an image rollout is watched for.
+	for _, tc := range []struct {
+		name string
+		in   *corev1.ContainerStateTerminated
+		want string
+	}{
+		{"no terminated state", nil, "unreported"},
+		{"macOS guest without a report", &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "TartRunExited"}, "unreported"},
+		{"macOS guest reported 0", &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}, "clean"},
+		{"macOS guest reported a failure", &corev1.ContainerStateTerminated{ExitCode: 2, Reason: "Error"}, "error"},
+		{"macOS wedged logd", &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "LogdWedged"}, "logd_wedged"},
+		{"macOS tart run failed", &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "TartRunFailed"}, "tart_failed"},
+		{"Linux clean exit", &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}, "clean"},
+		{"Linux cgroup OOM", &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "OOMKilled"}, "oom_killed"},
+		{"Linux killed by signal", &corev1.ContainerStateTerminated{ExitCode: 137, Signal: 9, Reason: "Error"}, "signal"},
+		{"Linux crash", &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error"}, "error"},
+	} {
+		if got := runnerTerminationOutcome(tc.in); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

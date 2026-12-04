@@ -85,6 +85,9 @@ android {
         unitTests {
             isReturnDefaultValues = true
             isIncludeAndroidResources = true
+            // The JUnit 4 tests run on the JUnit Platform (Vintage engine), where the Tuist plugin
+            // records each test's coverage and leaves out the tests selection skipped.
+            all { it.useJUnitPlatform() }
         }
     }
 
@@ -167,6 +170,8 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.okhttp.tls)
     testImplementation(libs.robolectric)
+    testRuntimeOnly(libs.junit.vintage.engine)
+    testRuntimeOnly(libs.junit.platform.launcher)
 
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation(platform(libs.androidx.compose.bom))

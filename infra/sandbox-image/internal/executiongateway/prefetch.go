@@ -19,8 +19,13 @@ import (
 )
 
 const (
-	endpointTTL     = 5 * time.Minute
-	prefetchTimeout = 50 * time.Millisecond
+	endpointTTL = 5 * time.Minute
+	// The gateway reads from a cache in another datacenter, about 18 ms away,
+	// and Kura walks the input tree level by level before it answers. A
+	// prefetch that runs out of time costs the action this wait, a second read
+	// of the action for its VM size and the VM's own reads of its inputs, so
+	// the deadline covers the cache's slow reads instead of only its median.
+	prefetchTimeout = 200 * time.Millisecond
 	// Reading the action when the prefetch did not, for its VM size: the
 	// delays between attempts (Gateway.ActionReadBudget bounds them all).
 	actionReadBackoff    = 100 * time.Millisecond
@@ -53,6 +58,45 @@ func (g *Gateway) remember(account, project, url string, leases bool) {
 	g.endpoints[account+"/"+project] = endpoint{url: url, expires: time.Now().Add(endpointTTL), leases: leases}
 }
 
+// setSized replaces the project's sized keys with the ones its last
+// capability check listed.
+func (g *Gateway) setSized(account, project string, keys []string) {
+	set := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		set[k] = true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.sized) >= 4096 {
+		clear(g.sized)
+	}
+	g.sized[account+"/"+project] = set
+}
+
+// markSized adds a key the server will size up once it reads the action's
+// record, such as one an OOM kill ended, until the next capability check.
+func (g *Gateway) markSized(account, project, key string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	set := g.sized[account+"/"+project]
+	if set == nil {
+		set = map[string]bool{}
+		g.sized[account+"/"+project] = set
+	}
+	set[key] = true
+}
+
+// isSized reports whether the action runs in more than a default VM, so it
+// must go through the server rather than on a leased default VM.
+func (g *Gateway) isSized(account, project, key string) bool {
+	if key == "" {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.sized[account+"/"+project][key]
+}
+
 func (g *Gateway) leasable(account, project string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -77,30 +121,32 @@ func (g *Gateway) learnEndpoint(ctx context.Context, account, project, auth stri
 	if g.endpoint(account, project) != "" {
 		return nil
 	}
-	op, err := g.call(ctx, http.MethodGet, account, project, "/capabilities", auth, nil)
+	op, err := g.call(ctx, http.MethodGet, account, project, capabilitiesSuffix, auth, nil)
 	if err != nil {
 		return err
 	}
 	g.remember(account, project, op.CASEndpoint, op.Leases)
+	g.setSized(account, project, op.SizedKeys)
 	return nil
 }
 
-// memory returns the VM memory the action asks for, reading the action when
+// memory returns the VM memory the action asks for, and whether it asks with
+// tuist-memory-gb rather than taking the default, reading the action when
 // the prefetch did not. Running an action in a smaller VM than it asked for
 // only fails it, so the size must be read. A cache under load can take longer
 // than any one attempt, and Bazel fails the build after a few quick retries of
 // the call, so a slow or failed read is retried here with backoff for up to
 // ActionReadBudget before the call fails. A missing action runs at the default
 // size, where the VM reports it missing and Bazel uploads it again.
-func (g *Gateway) memory(parent context.Context, account, project, auth string, digest *re.Digest, action *re.Action) (int, error) {
+func (g *Gateway) memory(parent context.Context, account, project, auth string, digest *re.Digest, action *re.Action) (int, bool, error) {
 	if action == nil {
 		url := g.endpoint(account, project)
 		if url == "" {
-			return worker.DefaultMemoryGB, nil
+			return worker.DefaultMemoryGB, false, nil
 		}
 		conn, err := g.conn(url)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		ctx, cancel := context.WithTimeout(parent, g.ActionReadBudget)
 		defer cancel()
@@ -110,19 +156,19 @@ func (g *Gateway) memory(parent context.Context, account, project, auth string, 
 			response, err := cas.BatchReadBlobs(ctx, &re.BatchReadBlobsRequest{InstanceName: project, Digests: []*re.Digest{digest}, DigestFunction: re.DigestFunction_SHA256})
 			if err == nil && len(response.Responses) == 1 {
 				if response.Responses[0].GetStatus().GetCode() == int32(codes.NotFound) {
-					return worker.DefaultMemoryGB, nil
+					return worker.DefaultMemoryGB, false, nil
 				}
 				if matches(response.Responses[0], digest) {
 					action = &re.Action{}
 					if proto.Unmarshal(response.Responses[0].Data, action) != nil {
-						return 0, status.Error(codes.InvalidArgument, "invalid action")
+						return 0, false, status.Error(codes.InvalidArgument, "invalid action")
 					}
 					break
 				}
 			}
 			select {
 			case <-ctx.Done():
-				return 0, status.Error(codes.Unavailable, "reading the action")
+				return 0, false, status.Error(codes.Unavailable, "reading the action")
 			case <-time.After(delay):
 			}
 		}
@@ -137,12 +183,16 @@ func (g *Gateway) memory(parent context.Context, account, project, auth string, 
 // failure leaves the VM to read from the cache itself. It also returns the
 // action when it read it.
 func (g *Gateway) prefetch(parent context.Context, account, project, auth string, action *re.Digest) (encoded string, parsed *re.Action) {
-	result := "skipped"
+	started := time.Now()
+	// failure is what a prefetch that seeded nothing is counted as: the
+	// deadline, a missing action, or any other failure.
+	result, failure := "skipped", "failed"
 	defer func() {
 		if encoded == "" && result != "skipped" {
-			result = "failed"
+			result = failure
 		}
 		g.metrics.prefetches.WithLabelValues(result).Inc()
+		g.metrics.prefetchDuration.WithLabelValues(result).Observe(time.Since(started).Seconds())
 	}()
 	url := g.endpoint(account, project)
 	if url == "" {
@@ -208,6 +258,12 @@ func (g *Gateway) prefetch(parent context.Context, account, project, auth string
 	response, err := cas.BatchReadBlobs(metadata.AppendToOutgoingContext(ctx, actionInputsHeader, actionInputsLimits), &re.BatchReadBlobsRequest{InstanceName: project, Digests: first, DigestFunction: re.DigestFunction_SHA256})
 	var a re.Action
 	if err != nil || len(response.Responses) == 0 || !matches(response.Responses[0], action) || proto.Unmarshal(response.Responses[0].Data, &a) != nil {
+		switch {
+		case status.Code(err) == codes.DeadlineExceeded:
+			failure = "timeout"
+		case err == nil && len(response.Responses) > 0 && response.Responses[0].GetStatus().GetCode() == int32(codes.NotFound):
+			failure = "missing"
+		}
 		return "", nil
 	}
 	seed.Requests = append(seed.Requests, &re.BatchUpdateBlobsRequest_Request{Digest: action, Data: response.Responses[0].Data})

@@ -41,15 +41,13 @@ defmodule TuistWeb.Coverage.Components do
             data-part="search-input"
           />
         </:search>
-        <.dropdown_item
+        <.menu_item
           :for={branch <- @branches}
           value={branch}
           label={branch}
           patch={"?#{@uri.query |> Query.put("branch", branch) |> Query.drop("after") |> Query.drop("before")}"}
-          data-selected={@branch == branch}
-        >
-          <:right_icon :if={@branch == branch}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@branch == branch}
+        />
       </.dropdown>
       <.coverage_period_picker
         id="coverage-date-range-picker"
@@ -184,15 +182,23 @@ defmodule TuistWeb.Coverage.Components do
   end
 
   attr :title, :string, required: true
+  attr :description, :string, default: nil
   attr :get_started_href, :string, default: nil
   attr :image, :string, default: "line_chart", values: ~w(line_chart table)
   attr :rest, :global
+  slot :actions
 
   def coverage_empty(assigns) do
     assigns = assign(assigns, :artwork, empty_artwork(assigns.image))
 
     ~H"""
-    <.empty_card_section title={@title} get_started_href={@get_started_href} {@rest}>
+    <.empty_card_section
+      title={@title}
+      description={@description}
+      get_started_href={@get_started_href}
+      {@rest}
+    >
+      <:actions>{render_slot(@actions)}</:actions>
       <:image>
         <img src={@artwork.light} data-theme="light" loading="lazy" decoding="async" />
         <img src={@artwork.dark} data-theme="dark" loading="lazy" decoding="async" />
@@ -247,9 +253,9 @@ defmodule TuistWeb.Coverage.Components do
   attr :dirty, :boolean, default: false
 
   @doc """
-  Whether a run measured every test (Full) or selective testing left some out
-  (Partial), or, for a run from a dirty checkout, that its coverage was
-  discarded;
+  Whether a run measured every test (Full) or selective testing left some or
+  all of them out (Partial), or, for a run from a dirty checkout, that its
+  coverage was discarded;
   nil for no run.
   """
   def run_kind_cell(assigns) do
@@ -280,7 +286,7 @@ defmodule TuistWeb.Coverage.Components do
           do:
             dgettext(
               "dashboard_tests",
-              "Selective testing, or a filter, left some of the run's tests out, so it measured part of the scheme."
+              "Selective testing, or a filter, left some or all of the run's tests out, so it measured part of the scheme or none of it. Its coverage is only what it ran; the commit's figure carries what it skipped from earlier runs."
             ),
           else:
             dgettext(
@@ -319,8 +325,8 @@ defmodule TuistWeb.Coverage.Components do
 
   @doc """
   Where a coverage page's back button leads when it was opened from another
-  coverage page (the `from` parameter the links out of a branch or a commit
-  carry): that page, named for what it is. Nil when
+  coverage page (the `from` parameter the links out of a branch, a pull
+  request or a commit carry): that page, named for what it is. Nil when
   `from` is missing or points anywhere but the project's coverage pages.
   """
   def back_to(nil, _account_name, _project_name), do: nil
@@ -339,6 +345,8 @@ defmodule TuistWeb.Coverage.Components do
     do: dgettext("dashboard_tests", "Branch %{name}", name: Enum.map_join(branch, "/", &URI.decode/1))
 
   defp back_label(["commits", sha]), do: dgettext("dashboard_tests", "Commit %{name}", name: short_sha(sha))
+  defp back_label(["pulls", number]), do: dgettext("dashboard_tests", "Pull request #%{number}", number: number)
+  defp back_label(["commits"]), do: dgettext("dashboard_tests", "Recent Commits")
   defp back_label(_path), do: dgettext("dashboard_tests", "Code Coverage")
 
   @doc false
@@ -375,6 +383,12 @@ defmodule TuistWeb.Coverage.Components do
         dgettext(
           "dashboard_tests",
           "Some coverage only came from runs on a checkout with uncommitted changes, which don't count, so the actual coverage may be higher."
+        )
+
+      :run_data_unavailable in reasons ->
+        dgettext(
+          "dashboard_tests",
+          "Some of the runs' data couldn't be read in time, so their coverage may be missing and the actual coverage may be higher."
         )
 
       :uninstrumented_code in reasons ->
@@ -713,11 +727,6 @@ defmodule TuistWeb.Coverage.Components do
     >
       <:actions>
         <.button
-          label={dgettext("dashboard_tests", "Cancel")}
-          variant="secondary"
-          phx-click={JS.dispatch("phx:date-picker-cancel", detail: %{id: @id})}
-        />
-        <.button
           label={dgettext("dashboard_tests", "Apply")}
           phx-click={JS.dispatch("phx:date-picker-apply", detail: %{id: @id})}
         />
@@ -738,9 +747,11 @@ defmodule TuistWeb.Coverage.Components do
 
   attr :point_href, :any, default: nil, doc: "The page a chart point opens, from the point; nil when points open nothing."
   attr :covered_lines_note, :string, default: nil, doc: "A sentence the covered lines' description ends with."
+  attr :empty_description, :string, default: nil, doc: "A sentence under the empty state's title."
 
   slot :actions
   slot :details, doc: "Figures shown under the chart."
+  slot :empty_actions, doc: "Links under the empty state's title."
 
   @doc """
   A branch's coverage over the period: its latest measured commit's figure,
@@ -834,9 +845,12 @@ defmodule TuistWeb.Coverage.Components do
               branch: @branch
             )
           }
+          description={@empty_description}
           get_started_href="https://tuist.dev/en/docs/guides/features/test-code-coverage"
           data-part="empty-analytics"
-        />
+        >
+          <:actions>{render_slot(@empty_actions)}</:actions>
+        </.coverage_empty>
       </div>
     </.card>
     """

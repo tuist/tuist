@@ -1,7 +1,7 @@
 # Thin storage handoff
 
 This protocol complements CSI's conservative `ceiling-backed-v1` storage mode.
-It does not enable physical overcommit or positive-fence serving. See
+It does not enable physical overcommit. See
 [storage qualification](../kura-volumes-csi/thin/validation.md) for the current
 rollout decision and measured limits.
 

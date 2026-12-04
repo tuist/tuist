@@ -1,14 +1,14 @@
 defmodule Tuist.Tests.CoverageFile do
   @moduledoc """
   Per-test coverage evidence of a test run (`Tuist.Tests.Coverage.Evidence`):
-  the files, and the lines in them, a `test`, `suite` or `target` scope
-  executed. A run's own per-file coverage is in `Tuist.Tests.CoverageRunFile`;
+  the files, and the lines in them, a `test` or `suite` scope executed
+  (older rows may hold a `target` scope, which nothing reads). A run's own per-file coverage is in `Tuist.Tests.CoverageRunFile`;
   `run` rows here were written before it existed and expire with the file
   retention. The columns are those of the rows' original shape, from any
   build system (`build_system`). `is_test` marks test code (compiled only by test bundles),
   which is kept but left out of every coverage figure. `scope_kind` and
-  `scope_id` say whose coverage the row is: the whole `run`, or a `target`,
-  `suite` or `test` once tests are attributed. `evidence_kind` is `observed`
+  `scope_id` say whose coverage the row is: the whole `run`, or a `suite` or
+  `test` once tests are attributed. `evidence_kind` is `observed`
   for coverage measured in this run, `cached` for a test result a build system
   reused on identical inputs, and `carried` for evidence reused from an earlier
   run. `in_repository` is whether the path is repository-relative and Git

@@ -13,53 +13,43 @@
           data-part="search-input"
         />
       </:search>
-      <.dropdown_item
+      <.menu_item
         value="any"
         label={dgettext("dashboard_tests", "Any")}
         patch={"?#{Query.put(@uri.query, "analytics-test-scheme", "any")}"}
-        data-selected={@analytics_test_scheme == "any"}
-      >
-        <:right_icon :if={@analytics_test_scheme == "any"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@analytics_test_scheme == "any"}
+      />
+      <.menu_item
         :for={test_scheme <- @test_schemes}
         value={test_scheme}
         label={test_scheme}
         patch={"?#{Query.put(@uri.query, "analytics-test-scheme", test_scheme)}"}
-        data-selected={@analytics_test_scheme == test_scheme}
-      >
-        <:right_icon :if={@analytics_test_scheme == test_scheme}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@analytics_test_scheme == test_scheme}
+      />
     </.dropdown>
     <.dropdown
       id="tests-analytics-environment-dropdown"
       label={@analytics_environment_label}
       secondary_text={dgettext("dashboard_tests", "Environment:")}
     >
-      <.dropdown_item
+      <.menu_item
         value="any"
         label={dgettext("dashboard_tests", "Any")}
         patch={"?#{Query.put(@uri.query, "analytics-environment", "any")}"}
-        data-selected={@analytics_environment == "any"}
-      >
-        <:right_icon :if={@analytics_environment == "any"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@analytics_environment == "any"}
+      />
+      <.menu_item
         value="ci"
         label={dgettext("dashboard_tests", "CI")}
         patch={"?#{Query.put(@uri.query, "analytics-environment", "ci")}"}
-        data-selected={@analytics_environment == "ci"}
-      >
-        <:right_icon :if={@analytics_environment == "ci"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@analytics_environment == "ci"}
+      />
+      <.menu_item
         value="local"
         label={dgettext("dashboard_tests", "Local")}
         patch={"?#{Query.put(@uri.query, "analytics-environment", "local")}"}
-        data-selected={@analytics_environment == "local"}
-      >
-        <:right_icon :if={@analytics_environment == "local"}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@analytics_environment == "local"}
+      />
     </.dropdown>
     <.date_picker
       id="tests-analytics-date-range-picker"
@@ -93,15 +83,6 @@
       max={Date.utc_today()}
     >
       <:actions>
-        <.button
-          label={dgettext("dashboard_tests", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel",
-              detail: %{id: "tests-analytics-date-range-picker"}
-            )
-          }
-        />
         <.button
           label={dgettext("dashboard_tests", "Apply")}
           phx-click={
@@ -423,7 +404,12 @@
         value_format="fn:formatMilliseconds"
         url_fn={
           fn point ->
-            ~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-runs/#{point.id}"
+            TestRunLive.href(
+              @selected_account,
+              @selected_project,
+              point.id,
+              @current_path_and_query
+            )
           end
         }
         truncation_title={
@@ -973,8 +959,11 @@
         rows={@recent_test_runs.result |> Enum.reverse() |> Enum.take(7)}
         row_navigate={
           fn test_run ->
-            url(
-              ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{test_run.id}"
+            TestRunLive.href(
+              @selected_project.account,
+              @selected_project,
+              test_run.id,
+              @current_path_and_query
             )
           end
         }

@@ -109,8 +109,9 @@ type RackLinuxHostClusterNetwork struct {
 	// PublicAddress is the site's WAN address. It becomes the Node's
 	// InternalIP, and the host holds it on a dummy interface so the kubelet
 	// and Cilium can bind it. The site's edges forward the cluster's tunnel
-	// (8472/udp), Cilium health (4240/tcp) and kubelet (10250/tcp) ports on
-	// it to Address, from the cluster's nodes only. One host per address.
+	// (8472/udp), WireGuard (51871/udp), Cilium health (4240/tcp) and kubelet
+	// (10250/tcp) ports on it to Address, from the cluster's nodes only. One
+	// host per address.
 	// +kubebuilder:validation:Pattern=`^([0-9]{1,3}\.){3}[0-9]{1,3}$`
 	PublicAddress string `json:"publicAddress"`
 
@@ -255,6 +256,14 @@ type RackLinuxHostStatus struct {
 	// device shows it has run.
 	// +optional
 	Install *RackLinuxHostInstallStatus `json:"install,omitempty"`
+
+	// WANInInstall is whether the host's latest install put its site's WAN in
+	// its netplan, as the first edge of the site with no other edge to go out
+	// through. It outlives Install. Only such an edge keeps the WAN on its first
+	// uplink: an edge installed through another never had it there, and taking
+	// it while the other is briefly off the tailnet cuts this one off.
+	// +optional
+	WANInInstall bool `json:"wanInInstall,omitempty"`
 
 	// Boot is what the site's boot server reports about the published install.
 	// The boot server writes it, and nothing else.

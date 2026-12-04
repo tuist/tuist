@@ -16,7 +16,7 @@ Tuist puede detectar resultados inconsistentes de los tests de Cargo y ayudarte 
 
 ## Cómo funciona la detección de inestabilidad {#how-it-works}
 
-Tuist compara ejecuciones de CI en el mismo commit. Un test que pasa en una ejecución y falla en otra puede marcarse como inestable.
+Tuist compara ejecuciones de CI en el mismo commit. Un test que pasa en una ejecución y falla en otra puede marcarse como inestable. En un sistema de CI que Tuist no reconozca, establece `CI=true` para que sus ejecuciones se cuenten como ejecuciones de CI: consulta <.localized_link href="/guides/features/test-insights/rust#continuous-integration">integración continua</.localized_link>.
 
 Informa cada ejecución mediante el comando habitual:
 
@@ -32,12 +32,12 @@ Cargo no reintenta automáticamente los tests fallidos. Volver a ejecutar un tra
 
 Silencia u omite un test desde su página de detalles, o configura la cuarentena en **Settings → Automations**. La siguiente `tuist cargo test` obtiene el estado actual de cuarentena del proyecto:
 
-- Los tests **Silenciados** siguen ejecutándose e informan sus resultados reales, pero sus fallos no hacen fallar el comando. Otros fallos de tests, errores de compilación, cierres inesperados y resultados incompletos siguen fallando con normalidad.
+- Los tests **Silenciados** siguen ejecutándose e informan de sus resultados reales, pero sus fallos no hacen fallar el comando. Otros fallos de tests, errores de compilación, cierres inesperados y resultados incompletos siguen fallando con normalidad.
 - Los tests **Omitidos** se excluyen de la ejecución y se informan como omisiones en cuarentena. La coincidencia incluye el paquete, el target, la ruta del módulo de Rust y el nombre del test, por lo que tests con nombres similares permanecen independientes.
 
-El silenciamiento conserva los paquetes y las funcionalidades seleccionadas del workspace y ejecuta todos los targets seleccionados incluso después de que falle un target silenciado. La omisión en cuarentena requiere un único paquete seleccionado: usa `tuist cargo test -p store` en lugar de un comando de workspace con varios paquetes. Tuist rechaza la omisión con varios paquetes porque reducir el alcance del comando puede cambiar las funcionalidades unificadas de dependencias de Cargo.
+El silenciamiento preserva los paquetes y las features seleccionadas del workspace, y ejecuta todos los targets seleccionados incluso después de que falle un target silenciado. La cuarentena por omisión requiere un único paquete seleccionado: usa `tuist cargo test -p store` en lugar de un comando de workspace con varios paquetes. Tuist rechaza la omisión con varios paquetes porque restringir el comando puede cambiar las features unificadas de dependencias de Cargo.
 
-La cuarentena también se aplica a <.localized_link href="/guides/features/test-sharding/rust">ejecuciones de Cargo fragmentadas</.localized_link>. Si Tuist no puede obtener el estado, muestra una advertencia y ejecuta sin cuarentena; los fallos no se suprimen. Para ejecutar deliberadamente sin cuarentena:
+La cuarentena también se aplica a <.localized_link href="/guides/features/test-sharding/rust">ejecuciones fragmentadas de Cargo</.localized_link>. Si Tuist no puede obtener el estado, muestra una advertencia y ejecuta sin cuarentena; los fallos no se suprimen. Para ejecutar deliberadamente sin cuarentena:
 
 ```sh
 TUIST_TEST_SKIP_QUARANTINE=1 tuist cargo test --workspace
@@ -51,7 +51,7 @@ TUIST_TEST_SKIP_QUARANTINE=1 tuist cargo test --workspace
 
 ## Pruebas de estrés de nuevos tests {#stress-testing-new-tests}
 
-Tuist no realiza pruebas de estrés de nuevos tests de Cargo. Usa un filtro de tests de Cargo para repetir un test que falla mientras lo investigas:
+Tuist no realiza pruebas de estrés de los nuevos tests de Cargo. Usa un filtro de test de Cargo para repetir un test que falla mientras lo investigas:
 
 ```sh
 tuist cargo test -p store rejects_invalid_token

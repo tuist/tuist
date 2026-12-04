@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -60,11 +61,75 @@ type Service struct {
 	CIStore string
 	// Checkouts is the runner cache's checkout masters, nil without it.
 	Checkouts Checkouts
-	mu        sync.Mutex
-	manager   *Manager
-	capacity  *KubeCapacity
-	ready     bool
-	err       error
+	// PortRelayAddr is where the host listens for port forwards (ports.go)
+	// and PortRelayAdvertised where the server dials it; empty disables them.
+	PortRelayAddr, PortRelayAdvertised string
+	mu                                 sync.Mutex
+	manager                            *Manager
+	capacity                           *KubeCapacity
+	ready                              bool
+	err                                error
+	// conn is the server connection of the control Pod last connected for.
+	// Only Start's loop touches it.
+	conn serverConn
+}
+
+// serverConn is a control Pod's server connection. It outlives its control
+// Pod while a replacement is prepared: preparing the replacement's default
+// template took up to six minutes in the 2026-12-02 12:17 UTC production
+// deploy, and until then the host was disconnected, so the server could
+// reach none of its sandboxes and answered fleet_busy. The old connection
+// keeps the old control's UID, which the new grant does not match, so the
+// server sends it no new sandboxes; it serves the ones on the host.
+type serverConn struct {
+	stop     context.CancelFunc
+	control  string
+	retiring time.Time
+}
+
+const (
+	// retireWithoutControl bounds how long a connection outlives its control
+	// Pod while no replacement exists. A DaemonSet roll creates the
+	// replacement within seconds; a removed control Pod gets none.
+	retireWithoutControl = time.Minute
+	// retireMax bounds how long a connection outlives its control Pod
+	// while a replacement is prepared.
+	retireMax = templatePreparationTimeout
+)
+
+// retireConnection keeps the connection while its control Pod is replaced.
+func (s *Service) retireConnection(now time.Time, reason string) {
+	if s.conn.stop == nil || !s.conn.retiring.IsZero() {
+		return
+	}
+	s.conn.retiring = now
+	slog.Info("keeping the macOS sandbox server connection while its control Pod is replaced", "control", s.conn.control, "reason", reason)
+}
+
+// expireConnection closes a retiring connection past its bounds.
+func (s *Service) expireConnection(now time.Time, haveControl bool) {
+	if s.conn.retiring.IsZero() {
+		return
+	}
+	age := now.Sub(s.conn.retiring)
+	if !haveControl && age >= retireWithoutControl {
+		s.closeConnection("no control Pod replaced it")
+	} else if age >= retireMax {
+		s.closeConnection("its replacement was not ready in time")
+	}
+}
+
+func (s *Service) closeConnection(reason string) {
+	if s.conn.stop == nil {
+		return
+	}
+	s.conn.stop()
+	retiring := time.Duration(0)
+	if !s.conn.retiring.IsZero() {
+		retiring = time.Since(s.conn.retiring)
+	}
+	slog.Info("closed the macOS sandbox server connection", "control", s.conn.control, "reason", reason, "retiring_for", retiring)
+	s.conn = serverConn{}
 }
 
 func (s *Service) NeedLeaderElection() bool { return false }
@@ -103,12 +168,24 @@ func (s *Service) Start(ctx context.Context) error {
 		s.reconcileWarm(reconcileCtx)
 	}()
 	defer func() { stopReconcile(); <-reconcileDone; <-sampleDone; <-warmDone }()
+	if s.PortRelayAddr != "" {
+		l, err := net.Listen("tcp", s.PortRelayAddr)
+		if err != nil {
+			return err
+		}
+		go ServePorts(reconcileCtx, l, func() *Manager {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.manager
+		})
+	}
 	var cancel context.CancelFunc
 	var controlUID string
 	defer func() {
 		if cancel != nil {
 			cancel()
 		}
+		s.closeConnection("the service is stopping")
 	}()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -195,6 +272,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 						*cancel = nil
 					}
 					*controlUID = ""
+					s.retireConnection(time.Now(), "control Pod deleted")
 				}
 				// A control Pod owns only its connection, never a guest. Complete
 				// deletion even when runtime/image preparation never succeeded.
@@ -210,6 +288,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 			control = p
 		}
 	}
+	s.expireConnection(time.Now(), control != nil)
 	// A control Pod is Ready once the host accepts its configuration. Template
 	// preparation can take an hour or wait for disk, and the server learns a
 	// host can place sandboxes from its connection, not from this Pod, so
@@ -265,6 +344,11 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		var cfg Config
 		configData, configErr := os.ReadFile(filepath.Join(s.Root, "config.json"))
 		if control != nil {
+			// The configuration replaced below is the last one this host
+			// served, so its default stays available to prepareDefault.
+			if configErr == nil {
+				rememberDefault(s.Root, configData)
+			}
 			configData, configErr = []byte(control.Annotations[ConfigAnnotation]), nil
 		}
 		if configErr != nil {
@@ -314,7 +398,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		cap := &KubeCapacity{Kube: s.Kube, Node: s.Node, NodeUID: string(node.UID), Namespace: Namespace, ControlUID: controlID}
 		// No template is prepared until a control Pod's preparation below.
 		templates := NewTemplates(nil)
-		m = &Manager{Root: filepath.Join(s.Root, "records"), NodeUID: string(node.UID), Templates: templates, RuntimePath: binary, ToolsPath: s.Tools, Capacity: cap, Checkouts: s.Checkouts, Runtime: &TartRuntime{Client: c, Templates: templates, Tools: s.Tools, CIStore: s.CIStore, Checkouts: s.Checkouts}}
+		m = &Manager{Root: filepath.Join(s.Root, "records"), NodeUID: string(node.UID), Templates: templates, RuntimePath: binary, ToolsPath: s.Tools, Capacity: cap, Checkouts: s.Checkouts, PortRelay: s.PortRelayAdvertised, Runtime: &TartRuntime{Client: c, Templates: templates, Tools: s.Tools, CIStore: s.CIStore, Checkouts: s.Checkouts}}
 		if err = m.Load(ctx); err != nil {
 			return err
 		}
@@ -364,6 +448,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		if *cancel != nil {
 			(*cancel)()
 			*cancel = nil
+			s.retireConnection(time.Now(), "control Pod changed")
 		}
 		*controlUID = ""
 	}
@@ -384,10 +469,9 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		// keeps the host from serving the rest.
 		configured := cfg.templates()
 		tartRuntime, _ := m.Runtime.(*TartRuntime)
+		served := configured[0].Image
 		if tartRuntime != nil {
-			if err = s.withPreparingControl(parent, control, func(prepareCtx context.Context) error {
-				return ensureImage(prepareCtx, tartRuntime.Client, s.CIStore, configured[0].Image)
-			}); err != nil {
+			if served, err = s.prepareDefault(parent, control, tartRuntime, configured[0].Image); err != nil {
 				return err
 			}
 		}
@@ -397,13 +481,24 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		m.Gate.Lock()
 		s.capacity.ControlUID = string(control.UID)
 		// Every name of the default image is ready with it; a runtime
-		// without a store has nothing to prepare.
-		prepared := map[string]string{}
+		// without a store has nothing to prepare. Names of a default the
+		// host could not prepare serve the previous one meanwhile, and move
+		// to the new image once prepareTemplates has it.
+		prepared, previous := map[string]string{}, map[string]string{}
 		var pending []TemplateConfig
 		for _, t := range configured {
-			if tartRuntime == nil || t.Image == configured[0].Image {
+			if image, ok := m.Templates.Image(t.Template); ok {
+				previous[t.Template] = image
+			}
+			switch {
+			case tartRuntime == nil:
 				prepared[t.Template] = t.Image
-			} else {
+			case t.Image == configured[0].Image:
+				prepared[t.Template] = served
+				if served != t.Image {
+					pending = append(pending, t)
+				}
+			default:
 				pending = append(pending, t)
 			}
 		}
@@ -414,7 +509,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		// here, and checkDisk learns it on the next create, resume or save.
 		if tartRuntime != nil {
 			if err = tartRuntime.learnRootDisk(parent); err != nil {
-				slog.Warn("macOS sandbox root disk size unknown", "image", configured[0].Image, "error", err)
+				slog.Warn("macOS sandbox root disk size unknown", "image", served, "error", err)
 			}
 		}
 		// A runtime without a store reports no disk budget, which the server does not budget.
@@ -432,15 +527,23 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 			}
 			return tartRuntime.rootfs.Load()
 		}
-		clientCtx, stop := context.WithCancel(parent)
+		// The template work stops with the control Pod; the connection is
+		// kept until a replacement connects (serverConn).
+		workCtx, stop := context.WithCancel(parent)
 		*cancel = stop
 		*controlUID = string(control.UID)
+		connCtx, stopConn := context.WithCancel(parent)
 		minter := &satoken.ClientMinter{Client: s.Kube, Audiences: []string{"tuist-sandboxes"}, ExpirationSeconds: 600}
 		templates := func() []protocol.TemplateInfo {
 			infos := make([]protocol.TemplateInfo, 0, len(configured))
 			for _, t := range configured {
+				// The tag is the image the template's VMs clone now, which is
+				// the previous default while a new one is prepared.
 				image, ok := m.Templates.Image(t.Template)
-				infos = append(infos, protocol.TemplateInfo{Name: t.Template, Tag: t.Image, Ready: ok && image == t.Image, RootfsBytes: rootfs(), Warm: m.warmShapes(t.Template)})
+				if !ok {
+					image = t.Image
+				}
+				infos = append(infos, protocol.TemplateInfo{Name: t.Template, Tag: image, Ready: ok, RootfsBytes: rootfs(), Warm: m.warmShapes(t.Template)})
 			}
 			return infos
 		}
@@ -458,9 +561,18 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		m.Gate.Lock()
 		m.Emit = client.Emit
 		m.Gate.Unlock()
-		go client.Run(clientCtx)
+		s.closeConnection("control Pod " + string(control.UID) + " connects")
+		s.conn = serverConn{stop: stopConn, control: string(control.UID)}
+		go client.Run(connCtx)
 		if len(pending) > 0 {
-			go s.prepareTemplates(clientCtx, control, tartRuntime, m.Templates, pending)
+			go s.prepareTemplates(workCtx, control, tartRuntime, m.Templates, pending, previous)
+		}
+		if tartRuntime != nil {
+			images := make([]string, 0, len(configured))
+			for _, t := range configured {
+				images = append(images, t.Image)
+			}
+			go m.collectImages(workCtx, tartRuntime, images)
 		}
 	}
 	for i := range pods.Items {
@@ -581,6 +693,7 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 		PartSize   int64                   `json:"part_size"`
 		PartURLs   []string                `json:"part_urls"`
 		Bytes      int64                   `json:"bytes"`
+		Shutdown   bool                    `json:"shutdown"`
 	}
 	if err := json.Unmarshal(cmd.Args, &args); err != nil {
 		return protocol.ErrorResult(cmd.ID, errors.New("invalid command"))
@@ -614,7 +727,7 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 		data = map[string]any{"resident": true, "snapshot_ms": time.Since(started).Milliseconds(), "disks_synced": m.disksSynced(args.SandboxID)}
 	case protocol.OpSaveDisks:
 		var snapshot protocol.DiskSnapshotInfo
-		snapshot, err = m.SaveDisks(ctx, args.SandboxID, args.SnapshotID)
+		snapshot, err = m.SaveDisks(ctx, args.SandboxID, args.SnapshotID, args.Shutdown)
 		data = protocol.SaveDisksResult{DurationMs: time.Since(started).Milliseconds(), Bytes: snapshot.Bytes}
 	case protocol.OpDeleteDisks:
 		err = m.DeleteDisks(ctx, args.SnapshotID)
@@ -646,6 +759,16 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 		err = m.Hold(ctx, args.SandboxID, args.WorkID, time.Duration(args.HoldMs)*time.Millisecond)
 	case protocol.OpReleaseResidency:
 		err = m.Release(args.SandboxID, args.WorkID)
+	case protocol.OpOpenPort:
+		var a protocol.OpenPortArgs
+		if err = json.Unmarshal(cmd.Args, &a); err == nil {
+			data, err = m.OpenPort(ctx, a)
+		}
+	case protocol.OpOpenReversePort:
+		var a protocol.OpenReversePortArgs
+		if err = json.Unmarshal(cmd.Args, &a); err == nil {
+			data, err = m.OpenReversePort(ctx, a)
+		}
 	case protocol.OpStatus:
 		for _, info := range m.Snapshot() {
 			if info.ID == args.SandboxID {

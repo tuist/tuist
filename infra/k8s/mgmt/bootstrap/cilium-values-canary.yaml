@@ -1,0 +1,10 @@
+# Canary-only Cilium values, layered over cilium-values.yaml by
+# .github/workflows/cilium-apply.yml and k8s:bootstrap-workload.
+#
+# WireGuard transparent encryption, the same as staging
+# (cilium-values-staging.yaml explains why). Pod-to-pod only; nodeEncryption
+# follows as its own step. Canary has no rack Linux hosts, so the 51871/udp
+# preflight covers Hetzner and OVH paths only.
+encryption:
+  enabled: true
+  type: wireguard

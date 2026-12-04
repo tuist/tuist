@@ -7,9 +7,9 @@ defmodule Tuist.Tests.Selections do
   the outcome (`selected`, or `fallback` when it continued as default
   selective testing), the trace of the rules that decided it and the
   counts. What it decided for each test in the requested modules is stored
-  as its decision (`Tuist.TestImpactAnalysis.Decision`): bitmaps of the
-  selected and skipped tests, each with its reason and the changed file
-  that matched, numbered as its baseline's checkpoint numbers its tests. A
+  as its decision (`Tuist.TestImpactAnalysis.Decision`): the selected
+  tests, each with its reason and the changed file that matched; the
+  baseline runs' other tests in the requested modules are the skipped ones. A
   fallback that found its baseline decides no test: its tests, like those
   of the modules hashing skipped, are the baseline run's. The test runs an
   invocation reported point to its impact run (`test_impact_run_id`).
@@ -20,23 +20,20 @@ defmodule Tuist.Tests.Selections do
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
-  alias Tuist.GitHistory
-  alias Tuist.Repo
   alias Tuist.Shards.ShardPlan
+  alias Tuist.Shards.ShardPlanModule
   alias Tuist.Shards.ShardPlanTestSuite
   alias Tuist.TestImpactAnalysis.Run
-  alias Tuist.TestImpactAnalysis.Snapshot
-  alias Tuist.TestImpactAnalysis.Snapshots
   alias Tuist.TestImpactAnalysis.Storage
-  alias Tuist.Tests.Coverage.ExcludedPaths
+  alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.CoverageRun
   alias Tuist.Tests.RunSelections
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCaseRun
 
-  @selected_reasons ~w(test_file_changed failed_last_run no_evidence impacted owned_without_evidence undecided)
+  @selected_reasons ~w(test_file_changed failed_last_run no_evidence impacted undecided)
   @skipped_reasons ~w(unaffected module_skipped)
-  @fallback_reasons ~w(no_baseline baseline_too_old no_baseline_evidence history_unavailable tracked_file_changed diff_too_large diff_unavailable history_unknown)
+  @fallback_reasons ~w(no_baseline baseline_too_old no_baseline_evidence history_unavailable tracked_file_changed dirty_checkout diff_too_large diff_unavailable history_unknown)
 
   @doc "Why an impact run selects a test (its decision's `reason`), in the rules' order."
   def selected_reasons, do: @selected_reasons
@@ -87,27 +84,49 @@ defmodule Tuist.Tests.Selections do
 
   # The period's runs' avoided tests over their tests in scope, pooled, as a
   # fraction (`Tuist.Tests.RunSelections`): the same measure as the
-  # dashboards'.
-  defmacrop pooled_skip_rate(s) do
+  # dashboards'. With `avoided`, only those avoided for that reason, so the
+  # reasons' rates add up to the run's.
+  defmacrop pooled_skip_rate(s, avoided \\ :avoided_tests) do
     quote do
       fragment(
         "if(sum(?) > 0, sum(?) / sum(?), 0)",
         unquote(s).scope_tests,
-        unquote(s).avoided_tests,
+        field(unquote(s), unquote(avoided)),
         unquote(s).scope_tests
       )
     end
   end
 
+  # What the period's runs add up to: their skip rate and the estimated time
+  # their skipped tests saved, in milliseconds, each split into what hashing
+  # and coverage skipped.
+  defmacrop selection_sums(r, s) do
+    quote do
+      %{
+        runs: count(),
+        skip_rate: pooled_skip_rate(unquote(s)),
+        module_hash_skip_rate: pooled_skip_rate(unquote(s), :module_hash_avoided),
+        coverage_skip_rate: pooled_skip_rate(unquote(s), :coverage_avoided),
+        module_hash_time_saved: sum(unquote(s).module_hash_duration),
+        coverage_time_saved: sum(unquote(s).coverage_duration),
+        fallbacks: fragment("countIf(? = 'fallback')", unquote(r).outcome)
+      }
+    end
+  end
+
   @doc """
   The project's impact runs over a period, counting only those a test run
-  reported: totals, their trend against the
-  period before, and per-bucket series (hours for a period of two days or
-  less, days otherwise) of runs, selected and skipped tests, and skip rate.
-  The skip rate is the dashboards' test selection effectiveness over the
-  same runs: their avoided tests over their tests in scope, pooled, as the
-  test runs' selections recorded them (`Tuist.Tests.RunSelections`), so a run
-  without its selection recorded yet adds nothing to it.
+  reported: totals, their trend against the period before, and per-bucket
+  series (hours for a period of two days or less, days otherwise) of runs,
+  skip rate and estimated time saved. The skip rate is the dashboards' test
+  selection effectiveness over the same runs: their avoided tests over their
+  tests in scope, pooled, as the test runs' selections recorded them
+  (`Tuist.Tests.RunSelections`), so a run without its selection recorded yet
+  adds nothing to it. The time saved is the skipped tests' baseline
+  durations, in milliseconds. Both are also split into what hashing
+  (`module_hash_*`) and coverage (`coverage_*`) skipped, and `split?` tells
+  whether hashing skipped anything in the period: an Xcode project's runs
+  skip modules by hash before coverage decides, other build systems' don't.
   The end is carried to the close of its second, as the date picker's
   periods are in whole seconds.
   """
@@ -117,73 +136,67 @@ defmodule Tuist.Tests.Selections do
     format = bucket_format(bucket)
 
     rows =
-      from(r in reported_runs(project_id, start_datetime, until),
-        left_join: s in subquery(RunSelections.by_impact_run(project_id, DateTime.add(start_datetime, -1, :day))),
-        on: s.test_impact_run_id == r.id,
-        group_by: fragment("formatDateTime(?, ?)", r.inserted_at, ^format),
-        select: %{
-          date: fragment("formatDateTime(?, ?)", r.inserted_at, ^format),
-          runs: count(),
-          selected: sum(r.selected_count),
-          skipped: sum(r.skipped_count),
-          skip_rate: pooled_skip_rate(s)
-        }
-      )
+      project_id
+      |> selection_query(start_datetime, until)
+      |> group_by([r], fragment("formatDateTime(?, ?)", r.inserted_at, ^format))
+      |> select([r, selection: s], {fragment("formatDateTime(?, ?)", r.inserted_at, ^format), selection_sums(r, s)})
       |> ClickHouseRepo.all()
-      |> Map.new(&{&1.date, &1})
+      |> Map.new(fn {date, row} -> {date, normalize_sums(row)} end)
 
     points =
       start_datetime
       |> buckets(end_datetime, bucket)
-      |> Enum.map(fn {date, key} ->
-        row = Map.get(rows, key, %{runs: 0, selected: 0, skipped: 0, skip_rate: 0.0})
-
-        %{
-          date: date,
-          runs: to_integer(row.runs),
-          selected: to_integer(row.selected),
-          skipped: to_integer(row.skipped),
-          skip_rate: percentage(row.runs, row.skip_rate)
-        }
-      end)
+      |> Enum.map(fn {date, key} -> Map.put(Map.get_lazy(rows, key, fn -> normalize_sums(%{}) end), :date, date) end)
 
     span = DateTime.diff(end_datetime, start_datetime, :second)
     current = totals(project_id, start_datetime, until)
     previous = totals(project_id, DateTime.add(start_datetime, -span, :second), start_datetime)
 
-    %{
-      totals: current,
-      trends: Map.new(~w(runs selected skipped skip_rate)a, &{&1, trend(Map.get(previous, &1), Map.get(current, &1))}),
-      dates: Enum.map(points, & &1.date),
-      runs: Enum.map(points, & &1.runs),
-      selected: Enum.map(points, & &1.selected),
-      skipped: Enum.map(points, & &1.skipped),
-      skip_rates: Enum.map(points, & &1.skip_rate)
-    }
+    series =
+      ~w(runs skip_rate module_hash_skip_rate coverage_skip_rate time_saved module_hash_time_saved coverage_time_saved)a
+
+    Map.merge(
+      Map.new(series, fn key -> {key, Enum.map(points, &Map.fetch!(&1, key))} end),
+      %{
+        totals: current,
+        split?: current.module_hash_skip_rate > 0 or current.module_hash_time_saved > 0,
+        trends: Map.new(~w(runs skip_rate time_saved)a, &{&1, trend(Map.get(previous, &1), Map.get(current, &1))}),
+        dates: Enum.map(points, & &1.date)
+      }
+    )
   end
 
   defp totals(project_id, start_datetime, until) do
-    row =
-      ClickHouseRepo.one(
-        from(r in reported_runs(project_id, start_datetime, until),
-          left_join: s in subquery(RunSelections.by_impact_run(project_id, DateTime.add(start_datetime, -1, :day))),
-          on: s.test_impact_run_id == r.id,
-          select: %{
-            runs: count(),
-            fallbacks: fragment("countIf(? = 'fallback')", r.outcome),
-            selected: sum(r.selected_count),
-            skipped: sum(r.skipped_count),
-            skip_rate: pooled_skip_rate(s)
-          }
-        )
-      ) || %{}
+    project_id
+    |> selection_query(start_datetime, until)
+    |> select([r, selection: s], selection_sums(r, s))
+    |> ClickHouseRepo.one()
+    |> Kernel.||(%{})
+    |> normalize_sums()
+  end
+
+  defp selection_query(project_id, start_datetime, until) do
+    from(r in reported_runs(project_id, start_datetime, until),
+      left_join: s in subquery(RunSelections.by_impact_run(project_id, DateTime.add(start_datetime, -1, :day))),
+      as: :selection,
+      on: s.test_impact_run_id == r.id
+    )
+  end
+
+  defp normalize_sums(row) do
+    runs = row[:runs]
+    module_hash_time_saved = to_integer(row[:module_hash_time_saved])
+    coverage_time_saved = to_integer(row[:coverage_time_saved])
 
     %{
-      runs: to_integer(row[:runs]),
+      runs: to_integer(runs),
       fallbacks: to_integer(row[:fallbacks]),
-      selected: to_integer(row[:selected]),
-      skipped: to_integer(row[:skipped]),
-      skip_rate: percentage(row[:runs], row[:skip_rate])
+      skip_rate: percentage(runs, row[:skip_rate]),
+      module_hash_skip_rate: percentage(runs, row[:module_hash_skip_rate]),
+      coverage_skip_rate: percentage(runs, row[:coverage_skip_rate]),
+      time_saved: module_hash_time_saved + coverage_time_saved,
+      module_hash_time_saved: module_hash_time_saved,
+      coverage_time_saved: coverage_time_saved
     }
   end
 
@@ -338,10 +351,24 @@ defmodule Tuist.Tests.Selections do
 
   @doc """
   The diff an impact run used, or `nil` when it had no baseline, ran from a
-  dirty checkout (whose diff isn't stored) or its diff expired.
+  dirty checkout (whose uncommitted changes are returned instead, when its
+  client marked them) or its diff expired.
   """
   def get_diff(%Run{baseline_sha: baseline}) when baseline in [nil, ""], do: nil
-  def get_diff(%Run{dirty: true}), do: nil
+  # A dirty checkout's diff isn't the commit's, so only its uncommitted
+  # changes are kept, with the run, when its client marked them.
+  def get_diff(%Run{dirty: true, project_id: project_id, id: id}) do
+    case Storage.dirty_files(project_id, id) do
+      [] ->
+        nil
+
+      files ->
+        %{
+          changed_files: Enum.map(files, &Map.merge(&1, %{affected_modules: nil, dirty: true})),
+          changed_files_count: length(files)
+        }
+    end
+  end
 
   def get_diff(%Run{project_id: project_id, commit_sha: commit_sha, baseline_sha: baseline_sha}) do
     case Storage.get_diff(project_id, commit_sha, baseline_sha) do
@@ -350,25 +377,51 @@ defmodule Tuist.Tests.Selections do
     end
   end
 
-  @doc "The project's tracked-file globs: a change to one makes selection fall back."
-  def tracked_file_globs(project), do: GitHistory.settings(project).tracked_file_globs
+  @doc """
+  Whether a `tracked_file_changed` fallback's pattern is one of its build
+  system's defaults rather than one its project configured. Nil when the
+  run recorded no pattern.
+  """
+  def matched_pattern_default?(%Run{matched_pattern: ""}), do: nil
+
+  def matched_pattern_default?(%Run{matched_pattern: pattern, tracked_files: tracked_files}),
+    do: pattern not in tracked_files
 
   @doc """
-  A page of a diff's changed files, each with whether it's a tracked file
-  and how many of the run's selected tests it selected. Options: `:search`
-  (part of the path), `:tracked` (`true` for tracked files only), `:page`
-  and `:page_size`. The files that selected the most tests come first.
+  A page of the run's tracked-file patterns, a change to a file one matches
+  making selection fall back: its build system's defaults and the patterns
+  its project configured, as `%{pattern, default}`, excludes last with their
+  `!`. The pattern a fallback matched comes first. Options: `:page` and
+  `:page_size`.
+  """
+  def tracked_patterns(project, %Run{} = run, opts \\ []) do
+    project
+    |> tracked_matcher(run)
+    |> TrackedFiles.patterns()
+    |> Enum.sort_by(&(&1.pattern != run.matched_pattern))
+    |> paginate_list(opts)
+  end
+
+  @doc """
+  A page of a diff's changed files, each with whether it's a tracked file,
+  the pattern that tracks it (`matched_pattern`, nil when it isn't), and how
+  many of the run's selected tests it selected. Options: `:search` (part of
+  the path), `:tracked` (`true` for tracked files only), `:page` and
+  `:page_size`. The files that selected the most tests come first.
   """
   def changed_files(project, %Run{} = run, diff, opts \\ []) do
-    tracked = tracked_matcher(project)
+    tracked = tracked_matcher(project, run)
     counts = selected_counts_by_path(run)
     search = opts |> Keyword.get(:search, "") |> to_string() |> String.trim() |> String.downcase()
 
     diff.changed_files
     |> Enum.map(fn file ->
+      match = TrackedFiles.match(tracked, file.path)
+
       Map.merge(file, %{
-        tracked: ExcludedPaths.excluded?(tracked, file.path),
-        selected_tests_count: Map.get(counts, file.path, 0)
+        tracked: not is_nil(match),
+        matched_pattern: match && match.pattern,
+        selected_tests_count: selected_tests_count(run, counts, file.path, match)
       })
     end)
     |> Enum.filter(
@@ -387,17 +440,26 @@ defmodule Tuist.Tests.Selections do
     for file <- diff.changed_files, MapSet.member?(paths, file.path), into: %{}, do: {file.path, file}
   end
 
-  defp tracked_matcher(project) do
-    project |> tracked_file_globs() |> ExcludedPaths.pattern() |> ExcludedPaths.compile()
+  defp tracked_matcher(project, run), do: TrackedFiles.matcher(project, run.tracked_files, run.paths)
+
+  # A tracked-file fallback decides no test, so it stores no decision rows to
+  # count: every test it ran is down to its tracked files, any one of which
+  # alone runs them all (the run records only the first, in path order).
+  defp selected_tests_count(%Run{reason: "tracked_file_changed"} = run, _counts, path, match)
+       when not is_nil(match) or path == run.matched_path, do: run.selected_count
+
+  defp selected_tests_count(_run, counts, path, _match), do: Map.get(counts, path, 0)
+
+  # Read off the decision's selected tests, keyed by the path that selected them.
+  defp selected_counts_by_path(%Run{} = run) do
+    if complete_decision?(run), do: selected_path_counts(run), else: %{}
   end
 
-  # Read off the decision's bitmaps, keyed by the path that selected them.
-  defp selected_counts_by_path(%Run{} = run) do
-    from(d in decision_rows(run),
-      where: d.snapshot_id in subquery(decision_snapshot_query(run)),
-      where: fragment("? = 'selected'", d.decision) and d.matched_path != "",
-      group_by: d.matched_path,
-      select: {d.matched_path, fragment("sum(bitmapCardinality(?))", d.tests)}
+  defp selected_path_counts(run) do
+    from(s in selected_rows(run),
+      where: s.matched_path != "" and s.reason != "unaffected",
+      group_by: s.matched_path,
+      select: {s.matched_path, count()}
     )
     |> ClickHouseRepo.all()
     |> Map.new(fn {path, count} -> {path, to_integer(count)} end)
@@ -409,12 +471,7 @@ defmodule Tuist.Tests.Selections do
   whether `test_run_id` is there to report the selected tests' results.
   """
   def run_summary(%Run{} = run, test_run_id) do
-    skipped_duration =
-      run
-      |> skipped_queries()
-      |> Enum.sum_by(fn query ->
-        from(t in subquery(query), select: sum(t.duration)) |> ClickHouseRepo.one() |> to_integer()
-      end)
+    skipped_duration = run |> skipped_durations() |> Map.values() |> Enum.sum()
 
     %{
       reported: not is_nil(test_run_id),
@@ -469,95 +526,62 @@ defmodule Tuist.Tests.Selections do
     end
   end
 
-  # The rows of the run's stored decision (`Tuist.TestImpactAnalysis.Decision`).
-  defp decision_rows(%Run{id: id, project_id: project_id}) do
-    from(d in "test_impact_run_decisions",
+  # The tests the run's stored decision selected (`Tuist.TestImpactAnalysis.Decision`).
+  defp selected_rows(%Run{id: id, project_id: project_id}) do
+    from(s in "test_impact_run_selected",
       hints: ["FINAL"],
-      where: d.project_id == ^project_id and d.test_impact_run_id == type(^id, Ecto.UUID)
+      where: s.project_id == ^project_id and s.test_impact_run_id == type(^id, Ecto.UUID)
     )
   end
 
-  # The snapshot whose numbering the run's decision uses (its primary
-  # checkpoint), only when the decision is complete: one whose storing
-  # failed midway holds fewer tests than it decided, and reads as none.
-  defp decision_snapshot_query(run) do
-    from(d in decision_rows(run),
-      having: count() > 0 and fragment("sum(bitmapCardinality(?)) = any(?)", d.tests, d.decided),
-      select: type(fragment("any(?)", d.snapshot_id), Ecto.UUID)
-    )
+  # Whether the run's stored decision is complete: one whose storing failed
+  # midway holds fewer tests than it selected, and reads as none.
+  defp complete_decision?(%Run{} = run) do
+    count =
+      from(s in selected_rows(run), where: s.reason != "unaffected", select: count())
+      |> ClickHouseRepo.one()
+      |> to_integer()
+
+    count == run.selected_count
   end
 
-  # The tests of the run's decision, one row each: its bitmaps expanded into
-  # the primary checkpoint's numbers, mapped back to their test cases
-  # through that snapshot's tests, named from `test_cases` (read by the
-  # requested modules, its sort key's prefix; a test without a row there is
-  # left out) and timed by the baseline. Only a run with a baseline has one.
-  defp decided_tests_query(%Run{project_id: project_id} = run) do
-    snapshot_id = decision_snapshot_query(run)
-
-    expanded =
-      from(d in decision_rows(run),
-        where: d.snapshot_id in subquery(snapshot_id),
-        select: %{
-          snapshot_id: d.snapshot_id,
-          test_idx: fragment("arrayJoin(bitmapToArray(?))", d.tests),
-          decision: fragment("toString(?)", d.decision),
-          reason: fragment("toString(?)", d.reason),
-          matched_path: d.matched_path
-        }
+  # The tests of the run's decision, one row each: the baseline runs' tests
+  # in the requested modules, selected when the decision stored them and
+  # skipped as `unaffected` otherwise, timed by the baseline. Only a run
+  # with a baseline and a complete decision has them.
+  defp decided_tests_query(%Run{} = run) do
+    selected =
+      from(s in selected_rows(run),
+        select: %{test_case_id: s.test_case_id, reason: s.reason, matched_path: s.matched_path}
       )
 
-    tests =
-      from(s in "test_impact_snapshot_tests",
-        hints: ["FINAL"],
-        where: s.project_id == ^project_id and s.snapshot_id in subquery(snapshot_id),
-        select: %{
-          snapshot_id: s.snapshot_id,
-          test_idx: s.test_idx,
-          test_case_id: s.test_case_id,
-          module_name: s.module_name,
-          suite_name: s.suite_name
-        }
-      )
+    complete = complete_decision?(run)
 
-    names =
-      from(c in "test_cases",
-        where: c.project_id == ^project_id and c.module_name in ^run.requested_modules,
-        distinct: true,
-        select: %{id: c.id, name: c.name}
-      )
-
-    query =
-      from(e in subquery(expanded),
-        join: t in subquery(tests),
-        on: t.snapshot_id == e.snapshot_id and t.test_idx == e.test_idx,
-        join: c in subquery(names),
-        on: c.id == t.test_case_id
-      )
-
-    from([e, t, c] in query,
-      left_join: b in subquery(baseline_tests_query(run)),
-      on: b.test_case_id == t.test_case_id,
+    from(b in decided_baseline_query(run),
+      left_join: s in subquery(selected),
+      on: s.test_case_id == b.test_case_id,
+      where: fragment("?", ^complete),
       select: %{
-        test_case_id: type(t.test_case_id, Ecto.UUID),
-        module_name: t.module_name,
-        suite_name: t.suite_name,
-        name: c.name,
-        decision: e.decision,
-        reason: e.reason,
-        matched_path: e.matched_path,
-        duration: fragment("ifNull(?, 0)", b.duration)
+        test_case_id: b.test_case_id,
+        module_name: b.module_name,
+        suite_name: b.suite_name,
+        name: b.name,
+        decision: fragment("if(? IN ('', 'unaffected'), 'skipped', 'selected')", s.reason),
+        reason: fragment("if(? = '', 'unaffected', ?)", s.reason, s.reason),
+        # A skipped test's path only marks a module that gained a file
+        # (`Tuist.TestImpactAnalysis.Decision.decide/4`); nothing matched it.
+        matched_path: fragment("if(? IN ('', 'unaffected'), '', ?)", s.reason, s.matched_path),
+        duration: b.duration
       }
     )
   end
 
   # The baseline run's tests in `modules` (by default the requested ones),
   # with their average duration there.
-  defp baseline_tests_query(%Run{project_id: project_id} = run, modules \\ nil) do
+  defp baseline_tests_query(%Run{project_id: project_id} = run, modules \\ nil, run_ids \\ nil) do
     query =
       from(c in TestCaseRun,
         where: c.project_id == ^project_id and not is_nil(c.test_case_id),
-        where: c.test_run_id in subquery(baseline_test_runs(run)),
         group_by: fragment("assumeNotNull(?)", c.test_case_id),
         select: %{
           # Typed so derived rows carry the UUID string, whichever branch of a
@@ -570,8 +594,20 @@ defmodule Tuist.Tests.Selections do
         }
       )
 
-    where(query, [c], c.module_name in ^(modules || run.requested_modules))
+    query = where(query, [c], c.module_name in ^(modules || run.requested_modules))
+
+    if run_ids,
+      do: where(query, [c], c.test_run_id in ^run_ids),
+      else: where(query, [c], c.test_run_id in subquery(baseline_test_runs(run)))
   end
+
+  # The tests the decision read: those of its baseline runs
+  # (`baseline_run_ids`), or, for a run that recorded none, the baseline's.
+  defp decided_baseline_query(%Run{baseline_run_ids: [_ | _] = run_ids} = run) do
+    from(c in subquery(baseline_tests_query(run, nil, run_ids)))
+  end
+
+  defp decided_baseline_query(run), do: from(c in subquery(baseline_tests_query(run)))
 
   defp baseline_test_runs(%Run{project_id: project_id, baseline_sha: baseline_sha, build_context: context}) do
     query =
@@ -586,7 +622,54 @@ defmodule Tuist.Tests.Selections do
     end
   end
 
-  defp skipped_queries(run), do: for({true, branch} <- branches(run, [decision: "skipped"], []), do: branch.())
+  @doc """
+  The estimated duration, in milliseconds, of the tests an impact run
+  skipped, by why: `module_hash` for those in the modules hashing skipped,
+  `coverage` for those its decision skipped, each timed by its average
+  duration in the baseline. A fallback skips none by coverage, and a run
+  without a baseline has no tests to time. The decision is kept for a month
+  (and wasn't stored before 17 November 2026), so without it coverage's
+  skipped tests are derived: the baseline's tests in the requested modules
+  that none of the impact run's test runs executed.
+  """
+  def skipped_durations(%Run{} = run) do
+    if has_baseline?(run) do
+      %{"module_hash" => module_skipped_duration(run), "coverage" => coverage_skipped_duration(run)}
+    else
+      %{}
+    end
+  end
+
+  defp module_skipped_duration(%Run{skipped_modules: modules}) when modules == %{}, do: 0
+  defp module_skipped_duration(run), do: sum_duration(module_skipped_query(run, []))
+
+  defp coverage_skipped_duration(run) do
+    cond do
+      fallback?(run) -> 0
+      complete_decision?(run) -> sum_duration(decided_query(run, ["skipped"], []))
+      true -> sum_duration(unexecuted_baseline_tests_query(run))
+    end
+  end
+
+  defp sum_duration(query),
+    do: from(t in subquery(query), select: sum(t.duration)) |> ClickHouseRepo.one() |> to_integer()
+
+  defp unexecuted_baseline_tests_query(%Run{project_id: project_id} = run) do
+    test_runs =
+      from(t in Test,
+        where: t.project_id == ^project_id and t.test_impact_run_id == ^run.id,
+        where: t.inserted_at >= ^run.inserted_at and t.inserted_at < ^NaiveDateTime.add(run.inserted_at, 1, :day),
+        select: t.id
+      )
+
+    executed =
+      from(c in TestCaseRun,
+        where: c.project_id == ^project_id and c.test_run_id in subquery(test_runs) and not is_nil(c.test_case_id),
+        select: fragment("assumeNotNull(?)", c.test_case_id)
+      )
+
+    from(b in subquery(baseline_tests_query(run)), where: b.test_case_id not in subquery(executed))
+  end
 
   # The requested modules' baseline tests a fallback that found its baseline
   # ran, under its reason.
@@ -642,16 +725,16 @@ defmodule Tuist.Tests.Selections do
   # No rows, in the branches' shape, read from nothing but the decision's
   # key, so a run without a baseline needs none.
   defp empty_query(run) do
-    from(d in decision_rows(run),
+    from(s in selected_rows(run),
       where: false,
       select: %{
-        test_case_id: type(d.test_impact_run_id, Ecto.UUID),
-        module_name: d.matched_path,
-        suite_name: d.matched_path,
-        name: d.matched_path,
-        decision: fragment("toString(?)", d.decision),
-        reason: fragment("toString(?)", d.reason),
-        matched_path: d.matched_path,
+        test_case_id: type(s.test_case_id, Ecto.UUID),
+        module_name: s.matched_path,
+        suite_name: s.matched_path,
+        name: s.matched_path,
+        decision: s.reason,
+        reason: s.reason,
+        matched_path: s.matched_path,
         duration: fragment("toInt64(0)")
       }
     )
@@ -732,6 +815,15 @@ defmodule Tuist.Tests.Selections do
   defp join_shards(query, nil),
     do: select(query, [t, o], %{test: t, status: o.status, test_case_run_id: o.test_case_run_id, shard_index: nil})
 
+  # A plan that distributes modules (Mix's) puts a test on its module's shard.
+  defp join_shards(query, %ShardPlan{granularity: "module"} = plan) do
+    from([t, o] in query,
+      left_join: s in subquery(shard_modules_query(plan)),
+      on: s.module_name == t.module_name,
+      select: %{test: t, status: o.status, test_case_run_id: o.test_case_run_id, shard_index: s.shard_index}
+    )
+  end
+
   defp join_shards(query, plan) do
     from([t, o] in query,
       left_join: s in subquery(shard_suites_query(plan)),
@@ -810,6 +902,13 @@ defmodule Tuist.Tests.Selections do
     )
   end
 
+  defp shard_modules_query(%ShardPlan{id: id, project_id: project_id}) do
+    from(s in ShardPlanModule,
+      where: s.project_id == ^project_id and s.shard_plan_id == ^id,
+      select: %{module_name: s.module_name, shard_index: s.shard_index}
+    )
+  end
+
   defp shard_suites_query(%ShardPlan{id: id, project_id: project_id}) do
     from(s in ShardPlanTestSuite,
       where: s.project_id == ^project_id and s.shard_plan_id == ^id,
@@ -849,30 +948,38 @@ defmodule Tuist.Tests.Selections do
 
   @doc """
   The repository files a test depends on at its impact run's baseline, in
-  path order: what it, its suite's setup or its module's processes executed
-  there, as the test map the run was decided from records it
-  (`Tuist.TestImpactAnalysis.Snapshots.test_files/3`). That's the primary
-  checkpoint of the run's decision or, for a run without one, the snapshot
-  at the baseline commit for the run's scheme and platform.
+  path order: what it, its suite's setup and its suite's test files
+  executed, as the file set of the version its baseline runs confirmed
+  (`Tuist.TestImpactAnalysis.TestEvidence`), or of its newest version when
+  they confirmed none.
   """
   def baseline_covered_paths(%Run{baseline_sha: baseline_sha} = run, %{test_case_id: test_case_id})
       when baseline_sha not in [nil, ""] do
-    with %{checkpoint: %Snapshot{}} = layers <- baseline_snapshot(run),
-         files when is_list(files) <- Snapshots.test_files(run.project_id, layers, test_case_id) do
-      Enum.map(files, & &1.path)
-    else
+    """
+    SELECT paths FROM test_evidence_filesets FINAL
+    WHERE project_id = {project_id:Int64} AND fileset_id = (
+      SELECT fileset_id FROM (
+        SELECT fileset_id, 1 AS rank, recorded_at AS at FROM test_evidence_confirmations FINAL
+        WHERE project_id = {project_id:Int64} AND test_case_id = {test_case_id:UUID}
+          AND test_run_id IN {run_ids:Array(UUID)}
+        UNION ALL
+        SELECT fileset_id, 2 AS rank, created_at AS at FROM test_evidence_versions FINAL
+        WHERE project_id = {project_id:Int64} AND test_case_id = {test_case_id:UUID}
+      )
+      ORDER BY rank, at DESC
+      LIMIT 1
+    )
+    LIMIT 1
+    """
+    |> ClickHouseRepo.query!(%{project_id: run.project_id, test_case_id: test_case_id, run_ids: run.baseline_run_ids})
+    |> Map.fetch!(:rows)
+    |> case do
+      [[paths]] -> Enum.sort(paths)
       _ -> []
     end
   end
 
   def baseline_covered_paths(_run, _test), do: []
-
-  defp baseline_snapshot(%Run{} = run) do
-    case ClickHouseRepo.one(decision_snapshot_query(run)) do
-      nil -> Snapshots.at(run.project_id, run.baseline_sha, Map.get(run.build_context || %{}, "scheme"), run.platform)
-      snapshot_id -> %{checkpoint: Repo.get(Snapshot, snapshot_id), overlay: nil}
-    end
-  end
 
   @doc "Whether any test run of the commit reported coverage."
   def coverage?(_project_id, sha) when sha in [nil, ""], do: false

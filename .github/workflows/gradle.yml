@@ -13,6 +13,11 @@ on:
       - gradle/**
       - .github/workflows/gradle.yml
   merge_group:
+  # Nightly, every test of main's head runs, so coverage-based selection on main and pull
+  # requests has a baseline at most a day old. `--rerun` executes the test task even when it is
+  # up to date or cached: a restored test task runs no test, which would make the run partial.
+  schedule:
+    - cron: "45 3 * * *"
 
 concurrency:
   group: gradle-${{ github.head_ref || github.run_id }}
@@ -66,9 +71,12 @@ jobs:
           working_directory: .
       - name: Authenticate with Tuist
         run: tuist auth login
-      # settings.gradle.kts turns coverage on, so the run reports it to tuist/gradle-plugin.
+      # settings.gradle.kts turns coverage and coverage-based selection on, so the run reports
+      # its coverage to tuist/gradle-plugin.
       - id: test
-        run: ./gradlew test
+        env:
+          TUIST_TEST_SELECTIVE_TESTING: ${{ github.event_name == 'schedule' && 'false' || '' }}
+        run: ./gradlew test ${{ github.event_name == 'schedule' && '--rerun' || '' }}
       # Tells the server the commit's coverage is all in once the run reported,
       # failing tests included. A failed signal leaves the commit in progress
       # without turning the run red.

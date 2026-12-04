@@ -1,7 +1,7 @@
 defmodule Tuist.Kura.Rollouts do
   @moduledoc """
   Health-gated progressive rollout of Kura runtime image versions
-  ([spec #79](https://hive.tuist.dev/specs/79)).
+  ([spec #79](https://atlas.tuist.dev/engineering/specs/79)).
 
   A rollout is durable control-plane state advanced one reconciler tick at
   a time (`sync/0`). When the configured runtime tag changes, the active
@@ -292,6 +292,52 @@ defmodule Tuist.Kura.Rollouts do
     end)
   end
 
+  @doc """
+  The rollout's scoped servers that have not converged on its target, with
+  their account, observed image and latest deployment: the servers that
+  hold a wave open and, once the deadline passes, the reason it paused.
+  Returns `{servers, total}`, at most `limit` servers ordered by wave.
+  """
+  def unconverged_servers(%Rollout{id: id}, limit \\ 50) do
+    scope = where(RolloutServer, [rs], rs.kura_rollout_id == ^id and is_nil(rs.converged_at))
+
+    servers =
+      scope
+      |> join(:inner, [rs], s in assoc(rs, :kura_server))
+      |> join(:left, [_rs, s], a in assoc(s, :account))
+      |> join(:left, [rs], d in assoc(rs, :deployment))
+      |> order_by([rs, s], asc: rs.wave, asc: s.region, asc: s.id)
+      |> limit(^limit)
+      |> select([rs, s, a, d], %{
+        server_id: s.id,
+        account_id: s.account_id,
+        account_handle: a.name,
+        region: s.region,
+        wave: rs.wave,
+        attempt: rs.attempt,
+        held_reason: rs.held_reason,
+        status: s.status,
+        observed_image_tag: s.observed_image_tag,
+        last_observed_at: s.last_observed_at,
+        last_ready_at: s.last_ready_at,
+        drain_started_at: s.drain_started_at,
+        deployment: %{
+          status: d.status,
+          image_tag: d.image_tag,
+          error_message: d.error_message,
+          started_at: d.started_at,
+          finished_at: d.finished_at
+        }
+      })
+      |> Repo.all()
+      |> Enum.map(fn
+        %{deployment: %{status: nil}} = server -> %{server | deployment: nil}
+        server -> server
+      end)
+
+    {servers, Repo.aggregate(scope, :count)}
+  end
+
   @doc "Whether a rollout of this tag has ever completed in this environment."
   def previously_completed?(image_tag) when is_binary(image_tag) do
     Rollout
@@ -470,19 +516,27 @@ defmodule Tuist.Kura.Rollouts do
     end
   end
 
-  defp supersede(%Rollout{status: status} = rollout, tag) when status in [:running, :paused] do
-    rollout
-    |> Rollout.update_changeset(%{status: :superseded})
-    |> Repo.update!()
+  # `active` was read without the row lock, so an operator verb can have
+  # ended it since: re-read it under the lock the verbs take, and leave a
+  # rollout an operator aborted with the status its record and Slack carry.
+  # The new rollout is created either way, as it would be for no active one.
+  defp supersede(%Rollout{id: id}, tag) do
+    with_locked_rollout(id, fn
+      %Rollout{status: status} = rollout when status in [:running, :paused] ->
+        rollout
+        |> Rollout.update_changeset(%{status: :superseded})
+        |> Repo.update!()
 
-    cancel_open_rollout_deployments(rollout, "superseded by rollout of #{tag}")
+        cancel_open_rollout_deployments(rollout, "superseded by rollout of #{tag}")
 
-    record_event(rollout, "superseded", "system", nil, %{superseded_by: tag})
-    Notifier.notify(:superseded, rollout, %{superseded_by: tag})
-    :ok
+        record_event(rollout, "superseded", "system", nil, %{superseded_by: tag})
+        Notifier.notify(:superseded, rollout, %{superseded_by: tag})
+        :ok
+
+      %Rollout{} ->
+        :ok
+    end)
   end
-
-  defp supersede(%Rollout{}, _tag), do: :ok
 
   defp create_rollout(tag, previous) do
     mode = initial_mode(tag)
@@ -1575,10 +1629,17 @@ defmodule Tuist.Kura.Rollouts do
   infrastructure reason would stay a dead end until an unrelated Kura
   release re-triggered scheduling.
   """
-  def resume(%Rollout{} = rollout, actor, reason) when is_binary(actor) do
+  def resume(%Rollout{} = rollout, actor, reason, opts \\ []) when is_binary(actor) do
     reset_tick_health_cache()
+    expected_paused_at = Keyword.get(opts, :expected_paused_at)
 
     with_locked_rollout(rollout.id, fn
+      # A caller that read the pause (Atlas) names it, so a resume decided
+      # for one pause never lifts a later one.
+      %Rollout{status: :paused, paused_at: paused_at}
+      when not is_nil(expected_paused_at) and paused_at != expected_paused_at ->
+        {:error, :stale_revision}
+
       %Rollout{status: :paused} = rollout ->
         reattempt_non_converged(rollout)
 

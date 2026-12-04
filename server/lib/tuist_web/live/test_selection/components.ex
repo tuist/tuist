@@ -77,7 +77,7 @@ defmodule TuistWeb.TestSelection.Components do
     do:
       dgettext(
         "dashboard_tests",
-        "No run in the evidence window recorded coverage evidence of its own for it (it is new, it is a Swift Testing test, or its target doesn't link TestCoverageAttribution), so Tuist can't tell what it depends on."
+        "No run in the evidence window recorded coverage evidence of its own for it, so Tuist can't tell what it depends on. That happens for a new test, a test that ran at the same time as others, or one whose runs don't record per-test coverage."
       )
 
   def reason_description("impacted", path),
@@ -119,6 +119,7 @@ defmodule TuistWeb.TestSelection.Components do
   def fallback_label("no_baseline_evidence"), do: dgettext("dashboard_tests", "No baseline evidence")
   def fallback_label("history_unavailable"), do: dgettext("dashboard_tests", "History too shallow")
   def fallback_label("tracked_file_changed"), do: dgettext("dashboard_tests", "Tracked file changed")
+  def fallback_label("dirty_checkout"), do: dgettext("dashboard_tests", "Uncommitted changes")
   def fallback_label("diff_too_large"), do: dgettext("dashboard_tests", "Diff too large")
   def fallback_label("diff_unavailable"), do: dgettext("dashboard_tests", "Diff unavailable")
   def fallback_label("history_unknown"), do: dgettext("dashboard_tests", "Commit unknown")
@@ -138,7 +139,7 @@ defmodule TuistWeb.TestSelection.Components do
     do:
       dgettext(
         "dashboard_tests",
-        "A complete run of the requested scope is recent enough to be the baseline, but none of its tests recorded per-test coverage. Only XCTest tests in targets that link TestCoverageAttribution record it."
+        "A complete run of the requested scope is recent enough to be the baseline, but none of its tests recorded per-test coverage, so Tuist can't tell what any of them depends on."
       )
 
   def fallback_description("history_unavailable"),
@@ -149,6 +150,13 @@ defmodule TuistWeb.TestSelection.Components do
       dgettext(
         "dashboard_tests",
         "A file that can affect any test without showing up in coverage changed, such as a dependency pin or build settings."
+      )
+
+  def fallback_description("dirty_checkout"),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "The checkout had uncommitted changes, so the code under test isn't the commit's and coverage measured at the baseline can't narrow it."
       )
 
   def fallback_description("diff_too_large"),
@@ -166,11 +174,31 @@ defmodule TuistWeb.TestSelection.Components do
 
   def fallback_description(reason), do: reason
 
-  def file_status_label("added"), do: dgettext("dashboard_tests", "Added")
-  def file_status_label("deleted"), do: dgettext("dashboard_tests", "Deleted")
+  @doc "The docs on a build system's tracked files, or the selective testing overview for one without a guide."
+  def tracked_files_docs_url("xcode"), do: tracked_files_docs_url("generated-xcode-project", "#tracked-files")
+  def tracked_files_docs_url("mix"), do: tracked_files_docs_url("elixir", "#tracked-files")
+  def tracked_files_docs_url("gradle"), do: tracked_files_docs_url("gradle", "#tracked-files")
+  def tracked_files_docs_url("cargo"), do: tracked_files_docs_url("rust", "#tracked-files")
+  def tracked_files_docs_url(_build_system), do: "https://tuist.dev/en/docs/guides/features/selective-testing"
+
+  defp tracked_files_docs_url(guide, anchor),
+    do: "https://tuist.dev/en/docs/guides/features/selective-testing/#{guide}#{anchor}"
+
+  @doc "Where a build system's projects configure their tracked files."
+  def tracked_files_config("xcode"), do: "Tuist.swift"
+  def tracked_files_config("mix"), do: "mix.exs"
+  def tracked_files_config("gradle"), do: "build.gradle.kts"
+  def tracked_files_config("cargo"), do: "Cargo.toml"
+  def tracked_files_config("bazel"), do: "tuist.toml"
+  def tracked_files_config(_build_system), do: dgettext("dashboard_tests", "your project's Tuist configuration")
+
+  # A changed file's status is the letter `git diff --raw` reports.
+  def file_status_label("A"), do: dgettext("dashboard_tests", "Added")
+  def file_status_label("D"), do: dgettext("dashboard_tests", "Deleted")
   def file_status_label(_status), do: dgettext("dashboard_tests", "Modified")
 
-  def file_status(status) when status in ["added", "deleted"], do: if(status == "added", do: "success", else: "error")
+  def file_status("A"), do: "success"
+  def file_status("D"), do: "error"
   def file_status(_status), do: "attention"
 
   @doc "Where a test sits: its target and suite."

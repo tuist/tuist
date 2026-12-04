@@ -8,7 +8,7 @@ Compare Nx and Tuist for monorepo builds, caching, running only what changed, an
 
 ## What is Tuist?
 
-Tuist is build infrastructure for engineering teams and coding agents: a shared environment where developers, CI, and coding agents build and test. It is not a CI provider, a CI runner, or a coding agent. Instead of running tasks itself, Tuist integrates with the build system a project already uses, such as Xcode, Gradle, Bazel, or Mix, and works through that build system's own model: Gradle task outputs, Bazel actions, Xcode compilation outputs, and Mix compilation and ExUnit results. See [build systems](/marketing-markdown/build-systems) for what each integration supports.
+Tuist is build infrastructure for engineering teams and coding agents: a shared environment where developers, CI, and coding agents build and test. It is not a CI provider or a coding agent: it works with the CI you already use, and [Tuist Runners](/marketing-markdown/runners) can run those jobs on managed macOS and Linux machines next to the cache. Instead of running tasks itself, Tuist integrates with the build system a project already uses, such as Xcode, Gradle, Bazel, or Mix, and works through that build system's own model: Gradle task outputs, Bazel actions, Xcode compilation outputs, and Mix compilation and ExUnit results. See [build systems](/marketing-markdown/build-systems) for what each integration supports.
 
 ## Compare the responsibilities
 
@@ -17,7 +17,7 @@ Tuist is build infrastructure for engineering teams and coding agents: a shared 
 | Role | Task runner and monorepo tool: it discovers projects, orchestrates the tasks your tools define, and caches their results. | Build infrastructure behind your existing build system: shared caching, build and test insights, and agent access to that evidence. |
 | Graph | Builds a project and task graph across the workspace, inferred by plugins or declared in configuration. | Uses the build system's own graph, such as Gradle tasks or Bazel targets. For Xcode, Tuist generated projects add an explicit project graph. |
 | Caching | Hashes each task's inputs and restores its terminal output and declared outputs, locally and through a remote cache. | Backs each build system's native cache: [Gradle's build cache](/en/docs-markdown/guides/features/cache/gradle-cache), [Bazel's remote cache](/en/docs-markdown/guides/features/cache/bazel-cache), and [Xcode's compilation cache](/en/docs-markdown/guides/features/cache/xcode-cache). |
-| Running only what changed | `nx affected` selects tasks whose inputs a change touches. | [Selective testing](/en/docs-markdown/guides/features/selective-testing) runs only affected test targets in Tuist generated Xcode projects. Elsewhere, the native cache skips work whose inputs have not changed. |
+| Running only what changed | `nx affected` selects tasks whose inputs a change touches. | [Selective testing](/en/docs-markdown/guides/features/selective-testing) skips unchanged targets in generated Xcode projects. Account-enabled early-access [Gradle coverage selection](/en/docs-markdown/guides/features/selective-testing/gradle) selects tests using uploaded coverage and full-run baselines. Native compilation caching is separate from test selection. |
 | Test reliability | Nx Cloud marks a task flaky when the same inputs both fail and pass, and retries it on another agent. Detection names the task, not an individual test. | [Test insights](/marketing-markdown/tests) track individual tests across runs, detect [flaky tests](/en/docs-markdown/guides/features/test-insights/flaky-tests), and support quarantine for supported build systems. |
 | Agents and CI | Nx Cloud connects to existing CI providers. The Nx MCP server gives agents access to Nx Cloud pipelines and task monitoring. | Works with existing CI. The [Tuist MCP server](/en/docs-markdown/guides/features/agentic-coding/mcp) gives authorized agents the same build and test evidence that people see. |
 
@@ -47,7 +47,7 @@ Nx orchestrates and caches tasks that other tools define, such as a bundler, a t
 
 ### Does Tuist support JavaScript or TypeScript monorepos?
 
-Not as a task runner. Tuist does not run or orchestrate JavaScript or TypeScript tasks; its integrations target build systems such as Xcode, Gradle, Bazel, and Mix. Once, a build tool that can wrap commands such as `npm run build` and use Tuist for remote caching, has a Tuist integration in canary. For orchestrating and caching JavaScript or TypeScript tasks across a workspace, Nx is designed for that job.
+Not as a task runner. Tuist does not run or orchestrate JavaScript or TypeScript tasks; its integrations target build systems such as Xcode, Gradle, Bazel, and Mix. Struo, a build tool that can wrap commands such as `npm run build` and use Tuist for remote caching, has a Tuist integration in canary. For orchestrating and caching JavaScript or TypeScript tasks across a workspace, Nx is designed for that job.
 
 ### Can I use Nx and Tuist together?
 

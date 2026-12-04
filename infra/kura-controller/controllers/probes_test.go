@@ -114,6 +114,67 @@ func TestStatefulSetAdoptsFastProbesOnlyWhenItsPodsAreReplacedAnyway(t *testing.
 	}
 }
 
+// The scheduler is part of the pod template too, and moving a running replica
+// throws away its node-local volume, so a configured scheduler reaches only
+// pods that are created anyway. Turning it off likewise leaves running pods on
+// the scheduler they name until their next image change.
+func TestStatefulSetAdoptsSchedulerOnlyWhenItsPodsAreReplacedAnyway(t *testing.T) {
+	withScheduler := func(instance *kurav1alpha1.KuraInstance, image, scheduler string) *appsv1.StatefulSet {
+		sts := probeTestStatefulSet(instance, 2)
+		sts.Spec.Template = podTemplate(instance, "", "", "", false, false, true)
+		sts.Spec.Template.Spec.Containers[0].Image = image
+		sts.Spec.Template.Spec.SchedulerName = scheduler
+		return sts
+	}
+	for _, tc := range []struct {
+		name       string
+		configured string
+		existing   func(*kurav1alpha1.KuraInstance) *appsv1.StatefulSet
+		want       string
+	}{
+		{name: "new StatefulSet", configured: "kura-scheduler", want: "kura-scheduler",
+			existing: func(*kurav1alpha1.KuraInstance) *appsv1.StatefulSet { return nil }},
+		{name: "running pods on the same image", configured: "kura-scheduler", want: "default-scheduler",
+			existing: func(i *kurav1alpha1.KuraInstance) *appsv1.StatefulSet {
+				return withScheduler(i, i.Spec.Image, "default-scheduler")
+			}},
+		{name: "image change", configured: "kura-scheduler", want: "kura-scheduler",
+			existing: func(i *kurav1alpha1.KuraInstance) *appsv1.StatefulSet {
+				return withScheduler(i, "ghcr.io/tuist/kura:0.8.0", "default-scheduler")
+			}},
+		{name: "turned off, same image", configured: "", want: "kura-scheduler",
+			existing: func(i *kurav1alpha1.KuraInstance) *appsv1.StatefulSet {
+				return withScheduler(i, i.Spec.Image, "kura-scheduler")
+			}},
+		{name: "turned off, image change", configured: "", want: "",
+			existing: func(i *kurav1alpha1.KuraInstance) *appsv1.StatefulSet {
+				return withScheduler(i, "ghcr.io/tuist/kura:0.8.0", "kura-scheduler")
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			instance := probeTestInstance()
+			objects := []client.Object{instance}
+			if sts := tc.existing(instance); sts != nil {
+				objects = append(objects, sts)
+			}
+			r := probeTestReconciler(t, objects...)
+			r.SchedulerName = tc.configured
+
+			if err := r.reconcileStatefulSet(context.Background(), instance); err != nil {
+				t.Fatal(err)
+			}
+
+			sts := &appsv1.StatefulSet{}
+			if err := getProbeTestObject(t, r, instance.Name, sts); err != nil {
+				t.Fatal(err)
+			}
+			if got := sts.Spec.Template.Spec.SchedulerName; got != tc.want {
+				t.Fatalf("schedulerName = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // Faster probes must not change how long Kubernetes waits before giving up on
 // a starting pod or before taking a serving pod out of its Service, whether the
 // probe fails at once (connection refused) or hangs until its timeout. The

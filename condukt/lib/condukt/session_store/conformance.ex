@@ -52,11 +52,13 @@ defmodule Condukt.SessionStore.Conformance do
         # that writes snapshots field by field can drop it without noticing.
         test "keeps the session's record of its runs", %{store_opts: opts} do
           requests = [{"r2", {:error, :aborted}}, {"r1", {:ok, "done"}}]
-          snapshot = %{messages: [Message.user("hi")]} |> Snapshot.new() |> Snapshot.put_runs(3, requests)
+          closed_keys = %{{__MODULE__, "approval"} => :closed}
+          snapshot = %{messages: [Message.user("hi")]} |> Snapshot.new() |> Snapshot.put_runs(3, requests, closed_keys)
 
           assert :ok = unquote(store).save(snapshot, opts)
           assert {:ok, loaded} = unquote(store).load(opts)
           assert Snapshot.runs(loaded) == {3, requests}
+          assert Snapshot.closed_keys(loaded) == closed_keys
         end
 
         test "a save replaces the previous snapshot", %{store_opts: opts} do

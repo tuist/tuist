@@ -58,8 +58,13 @@ defmodule Tuist.MCP.Transport.StreamableHTTPTest do
 
     for {method, params, headers} <- [
           {"tools/list", %{}, []},
-          {"server/discover", %{"_meta" => %{"io.modelcontextprotocol/protocolVersion" => "2026-07-28"}},
-           [{"mcp-protocol-version", "2026-07-28"}, {"mcp-method", "server/discover"}]}
+          {"server/discover",
+           %{
+             "_meta" => %{
+               "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
+               "io.modelcontextprotocol/clientCapabilities" => %{}
+             }
+           }, [{"mcp-protocol-version", "2026-07-28"}, {"mcp-method", "server/discover"}]}
         ] do
       assert request(method, params, [{"origin", "https://self-hosted.example"} | headers], server: Server).status == 200
       assert request(method, params, [{"origin", "https://attacker.example"} | headers], server: Server).status == 403
@@ -102,7 +107,10 @@ defmodule Tuist.MCP.Transport.StreamableHTTPTest do
       request(
         "server/discover",
         %{
-          "_meta" => %{"io.modelcontextprotocol/protocolVersion" => "2026-07-28"}
+          "_meta" => %{
+            "io.modelcontextprotocol/protocolVersion" => "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities" => %{}
+          }
         },
         [{"mcp-protocol-version", "2026-07-28"}, {"mcp-method", "server/discover"}]
       )

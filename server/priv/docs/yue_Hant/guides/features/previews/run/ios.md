@@ -7,7 +7,7 @@
 ---
 # 用 iPhone App 執行預覽
 
-從 App Store 安裝 [Tuist iOS App](https://apps.apple.com/us/app/tuist/id6748460335)，即可尋找並存取你的 Apple 預覽。發佈流程的簽署與裝置資格要求仍然適用。
+安裝 [App Store 上的 Tuist iOS App](https://apps.apple.com/us/app/tuist/id6748460335)，即可尋找並存取你的 Apple 預覽。發佈流程的簽署與裝置資格要求仍然適用。
 
 <div style="display: flex; flex-direction: column; align-items: center;">
     <img src="/images/guides/features/ios-icon.png" style="height: 100px;" />
@@ -17,19 +17,19 @@
     </a>
 </div>
 
-按應用程式名稱或版本說明搜尋，然後選擇一個軌道以篩選預覽。選擇 **全部** 可瀏覽所有軌道，包括沒有指定軌道的預覽。開啟預覽以閱讀完整的版本說明。
+按應用程式名稱或版本說明搜尋，然後選擇軌道以篩選預覽。選擇 **全部** 可瀏覽所有軌道，包括沒有軌道的預覽。開啟預覽以閱讀完整的版本說明。
 
 ## 用戶端與伺服器相容性 {#client-and-server-compatibility}
 
-保持 Tuist App 為最新版本。如果你自行託管 Tuist，請更新伺服器以使用軌道篩選與版本說明功能。在較舊的伺服器上，你仍然可以瀏覽未篩選的預覽。
+保持 Tuist App 為最新版本。如果你自行託管 Tuist，請更新伺服器以使用軌道篩選和版本說明功能。在較舊的伺服器上，你仍然可以不受篩選地瀏覽預覽。
 
-## App 內更新通知 {#in-app-update-notifications}
+## 應用程式內更新通知 {#in-app-update-notifications}
 
-[Tuist SDK](https://github.com/tuist/sdk) 讓你的 Apple App 能夠偵測較新的預覽並通知測試人員。它會在同一個 **預覽軌道** 內檢查更新。對於使用 `tuist share --track` 發佈的預覽，它會使用該明確指定的軌道。如果沒有明確指定軌道，則會使用 git 分支，因此從 `main` 建置的預覽只會通知來自 `main` 的較新預覽。
+[Tuist SDK](https://github.com/tuist/sdk) 讓你的 Apple 應用程式能夠偵測較新的預覽並通知測試人員。它會在同一個 **預覽軌道** 內檢查更新。對於使用 `tuist share --track` 發佈的預覽，它會使用該明確指定的軌道。如果沒有明確指定軌道，則會使用 git 分支，因此從 `main` 建構的預覽只會通知來自 `main` 的較新預覽。
 
 ### 安裝 {#sdk-installation}
 
-將 Tuist SDK 加入為 Swift Package 依賴項：
+將 Tuist SDK 新增為 Swift Package 相依項目：
 
 ```swift
 .package(url: "https://github.com/tuist/sdk", .upToNextMajor(from: "0.1.0"))
@@ -75,7 +75,7 @@ if let preview = try await sdk.checkForUpdate() {
 
 ### 停止更新監控 {#sdk-stop-monitoring}
 
-`monitorPreviewUpdates` 會回傳一個可取消的 `Task`：
+`monitorPreviewUpdates` 會傳回一個可取消的 `Task`：
 
 ```swift
 let task = sdk.monitorPreviewUpdates { preview in
@@ -87,4 +87,4 @@ task.cancel()
 ```
 
 > [!NOTE]
-> 在模擬器與 App Store 建置中，更新檢查會自動停用。
+> 在模擬器和 App Store 建構版本中，更新檢查會自動停用。

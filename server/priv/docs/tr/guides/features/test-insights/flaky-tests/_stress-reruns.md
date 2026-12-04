@@ -1,6 +1,6 @@
 ### Her testin kaç kez yeniden çalıştırıldığı {#stress-reruns}
 
-İlk geçişte test senaryosunun ne kadar sürdüğüne bağlıdır:
+Test senaryosunun ilk geçişte ne kadar sürdüğüne bağlıdır:
 
 | İlk geçiş | Yeniden çalıştırmalar |
 | --- | --- |
@@ -10,4 +10,4 @@
 | 5 dakikaya kadar | 2 |
 | 5 dakikadan fazla | Yeniden çalıştırılmaz |
 
-Geçiş, 200 test senaryosuna veya 10 dakikaya ulaştığında (hangisi önce gelirse) durur ve hangi limite takıldığını belirtir.
+Geçiş, 200 test senaryosu veya 10 dakika sınırına ulaştığında durur ve hangi sınıra takıldığını belirtir.

@@ -359,6 +359,17 @@ public struct GraphLinter: GraphLinting {
     }
 
     private func lintDependency(from: GraphTarget, to: GraphTarget) -> [LintingIssue] {
+        // The Embed Login Items phase can only reference products of the application's own project, while the application
+        // embeds the login item's frameworks from any project, so a login item from another project would ship without it.
+        if from.target.product == .app, to.target.product == .loginItem, from.path != to.path {
+            return [
+                LintingIssue(
+                    reason: "Target \(from.target.name) depends on the login item \(to.target.name) from another project. Login items must be defined in the same project as the application that embeds them.",
+                    severity: .error
+                ),
+            ]
+        }
+
         let fromPlatforms = from.target.supportedPlatforms
         let toPlatforms = to.target.supportedPlatforms
 
@@ -700,6 +711,16 @@ public struct GraphLinter: GraphLinting {
             LintableTarget(platform: .macOS, product: .macro),
             LintableTarget(platform: .macOS, product: .extensionKitExtension),
             LintableTarget(platform: .macOS, product: .bundle),
+            LintableTarget(platform: .macOS, product: .loginItem),
+        ],
+        LintableTarget(platform: .macOS, product: .loginItem): [
+            LintableTarget(platform: .macOS, product: .staticLibrary),
+            LintableTarget(platform: .macOS, product: .dynamicLibrary),
+            LintableTarget(platform: .macOS, product: .framework),
+            LintableTarget(platform: .macOS, product: .staticFramework),
+            LintableTarget(platform: .macOS, product: .xpc),
+            LintableTarget(platform: .macOS, product: .macro),
+            LintableTarget(platform: .macOS, product: .bundle),
         ],
         LintableTarget(platform: .iOS, product: .bundle): [
             LintableTarget(platform: .iOS, product: .staticLibrary),
@@ -744,6 +765,7 @@ public struct GraphLinter: GraphLinting {
         ],
         LintableTarget(platform: .macOS, product: .unitTests): [
             LintableTarget(platform: .macOS, product: .app),
+            LintableTarget(platform: .macOS, product: .loginItem),
             LintableTarget(platform: .macOS, product: .staticLibrary),
             LintableTarget(platform: .macOS, product: .dynamicLibrary),
             LintableTarget(platform: .macOS, product: .framework),
@@ -753,6 +775,7 @@ public struct GraphLinter: GraphLinting {
         ],
         LintableTarget(platform: .macOS, product: .uiTests): [
             LintableTarget(platform: .macOS, product: .app),
+            LintableTarget(platform: .macOS, product: .loginItem),
             LintableTarget(platform: .macOS, product: .staticLibrary),
             LintableTarget(platform: .macOS, product: .dynamicLibrary),
             LintableTarget(platform: .macOS, product: .framework),

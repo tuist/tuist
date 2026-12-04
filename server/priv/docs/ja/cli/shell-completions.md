@@ -7,12 +7,12 @@
 ---
 # シェルの補完 {#shell-completions}
 
-Tuist を **グローバルにインストール** している場合（例: Homebrew を使用）、Zsh、Bash、Fish のシェル補完をインストールして、コマンドやオプションの自動補完を有効にできます。
+Tuist を **グローバルにインストール** している場合（例: Homebrew 経由）、Zsh、Bash、Fish のシェル補完をインストールして、コマンドやオプションの自動補完を有効にできます。
 
 > [!NOTE]
 > **グローバルインストールとは**
 >
-> グローバルインストールとは、シェルの `$PATH` 環境変数で利用可能なインストールのことです。つまり、ターミナルのどのディレクトリからでも `tuist` を実行できます。これは Homebrew のデフォルトのインストール方法です。
+> グローバルインストールとは、シェルの `$PATH` 環境変数で利用可能なインストールのことです。これにより、ターミナル内の任意のディレクトリから `tuist` を実行できます。これは Homebrew のデフォルトのインストール方法です。
 
 
 ## Zsh {#zsh}
@@ -23,7 +23,7 @@ Tuist を **グローバルにインストール** している場合（例: Hom
 tuist --generate-completion-script > ~/.oh-my-zsh/completions/_tuist
 ```
 
-`oh-my-zsh` を使用しない場合は、関数パスに補完スクリプトのパスを追加し、補完スクリプトの自動読み込みを有効にする必要があります。まず、次の行を `~/.zshrc` に追加してください。
+`oh-my-zsh` を使用しない場合は、関数パスに補完スクリプト用のパスを追加し、補完スクリプトの自動読み込みを有効にする必要があります。まず、次の行を `~/.zshrc` に追加してください。
 
 ```bash
 fpath=(~/.zsh/completion $fpath)
@@ -39,13 +39,13 @@ tuist --generate-completion-script > ~/.zsh/completion/_tuist
 
 ## Bash {#bash}
 
-[bash-completion](https://github.com/scop/bash-completion) をインストールしている場合は、新しい補完スクリプトを bash-completion のディレクトリにコピーするだけで済みます。
+[bash-completion](https://github.com/scop/bash-completion) をインストールしている場合は、新しい補完スクリプトを bash-completion のディレクトリにコピーするだけです。
 
 ```bash
 tuist --generate-completion-script bash > "$(brew --prefix)/etc/bash_completion.d/_tuist"
 ```
 
-bash-completion を使用しない場合は、補完スクリプトを直接 source する必要があります。`~/.bash_completions/` などのディレクトリに書き込んでください。
+bash-completion を使用しない場合は、補完スクリプトを直接ソースとして読み込む必要があります。`~/.bash_completions/` などのディレクトリに書き込んでください。
 
 ```bash
 mkdir -p ~/.bash_completions

@@ -23,9 +23,10 @@ import (
 //
 //	prep-<prefix>              a person asks for the box to be prepped for the
 //	                           fleet whose adoptDisplayNamePrefix is <prefix>
-//	prepping-<id>-<prefix>     the controller claimed it; <id> is the newest
-//	                           install task the box had before, so a later one
-//	                           is the controller's own
+//	prepping-<id>-<prefix>     the controller claimed it, or a Machine released
+//	                           it for reinstall; <id> is the newest install
+//	                           task the box had before, so a later one is the
+//	                           controller's own
 //	<prefix>                   prepped: the fleet adopts it
 //	prep-failed-<prefix>       the install failed; rename it to prep-<prefix>
 //	                           to try again
@@ -199,6 +200,13 @@ func parseOVHPrepRequest(displayName string, fleets map[string]*ovhPrepFleet) (*
 	return fleet, ok
 }
 
+// ovhPreppingName is prepping-<id>-<prefix>, which a box carries while it is
+// installed for the fleet, whether pool prep claimed it or a Machine released
+// it (withdrawFromPool).
+func ovhPreppingName(baseline int64, prefix string) string {
+	return fmt.Sprintf("%s%d-%s", ovhPrepInstallingPrefix, baseline, prefix)
+}
+
 // parseOVHPrepping reads prepping-<id>-<prefix>.
 func parseOVHPrepping(displayName string, fleets map[string]*ovhPrepFleet) (*ovhPrepFleet, int64, bool) {
 	rest, ok := strings.CutPrefix(displayName, ovhPrepInstallingPrefix)
@@ -244,7 +252,7 @@ func (p *OVHPoolPrep) claim(ctx context.Context, name string, fleet *ovhPrepFlee
 	if latest, ok := ovh.LatestInstallTask(tasks); ok {
 		baseline = latest.ID
 	}
-	if renamed, err := p.rename(ctx, name, fmt.Sprintf("%s%d-%s", ovhPrepInstallingPrefix, baseline, fleet.prefix)); err != nil || !renamed {
+	if renamed, err := p.rename(ctx, name, ovhPreppingName(baseline, fleet.prefix)); err != nil || !renamed {
 		return err
 	}
 	if err := p.install(ctx, name, fleet); err != nil {

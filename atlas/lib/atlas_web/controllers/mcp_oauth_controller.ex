@@ -37,6 +37,14 @@ defmodule AtlasWeb.MCPOAuthController do
         |> put_flash(:info, "MCP server connected.")
         |> redirect(to: return_to)
 
+      {:error, {:scope_exceeded, extra}} ->
+        conn
+        |> put_flash(
+          :error,
+          "Could not connect MCP server: Atlas only accepts read access here. Connect again without these permissions: #{Enum.join(extra, ", ")}."
+        )
+        |> redirect(to: ~p"/admin/mcps")
+
       {:error, _reason} ->
         conn
         |> put_flash(:error, "Could not connect MCP server.")

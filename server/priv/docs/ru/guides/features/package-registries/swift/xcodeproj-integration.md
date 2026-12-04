@@ -2,7 +2,7 @@
 {
   "title": "Сгенерированный проект с интеграцией пакетов на основе XcodeProj",
   "titleTemplate": ":title · Swift · Package Registries · Features · Guides · Tuist",
-  "description": "Используйте реестр Tuist с интеграцией пакетов на основе XcodeProj в сгенерированных проектах."
+  "description": "Используйте Tuist Registry с интеграцией пакетов на основе XcodeProj в сгенерированных проектах."
 }
 ---
 # Сгенерированный проект с интеграцией пакетов на основе XcodeProj {#generated-project-with-xcodeproj-based-integration}

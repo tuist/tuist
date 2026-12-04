@@ -1,11 +1,11 @@
 ---
 {
-  "title": "Önizlemeleri macOS uygulamasıyla çalıştır",
+  "title": "Önizlemeleri macOS uygulamasıyla çalıştırın",
   "titleTemplate": ":title · Önizlemeler · Tuist",
   "description": "Cihazlarda ve simülatörlerde uyumlu Apple önizlemelerini çalıştırmak için Tuist macOS menü çubuğu uygulamasını kullanın."
 }
 ---
-# macOS uygulamasıyla ön izlemeleri çalıştırın
+# macOS uygulamasıyla önizlemeleri çalıştırın
 
 <div style="display: flex; flex-direction: column; align-items: center;">
     <img src="/logo.png" style="height: 100px;" />
@@ -13,7 +13,7 @@
     <img src="/images/guides/features/menu-bar-app.png" style="width: 300px;" />
 </div>
 
-Apple ön izlemeleri için, Tuist macOS menü çubuğu uygulaması CLI’ye bir alternatiftir; derleme Xcode, Bazel veya Once üzerinden gelmiş olabilir. Yayınlama iş akışının imzalama ve uygunluk gereksinimleri hâlâ geçerlidir.
+Apple önizlemeleri için Tuist macOS menü çubuğu uygulaması, derleme Xcode, Bazel veya Struo'dan gelse bile CLI'ye bir alternatiftir. Yayınlama iş akışının imzalama ve uygunluk gereksinimleri geçerliliğini korur.
 
 ## Kurulum {#install}
 
@@ -21,8 +21,8 @@ Apple ön izlemeleri için, Tuist macOS menü çubuğu uygulaması CLI’ye bir 
 
 ## Derleme çalıştırma {#run-a-build}
 
-Menü çubuğu uygulamasında uyumlu bir cihaz veya simülatör seçin, ardından ön izleme sayfasında **Çalıştır** düğmesine tıklayın.
+Menü çubuğu uygulamasında uyumlu bir cihaz veya simülatör seçin, ardından önizleme sayfasında **Çalıştır** düğmesine tıklayın.
 
-macOS uygulaması önce uygulama başına en son uyumlu ön izlemeyi ister. Platform filtrelerini uygulamadan önce farklı uygulamaları seçen eski sunucularda, mevcut bir derlemeyi gizleyebilecek bir kesme sınırı koymadan sayfalı geçmişe geri döner.
+macOS uygulaması öncelikle uygulama başına en son uyumlu önizlemeyi ister. Platform filtrelerini uygulamadan önce farklı uygulamaları seçen eski sunucularda, mevcut bir derlemeyi gizleyebilecek bir kesme uygulamadan sayfalı geçmişe geri döner.
 
-Erişim ve düzenleme için <.localized_link href="/guides/features/previews#visibility">görünürlük ve track’ler</.localized_link> bölümüne bakın.
+Erişim ve düzenleme için <.localized_link href="/guides/features/previews#visibility">görünürlük ve izler</.localized_link> bölümüne bakın.

@@ -17,6 +17,7 @@ defmodule TuistWeb.GradleBuildLive do
   alias TuistWeb.BuildTimelineLoader
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @table_page_size 25

@@ -304,6 +304,7 @@
             case .systemExtension: .system_extension
             case .extensionKitExtension: .extension_kit_extension
             case .macro: .macro
+            case .loginItem: .app
             }
         }
 

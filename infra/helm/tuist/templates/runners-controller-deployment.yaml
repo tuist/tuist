@@ -175,6 +175,43 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ $controllerName }}
+{{- if .Values.sandboxes.enabled }}
+{{- $sandboxNamespace := .Values.sandboxes.namespace | default "tuist-sandboxes" }}
+---
+# Remote execution workers with a vmm container keep their carve-out bounds
+# (MEMORY_FLOOR_GIB, MEMORY_CEILING_GIB) in this ConfigMap rather than their
+# environment; the autoscaler reads them to place the fleet-wide floor.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $controllerName }}-execution-config
+  namespace: {{ $sandboxNamespace | quote }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runners-controller
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [remote-execution-workers-config]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $controllerName }}-execution-config
+  namespace: {{ $sandboxNamespace | quote }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runners-controller
+subjects:
+  - kind: ServiceAccount
+    name: {{ $controllerSA }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $controllerName }}-execution-config
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -253,13 +290,31 @@ spec:
             # webhook. In-cluster Service URL — same path used by
             # the autoscaler.
             - --sessions-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners
-          {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
-          # Sandbox daemons share the Linux fleet's nodes. An env var rather
-          # than a flag, so a controller release that predates it ignores it
-          # instead of failing on an unknown flag.
+          {{- $sandboxes := or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
+          {{- $gateway := .Values.runnersFleet.remoteExecutionGateway }}
+          {{- if or $sandboxes .Values.runnersController.sidecarImage $gateway.name }}
+          # Env vars rather than flags, so a controller release that predates
+          # them ignores them instead of failing on an unknown flag.
           env:
+            {{- if $gateway.name }}
+            # In-cluster remote execution gateway for Linux runner containers.
+            - name: TUIST_RUNNER_EXECUTION_ENDPOINT
+              value: {{ printf "grpc://%s.%s.svc.cluster.local:50051" $gateway.name $gateway.namespace | quote }}
+            {{- end }}
+            {{- with .Values.runnersController.sidecarImage }}
+            # Trusted image for the token-holding sidecars of Linux runner Pods.
+            - name: TUIST_RUNNER_SIDECAR_IMAGE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if $sandboxes }}
+            # Sandbox daemons share the Linux fleet's nodes.
             - name: TUIST_SANDBOXES_NAMESPACE
               value: {{ .Values.sandboxes.namespace | default "tuist-sandboxes" | quote }}
+            - name: TUIST_REMOTE_EXECUTION_FLOOR_SLOTS
+              value: {{ .Values.sandboxes.remoteExecutionFloorSlots | default 0 | quote }}
+            - name: TUIST_REMOTE_EXECUTION_MAX_LEARNED_FLOOR_SLOTS
+              value: {{ .Values.sandboxes.remoteExecutionMaxLearnedFloorSlots | default 0 | quote }}
+            {{- end }}
           {{- end }}
           ports:
             - name: metrics

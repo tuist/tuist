@@ -399,17 +399,32 @@ func (m *Manager) onWarmVM(id string) bool {
 }
 
 // warmShapes lists the ready warm VMs a create of template would claim, for
-// the server's placement.
+// the server's placement. Every hello and report calls it, so it never waits
+// for the launch gate: a create holds the gate while it waits for CI and
+// boots, and a report loop blocked behind it sent nothing until the server's
+// 120 s idle timeout closed the connection and failed that create as
+// "node disconnected during the operation" (4 of 9 macOS create failures
+// from 2026-11-26 to 11-30, each 116-119 s after placement). While the gate is
+// held it answers the shapes it last read: they only order placement, and a
+// create that misses a warm VM cold-boots.
 func (m *Manager) warmShapes(template string) []string {
 	image, _ := m.Templates.Image(template)
-	m.Gate.Lock()
-	defer m.Gate.Unlock()
+	m.warmShapesMu.Lock()
+	defer m.warmShapesMu.Unlock()
+	if !m.Gate.TryLock() {
+		return append([]string{}, m.lastWarmShapes[template]...)
+	}
 	shapes := []string{}
 	for _, w := range m.warm {
 		if w.ready && image != "" && w.rec.TemplateTag == image {
 			shapes = append(shapes, fmt.Sprintf("%dx%d", w.rec.VCPUs, w.rec.MemoryMB))
 		}
 	}
+	m.Gate.Unlock()
 	sort.Strings(shapes)
-	return shapes
+	if m.lastWarmShapes == nil {
+		m.lastWarmShapes = map[string][]string{}
+	}
+	m.lastWarmShapes[template] = shapes
+	return append([]string{}, shapes...)
 }

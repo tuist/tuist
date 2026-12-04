@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -109,6 +110,42 @@ func extendFile(path string, size int64) (int64, bool, error) {
 		return 0, false, err
 	}
 	return size, true, nil
+}
+
+// rootfsFull reports a configure the guest agent refused because its root
+// filesystem has no space left, which it hits writing /etc/hostname first.
+func rootfsFull(err error) bool {
+	var agentErr *vsock.AgentError
+	return errors.As(err, &agentErr) && agentErr.Op == "configure" && strings.Contains(agentErr.Message, "no space left on device")
+}
+
+// finishConfigureScript does what an agent's configure skips once its
+// hostname write fails: flush the neighbour cache (the host side of the tap
+// has a new MAC after every spawn) and, after a cold boot, mount the
+// workspace. The cache drive stays unmounted until a configure succeeds.
+const finishConfigureScript = `ip neigh flush dev eth0 || true
+if ! mountpoint -q /workspace; then
+  blockdev --flushbufs /dev/vdb && mount -t ext4 /dev/vdb /workspace
+fi`
+
+// finishConfigure runs finishConfigureScript in the guest. It writes nothing
+// to the root filesystem.
+func finishConfigure(ctx context.Context, agent vsock.Agent) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var out strings.Builder
+	code, err := vsock.RunProcess(ctx, agent, vsock.ExecRequest{Cmd: []string{"/bin/sh", "-c", finishConfigureScript}, Cwd: "/", TimeoutMs: 30_000}, func(_ string, data []byte) {
+		if out.Len() < 4096 {
+			out.Write(data)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("mounting the workspace exited with %d: %s", code, strings.TrimSpace(out.String()))
+	}
+	return nil
 }
 
 func (m *Manager) setRootfsGrowPending(sb *Sandbox, pending bool) error {
