@@ -18,6 +18,8 @@
 //!   (default: alongside the socket)
 //! - TUIST_CAS_UPSTREAM_PLUGIN: path to libToolchainCASPlugin.dylib
 //! - TUIST_CAS_LOG: append stats/diagnostics
+//! - TUIST_CAS_CLASSICAL_KEY_EXCHANGE: `1` offers Kura only classical TLS
+//!   key exchange (see `certificate_trust::CLASSICAL_KEY_EXCHANGE_ENV`)
 
 use std::os::unix::net::UnixListener;
 
@@ -351,8 +353,13 @@ fn main() {
     });
 
     let policy = format!(
-        "proxy certificate_policy={} pid={}",
+        "proxy certificate_policy={} key_exchange={} pid={}",
         tuist_cas_plugin::certificate_trust::POLICY_ID,
+        if tuist_cas_plugin::certificate_trust::classical_key_exchange() {
+            "classical"
+        } else {
+            "hybrid"
+        },
         std::process::id()
     );
     eprintln!("{policy}");

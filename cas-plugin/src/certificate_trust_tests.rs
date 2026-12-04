@@ -381,3 +381,85 @@ fn actual_rustls_public_controls() {
             .unwrap();
         });
 }
+
+#[test]
+fn classical_key_exchange_keeps_the_hybrid_group_out_of_the_handshake() {
+    use rustls::crypto::aws_lc_rs::{default_provider, kx_group};
+    use rustls::NamedGroup;
+
+    async fn handshake(
+        classical_key_exchange: bool,
+        server_groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
+    ) -> Result<NamedGroup, std::io::Error> {
+        let fixture = Fixture::new();
+        let server =
+            rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::CryptoProvider {
+                kx_groups: server_groups,
+                ..default_provider()
+            }))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                pem(fixture.chain_pem.as_bytes()),
+                rustls_pemfile::private_key(&mut fixture.key_pem.as_bytes())
+                    .unwrap()
+                    .unwrap(),
+            )
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let _ = acceptor.accept(tcp).await;
+        });
+        let client = rustls::ClientConfig::builder_with_provider(Arc::new(
+            certificate_trust::crypto_provider(classical_key_exchange),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(
+            verifier(roots(&[fixture.root.clone()]), Vec::new()).unwrap(),
+        )
+        .with_no_client_auth();
+        let tcp = tokio::net::TcpStream::connect(address).await.unwrap();
+        let result = tokio_rustls::TlsConnector::from(Arc::new(client))
+            .connect(ServerName::try_from("localhost").unwrap(), tcp)
+            .await
+            .map(|stream| {
+                stream
+                    .get_ref()
+                    .1
+                    .negotiated_key_exchange_group()
+                    .unwrap()
+                    .name()
+            });
+        server.await.unwrap();
+        result
+    }
+
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let both = || vec![kx_group::X25519MLKEM768, kx_group::X25519];
+            assert_eq!(
+                handshake(false, both()).await.unwrap(),
+                NamedGroup::X25519MLKEM768
+            );
+            assert_eq!(handshake(true, both()).await.unwrap(), NamedGroup::X25519);
+            // A server that accepts only the hybrid group finds nothing it can use,
+            // so the classical client did not offer it at all.
+            assert!(handshake(true, vec![kx_group::X25519MLKEM768])
+                .await
+                .is_err());
+            // The hybrid client still completes with a classical-only server.
+            assert_eq!(
+                handshake(false, vec![kx_group::X25519]).await.unwrap(),
+                NamedGroup::X25519
+            );
+        });
+}
