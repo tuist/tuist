@@ -985,6 +985,7 @@ build {
       <<-SCRIPT
       python3 - <<'PY'
       import os, subprocess
+      subprocess.run(['tart', '--version'], check=True, timeout=10)
       command = ['tart', 'exec', os.environ['TUIST_GUEST_VM']]
       result = subprocess.run(command + ['/usr/bin/id', '-un'], capture_output=True, text=True, check=True, timeout=30)
       assert result.stdout.strip() == 'runner', result.stdout
@@ -1300,6 +1301,21 @@ build {
       "avail_gib=$((avail_kib / 1048576))",
       "echo \"disk budget: $${avail_gib} GiB available to a job, floor 100 GiB\"",
       "[ \"$${avail_gib}\" -ge 100 ] || { echo \"disk budget: only $${avail_gib} GiB available, below the 100 GiB floor; shrink the image or raise disk_size_gb\" >&2; exit 1; }"
+    ]
+  }
+
+  # RPC can fail while SSH still works. Capture the guest's state before
+  # Packer deletes it, without depending on the RPC channel being diagnosed.
+  error-cleanup-provisioner "shell" {
+    inline = [
+      "echo 'Guest RPC failure diagnostics'",
+      "sysctl -n kern.boottime",
+      "ps -axo pid,ppid,uid,comm | grep '[t]art-guest-agent' || true",
+      "sudo launchctl print gui/$(id -u runner)/org.cirruslabs.tart-guest-agent 2>&1 | grep -E 'state =|program =|pid =|runs =|last exit|Could not find' || true",
+      "sudo launchctl print system/dev.tuist.guest-rpc-agent 2>&1 | grep -E 'state =|program =|pid =|runs =|last exit|Could not find' || true",
+      "sudo plutil -p /Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist || true",
+      "sudo codesign --verify --verbose /opt/tuist/tart-guest-agent 2>&1 || true",
+      "sudo tail -n 80 /tmp/tart-guest-agent.log /tmp/tart-guest-rpc-agent.log 2>&1 || true"
     ]
   }
 }
