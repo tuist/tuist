@@ -51,9 +51,14 @@ mkdir -p "$root"
 if [[ ! -f "$image" ]]; then
   [[ ! -e "$image" && ! -e "$image.new" ]] || { echo 'Existing storage requires inspection.' >&2; exit 1; }
   (( size_gb >= 64 )) || { echo 'Creating the volume needs a size of at least 64 GB.' >&2; exit 2; }
+  # The file is sparse, so it reserves nothing and size_gb is only a cap: ask
+  # for the host's floor, not the cap. Requiring the cap free refused every
+  # production runner (2026-12-04: 237 to 326 GB free, most of it CI's), and
+  # sandboxes would not get that room anyway, since the server keeps the
+  # kubelet's 15% free at placement as it does on a plaintext directory.
   available=$(df -B1 --output=avail "$(dirname "$root")" | tail -1 | tr -d ' ')
-  (( available >= (size_gb + 40) * 1000000000 )) ||
-    { echo 'Insufficient space to reserve the volume plus 40 GB for the host.' >&2; exit 1; }
+  (( available >= 40 * 1000000000 )) ||
+    { echo 'Insufficient space: creating the volume needs 40 GB free on the host.' >&2; exit 1; }
   new_loop=""
   cleanup() {
     cryptsetup close "$name-new" 2>/dev/null || true

@@ -3121,7 +3121,9 @@ sandboxes:
     # Image tag for the data-key init container; defaults to sandboxd's.
     image:
       tag: ""
-    # Size of the volume, fixed when it is created. Keep it above diskGiB.
+    # Size of the volume, fixed when it is created. Keep it above diskGiB. The
+    # file is sparse, so this caps the volume rather than reserving it: the
+    # node needs only 40 GB free to create it.
     sizeGB: 0
     # Base64 X25519 key that authenticates the server's responses. Defaults
     # to kuraVolumesCSI.keyServicePublicKey: both sides use the same

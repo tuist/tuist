@@ -59,10 +59,11 @@ reject "$key" 100 'plaintext data in the directory'
 rm "$root/leftover"
 
 reject "$key" 10 'size below 64 GB'
-PROVISION_TEST_AVAILABLE=100000000000 reject "$key" 100 'no room for the volume plus 40 GB'
+PROVISION_TEST_AVAILABLE=39000000000 reject "$key" 100 'less than the host floor of 40 GB free'
 [[ ! -e "$root.img" && ! -e "$root.img.new" ]]
 
-run "$key" || { cat "$scratch/output"; exit 1; }
+# Sparse: less free space than the cap is enough, as long as the host floor is.
+PROVISION_TEST_AVAILABLE=60000000000 run "$key" || { cat "$scratch/output"; exit 1; }
 [[ -f "$root.img" && ! -e "$root.img.new" && $(stat -c %a "$root.img") == 600 ]]
 [[ $(grep -c '^cryptsetup luksFormat ' "$scratch/calls") == 1 && $(grep -c '^mkfs.xfs ' "$scratch/calls") == 1 ]]
 grep -q '^cryptsetup luksFormat .*--cipher aes-xts-plain64 --key-size 512' "$scratch/calls"
