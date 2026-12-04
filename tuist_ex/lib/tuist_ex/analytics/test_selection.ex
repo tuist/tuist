@@ -239,6 +239,7 @@ defmodule TuistEx.Analytics.TestSelection do
       modules: index |> modules() |> Enum.map(&%{name: &1, skipped: false}),
       git_branch: Env.git_branch(environment),
       tracked_files: tracked_files(root, options[:config], options[:dir]),
+      paths: coverage_paths(root, options[:config], options[:dir]),
       mix: context
     }
 
@@ -450,8 +451,58 @@ defmodule TuistEx.Analytics.TestSelection do
     Enum.uniq(dependencies ++ configured)
   end
 
-  defp in_project(prefix, glob) when prefix in [nil, ""], do: String.trim_leading(glob, "/")
-  defp in_project(prefix, glob), do: Path.join(prefix, String.trim_leading(glob, "/"))
+  @doc """
+  The coverage paths the test report and the runs request send,
+  repository-relative: the project's `tuist: [coverage: [paths: [...]]]`,
+  written relative to the project's directory (a `!` pattern excludes), plus
+  the `lib/**` and `priv/**` of every path dependency inside the repository,
+  whose code the tests run. Empty, the whole repository, when the project
+  configured none.
+  """
+  def coverage_paths(root, config, project_dir) do
+    prefix = relative(Path.expand(project_dir), root)
+
+    configured =
+      for pattern <- get_in(config, [:tuist, :coverage, :paths]) || [],
+          is_binary(pattern),
+          pattern = String.trim(pattern),
+          pattern not in ["", "!"] do
+        case pattern do
+          "!" <> glob -> "!" <> in_project(prefix, glob)
+          glob -> in_project(prefix, glob)
+        end
+      end
+
+    if Enum.all?(configured, &String.starts_with?(&1, "!")) do
+      configured
+    else
+      dependencies =
+        for dir <- path_dependencies(root),
+            sub <- ["lib", "priv"],
+            do: Path.join([dir, sub, "**"])
+
+      Enum.uniq(configured ++ dependencies)
+    end
+  end
+
+  defp in_project(prefix, glob) when prefix in [nil, ""],
+    do: normalize(String.trim_leading(glob, "/"))
+
+  defp in_project(prefix, glob), do: normalize(Path.join(prefix, String.trim_leading(glob, "/")))
+
+  # Resolves `..` segments, so `../tuist_common/**` written in `server/`
+  # matches `tuist_common/**`.
+  defp normalize(glob) do
+    glob
+    |> String.split("/")
+    |> Enum.reduce([], fn
+      "..", [previous | rest] when previous != ".." -> rest
+      ".", acc -> acc
+      segment, acc -> [segment | acc]
+    end)
+    |> Enum.reverse()
+    |> Enum.join("/")
+  end
 
   defp path_dependencies(root) do
     deps_dir = Path.expand(Mix.Project.deps_path())

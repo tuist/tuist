@@ -974,9 +974,10 @@ defmodule TuistEx.Analytics.Coverage do
   Builds a run's block from the snapshots its formatter took. Reads the
   repository's root and blobs from the checkout at `dir`.
   """
-  def build(snapshot, dir, partial?) do
+  def build(snapshot, dir, partial?, config \\ Mix.Project.config()) do
     with {:ok, root} <- Git.toplevel(dir) do
       root = Path.expand(root)
+      paths = TuistEx.Analytics.TestSelection.coverage_paths(root, config, dir)
       covered = MapSet.new(snapshot, &relative(&1.path, root))
 
       blob_ids =
@@ -985,7 +986,7 @@ defmodule TuistEx.Analytics.Coverage do
           :error -> %{}
         end
 
-      {:ok, report(snapshot, root, blob_ids, partial?)}
+      {:ok, snapshot |> report(root, blob_ids, partial?) |> within_paths(paths)}
     end
   end
 
@@ -1080,5 +1081,49 @@ defmodule TuistEx.Analytics.Coverage do
     :zlib.deflateEnd(z)
     :zlib.close(z)
     compressed
+  end
+
+  @doc """
+  The block with only the files inside the project's coverage `paths`
+  (repository-relative globs, `!` excluding) and the paths themselves, which
+  the server stores the run under; unchanged when there are none. The server
+  drops files outside them too; dropping them here saves sending them.
+  """
+  def within_paths(report, []), do: report
+
+  def within_paths(report, paths) do
+    scope = scope(paths)
+
+    %{report | files: Enum.filter(report.files, &in_scope?(scope, &1.path))}
+    |> Map.put(:paths, paths)
+  end
+
+  # Globs follow the server's rules (`*` within a segment, `**`
+  # across them).
+  defp scope(paths) do
+    {excludes, includes} = Enum.split_with(paths, &String.starts_with?(&1, "!"))
+    {regex(includes), regex(Enum.map(excludes, &String.trim_leading(&1, "!")))}
+  end
+
+  defp in_scope?({include, exclude}, path),
+    do:
+      (is_nil(include) or Regex.match?(include, path)) and
+        (is_nil(exclude) or not Regex.match?(exclude, path))
+
+  defp regex([]), do: nil
+
+  defp regex(globs) do
+    Regex.compile!("^(?:" <> Enum.map_join(globs, "|", &glob_regex/1) <> ")$")
+  end
+
+  defp glob_regex(glob) do
+    glob
+    |> String.replace("**/", "\u0000")
+    |> String.replace("**", "\u0001")
+    |> Regex.escape()
+    |> String.replace("\\*", "[^/]*")
+    |> String.replace("\\?", "[^/]")
+    |> String.replace("\u0000", "(?:.*/)?")
+    |> String.replace("\u0001", ".*")
   end
 end
