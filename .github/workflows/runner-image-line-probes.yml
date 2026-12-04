@@ -135,7 +135,11 @@ jobs:
               echo "::error title=Line ${LINE}::select-xcode.sh found no Xcode ${xcode} in the image"
               failed=1; echo "::endgroup::"; continue
             fi
-            version="$(xcodebuild -version | head -n 1)"
+            # Read the whole output and keep its first line: piping into
+            # `head -n 1` closes the pipe early, xcodebuild aborts on the
+            # broken pipe (exit 134), and pipefail fails the step.
+            version="$(xcodebuild -version)"
+            version="${version%%$'\n'*}"
             echo "${version} at $(xcode-select -p)"
             # A beta channel (27.3-beta) reports its version without the suffix.
             case "${version}" in
