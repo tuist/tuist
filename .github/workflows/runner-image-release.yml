@@ -23,6 +23,7 @@ on:
       - infra/linux-runner-image/cmd/tuist-cache-volume/**
       - .github/actions/build-runner-image-binaries/**
       - .github/scripts/runner-image-release-plan.sh
+      - .github/scripts/ghcr-mount-base.sh
       - .github/workflows/runner-image-release.yml
   pull_request:
     paths:
