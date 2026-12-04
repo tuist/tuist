@@ -162,7 +162,9 @@ jobs:
               awk '/=>/ && !/"com.apple\.(PosterBoard|chronod)"/' "$out/disabled-$file.txt" | sort >"$out/kept-$file.txt"
             done
             diff -u "$out/kept-before.txt" "$out/kept-$tag.txt"
-            for label in com.apple.gamed com.apple.sleepd com.apple.apsd com.apple.diagnosticd; do
+            # diagnosticd is not a simulator launchd label on these stock images;
+            # its overrides, if any, are covered by the full unchanged-state diff.
+            for label in com.apple.gamed com.apple.sleepd com.apple.apsd; do
               if grep -F "\"$label\" => true" "$out/disabled-$tag.txt"; then
                 echo "Required service disabled: $label"; return 1
               fi
