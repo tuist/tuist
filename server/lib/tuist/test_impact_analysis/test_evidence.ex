@@ -843,7 +843,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   # The commits whose tracked files are the baseline's. The request's own
   # check already found the checkout's tracked files equal to the baseline's.
   defp valid_commits(project, request, baseline, shas) do
-    matcher = TrackedFiles.matcher(project, Map.get(request, :tracked_files, []))
+    matcher = TrackedFiles.matcher(project, Map.get(request, :tracked_files, []), Map.get(request, :paths, []))
 
     shas
     |> Task.async_stream(

@@ -620,6 +620,12 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       {:ok, lv, _html} = live(conn, path)
 
       refute has_element?(lv, "#test-selection-fallback")
+
+      assert has_element?(
+               lv,
+               "[data-part='selection-config-card'] a[href='https://tuist.dev/en/docs/guides/features/selective-testing/generated-xcode-project#tracked-files']"
+             )
+
       matched = lv |> element("#selection-tracked-files-table tr", "Tests/Fixtures/25/**") |> render()
       assert matched =~ "Tuist.swift"
       assert matched =~ "Matched Tests/Fixtures/25/user.json"

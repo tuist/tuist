@@ -68,6 +68,7 @@ defmodule Tuist.Tests.Coverage do
   alias Tuist.Tests.Coverage.Evidence
   alias Tuist.Tests.Coverage.ExcludedPaths
   alias Tuist.Tests.Coverage.RunInputs
+  alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.Coverage.Workers.TotalsWorker
   alias Tuist.Tests.CoverageFileLayout
@@ -223,6 +224,9 @@ defmodule Tuist.Tests.Coverage do
   end
 
   defp rows(coverage) do
+    paths = Scope.patterns(value(coverage, :paths, []))
+    scope = Scope.new(paths)
+
     files =
       case value(coverage, :path, nil) do
         nil ->
@@ -236,11 +240,16 @@ defmodule Tuist.Tests.Coverage do
           |> Stream.map(&(&1 |> JSON.decode!() |> file_row()))
       end
 
+    # Files outside the project's scope are never stored, so no figure or
+    # reader has to leave them out.
+    files = if scope, do: Stream.filter(files, &Scope.in_scope?(scope, &1.path)), else: files
+
     %{
       partial: value(coverage, :partial, false),
       tool: value(coverage, :tool, ""),
       tool_version: value(coverage, :tool_version, ""),
       platform: value(coverage, :platform, ""),
+      paths: paths,
       files: files
     }
   end
@@ -342,6 +351,7 @@ defmodule Tuist.Tests.Coverage do
         tool: value(coverage, :tool, ""),
         tool_version: value(coverage, :tool_version, ""),
         platform: value(coverage, :platform, ""),
+        paths: Scope.patterns(value(coverage, :paths, [])),
         shard_index: shard_index,
         expected_shards: expected_shards
       }
@@ -615,6 +625,7 @@ defmodule Tuist.Tests.Coverage do
       git_object_format: folded.object_format,
       scheme: test.scheme || "",
       platform: Map.get(coverage, :platform) || "",
+      paths: Map.get(coverage, :paths) || [],
       git_commit_sha: test.git_commit_sha || "",
       covered_lines: covered,
       executable_lines: executable,

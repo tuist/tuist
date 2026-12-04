@@ -174,8 +174,14 @@ defmodule TuistWeb.TestSelection.Components do
 
   def fallback_description(reason), do: reason
 
-  @doc "The docs on tracked files."
-  def tracked_files_docs_url, do: "https://tuist.dev/en/docs/guides/features/selective-testing#tracked-files"
+  @doc "The docs on a build system's tracked files, or the selective testing overview for one without a guide."
+  def tracked_files_docs_url("xcode"), do: tracked_files_docs_url("generated-xcode-project", "#tracked-files")
+  def tracked_files_docs_url("mix"), do: tracked_files_docs_url("elixir", "#tracked-files")
+  def tracked_files_docs_url("gradle"), do: tracked_files_docs_url("gradle", "#tracked-files")
+  def tracked_files_docs_url(_build_system), do: "https://tuist.dev/en/docs/guides/features/selective-testing"
+
+  defp tracked_files_docs_url(guide, anchor),
+    do: "https://tuist.dev/en/docs/guides/features/selective-testing/#{guide}#{anchor}"
 
   @doc "Where a build system's projects configure their tracked files."
   def tracked_files_config("xcode"), do: "Tuist.swift"

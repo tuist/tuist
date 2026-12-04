@@ -205,6 +205,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorker do
     %{
       run
       | inserted_at: NaiveDateTime.from_iso8601!(run.inserted_at),
+        paths: run.paths || [],
         report_shards: run.report_shards || [],
         report_inserted_at: Enum.map(run.report_inserted_at || [], &NaiveDateTime.from_iso8601!/1)
     }

@@ -440,7 +440,7 @@ defmodule Tuist.Tests.Selections do
     for file <- diff.changed_files, MapSet.member?(paths, file.path), into: %{}, do: {file.path, file}
   end
 
-  defp tracked_matcher(project, run), do: TrackedFiles.matcher(project, run.tracked_files)
+  defp tracked_matcher(project, run), do: TrackedFiles.matcher(project, run.tracked_files, run.paths)
 
   # A tracked-file fallback decides no test, so it stores no decision rows to
   # count: every test it ran is down to its tracked files, any one of which
