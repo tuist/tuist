@@ -990,8 +990,20 @@ build {
       # The first desktop login can start RPC 40 s after kernel boot, well
       # after SSH and tccd. Budget that startup only for this readiness call.
       started = time.monotonic()
-      result = subprocess.run(command + ['/usr/bin/id', '-un'], capture_output=True, text=True, check=True, timeout=90)
-      assert result.stdout.strip() == 'runner', result.stdout
+      while True:
+          remaining = 90 - (time.monotonic() - started)
+          if remaining <= 0:
+              raise TimeoutError('Guest RPC did not become ready within 90 seconds')
+          try:
+              # tart itself gives up on a connection after 30 s. Reconnect
+              # while the guest starts instead of extending only Python's timeout.
+              result = subprocess.run(command + ['/usr/bin/id', '-un'], capture_output=True, text=True, check=True, timeout=min(5, remaining))
+          except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+              print(f'Guest RPC not ready: {error}; stderr={error.stderr!r}', flush=True)
+              time.sleep(min(0.5, max(0, 90 - (time.monotonic() - started))))
+              continue
+          assert result.stdout.strip() == 'runner', result.stdout
+          break
       print(f'Guest RPC ready after {time.monotonic() - started:.2f}s', flush=True)
       subprocess.run(command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && test -s "$shot"'], check=True, timeout=30)
       PY
