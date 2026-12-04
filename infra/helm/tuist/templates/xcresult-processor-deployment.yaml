@@ -275,6 +275,12 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
+            {{- with .Values.xcresultProcessor.tailscale.version }}
+            # Switches the VM's tailscaled to this release at boot; see
+            # tailscale-up.sh. An image that predates the switch ignores it.
+            - name: TAILSCALE_VERSION
+              value: {{ . | quote }}
+            {{- end }}
             {{- end }}
             {{- include "tuist.clickhousePoolEnv" . | nindent 12 }}
             # The tailnet variant of the in-cluster ClickHouse URL, because this

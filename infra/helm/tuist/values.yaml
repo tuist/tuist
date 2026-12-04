@@ -1789,6 +1789,11 @@ xcresultProcessor:
     # advertises comes from `macosFleet.tailscale.tags`.
     authKeySecretName: ""
     authKeySecretKey: "auth-key"
+    # The Tailscale release each VM runs, one of those the image carries
+    # (tailscale_*_version in infra/xcresult-processor-image). Empty runs the
+    # image's default. A change rolls the Pods, one at a time, onto VMs that
+    # switch tailscaled at boot before they join.
+    version: ""
   extraEnv: []
   # Evaluated by tart-kubelet against the guest's `GET /ready` on port
   # 9092 (Tuist.Readiness.Plug). The delay counts from VM launch, which
