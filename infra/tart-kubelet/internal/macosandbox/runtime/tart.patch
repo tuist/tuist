@@ -40,3 +40,23 @@ index 1c965e1..0a9c6ed 100644
          try await vm!.run()
 
          if let vncImpl = vncImpl {
+diff --git a/Sources/tart/GuestAgentChannel.swift b/Sources/tart/GuestAgentChannel.swift
+--- a/Sources/tart/GuestAgentChannel.swift
++++ b/Sources/tart/GuestAgentChannel.swift
+@@ -18,6 +18,16 @@ func withGuestAgentChannel<T>(
+   ) { configuration in
+     // Limit guest output in flight to work around VirtIO socket device implementation data loss
+     configuration.http2.targetWindowSize = 64 * 1024
++    // This private runtime connects over a local Unix socket to a booting
++    // guest, not a remote service. Exponential backoff leaves an already
++    // listening agent idle for seconds. Keep the handshake timeout intact;
++    // the kubelet bounds the whole readiness operation and command lifetime.
++    configuration.connectionBackoff = ConnectionBackoff(
++      initialBackoff: 0.1,
++      maximumBackoff: 0.1,
++      multiplier: 1,
++      jitter: 0
++    )
+   }
+
+   do {
