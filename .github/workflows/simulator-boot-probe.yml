@@ -1,17 +1,16 @@
 name: Simulator boot probe
 
 # Throwaway measurement (branch exp/simulator-warm-overlay only). Each job runs
-# on a production runner of the bundle pool its label routes to, picks one of
-# the simulators the image pre-booted (data dir over 500 MB), and creates a
-# never-booted twin of it (same device type and runtime). It then compares the
-# two in the same VM:
-#   boot: bootstatus time, time until simulator processes are quiet, and
-#         simulator CPU-seconds.
-#   test: wall time of `xcodebuild test-without-building` of a small Swift
-#         package's XCTest suite, with the simulator shut down beforehand, as a
-#         unit-test job runs it (xcodebuild boots the simulator itself).
-# Attempt 1 runs the warm device first and attempt 2 the fresh one first, so
-# the order's effect shows. Lines start with SIMPROBE.
+# on a production runner of the bundle pool its label routes to and uses ONE
+# simulator, the first in its fresh VM: either one the image pre-booted (warm)
+# or a never-booted twin created in the job (fresh, same type and runtime).
+#   boot: `simctl boot` return time, then each `simctl bootstatus` phase with
+#         its time, and when launchd_sim, backboardd and SpringBoard appeared.
+#   unit: an app-hosted XCTest target (build-for-testing first, then timed
+#         test-without-building), as a typical app's unit-test job runs it.
+#   ui:   an XCUITest target that launches the app.
+# For tests: time until the first test case starts, and total wall time.
+# Lines start with SIMPROBE.
 
 on:
   push:
@@ -29,101 +28,138 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        # tuist-macos: Golden Gate bundle-27-macos-27 (Xcode 27.2).
-        # tuist-macos-27-1: Tahoe bundle-27 (Xcode 27.1).
-        # tuist-macos-26-6: bundle-26 (Xcode 26.6).
         runner: [tuist-macos, tuist-macos-27-1, tuist-macos-26-6]
-        mode: [boot, test]
-        index: [0, 1]
+        kind: [warm, fresh]
+        mode: [boot, unit, ui]
         attempt: [1, 2]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      - name: Compare a pre-booted simulator with a never-booted twin
+      - name: Measure one simulator
         env:
           LABEL: ${{ matrix.runner }}
+          KIND: ${{ matrix.kind }}
           MODE: ${{ matrix.mode }}
-          INDEX: ${{ matrix.index }}
           ATTEMPT: ${{ matrix.attempt }}
         run: |
           # GitHub runs the step with bash -e; a probe step failing must not end the job.
           set +e -uo pipefail
-          now() { perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
-          simcpu() { ps -A -o %cpu=,comm= | awk '/CoreSimulator/ {s+=$1} END {printf "%d", s}'; }
+          now() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
+          stamp() { perl -MTime::HiRes=time -ne '$|=1; printf "%.1f %s", time - $ENV{T0}, $_'; }
           devices="$HOME/Library/Developer/CoreSimulator/Devices"
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           xcode=$(xcodebuild -version | head -n1)
+          image=${TUIST_RUNNER_IMAGE:-unknown}
           warm=$(for d in "$devices"/*/; do
             [ -d "$d/data" ] && [ "$(du -sk "$d/data" | cut -f1)" -gt 512000 ] && basename "$d"
           done | jq -R . | jq -sc .)
-          # Pre-booted devices whose runtime the selected Xcode can test on,
-          # newest runtime first.
+          # The newest-runtime pre-booted phone the selected Xcode can test on (not the Duo).
           pick=$(jq -nc --argjson warm "$warm" --arg sdk "$sdk" \
             --argjson rts "$(xcrun simctl list -j runtimes)" \
-            --argjson devs "$(xcrun simctl list -j devices available)" \
-            --argjson i "$INDEX" '
+            --argjson devs "$(xcrun simctl list -j devices available)" '
             ($rts.runtimes | map({(.identifier): .version}) | add) as $v
             | def ver: split(".") | map(tonumber);
             [$devs.devices | to_entries[] | .key as $rt | .value[]
-              | select(.udid | IN($warm[]))
+              | select(.udid | IN($warm[])) | select(.name | test("Duo") | not)
               | {udid, name, type: .deviceTypeIdentifier, rt: $rt, ver: $v[$rt]}]
             | map(select(.ver != null and (.ver | ver) <= ($sdk | ver)))
-            | sort_by((.ver | ver), .name) | reverse | .[$i]')
-          if [ "$pick" = null ]; then echo "SIMPROBE $LABEL|$xcode|$MODE|no pre-booted device $INDEX for SDK $sdk (warm: $warm)"; exit 0; fi
-          warm_udid=$(jq -r .udid <<<"$pick"); name=$(jq -r .name <<<"$pick"); rt=$(jq -r .rt <<<"$pick")
-          fresh_udid=$(xcrun simctl create "probe-fresh" "$(jq -r .type <<<"$pick")" "$rt")
-          image=${TUIST_RUNNER_IMAGE:-unknown}
+            | sort_by((.ver | ver), .name) | reverse | .[0]')
+          if [ "$pick" = null ]; then echo "SIMPROBE $LABEL|$xcode|no pre-booted device for SDK $sdk"; exit 0; fi
+          name=$(jq -r .name <<<"$pick"); rt=$(jq -r .rt <<<"$pick")
+          if [ "$KIND" = warm ]; then udid=$(jq -r .udid <<<"$pick")
+          else udid=$(xcrun simctl create probe-fresh "$(jq -r .type <<<"$pick")" "$rt"); fi
+          data=$(du -sh "$devices/$udid/data" | cut -f1)
+          head="SIMPROBE $LABEL|$xcode|$image|$MODE|attempt $ATTEMPT|$rt|$name|$KIND|data $data"
 
-          settle() { xcrun simctl shutdown all >/dev/null 2>&1 || true; sleep 20; }
-
-          boot() {
-            local kind=$1 udid=$2 s scs=0 quiet=0 i=0 c data
-            data=$(du -sh "$devices/$udid/data" 2>/dev/null | cut -f1)
-            s=$(now); rm -f /tmp/booted
-            ( xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; now > /tmp/booted ) &
-            while [ "$quiet" -lt 3 ] && [ "$i" -lt 72 ]; do
-              sleep 5; i=$((i + 1)); c=$(simcpu); scs=$((scs + c * 5 / 100))
-              if [ -f /tmp/booted ] && [ "$c" -lt 60 ]; then quiet=$((quiet + 1)); else quiet=0; fi
+          # When each simulator process first appears, relative to T0.
+          watch_procs() {
+            local seen=" " p
+            while :; do
+              for p in launchd_sim backboardd SpringBoard; do
+                case "$seen" in *" $p "*) continue ;; esac
+                if pgrep -x "$p" >/dev/null; then echo "$p $(perl -e "printf '%.1f', $(now) - $T0")"; seen="$seen$p "; fi
+              done
+              sleep 0.2
             done
-            wait
-            echo "SIMPROBE $LABEL|$xcode|$image|boot|attempt $ATTEMPT|$rt|$name|$kind|data $data|boot $(perl -e "printf '%.1f', $(cat /tmp/booted) - $s")|quiet $(perl -e "printf '%.1f', $(now) - $s - 15")|simcpu $scs"
-            settle
           }
 
-          prepare_tests() {
-            local p="$RUNNER_TEMP/probe"
-            mkdir -p "$p/Sources/Probe" "$p/Tests/ProbeTests"
-            printf '%s\n' '// swift-tools-version:5.9' 'import PackageDescription' \
-              'let package = Package(name: "Probe", platforms: [.iOS(.v17)],' \
-              '  targets: [.target(name: "Probe"), .testTarget(name: "ProbeTests", dependencies: ["Probe"])])' > "$p/Package.swift"
-            printf '%s\n' 'public func fib(_ n: Int) -> Int { n < 2 ? n : fib(n - 1) + fib(n - 2) }' > "$p/Sources/Probe/Probe.swift"
+          if [ "$MODE" != boot ]; then
+            p="$RUNNER_TEMP/probe"; mkdir -p "$p/App" "$p/Tests" "$p/UITests"; cd "$p"
+            printf '%s\n' 'import ProjectDescription' 'let tuist = Tuist()' > Tuist.swift
+            cat > Project.swift <<'EOF'
+          import ProjectDescription
+          let project = Project(
+            name: "Probe",
+            targets: [
+              .target(name: "ProbeApp", destinations: .iOS, product: .app, bundleId: "dev.tuist.probe.app",
+                      deploymentTargets: .iOS("26.0"), infoPlist: .extendingDefault(with: ["UILaunchScreen": [:]]),
+                      sources: ["App/**"]),
+              .target(name: "ProbeAppTests", destinations: .iOS, product: .unitTests, bundleId: "dev.tuist.probe.tests",
+                      deploymentTargets: .iOS("26.0"), sources: ["Tests/**"], dependencies: [.target(name: "ProbeApp")]),
+              .target(name: "ProbeAppUITests", destinations: .iOS, product: .uiTests, bundleId: "dev.tuist.probe.uitests",
+                      deploymentTargets: .iOS("26.0"), sources: ["UITests/**"], dependencies: [.target(name: "ProbeApp")]),
+            ],
+            schemes: [
+              .scheme(name: "unit", buildAction: .buildAction(targets: ["ProbeApp"]), testAction: .targets(["ProbeAppTests"])),
+              .scheme(name: "ui", buildAction: .buildAction(targets: ["ProbeApp"]), testAction: .targets(["ProbeAppUITests"])),
+            ]
+          )
+          EOF
+            cat > App/App.swift <<'EOF'
+          import SwiftUI
+          @main struct ProbeApp: App {
+            @AppStorage("launches") var launches = 0
+            var body: some Scene { WindowGroup { VStack { Text("Probe").accessibilityIdentifier("title"); Button("Tap") { launches += 1 } } } }
+          }
+          public func fib(_ n: Int) -> Int { n < 2 ? n : fib(n - 1) + fib(n - 2) }
+          EOF
             {
-              echo 'import XCTest'; echo 'import UIKit'; echo '@testable import Probe'
-              echo 'final class ProbeTests: XCTestCase {'
+              echo 'import XCTest'; echo 'import UIKit'; echo '@testable import ProbeApp'
+              echo 'final class ProbeAppTests: XCTestCase {'
               for n in $(seq 1 40); do
-                echo "  func testCase$n() { XCTAssertEqual(fib(20), 6765); XCTAssertFalse(UIDevice.current.systemVersion.isEmpty) }"
+                echo "  func testCase$n() { XCTAssertEqual(fib(20), 6765); XCTAssertNotNil(UIApplication.shared) }"
               done
+              echo '  @MainActor func testWindow() { XCTAssertFalse(UIApplication.shared.connectedScenes.isEmpty) }'
               echo '  func testDefaults() { UserDefaults.standard.set(1, forKey: "k"); XCTAssertEqual(UserDefaults.standard.integer(forKey: "k"), 1) }'
               echo '}'
-            } > "$p/Tests/ProbeTests/ProbeTests.swift"
-            cd "$p"
-            scheme=$(xcodebuild -list -json 2>/dev/null | jq -r '(.workspace.schemes // []) as $s | if ($s | index("Probe-Package")) then "Probe-Package" else "Probe" end')
-            xcodebuild build-for-testing -scheme "$scheme" -destination "generic/platform=iOS Simulator" \
-              -derivedDataPath "$p/dd" -quiet >/tmp/build.log 2>&1 || { tail -40 /tmp/build.log; echo "SIMPROBE $LABEL|$xcode|test|build failed"; exit 0; }
+            } > Tests/ProbeAppTests.swift
+            cat > UITests/ProbeAppUITests.swift <<'EOF'
+          import XCTest
+          final class ProbeAppUITests: XCTestCase {
+            @MainActor func testLaunchAndTap() {
+              let app = XCUIApplication(); app.launch()
+              XCTAssertTrue(app.staticTexts["title"].waitForExistence(timeout: 30))
+              app.buttons["Tap"].tap()
+            }
+            @MainActor func testRelaunch() {
+              let app = XCUIApplication(); app.launch()
+              XCTAssertTrue(app.staticTexts["title"].waitForExistence(timeout: 30))
+            }
           }
+          EOF
+            tuist=$(command -v tuist || echo /opt/tuist/cli/bin/tuist)
+            "$tuist" generate --no-open >/tmp/gen.log 2>&1 || { tail -40 /tmp/gen.log; echo "$head|generate failed"; exit 0; }
+            xcodebuild build-for-testing -project Probe.xcodeproj -scheme "$MODE" -destination "generic/platform=iOS Simulator" \
+              -derivedDataPath "$p/dd" -quiet >/tmp/build.log 2>&1 || { tail -40 /tmp/build.log; echo "$head|build failed"; exit 0; }
+            sleep 20
+          fi
 
-          run_tests() {
-            local kind=$1 udid=$2 s rc data
-            data=$(du -sh "$devices/$udid/data" 2>/dev/null | cut -f1)
-            s=$(now)
-            xcodebuild test-without-building -scheme "$scheme" -destination "id=$udid" \
-              -derivedDataPath "$RUNNER_TEMP/probe/dd" >/tmp/test-$kind.log 2>&1; rc=$?
-            echo "SIMPROBE $LABEL|$xcode|$image|test|attempt $ATTEMPT|$rt|$name|$kind|data $data|wall $(perl -e "printf '%.1f', $(now) - $s")|rc $rc|$(grep -Eo 'Executed [0-9]+ tests?, with [0-9]+ failures?' /tmp/test-$kind.log | tail -n1)"
-            [ "$rc" = 0 ] || tail -30 /tmp/test-$kind.log
-            settle
-          }
-
-          if [ "$MODE" = test ]; then prepare_tests; settle; fn=run_tests; else fn=boot; fi
-          if [ "$ATTEMPT" = 1 ]; then $fn warm "$warm_udid"; $fn fresh "$fresh_udid"
-          else $fn fresh "$fresh_udid"; $fn warm "$warm_udid"; fi
-          xcrun simctl delete "$fresh_udid" || true
+          export T0=$(now)
+          watch_procs > /tmp/procs & watcher=$!
+          if [ "$MODE" = boot ]; then
+            xcrun simctl boot "$udid"; t_boot=$(perl -e "printf '%.1f', $(now) - $T0")
+            xcrun simctl bootstatus "$udid" 2>&1 | stamp > /tmp/bootstatus
+            total=$(perl -e "printf '%.1f', $(now) - $T0")
+            sleep 1; kill $watcher
+            echo "$head|simctl boot $t_boot|booted $total|procs $(tr '\n' ' ' < /tmp/procs)"
+            # Each bootstatus phase: the time it was first reported.
+            uniq -f1 /tmp/bootstatus | sed "s/^/SIMPROBE-PHASE $LABEL|$KIND|attempt $ATTEMPT| /"
+          else
+            xcodebuild test-without-building -project Probe.xcodeproj -scheme "$MODE" -destination "id=$udid" \
+              -parallel-testing-enabled NO -derivedDataPath "$p/dd" 2>&1 | stamp > /tmp/test.log; rc=${PIPESTATUS[0]}
+            total=$(perl -e "printf '%.1f', $(now) - $T0")
+            kill $watcher
+            first=$(grep -m1 -iE "test case .*started" /tmp/test.log | cut -d' ' -f1)
+            echo "$head|first test $first|wall $total|rc $rc|$(grep -Eo 'Executed [0-9]+ tests?, with [0-9]+ failures?' /tmp/test.log | tail -n1)|procs $(tr '\n' ' ' < /tmp/procs)"
+            [ "$rc" = 0 ] || tail -40 /tmp/test.log
+          fi
