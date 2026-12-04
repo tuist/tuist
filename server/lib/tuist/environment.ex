@@ -1721,8 +1721,19 @@ defmodule Tuist.Environment do
     get([:loki, :url], secrets)
   end
 
+  # The managed chart's `use` step sets TUIST_CLICKHOUSE_URL to the HTTPS URL
+  # and also passes the plaintext one. TUIST_CLICKHOUSE_TLS_OVERRIDE comes from
+  # a ConfigMap the chart does not own, so an operator can send clients back to
+  # plaintext with a restart and no deploy ("Encrypting internal links" in
+  # infra/helm/tuist/README.md). Temporary: remove once TLS is stable everywhere.
   def clickhouse_url(secrets \\ secrets()) do
-    get([:clickhouse, :url], secrets)
+    plaintext_url = System.get_env("TUIST_CLICKHOUSE_PLAINTEXT_URL")
+
+    if System.get_env("TUIST_CLICKHOUSE_TLS_OVERRIDE") in ["off", "serve"] and plaintext_url not in [nil, ""] do
+      plaintext_url
+    else
+      get([:clickhouse, :url], secrets)
+    end
   end
 
   # Connection options for a ClickHouse repo, from its URL's scheme. Ecto drops

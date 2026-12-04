@@ -783,6 +783,41 @@ defmodule Tuist.EnvironmentTest do
     end
   end
 
+  describe "clickhouse_url/1" do
+    defp stub_clickhouse_env(env) do
+      env =
+        Map.merge(
+          %{
+            "TUIST_CLICKHOUSE_URL" => "https://default:pw@tuist-tuist-clickhouse:8443/tuist",
+            "TUIST_CLICKHOUSE_PLAINTEXT_URL" => "http://default:pw@tuist-tuist-clickhouse:8123/tuist"
+          },
+          env
+        )
+
+      stub(System, :get_env, fn name -> Map.get(env, name) end)
+      stub(System, :get_env, fn name, default -> Map.get(env, name, default) end)
+    end
+
+    test "uses the HTTPS URL unless the runtime override steps clients back" do
+      for override <- [nil, "use", "only", "bogus"] do
+        stub_clickhouse_env(%{"TUIST_CLICKHOUSE_TLS_OVERRIDE" => override})
+        assert Environment.clickhouse_url(%{}) == "https://default:pw@tuist-tuist-clickhouse:8443/tuist"
+      end
+    end
+
+    test "uses the plaintext URL when the override is off or serve" do
+      for override <- ["off", "serve"] do
+        stub_clickhouse_env(%{"TUIST_CLICKHOUSE_TLS_OVERRIDE" => override})
+        assert Environment.clickhouse_url(%{}) == "http://default:pw@tuist-tuist-clickhouse:8123/tuist"
+      end
+    end
+
+    test "keeps the configured URL when there is no plaintext URL to fall back to" do
+      stub_clickhouse_env(%{"TUIST_CLICKHOUSE_TLS_OVERRIDE" => "off", "TUIST_CLICKHOUSE_PLAINTEXT_URL" => nil})
+      assert Environment.clickhouse_url(%{}) == "https://default:pw@tuist-tuist-clickhouse:8443/tuist"
+    end
+  end
+
   describe "clickhouse_connection_options/1" do
     defp stub_clickhouse_ca(pem) do
       env = %{"TUIST_CLICKHOUSE_CA_CERT_PEM" => pem}
