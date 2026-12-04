@@ -2649,7 +2649,11 @@ starts QEMU with `-global virtio-blk-device.write-cache=off`, so the guest stops
 sending flushes `noflush` discards anyway (fsync 44k to 75k per second), and
 with every virtio-blk device on one polling iothread, which cuts a request's
 round trip from about 8.8 to 5.8 µs (fsync 74k to about 110k). Kata's own
-`enable_iothreads` is slower; keep it off. Write
+`enable_iothreads` is slower; keep it off. Each idle iothread waits in
+`io_uring_enter` with poll requests in flight, which the 6.8 kernel counts as
+iowait, so host IO PSI (`node_pressure_io_*`) and CPU iowait read near one
+blocked task per running VM even on an idle disk. Judge host disk contention by
+md4/NVMe busy time and latency, or guest PSI, not host IO PSI. Write
 the wrapper before the drop-in, and never keep it without `noflush`: without it
 write-through flushes the host after every write. runc Pods keep
 overlayfs. A fresh join sets it up; on the Ready path
