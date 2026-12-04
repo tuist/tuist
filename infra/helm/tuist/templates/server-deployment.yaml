@@ -7,6 +7,8 @@
 {{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "accept" "on" "only") "mode" $tlsMode "annotation" "tuist.dev/distribution-tls-mode" "value" "server.cluster.tls.mode" "allowJump" $clusterTLS.allowModeJump) }}
 {{- $redisTLSMode := include "tuist.redisTLSMode" . }}
 {{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use" "only") "mode" $redisTLSMode "annotation" "tuist.dev/redis-tls-mode" "value" "redis.embedded.tls.mode" "allowJump" .Values.redis.embedded.tls.allowModeJump) }}
+{{- $internalTLSMode := include "tuist.internalTLSMode" . }}
+{{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use") "mode" $internalTLSMode "annotation" "tuist.dev/internal-tls-mode" "value" "server.internalTLS.mode" "allowJump" .Values.server.internalTLS.allowModeJump) }}
 {{- $liveServer := lookup "apps/v1" "Deployment" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server")) }}
 {{- if $liveServer }}
 {{- $liveAnnotations := $liveServer.metadata.annotations | default dict }}
@@ -21,6 +23,14 @@ was generated with, so neither can change while TLS runs.
 {{- if and $liveValue (ne $liveValue $value) }}
 {{- fail (printf "server.cluster.tls %s changes from %q to %q while TLS distribution runs, which would split the cluster. Step the mode back to off first." $key $liveValue $value) }}
 {{- end }}
+{{- end }}
+{{- end }}
+{{- /* The remote-execution gateway calls the TLS port while its serverTLS is on. */}}
+{{- if and (eq $internalTLSMode "off") (ne (get $liveAnnotations "tuist.dev/internal-tls-mode" | default "off") "off") (not .Values.server.internalTLS.allowModeJump) }}
+{{- $gatewayRef := .Values.runnersFleet.remoteExecutionGateway }}
+{{- $gateway := lookup "apps/v1" "Deployment" ($gatewayRef.namespace | default .Values.sandboxes.namespace | default "tuist-sandboxes") ($gatewayRef.name | default "remote-execution-gateway") }}
+{{- if and $gateway (eq (get ($gateway.metadata.annotations | default dict) "tuist.dev/server-tls") "true") }}
+{{- fail "server.internalTLS.mode moves to off, but the remote-execution gateway still calls the server over TLS. Deploy that release with serverTLS.enabled=false first." }}
 {{- end }}
 {{- end }}
 {{- /* The TLS Valkey must serve before servers move to it. */}}
@@ -48,6 +58,7 @@ metadata:
     tuist.dev/distribution-tls-server-name: {{ $clusterTLS.serverName | quote }}
     tuist.dev/distribution-tls-port: {{ $clusterTLS.port | toString | quote }}
     tuist.dev/redis-tls-mode: {{ $redisTLSMode | quote }}
+    tuist.dev/internal-tls-mode: {{ $internalTLSMode | quote }}
 spec:
   {{- if not .Values.server.autoscaling.enabled }}
   replicas: {{ .Values.server.replicaCount }}
@@ -101,7 +112,7 @@ spec:
         - name: server
           image: {{ include "tuist.serverImage" . | quote }}
           imagePullPolicy: {{ .Values.server.image.pullPolicy }}
-          {{- if or .Values.server.seedAccountCredentials.secretName .Values.server.atlasSupportIngest.enabled .Values.server.symptoms.enabled (include "tuist.cnpgCAMounted" .) (include "tuist.redisTLS" .) (ne $tlsMode "off") }}
+          {{- if or .Values.server.seedAccountCredentials.secretName .Values.server.atlasSupportIngest.enabled .Values.server.symptoms.enabled (include "tuist.cnpgCAMounted" .) (include "tuist.redisTLS" .) (ne $tlsMode "off") (ne $internalTLSMode "off") }}
           volumeMounts:
             {{- if include "tuist.cnpgCAMounted" . }}
             {{- include "tuist.cnpgCAVolumeMount" . | nindent 12 }}
@@ -114,6 +125,11 @@ spec:
             {{- if include "tuist.redisTLS" . }}
             - name: redis-ca
               mountPath: /var/run/secrets/redis-ca
+              readOnly: true
+            {{- end }}
+            {{- if ne $internalTLSMode "off" }}
+            - name: server-internal-tls
+              mountPath: /var/run/secrets/server-internal-tls
               readOnly: true
             {{- end }}
             {{- if .Values.server.symptoms.enabled }}
@@ -154,7 +170,18 @@ spec:
               containerPort: {{ .Values.server.cluster.tls.port }}
             {{- end }}
             {{- end }}
+            {{- if ne $internalTLSMode "off" }}
+            - name: https-internal
+              containerPort: {{ .Values.server.internalTLS.port }}
+            {{- end }}
           env:{{ include "tuist.serverContainerEnv" . }}
+            {{- if ne $internalTLSMode "off" }}
+            # The internal API's TLS listener (config/runtime.exs).
+            - name: TUIST_INTERNAL_TLS_PORT
+              value: {{ .Values.server.internalTLS.port | quote }}
+            - name: TUIST_INTERNAL_TLS_DIR
+              value: /var/run/secrets/server-internal-tls
+            {{- end }}
           {{- $serverConfigEnvFrom := include "tuist.serverConfigEnvFrom" . | trim }}
           {{- if or $serverConfigEnvFrom .Values.server.extraEnvFrom .Values.server.runtimeOverrides.enabled }}
           envFrom:
@@ -210,7 +237,7 @@ spec:
                 command: ["sh", "-c", "touch /tmp/tuist-server-draining; sleep 15"]
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
-      {{- if or .Values.server.seedAccountCredentials.secretName .Values.server.atlasSupportIngest.enabled .Values.server.symptoms.enabled (include "tuist.cnpgCAMounted" .) (include "tuist.redisTLS" .) (ne $tlsMode "off") }}
+      {{- if or .Values.server.seedAccountCredentials.secretName .Values.server.atlasSupportIngest.enabled .Values.server.symptoms.enabled (include "tuist.cnpgCAMounted" .) (include "tuist.redisTLS" .) (ne $tlsMode "off") (ne $internalTLSMode "off") }}
       volumes:
         {{- if include "tuist.cnpgCAMounted" . }}
         {{- include "tuist.cnpgCAVolume" . | nindent 8 }}
@@ -235,6 +262,16 @@ spec:
             items:
               - key: ca.crt
                 path: ca.crt
+        {{- end }}
+        {{- if ne $internalTLSMode "off" }}
+        - name: server-internal-tls
+          secret:
+            secretName: {{ include "tuist.internalTLSSecretName" . }}
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
         {{- end }}
         {{- if .Values.server.symptoms.enabled }}
         - name: tuist-symptoms-api

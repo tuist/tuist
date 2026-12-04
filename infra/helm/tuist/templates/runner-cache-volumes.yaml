@@ -173,7 +173,7 @@ spec:
           command: [/usr/local/bin/cache-volumes]
           args:
             - --namespace={{ $namespace }}
-            - --authorize-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners/cache-volumes/authorize
+            - --authorize-url={{ include "tuist.serverInternalURL" . }}/api/internal/runners/cache-volumes/authorize
             - --max-slots={{ .Values.runnersFleetLinux.cacheVolumes.maxSlots }}
             - --min-free-gb={{ .Values.runnersFleetLinux.cacheVolumes.minFreeGB }}
             - --disk-guard-free-percent={{ .Values.runnersFleetLinux.cacheVolumes.diskGuardFreePercent | default 0 }}
@@ -191,6 +191,10 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+            # Trusts the internal API's CA (server.internalTLS).
+            {{- include "tuist.internalCAEnv" . | nindent 12 }}
+            {{- end }}
           ports:
             - containerPort: 8090
             - name: metrics
@@ -237,7 +241,13 @@ spec:
             - name: kubelet-pods
               mountPath: /kubelet-pods
               readOnly: true
+            {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+            {{- include "tuist.internalCAVolumeMount" . | nindent 12 }}
+            {{- end }}
       volumes:
+        {{- if eq (include "tuist.internalTLSMode" .) "use" }}
+        {{- include "tuist.internalCAVolume" . | nindent 8 }}
+        {{- end }}
         - name: devices
           hostPath: {path: /dev, type: Directory}
         - name: temporary

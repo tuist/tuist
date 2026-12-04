@@ -327,7 +327,7 @@ A surviving single replica should still serve requests. Do not make readiness de
 
 ## Encrypting internal links
 
-Three links from the server run in plaintext by default: to CNPG Postgres, to the embedded Valkey that backs the rate limiter, and between server pods (Erlang distribution). Each has its own value, off by default, and each turns on in steps that a rolling deploy can take with old and new pods mixed. Change one link by one step per deploy, staging first, then canary, then production, and let a step run in every pod before taking the next. `helm rollback` does not render templates, so it skips the chart's checks: roll back one revision at a time, or deploy the previous value.
+Three links from the server run in plaintext by default: to CNPG Postgres, to the embedded Valkey that backs the rate limiter, and between server pods (Erlang distribution). So do the in-cluster calls to the server's internal API. Each has its own value, off by default, and each turns on in steps that a rolling deploy can take with old and new pods mixed. Change one link by one step per deploy, staging first, then canary, then production, and let a step run in every pod before taking the next. `helm rollback` does not render templates, so it skips the chart's checks: roll back one revision at a time, or deploy the previous value.
 
 ### Postgres (`postgresql.cnpg.clientTLS`)
 
@@ -355,3 +355,26 @@ Only `serve` to `use` and back roll the server pods; the other steps only add or
 ### Distribution (`server.cluster.tls.mode`)
 
 `off` → `accept` → `on` → `only`, as in [Encrypt distribution traffic](#encrypt-distribution-traffic). Each step rolls the server pods, and every pair of neighbouring modes connects in both directions, so a roll in either direction keeps one cluster. Revert by stepping back one mode per deploy; the chart refuses a bigger step and a step taken before the previous roll finished.
+
+### Internal API (`server.internalTLS.mode`)
+
+The in-cluster callers of the server's internal API send Kubernetes ServiceAccount tokens and cache bearers to the server Service in plaintext. `server.internalTLS.mode` moves them to TLS 1.3, on a second listener beside the plaintext one:
+
+| Mode | Server listens | Callers use |
+| --- | --- | --- |
+| `off` | plaintext (Service port 80) | plaintext |
+| `serve` | plaintext, and TLS on `server.internalTLS.port` (Service port 443, `https-internal`) | plaintext |
+| `use` | both | `https://<server>.<namespace>.svc.cluster.local` |
+
+`use` moves the runners controller's scaling-signals and sessions calls, the Linux cache-volumes agent and sandboxd. They trust the CA through `SSL_CERT_DIR`, on top of Go's default certificate directories. sandboxd with `vmm` reads the URL, `SSL_CERT_DIR` and the CA (`server-ca.crt`) from its ConfigMap, so in-place upgrades pick them up without replacing the Pod. The remote-execution release follows with its own `serverTLS.enabled`, deployed after this release reaches `serve`, and turned off before this release steps back to `off`. Both charts refuse the other order.
+
+These stay on plaintext: the ingress, Kura, the sandboxd data-key init container (changing it would replace in-place-upgraded daemons), and the Linux runner Pods' dispatch URL (their sidecars cannot trust the CA yet).
+
+The CA and certificate are generated once into `<release>-server-internal-tls`, read back on every upgrade, and kept when the mode returns to `off`. The CA is published as the `<release>-server-internal-ca` ConfigMap in the release, sandbox and runner-cache namespaces. While a `serve` roll runs, the Service's `https-internal` port only has endpoints on pods that already serve TLS, and nothing calls it until `use`. The chart refuses a jump of more than one step and a step taken before the previous roll finished, like the modes above.
+
+- Turn on: `serve` → `use` in the environment's overlay, one deploy each, then `serverTLS.enabled: true` in the remote-execution overlay.
+- Revert from remote execution: `serverTLS.enabled: false`. Gateways roll and workers restart in place on plaintext.
+- Revert from `use`: `serve`. Callers move back to plaintext, which never stopped serving.
+- Revert from `serve`: `off` removes the TLS listener and the Service port.
+
+The server is Erlang on OpenSSL 3.0, so these connections negotiate X25519. They will offer X25519MLKEM768 once the image moves to OpenSSL 3.5. The Go callers already offer it.

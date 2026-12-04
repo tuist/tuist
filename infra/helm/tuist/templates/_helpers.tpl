@@ -788,6 +788,97 @@ http://{{ include "tuist.componentName" (dict "root" . "component" "clickhouse")
 {{- .Values.server.cluster.tls.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "server-cluster-tls")) -}}
 {{- end -}}
 
+{{/* The internal API's TLS mode in effect (server.internalTLS). */}}
+{{- define "tuist.internalTLSMode" -}}
+{{- if .Values.server.enabled -}}{{ .Values.server.internalTLS.mode | default "off" }}{{- else -}}off{{- end -}}
+{{- end -}}
+
+{{- define "tuist.internalTLSSecretName" -}}
+{{- .Values.server.internalTLS.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "server-internal-tls")) -}}
+{{- end -}}
+
+{{/* ConfigMap with the internal API's CA (ca.crt), in every caller's namespace. */}}
+{{- define "tuist.internalCAName" -}}
+{{- include "tuist.componentName" (dict "root" . "component" "server-internal-ca") -}}
+{{- end -}}
+
+{{/*
+The internal API's CA and certificate as a dict of ca.crt, tls.crt and tls.key:
+read back from the live Secret, or generated on the first install. Kept on
+.Values so every template of one render sees the same CA.
+*/}}
+{{- define "tuist.internalTLSData" -}}
+{{- $tls := .Values.server.internalTLS -}}
+{{- if not (hasKey $tls "generatedData") -}}
+{{- $name := include "tuist.internalTLSSecretName" . -}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name -}}
+{{- $data := dict -}}
+{{- if $existing -}}
+{{- range $key := list "ca.crt" "tls.crt" "tls.key" -}}
+{{- $value := get ($existing.data | default dict) $key -}}
+{{- if not $value -}}
+{{- fail (printf "The %s Secret is missing %s. Restore it; a new CA would fail every caller that trusts the current one." $name $key) -}}
+{{- end -}}
+{{- $_ := set $data $key ($value | b64dec) -}}
+{{- end -}}
+{{- else if $tls.existingSecret -}}
+{{- fail (printf "server.internalTLS.existingSecret %s was not found in %s; the chart reads its ca.crt to publish it." $name .Release.Namespace) -}}
+{{- else -}}
+{{- $server := include "tuist.componentName" (dict "root" . "component" "server") -}}
+{{- $names := list $server (printf "%s.%s" $server .Release.Namespace) (printf "%s.%s.svc" $server .Release.Namespace) (printf "%s.%s.svc.cluster.local" $server .Release.Namespace) -}}
+{{- $caKey := genPrivateKey "ecdsa" -}}
+{{- $ca := genCAWithKey (printf "%s-internal-ca" $server) 3650 $caKey -}}
+{{- $certKey := genPrivateKey "ecdsa" -}}
+{{- $cert := genSignedCertWithKey (index $names 3) nil $names 3650 $ca $certKey -}}
+{{- $data = dict "ca.crt" $ca.Cert "tls.crt" $cert.Cert "tls.key" $cert.Key -}}
+{{- end -}}
+{{- $_ := set $tls "generatedData" $data -}}
+{{- end -}}
+{{- toJson (get $tls "generatedData") -}}
+{{- end -}}
+
+{{/*
+Base URL of the internal API for in-cluster callers: the server Service over
+TLS in `use`, plaintext otherwise (byte for byte the URL callers had before).
+*/}}
+{{- define "tuist.serverInternalURL" -}}
+{{- $server := include "tuist.componentName" (dict "root" . "component" "server") -}}
+{{- if eq (include "tuist.internalTLSMode" .) "use" -}}
+https://{{ $server }}.{{ .Release.Namespace }}.svc.cluster.local
+{{- else -}}
+http://{{ $server }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}
+{{- end -}}
+{{- end -}}
+
+{{/*
+How a caller in `use` trusts the CA: the ConfigMap mounted at this path and
+SSL_CERT_DIR naming it after Go's default certificate directories. Go reads
+every certificate in those directories on top of its default bundle, so the
+caller still trusts the public CAs.
+*/}}
+{{- define "tuist.internalCAMountPath" -}}/var/run/secrets/tuist-server-internal-ca{{- end -}}
+
+{{- define "tuist.internalCACertDirs" -}}
+/etc/ssl/certs:/etc/pki/tls/certs:{{ include "tuist.internalCAMountPath" . }}
+{{- end -}}
+
+{{- define "tuist.internalCAEnv" -}}
+- name: SSL_CERT_DIR
+  value: {{ include "tuist.internalCACertDirs" . | quote }}
+{{- end -}}
+
+{{- define "tuist.internalCAVolumeMount" -}}
+- name: server-internal-ca
+  mountPath: {{ include "tuist.internalCAMountPath" . }}
+  readOnly: true
+{{- end -}}
+
+{{- define "tuist.internalCAVolume" -}}
+- name: server-internal-ca
+  configMap:
+    name: {{ include "tuist.internalCAName" . }}
+{{- end -}}
+
 {{/* The embedded Valkey's TLS mode in effect: "off" without an embedded Valkey. */}}
 {{- define "tuist.redisTLSMode" -}}
 {{- if and .Values.redis.enabled (eq .Values.redis.mode "embedded") -}}{{ .Values.redis.embedded.tls.mode | default "off" }}{{- else -}}off{{- end -}}

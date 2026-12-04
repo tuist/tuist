@@ -581,27 +581,50 @@ if Enum.member?([:prod, :stag, :can, :preview, :dev], env) do
 
   check_origin = if env == :dev, do: false, else: [app_url]
 
+  listener_options = [
+    ip: http_ip,
+    http_options: [
+      log_protocol_errors: :verbose
+    ],
+    # Bandit rejects requests with more than 50 headers by default (431).
+    # Cloudflare and ingress-nginx add about 26 forwarding headers, and
+    # Chromium sends the client hints tuist.dev requests via Accept-CH, so a
+    # plain form POST from Chrome went over the limit.
+    http_1_options: [
+      max_header_count: 60
+    ],
+    thousand_island_options: [
+      read_timeout: to_timeout(second: 15),
+      shutdown_timeout: to_timeout(second: 15)
+    ]
+  ]
+
   config :tuist, TuistWeb.Endpoint,
     url: [host: app_url_host, port: app_url_port, scheme: app_url_scheme],
     check_origin: check_origin,
-    http: [
-      ip: http_ip,
-      port: port,
-      http_options: [
-        log_protocol_errors: :verbose
-      ],
-      # Bandit rejects requests with more than 50 headers by default (431).
-      # Cloudflare and ingress-nginx add about 26 forwarding headers, and
-      # Chromium sends the client hints tuist.dev requests via Accept-CH, so a
-      # plain form POST from Chrome went over the limit.
-      http_1_options: [
-        max_header_count: 60
-      ],
-      thousand_island_options: [
-        read_timeout: to_timeout(second: 15),
-        shutdown_timeout: to_timeout(second: 15)
-      ]
-    ]
+    http: [port: port] ++ listener_options
+
+  # The same endpoint over TLS 1.3 on a second port, for the in-cluster callers
+  # of the internal API (the Helm chart's server.internalTLS). The plaintext
+  # listener stays: the ingress and every other caller still use it.
+  case System.get_env("TUIST_INTERNAL_TLS_PORT") do
+    internal_tls_port when internal_tls_port in [nil, ""] ->
+      :ok
+
+    internal_tls_port ->
+      internal_tls_dir = System.get_env("TUIST_INTERNAL_TLS_DIR", "/var/run/secrets/server-internal-tls")
+
+      config :tuist, TuistWeb.Endpoint,
+        https:
+          [
+            port: String.to_integer(internal_tls_port),
+            certfile: Path.join(internal_tls_dir, "tls.crt"),
+            keyfile: Path.join(internal_tls_dir, "tls.key")
+          ] ++
+            Keyword.update!(listener_options, :thousand_island_options, fn options ->
+              Keyword.put(options, :transport_options, versions: [:"tlsv1.3"])
+            end)
+  end
 
   # ## Configuring the mailer
   #

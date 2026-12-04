@@ -277,6 +277,11 @@ server:
     # Back the same way. See "Encrypting internal links" in README.md.
     tls:
       mode: "off"
+  # TLS for the internal API's in-cluster callers, one step per deploy:
+  # off -> serve -> use. Back the same way. See "Encrypting internal links"
+  # in README.md.
+  internalTLS:
+    mode: "off"
 
   extraEnv:
     # Selects the runtime deployment target (Tuist.Environment.env()). The
