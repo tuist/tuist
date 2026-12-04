@@ -55,12 +55,12 @@ defmodule Tuist.MCP.Tool do
 
       @mcp_tool_name Keyword.fetch!(unquote(opts), :name)
       @mcp_tool_schema Keyword.fetch!(unquote(opts), :schema)
-      @mcp_tool_resolved_input_schema ExJsonSchema.Schema.resolve(@mcp_tool_schema)
+      @mcp_tool_resolved_input_schema JSV.build!(@mcp_tool_schema)
       @mcp_tool_output_schema Tuist.MCP.Tool.validate_output_schema!(
                                 @mcp_tool_name,
                                 Keyword.fetch!(unquote(opts), :output_schema)
                               )
-      @mcp_tool_resolved_output_schema ExJsonSchema.Schema.resolve(@mcp_tool_output_schema)
+      @mcp_tool_resolved_output_schema JSV.build!(@mcp_tool_output_schema)
       @mcp_tool_title Keyword.fetch!(unquote(opts), :title)
       # Required rather than defaulted. A tool author who says nothing is exactly
       # the case this cannot guess at, and guessing "read-only" hands every
@@ -107,8 +107,8 @@ defmodule Tuist.MCP.Tool do
   def respond({:error, other}, _module), do: EMCP.Tool.error(inspect(other))
 
   def validate_input(module, arguments) when is_map(arguments) do
-    case ExJsonSchema.Validator.validate(module.resolved_input_schema(), arguments) do
-      :ok -> :ok
+    case JSV.validate(arguments, module.resolved_input_schema()) do
+      {:ok, _validated} -> :ok
       {:error, _errors} -> {:error, "Arguments do not match the tool schema."}
     end
   end
@@ -367,8 +367,8 @@ defmodule Tuist.MCP.Tool do
   # successful query into a 500 for a client that could have used the response.
   # Logged at :error so the Sentry handler, which only captures :error, reports it.
   defp validate_structured_content(module, structured_content) do
-    case ExJsonSchema.Validator.validate(module.resolved_output_schema(), structured_content) do
-      :ok ->
+    case JSV.validate(structured_content, module.resolved_output_schema()) do
+      {:ok, _validated} ->
         :ok
 
       {:error, errors} ->

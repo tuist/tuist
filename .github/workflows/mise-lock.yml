@@ -43,7 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
           sparse-checkout: mise.lock
@@ -66,6 +66,8 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'renovate/')
     runs-on: ubuntu-latest
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 10
     concurrency:
       group: mise-lock-strip-${{ github.event.pull_request.number }}
@@ -81,36 +83,17 @@ jobs:
           count="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/mise.lock?ref=$HEAD_SHA" \
             | grep -c '^provenance = "github-attestations"$' || true)"
           echo "count=$count" >> "$GITHUB_OUTPUT"
-      - uses: 1password/install-cli-action@v2
-        if: steps.check.outputs.count != '0'
-      - name: Load GitHub App credentials from 1Password
-        id: app-credentials
-        if: steps.check.outputs.count != '0'
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          set -euo pipefail
-          # Not GITHUB_ENV: its values are printed unmasked in every later step's
-          # env. add-mask matches single lines, so each PEM line is masked.
-          key="$(op read 'op://tuist/Tuist Automation GitHub App/private-key')"
-          while IFS= read -r line; do
-            [ -n "$line" ] && echo "::add-mask::$line"
-          done <<< "$key"
-          {
-            echo "app-id=$(op read 'op://tuist/Tuist Automation GitHub App/app-id')"
-            echo "private-key<<__OP_PEM__"
-            printf '%s\n' "$key"
-            echo "__OP_PEM__"
-          } >> "$GITHUB_OUTPUT"
       - name: Mint a GitHub App token
         id: app-token
         if: steps.check.outputs.count != '0'
-        uses: actions/create-github-app-token@v1
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
         with:
-          app-id: ${{ steps.app-credentials.outputs.app-id }}
-          private-key: ${{ steps.app-credentials.outputs.private-key }}
+          # The Tuist Automation App. Its key exists only in the main-only
+          # github-automation environment this job runs in.
+          app-id: 4086013
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
       # Only sed and git touch the branch's content; nothing from it runs.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: steps.check.outputs.count != '0'
         with:
           ref: ${{ github.event.pull_request.head.sha }}

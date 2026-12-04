@@ -1,4 +1,4 @@
-// Package template discovers the golden templates the init container seeds
+// Package template discovers the golden templates the installer seeds
 // under DATA_DIR/templates/<name>/<tag> and builds their per-shape
 // snapshots on the node.
 package template
@@ -21,7 +21,14 @@ import (
 )
 
 const (
-	KernelFile    = "vmlinux"
+	KernelFile = "vmlinux"
+	// InitrdFile and ToolsFile, when a template has both, boot its guests
+	// through the initramfs with the guest binaries on their own read-only
+	// drive (Builder.ToolsDrive).
+	InitrdFile = "initrd"
+	ToolsFile  = "tools.ext4"
+	// PmemMarker is infra/sandbox-image's toolsdrive.PmemMarker.
+	PmemMarker    = "sbx-boot-pmem"
 	RootfsFile    = "rootfs.ext4"
 	BootRootfs    = "rootfs.boot.ext4"
 	BootWorkspace = "workspace.empty.ext4"
@@ -29,8 +36,11 @@ const (
 	SnapshotFile  = "snapshot"
 	MetadataFile  = "metadata.json"
 	ReadyFile     = "ready"
-	shapesDir     = "shapes"
-	buildSuffix   = ".building"
+	// CurrentFile, beside a template's tag directories, names the tag the
+	// installer last completed: the one a daemon without a pinned tag uses.
+	CurrentFile = "current"
+	shapesDir   = "shapes"
+	buildSuffix = ".building"
 )
 
 // Shape is the vCPU and memory size a snapshot was taken with. A snapshot
@@ -88,13 +98,24 @@ func ParseShapes(csv string) ([]Shape, error) {
 
 // Metadata describes a built shape snapshot.
 type Metadata struct {
-	Name               string    `json:"name"`
-	Tag                string    `json:"tag"`
-	Kernel             string    `json:"kernel"`
-	VCPUs              int       `json:"vcpus"`
-	MemoryMB           int       `json:"memory_mb"`
-	WorkspaceGB        int       `json:"workspace_gb"`
-	WorkspacePrepared  bool      `json:"workspace_prepared,omitempty"`
+	Name              string `json:"name"`
+	Tag               string `json:"tag"`
+	Kernel            string `json:"kernel"`
+	VCPUs             int    `json:"vcpus"`
+	MemoryMB          int    `json:"memory_mb"`
+	WorkspaceGB       int    `json:"workspace_gb"`
+	WorkspacePrepared bool   `json:"workspace_prepared,omitempty"`
+	// CacheDrive: the snapshot has a CachePlaceholderBytes cache drive that
+	// every jail restored from it must provide.
+	CacheDrive bool `json:"cache_drive,omitempty"`
+	// ToolsDrive: the snapshot booted with the template's initramfs and has
+	// its tools drive, which every jail restored from it must provide.
+	ToolsDrive bool `json:"tools_drive,omitempty"`
+	// ToolsPmem: that tools drive is a virtio-pmem device rather than a
+	// block drive (Builder.ToolsPmem).
+	ToolsPmem bool `json:"tools_pmem,omitempty"`
+	// Balloon: the snapshot has firecracker.ReportingBalloon.
+	Balloon            bool      `json:"balloon,omitempty"`
 	FirecrackerVersion string    `json:"firecracker_version"`
 	BuiltAt            time.Time `json:"built_at"`
 }
@@ -124,8 +145,72 @@ func (t Template) RunnerOwner() (uid, gid int, ok bool) {
 	return owner.UID, owner.GID, true
 }
 
+// RootfsSource names what the template's rootfs is built from apart from
+// the binaries its tools drive binds over it (metadata.json's rootfs_source,
+// .github/scripts/sandbox-rootfs-source.sh). Templates built without it
+// report "".
+func (t Template) RootfsSource() string {
+	data, err := os.ReadFile(filepath.Join(t.Dir, MetadataFile))
+	if err != nil {
+		return ""
+	}
+	var meta struct {
+		RootfsSource string `json:"rootfs_source"`
+	}
+	if json.Unmarshal(data, &meta) != nil {
+		return ""
+	}
+	return meta.RootfsSource
+}
+
 func (t Template) Kernel() string { return filepath.Join(t.Dir, KernelFile) }
 func (t Template) Rootfs() string { return filepath.Join(t.Dir, RootfsFile) }
+func (t Template) Initrd() string { return filepath.Join(t.Dir, InitrdFile) }
+func (t Template) Tools() string  { return filepath.Join(t.Dir, ToolsFile) }
+
+// HasTools reports whether the template carries an initramfs and a tools
+// drive. Templates built before them boot their rootfs's own binaries.
+func (t Template) HasTools() bool {
+	return vm.Exists(t.Initrd()) && vm.Exists(t.Tools())
+}
+
+// InitrdTakesPmem reports whether the initramfs at path is a newc archive
+// holding PmemMarker, the file whose sbx-boot also finds the tools drive on a
+// virtio-pmem device and mounts it with DAX. An older sbx-boot scans virtio
+// disks only, so its jails keep the tools drive a block drive.
+func InitrdTakesPmem(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for off := 0; off+110 <= len(data); {
+		h := data[off : off+110]
+		if string(h[:6]) != "070701" {
+			return false
+		}
+		field := func(i int) int {
+			v, err := strconv.ParseUint(string(h[6+8*i:14+8*i]), 16, 32)
+			if err != nil {
+				return -1
+			}
+			return int(v)
+		}
+		size, nameLen := field(6), field(11)
+		if size < 0 || nameLen < 1 || off+110+nameLen > len(data) {
+			return false
+		}
+		name := string(data[off+110 : off+110+nameLen-1])
+		if name == "TRAILER!!!" {
+			return false
+		}
+		if name == PmemMarker {
+			return true
+		}
+		off = (off + 110 + nameLen + 3) &^ 3
+		off = (off + size + 3) &^ 3
+	}
+	return false
+}
 
 func (t Template) ShapeDir(shape Shape) string {
 	dir, err := safepath.Under(t.Dir, shapesDir, shape.String())
@@ -168,6 +253,10 @@ func (t Template) ReadyShapes() []Shape {
 }
 
 // Artifacts are the files a sandbox is created from.
+// CachePlaceholderBytes is the size of the empty cache drive in a shape
+// snapshot built with Builder.CacheDrive.
+const CachePlaceholderBytes = 1 << 20
+
 type Artifacts struct {
 	Dir       string
 	Rootfs    string
@@ -310,11 +399,19 @@ func (s *Store) Get(name, tag string) (Template, error) {
 	return t, nil
 }
 
-// Resolve finds a template by name and optional tag: with an empty tag the
-// template must have exactly one tag on the node.
+// Resolve finds a template by name and optional tag. An empty tag is the
+// one the installer completed last (the template's current file), or the
+// template's only tag on a node no installer has run on.
 func (s *Store) Resolve(name, tag string) (Template, error) {
 	if _, err := safepath.Segment(name); err != nil {
 		return Template{}, fmt.Errorf("template name: %w", err)
+	}
+	if tag == "" {
+		current, err := s.CurrentTag(name)
+		if err != nil {
+			return Template{}, err
+		}
+		tag = current
 	}
 	if tag != "" {
 		return s.Get(name, tag)
@@ -341,6 +438,28 @@ func (s *Store) Resolve(name, tag string) (Template, error) {
 		}
 		return Template{}, fmt.Errorf("template %q has several tags (%s); set TEMPLATE_TAG or pass template_tag", name, strings.Join(tags, ", "))
 	}
+}
+
+// CurrentTag returns the tag template `name`'s current file names, or ""
+// when the installer has not written one. The tag must be installed: the
+// installer writes the file only once the tag's files are in place.
+func (s *Store) CurrentTag(name string) (string, error) {
+	name, err := safepath.Segment(name)
+	if err != nil {
+		return "", fmt.Errorf("template name: %w", err)
+	}
+	data, err := os.ReadFile(filepath.Join(s.Dir, name, CurrentFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	tag, err := safepath.Segment(strings.TrimSpace(string(data)))
+	if err != nil {
+		return "", fmt.Errorf("template %s current tag: %w", name, err)
+	}
+	return tag, nil
 }
 
 // RemoveStaleTags deletes every tag directory of template `name` other than
@@ -379,13 +498,49 @@ func (s *Store) RemoveStaleTags(name, current string, inUse func(tag string) boo
 	return removed, nil
 }
 
+// PreviousTag returns the tag of template `name`, other than `current`, that
+// the node ran most recently, or "" when there is none. The template init
+// container rewrites a tag's metadata.json every time a Pod starts with it,
+// so the newest one names the tag this node ran before `current`.
+func (s *Store) PreviousTag(name, current string) (string, error) {
+	name, err := safepath.Segment(name)
+	if err != nil {
+		return "", fmt.Errorf("template name: %w", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(s.Dir, name))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	var previous string
+	var newest time.Time
+	for _, e := range entries {
+		if !e.IsDir() || e.Name() == current {
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(s.Dir, name, e.Name(), MetadataFile))
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if previous == "" || info.ModTime().After(newest) {
+			previous, newest = e.Name(), info.ModTime()
+		}
+	}
+	return previous, nil
+}
+
 // CleanPartialBuilds removes shape directories an interrupted build left
 // behind, shapes snapshotted by a different Firecracker version, which
 // that version cannot load, shapes built with a workspace of another size
-// than workspaceGB, which creates of that size could not clone, and shapes
+// than workspaceGB, which creates of that size could not clone, shapes
+// whose cache placeholder drive does not match cacheDrive, shapes whose
+// tools drive does not match what toolsDrive and toolsPmem give the
+// template, and shapes
 // holding a file the daemon does not own; the next create rebuilds them.
 // Sandboxes linked to a removed memfile keep their own hard link.
-func (s *Store) CleanPartialBuilds(firecrackerVersion string, workspaceGB int) error {
+func (s *Store) CleanPartialBuilds(firecrackerVersion string, workspaceGB int, cacheDrive, balloon, toolsDrive, toolsPmem bool) error {
 	templates, err := s.List()
 	if err != nil {
 		return err
@@ -402,7 +557,9 @@ func (s *Store) CleanPartialBuilds(firecrackerVersion string, workspaceGB int) e
 			dir := filepath.Join(t.Dir, shapesDir, e.Name())
 			meta := shapeMetadata(dir)
 			if strings.HasSuffix(e.Name(), buildSuffix) || !vm.Exists(filepath.Join(dir, ReadyFile)) ||
-				meta.FirecrackerVersion != firecrackerVersion || meta.WorkspaceGB != workspaceGB || !ownedByDaemon(dir) {
+				meta.FirecrackerVersion != firecrackerVersion || meta.WorkspaceGB != workspaceGB || meta.CacheDrive != cacheDrive || meta.Balloon != balloon ||
+				meta.ToolsDrive != (toolsDrive && t.HasTools()) ||
+				meta.ToolsPmem != (toolsDrive && toolsPmem && t.HasTools() && InitrdTakesPmem(t.Initrd())) || !ownedByDaemon(dir) {
 				if err := os.RemoveAll(dir); err != nil {
 					return err
 				}

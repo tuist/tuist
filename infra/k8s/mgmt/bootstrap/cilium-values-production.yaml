@@ -1,0 +1,12 @@
+# Production-only Cilium values, layered over cilium-values.yaml by
+# .github/workflows/cilium-apply.yml and k8s:bootstrap-workload.
+#
+# WireGuard transparent encryption, the same as staging and canary
+# (cilium-values-staging.yaml explains why). Pod-to-pod only; nodeEncryption
+# follows as its own step. The rack storage nodes on the cluster network
+# (ber1-store-a, larch-store-a) are reached through their site's edges,
+# which forward 51871/udp to them (rack_linux_converge.go); the rollout's
+# 51871/udp preflight proves that before helm changes anything.
+encryption:
+  enabled: true
+  type: wireguard

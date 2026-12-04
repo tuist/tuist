@@ -87,6 +87,49 @@ hidden from shared Slack identities, are never mounted in Pip threads or
 workflows, and their queries are not stored in the audit trail. Gmail tools need
 **Allow Gmail access**; Slack search uses the `search:read` user scope.
 
+Two more caller-only Slack tools read what you can see in Slack, including
+private channels, DMs and Slack Connect channels you belong to.
+`read_my_slack_conversation` returns a channel's history or a thread's replies,
+by `channel_id` (plus `thread_timestamp`) or a message `permalink`, up to 200
+messages per page with a `next_cursor`. Messages from both it and
+`search_my_slack` list their files (id, name, type and size).
+`download_my_slack_file` returns a `download_url` for one file, valid for five
+minutes, that serves the file (up to 50 MB) fetched from Slack with your token
+when it is opened; Atlas does not store it. Anyone holding the link can
+download the file until it expires. Files linked from external storage such as
+Google Drive are refused. These tools use the `channels:history`,
+`groups:history`, `im:history`, `mpim:history` and `files:read` user scopes:
+Slack connections made before they were added must reconnect in Settings →
+Connections.
+
+`post_my_slack_message` posts as you to a channel, DM or Slack Connect
+conversation you are in, by `channel_id`, optionally as a reply in a thread
+(`thread_timestamp`, with `reply_broadcast` to also send it to the channel).
+It can attach up to 10 files, 50 MB in total, each given as a public HTTPS
+`url` (such as an Amp temporary file link) or `content_base64` with a
+`filename` and optional `title`; base64 content counts against the 8 MB limit
+of one MCP request, so pass larger files by URL. Files are uploaded through
+Slack's external upload flow and shared with the text as one message. Slack
+cannot broadcast a thread reply that carries files.
+
+Because the message goes out under your name, every post waits for your
+approval. The first call files a request and returns a link to
+`/approvals/<id>`, where you see the exact target, text and each file's name,
+size and SHA-256; approving lets the identical call post once, within an hour.
+Files are downloaded or decoded before the request is filed, so content behind
+a URL that changes afterwards no longer matches the approval. Only you can
+approve it, and only calls over your own MCP connection can post: the Slack
+agent, workflows and Pip threads cannot post as you. A post that fails after Slack accepted part of it
+needs a new approval, so check the conversation before retrying. The audit
+trail records the channel, thread, whether it was broadcast, the resulting
+message timestamp and Slack file IDs, never the text or file contents.
+
+Posting with files needs the `files:write` user scope. The Atlas Slack app must
+list it among its user token scopes (OAuth & Permissions in the Slack app
+settings), and connections made before it was added must reconnect in Settings
+→ Connections; text-only posts use the `chat:write` scope every connection
+already has.
+
 When Gmail refuses a request, the error says why. An expired or revoked grant
 asks you to reconnect; Atlas first refreshes a rejected token once. A Google
 403, such as the Gmail API being disabled for Atlas's Google Cloud project or a
@@ -98,7 +141,45 @@ reconnecting cannot fix it.
 library and returns its `document_id`, for example to attach a receipt to a
 finance transaction with `finance_add_transaction_attachment`. The saved
 document is visible to everyone with document access, so this tool also needs
-the `documents:write` scope, and it is processed like any other upload.
+the `documents:write` scope, and it is processed like any other upload. Saving
+a file the library already holds, such as one saved earlier or ingested from
+the inbox, returns that document with `already_saved: true` instead of a copy.
+The result also includes a `download_url` for the file's bytes.
+
+## Download document files
+
+`get_document` returns a document's extracted text. `get_document_download_url`
+returns a `download_url` for the original file, such as a `.docx` to redline or
+a `.zip` to unpack, that works without an Atlas session. The link is valid for 15 minutes, names the person it was issued
+to, and only works while that person has the `documents:read` scope. Call
+`get_document_download_url` again for a fresh link. Shared Slack identities
+cannot get one.
+
+Zip files are stored as uploaded and indexed by the text of the PDF, Word,
+Excel, text and Markdown files they contain, up to 20 files and 50 MB.
+
+## Prepare vendor payments in Qonto
+
+Connect Qonto in Settings → Connections, then `finance_create_transfer_request`
+prepares outgoing EUR SEPA payments, such as vendor invoices, as one pending
+transfer request in Qonto. Each transfer takes an amount, the beneficiary's IBAN
+and name, and a reference, usually the invoice number. Atlas checks the IBAN
+checksum and amount format first, so a typo fails before anything reaches Qonto.
+
+It only pays IBANs that Tuist has already paid with a completed outgoing Qonto
+transfer. Bank details in an email or invoice can be forged, and an agent reading
+a fake "our bank details changed" email cannot tell. For a new beneficiary or
+changed bank details, confirm them with the vendor through a channel you already
+trust and make the first payment directly in Qonto. Once it settles and syncs,
+the tool accepts that IBAN.
+
+Each transfer is capped at 80,000 EUR. Make larger payments directly in Qonto.
+
+Nothing is paid until someone with review rights approves the request in Qonto
+with strong customer authentication. The request is made with your own Qonto
+connection, so Qonto shows you as its initiator. Calling the tool again with the
+same transfers does not create a second request. It needs the `finance:write`
+scope and is never mounted in Pip threads or workflows.
 
 ## Prepare and send Gmail drafts
 
@@ -107,31 +188,39 @@ Choose **Allow Gmail drafts** in Settings → Connections to grant the separate
 scope. It is opt-in, like Gmail access, and the two consents are kept together
 when you reconnect. MCP clients then get four caller-only tools:
 
-- `create_my_gmail_draft` creates a plain-text draft from `to`, optional `cc`,
-  `subject` and `body`. Recipients are plain email addresses. An optional
+- `create_my_gmail_draft` creates a draft from `to`, optional `cc`,
+  `subject` and `body`. Set `body_format` to `markdown` or `html` for rich text,
+  including links, lists and emphasis. Omit it for plain text. Atlas writes rich
+  drafts with HTML and a plain-text alternative. Recipients are plain email addresses. An optional
   `reply_to_message_id` (from `search_my_gmail`) files the draft in that thread
   and sets `In-Reply-To` and `References`; it also needs Gmail access.
+  `attachments` adds up to 10 files. Each is either an Atlas `document_id`,
+  such as a redline uploaded with `create_document_upload` and
+  `finalize_document_upload` (this needs the `documents:read` scope), or a
+  `filename` with `content_base64`. `filename` and `content_type` are optional
+  for documents, which default to the stored name and type; otherwise the type
+  is inferred from the filename. One call can carry about 6 MB of Base64
+  files, and a draft's attachments can total at most 18 MB, so the message
+  stays under Gmail's 25 MB sending limit.
 - `get_my_gmail_draft` reads a draft by `draft_id`: recipients, subject, reply
-  headers, attachment names and a plain-text body.
+  headers, attachment names, a plain-text body and `body_html` source, each body
+  bounded to 20,000 characters.
 - `update_my_gmail_draft` replaces a draft's recipients, subject and body. It
-  keeps the draft's thread unless you pass a new `reply_to_message_id`.
-- `send_my_gmail_draft` sends a draft once you approve it. The first call files
-  a request and returns a link to that request under My approvals
-  (`/approvals`), which shows the draft's current recipients, subject, body and
-  attachments as Gmail holds them. Only you can see your requests there.
-  **Approve send** pins a digest of that content. Repeating the call then sends
-  the draft once. The approval expires after an hour and is spent by one send.
-  Choose **Edit** to change the recipients, subject or body first: **Save and
-  approve send** writes your version to Gmail and approves exactly that. Edit
-  is offered only for plain-text drafts without attachments or Bcc, because
-  saving rewrites the draft as plain text. If the draft changes after the
-  request, Atlas refuses to send it until you edit and approve it or the agent
-  asks again.
+  keeps the draft's thread unless you pass a new `reply_to_message_id`. Pass
+  `body_format` on each replacement; omitting it replaces the body with plain text.
+  The draft keeps its attachments, and `attachments` adds more. Set
+  `keep_attachments` to `false` to replace them with `attachments`, or to
+  remove them all when you pass none.
+- `send_my_gmail_draft` sends the current draft immediately, including its
+  recipients, body and attachments. Your MCP client handles confirmation;
+  Atlas does not ask for a separate approval. If Gmail does not confirm the
+  send, check the Sent folder with `search_my_gmail` (`in:sent`) before retrying,
+  because Gmail may already have sent the message.
 
 Like the read tools, these are hidden from shared Slack identities and never
 mounted in Pip threads or workflows. Sending only works over your own Atlas MCP
-session. Atlas stores no draft content: tool audits omit arguments, and the
-approval and its audit events keep only the draft ID and the content digest.
+session. Atlas stores no draft content: tool audits omit arguments, and send
+audit events keep only the draft ID, Gmail message ID and recipient count.
 
 ## Monitor personal Gmail and Slack
 

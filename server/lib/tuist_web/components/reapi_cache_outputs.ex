@@ -151,7 +151,7 @@ defmodule TuistWeb.ReapiCacheOutputs do
             }
             secondary_text={dgettext("dashboard_builds", "Sort by:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={
                 {field, label} <- [
                   {"key", dgettext("dashboard_builds", "Key")},
@@ -159,14 +159,13 @@ defmodule TuistWeb.ReapiCacheOutputs do
                 ]
               }
               value={field}
+              label={label}
               patch={"?#{@uri.query |> Query.put("cache-output-sort-by", field) |> Query.put("cache-output-page", "1")}"}
-            >
-              {label}
-            </.dropdown_item>
+            />
           </.dropdown>
           <.dropdown id={@id <> "-filter"} label={dgettext("dashboard_builds", "Filter")}>
             <:icon><.filter /></:icon>
-            <.dropdown_item
+            <.menu_item
               :for={
                 {operation, label} <- [
                   {"all", dgettext("dashboard", "All results")},
@@ -175,10 +174,9 @@ defmodule TuistWeb.ReapiCacheOutputs do
                 ]
               }
               value={operation}
+              label={label}
               patch={"?#{@uri.query |> Query.put("cache-output-operation", operation) |> Query.put("cache-output-page", "1")}"}
-            >
-              {label}
-            </.dropdown_item>
+            />
           </.dropdown>
         </div>
         <.skeleton_chart :if={!ready?} />

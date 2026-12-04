@@ -28,6 +28,7 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker
+  alias Tuist.Sandboxes.Workers.PauseRestoredOrbWorker
   alias Tuist.Sandboxes.Xcode
 
   require Logger
@@ -40,6 +41,10 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   # (https://ampcode.com/docs/orbs/sizes-and-costs), and `linux` is
   # `linux-medium`, Amp's default. An existing Orb keeps the shape it was
   # created with.
+  #
+  # Every Linux Orb bursts into its node's idle cores and is guaranteed, and
+  # billed for at least, a quarter vCPU per GiB of its memory
+  # (`Sandbox.guaranteed_cpu_milli/1`).
   #
   # `macos` boots the default Xcode. Each other Xcode macOS sandboxes serve is
   # a type named after its template, `macos-xcode-<xcode-dashes>` (such as
@@ -141,7 +146,49 @@ defmodule Tuist.Sandboxes.AmpOrbs do
     end
   end
 
-  defp dispatch_operation(_account, _orb_id, sandbox, %{operation: "pause"} = params), do: pause_orb(sandbox, params)
+  # Amp does not repeat a refused pause, and an Orb running background
+  # services never looks idle to `pause_idle/2`, so a pause refused while a
+  # restore's disks load is finished by `PauseRestoredOrbWorker` instead.
+  defp dispatch_operation(_account, _orb_id, sandbox, %{operation: "pause"} = params) do
+    with {:error, :restoring} = refused <- pause_orb(sandbox, params) do
+      with {:error, reason} <-
+             %{sandbox_id: sandbox.id, residency_epoch: sandbox.residency_epoch}
+             |> PauseRestoredOrbWorker.new(schedule_in: 60)
+             |> Oban.insert() do
+        Logger.warning("sandboxes: could not queue a restored Orb's pause",
+          sandbox_id: sandbox.id,
+          reason: inspect(reason)
+        )
+      end
+
+      refused
+    end
+  end
+
+  @doc """
+  Pauses an Orb whose pause Amp asked for while its restore's disks still
+  loaded, unless Amp spawned it again since (each spawn starts a new
+  residency, which moves `residency_epoch`). A pause without a snapshot:
+  Amp saw the refusal, so it records none.
+  """
+  def pause_after_restore(sandbox_id, residency_epoch) do
+    case Repo.get(Sandbox, sandbox_id) do
+      %Sandbox{amp_orb_id: orb_id, account_id: account_id} when is_binary(orb_id) ->
+        Sandboxes.with_sandbox_lock(
+          "amp:#{account_id}:#{orb_id}",
+          fn ->
+            case Repo.get(Sandbox, sandbox_id) do
+              %Sandbox{state: :running, residency_epoch: ^residency_epoch} = sandbox -> pause_orb(sandbox, %{})
+              _ -> {:ok, :skipped}
+            end
+          end,
+          wait: false
+        )
+
+      _ ->
+        {:ok, :skipped}
+    end
+  end
 
   @doc """
   Pauses a running Orb whose guest has been quiet since `last_active_at`,
@@ -183,9 +230,20 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   defp pause_orb(sandbox, params) do
     record_setup(sandbox)
 
-    with {:ok, paused} <- Sandboxes.pause(sandbox) do
-      save_snapshot(paused, params)
+    case Sandboxes.pause(sandbox) do
+      {:ok, paused} -> save_snapshot(paused, params)
+      {:error, reason} when is_binary(reason) -> {:error, pause_refusal(reason)}
+      error -> error
     end
+  end
+
+  # A warm restore keeps streaming its disks from the archive after the
+  # guest runs, and the node refuses a pause until they are complete. The
+  # guest stays running for a later pause or the idle-Orb pause.
+  defp pause_refusal(reason) do
+    if String.contains?(reason, "sandbox disks are still loading from its archive"),
+      do: :restoring,
+      else: reason
   end
 
   # A macOS host cannot see Amp's detached bootstrap, so the turn also holds

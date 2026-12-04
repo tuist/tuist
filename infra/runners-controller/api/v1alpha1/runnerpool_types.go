@@ -55,6 +55,17 @@ type RunnerPoolSpec struct {
 	// Image is the OCI ref of the runner Tart image, digest-pinned.
 	Image string `json:"image"`
 
+	// AgentImage is the OCI ref of Tuist's runner agent bundle (the Linux
+	// runner image's `agent` target), digest-pinned. Set it when Image is
+	// a job image Tuist did not build: an init container copies the bundle
+	// into a volume the runner container mounts at /opt/tuist, the runner
+	// starts from there, and the dind sidecar's externals come from this
+	// image rather than from Image. Linux only, and it requires the
+	// controller's separate sidecar image so the dispatch token never runs
+	// in Image. Empty runs Image as Tuist's runner image.
+	// +optional
+	AgentImage string `json:"agentImage,omitempty"`
+
 	// FleetSelector is the value of `tuist.dev/fleet=<name>` Pods
 	// in this pool pin to via nodeSelector. Multiple RunnerPools
 	// can share a node fleet (bin-pack different images on the
@@ -111,6 +122,16 @@ type RunnerPoolSpec struct {
 	// +kubebuilder:default=14336
 	PodMemoryMB int32 `json:"podMemoryMB,omitempty"`
 
+	// PodDiskGB grows a macOS runner VM's disk to this many decimal GB
+	// before it boots (tart-kubelet's `tart set --disk-size`, from the
+	// Pod's `tuist.dev/guest-disk-gb` annotation); the guest grows its
+	// APFS container into the space. Zero keeps the image's disk. It can
+	// only grow the image's, and costs the host disk only as a job writes.
+	// Ignored for Linux pools.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	PodDiskGB int32 `json:"podDiskGB,omitempty"`
+
 	// RuntimeClass, when set, is stamped on the runner Pod's
 	// `spec.runtimeClassName`. The chart's `kata-qemu` RuntimeClass
 	// wraps each Pod in a microVM with its own kernel — required on
@@ -148,6 +169,16 @@ type RunnerPoolSpec struct {
 	// those hosts allocate whole physical cores of two threads each.
 	// +optional
 	ExclusiveCPUs bool `json:"exclusiveCPUs,omitempty"`
+
+	// GuestVCPUs caps how many CPUs an exclusive-CPU runner's guest brings
+	// online (`maxcpus=` on the Kata guest kernel command line). The host
+	// counts SMT threads as CPUs, so an exclusive Pod of podCPUMilli 8000 is
+	// four whole cores of two threads each; with GuestVCPUs 4 the guest runs
+	// one vCPU per core and the sibling threads stay idle, which gives the
+	// job four cores of throughput instead of two. Requires ExclusiveCPUs and
+	// at most podCPUMilli/1000. Zero leaves every CPU online.
+	// +optional
+	GuestVCPUs int32 `json:"guestVCPUs,omitempty"`
 
 	// Provisioning bounds how many Linux Kata sandboxes may be starting at
 	// once across pools that share this pool's FleetSelector, and how long a
@@ -258,6 +289,25 @@ type RunnerPoolAutoscaling struct {
 	// turns the learned floor off, leaving only MinWarmPoolFloor.
 	// +optional
 	MaxLearnedWarmPoolFloor int32 `json:"maxLearnedWarmPoolFloor,omitempty"`
+
+	// MinLearnedWarmPoolFloor raises the learned floor to at least this
+	// many while the pool is in use (work now or a job in the last hour),
+	// still capped by MaxLearnedWarmPoolFloor. For a pool where one
+	// account's fan-outs are larger than the pool's 90th percentile burst.
+	// 0, the default, keeps the learned value.
+	// +optional
+	MinLearnedWarmPoolFloor int32 `json:"minLearnedWarmPoolFloor,omitempty"`
+
+	// ProtectFloorFromSandboxes keeps the pool's MinWarmPoolFloor idle
+	// runners on Linux from being reclaimed by sandbox carve-outs: they are
+	// not reported as reclaimable CPU or memory and are never retired for a
+	// carve-out's growth. A runner that fills a whole host then holds that
+	// host whole, so the shape always has seats for its floor. Each floor
+	// seat no idle runner holds yet marks a host for the server to place new
+	// sandbox work on last (annotation tuist.dev/sandbox-avoid-for) until a
+	// runner seats. Warm runners above the floor stay reclaimable.
+	// +optional
+	ProtectFloorFromSandboxes bool `json:"protectFloorFromSandboxes,omitempty"`
 
 	// MaxReplicas is the hard ceiling on the autoscaler-driven
 	// `spec.replicas` value. 0 disables autoscaling-driven scale

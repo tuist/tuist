@@ -1,0 +1,155 @@
+name: Runner Image Line Probes
+
+# Runs one job on each macOS catalog line a deploy moved to a new runner
+# image, the way a customer's job reaches it: `runs-on` names the pool's own
+# dispatch label (`shape-macos-<site>-<xcode>`), dispatch boots the new image,
+# and the job selects every Xcode the line promises through the guest's own
+# select-xcode.sh, then builds with it. Each failure names the line, so a
+# release that broke one Xcode shows up as that line instead of as every
+# customer's failed jobs.
+#
+# server-deployment.yml plans the lines (runner-image-line-probes-plan.sh:
+# catalog pools whose image changed and that a host already holds) and the
+# production cascade dispatches this after the production deploy
+# (server-production-deployment.yml, job `runner-image-line-probes`). It
+# reports and gates nothing yet. Jobs run as the `tuist` account.
+
+run-name: Runner image line probes (${{ inputs.environment }}) ${{ inputs.correlation_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment whose runner pools to probe
+        type: choice
+        options: [production, canary]
+        default: production
+      lines:
+        description: JSON array of {line, pool, dispatch_label, image, xcodes} from runner-image-line-probes-plan.sh
+        type: string
+        required: true
+      correlation_id:
+        description: Set by the dispatcher to find the run it started
+        required: false
+        default: ""
+
+concurrency:
+  group: runner-image-line-probes-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  plan:
+    name: Plan
+    if: github.repository == 'tuist/tuist'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      lines: ${{ steps.plan.outputs.lines }}
+      probe_jobs: ${{ steps.plan.outputs.probe_jobs }}
+    steps:
+      - id: plan
+        env:
+          LINES: ${{ inputs.lines }}
+        run: |
+          set -euo pipefail
+          # Every field ends up in runs-on or a shell argument: accept only the
+          # plan's shape.
+          jq -e 'type == "array" and all(.[];
+              (.line | test("^[A-Za-z0-9.-]+$"))
+              and (.pool | test("^[a-z0-9.-]+$"))
+              and (.dispatch_label | test("^shape-macos-[a-z0-9.-]+$"))
+              and (.image | test("@sha256:[a-f0-9]{64}$"))
+              and (.xcodes | type == "array" and length > 0 and all(.[]; test("^[0-9][0-9A-Za-z.-]*$")))
+            )' <<< "${LINES}" >/dev/null || { echo "::error::lines is not a probe plan: ${LINES}"; exit 1; }
+          {
+            echo "lines=$(jq -c . <<< "${LINES}")"
+            echo "probe_jobs=$(jq length <<< "${LINES}")"
+          } >> "$GITHUB_OUTPUT"
+
+  dispatch-watchdog:
+    name: Dispatch watchdog
+    needs: plan
+    if: needs.plan.outputs.probe_jobs != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/runners-acceptance
+      - name: Wait for every probe to be picked up
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Every probed image is already on a host, but a line's pool may have
+          # no warm runner and its hosts may be busy with customer jobs.
+          MACOS_PICKUP_MINUTES: 20
+          LINUX_PICKUP_MINUTES: 10
+          EXPECTED_PROBE_JOBS: ${{ needs.plan.outputs.probe_jobs }}
+        run: .github/scripts/runners-acceptance/dispatch-watchdog.sh
+
+  macos:
+    # The watchdog bounds jobs whose name starts with `macOS `.
+    name: macOS ${{ matrix.line.line }} (${{ matrix.line.dispatch_label }})
+    needs: plan
+    if: needs.plan.outputs.probe_jobs != '0'
+    runs-on: ${{ matrix.line.dispatch_label }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        line: ${{ fromJSON(needs.plan.outputs.lines) }}
+    permissions:
+      contents: read
+    steps:
+      - name: Runner image
+        env:
+          EXPECTED_IMAGE: ${{ matrix.line.image }}
+          LINE: ${{ matrix.line.line }}
+        run: |
+          echo "runner : ${RUNNER_NAME}"
+          echo "image  : ${TUIST_RUNNER_IMAGE:-unknown}"
+          echo "macOS  : $(sw_vers -productVersion)"
+          if [ "${TUIST_RUNNER_IMAGE:-}" != "${EXPECTED_IMAGE}" ]; then
+            echo "::error title=Line ${LINE}::ran on ${TUIST_RUNNER_IMAGE:-unknown}, not the deployed ${EXPECTED_IMAGE}"
+            exit 1
+          fi
+      - name: Each Xcode of the line
+        env:
+          LINE: ${{ matrix.line.line }}
+          XCODES: ${{ toJSON(matrix.line.xcodes) }}
+        run: |
+          set -uo pipefail
+          work="$(mktemp -d)"
+          printf 'print("ok")\n' > "${work}/main.swift"
+          failed=0
+          for xcode in $(jq -r '.[]' <<< "${XCODES}"); do
+            echo "::group::Xcode ${xcode}"
+            # The claim path's own switch: missing or misnamed bundles fail here
+            # as they would for a customer whose profile names this Xcode.
+            if ! /opt/tuist/select-xcode.sh select "${xcode}"; then
+              echo "::error title=Line ${LINE}::select-xcode.sh found no Xcode ${xcode} in the image"
+              failed=1; echo "::endgroup::"; continue
+            fi
+            version="$(xcodebuild -version | head -n 1)"
+            echo "${version} at $(xcode-select -p)"
+            # A beta channel (27.3-beta) reports its version without the suffix.
+            case "${version}" in
+              "Xcode ${xcode%-beta}" | "Xcode ${xcode%-beta}."*) ;;
+              *) echo "::error title=Line ${LINE}::Xcode ${xcode} selected ${version}"; failed=1 ;;
+            esac
+            if ! xcrun swiftc "${work}/main.swift" -o "${work}/main" || [ "$("${work}/main")" != ok ]; then
+              echo "::error title=Line ${LINE}::Xcode ${xcode} could not build and run a Swift program"
+              failed=1
+            fi
+            runtimes="$(xcrun simctl list runtimes available 2>&1)"
+            echo "${runtimes}"
+            grep -q '^iOS ' <<< "${runtimes}" ||
+              { echo "::error title=Line ${LINE}::Xcode ${xcode} lists no available iOS simulator runtime"; failed=1; }
+            echo "::endgroup::"
+          done
+          exit "${failed}"

@@ -97,7 +97,12 @@ type LocalImages struct {
 	Displace func(context.Context) bool
 	// InUse reports whether a job holds, or is attaching, a branch of a lineage
 	// (Store.InUse). Pressure eviction takes those lineages' masters last.
-	InUse     func(scope string) bool
+	InUse func(scope string) bool
+	// Unlisted reports whether the server's latest listing for this host leaves
+	// out a lineage: its other holders keep their copies, so pressure eviction
+	// takes this host's before the masters it is meant to hold, and a spare
+	// prefetch may evict it. False while no listing is known.
+	Unlisted  func(scope string) bool
 	refresh   refresher
 	fetching  sync.Map
 	locks     sync.Map
@@ -343,7 +348,11 @@ func (b *LocalImages) reserve(ctx context.Context) error {
 	return b.reserveBytes(ctx, b.MinFreeBytes)
 }
 
-// reserveSpare admits work only while free space already covers minimum.
+// reserveSpare admits work into free space, evicting for it only masters of
+// lineages the server no longer lists for this host (Unlisted) that no job holds
+// or is attaching and no refresh is writing. It never cancels speculative work,
+// reclaims a sharing cache or evicts a listed lineage, so a listed download
+// cannot push out what this host is meant to hold.
 func (b *LocalImages) reserveSpare(ctx context.Context, minimum uint64) error {
 	if err := b.admission.LockContext(ctx); err != nil {
 		return err
@@ -355,6 +364,29 @@ func (b *LocalImages) reserveSpare(ctx context.Context, minimum uint64) error {
 	free, err := b.freeBytes(ctx)
 	if err != nil {
 		return err
+	}
+	if free < minimum && b.Unlisted != nil {
+		candidates, err := b.evictionOrder(true)
+		if err != nil {
+			return err
+		}
+		for _, candidate := range candidates {
+			if free >= minimum {
+				break
+			}
+			if candidate.reason == "in_use" || !b.Unlisted(filepath.Base(filepath.Dir(candidate.path))) || b.refreshing(candidate.path) {
+				continue
+			}
+			if _, err := os.Stat(candidate.path); os.IsNotExist(err) {
+				continue
+			}
+			if err = b.evictForRoom(ctx, candidate.path, candidate.reason, minimum, free); err != nil {
+				return err
+			}
+			if free, err = b.freeBytes(ctx); err != nil {
+				return err
+			}
+		}
 	}
 	if free < minimum {
 		return fmt.Errorf("%w: needs %d bytes free, has %d", ErrCapacity, minimum, free)
@@ -500,8 +532,8 @@ type evictionCandidate struct {
 
 // evictionOrder lists the installed masters least likely to be cloned soon
 // first: generations a newer local master of their lineage supersedes, then
-// speculative copies no job has cloned, then the rest least recently used
-// first. Lineages a job holds or is attaching go last: their clones share the
+// speculative copies no job has cloned, then lineages the server no longer
+// lists for this host (Unlisted), then the rest least recently used first. Lineages a job holds or is attaching go last: their clones share the
 // masters' blocks, so removing them frees little, and an attaching job would
 // lose its base. Without pressure only the age of each master matters, so the
 // journal is not read.
@@ -539,11 +571,13 @@ func (b *LocalImages) evictionOrder(pressure bool) ([]evictionCandidate, error) 
 			held = pressure && b.InUse != nil && b.InUse(scope)
 			inUse[scope] = held
 		}
-		master := ranked{evictionCandidate: evictionCandidate{path: path, reason: "idle"}, inUse: held, tier: 2, usedAt: info.ModTime()}
+		master := ranked{evictionCandidate: evictionCandidate{path: path, reason: EvictIdle}, inUse: held, tier: 3, usedAt: info.ModTime()}
 		if generation, ok := masterGeneration(path); ok && generation < newest[scope] {
-			master.tier, master.reason = 0, "superseded"
+			master.tier, master.reason = 0, EvictSuperseded
 		} else if speculative(path) {
 			master.tier, master.reason = 1, "speculative"
+		} else if pressure && b.Unlisted != nil && b.Unlisted(scope) {
+			master.tier, master.reason = 2, EvictUnlisted
 		}
 		if held {
 			master.reason = "in_use"
@@ -588,6 +622,7 @@ func speculative(master string) bool {
 func markUsed(master string) {
 	_ = os.Chtimes(master, time.Now(), time.Now())
 	_ = os.Remove(master + ".spare")
+	_ = os.Remove(master + refreshedSuffix)
 }
 
 func (b *LocalImages) Attach(ctx context.Context, slot Slot, path string) (err error) {
@@ -878,6 +913,7 @@ func (b *LocalImages) publish(slot Slot) error {
 	if slot.BaseGeneration > 0 && content == slot.ContentDigest {
 		return ErrIdentical
 	}
+	slot.Paths = recordedPaths(b.image(slot))
 	uploadDone := b.Observe.For(slot).Start("upload", "none")
 	generation, err := b.Transfer.Publish(slot, archive, digest, content)
 	uploadDone(err)
@@ -988,6 +1024,9 @@ func (b *LocalImages) verify(slot Slot, path string) error {
 		return errors.Join(ErrPoisoned, err)
 	}
 	b.trim(slot, path)
+	if err := recordPaths(image, path); err != nil {
+		return err
+	}
 	if err := b.detach(slot, path); errors.Is(err, ErrReleasePending) {
 		if err := durableRename(image+".checking", image+".detaching"); err != nil {
 			return err
@@ -1000,7 +1039,7 @@ func (b *LocalImages) verify(slot Slot, path string) error {
 }
 
 func (b *LocalImages) Delete(slot Slot, path string) error {
-	suffixes := []string{"", ".tmp", ".zst", ".gz", ".checking", ".detaching", ".verified", ".entries", ".base", ".cold"}
+	suffixes := []string{"", ".tmp", ".zst", ".gz", ".checking", ".detaching", ".verified", ".entries", ".base", ".cold", ".paths", ".paths.tmp"}
 	if slot.Kind == KindDocker {
 		return b.releaseDocker(slot, path, suffixes)
 	}
@@ -1025,7 +1064,7 @@ func removeMountpoint(path string) error {
 // Keep releases the private branch only after its sealed journal is durable and
 // the server has acknowledged publication. The immutable local master is evictable.
 func (b *LocalImages) Keep(slot Slot, path string) error {
-	suffixes := []string{"", ".verified", ".entries", ".base", ".cold"}
+	suffixes := []string{"", ".verified", ".entries", ".base", ".cold", ".paths"}
 	if slot.Kind == KindDocker {
 		return b.releaseDocker(slot, path, suffixes)
 	}
@@ -1127,8 +1166,16 @@ func (b *LocalImages) maintainMaster(path string, heads HeadReader) error {
 	if b.Replace != nil {
 		next := slot.Identity
 		next.BaseGeneration, next.ImageDigest, next.ContentDigest = head.BaseGeneration, head.ImageDigest, head.ContentDigest
-		if head.BaseGeneration > slot.BaseGeneration && validHead(next) && time.Since(info.ModTime()) < 24*time.Hour && !b.HasMaster(next) && b.Replace(next) {
-			return nil
+		if head.BaseGeneration > slot.BaseGeneration && validHead(next) && time.Since(info.ModTime()) < 24*time.Hour && !b.HasMaster(next) {
+			// As in queueRefresh: a master no job here cloned since it was fetched
+			// in the background stays as the lineage's older copy, or every host
+			// that used a lineage once follows each generation it publishes.
+			if slot.Kind != KindDocker && (speculative(path) || refreshed(path)) {
+				return nil
+			}
+			if b.Replace(next) {
+				return nil
+			}
 		}
 		return b.evictMaster(path, EvictSuperseded, "head_generation", head.BaseGeneration)
 	}
@@ -1274,6 +1321,48 @@ func (b *LocalImages) ColdReason(slot Slot) string {
 	return string(data)
 }
 
+// ErrNoMaster is CloneMaster's answer when this host holds no master of the
+// identity, and ErrInvalidMaster when the identity names no saved head.
+var (
+	ErrNoMaster      = errors.New("no local master")
+	ErrInvalidMaster = errors.New("invalid master identity")
+)
+
+// CloneMaster reflinks the immutable master of a saved head to dst, under the
+// scope lock that eviction takes too, or the newest older master of its
+// lineage when the host holds only that, as a job's clone would. It returns
+// the generation it chose. When held reports that the caller already has a
+// copy of that generation, it clones nothing. dst must be on this filesystem
+// and not exist. It never fetches: a host without a master of the lineage
+// answers ErrNoMaster.
+func (b *LocalImages) CloneMaster(ctx context.Context, identity Identity, dst string, held func(int64) bool) (int64, bool, error) {
+	if identity.BaseGeneration <= 0 || !validHead(identity) || !scopePattern.MatchString(identity.Scope) {
+		return 0, false, ErrInvalidMaster
+	}
+	unlock, err := b.lockContext(ctx, identity.Scope)
+	if err != nil {
+		return 0, false, err
+	}
+	defer unlock()
+	master, generation := b.master(Slot{Identity: identity}), identity.BaseGeneration
+	if _, err := os.Stat(master); os.IsNotExist(err) {
+		if master, generation = b.olderMaster(Slot{Identity: identity}); master == "" {
+			return 0, false, ErrNoMaster
+		}
+	} else if err != nil {
+		return 0, false, err
+	}
+	if held != nil && held(generation) {
+		markUsed(master)
+		return generation, false, nil
+	}
+	if err := b.cloneContext(ctx, master, dst); err != nil {
+		return 0, false, err
+	}
+	markUsed(master)
+	return generation, true, nil
+}
+
 // HasMaster reports whether the immutable master a warm identity clones from is
 // already on this host.
 func (b *LocalImages) HasMaster(identity Identity) bool {
@@ -1282,6 +1371,16 @@ func (b *LocalImages) HasMaster(identity Identity) bool {
 	}
 	_, err := os.Stat(b.master(Slot{Identity: identity}))
 	return err == nil
+}
+
+// HoldsLineage reports whether this host holds the identity's master or an
+// older master of its lineage, which a job clones instead of starting empty.
+func (b *LocalImages) HoldsLineage(identity Identity) bool {
+	if b.HasMaster(identity) {
+		return true
+	}
+	older, _ := b.olderMaster(Slot{Identity: identity})
+	return older != ""
 }
 
 // Prefetch restores only a validated immutable master. It cannot mount a job's
@@ -1322,8 +1421,19 @@ func (b *LocalImages) PrefetchSpare(ctx context.Context, slot Slot) error {
 // eviction takes before the masters jobs used.
 func (b *LocalImages) prefetch(ctx context.Context, slot Slot, spare bool) error {
 	return b.fetchMaster(ctx, slot, false, func(master, older string) error {
-		if spare && (older == "" || speculative(older)) {
+		if !spare {
+			return nil
+		}
+		if older == "" || speculative(older) {
 			_ = os.WriteFile(master+".spare", nil, 0600)
+			return nil
+		}
+		// A background successor of a used master (Replace) is a refresh: it is
+		// not followed again until a job clones it, and it ages out with the
+		// older copy's last use rather than with its download.
+		_ = os.WriteFile(master+refreshedSuffix, nil, 0600)
+		if info, err := os.Stat(older); err == nil {
+			return os.Chtimes(master, info.ModTime(), info.ModTime())
 		}
 		return nil
 	})

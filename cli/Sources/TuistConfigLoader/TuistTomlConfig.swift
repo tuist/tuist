@@ -26,21 +26,36 @@ struct TuistTomlConfig: Equatable, Sendable, Decodable {
         let coverage: Coverage?
     }
 
+    /// `[selective_testing]`: `strategy = "coverage"` opts into coverage-based test selection, and `tracked_files` lists
+    /// globs relative to the workspace root a change to which runs every test (Cargo).
+    struct SelectiveTesting: Equatable, Sendable, Decodable {
+        let strategy: String?
+        let trackedFiles: [String]?
+
+        private enum CodingKeys: String, CodingKey {
+            case strategy
+            case trackedFiles = "tracked_files"
+        }
+    }
+
     let project: String?
     let url: URL?
     let network: Network?
     let testInsights: TestInsights?
+    let selectiveTesting: SelectiveTesting?
 
     init(
         project: String? = nil,
         url: URL? = nil,
         network: Network? = nil,
-        testInsights: TestInsights? = nil
+        testInsights: TestInsights? = nil,
+        selectiveTesting: SelectiveTesting? = nil
     ) {
         self.project = project
         self.url = url
         self.network = network
         self.testInsights = testInsights
+        self.selectiveTesting = selectiveTesting
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -48,6 +63,7 @@ struct TuistTomlConfig: Equatable, Sendable, Decodable {
         case url
         case network
         case testInsights = "test_insights"
+        case selectiveTesting = "selective_testing"
     }
 
     init(from decoder: Decoder) throws {
@@ -67,5 +83,6 @@ struct TuistTomlConfig: Equatable, Sendable, Decodable {
         }
         network = try container.decodeIfPresent(Network.self, forKey: .network)
         testInsights = try container.decodeIfPresent(TestInsights.self, forKey: .testInsights)
+        selectiveTesting = try container.decodeIfPresent(SelectiveTesting.self, forKey: .selectiveTesting)
     }
 }

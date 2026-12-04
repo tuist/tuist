@@ -12,6 +12,9 @@ defmodule TuistWeb.API.ShardsController do
   alias TuistWeb.Headers
 
   @suite_catch_all_minimum_cli_version Version.parse!("4.202.0-canary.21")
+  # First CLI that both spreads multipart upload parts over separate connections and downloads
+  # artifacts as parallel byte ranges; older ones are slower on RustFS than on the default store.
+  @public_shard_storage_minimum_cli_version Version.parse!("4.219.0-rc.2")
   @suite_catch_all_minimum_gradle_plugin_version Version.parse!("0.17.0")
 
   plug(TuistWeb.Plugs.CastAndValidate,
@@ -114,7 +117,7 @@ defmodule TuistWeb.API.ShardsController do
              type: :string,
              format: :uuid,
              description:
-               "The impact run whose outcome was `selected`. The plan then holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list. Omit it on fallbacks and default selective testing."
+               "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests."
            }
          },
          required: [:reference]
@@ -149,7 +152,12 @@ defmodule TuistWeb.API.ShardsController do
     }
 
     result =
-      Shards.create_shard_plan(selected_project, params, runner_grant: runner_grant(conn))
+      Shards.create_shard_plan(selected_project, params,
+        runner_grant: runner_grant(conn),
+        public_storage:
+          selected_project.build_system != :xcode or
+            version_at_least?(Headers.get_cli_version(conn), @public_shard_storage_minimum_cli_version)
+      )
 
     response = %{
       id: result.plan.id,
@@ -604,11 +612,13 @@ defmodule TuistWeb.API.ShardsController do
       download_urls: result.download_urls
     }
 
-    case Map.get(result, :skipped_tests) do
-      nil -> response
-      skipped_tests -> Map.put(response, :skipped_tests, skipped_tests)
-    end
+    response
+    |> put_present(:skipped_tests, Map.get(result, :skipped_tests))
+    |> put_present(:test_impact_run_id, Map.get(result, :test_impact_run_id))
   end
+
+  defp put_present(response, _key, nil), do: response
+  defp put_present(response, key, value), do: Map.put(response, key, value)
 
   defp runner_grant(conn) do
     case get_req_header(conn, "x-tuist-runner-grant") do

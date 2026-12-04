@@ -28,6 +28,17 @@ The `[network]` table configures how Tuist makes outbound HTTP connections.
 | `proxy` | `Boolean` | No | `true` | When `true`, Tuist uses the proxy defined by `HTTPS_PROXY`/`HTTP_PROXY` when present. See the <.localized_link href="/guides/integrations/http-proxy">HTTP proxy guide</.localized_link>. |
 | `ca_certificate` | `String` | No | — | Path to a PEM or DER CA certificate bundle to trust on top of the system root store, for example for a self-hosted server that uses a private CA. The `TUIST_CA_CERTIFICATE` environment variable takes precedence. See <.localized_link href="/cli/debugging#trusting-a-custom-ca-certificate">trusting a custom CA certificate</.localized_link>. |
 
+### Sandbox {#sandbox}
+
+The `[sandbox.macos]` table prepares the <.localized_link href="/guides/features/sandboxes#ready-macs">ready Macs</.localized_link> agents create for the repository. Tuist reads it from the `tuist.toml` at the root of the repository's default branch on GitHub, so it takes effect once merged.
+
+| Key | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `prebuild` | `String` | No | — | Executable, relative to the repository root, that a builder Mac runs in the default branch's clone before saving the snapshot the repository's Macs boot from. |
+| `boot` | `String` | No | — | Executable, relative to the repository root, that each of the repository's Macs runs as its user before its first command after a cold boot. |
+
+How often Tuist runs a new prebuild isn't set here: every prebuild is billed, so the account picks a <.localized_link href="/guides/features/sandboxes#prebuild-schedule">schedule in project settings</.localized_link>.
+
 ## Example {#example}
 
 ```toml
@@ -37,6 +48,10 @@ url = "https://tuist.dev"
 [network]
 proxy = true
 ca_certificate = "/etc/ssl/certs/self-hosted-ca.pem"
+
+[sandbox.macos]
+prebuild = "scripts/sandbox-prebuild"
+boot = "scripts/sandbox-boot"
 ```
 
 ## Configuration precedence {#configuration-precedence}

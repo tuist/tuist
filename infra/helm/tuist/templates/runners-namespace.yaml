@@ -288,6 +288,36 @@ spec:
       ports:
         - protocol: TCP
           port: 3900
+    {{- with .Values.runnersFleet.networkPolicy.rustfsNamespace }}
+    # Presigned object requests to the RustFS store's private endpoint.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . | quote }}
+          podSelector:
+            matchLabels:
+              app: rustfs
+              component: store
+      ports:
+        - protocol: TCP
+          port: 9000
+    {{- end }}
+    {{- with .Values.runnersFleet.remoteExecutionGateway }}
+    {{- if .name }}
+    # Struo remote execution through the in-cluster gateway
+    # (runnersFleet.remoteExecutionGateway).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .namespace | quote }}
+          podSelector:
+            matchLabels:
+              app: {{ .name | quote }}
+      ports:
+        - protocol: TCP
+          port: 50051
+    {{- end }}
+    {{- end }}
 ---
 # Dispatch-egress policy: lets a runner Pod reach the in-cluster
 # Tuist server's dispatch endpoint. Split out from the base policy
@@ -334,6 +364,16 @@ spec:
 # so CNI Pods hit the in-cluster Service URL, while macOS uses the
 # public path (vmnet bypasses CNI). Scoped to the server's Pod
 # label so it doesn't widen access to ClickHouse / Postgres / Kura.
+#
+# Scoped to the server's HTTP port too, the only one the
+# `/api/internal/runners/*` endpoints are served on. The server Pod
+# also listens for metrics (9091), Once events gRPC (4001), EPMD
+# (4369) and Erlang distribution (9100), none of which a runner
+# needs, and the `runner` container's workflow code shares this
+# network namespace. The same code can still send HTTP to the
+# server directly, so the server must not believe its forwarding
+# headers: `server.trustedProxies` names the ingress Pods instead of
+# trusting every private peer.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -355,6 +395,9 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: {{ .Values.server.service.targetPort | default 8080 }}
 {{- if .Values.registryCache.enabled }}
 ---
 # Cache-egress policy: lets a runner Pod reach the in-cluster Docker

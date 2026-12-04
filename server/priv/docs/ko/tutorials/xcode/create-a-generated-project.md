@@ -1,13 +1,13 @@
 ---
 {
   "title": "생성된 프로젝트 만들기",
-  "titleTemplate": ":title · Xcode · Tutorials · Tuist",
+  "titleTemplate": ":title · Xcode · 튜토리얼 · Tuist",
   "description": "첫 번째 Tuist 생성 Xcode 프로젝트를 만들고 의존성을 추가하는 방법을 알아보세요"
 }
 ---
 # 생성된 프로젝트 만들기 {#create-a-generated-project}
 
-빈 디렉터리 또는 기존 프로젝트의 디렉터리에서 `tuist init`을 실행하세요:
+빈 디렉터리나 기존 프로젝트의 디렉터리에서 `tuist init`를 실행하세요:
 
 ::: code-group
 
@@ -21,7 +21,7 @@ tuist init
 <!-- -->
 :::
 
-이 명령어는 <.localized_link href="/guides/features/projects">생성된 프로젝트 만들기</.localized_link> 단계 또는 기존 Xcode 프로젝트나 워크스페이스를 통합하는 단계를 안내합니다. 원격 서버에 설정을 연결하여 <.localized_link href="/guides/features/selective-testing">선택적 테스팅</.localized_link>, <.localized_link href="/guides/features/previews">프리뷰</.localized_link>, <.localized_link href="/guides/features/package-registries/swift">레지스트리</.localized_link>와 같은 기능에 접근할 수 있도록 도와줍니다.
+이 명령어는 <.localized_link href="/guides/features/projects">생성된 프로젝트 만들기</.localized_link> 또는 기존 Xcode 프로젝트나 워크스페이스 통합 단계를 안내합니다. 설정을 원격 서버에 연결해 <.localized_link href="/guides/features/selective-testing">선택적 테스팅</.localized_link>, <.localized_link href="/guides/features/previews">previews</.localized_link>, <.localized_link href="/guides/features/package-registries/swift">registry</.localized_link>와 같은 기능에 접근할 수 있도록 도와줍니다.
 
 > [!NOTE]
 > **기존 프로젝트 마이그레이션**
@@ -31,13 +31,13 @@ tuist init
 
 ## 의존성 추가 {#add-dependencies}
 
-프로젝트가 추가 기능을 제공하기 위해 서드파티 라이브러리에 의존하는 것은 일반적입니다. 이를 위해 다음 명령어를 실행하여 프로젝트를 편집할 때 최상의 경험을 얻으세요:
+프로젝트가 추가 기능을 제공하기 위해 서드파티 라이브러리에 의존하는 것은 일반적입니다. 이렇게 하려면 다음 명령어를 실행하여 프로젝트를 편집할 때 최상의 경험을 얻으세요:
 
 ```bash
 tuist edit
 ```
 
-프로젝트 파일이 포함된 Xcode 프로젝트가 열립니다. `Tuist/Package.swift`을 편집하고 Kingfisher를 추가하세요:
+프로젝트 파일이 포함된 Xcode 프로젝트가 열립니다. `Tuist/Package.swift`를 편집하고 Kingfisher를 추가하세요:
 
 ```swift
 // swift-tools-version: 5.9
@@ -65,7 +65,7 @@ let package = Package(
 )
 ```
 
-그런 다음 프로젝트의 애플리케이션 타겟을 편집하여 `Kingfisher`을 의존성으로 선언하세요:
+그런 다음 프로젝트의 애플리케이션 타겟을 편집하여 `Kingfisher`를 의존성으로 선언하세요:
 
 ```swift
 import ProjectDescription
@@ -105,12 +105,12 @@ let project = Project(
 )
 ```
 
-그런 다음 `tuist install`을 실행하여 [Swift Package Manager](https://www.swift.org/documentation/package-manager/)를 사용해 의존성을 해결하고 가져오세요.
+그런 다음 `tuist install`를 실행하여 [Swift Package Manager](https://www.swift.org/documentation/package-manager/)를 사용해 의존성을 해결하고 가져오세요.
 
 > [!NOTE]
-> **의존성 해결 도구로서의 SwiftPM**
+> **의존성 해결기로 SwiftPM 사용**
 >
-> Tuist가 권장하는 의존성 관리 방식은 Swift Package Manager(SPM)를 의존성 해결에만 사용합니다. Tuist는 이후 최대한의 구성 가능성과 제어를 위해 이를 Xcode 프로젝트와 타겟으로 변환합니다.
+> Tuist가 권장하는 의존성 관리 방식은 Swift Package Manager(SPM)를 의존성 해결에만 사용합니다. Tuist는 이후 이를 최대 구성 가능성과 제어를 위해 Xcode 프로젝트와 타겟으로 변환합니다.
 
 
 ## 프로젝트 시각화 {#visualize-the-project}
@@ -125,9 +125,9 @@ tuist graph
 
 ![프로젝트 그래프](/images/guides/quick-start/graph.png)
 
-## 의존성 사용 {#use-the-dependency}
+## 의존성 사용하기 {#use-the-dependency}
 
-`tuist generate`을 실행하여 Xcode에서 프로젝트를 열고 `ContentView.swift` 파일에 다음과 같이 변경하세요:
+`tuist generate`를 실행하여 Xcode에서 프로젝트를 열고, `ContentView.swift` 파일에 다음 변경 사항을 적용하세요:
 
 ```swift
 import SwiftUI

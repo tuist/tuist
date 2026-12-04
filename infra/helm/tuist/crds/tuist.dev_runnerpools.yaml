@@ -70,6 +70,9 @@ spec:
                 image:
                   type: string
                   description: OCI ref of the runner Tart image, digest-pinned.
+                agentImage:
+                  type: string
+                  description: Linux only, requires sidecarImage. OCI ref of the image that carries Tuist's runner agent under /opt/tuist-agent; an init container copies it into the runner Pod so `image` can be one Tuist did not build.
                 fleetSelector:
                   type: string
                   description: Value of `tuist.dev/fleet=<name>` Pods in this pool pin to via nodeSelector.
@@ -109,6 +112,15 @@ spec:
                   type: integer
                   default: 14336
                   description: Pod memory request matching the host's capacity minus substrate overhead.
+                podDiskGB:
+                  type: integer
+                  minimum: 0
+                  description: |
+                    macOS only. Grows the runner VM's disk to this many decimal GB
+                    before it boots (tart-kubelet runs `tart set --disk-size`
+                    from the Pod's `tuist.dev/guest-disk-gb` annotation), and the
+                    guest grows its APFS container into it. Zero keeps the image's
+                    disk; a size below it cannot shrink it.
                 idleTimeoutSeconds:
                   type: integer
                   description: |
@@ -155,6 +167,17 @@ spec:
                     runner and its sidecars share, and lands only on
                     `tuist.dev/pod-level-resource-managers=true` hosts.
                     podCPUMilli must be a whole, even number of CPUs.
+                guestVCPUs:
+                  type: integer
+                  format: int32
+                  minimum: 0
+                  description: |
+                    Caps how many CPUs an exclusive-CPU runner's guest
+                    brings online (`maxcpus=` on the Kata guest kernel
+                    command line). podCPUMilli 8000 pins four two-thread
+                    cores; guestVCPUs 4 runs one vCPU per core and leaves
+                    the sibling threads idle. Requires exclusiveCPUs and at
+                    most podCPUMilli/1000. Zero leaves every CPU online.
                 provisioning:
                   type: object
                   description: |
@@ -234,6 +257,30 @@ spec:
                         idle above the pool's load while the pool has had a
                         job in the last day. 0 turns the learned floor off,
                         leaving only minWarmPoolFloor.
+                    minLearnedWarmPoolFloor:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      description: |
+                        Raises the learned floor to at least this many while
+                        the pool is in use (work now or a job in the last
+                        hour), still capped by maxLearnedWarmPoolFloor. For a
+                        pool where one account's fan-outs are larger than the
+                        pool's 90th percentile burst. 0 keeps the learned
+                        value.
+                    protectFloorFromSandboxes:
+                      type: boolean
+                      default: false
+                      description: |
+                        Linux only. Keeps the pool's minWarmPoolFloor idle
+                        runners from being reclaimed by sandbox carve-outs:
+                        they are not reported as reclaimable and never
+                        retired for a carve-out's growth, so a runner that
+                        fills a host keeps it whole. Each floor seat no idle
+                        runner holds yet marks a host for the server to place
+                        new sandbox work on last (annotation
+                        tuist.dev/sandbox-avoid-for) until a runner seats.
+                        Warm runners above the floor stay reclaimable.
                     maxReplicas:
                       type: integer
                       default: 0

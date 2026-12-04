@@ -40,7 +40,7 @@ expected property that has not been tested here.
 
 | Requirement | Today | Kata + QEMU | Firecracker | Cloud Hypervisor |
 |---|---|---|---|---|
-| CI container rootfs from containerd's overlay snapshot | kata-qemu over virtio-fs | verified (production) | no virtio-fs or 9p; `kata-fc` needs a block snapshotter ([substrate](runners-controller/AGENTS.md#linux-runner-substrate-ovh-bare-metal-boxes-kata-qemu)) | virtio-fs supported; `kata-clh` untested here |
+| CI container rootfs from containerd's overlay snapshot | kata-qemu over virtio-fs; devmapper over virtio-blk on staging (`kataBlockRootfs`) | verified (production; devmapper on staging) | no virtio-fs or 9p; `kata-fc` needs a block snapshotter ([substrate](runners-controller/AGENTS.md#linux-runner-substrate-ovh-bare-metal-boxes-kata-qemu)) | virtio-fs supported; `kata-clh` untested here |
 | Host cache volumes and checkouts bind-mounted into the job | mount propagation through Kata | verified (staging and production) | would need one block device per volume, fixed before boot or snapshot | virtio-fs; untested |
 | Docker: privileged DinD sidecar, service and `container:` jobs, Docker cache image loop-mounted in the guest | Kata guest kernel | verified | sandbox guest has no Docker and its Firecracker CI kernel is untested for it | depends on the guest kernel; untested |
 | Nested KVM for Android emulators | kata-kvm-kernel, device plugin | verified 2026-10-27 (`android-smoke`) | not validated; treat as unsupported until proven | expected; untested |
@@ -91,7 +91,9 @@ first have to pass the other column's rows on our hosts.
    directories shared over virtio-fs, so a Firecracker guest would need them
    as drives. Sandbox setup snapshots (Amp disk snapshots, Claude Code
    repository snapshots) cannot serve Kata CI, whose rootfs is an overlay
-   snapshot rather than a disk. Amp and Claude Code snapshots are disk
+   snapshot rather than a disk. Staging's devmapper rootfs (`kataBlockRootfs`
+   in the CAPI provider) makes it a thin block device, but one containerd
+   unpacks from the image, not one of those snapshots. Amp and Claude Code snapshots are disk
    snapshots of the same template, but Amp chooses its snapshot ids and runs
    its own setup, so sharing them is a product decision, not a storage one.
 4. **Guest kernels.** CI boots Kata's kernel with a KVM fragment
@@ -151,11 +153,20 @@ so.
    sandboxd's image tag now follows `runner-cache/sparse` and
    `runner-cache/go.mod` too (`sandboxd-image-version.sh`), so a change
    there restarts sandboxd on every node like any daemon change.
-3. **CI-parity sandbox template** (needs a decision). A sandboxd template
-   whose content is the runner image plus the sandbox guest binaries, so an
-   agent can reproduce a CI job in the same environment. Open questions:
-   template size (the Android SDK), the runner user (`runner`, UID 1000)
-   versus the sandbox user (`user`), and how sessions choose it.
+3. **CI-parity sandbox template.** The `ci` template is the runner image
+   pinned in `sandbox-image/ci-guest-image` plus the sandbox guest binaries,
+   through the shared guest contract, so an agent can reproduce a CI job in
+   the same environment. Decided: it keeps the Android SDK, runs as
+   `runner`/1000 (`user` is a second name for the same account), sessions opt
+   in with `template: "ci"` (the default template is unchanged), and it has
+   no Docker yet. `sandbox-image.yml` publishes it as the template image's
+   `<tag>-ci`; `sandboxes.ciTemplate.enabled` installs it beside the default,
+   and sandboxd serves its current tag and prunes its older ones. The sandbox
+   `user` is UID/GID 1000 like the runner's `runner`, so CI-written caches
+   and checkouts keep their ownership in sandboxes; REAPI actions run as
+   `builder` (2000). Runner Pods' token holders (poller, metrics, shell)
+   run the Tuist-owned `sidecar` image, so a job image can be replaced
+   without handing it the dispatch token.
 4. **CI caches as sandbox drives** (needs a decision). Attach read-only
    clones of a repository's runner cache masters to sandboxes as drives.
    This needs a drive slot in the template snapshot and a server rule that

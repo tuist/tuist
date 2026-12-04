@@ -36,6 +36,12 @@ defmodule Tuist.Tests.Coverage.Schemas do
           type: :array,
           items: %Schema{type: :string},
           description: "The commits the carried coverage was observed at."
+        },
+        gap_reasons: %Schema{
+          type: :array,
+          items: %Schema{type: :string},
+          description:
+            "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
         }
       },
       required: [
@@ -266,7 +272,7 @@ defmodule Tuist.Tests.Coverage.Schemas do
         status: %Schema{
           type: :string,
           description:
-            "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
+            "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
         },
         covered_lines: %Schema{type: :integer},
         executable_lines: %Schema{type: :integer},
@@ -281,7 +287,8 @@ defmodule Tuist.Tests.Coverage.Schemas do
     %Schema{
       title: "CoverageRuns",
       type: :object,
-      description: "A page of the test runs with coverage behind a commit or a branch, newest first.",
+      description:
+        "A page of the test runs behind the coverage of a commit or a branch, newest first: those that gathered coverage and those set up to collect it that selective testing skipped whole.",
       properties: %{
         runs: %Schema{type: :array, items: run_row()},
         pagination: cursor_pagination()

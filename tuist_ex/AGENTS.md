@@ -86,7 +86,22 @@ the project as `mix test` would, recompiles the modules from their debug info
 with `line_coverage` (`Coverage.instrument/1`; the Elixir compiler skips the
 pass that adds the counters), keeping chunks only Elixir writes and skipping
 modules that already carry the counters, so `mix tuist.test.build --cover`
-does it once for every shard. It then switches the runtime to line
+does it once for every shard. Erlang instruments only a module's own file, so
+a module with a template compiled in after a `-file` attribute (Phoenix, EEx)
+is instrumented with `sys_coverage` with those attributes naming its own
+source, which then go back as they were. The counters keep their real lines
+and are numbered in order; the file and line of each, by number, are a
+`TCov` chunk in the module's build (`Coverage.counter_ids/1`), and the
+readers ask `:code.get_coverage(:cover_id_line, …)` for such a module
+(`Coverage.counter_level/1`), `:line` otherwise. A module without the chunk,
+such as a Mimic copy loaded from memory, counts its own source by line.
+Only files in the project count; a dependency's macro that keeps
+its own location gets no counters. Keep stack traces naming the template, and its compile info claiming
+`line_coverage`, which Mimic's copies and the already-instrumented check read.
+External resources come from Mix's compile manifest (`Coverage.resources/2`),
+which names them for every module of a source; a split Gettext backend's
+`.po` goes only to the `<Backend>.T_<locale>_<domain>` module compiled from it.
+It then switches the runtime to line
 counters (`Coverage.enable_native/1`: `code:set_coverage_mode/1` applies after
 boot only to explicitly loaded code, so every module of the build is loaded
 then, before the application starts) and drops Mix's `--cover` and
@@ -118,17 +133,20 @@ test paths are test code. A line belongs to the function whose clause head
 starts closest above it. Generated functions (`__*`, `module_info`), such as
 those on a `defmodule`, `schema` or `use` line, are not listed, but their
 lines still count for the file, as `cover` and Mix count them; the file page
-says how many covered lines no listed function owns. Coverage that compresses past the server's inline
-threshold is uploaded first (`/tests/coverage/uploads`). Retries never carry
-`--cover`. `mix tuist.coverage.complete` signals the commit's coverage
+says how many covered lines no listed function owns. Coverage whose
+uncompressed size is past the server's inline threshold is uploaded first,
+compressed (`/tests/coverage/uploads`): the server holds a run's body to its
+limit after inflating it. So is coverage the rest of the report leaves no
+room for (`Coverage.attach/4`'s budget). Retries never carry
+`--cover`. Every test report carries `coverage_enabled` (`--cover` or not), which the
+server reads to tell a run selection emptied from one without coverage; unsigned
+reports drop it with the other coverage fields. `mix tuist.coverage.complete` signals the commit's coverage
 complete, as `tuist coverage complete` does. Tests that start or stop `cover`
 must leave a running cover server alone: under `mix test --cover` it is Mix's.
-On a pull request's merge ref (`refs/pull/N/merge`), `Env.git_commit_sha/2`
-reports HEAD^2, the pull request's head, as the command line tool does, since
-the merge commit exists only in the checkout; a shallow checkout without that
-parent reports HEAD. When `GITHUB_SHA` (GitHub's merge commit) is set and is
-not HEAD, the workflow checked out another commit, and HEAD is reported.
-`GIT_COMMIT` still wins.
+`Env.git_commit_sha/2` reports the checkout's HEAD, as the command line tool
+does: on a pull request's merge ref (`refs/pull/N/merge`) that is the merge
+commit the run measured, which the server keeps on the pull request's ref, off
+the branch. `GIT_COMMIT` still wins.
 `Git` and `Analytics.GitHistory` port the command line tool's Git history
 collection (`GitController+History.swift`, `GitHistoryParser.swift`,
 `GitHistoryService.swift`) and must stay in step with it, since the server
@@ -136,7 +154,8 @@ compares what both report: the merge base with the CI provider's base branch,
 the base branch's commit, the commits within the window reachable from the
 head and from that commit when the checkout has it (a shallow boundary's
 parents read from the commit objects), and whether the checkout is dirty
-(`git status --porcelain`, untracked files included). What reaches the remote
+(`git status --porcelain --untracked-files=no`: untracked files don't count,
+for coverage or for selection, whose diff leaves them out). What reaches the remote
 is `Git.history/4`'s `remote_access`: `:history` only with `--cover` (the base
 branch fetched and a shallow clone deepened within the server's budget until
 the merge base is found), `:base_head` otherwise (a checkout without the base
@@ -166,8 +185,20 @@ developer's own clone must not become.
 (the run's, and the base branch's when it differs, listed or not: it is how
 the default branch's head advances between its own runs) before the runs are
 submitted, since ingestion reads which commits the default branch reached;
-`GitHistory.upload_listing/2` sends a clean checkout's file listing after
-them, only with `--cover`. Git's standard error is discarded and nothing here ever fails a run.
+With `--cover`, `GitHistory.sync/2` sends the commits, branch heads and the
+checked-out commit's files together (`…/git-history/missing`, a PUT, then
+`…/git-history`, each one deflated JSON request) and remembers `files_stored`, so neither selection nor the
+report asks again, and, once a sync went through, that it did, so the report doesn't send it again; against a server without those endpoints it is `publish/2`.
+`GitHistory.upload_listing/2` sends the checked-out commit's files after
+them when that didn't store them: once per commit, through `GitHistory.upload_files/5`
+(`files/missing`, then a deflated `git diff --raw -z` against the server-offered
+base that changes the fewest paths, or `git ls-tree -r -z` without one, PUT to
+the signed URL, then `files`), falling back to the batched JSON listing of a
+clean checkout only when the server answers 404. Coverage-based selection
+uploads them before deciding and lets the server resolve the baseline and diff
+(`resolve_baseline`) when they're stored (not `pending`, which the server is still
+writing); otherwise, or when the server answers 409 `diff_required` with the baseline
+it resolved, it sends its own diff (asking for the baseline only when it has none). Git's standard error is discarded and nothing here ever fails a run.
 Server ingestion and
 dashboard presentation belong in `server/`.
 
@@ -182,6 +213,7 @@ dashboard presentation belong in `server/`.
 - `Analytics.HTTP.submit_mix_build/2` retries once without `local_hit`/`up_to_date` observations only after HTTP 400 with the explicit cache-validation message or a schema enum-error line. Older validators can reject those observations before the controller runs; preserve all other report fields and existing cache events, including the build ID. Keep retries bounded inside the original reporter deadline, with no fallback on authentication, transport or other validation messages. The legacy schema renderer omits field paths, so an enum rejection can also concern a retained field; the single retry must preserve that field and propagate its continued rejection. Log this compatibility fallback through `Report.debug/1`. Automatic package publishing and server deployment are independent, so prose about server-first deployment is not a compatibility guarantee.
 - `Analytics.Actor` adds an optional, unverified `x-tuist-actor-id` only to build/test report POSTs. Resolve explicit `TUIST_ACTOR_ID`, runtime `:actor_id`, then project `:actor_id`. Never infer usernames or send a claim by default. Empty/invalid overrides omit the claim instead of falling back. Attribution never changes `Auth.token/1`, endpoints, JSON bodies or upload/read/shard requests; older servers ignore this header.
 - `Analytics.Quarantine` reads every page of the project's quarantined test cases before `mix tuist.test` runs; a failed page applies nothing, and a failed read runs every test with a warning (missing project or credentials skip it silently, so a plain `mix test` alias never breaks locally). Identities are `{module, describe or "", name}`, as the formatter reports them. ExUnit filters match one tag at a time, so a skipped test is excluded by its full name (`--exclude test:"test <describe> <name>"`), added to the main run and to retries (`--failed` reruns tests that failed before they were skipped); the formatter names, after the summary (`terminate/2`), same-named tests in other modules that the filter left out and skipped tests an include filter or another test type let run. Muted tests take the `--raise` path retries use, so they are not applied with `--warnings-as-errors` (in any form `mix test` accepts, `--warnings-as-errors=true` included) or from an umbrella's root; a complete run whose failed cases are all muted passes and is reported with status `success`, each case keeping its own failure. `--no-quarantine` bypasses all of it. A `--cover` run reports what else it left out, as the Xcode CLI does: the tests it ran in `only_test_identifiers` when its arguments narrowed it (`Coverage.narrowed?/1`), otherwise, in `skip_test_identifiers` (which also marks the coverage partial), the tests its own `--exclude` options left out (`Coverage.excluded_tags/1` against ExUnit's `"due to <tag> filter"` reason) and the ones sharing a quarantined test's name. The test helper's own exclusions define the suite, as an Xcode test plan does, and are never reported, as percent-encoded `Module/describe/name`. Quarantine skips are never reported: they lower coverage on purpose.
+- Coverage-based test selection (`tuist: [selective_testing: [strategy: :coverage]]`, `--cover` only) uses the server's shared coverage endpoints with a `mix` build-context block; see the Mix part of `server/docs/coverage-test-selection.md`. A run that records evidence runs one module at a time: `mix tuist.test` appends `--max-cases 1` and says so; sharding parallelizes it. `Analytics.Evidence` attributes native counters to a test only when it started with no other test running (ETS sequence and running counters around a wrapped `ExUnit.OnExitHandler`); a test reads the counters once, as it ends in its runner, starting from the previous end in that runner. Tests that still overlapped are listed as overlapped, `setup_all` and its `on_exit` go to each test of the module, and what ran before the first test (boot) goes to no scope. Each window's lines are appended to a file in a private temporary directory, never held in memory; `Evidence.write/6` streams the `coverage_evidence` JSON from it and the report carries it as a `TuistEx.HTTP.JSONFile`, which `TuistEx.HTTP` deflates into the body chunk by chunk. Evidence whose uncompressed size is past the server's inline threshold, or past what the report's 50 MB body limit leaves once the coverage is in (the server holds a deflated body's inflated size to it; coverage is decided first, the same way), is written as NDJSON (one scope per line, files by path) and uploaded through `evidence_upload_url` (`Coverage.attach_evidence/5`), lines included; only against a server without that field does evidence past the 50 MB body limit go inline without lines, then get dropped, each with a warning. Don't hold test lines in memory or encode them with the rest of the payload: on large suites that exhausted memory. `Analytics.TestSelection.decide/2` never raises and every failure runs everything with a warning; the unit is the ExUnit test module, with single tests skipped too, and there is no hashing step. `SelectionFilter` applies the skip list by exact identity by replacing `ExUnit.Filters.eval/4` for the VM (`ExUnitPatch`, shared with `Evidence`); do not turn it into `mix test` filters, which can't name one test, or into `only_test_ids`, a run list that drops tests the server hasn't seen. When the module can't be replaced the run warns and runs every test, with no fallback. Quarantine and `@tag :skip` are applied before selection and never counted as skipped by it. Retry children read the skip list from the file `TUIST_EX_RETRY_SELECTION` names and install the filter; shards read the run's skip list and `test_impact_run_id` from the shard read.
 - Options resolved by `TuistEx.Analytics.Config` mirror `TuistEx.Auth`: env
   overrides beat runtime options beat `Mix.Project.config()[:tuist]`.
 
@@ -234,7 +266,7 @@ dashboard presentation belong in `server/`.
   again before you change it.
 - After `deps.compile tuist_ex --include-children` on cold workers, explicitly load `deps.loadpaths --no-compile --no-deps-check` before discovering any SDK task in the same Mix process. OS workers do not load the task in the parent; implicit discovery otherwise compiles unrelated dependencies. Fresh-process regressions cover this and prebuilt alias bypass in `dependency_cache_test.exs`.
 - Only validated `--no-download` execution opts out of the project's test preparation alias; reuse that option rather than duplicating prepared state or inferring it from forwarded flags. Retry children inherit it via `TUIST_EX_PREPARED_BUILD`. Preload the SDK through `MIX_PATH` so ordinary `mix tuist.test` discovery needs no compilation or `mix do` argument restrictions, then restore the caller's path before running tests. Subprocess environment overrides accept `nil` to remove inherited variables. Warn once when setup actions are skipped, not again in retry children. Automatic download-and-run and ordinary nonsharded runs keep existing alias behavior, including when both no-compile flags are forwarded.
-- Project-local compile functions can guard bootstrap work on `--no-compile`; list aliases pass flags only to the last action. A real compile alias and prepared retries are exercised in the fresh-process regression. Main CI keeps the builder's persisted build plain and instruments each current shard's downloaded build. Coverage tests verify archive restoration and instrumentation leave the builder's original unchanged; archive tests verify generated NIFs restore on cold workers.
+- Project-local compile functions can guard bootstrap work on `--no-compile`; list aliases pass flags only to the last action. A real compile alias and prepared retries are exercised in the fresh-process regression. The server's CI instruments the current shards' uploaded build once in the builder, then puts back the plain persisted build it set aside. Coverage tests verify archive restoration and instrumentation leave the builder's original unchanged; archive tests verify generated NIFs restore on cold workers.
 - `mix tuist.test --prepare-only` downloads a shard's uploaded build without starting the app or tests. Run any database setup in a separate process, then `--no-download` uses the prepared build (and fails when the application artifact is absent). Both flags require a shard index and cannot be combined. Keep `MIX_ENV=test` on cold bootstrap commands. `--scheme LABEL` identifies execution variants in the existing test-run scheme field, keeping different environments out of cross-run flakiness comparisons. Flags remain local to the wrapper, never forwarded to `mix test`.
 - Dependency caching is enabled with `tuist: [cache: true]`, selecting all structurally supported dependencies by default. Keyword options preserve automatic selection; `dependencies:` optionally restricts it and `exclude:` takes precedence. Absent/false/nil disables caching. Automatic structural selection does not prove hermeticity; additional macro inputs and mandatory side effects remain the user's responsibility. It runs before the wrapped compile. It uses Bazel's shared REAPI ActionCache/CAS, project-scoped token exchange, endpoint discovery and Kura analytics; a verified local snapshot is the fail-open fallback. Honor `TUIST_CACHE_ENDPOINT` ahead of project endpoints and discovery, including operator-selected private plaintext endpoints; only the environment override relaxes the default HTTPS-or-loopback policy. Routing overrides do not affect artifact keys. Transport invariants live in [lib/tuist_ex/cache/reapi/AGENTS.md](lib/tuist_ex/cache/reapi/AGENTS.md). Use `mix tuist.setup --project account/project` for setup. It installs a project-local `compile/1` bootstrap and the `tuist.test` alias, and migrates the earlier list, evaluation and guarded-function bootstraps. The bootstrap passes `deps.compile` only the SDK subtree dependencies that are not ok or are local: `deps.compile` has no staleness check, and rebuilding fetched rebar dependencies runs `will_recompile`, which makes Mix recheck the project's compile configuration and can recompile all of it. Setup also preserves other aliases/options and standard Phoenix test preparation, and refuses unsupported custom actions or source shapes. Dynamic alias expressions must retain environment-specific test preparation rather than capturing setup's current environment. The source editor uses AST token locations, preserves comments, formats/validates before writing, and atomically replaces regular files while retaining permissions. No SDK function capture or evaluation snippet belongs in the quick-start. External SDK function captures are not cold-safe: OS workers do not load SDK modules in the parent. `compile.exs` remains packaged only for compatibility with the earlier evaluation alias; setup migrates that exact form without executing it. Use this alias to compile Tuist and its transport dependencies before other dependencies. The wrapper re-enables Mix's `deps.loadpaths` and `loadpaths` after cache preparation, preserving checks and local-chain compilation. Finish normal dependency loading before installing the application compiler tracer, and restore pre-existing code paths before reporter cleanup on both success and failure. Unselected fetched dependencies compile in batches. Transport channels own their process flags/links in supervised workers, not the compiler process. `upload: false` disables remote publication but is not an authorization boundary; cache writers remain trusted code producers. `DependencyCache` keeps compiler failures outside fail-open cache boundaries. Artifact/input invariants live in [lib/tuist_ex/cache/AGENTS.md](lib/tuist_ex/cache/AGENTS.md). The compile reporter emits dependency observations even for cache-only builds, but leaves ordinary idle builds unreported. Shared package setup belongs in `server/priv/docs/en/guides/get-started/elixir-project.md`; cache/build/test feature guides link back instead of duplicating aliases. The cache usage guide is `server/priv/docs/en/guides/features/cache/elixir.md`; input, portability and protocol details belong in `elixir-advanced.md` alongside it.
 - Deterministic key serialization is not deterministic compiler output. Document optional `ERL_COMPILER_OPTIONS=[deterministic]` before SDK bootstrap and every seed/consumer build, including its compile-info/coverage tooling tradeoffs and preserving existing options. Never silently change it in the SDK, strip upstream BEAM metadata or present deterministic-mode benchmark results as defaults. Keep a cold three-worker bootstrap regression whose consumer key includes the SDK's transport BEAMs. Pin its Mint dependency to the supported minimum (1.10.2, including the 1.10 security backports) rather than allowing a newer release to hide generator regressions, and compare raw frame BEAMs after opposite atom-preload orders. The Mint minimum fixes its map-based generators only, not all bootstrap/compiler nondeterminism.

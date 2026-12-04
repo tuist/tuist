@@ -85,6 +85,44 @@ defmodule Tuist.KeyValueStore do
     error in Redix.ConnectionError -> {:error, error}
   end
 
+  @doc """
+  Stores `value` under `cache_key` unless the key already holds one, and
+  returns `{:ok, stored}` with the value the key holds afterwards: `value`,
+  or the one another server instance stored first. For values every instance
+  must agree on, so it is shared through Redis only: it needs
+  `persist_across_deployments: true` and a configured Redis, and returns
+  `{:error, reason}` instead of falling back to an in-memory cache.
+
+  ## Opts
+
+  - `:ttl`: The time to live for a newly stored value. Defaults to `:timer.minutes(1)`.
+  """
+  def put_new(cache_key, value, opts \\ []) do
+    if use_redis?(opts) do
+      key = cache_key(cache_key)
+      ttl = max(div(Keyword.get(opts, :ttl, to_timeout(minute: 1)), 1000), 1)
+
+      # `SET NX` lets exactly one writer win; reading the key back in the
+      # same transaction hands every caller the winner's value.
+      case Redix.transaction_pipeline(
+             Environment.redis_conn_name(),
+             [["SET", key, :erlang.term_to_binary(value), "NX", "EX", ttl], ["GET", key]],
+             timeout: to_timeout(second: 1)
+           ) do
+        {:ok, [_set, stored]} when is_binary(stored) ->
+          with :error <- deserialize(stored), do: {:error, :invalid_value}
+
+        {:ok, _replies} ->
+          {:error, :missing_value}
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    else
+      {:error, :redis_not_configured}
+    end
+  end
+
   defp get_from_redis(cache_key) do
     case redis_command(Environment.redis_conn_name(), ["GET", cache_key(cache_key)]) do
       {:ok, nil} ->

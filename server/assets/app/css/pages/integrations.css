@@ -469,7 +469,9 @@
           ) {
           width: min(244px, 100%);
 
-          & .noora-dropdown-content {
+          /* Noora scrolls the item list, not the content around it; capping
+             the content instead would make both scroll. */
+          & .noora-dropdown-content [data-part="items"] {
             max-height: 200px;
           }
 

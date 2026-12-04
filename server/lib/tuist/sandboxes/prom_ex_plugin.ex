@@ -18,6 +18,11 @@ defmodule Tuist.Sandboxes.PromExPlugin do
           tags: [:node, :operation, :outcome],
           reporter_options: [buckets: [10, 50, 100, 250, 500, 1000, 2500, 5000, 15_000]],
           description: "Sandbox growth admission and reclaim latency."
+        ),
+        counter([:tuist, :sandboxes, :refusals, :total],
+          event_name: [:tuist, :sandboxes, :refused],
+          tags: [:platform, :operation],
+          description: "Sandbox creates and archive restores that every node refused for room."
         )
       ])
     ]

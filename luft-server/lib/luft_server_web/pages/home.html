@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Luft · A new way to work is in the air</title>
+    <meta name="description" content="Luft is an exploration of how organizations might work when people and AI build together. A shared workspace, imagined from the ground up." />
+    <meta property="og:title" content="Luft · A new way to work is in the air" />
+    <meta property="og:description" content="An exploration of how organizations might work when people and AI build together. Imagined from the ground up." />
+    <meta property="og:image" content="https://luft.work/brand/wind-wave.png" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="color-scheme" content="light" />
+    <link rel="icon" type="image/png" href="/brand/favicon.png" />
+    <link rel="apple-touch-icon" href="/brand/wind-wave.png" />
+    <link rel="preload" href="/brand/Caveat.ttf" as="font" type="font/ttf" crossorigin />
+    <style>
+      @font-face {
+        font-family: "Caveat";
+        src: url("/brand/Caveat.ttf") format("truetype");
+        font-weight: 400 700;
+        font-style: normal;
+        font-display: swap;
+      }
+      :root {
+        color-scheme: light;
+        --paper: #ffffff;
+        --ink: #191919;
+        --muted: #696761;
+        --line: #e6e4df;
+        --hand: "Caveat", "Segoe Print", cursive;
+        --serif: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+        --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; scroll-padding-top: 40px; }
+      body { margin: 0; background: var(--paper); color: var(--ink); -webkit-font-smoothing: antialiased; }
+      a { color: inherit; text-underline-offset: 5px; text-decoration-thickness: 1px; }
+      a:hover { text-decoration-style: dashed; }
+      a:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; }
+      .skip { position: absolute; top: -5rem; left: 24px; z-index: 2; padding: 12px; background: var(--paper); font-family: var(--sans); }
+      .skip:focus { top: 12px; }
+      .page { width: min(980px, calc(100% - 96px)); margin-inline: auto; }
+      header { display: flex; justify-content: space-between; align-items: center; padding-block: 32px; }
+      .wordmark { display: inline-flex; align-items: center; gap: 14px; font: 38px/1 var(--hand); text-decoration: none; }
+      .wordmark img { width: 56px; height: auto; }
+      .hero { padding: 70px 0 92px; text-align: center; }
+      .hero-mark { display: block; width: 160px; height: auto; margin: 0 auto 32px; }
+      h1 { margin: 0 0 28px; font: 400 clamp(58px, 6.6vw, 84px)/1.02 var(--hand); letter-spacing: -0.025em; }
+      .definition { margin: 0 0 28px; color: var(--muted); font: italic 15px/1.6 var(--serif); }
+      .intro { max-width: 420px; margin: 0 auto 28px; font: 18px/1.65 var(--serif); }
+      .read { display: inline-block; padding-block: 12px; font: 12px/1.5 var(--sans); }
+      .letter { width: min(100%, 610px); margin-inline: auto; padding-top: 46px; border-top: 1px solid var(--line); }
+      .dateline { margin: 0 0 30px; color: var(--muted); font: 11px/1.5 var(--sans); letter-spacing: 0.06em; }
+      h2 { margin: 0 0 28px; font: 400 43px/1.15 var(--hand); }
+      .letter p:not(.dateline):not(.signature):not(.postscript) { margin: 0 0 26px; font: 20px/1.75 var(--serif); }
+      .letter em { font-style: italic; }
+      .signature { margin: 44px 0 8px; font: 40px/1.2 var(--hand); }
+      .postscript { margin: 0; color: var(--muted); font: 12px/1.8 var(--sans); }
+      footer { display: flex; justify-content: space-between; gap: 24px; margin-top: 88px; padding-block: 28px; border-top: 1px solid var(--line); color: var(--muted); font: 11px/1.6 var(--sans); }
+      footer p { margin: 0; }
+      @media (max-width: 600px) {
+        .page { width: calc(100% - 48px); }
+        header { padding-block: 25px; }
+        .wordmark { gap: 9px; font-size: 34px; }
+        .wordmark img { width: 43px; }
+        .hero { padding: 56px 0 56px; }
+        .hero-mark { width: 130px; margin-bottom: 28px; }
+        h1 { font-size: clamp(45px, 11vw, 64px); }
+        .intro { max-width: 310px; font-size: 17px; }
+        .letter { padding-top: 32px; }
+        h2 { font-size: 37px; }
+        .letter p:not(.dateline):not(.signature):not(.postscript) { font-size: 18px; line-height: 1.75; }
+        .signature { font-size: 36px; }
+        footer { margin-top: 60px; }
+      }
+      @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+    </style>
+  </head>
+  <body id="top">
+    <a class="skip" href="#main">Skip to content</a>
+    <div class="page">
+      <header>
+        <a class="wordmark" href="/" aria-label="Luft home"><img src="/brand/wind-wave.webp" alt="" width="160" height="50" />Luft</a>
+      </header>
+      <main id="main">
+        <section class="hero" aria-labelledby="hero-title">
+          <img class="hero-mark" src="/brand/wind-wave.webp" alt="" width="160" height="50" />
+          <p class="definition">Luft /lʊft/ · air</p>
+          <h1 id="hero-title">A new way to work<br />is in the air.</h1>
+          <p class="intro">An exploration of how organizations might work when people and AI build together.</p>
+          <a class="read" href="#letter">A note on starting from scratch <span aria-hidden="true">↓</span></a>
+        </section>
+        <article class="letter" id="letter" aria-labelledby="letter-title">
+          <p class="dateline">A WORKING THOUGHT, NOT A FINISHED ANSWER</p>
+          <h2 id="letter-title">What if we started with a blank page?</h2>
+          <p>We’re trying to fit a new kind of intelligence into systems built around human limits: how much one person can know, how quickly they can act, and how many things they can do at once.</p>
+          <p>Those limits shaped our tools and our organizations. We specialized, divided work into departments, and passed it from one person to the next. It made sense for the work we could do then.</p>
+          <p>Now, the cost of turning an idea into something real is falling. So is the time it takes. One person can attempt work that once needed a company. A small team can operate with a reach that used to belong to a much larger one.</p>
+          <p>If we carry the old structures into this new reality, we carry their constraints with them.</p>
+          <p>We want to start from the ground up. To explore how work could feel when we design for what people and AI can do together, rather than make intelligence fit the systems we already have.</p>
+          <p>We’re building Luft as a shared workspace for that exploration. People and AI agents work in conversations, connect their tools, and make decisions together.</p>
+          <p>Luft is <a href="https://tuist.dev">Tuist’s</a> take on how efficient organizations might operate in the future. We don’t have a finished answer. We’re making room to find one.</p>
+          <p class="signature">A little room to begin again.<br />Luft</p>
+          <p class="postscript">In private preview. Still taking shape.</p>
+        </article>
+      </main>
+      <footer><p>Luft · air, room, possibility.</p><a href="#top">Back to the beginning <span aria-hidden="true">↑</span></a></footer>
+    </div>
+  </body>
+</html>

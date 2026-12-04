@@ -368,6 +368,63 @@ mod cold_replay_benchmark {
         assert_eq!(seen.len(), 41);
     }
 
+    /// A kept store is worth what its demand loads no longer download, so the
+    /// stats line must carry their bytes per store, not only their count. The
+    /// materializer is parked, so every blob the server sends after the resolve
+    /// is one a demand load pulled.
+    #[test]
+    fn demand_loads_report_the_bytes_they_pull_from_the_remote() {
+        if run_in_cas_subprocess() {
+            return;
+        }
+        let source_dir = TempCasDir::new("demand-bytes-source");
+        let source = path_state_for(&source_dir.path());
+        let (server, keys) = dataset(1, source);
+        let (endpoint, stop, serving) = start_server(server.clone());
+        let dir = TempCasDir::new("demand-bytes");
+        let proxy = Proxy::new(
+            endpoint.clone(),
+            crate::token::TokenProvider::from_env(),
+            crate::upstream_path(),
+            None,
+            None,
+        );
+        proxy.materializer.configure(1, |_| {});
+        let remote = Remote::new(
+            reapi::RemoteConfig { grpc_url: endpoint, instance: "project".into() },
+            crate::token::TokenProvider::from_env(),
+        );
+        proxy
+            .remotes
+            .lock()
+            .unwrap()
+            .insert("bench/project".into(), (0, remote.clone()));
+        let state = proxy.path_state(&dir.path()).unwrap();
+        let root = proxy
+            .resolve(&remote, "bench/project", state, &keys[0], None)
+            .unwrap()
+            .unwrap();
+        let before = server.bytes.load(Ordering::Relaxed);
+
+        replay(proxy, state, root);
+
+        let pulled = server.bytes.load(Ordering::Relaxed) - before;
+        assert!(pulled > 0, "the replay downloaded its objects");
+        assert_eq!(state.stats_demand_fetched.load(Ordering::Relaxed), 41);
+        assert_eq!(state.stats_demand_fetched_bytes.load(Ordering::Relaxed), pulled);
+        assert!(
+            proxy.stats_line().contains(&format!("demand_fetched_bytes={pulled} ")),
+            "{}",
+            proxy.stats_line()
+        );
+        proxy.materializer.drain_stop_timeout(Duration::from_secs(5));
+        unsafe {
+            (state.up.llcas_cas_dispose)(state.cas.write().unwrap().take().unwrap());
+        }
+        stop.send(()).unwrap();
+        serving.join().unwrap();
+    }
+
     #[test]
     #[ignore = "cold remote replay benchmark; run explicitly in release mode"]
     fn cold_remote_replay() {

@@ -14,6 +14,14 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
   its optional `setup_script` makes a repository's sandboxes repo-ready: a
   builder sandbox runs it on the repository and saves the disks, and new
   sessions boot from that snapshot (`Tuist.Sandboxes.ClaudeCodeSnapshots`).
+  A Linux one's optional `macos_setup_script` does the same for the Macs its
+  sessions create with the `create_sandbox` MCP tool for a repository.
+
+  A `:repository_setup` (`Tuist.Sandboxes.RepositorySetups`) is no Anthropic
+  environment: it holds one `repository` and, as `macos_setup_script`, the
+  command that runs the `prebuild` its `tuist.toml` names, which prepares the
+  Macs any caller of the sandbox API creates for it the same way. No Claude
+  Code or Managed Agents code reads it.
 
   `anthropic_api_key` (also Cloak-encrypted) is the organization API key
   the server uses to start sessions on the environment. Instead of a key, an
@@ -36,7 +44,7 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
 
   @derive {Inspect, except: [:environment_key, :anthropic_api_key]}
   schema "sandbox_agent_environments" do
-    field :kind, Ecto.Enum, values: [:managed_agents, :claude_code], default: :managed_agents
+    field :kind, Ecto.Enum, values: [:managed_agents, :claude_code, :repository_setup], default: :managed_agents
     field :anthropic_environment_id, :string
     field :environment_key, Binary, redact: true
     field :anthropic_api_key, Binary, redact: true
@@ -48,6 +56,8 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
     field :agent_model, :string, default: "claude-sonnet-5"
     field :agent_system_prompt, :string
     field :setup_script, :string
+    field :macos_setup_script, :string
+    field :repository, :string
     field :name, :string
     field :platform, Ecto.Enum, values: [:linux, :darwin], default: :linux
     field :template, :string, default: "default"
@@ -91,6 +101,7 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
       :agent_model,
       :agent_system_prompt,
       :setup_script,
+      :macos_setup_script,
       :name,
       :anthropic_organization_id,
       :anthropic_workspace_id,
@@ -106,6 +117,7 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
       :enabled
     ])
     |> validate_required([:account_id, :anthropic_environment_id, :environment_key, :template, :agent_model])
+    |> validate_inclusion(:kind, [:managed_agents, :claude_code])
     |> validate_length(:anthropic_environment_id, min: 1, max: 255)
     |> validate_environment_id()
     |> validate_length(:environment_key, min: 1)
@@ -126,6 +138,7 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
       :agent_model,
       :agent_system_prompt,
       :setup_script,
+      :macos_setup_script,
       :xcode_version | @federation_fields
     ])
     |> validate_required([:agent_model])
@@ -133,6 +146,23 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
     |> Xcode.validate()
     |> put_xcode_template()
     |> reset_cached_agent()
+  end
+
+  @doc """
+  A repository setup: the account, the repository's connected `owner/name`
+  and the command that runs its committed `prebuild`. Its Macs take the default macOS shape and pick
+  their Xcode when they are created.
+  """
+  def repository_setup_changeset(agent_environment, attrs) do
+    agent_environment
+    |> cast(attrs, [:account_id, :repository, :macos_setup_script])
+    |> put_change(:kind, :repository_setup)
+    |> put_change(:platform, :darwin)
+    |> put_change(:template, Xcode.template(nil))
+    |> then(&put_change(&1, :name, get_field(&1, :repository)))
+    |> validate_required([:account_id, :repository, :macos_setup_script])
+    |> validate_length(:macos_setup_script, max: @setup_script_max_bytes, count: :bytes)
+    |> unique_constraint([:account_id, :repository], name: :sandbox_agent_environments_repository_setup_index)
   end
 
   # A changed Xcode changes the template the environment's next sandboxes
@@ -179,7 +209,9 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
     |> validate_length(:agent_model, min: 1, max: 255)
     |> validate_length(:agent_system_prompt, max: 100_000)
     |> validate_length(:setup_script, max: @setup_script_max_bytes, count: :bytes)
+    |> validate_length(:macos_setup_script, max: @setup_script_max_bytes, count: :bytes)
     |> validate_setup_script()
+    |> validate_macos_setup_script()
     |> validate_federation_fields()
   end
 
@@ -188,6 +220,16 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
     if get_field(changeset, :setup_script) in [nil, ""] or get_field(changeset, :kind) == :claude_code,
       do: changeset,
       else: add_error(changeset, :setup_script, "is only supported by Claude Code environments")
+  end
+
+  # A macOS session builds on its own Mac; only a Linux session creates one
+  # through `create_sandbox`. A repository setup holds nothing else.
+  defp validate_macos_setup_script(changeset) do
+    if get_field(changeset, :macos_setup_script) in [nil, ""] or
+         get_field(changeset, :kind) == :repository_setup or
+         (get_field(changeset, :kind) == :claude_code and get_field(changeset, :platform) == :linux),
+       do: changeset,
+       else: add_error(changeset, :macos_setup_script, "is only supported by Linux Claude Code environments")
   end
 
   # The token exchange needs every id, so a partial set is rejected rather

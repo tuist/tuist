@@ -70,6 +70,7 @@ defmodule Tuist.PromEx do
         # no extra signal.
         PromEx.Plugins.Beam,
         Tuist.Storage.PromExPlugin,
+        Tuist.Shards.PromExPlugin,
         Tuist.CommandEvents.PromExPlugin,
         Tuist.AppBuilds.PromExPlugin,
         Tuist.Tests.PromExPlugin,
@@ -102,13 +103,6 @@ defmodule Tuist.PromEx do
       else
         plugins
       end
-
-    # Pods that host agent sessions, or delegate them to agents pods, read
-    # the sessions table.
-    plugins =
-      if Tuist.Environment.mode() in [:web, :agents],
-        do: plugins ++ [Tuist.Agents.PromExPlugin],
-        else: plugins
 
     plugins =
       if Tuist.Environment.tuist_hosted?() do

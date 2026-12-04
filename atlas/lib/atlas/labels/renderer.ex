@@ -81,10 +81,12 @@ defmodule Atlas.Labels.Renderer do
     fun.(dir)
   end
 
-  defp run(args) do
-    # Small labels need no parallel workers; avoids observed vips 8.15/GLib crashes.
+  defp run(args, retry? \\ true) do
+    # Pango's font-cache threads can still abort/segfault vips 8.15 text autofit
+    # with one vips worker. Retry that isolated process once, not ordinary errors.
     case MuonTrap.cmd("vips", ["--vips-concurrency=1" | args], stderr_to_stdout: true) do
       {_, 0} -> :ok
+      {_, status} when retry? and hd(args) == "text" and status in [134, 139] -> run(args, false)
       _ -> throw({:api, 400, "Label image could not be rendered."})
     end
   end

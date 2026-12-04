@@ -118,8 +118,10 @@ defmodule TuistWeb.RouterTest do
     assert conn |> get("/docs/") |> redirected_to(301) == "/en/docs"
   end
 
-  test "the retired flaky-tests and test-insights pages redirect to the tests page", %{conn: conn} do
-    assert conn |> get("/flaky-tests") |> redirected_to(301) == "/tests"
+  test "the retired flaky-tests and test-insights pages redirect to their guides", %{conn: conn} do
+    assert conn |> get("/flaky-tests") |> redirected_to(301) == "/solutions/flaky-tests"
+    assert conn |> get("/solutions/xcode-test-sharding") |> redirected_to(301) == "/solutions/test-sharding"
+    assert conn |> get("/solutions/gradle-test-sharding") |> redirected_to(301) == "/solutions/test-sharding"
     assert conn |> get("/test-insights?utm_source=test") |> redirected_to(301) == "/tests?utm_source=test"
   end
 

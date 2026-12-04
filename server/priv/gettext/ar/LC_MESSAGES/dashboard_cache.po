@@ -14,7 +14,7 @@ msgstr "Language: ar\nMIME-Version: 1.0\nContent-Type: text/plain; charset=UTF-8
 #: lib/tuist_web/live/bundle_live.html.heex:434
 #, elixir-autogen, elixir-format
 msgid "%{duplicates_count} duplicates"
-msgstr "%{duplicates_count} تكرارات"
+msgstr "%{duplicates_count} مكررة"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:769
 #: lib/tuist_web/live/xcode_cache_live.html.heex:898
@@ -110,12 +110,12 @@ msgstr "التطبيق:"
 #: lib/tuist_web/live/bundle_live.html.heex:572
 #, elixir-autogen, elixir-format
 msgid "Asset"
-msgstr "مورد"
+msgstr "أصل"
 
 #: lib/tuist_web/live/bundle_live.html.heex:219
 #, elixir-autogen, elixir-format
 msgid "Assets"
-msgstr "الموارد"
+msgstr "الأصول"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:457
 #: lib/tuist_web/live/toolchain_cache_live.ex:230
@@ -138,13 +138,13 @@ msgstr "متوسط معدل العثور في ذاكرة التخزين المؤ
 #: lib/tuist_web/live/bundle_live.html.heex:207
 #, elixir-autogen, elixir-format
 msgid "Binaries"
-msgstr "الملفات الثنائية"
+msgstr "ملفات ثنائية"
 
 #: lib/tuist_web/live/bundle_live.ex:1044
 #: lib/tuist_web/live/bundle_live.html.heex:570
 #, elixir-autogen, elixir-format
 msgid "Binary"
-msgstr "ملف ثنائي"
+msgstr "ثنائي"
 
 #: lib/tuist_web/live/bundle_live.html.heex:82
 #: lib/tuist_web/live/bundles_live.ex:955
@@ -154,7 +154,7 @@ msgstr "ملف ثنائي"
 #: lib/tuist_web/live/module_cache_module_live.html.heex:562
 #, elixir-autogen, elixir-format
 msgid "Branch"
-msgstr "الفرع"
+msgstr "فرع"
 
 #: lib/tuist_web/live/bundles_live.html.heex:43
 #: lib/tuist_web/live/module_cache_live.html.heex:36
@@ -166,7 +166,7 @@ msgstr "الفرع:"
 #: lib/tuist_web/live/bundle_live.ex:64
 #, elixir-autogen, elixir-format
 msgid "Bundle"
-msgstr "الحزمة"
+msgstr "حزمة"
 
 #: lib/tuist_web/live/bundle_live.html.heex:71
 #, elixir-autogen, elixir-format
@@ -245,7 +245,7 @@ msgstr "يمثل معدل العثور في ذاكرة التخزين المؤق
 #: lib/tuist_web/live/xcode_cache_live.html.heex:130
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate represents the percentage of cacheable tasks that were resolved from cache (local or remote) rather than being rebuilt."
-msgstr "تمثل نسبة النجاح في ذاكرة التخزين المؤقت النسبة المئوية للمهام القابلة للتخزين المؤقت التي تم حلها من الذاكرة (محليًا أو عن بُعد) بدلاً من إعادة بنائها."
+msgstr "يمثّل معدل العثور في ذاكرة التخزين المؤقت نسبة المهام القابلة للتخزين المؤقت التي تم حلّها من الذاكرة (محلياً أو عن بُعد) بدلاً من إعادة بنائها."
 
 #: lib/tuist_web/live/module_cache_live.ex:380
 #, elixir-autogen, elixir-format
@@ -255,7 +255,7 @@ msgstr "العثور في ذاكرة التخزين المؤقت"
 #: lib/tuist_web/live/module_cache_live.html.heex:236
 #, elixir-autogen, elixir-format
 msgid "Cache hits represents the total count of targets that were resolved from cache (local or remote) during the given period."
-msgstr "يمثل عدد مرات العثور في ذاكرة التخزين المؤقت إجمالي الأهداف التي تم حلها من الذاكرة (محليًا أو عن بُعد) خلال الفترة المحددة."
+msgstr "تمثّل حالات العثور في ذاكرة التخزين المؤقت العدد الإجمالي للأهداف التي تم حلّها من الذاكرة (محلياً أو عن بُعد) خلال الفترة المحددة."
 
 #: lib/tuist_web/live/module_cache_live.ex:389
 #, elixir-autogen, elixir-format
@@ -265,14 +265,14 @@ msgstr "عدم العثور في ذاكرة التخزين المؤقت"
 #: lib/tuist_web/live/module_cache_live.html.heex:256
 #, elixir-autogen, elixir-format
 msgid "Cache misses represents the total count of cacheable targets that had to be rebuilt because they were not found in cache during the given period."
-msgstr "يمثل عدم العثور في ذاكرة التخزين المؤقت إجمالي الأهداف القابلة للتخزين المؤقت التي تطلبت إعادة بناء لأنها لم تُعثر عليها في الذاكرة خلال الفترة المحددة."
+msgstr "تمثّل حالات عدم العثور في ذاكرة التخزين المؤقت العدد الإجمالي للأهداف القابلة للتخزين المؤقت التي تطلبت إعادة بناء لأنها لم تُوجد في الذاكرة خلال الفترة المحددة."
 
 #: lib/tuist_web/live/toolchain_cache_live.ex:260
 #: lib/tuist_web/live/xcode_cache_live.ex:247
 #: lib/tuist_web/live/xcode_cache_live.html.heex:207
 #, elixir-autogen, elixir-format
 msgid "Cache uploads"
-msgstr "تحميلات الذاكرة المؤقتة"
+msgstr "عمليات رفع الذاكرة المؤقتة"
 
 #: lib/tuist_web/live/cache_runs_live.ex:44
 #: lib/tuist_web/live/cache_runs_live.html.heex:64
@@ -306,7 +306,7 @@ msgstr "حذف الحزمة"
 #: lib/tuist_web/live/bundle_live.html.heex:575
 #, elixir-autogen, elixir-format
 msgid "Directory"
-msgstr "المجلد"
+msgstr "الدليل"
 
 #: lib/tuist_web/live/bundles_live.html.heex:266
 #, elixir-autogen, elixir-format
@@ -374,7 +374,7 @@ msgstr "ملف"
 #: lib/tuist_web/live/bundle_live.html.heex:498
 #, elixir-autogen, elixir-format
 msgid "File Breakdown"
-msgstr "تفاصيل الملف"
+msgstr "تفصيل الملف"
 
 #: lib/tuist_web/live/bundle_live.html.heex:544
 #: lib/tuist_web/live/bundles_live.html.heex:346
@@ -399,7 +399,7 @@ msgstr "الخطوط"
 #: lib/tuist_web/live/xcode_cache_live.html.heex:879
 #, elixir-autogen, elixir-format
 msgid "Hit Rate"
-msgstr "معدل العثور في ذاكرة التخزين المؤقت"
+msgstr "معدل العثور"
 
 #: lib/tuist_web/live/cache_runs_live.ex:73
 #: lib/tuist_web/live/cache_runs_live.html.heex:10
@@ -407,7 +407,7 @@ msgstr "معدل العثور في ذاكرة التخزين المؤقت"
 #: lib/tuist_web/live/cache_runs_live.html.heex:69
 #, elixir-autogen, elixir-format
 msgid "Hit rate"
-msgstr "معدل العثور في ذاكرة التخزين المؤقت"
+msgstr "معدل العثور"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:233
 #: lib/tuist_web/live/module_cache_module_live.html.heex:119
@@ -416,7 +416,7 @@ msgstr "معدل العثور في ذاكرة التخزين المؤقت"
 #: lib/tuist_web/live/modules_live.html.heex:259
 #, elixir-autogen, elixir-format
 msgid "Hits"
-msgstr "عمليات العثور في ذاكرة التخزين المؤقت"
+msgstr "عمليات العثور"
 
 #: lib/tuist_web/live/bundle_live.ex:1028
 #: lib/tuist_web/live/bundles_live.ex:420
@@ -465,12 +465,12 @@ msgstr "محلي"
 #: lib/tuist_web/live/bundle_live.html.heex:571
 #, elixir-autogen, elixir-format
 msgid "Localization"
-msgstr "الترجمة الموضعية"
+msgstr "التعريب"
 
 #: lib/tuist_web/live/bundle_live.html.heex:211
 #, elixir-autogen, elixir-format
 msgid "Localizations"
-msgstr "الترجمات الموضعية"
+msgstr "التعريبات"
 
 #: lib/tuist_web/components/module_invalidations_table.ex:33
 #: lib/tuist_web/live/module_cache_live.html.heex:253
@@ -485,7 +485,7 @@ msgstr "عدم العثور في ذاكرة التخزين المؤقت"
 #: lib/tuist_web/live/bundle_live.html.heex:628
 #, elixir-autogen, elixir-format
 msgid "Module Breakdown"
-msgstr "تفصيل الوحدات النمطية"
+msgstr "تفصيل الوحدات"
 
 #: lib/tuist_web/live/module_cache_live.ex:29
 #: lib/tuist_web/live/module_cache_live.ex:32
@@ -493,7 +493,7 @@ msgstr "تفصيل الوحدات النمطية"
 #: lib/tuist_web/live/module_cache_module_live.ex:34
 #, elixir-autogen, elixir-format
 msgid "Module Cache"
-msgstr "ذاكرة التخزين المؤقت للوحدة النمطية"
+msgstr "ذاكرة التخزين المؤقت للوحدة"
 
 #: lib/tuist_web/live/bundle_live.html.heex:61
 #: lib/tuist_web/live/bundle_live.html.heex:650
@@ -577,7 +577,7 @@ msgstr "المنصة"
 #: lib/tuist_web/live/bundle_live.html.heex:378
 #, elixir-autogen, elixir-format
 msgid "Potential savings"
-msgstr "الوفورات المحتملة"
+msgstr "التوفيرات المحتملة"
 
 #: lib/tuist_web/live/cache_runs_live.html.heex:11
 #: lib/tuist_web/live/cache_runs_live.html.heex:34
@@ -618,7 +618,7 @@ msgstr "إزالة الملفات المكررة"
 #: lib/tuist_web/live/bundle_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Represents the size of the compressed app bundle that gets downloaded by a user over the network."
-msgstr "يمثل حجم حزمة التطبيق المضغوطة التي يقوم المستخدم بتنزيلها عبر الشبكة."
+msgstr "يمثل حجم حزمة التطبيق المضغوطة التي يتم تنزيلها من قبل المستخدم عبر الشبكة."
 
 #: lib/tuist_web/live/bundle_live.html.heex:138
 #, elixir-autogen, elixir-format
@@ -628,7 +628,7 @@ msgstr "يمثل حجم حزمة التطبيق غير المضغوطة التي
 #: lib/tuist_web/live/bundles_live.html.heex:6
 #, elixir-autogen, elixir-format
 msgid "Run the following command to analyze a bundle."
-msgstr "نفّذ الأمر التالي لتحليل الحزمة."
+msgstr "شغّل الأمر التالي لتحليل الحزمة."
 
 #: lib/tuist_web/live/module_cache_module_live.html.heex:519
 #: lib/tuist_web/live/xcode_cache_live.ex:424
@@ -748,7 +748,7 @@ msgstr "ذاكرة التخزين المؤقت لـ Xcode"
 #: lib/tuist_web/live/bundle_live.html.heex:44
 #, elixir-autogen, elixir-format
 msgid "compared to last bundle"
-msgstr "مقارنةً مع الحزمة الأخيرة"
+msgstr "مقارنةً بالحزمة الأخيرة"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:496
 #: lib/tuist_web/live/xcode_cache_live.html.heex:633
@@ -760,12 +760,12 @@ msgstr "p50"
 #: lib/tuist_web/live/xcode_cache_live.html.heex:117
 #, elixir-autogen, elixir-format
 msgid "p50 cache hit rate"
-msgstr "معدل العثور في ذاكرة التخزين المؤقت p50"
+msgstr "معدل العثور في ذاكرة التخزين المؤقت (p50)"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:146
 #, elixir-autogen, elixir-format
 msgid "p50 hit rate"
-msgstr "معدل العثور p50"
+msgstr "معدل العثور (p50)"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:483
 #: lib/tuist_web/live/xcode_cache_live.html.heex:620
@@ -892,7 +892,7 @@ msgstr "آخر 7 أيام"
 #: lib/tuist_web/live/xcode_cache_live.ex:339
 #, elixir-autogen, elixir-format
 msgid "since last period"
-msgstr "منذ الفترة السابقة"
+msgstr "منذ الفترة الأخيرة"
 
 #: lib/tuist_web/live/module_cache_live.ex:415
 #: lib/tuist_web/live/toolchain_cache_live.ex:233
@@ -909,12 +909,12 @@ msgstr "نقطة نهاية ذاكرة التخزين المؤقت"
 #: lib/tuist_web/live/xcode_cache_live.html.heex:5
 #, elixir-autogen, elixir-format
 msgid "Set up Xcode cache for your project"
-msgstr "إعداد ذاكرة التخزين المؤقت لـ Xcode لمشروعك"
+msgstr "إعداد ذاكرة تخزين مؤقت لـ Xcode لمشروعك"
 
 #: lib/tuist_web/live/xcode_cache_live.html.heex:7
 #, elixir-autogen, elixir-format
 msgid "You can set up the Xcode cache for your project by running:"
-msgstr "يمكنك إعداد ذاكرة التخزين المؤقت لـ Xcode لمشروعك عن طريق تشغيل الأمر التالي:"
+msgstr "يمكنك إعداد ذاكرة التخزين المؤقت لـ Xcode لمشروعك عن طريق تشغيل:"
 
 #: lib/tuist_web/live/xcode_cache_live.html.heex:29
 #, elixir-autogen, elixir-format
@@ -963,12 +963,12 @@ msgstr "البيئة"
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:201
 #, elixir-autogen, elixir-format
 msgid "The 10,000 entry limit has been reached, data is only included up to %{date}. Try filtering to narrow down the dataset."
-msgstr "تم الوصول إلى حد 10,000 سجل، وتتضمن البيانات حتى %{date} فقط. جرّب استخدام الفلاتر لتضييق نطاق مجموعة البيانات."
+msgstr "تم الوصول إلى حد 10,000 إدخال، وتشمل البيانات فقط حتى %{date}. جرّب التصفية لتضييق نطاق مجموعة البيانات."
 
 #: lib/tuist_web/live/xcode_cache_live.html.heex:655
 #, elixir-autogen, elixir-format
 msgid "The 10,000 entry limit has been reached, data is only included up to %{date}. Try narrowing the date range to see more recent data."
-msgstr "تم الوصول إلى حد 10,000 سجل، وتتضمن البيانات حتى %{date} فقط. جرّب تضييق نطاق التاريخ لعرض بيانات أحدث."
+msgstr "تم الوصول إلى حد 10,000 إدخال، وتشمل البيانات فقط حتى %{date}. جرّب تضييق نطاق التاريخ لعرض بيانات أحدث."
 
 #: lib/tuist_web/live/xcode_cache_live.html.heex:299
 #, elixir-autogen, elixir-format
@@ -1002,19 +1002,19 @@ msgstr "نقل ذاكرة التخزين المؤقت"
 #: lib/tuist_web/live/xcode_cache_live.html.heex:213
 #, elixir-autogen, elixir-format
 msgid "Cache transfer represents the total size of cache artifacts downloaded from and uploaded to remote storage during the given period."
-msgstr "يمثل نقل ذاكرة التخزين المؤقت الحجم الإجمالي لمخرجات الذاكرة المؤقتة التي تم تنزيلها من التخزين البعيد وتحميلها إليه خلال الفترة المحددة."
+msgstr "يمثل نقل ذاكرة التخزين المؤقت الحجم الإجمالي لمخرجات ذاكرة التخزين المؤقت التي تم تنزيلها من التخزين البعيد وتحميلها إليه خلال الفترة المحددة."
 
 #: lib/tuist_web/live/xcode_cache_live.html.heex:394
 #, elixir-autogen, elixir-format
 msgid "Combined download and upload throughput against remote cache storage during the given period, derived from bytes transferred over time."
-msgstr "إنتاجية التنزيل والرفع مجتمعة مقابل تخزين ذاكرة التخزين المؤقت البعيد خلال الفترة المحددة، والمشتقة من عدد البايتات المنقولة عبر الزمن."
+msgstr "معدل النقل المجمع للتنزيل والتحميل مقابل تخزين ذاكرة التخزين المؤقت البعيدة خلال الفترة المحددة، والمشتق من البايتات المنقولة عبر الزمن."
 
 #: lib/tuist_web/live/toolchain_cache_live.ex:265
 #: lib/tuist_web/live/xcode_cache_live.ex:290
 #: lib/tuist_web/live/xcode_cache_live.html.heex:387
 #, elixir-autogen, elixir-format
 msgid "Download throughput"
-msgstr "إنتاجية التنزيل"
+msgstr "معدل نقل التنزيل"
 
 #: lib/tuist_web/live/xcode_cache_live.html.heex:260
 #: lib/tuist_web/live/xcode_cache_live.html.heex:444
@@ -1039,7 +1039,7 @@ msgstr "زمن استجابة القراءة"
 #: lib/tuist_web/live/xcode_cache_live.html.heex:388
 #, elixir-autogen, elixir-format
 msgid "Upload throughput"
-msgstr "إنتاجية الرفع"
+msgstr "معدل نقل التحميل"
 
 #: lib/tuist_web/live/xcode_cache_live.html.heex:277
 #: lib/tuist_web/live/xcode_cache_live.html.heex:464
@@ -1087,7 +1087,7 @@ msgstr "تغيّر"
 #: lib/tuist_web/live/modules_live.html.heex:323
 #, elixir-autogen, elixir-format
 msgid "Cold"
-msgstr "بارد"
+msgstr "باردة"
 
 #: lib/tuist_web/live/module_cache_module_live.ex:338
 #: lib/tuist_web/live/modules_live.ex:219
@@ -1101,17 +1101,17 @@ msgstr "عدم العثور البارد"
 #: lib/tuist_web/live/modules_live.ex:332
 #, elixir-autogen, elixir-format
 msgid "Dependents"
-msgstr "المعتمِدون"
+msgstr "المعتمدون"
 
 #: lib/tuist_web/live/module_cache_module_live.html.heex:154
 #, elixir-autogen, elixir-format
 msgid "How many modules this one invalidates downstream when it changes."
-msgstr "عدد الوحدات التي تُبطل صلاحيتها في المسار اللاحق عند تغيير هذه الوحدة."
+msgstr "كم عدد الوحدات التي تُبطل هذه الوحدة صلاحيتها في المراحل التالية عند تغييرها."
 
 #: lib/tuist_web/components/module_invalidations_table.ex:28
 #, elixir-autogen, elixir-format
 msgid "Module"
-msgstr "الوحدة"
+msgstr "وحدة"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:546
 #: lib/tuist_web/live/module_cache_module_live.html.heex:3
@@ -1122,7 +1122,7 @@ msgstr "الوحدة"
 #: lib/tuist_web/live/modules_live.html.heex:346
 #, elixir-autogen, elixir-format
 msgid "Modules"
-msgstr "الوحدات"
+msgstr "وحدات"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:611
 #: lib/tuist_web/live/module_cache_live.html.heex:624
@@ -1143,18 +1143,18 @@ msgstr "غير متاح"
 #: lib/tuist_web/live/module_cache_live.html.heex:627
 #, elixir-autogen, elixir-format
 msgid "Needs CLI graph edges"
-msgstr "يحتاج إلى حواف الرسم البياني لواجهة سطر الأوامر"
+msgstr "يتطلب حواف رسم بياني من سطر الأوامر"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:649
 #: lib/tuist_web/live/modules_live.html.heex:393
 #, elixir-autogen, elixir-format
 msgid "No cache misses yet"
-msgstr "لا توجد حالات عدم العثور في ذاكرة التخزين المؤقت بعد"
+msgstr "لم يحدث عدم العثور في ذاكرة التخزين المؤقت بعد"
 
 #: lib/tuist_web/live/modules_live.html.heex:429
 #, elixir-autogen, elixir-format
 msgid "No modules match your search"
-msgstr "لا تتطابق أي وحدات مع بحثك"
+msgstr "لا توجد وحدات تطابق بحثك"
 
 #: lib/tuist_web/live/module_cache_module_live.html.heex:24
 #, elixir-autogen, elixir-format
@@ -1164,12 +1164,12 @@ msgstr "المنتج: %{product}"
 #: lib/tuist_web/live/modules_live.html.heex:358
 #, elixir-autogen, elixir-format
 msgid "Search modules"
-msgstr "بحث الوحدات"
+msgstr "بحث عن الوحدات"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:597
 #, elixir-autogen, elixir-format
 msgid "Share of invalidations caused only by an upstream dependency changing rather than the module's own code (upstream ÷ changed + upstream). This is the fraction better module boundaries can remove."
-msgstr "نسبة الإبطال الناتجة فقط عن تغيير تبعية علوية وليس من كود الوحدة نفسها (علوي ÷ متغير + علوي). هذه هي النسبة التي يمكن تحسينها عبر حدود أفضل للوحدات."
+msgstr "نسبة الإبطال الناتجة فقط عن تغيير تبعية علوية وليس عن كود الوحدة نفسها (علوي ÷ متغير + علوي). هذا هو الجزء الذي يمكن تحسينه عبر حدود أفضل بين الوحدات."
 
 #: lib/tuist_web/live/module_cache_module_live.html.heex:135
 #, elixir-autogen, elixir-format
@@ -1179,7 +1179,7 @@ msgstr "نسبة عمليات بناء هذه الوحدة التي تم تقد�
 #: lib/tuist_web/live/module_cache_live.html.heex:585
 #, elixir-autogen, elixir-format
 msgid "The module that was a cache miss most often during the period. Reducing how often it rebuilds has the largest direct payoff."
-msgstr "الوحدة التي كانت الأكثر تكراراً في حالات عدم العثور في ذاكرة التخزين المؤقت خلال الفترة. تقليل عدد مرات إعادة بنائها يحقق أكبر عائد مباشر."
+msgstr "الوحدة التي شهدت أكبر عدد من حالات عدم العثور في ذاكرة التخزين المؤقت خلال الفترة. تقليل وتيرة إعادة بنائها يحقق أكبر عائد مباشر."
 
 #: lib/tuist_web/live/module_cache_module_live.ex:325
 #: lib/tuist_web/live/module_cache_module_live.ex:349
@@ -1200,7 +1200,7 @@ msgstr "عدم العثور في ذاكرة التخزين المؤقت بسبب
 #: lib/tuist_web/live/module_cache_live.html.heex:594
 #, elixir-autogen, elixir-format
 msgid "Upstream share"
-msgstr "نسبة التبعية"
+msgstr "مشاركة التبعية"
 
 #: lib/tuist_web/live/module_cache_live.html.heex:557
 #, elixir-autogen, elixir-format
@@ -1221,23 +1221,23 @@ msgstr "عمليات البناء"
 #: lib/tuist_web/live/module_cache_module_live.html.heex:566
 #, elixir-autogen, elixir-format
 msgid "None"
-msgstr "لا يوجد"
+msgstr "لا شيء"
 
 #: lib/tuist_web/live/module_cache_module_live.ex:323
 #: lib/tuist_web/live/module_cache_module_live.ex:352
 #, elixir-autogen, elixir-format
 msgid "Cached"
-msgstr "مخزّن مؤقتاً"
+msgstr "مخزنة مؤقتاً"
 
 #: lib/tuist_web/live/module_cache_module_live.html.heex:501
 #, elixir-autogen, elixir-format
 msgid "No builds match these filters"
-msgstr "لا تتطابق أي عمليات بناء مع هذه الفلاتر"
+msgstr "لا توجد عمليات بناء تطابق هذه الفلاتر"
 
 #: lib/tuist_web/live/module_cache_module_live.html.heex:441
 #, elixir-autogen, elixir-format
 msgid "Search commit sha"
-msgstr "البحث عن تجزئة الالتزام"
+msgstr "البحث عن sha للالتزام"
 
 #: lib/tuist_web/live/module_cache_module_live.html.heex:524
 #, elixir-autogen, elixir-format
@@ -1267,7 +1267,7 @@ msgstr "السبب:"
 #: lib/tuist_web/live/modules_live.html.heex:102
 #, elixir-autogen, elixir-format
 msgid "Modules in the project, from the latest commit on its default branch."
-msgstr "الوحدات النمطية في المشروع، من أحدث التزام على الفرع الافتراضي."
+msgstr "الوحدات النمطية في المشروع، بدءاً من أحدث التزام على الفرع الافتراضي."
 
 #: lib/tuist_web/live/module_cache_module_live.html.heex:182
 #: lib/tuist_web/live/modules_live.html.heex:148
@@ -1279,12 +1279,12 @@ msgstr "الكل"
 #: lib/tuist_web/live/modules_live.ex:217
 #, elixir-autogen, elixir-format
 msgid "Changed misses"
-msgstr "عدم العثور بسبب التغييرات"
+msgstr "حالات عدم العثور بسبب التغييرات"
 
 #: lib/tuist_web/live/modules_live.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "Module builds served from cache instead of being rebuilt."
-msgstr "تم تقديم عمليات بناء الوحدة من ذاكرة التخزين المؤقت بدلاً من إعادة بنائها."
+msgstr "تم تقديم بناء الوحدة من ذاكرة التخزين المؤقت بدلاً من إعادة بنائها."
 
 #: lib/tuist_web/live/module_cache_module_live.html.heex:122
 #, elixir-autogen, elixir-format
@@ -1299,32 +1299,32 @@ msgstr "و%{count} أخرى"
 #: lib/tuist_web/helpers/module_cache.ex:59
 #, elixir-autogen, elixir-format
 msgid "This exact key previously had a remote hit at the same cache endpoint, but now misses. The cached artifact was most likely evicted."
-msgstr "كان لهذا المفتاح المحدد سابقاً نتيجة العثور عن بُعد في نقطة نهاية ذاكرة التخزين المؤقت نفسها، لكنه الآن يُظهر عدم العثور. من المرجح أن المخرج المخزّن قد أُزيل."
+msgstr "كان لهذا المفتاح المحدد سابقاً حالة العثور عن بُعد في نقطة نهاية ذاكرة التخزين المؤقت نفسها، لكنه الآن يُظهر عدم العثور. على الأرجح تم طرد المخرج المخزّن."
 
 #: lib/tuist_web/helpers/module_cache.ex:38
 #, elixir-autogen, elixir-format
 msgid "The module's reported inputs changed, such as its files, build settings, configuration, or compiler version."
-msgstr "تغيّرت مدخلات الوحدة المُبلَّغ عنها، مثل ملفاتها، أو إعدادات البناء، أو التكوين، أو إصدار المترجم."
+msgstr "تغيّرت المدخلات المُبلَّغة للوحدة، مثل ملفاتها، أو إعدادات البناء، أو التكوين، أو إصدار المترجم."
 
 #: lib/tuist_web/helpers/module_cache.ex:52
 #, elixir-autogen, elixir-format
 msgid "No earlier comparison is available, or the reported inputs and remote-hit history do not explain this miss."
-msgstr "لا توجد مقارنة سابقة متاحة، أو أن المدخلات المُبلَّغ عنها وسجل نتائج العثور عن بُعد لا يفسران سبب عدم العثور هذا."
+msgstr "لا توجد مقارنة سابقة متاحة، أو أن المدخلات المُبلَّغة وسجل حالات العثور عن بُعد لا تفسّر حالة عدم العثور هذه."
 
 #: lib/tuist_web/helpers/module_cache.ex:66
 #, elixir-autogen, elixir-format
 msgid "This observation reports a local or remote cache hit."
-msgstr "تُبلغ هذه الملاحظة عن نتيجة العثور في الذاكرة المؤقتة المحلية أو البعيدة."
+msgstr "تشير هذه الملاحظة إلى حالة العثور في الذاكرة المؤقتة المحلية أو عن بُعد."
 
 #: lib/tuist_web/helpers/module_cache.ex:45
 #, elixir-autogen, elixir-format
 msgid "The module's own reported inputs stayed the same, but a dependency or external package hash changed."
-msgstr "بقيت مدخلات الوحدة المبلغ عنها كما هي، لكن تجزئة الاعتمادية أو الحزمة الخارجية تغيرت."
+msgstr "ظلت مدخلات الوحدة المبلغ عنها كما هي، لكن تجزئة تبعية أو حزمة خارجية تغيرت."
 
 #: lib/tuist_web/helpers/module_cache.ex:70
 #, elixir-autogen, elixir-format
 msgid "Changed: module inputs changed. Upstream: dependencies changed. Cold: insufficient evidence. Evicted: a previously served key now misses."
-msgstr "متغير: تغيرت مدخلات الوحدة. تابع: تغيرت الاعتماديات. بارد: أدلة غير كافية. مُطرود: مفتاح كان متاحًا سابقًا أصبح مفقودًا الآن."
+msgstr "تغيّر: تغيرت مدخلات الوحدة. من الأعلى: تغيرت التبعيات. بارد: أدلة غير كافية. مطرود: مفتاح كان مُقدَّمًا سابقًا مفقود الآن."
 
 #: lib/tuist_web/live/module_cache_module_live.ex:327
 #: lib/tuist_web/live/module_cache_module_live.ex:351
@@ -1334,39 +1334,39 @@ msgstr "متغير: تغيرت مدخلات الوحدة. تابع: تغيرت �
 #: lib/tuist_web/live/modules_live.html.heex:331
 #, elixir-autogen, elixir-format
 msgid "Evicted"
-msgstr "مُطرود"
+msgstr "مطرود"
 
 #: lib/tuist_web/live/module_cache_module_live.ex:339
 #: lib/tuist_web/live/modules_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "Evicted misses"
-msgstr "حالات عدم العثور المُطرَدة"
+msgstr "عدم العثور المطرودة"
 
 #: lib/tuist_web/live/modules_live.html.heex:109
 #, elixir-autogen, elixir-format
 msgid "Unavailable"
 msgstr "غير متوفر"
 
-#: lib/tuist_web/live/mix_build_live.ex:340
+#: lib/tuist_web/live/mix_build_live.ex:341
 #, elixir-autogen, elixir-format
 msgid "Local hit"
-msgstr "عثور محلي"
+msgstr "العثور المحلي"
 
-#: lib/tuist_web/live/mix_build_live.ex:341
+#: lib/tuist_web/live/mix_build_live.ex:342
 #, elixir-autogen, elixir-format
 msgid "Miss"
 msgstr "عدم العثور"
 
-#: lib/tuist_web/live/mix_build_live.ex:339
+#: lib/tuist_web/live/mix_build_live.ex:340
 #, elixir-autogen, elixir-format
 msgid "Remote hit"
-msgstr "عثور بعيد"
+msgstr "العثور عن بُعد"
 
 #: lib/tuist_web/live/toolchain_cache_live.ex:383
 #, elixir-autogen, elixir-format
 msgid "Cache results recorded for %{measured} of %{total} recent build. Builds without recorded cache results are excluded from the hit rate."
 msgid_plural "Cache results recorded for %{measured} of %{total} recent builds. Builds without recorded cache results are excluded from the hit rate."
-msgstr[0] "تم تسجيل نتائج ذاكرة التخزين المؤقت لـ %{measured} من أصل %{total} عملية بناء حديثة. تُستبعد عمليات البناء التي لا تحتوي على نتائج مسجلة في ذاكرة التخزين المؤقت من معدل العثور."
+msgstr[0] "تم تسجيل نتائج ذاكرة التخزين المؤقت لـ %{measured} من أصل %{total} بناء حديث. تُستبعد عمليات البناء التي لا تحتوي على نتائج مسجلة في ذاكرة التخزين المؤقت من معدل العثور."
 msgstr[1] "تم تسجيل نتائج ذاكرة التخزين المؤقت لـ %{measured} من أصل %{total} عملية بناء حديثة. تُستبعد عمليات البناء التي لا تحتوي على نتائج مسجلة في ذاكرة التخزين المؤقت من معدل العثور."
 msgstr[2] "تم تسجيل نتائج ذاكرة التخزين المؤقت لـ %{measured} من أصل %{total} عملية بناء حديثة. تُستبعد عمليات البناء التي لا تحتوي على نتائج مسجلة في ذاكرة التخزين المؤقت من معدل العثور."
 msgstr[3] "تم تسجيل نتائج ذاكرة التخزين المؤقت لـ %{measured} من أصل %{total} عملية بناء حديثة. تُستبعد عمليات البناء التي لا تحتوي على نتائج مسجلة في ذاكرة التخزين المؤقت من معدل العثور."
@@ -1376,12 +1376,12 @@ msgstr[5] "تم تسجيل نتائج ذاكرة التخزين المؤقت ل�
 #: lib/tuist_web/live/toolchain_cache_live.ex:197
 #, elixir-autogen, elixir-format
 msgid "Average and percentiles of individual build cache hit rates. Hits reuse cached outputs; misses include lookup misses, cold compilations, and verification rebuilds. Prefetches are excluded."
-msgstr "المتوسط والنسب المئوية لمعدلات العثور الفردية في ذاكرة التخزين المؤقت لكل عملية بناء. يعيد العثور المخرجات المخزنة مؤقتاً؛ وتشمل حالات عدم العثور فشل البحث، والترجمات الباردة، وإعادة البناء للتحقق. تُستبعد عمليات الجلب المسبق."
+msgstr "متوسط ومئات النسب المئوية لمعدلات العثور الفردية في ذاكرة التخزين المؤقت للبناء. تعيد الاستخدامات الاستفادة من المخرجات المخزنة مؤقتًا؛ وتشمل حالات عدم العثور فشل البحث، والتجميعات الباردة، وإعادة البناء للتحقق. تُستبعد عمليات الجلب المسبق."
 
 #: lib/tuist_web/live/toolchain_cache_live.ex:182
 #, elixir-autogen, elixir-format
 msgid "Experimental Cargo cache measurements. Transfer totals use build-wide byte counters. Latency measures recorded per-key index operations, not compilation or artifact transfer time. Throughput uses successful measured CAS transfers only; failed and already-present operations are excluded. Inspection records may be partial."
-msgstr "قياسات تجريبية لذاكرة التخزين المؤقت الخاصة بـ Cargo. تستخدم إجماليات النقل عدادات البايت على نطاق عملية البناء بأكملها. تقيس زمن الوصول عمليات الفهرسة لكل مفتاح مسجلة، وليس وقت الترجمة أو نقل المخرجات. يستخدم معدل الإنتاج فقط عمليات نقل CAS الناجحة المقاسة؛ وتُستبعد العمليات الفاشلة والموجودة مسبقاً. قد تكون سجلات الفحص جزئية."
+msgstr "قياسات تجريبية لذاكرة التخزين المؤقت الخاصة بـ Cargo. تستخدم إجماليات النقل عدادات البايت على نطاق البناء بأكمله. تقيس زمن الاستجابة عمليات الفهرسة لكل مفتاح مسجلة، وليس وقت التجميع أو نقل القطع الأثرية. يستخدم الإنتاجية فقط عمليات نقل CAS الناجحة المقاسة؛ وتُستبعد العمليات الفاشلة والموجودة بالفعل. قد تكون سجلات الفحص جزئية."
 
 #: lib/tuist_web/live/bundles_live.ex:989
 #, elixir-autogen, elixir-format

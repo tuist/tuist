@@ -38,6 +38,28 @@ pod IP, so the bearer is the only authentication:
 - The orb token never reaches the apiserver. Each request logs one line with
   email, thread, groups and status, since Pomerium's access log does not see it.
 
+## Orb SSH tunnel (`orb_ssh.go`)
+
+`GET /orb-ssh/<machine>` with `Upgrade: tuist-orb-ssh` on the orb listener
+carries ssh from an orb (`infra/k8s/orb-host-ssh` is its ProxyCommand) to one
+macOS or OVH Linux host's sshd. It is transport only; the host still requires tuist-ops'
+certificate. Keep these properties:
+
+- Verify the Amp token exactly as for kubectl, before anything else.
+- Ask tuist-ops `GET /api/v1/ssh-grants/<machine>` (`SSH_GRANT_URL`) with the
+  verified identity and the audience-derived Host only. 403 refuses, anything
+  else non-200 is a 502; never dial without a grant.
+- Tunnel only to a Service in `ORB_SSH_EGRESS_NAMESPACE` labelled
+  `tuist.dev/macmini-egress=true` and `tuist.dev/macmini-machine=<machine>`
+  (a Role on Services in that namespace, from the Pomerium chart), port 22,
+  or, with `ORB_SSH_LINUX_NODES=true`, to the InternalIP:22 of the Node named
+  `<machine>` when it is labelled `node.cluster.x-k8s.io/instance-type=ovh`
+  (a ClusterRole to get Nodes). OVH hosts are off the tailnet; the host sees
+  this pod's address, which is why certificates allow 192.168.0.0/16. Unset
+  namespace turns the route off.
+- Close the spliced connection at the grant's `expires_at`, and log
+  `orb-ssh:` open, close and denied lines with email, thread, machine and grant.
+
 Staging primarily uses Tailscale's API server proxy and ACL impersonation, not
 this sidecar. Its `kube-staging.tuist.dev` off-tailnet fallback still uses this
 policy path; keep it working. See `infra/helm/tailscale-operator/values-staging.yaml`.

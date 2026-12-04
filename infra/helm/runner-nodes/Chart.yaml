@@ -1,0 +1,23 @@
+apiVersion: v2
+name: runner-nodes
+description: >
+  The tuist chart's DaemonSets on the Linux runner boxes (sandboxd and its
+  template installer, the cache-volumes agent and the KVM plugins), as a
+  release of their own. The templates, helpers and default values are
+  symlinks into infra/helm/tuist, and `tuistRelease` names the tuist release
+  they belong to, so the objects carry the names and labels that release would
+  render them with. Everything else those templates hold (namespaces, RBAC,
+  Services, NetworkPolicies, the sandboxd ConfigMap) stays in the tuist
+  release.
+
+  Installed by .github/workflows/server-deployment.yml after the tuist
+  release, which leaves them out (`runnerNodes.ownRelease`), and never waited
+  on or rolled back: Helm's wait holds a DaemonSet until every Pod it wants is
+  Ready, and in the tuist release's `helm upgrade --atomic --wait` one runner
+  box under disk pressure held every server deploy for the full timeout and
+  then rolled it back (2026-11-30). The DaemonSet controller rolls the Pods
+  out on the boxes that are up, and the deploy's "sandboxd in-place upgrade"
+  and "Runner node DaemonSets rollout" steps report on them.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

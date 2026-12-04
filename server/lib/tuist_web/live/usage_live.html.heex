@@ -15,15 +15,13 @@
         label={TuistWeb.UsageLive.period_label(@selected_period)}
         secondary_text={dgettext("dashboard_usage", "Billing period:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={period <- @periods}
           value={TuistWeb.UsageLive.period_param(period)}
           label={TuistWeb.UsageLive.period_label(period)}
           patch={TuistWeb.UsageLive.period_patch(@uri, period)}
-          data-selected={period == @selected_period}
-        >
-          <:right_icon :if={period == @selected_period}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={period == @selected_period}
+        />
       </.dropdown>
     </div>
   </div>
@@ -45,15 +43,13 @@
         }
         secondary_text={dgettext("dashboard_usage", "Group by:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={option <- TuistWeb.UsageLive.runner_group_by_options()}
           value={option.value}
           label={option.label}
           patch={TuistWeb.UsageLive.runner_group_by_patch(@uri, option.value)}
-          data-selected={option.value == @runner_group_by}
-        >
-          <:right_icon :if={option.value == @runner_group_by}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={option.value == @runner_group_by}
+        />
       </.dropdown>
     </:actions>
     <.card_section data-part="usage-summary-section">
@@ -89,8 +85,16 @@
           id="widget-runner-billed"
           title={dgettext("dashboard_usage", "Billed")}
           description={dgettext("dashboard_usage", "What you'll owe for this period")}
+          loading={not @prepaid_coverage.ok?}
           value={
-            format_money(TuistWeb.UsageLive.amount_due(@runner_breakdown, @prepaid_coverage))
+            @prepaid_coverage.ok? &&
+              format_money(
+                TuistWeb.UsageLive.amount_due(
+                  @runner_breakdown,
+                  @prepaid_coverage.result,
+                  :runners
+                )
+              )
           }
         />
       </div>
@@ -155,31 +159,10 @@
           <% pace = TuistWeb.UsageLive.pace_label(row) %>
           <p :if={pace} data-part="footnote">{pace}</p>
         </div>
-        <div :if={@prepaid_coverage} data-part="receipt" data-kind="prepaid">
-          <div data-part="heading">
-            <span data-part="platform">{dgettext("dashboard_usage", "Prepaid credit")}</span>
-          </div>
-          <dl data-part="lines">
-            <div data-part="line">
-              <dt>{dgettext("dashboard_usage", "Balance")}</dt>
-              <dd>{TuistWeb.UsageLive.money_label(@prepaid_coverage.available)}</dd>
-            </div>
-            <div data-part="line" data-kind="credit">
-              <dt>{dgettext("dashboard_usage", "Covers this period")}</dt>
-              <dd>{TuistWeb.UsageLive.credit_label(@prepaid_coverage.covered)}</dd>
-            </div>
-            <div data-part="line" data-kind="total">
-              <dt>{dgettext("dashboard_usage", "Left to pay")}</dt>
-              <dd>{TuistWeb.UsageLive.money_label(@prepaid_coverage.due)}</dd>
-            </div>
-          </dl>
-          <p data-part="footnote">
-            {dgettext(
-              "dashboard_usage",
-              "Drawn down when the period is invoiced, so this is what your balance would cover today."
-            )}
-          </p>
-        </div>
+        <.prepaid_receipt
+          :if={@prepaid_coverage.ok? && @prepaid_coverage.result}
+          coverage={@prepaid_coverage.result}
+        />
       </div>
     </.card_section>
     <.usage_empty_state
@@ -188,6 +171,20 @@
       title={dgettext("dashboard_usage", "No runner usage in this period")}
       get_started_href="https://tuist.dev/en/docs/guides/features/runners"
     />
+    <%!-- The credit also pays for remote execution and sandboxes, so it
+    stays on screen when no runner ran. --%>
+    <.card_section
+      :if={
+        not TuistWeb.UsageLive.runner_usage?(@runner_breakdown) and @prepaid_coverage.ok? and
+          TuistWeb.UsageLive.covers_usage?(@prepaid_coverage.result)
+      }
+      data-part="usage-detail-section"
+      data-kind="prepaid-only"
+    >
+      <div data-part="receipts">
+        <.prepaid_receipt coverage={@prepaid_coverage.result} />
+      </div>
+    </.card_section>
   </.card>
 
   <.card
@@ -232,7 +229,15 @@
             id="widget-re-billed"
             title={dgettext("dashboard_usage", "Billed")}
             description={dgettext("dashboard_usage", "Amount billed for this period")}
-            value={format_money(usage.billed)}
+            value={
+              format_money(
+                TuistWeb.UsageLive.amount_due(
+                  usage,
+                  @prepaid_coverage.result,
+                  :remote_execution
+                )
+              )
+            }
           />
         </div>
       </.card_section>
@@ -745,45 +750,44 @@
         <span data-part="info-label">
           {dgettext(
             "dashboard_usage",
-            "Billing period %{from} to %{to}. A running sandbox uses its vCPUs for every hour it runs, memory and disk included; paused and archived sandboxes use none.",
+            "Billing period %{from} to %{to}. Running Macs are billed by the minute at the macOS runner rate, whatever their shape. Running Linux sandboxes are billed for CPU and memory at Linux runner rates, with CPU counted as at least their guarantee. Sandboxes share your free runner minutes, and paused sandboxes aren't billed.",
             from: Timex.format!(usage.period_start, "{Mshort} {D}"),
             to: Timex.format!(usage.period_end, "{Mshort} {D}, {YYYY}")
           )}
         </span>
         <div data-part="widgets">
           <.widget
-            id="widget-sandbox-vcpu-hours"
-            title={dgettext("dashboard_usage", "vCPU-hours")}
-            description={
-              dgettext("dashboard_usage", "vCPUs times the hours sandboxes ran this period.")
+            id="widget-sandbox-macos-minutes"
+            title={dgettext("dashboard_usage", "Mac minutes")}
+            description={dgettext("dashboard_usage", "Minutes Macs ran this period")}
+            value={
+              TuistWeb.UsageLive.execution_minutes(
+                TuistWeb.UsageLive.sandbox_row(usage, :macos).minutes
+              )
             }
-            value={TuistWeb.UsageLive.vcpu_hours(usage.vcpu_hours)}
           />
           <.widget
             id="widget-sandbox-gross"
             title={dgettext("dashboard_usage", "Usage value")}
             description={
-              dgettext("dashboard_usage", "At %{rate}",
-                rate: TuistWeb.UsageLive.vcpu_hour_rate_label()
-              )
+              dgettext("dashboard_usage", "At the standard rate, before the free tier")
             }
             value={format_money(usage.gross)}
           />
           <.widget
             id="widget-sandbox-billed"
             title={dgettext("dashboard_usage", "Billed")}
-            description={
-              dgettext(
-                "dashboard_usage",
-                "Sandboxes are not billed while they are in early access"
+            description={dgettext("dashboard_usage", "What you'll owe for this period")}
+            value={
+              format_money(
+                TuistWeb.UsageLive.amount_due(usage, @prepaid_coverage.result, :sandboxes)
               )
             }
-            value={format_money(usage.billed)}
           />
         </div>
       </.card_section>
       <.card_section
-        :if={usage.vcpu_hours > 0}
+        :if={usage.used?}
         data-part="usage-detail-section"
         data-chart-frame="standard"
       >
@@ -799,36 +803,66 @@
           />
         </div>
         <div data-part="receipts">
-          <div data-part="receipt" data-kind="sandboxes">
+          <div
+            :for={row <- TuistWeb.UsageLive.sandbox_rows(usage)}
+            data-part="receipt"
+            data-kind={"sandboxes-#{row.id}"}
+          >
             <div data-part="heading">
-              <span data-part="platform">{dgettext("dashboard_usage", "Sandboxes")}</span>
-              <span data-part="shape">{TuistWeb.UsageLive.vcpu_hour_rate_label()}</span>
+              <span data-part="platform">{TuistWeb.UsageLive.platform_label(row.platform)}</span>
+              <span data-part="shape">{TuistWeb.UsageLive.sandbox_rate_label(row.platform)}</span>
             </div>
             <dl data-part="lines">
-              <div data-part="line">
+              <div :if={row.platform == :macos} data-part="line">
                 <dt>
-                  {dgettext("dashboard_usage", "%{count} vCPU-hours run",
-                    count: TuistWeb.UsageLive.vcpu_hours(usage.vcpu_hours)
+                  {dgettext("dashboard_usage", "%{count} minutes run",
+                    count: TuistWeb.UsageLive.execution_minutes(row.minutes)
                   )}
                 </dt>
-                <dd>{TuistWeb.UsageLive.money_label(usage.gross)}</dd>
+                <dd>{TuistWeb.UsageLive.money_label(row.gross)}</dd>
               </div>
-              <div data-part="line" data-kind="credit">
+              <div :if={row.platform == :linux} data-part="line">
+                <dt>
+                  {dgettext("dashboard_usage", "%{count} vCPU-hours",
+                    count: TuistWeb.UsageLive.vcpu_hours(row.vcpu_hours)
+                  )}
+                </dt>
+                <dd>{TuistWeb.UsageLive.money_label(row.cpu)}</dd>
+              </div>
+              <div :if={row.platform == :linux} data-part="line" data-kind="memory">
+                <dt>
+                  {dgettext("dashboard_usage", "%{count} GiB-hours of memory at %{rate}",
+                    count: TuistWeb.UsageLive.vcpu_hours(row.memory_gib_hours),
+                    rate: TuistWeb.UsageLive.gib_hour_rate_label()
+                  )}
+                </dt>
+                <dd>{TuistWeb.UsageLive.money_label(row.memory)}</dd>
+              </div>
+              <div :if={row.early_access_credit.amount > 0} data-part="line" data-kind="credit">
                 <dt>{dgettext("dashboard_usage", "Covered during early access")}</dt>
-                <dd>{TuistWeb.UsageLive.credit_label(usage.early_access_credit)}</dd>
+                <dd>{TuistWeb.UsageLive.credit_label(row.early_access_credit)}</dd>
+              </div>
+              <% trial_credit = TuistWeb.UsageLive.trial_credit(row) %>
+              <div :if={trial_credit} data-part="line" data-kind="credit">
+                <dt>{dgettext("dashboard_usage", "Covered by your trial")}</dt>
+                <dd>{TuistWeb.UsageLive.credit_label(trial_credit)}</dd>
+              </div>
+              <div :if={row.included_credit.amount > 0} data-part="line" data-kind="credit">
+                <dt>{dgettext("dashboard_usage", "Free runner minutes")}</dt>
+                <dd>{TuistWeb.UsageLive.credit_label(row.included_credit)}</dd>
               </div>
               <div data-part="line" data-kind="total">
                 <dt>{dgettext("dashboard_usage", "Billed this period")}</dt>
-                <dd>{TuistWeb.UsageLive.money_label(usage.billed)}</dd>
+                <dd>{TuistWeb.UsageLive.money_label(row.billed)}</dd>
               </div>
             </dl>
-            <% sandbox_pace = TuistWeb.UsageLive.sandbox_pace_label(usage) %>
+            <% sandbox_pace = TuistWeb.UsageLive.sandbox_pace_label(row) %>
             <p :if={sandbox_pace} data-part="footnote">{sandbox_pace}</p>
           </div>
         </div>
       </.card_section>
       <.usage_empty_state
-        :if={usage.vcpu_hours == 0}
+        :if={not usage.used?}
         data-part="sandbox-usage-empty"
         title={dgettext("dashboard_usage", "No sandboxes ran in this period")}
         get_started_href={~p"/#{@selected_account.name}/sandboxes"}

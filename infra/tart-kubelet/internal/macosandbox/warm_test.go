@@ -99,7 +99,7 @@ func TestWarmPodBootsAsWarmCapacityAndCreateClaimsIt(t *testing.T) {
 	if !m.onWarmVM(a.SandboxID) {
 		t.Fatal("create did not report the warm VM")
 	}
-	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+a.SandboxID, metav1.GetOptions{}); err != nil {
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(a.SandboxID, "mac-1"), metav1.GetOptions{}); err != nil {
 		t.Fatalf("the sandbox's execution reservation is missing: %v", err)
 	}
 	if _, err := k.Kube.CoreV1().Pods(pod.Namespace).Get(ctx, pod.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
@@ -231,6 +231,54 @@ func TestClaimReusesTheWorkspaceVolumeOnlyAtItsSize(t *testing.T) {
 	}
 }
 
+// A claim selects the Xcode the sandbox asked for in the guest, passing the
+// version as an argument rather than splicing it into the script, and a
+// sandbox that named none runs no guest command.
+func TestClaimSelectsTheSandboxXcode(t *testing.T) {
+	for _, xcode := range []string{"27.3-beta", ""} {
+		t.Run("xcode="+xcode, func(t *testing.T) {
+			dir := t.TempDir()
+			binary := filepath.Join(dir, "tart")
+			if err := os.WriteFile(binary, []byte("#!/bin/sh\n[ \"$1\" = exec ] && printf '%s\\n' \"$@\" >> \"$TART_HOME/exec.log\"\nexit 0\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			runtime := &TartRuntime{Client: &tart.Client{Binary: binary, HomeDir: dir}}
+			r := &Record{VM: "sbw-xcode", WorkspaceVolumeGB: 30}
+			r.SandboxID, r.WorkspaceGB, r.XcodeVersion = uuid.NewString(), 30, xcode
+			vm := runtime.directory(r)
+			if err := os.MkdirAll(vm, 0700); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			go func() { // The runtime answers its status call.
+				for ctx.Err() == nil {
+					var request struct{ ID string }
+					if data, err := os.ReadFile(filepath.Join(vm, "sandbox-request.json")); err == nil && json.Unmarshal(data, &request) == nil {
+						reply, _ := json.Marshal(map[string]any{"id": request.ID, "action": "status", "instance": uuid.NewString(), "pid": 1, "state": "running"})
+						_ = os.WriteFile(filepath.Join(vm, "sandbox-reply.json"), reply, 0600)
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+			}()
+			if err := runtime.Claim(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			log, _ := os.ReadFile(filepath.Join(dir, "exec.log"))
+			if xcode == "" {
+				if len(log) != 0 {
+					t.Fatalf("a sandbox without an Xcode ran a guest command: %s", log)
+				}
+				return
+			}
+			args := strings.Split(strings.TrimSuffix(string(log), "\n"), "\n")
+			if len(args) != 7 || args[2] != "/bin/sh" || !strings.Contains(args[4], "/opt/tuist/select-xcode.sh select \"$1\"") || args[6] != xcode {
+				t.Fatalf("the claim did not select Xcode %s: %q", xcode, args)
+			}
+		})
+	}
+}
+
 // A host stops advertising itself for warm Pods while its sandbox service is
 // not ready or its disk has no room for another VM, so the scheduler places
 // them elsewhere instead of on a host that refuses each one.
@@ -304,6 +352,31 @@ func TestWarmVMServesOnlyItsOwnTemplate(t *testing.T) {
 	}
 	if runtime.creates != 1 || len(m.warm) != 0 || m.records[a.SandboxID].TemplateTag != xcode27 {
 		t.Fatalf("an Xcode 27.0 create did not claim its warm VM: creates=%d warm=%d tag=%q", runtime.creates, len(m.warm), m.records[a.SandboxID].TemplateTag)
+	}
+}
+
+// Hellos and reports read the warm shapes. A create holds the launch gate
+// while it waits for CI and boots, so a report that waited for it went
+// silent past the server's idle timeout and the create failed as a node
+// disconnect. With the gate held, reports answer the shapes last read.
+func TestWarmShapesDoNotWaitForTheLaunchGate(t *testing.T) {
+	s, m, _, _ := warmHarness(t)
+	waitWarmPhase(t, s, warmPod(t, s, warmTestImage, "8Gi"), corev1.PodRunning)
+	if shapes := m.warmShapes("macos"); len(shapes) != 1 || shapes[0] != "8x8192" {
+		t.Fatalf("warm shapes: %v", shapes)
+	}
+
+	m.Gate.Lock()
+	defer m.Gate.Unlock()
+	answered := make(chan []string, 1)
+	go func() { answered <- m.warmShapes("macos") }()
+	select {
+	case shapes := <-answered:
+		if len(shapes) != 1 || shapes[0] != "8x8192" {
+			t.Fatalf("warm shapes while the gate is held: %v, want the last read [8x8192]", shapes)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("warm shapes waited for the launch gate")
 	}
 }
 

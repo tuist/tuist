@@ -10,6 +10,7 @@ enum SandboxOutput {
             String(sandbox.vcpus),
             megabytes(sandbox.memory_mb),
             sandbox.last_active_at.map(Formatters.formatDate) ?? "Never",
+            sandbox.expires_at.map(Formatters.formatDate) ?? "-",
         ]
     }
 
@@ -25,6 +26,11 @@ enum SandboxOutput {
             "Created: \(Formatters.formatDate(sandbox.inserted_at))",
             "Last active: \(sandbox.last_active_at.map(Formatters.formatDate) ?? "Never")",
         ]
+        if let guaranteed = sandbox.guaranteed_vcpus { lines.insert("Guaranteed: \(guaranteed.formatted()) vCPUs", at: 5) }
+        if let lifetime = sandbox.lifetime_seconds {
+            let expiry = sandbox.expires_at.map { ", expires \(Formatters.formatDate($0))" } ?? ""
+            lines.append("Lifetime: \(minutes(lifetime))\(expiry)")
+        }
         if let pausedAt = sandbox.paused_at { lines.append("Paused: \(Formatters.formatDate(pausedAt))") }
         if let archivedAt = sandbox.archived_at {
             let size = sandbox.archive_bytes.map { " (\(Formatters.formatBytes($0)))" } ?? ""
@@ -51,6 +57,41 @@ enum SandboxOutput {
             "Peak vCPUs: \(peak.vcpus) of \(concurrency.limits.vcpus) (\(concurrency.in_use.vcpus) in use now)",
             "Peak memory: \(gigabytes(peak.memory)) of \(gigabytes(concurrency.limits.memory_gb)) (\(gigabytes(concurrency.in_use.memory_gb)) in use now)",
         ].joined(separator: "\n")
+    }
+
+    static func buildRow(_ build: PrebuildsPage.prebuildsPayloadPayload) -> [String] {
+        [
+            build.id, build.repository ?? "-", platform(build.platform), build.state.capitalized,
+            build.started_at.map(Formatters.formatDate) ?? "-", build.finished_at.map(Formatters.formatDate) ?? "-",
+        ]
+    }
+
+    /// The build's details, then its setup script's output, which the server keeps up to its last MiB of each stream.
+    static func build(_ build: ServerPrebuildDetails) -> String {
+        var lines = [
+            "Prebuild".bold(),
+            "ID: \(build.id)",
+            "Repository: \(build.repository ?? "-")",
+            "Platform: \(platform(build.platform))",
+            "State: \(build.state.capitalized)",
+        ]
+        if let template = build.template { lines.append("Template: \(template)") }
+        if let startedAt = build.started_at { lines.append("Started: \(Formatters.formatDate(startedAt))") }
+        if let finishedAt = build.finished_at { lines.append("Finished: \(Formatters.formatDate(finishedAt))") }
+        if let snapshotID = build.snapshot_id { lines.append("Snapshot: \(snapshotID)") }
+        if let error = build.error_message { lines.append("Error: \(error)") }
+        guard build.logs_available else {
+            lines.append("Output: not available")
+            return lines.joined(separator: "\n")
+        }
+        let truncated = build.logs_truncated ? " (truncated to the last MiB)" : ""
+        for (name, log) in [("stdout", build.stdout), ("stderr", build.stderr)] {
+            guard let log, !log.isEmpty else { continue }
+            lines.append("")
+            lines.append("\(name)\(truncated):".bold())
+            lines.append(log.trimmingCharacters(in: .newlines))
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// The status the dashboard shows, which servers before it was added do not send.
@@ -82,6 +123,16 @@ enum SandboxOutput {
         guard seconds >= 60 else { return Formatters.formatDuration(value) }
         let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60)
         return hours > 0 ? "\(hours)h \(minutes)m" : "\(minutes)m \(seconds % 60)s"
+    }
+
+    /// Lifetimes are whole minutes from the CLI, so "2h" or "1h 30m" rather than seconds.
+    private static func minutes(_ seconds: Int) -> String {
+        let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60)
+        return switch (hours, minutes) {
+        case (0, _): "\(minutes)m"
+        case (_, 0): "\(hours)h"
+        default: "\(hours)h \(minutes)m"
+        }
     }
 
     private static func trend(_ value: Double) -> String {

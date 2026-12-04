@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# The [sandbox.macos] prebuild in tuist.toml: Tuist runs it on a builder Mac in
+# a clone of main (TUIST_SANDBOX_SNAPSHOT=1) and saves the disks as the snapshot
+# agents' Macs for this repository boot from, and a Mac that finds no snapshot
+# runs it itself. It builds what agents build first, so their first build only
+# compiles what they changed. See
+# https://docs.tuist.dev/en/guides/features/sandboxes#ready-macs
+set -euo pipefail
+# Nothing here reads it, and SwifterPM's and Tuist's manifest caches key on the
+# environment, so with it set no agent's session would match what this builds.
+unset TUIST_SANDBOX_SNAPSHOT
+mise trust --quiet mise.toml
+MISE_YES=1 mise install --quiet
+# With a cold cache the first install resolves through SwiftPM and leaves
+# SwifterPM's caches empty; the second fills them.
+tuist install
+# What the install that fills SwifterPM's caches sees, so a session's install
+# can be compared with it: SwifterPM keys its manifest cache on the
+# environment and the toolchain. Credential values are hashed, never written.
+{
+  for name in $(compgen -e | LC_ALL=C sort); do
+    case "$name" in
+      *TOKEN* | *SECRET* | *PASSWORD* | *KEY* | *GRANT*) echo "$name=sha256:$(printf %s "${!name}" | shasum -a 256 | cut -c1-12)" ;;
+      *) echo "$name=${!name}" ;;
+    esac
+  done
+  echo "--- tuist $(command -v tuist) $(tuist version)"
+  echo "--- swiftc $(xcrun --find swiftc)"
+  /usr/bin/swift --version 2>&1
+} > "$HOME/.tuist-sandbox-prebuild-install.env" 2>&1 || true
+tuist install
+destination="platform=iOS Simulator,name=iPhone 18 Pro"
+# Generate the whole project, not just TuistApp: app/TuistApp.xcworkspace
+# includes ../Tuist.xcodeproj and its generate writes the whole project, so a
+# focused one here would be replaced below and invalidate this build. Sessions
+# should run plain `tuist generate` too, to keep these builds.
+tuist generate --no-open
+xcodebuild build -workspace Tuist.xcworkspace -scheme TuistApp -destination "$destination" CODE_SIGNING_ALLOWED=NO
+cd app
+tuist generate --no-open
+for scheme in TuistNavigation TuistPreviews TuistAppSnapshots TuistNotifications; do
+  xcodebuild build-for-testing -workspace TuistApp.xcworkspace -scheme "$scheme" -destination "$destination" CODE_SIGNING_ALLOWED=NO
+done

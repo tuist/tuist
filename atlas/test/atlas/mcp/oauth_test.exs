@@ -332,6 +332,101 @@ defmodule Atlas.MCP.OAuthTest do
     assert params["client_id"] == "ovh-client"
   end
 
+  describe "max_scopes" do
+    setup do
+      stub(Config, :get, fn ->
+        [
+          servers: [
+            %{
+              name: "cloudflare",
+              url: "https://cf.example/mcp",
+              auth_type: "oauth2",
+              authorization_url: "https://cf.example/authorize",
+              token_url: "https://cf.example/token",
+              client_id: "atlas",
+              scopes: ["user:read", "analytics.read"],
+              max_scopes: ["user:read", "account:read", "analytics.read"]
+            }
+          ]
+        ]
+      end)
+
+      {:ok, server} = MCP.get_server("cloudflare")
+      {:ok, server: server}
+    end
+
+    test "connects when every granted scope is allowed", %{user: user} do
+      expect_token_response(%{"scope" => "user:read analytics.read"})
+
+      assert {:ok, session, "/admin/mcps"} = callback(user)
+      assert session.scopes == ["user:read", "analytics.read"]
+    end
+
+    # The consent page can grant more than Atlas asked for; a write scope must
+    # never reach storage, where the proxy would use it.
+    test "refuses a grant holding a scope outside the list and stores nothing", %{user: user} do
+      expect_token_response(%{"scope" => "user:read analytics.read zone.write"})
+
+      assert {:error, {:scope_exceeded, ["zone.write"]}} = callback(user)
+      assert MCP.get_oauth_session(user, "cloudflare") == nil
+    end
+
+    test "refuses a grant that does not report its scopes", %{user: user} do
+      expect_token_response(%{})
+
+      assert {:error, :scope_not_reported} = callback(user)
+      assert MCP.get_oauth_session(user, "cloudflare") == nil
+    end
+
+    test "a refresh that comes back wider needs authorization again", %{user: user, server: server} do
+      insert_session!(user, server, %{
+        access_token: "expired-token",
+        refresh_token: "refresh-token",
+        scopes: ["user:read"],
+        expires_at: DateTime.utc_now() |> DateTime.add(-60, :second) |> DateTime.truncate(:second)
+      })
+
+      expect_token_response(%{"scope" => "user:read zone-waf.write"})
+
+      assert {:error, {:refresh_failed, {:scope_exceeded, ["zone-waf.write"]}}} = MCP.access_token_for(user, server)
+
+      session = MCP.get_oauth_session(user, "cloudflare")
+      assert session.status == "needs_authorization"
+      assert session.access_token == nil
+    end
+  end
+
+  defp expect_token_response(extra) do
+    expect(Req, :post, fn %Req.Request{} = request ->
+      assert URI.to_string(request.url) == "https://cf.example/token"
+
+      {:ok,
+       %Req.Response{
+         status: 200,
+         body: Map.merge(%{"access_token" => "cf-token", "refresh_token" => "cf-refresh", "expires_in" => 3600}, extra)
+       }}
+    end)
+  end
+
+  defp callback(user) do
+    state =
+      Phoenix.Token.sign(AtlasWeb.Endpoint, "mcp-oauth-state", %{
+        "server" => "cloudflare",
+        "user_id" => user.id,
+        "code_verifier" => "verifier",
+        "client_id" => "atlas",
+        "client_secret" => nil,
+        "return_to" => "/admin/mcps"
+      })
+
+    OAuth.handle_callback(
+      user,
+      "cloudflare",
+      %{"state" => state, "code" => "code"},
+      "http://localhost/mcps/cloudflare/callback"
+    )
+  end
+
   defp insert_session!(user, server, attrs) do
     defaults = %{
       status: "authorized",

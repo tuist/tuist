@@ -1,3 +1,5 @@
+import FileSystem
+import FileSystemTesting
 import Foundation
 import Mockable
 import Path
@@ -297,7 +299,7 @@ struct TargetContentHasherTests {
         #expect(
             got.hash ==
                 """
-                Target-app-io.tuist.Target-Target-dependencies_hash-sources_hash-resources_hash-copy_files_hash-core_data_models_hash-target_scripts_hash-dictionary_hash-iPad-iPhone-/test/Resources/Image.png--/test/Sources/File.swift-compiler-flags-/test/headers/private.h--private-header-/test/headers/public.h--public-header-iPad-iPhone-deployment_targets_hash-settings_hash-settings_hash
+                Target-app-io.tuist.Target-Target-dependencies_hash-sources_hash-resources_hash-copy_files_hash-core_data_models_hash-target_scripts_hash-dictionary_hash-iPad-iPhone-Image.png-/test/Resources/Image.png--../headers/private.h-/test/headers/private.h--private-header-../headers/public.h-/test/headers/public.h--public-header-File.swift-/test/Sources/File.swift-compiler-flags-iPad-iPhone-deployment_targets_hash-settings_hash-settings_hash
                 """
         )
         #expect(
@@ -313,10 +315,61 @@ struct TargetContentHasherTests {
                 projectSettings: "settings_hash",
                 targetSettings: "settings_hash",
                 buildableFolders:
-                "/test/Resources/Image.png--/test/Sources/File.swift-compiler-flags-/test/headers/private.h--private-header-/test/headers/public.h--public-header",
+                "Image.png-/test/Resources/Image.png--../headers/private.h-/test/headers/private.h--private-header-../headers/public.h-/test/headers/public.h--public-header-File.swift-/test/Sources/File.swift-compiler-flags",
                 destinations: ["iPad", "iPhone"]
             )
         )
+    }
+
+    @Test(.inTemporaryDirectory) func hash_with_buildable_folders_changes_when_a_file_is_renamed() async throws {
+        // Given: the same content under two names, hashed by content rather than the mock's path echo.
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        let folderPath = temporaryDirectory.appending(component: "Sources")
+        let fileSystem = FileSystem()
+        try await fileSystem.makeDirectory(at: folderPath)
+        for name in ["Before.swift", "After.swift"] {
+            try await fileSystem.writeText("let value = 1", at: folderPath.appending(component: name))
+        }
+        let subject = TargetContentHasher(
+            contentHasher: ContentHasher(),
+            sourceFilesContentHasher: sourceFilesContentHasher,
+            targetScriptsContentHasher: targetScriptsContentHasher,
+            coreDataModelsContentHasher: coreDataModelsContentHasher,
+            resourcesContentHasher: resourcesContentHasher,
+            copyFilesContentHasher: copyFilesContentHasher,
+            headersContentHasher: headersContentHasher,
+            deploymentTargetContentHasher: deploymentTargetContentHasher,
+            plistContentHasher: plistContentHasher,
+            settingsContentHasher: settingsContentHasher,
+            dependenciesContentHasher: dependenciesContentHasher,
+            foreignBuildHasher: foreignBuildHasher,
+            additionalHashingInputsHasher: additionalHashingInputsHasher
+        )
+        func buildableFoldersHash(fileName: String) async throws -> String? {
+            let target = GraphTarget.test(target: .test(buildableFolders: [
+                BuildableFolder(
+                    path: folderPath,
+                    exceptions: BuildableFolderExceptions(exceptions: []),
+                    resolvedFiles: [
+                        BuildableFolderFile(path: folderPath.appending(component: fileName), compilerFlags: nil),
+                    ]
+                ),
+            ]), project: .test())
+            return try await subject.contentHash(
+                for: target,
+                hashedTargets: [:],
+                hashedPaths: [:],
+                destination: nil
+            ).subhashes.buildableFolders
+        }
+
+        // When
+        let before = try await buildableFoldersHash(fileName: "Before.swift")
+        let after = try await buildableFoldersHash(fileName: "After.swift")
+
+        // Then: the name reaches the product through `#fileID` and private symbol names.
+        #expect(before != nil)
+        #expect(before != after)
     }
 
     @Test func hash_changes_when_sibling_target_adds_cross_target_membership() async throws {
@@ -517,9 +570,25 @@ struct TargetContentHasherTests {
             for: .test(target: package, project: project), hashedTargets: [:], hashedPaths: [:], destination: nil
         )
         #expect(before.hash != after.hash)
-        #expect(after.subhashes.headers?.contains(HeadersContentHasher.swiftPackageLayoutVersion) == true)
+        #expect(after.subhashes.headers == "\(HeadersContentHasher.swiftPackageLayoutVersion)-CLib-include-false")
         #expect(before.subhashes.targetSettings == after.subhashes.targetSettings)
         #expect(before.subhashes.external == after.subhashes.external)
+
+        // Cached frameworks of `include/<Module>/` layouts changed shape, so only their keys change.
+        var nested = package
+        nested.headers = .test(public: ["/package/include/CLib/CLib.h"], sourceLayout: package.headers?.sourceLayout)
+        let nestedHash = try await subject.contentHash(
+            for: .test(target: nested, project: project), hashedTargets: [:], hashedPaths: [:], destination: nil
+        )
+        #expect(nestedHash.subhashes.headers == "\(try #require(after.subhashes.headers))-framework-headers-namespace")
+
+        // Earlier artifacts left out textually included files, such as aws-c-common's `.inl` headers.
+        var textual = package
+        textual.headers = .test(public: ["/package/include/error.inl"], sourceLayout: package.headers?.sourceLayout)
+        let textualHash = try await subject.contentHash(
+            for: .test(target: textual, project: project), hashedTargets: [:], hashedPaths: [:], destination: nil
+        )
+        #expect(textualHash.subhashes.headers == "\(try #require(after.subhashes.headers))-textual-headers")
     }
 
     @Test func hash_with_destination() async throws {

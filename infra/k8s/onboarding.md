@@ -63,7 +63,7 @@ Every engineer's Google Workspace identity already carries `view`-tier read acce
 
    Getting `dial tcp: no such host` on staging means you are off the tailnet — `tailscale status` first. There is no browser fallback on this path; `https://kube-staging.tuist.dev` still works through Pomerium if you need one.
 
-> **This is not the admin kubeconfig.** The cluster-admin kubeconfigs in the `tuist-k8s-<env>` 1Password vaults bypass Pomerium and impersonation entirely; they're break-glass only and gated behind 1Password biometric on purpose. Don't reach for them for routine reads, and never have an agent fetch one. See [Workload-cluster incident recovery](#workload-cluster-incident-recovery).
+> **This is not the admin kubeconfig.** The cluster-admin kubeconfigs in the `tuist-k8s-<env>-admin` 1Password vaults bypass Pomerium and impersonation entirely; they're break-glass only and gated behind 1Password biometric on purpose. Don't reach for them for routine reads, and never have an agent fetch one. See [Workload-cluster incident recovery](#workload-cluster-incident-recovery).
 
 ---
 
@@ -155,11 +155,11 @@ existing CNPG parent writes; it does not undo a switchover already requested.
 ## Prerequisites
 
 - Tailscale on the `tuist.dev` tailnet, with `talosctl` reachable on the mgmt VM at `100.92.208.109:50000` (see [`mgmt/tailscale.yaml`](mgmt/tailscale.yaml) for tailnet onboarding).
-- Mgmt cluster kubeconfig in 1Password as `kubeconfig: tuist-mgmt` in the `tuist-k8s-mgmt` vault.
+- Mgmt cluster kubeconfig in 1Password as `kubeconfig: tuist-mgmt` in the `tuist-k8s-mgmt-admin` vault.
 - Hetzner Cloud project `tuist-workloads` (separate from `tuist-mgmt`) with API access. Token in 1Password as `tuist-workloads`.
 - A Cloudflare account with an API token stored as `cloudflare-tuist-dns`. Local bootstrap reads it from the `Founders` vault.
 - The `cloudflare-tuist-dns` token must be able to edit DNS for `tuist.dev`, read `tuist.dev` zone metadata, manage zone Load Balancers, and manage account-level Load Balancing pools/monitors.
-- Per-env 1Password vault (`tuist-k8s-staging` / `tuist-k8s-canary` / `tuist-k8s-production` / `tuist-k8s-pentest`) holding the runtime secrets (`MASTER_KEY`, `TUIST_LICENSE_KEY` for pentest, `TUIST_LICENSE_CERTIFICATE_BASE64` for production, Grafana Cloud tokens) and a Service Account token scoped to the vault.
+- Per-env 1Password vault (`tuist-k8s-staging` / `tuist-k8s-canary` / `tuist-k8s-production` / `tuist-k8s-pentest`) holding the runtime secrets (`MASTER_KEY`, `TUIST_LICENSE_KEY` for pentest, `TUIST_LICENSE_CERTIFICATE_BASE64` for production, `PULSE_TOKEN` and `PULSE_S3_CREDENTIALS` for the environment's Pulse, `PDC_AGENT` for Grafana Cloud's tunnel) and a Service Account token scoped to the vault.
 - CLI tools installed via mise:
   ```bash
   mise use -g kubectl helm clusterctl talosctl
@@ -170,7 +170,7 @@ existing CNPG parent writes; it does not undo a switchover already requested.
 
 ```bash
 mkdir -p ~/.kube
-op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt > ~/.kube/tuist-mgmt.yaml
+op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin > ~/.kube/tuist-mgmt.yaml
 chmod 600 ~/.kube/tuist-mgmt.yaml
 
 export KUBECONFIG=~/.kube/tuist-mgmt.yaml
@@ -194,7 +194,7 @@ Each workload cluster is a `Cluster` CR in topology mode referencing the `tuist-
 - [`clusters/workloads/staging/cluster.yaml`](clusters/workloads/staging/cluster.yaml)
 - [`clusters/workloads/canary/cluster.yaml`](clusters/workloads/canary/cluster.yaml)
 - [`clusters/workloads/production/cluster.yaml`](clusters/workloads/production/cluster.yaml)
-- tenants: [`clusters/workloads/{hive,once,atlas}/cluster.yaml`](clusters/workloads/)
+- tenant: [`clusters/workloads/atlas/cluster.yaml`](clusters/workloads/atlas/cluster.yaml)
 - `tuist-preview`, which hosted ephemeral pull request and Slack-requested previews, is retired: its manifest, the preview workflows, and the Slack `/preview` command are removed, and the live cluster was deleted on 2026-11-05. `mise -C infra run helm:preview-up` still deploys the same embedded chart shape to a local kind cluster.
 
 For a new Flux-reconciled cluster, add `clusters/workloads/<cluster>/cluster.yaml` + a `kustomization.yaml` (copy the closest existing subdir) and a matching `infra/flux/mgmt/cluster-<cluster>.yaml` Flux `Kustomization`. Adjust `metadata.name`, replica counts, machine types, and per-pool labels/taints. 3-CP clusters get the absolute-`1` control-plane MHC override; single-CP clusters stay on the ClusterClass 33% default. Variables are documented in [`clusters/README.md`](clusters/README.md). Run `mise run k8s:lint-version-drift` to confirm `topology.version` matches the ClusterClass's `KUBERNETES_VERSION`.
@@ -225,55 +225,24 @@ mise run k8s:bootstrap-workload <cluster_name> <env> [kubeconfig_item]
 # e.g. mise run k8s:bootstrap-workload tuist-canary-2 canary
 ```
 
-On success the script uploads the freshly-minted workload kubeconfig to the per-env 1Password vault. Clusters use the default `kubeconfig: tuist-<env>` title unless you explicitly pass a different document title.
+On success the script uploads the freshly-minted workload kubeconfig to the env's admin vault, `tuist-k8s-<env>-admin`, which only people can read: neither the in-cluster ESO token nor any CI token has access to it. Clusters use the default `kubeconfig: tuist-<env>` title unless you explicitly pass a different document title.
 
-## 5. Wire the GitHub Actions deployer
+## 5. Wire the GitHub Actions deployers
 
-CI uses a namespace-scoped ServiceAccount with a long-lived token, defined in [`mgmt/ci-service-account.yaml`](mgmt/ci-service-account.yaml). Apply it on the workload cluster, mint a kubeconfig, and load it into the GitHub Environment secret:
+CI holds no credential for the cluster. Deploy jobs present a short-lived GitHub OIDC token that the API server trusts through the cluster's `githubActionsOIDC*` variables, and RBAC binds each workflow file to what it deploys. The design, the per-workflow grants and the rollout are in [`ci-deployers.md`](ci-deployers.md).
 
-```bash
-WL_KUBECONFIG=~/.kube/<cluster_name>.yaml
-APP_NS=tuist-<env>   # production uses tuist (no suffix)
+1. In the Cluster CR (`clusters/workloads/<env>/cluster.yaml`), set `githubActionsOIDCAudience: tuist-k8s-<env>` and `githubActionsOIDCEnvironments: [server-k8s-<env>, eso-token-<env>]`, and `githubActionsOIDCRequireMain: false` only for staging. A new cluster can carry these from its first apply; on an existing one they roll the control plane.
+2. Apply the deployer RBAC with the admin kubeconfig:
 
-sed "s/__NAMESPACE__/${APP_NS}/g" infra/k8s/mgmt/ci-service-account.yaml \
-  | KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f -
+   ```bash
+   APP_NS=tuist-<env>   # production uses tuist (no suffix)
+   sed "s/__NAMESPACE__/${APP_NS}/g" infra/k8s/mgmt/ci-deployers.yaml | KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f -
+   # Production only:
+   KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f infra/k8s/mgmt/ci-deployers-production.yaml
+   ```
 
-SERVER=$(KUBECONFIG="$WL_KUBECONFIG" kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
-CA=$(KUBECONFIG="$WL_KUBECONFIG" kubectl -n "$APP_NS" get secret github-actions-deployer-token -o jsonpath='{.data.ca\.crt}')
-TOKEN=$(KUBECONFIG="$WL_KUBECONFIG" kubectl -n "$APP_NS" get secret github-actions-deployer-token -o jsonpath='{.data.token}' | base64 -d)
-
-cat > /tmp/ci-kubeconfig.yaml <<EOF
-apiVersion: v1
-kind: Config
-clusters:
-  - name: <cluster_name>
-    cluster:
-      server: $SERVER
-      certificate-authority-data: $CA
-contexts:
-  - name: ci
-    context:
-      cluster: <cluster_name>
-      namespace: $APP_NS
-      user: github-actions-deployer
-users:
-  - name: github-actions-deployer
-    user:
-      token: $TOKEN
-current-context: ci
-EOF
-
-KUBECONFIG=/tmp/ci-kubeconfig.yaml kubectl -n "$APP_NS" get pods   # sanity-check
-base64 < /tmp/ci-kubeconfig.yaml | gh secret set KUBECONFIG \
-  --env server-k8s-<env> --repo tuist/tuist
-shred -u /tmp/ci-kubeconfig.yaml
-
-# If the workload cluster's control-plane endpoint changes later (for
-# example after a load-balancer recreation), re-run the minting flow
-# above and refresh the GitHub Environment secret. The kubeconfig
-# embeds `clusters[].cluster.server`, so it does not follow endpoint
-# changes automatically.
-```
+3. Add the cluster's endpoint and CA to [`.github/actions/kube-oidc/clusters.json`](../../.github/actions/kube-oidc/clusters.json). Both are public: `kubectl -n kube-public get configmap cluster-info -o jsonpath='{.data.kubeconfig}'`.
+4. Create the `eso-token-<env>` GitHub environment (main only, required reviewers) holding `OP_SERVICE_ACCOUNT_TOKEN` for the env's ESO service account, used only by `eso-token-refresh.yml`. `server-k8s-<env>` needs no 1Password token.
 
 ## 5b. CAPI workload kubeconfig (Mac-mini fleets only)
 
@@ -635,9 +604,12 @@ the first production deployment.
 
 ## 9. Dedicated pentest cluster
 
-`tuist-pentest` has been retired and its manifest removed from
-`infra/k8s/clusters/`. Restore `cluster-pentest.yaml` from git history to run
-another assessment; the steps below still apply.
+`tuist-pentest` has been retired: the live cluster was deleted on 2026-10-21,
+and its manifest, the three pentest workflows and its values files were
+removed afterwards. To run another assessment, restore them from git history
+(the commit that removed the workflows), create a fresh `server-k8s-pentest`
+GitHub Environment with new credentials, and follow the steps below. Never
+reuse the retired environment's account password or kubeconfig.
 
 `tuist-pentest` is a separate workload cluster for an authorized security
 assessment. It uses the existing `tuist-workloads` Hetzner project, not a new
@@ -694,7 +666,7 @@ first does.
 ## 10. Teardown
 
 For `tuist-pentest`, use the **Pentest Cluster Retirement** workflow described
-above instead of the command below. It verifies that the source manifest is no
+above (restored from git history) instead of the command below. It verifies that the source manifest is no
 longer on `main` before deleting the `Cluster` resource.
 
 ```bash
@@ -752,7 +724,7 @@ Usually database connectivity — confirm `DATABASE_URL` decrypts cleanly and th
 When the workload cluster (not the mgmt one) is misbehaving, work against its kubeconfig:
 
 ```bash
-op document get "kubeconfig: tuist-<env>" --vault tuist-<env> > ~/.kube/tuist-<env>.yaml
+op document get "kubeconfig: tuist-<env>" --vault tuist-k8s-<env>-admin > ~/.kube/tuist-<env>.yaml
 chmod 600 ~/.kube/tuist-<env>.yaml
 export KUBECONFIG=~/.kube/tuist-<env>.yaml
 ```

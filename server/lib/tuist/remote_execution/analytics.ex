@@ -20,6 +20,8 @@ defmodule Tuist.RemoteExecution.Analytics do
     ]
   ]
   @page_size 20
+  # Bounds the OFFSET a page URL can request.
+  @max_page 500
   @phases [queue: :remote_queue_ms, execution: :remote_execution_ms]
   @stats [:avg, :p50, :p90, :p99]
   @sort_fields ~w(ran-at duration actions execution execution-p50 execution-p90 status)
@@ -77,7 +79,7 @@ defmodule Tuist.RemoteExecution.Analytics do
   `:actions`; `:sort_by` is one of `@sort_fields` and defaults to `"ran-at"`.
   """
   def activity(project_id, opts) do
-    page = Keyword.get(opts, :page, 1)
+    page = min(Keyword.get(opts, :page, 1), @max_page)
     search = Keyword.get(opts, :search, "")
     filters = Keyword.get(opts, :filters, [])
     sort_by = if(Keyword.get(opts, :sort_by) in @sort_fields, do: Keyword.get(opts, :sort_by), else: "ran-at")
@@ -113,16 +115,17 @@ defmodule Tuist.RemoteExecution.Analytics do
       end
 
     query = Enum.reduce(filters, query, &filter_activity/2)
-    total = ClickHouseRepo.one(from(r in subquery(query), select: count()), @query_opts)
 
+    # One extra row tells whether a next page exists without counting every
+    # invocation in the period.
     rows =
       query
       |> order_by(^[{direction, sort_expression(sort_by)}, {:asc, dynamic([_s, _p, i], i.invocation_id)}])
-      |> limit(@page_size)
+      |> limit(@page_size + 1)
       |> offset(^((page - 1) * @page_size))
       |> ClickHouseRepo.all(@query_opts)
 
-    %{rows: rows, page: page, total_pages: max(1, ceil(total / @page_size))}
+    %{rows: Enum.take(rows, @page_size), page: page, has_next_page?: length(rows) > @page_size and page < @max_page}
   end
 
   defp sort_expression("status"), do: dynamic([_s, _p, i], i.status)
@@ -225,31 +228,40 @@ defmodule Tuist.RemoteExecution.Analytics do
     if NaiveDateTime.diff(until, since, :day) > 90,
       do: raise(ArgumentError, "execution diagnostics are limited to 90 days")
 
-    # Resolve current parent/profile rows before mutable environment/time predicates.
-    # Never aggregate unpublished or superseded profile versions.
-    profiles =
-      from(p in Profile,
-        hints: ["FINAL"],
-        where: p.project_id == ^project_id,
-        select: %{invocation_id: p.invocation_id, version: fragment("JSONExtractString(?, 'steps_version')", p.payload)}
-      )
-
+    # @query_opts keep predicates out of PREWHERE, so WHERE filters the current
+    # (FINAL) invocation rows rather than superseded ones.
     invocations =
       from(i in Invocation,
         hints: ["FINAL"],
         where: i.project_id == ^project_id,
+        where: i.finished_at >= ^since and i.finished_at < ^until,
         select: map(i, [:invocation_id, :command, :target_patterns, :status, :duration_ms, :is_ci, :finished_at])
       )
 
+    # Steps and profiles are ordered by (project_id, invocation_id), so limiting
+    # them to the period's invocations reads only those granules instead of the
+    # project's whole retention.
+    invocation_ids = from(i in subquery(invocations), select: i.invocation_id)
+
+    # Never aggregate unpublished or superseded profile versions.
+    profiles =
+      from(p in Profile,
+        hints: ["FINAL"],
+        where: p.project_id == ^project_id and p.invocation_id in subquery(invocation_ids),
+        select: %{invocation_id: p.invocation_id, version: fragment("JSONExtractString(?, 'steps_version')", p.payload)}
+      )
+
+    # No FINAL: every ingest writes its steps under a version of its own, so a
+    # published version has no duplicate rows to collapse. FINAL would also keep
+    # the phase filter out of PREWHERE and merge every step of the period across
+    # all parts at once, which exceeds the memory limit for busy projects.
     query =
       from(s in ProfileSteps,
-        hints: ["FINAL"],
         join: p in subquery(profiles),
         on: p.invocation_id == s.invocation_id and p.version == s.version,
         join: i in subquery(invocations),
         on: i.invocation_id == s.invocation_id,
-        where: s.project_id == ^project_id,
-        where: i.finished_at >= ^since and i.finished_at < ^until,
+        where: s.project_id == ^project_id and s.invocation_id in subquery(invocation_ids),
         where:
           not is_nil(s.remote_queue_ms) or not is_nil(s.remote_input_fetch_ms) or
             not is_nil(s.remote_execution_ms) or not is_nil(s.remote_output_upload_ms)

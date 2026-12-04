@@ -2,6 +2,7 @@ package macosandbox
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 func TestDiskAdmissionIncludesEvictedDisksAndCheckpointReplacement(t *testing.T) {
@@ -310,5 +312,154 @@ esac
 	}
 	if listed, _ := newer.DiskSnapshots(); len(listed) != 1 || listed[0].ID != id {
 		t.Fatalf("copy not listed: %+v", listed)
+	}
+}
+
+// writeFile writes data at path, creating its directory.
+func writeFile(t *testing.T, path, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A restore of an earlier release pulls with the overlay floor (15% plus
+// 8 GiB) only when the store holds a stacked sibling with all its disk files.
+// Any other pull keeps the cold floor of 30% plus 100 GiB, which a rack host
+// at 16% free never has.
+func TestEnsureImagePullsAnOverlayOverAStackedSiblingAboveTheOverlayFloor(t *testing.T) {
+	const gib = uint64(1024 * 1024 * 1024)
+	size := filesystemSize
+	t.Cleanup(func() { filesystemSize = size })
+	var free uint64
+	filesystemSize = func(string) (uint64, uint64, error) { return 2000 * gib, free, nil }
+
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "tart")
+	// Nothing is cached; a pull is recorded.
+	script := "#!/bin/sh\n[ \"$1\" = list ] && echo '[]' && exit 0\n[ \"$1\" = pull ] && echo \"$2\" >> \"$TART_HOME/pulls\" && exit 0\nexit 1\n"
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(dir, "store")
+	c := &tart.Client{Binary: binary, HomeDir: store}
+
+	repo := "ghcr.io/tuist/tuist-runner@sha256:"
+	image, stacked, standalone, absent := repo+strings.Repeat("1", 64), repo+strings.Repeat("2", 64), repo+strings.Repeat("3", 64), repo+strings.Repeat("4", 64)
+	base := strings.Repeat("b", 64)
+	record := func(image string) string {
+		path, _ := cachedRecord(store, image)
+		writeFile(t, filepath.Join(path, "config.json"), "config")
+		writeFile(t, filepath.Join(path, "nvram.bin"), "nvram")
+		return path
+	}
+	writeFile(t, filepath.Join(record(stacked), "manifest.json"), `{"layers":[{"annotations":{"`+tartContentDigestAnnotation+`":"sha256:`+base+`"}}]}`)
+	writeFile(t, filepath.Join(record(standalone), "disk.img"), "disk")
+
+	pulled := func() bool {
+		data, _ := os.ReadFile(filepath.Join(store, "pulls"))
+		os.Remove(filepath.Join(store, "pulls"))
+		return strings.TrimSpace(string(data)) == image
+	}
+	for _, c2 := range []struct {
+		name    string
+		sibling string
+		freeGiB uint64
+		pulls   bool
+	}{
+		// The sibling's base is not in the content store yet.
+		{"stacked sibling missing its base", stacked, 320, false},
+		{"no sibling", "", 320, false},
+		{"standalone sibling", standalone, 320, false},
+		{"uncached sibling", absent, 320, false},
+		{"the image itself", image, 320, false},
+		{"stacked sibling", stacked, 310, true},
+		{"stacked sibling below the overlay floor", stacked, 306, false},
+		{"no sibling above the cold floor", "", 701, true},
+	} {
+		t.Run(c2.name, func(t *testing.T) {
+			if c2.name == "stacked sibling" {
+				writeFile(t, filepath.Join(store, "cache", "content", "sha256", base), "base disk")
+			}
+			free = c2.freeGiB * gib
+			err := ensureImage(context.Background(), c, filepath.Join(dir, "ci"), image, c2.sibling)
+			if got := pulled(); got != c2.pulls {
+				t.Fatalf("pulled = %t, want %t (error %v)", got, c2.pulls, err)
+			}
+			if !c2.pulls && !errors.Is(err, ErrCapacity) {
+				t.Fatalf("error = %v, want the template disk floor", err)
+			}
+		})
+	}
+}
+
+// The collector deletes only cached images nothing on the host clones: it
+// keeps configured and prepared templates and the images of sandboxes, warm
+// VMs and disk snapshots, never deletes a local VM, marks what it keeps as
+// pulled so Tart's collection spares it, and skips a pass while a clone holds
+// the images.
+func TestCollectImagesDeletesOnlyImagesNothingUses(t *testing.T) {
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	repo := "ghcr.io/tuist/tuist-runner@sha256:"
+	img := func(c string) string { return repo + strings.Repeat(c, 64) }
+	configured, prepared, sandbox, warm, snapshot, unused := img("1"), img("2"), img("3"), img("4"), img("5"), img("6")
+	list := "["
+	for i, name := range []string{configured, prepared, sandbox, warm, snapshot, unused} {
+		if i > 0 {
+			list += ","
+		}
+		list += fmt.Sprintf(`{"Name":%q,"Source":"OCI"}`, name)
+	}
+	list += `,{"Name":"sbx-orphan","Source":"local"}]`
+	binary := filepath.Join(dir, "tart")
+	script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = list ] && echo '%s' && exit 0\n[ \"$1\" = delete ] && echo \"$2\" >> \"$TART_HOME/deleted\" && exit 0\nexit 1\n", list)
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, image := range []string{configured, sandbox} {
+		path, _ := cachedRecord(store, image)
+		writeFile(t, filepath.Join(path, "config.json"), "config")
+	}
+	id := uuid.NewString()
+	data := fmt.Sprintf(`{"id":%q,"template":"macos","template_tag":%q,"workspace_gb":10}`, id, snapshot)
+	writeFile(t, filepath.Join(store, "vms", snapshotVMName(id), snapshotMetadata), data)
+
+	runtime := &TartRuntime{Client: &tart.Client{Binary: binary, HomeDir: store}, Templates: NewTemplates(map[string]string{"macos": prepared})}
+	m := &Manager{Templates: runtime.Templates, Runtime: runtime,
+		records: map[string]*Record{"a": {CreateArgs: protocol.CreateArgs{TemplateTag: sandbox}}},
+		warm:    map[types.UID]*warmVM{"pod": {rec: &Record{CreateArgs: protocol.CreateArgs{TemplateTag: warm}}}}}
+	deleted := func() string {
+		data, _ := os.ReadFile(filepath.Join(store, "deleted"))
+		return strings.TrimSpace(string(data))
+	}
+
+	keep, err := m.usedImages([]string{configured})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.images.RLock()
+	if err := runtime.collectImages(context.Background(), keep); err != nil || deleted() != "" {
+		t.Fatalf("collected %q, %v while a clone held the images", deleted(), err)
+	}
+	runtime.images.RUnlock()
+
+	if err := runtime.collectImages(context.Background(), keep); err != nil {
+		t.Fatal(err)
+	}
+	if got := deleted(); got != unused {
+		t.Fatalf("deleted %q, want only %q", got, unused)
+	}
+	for _, image := range []string{configured, sandbox} {
+		path, _ := cachedRecord(store, image)
+		if _, err := os.Stat(filepath.Join(path, ".explicitly-pulled")); err != nil {
+			t.Errorf("kept %s unmarked: %v", image, err)
+		}
+	}
+	if runtime.collectImages(context.Background(), map[string]bool{}) == nil {
+		t.Error("collected with nothing to keep")
 	}
 }

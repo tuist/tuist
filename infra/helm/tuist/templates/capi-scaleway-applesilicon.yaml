@@ -152,29 +152,54 @@ rules:
     # stranded, once the takeover's tart-kubelet has reaped their VMs.
     resources: [pods]
     verbs: [patch, delete]
-  - apiGroups: [""]
-    # The operator owns four Secret families in its own namespace:
-    #   - <fleet>-ssh: per-fleet Ed25519 keypair, generated once
-    #   - <machine>-bootstrap: per-machine sudo password +
-    #     SSH username + TOFU host fingerprint
-    #   - tart-kubelet-<machine>-token: per-machine kubelet auth token,
-    #     populated by k8s once it sees the SA annotation
-    # Plus bootstrap-token-<id> in kube-system. Other Secrets (cluster
-    # Secret holding Scaleway creds) are watched read-only.
-    resources: [secrets]
-    verbs: [get, list, watch, create, update, patch, delete]
-  - apiGroups: [""]
-    # Per-machine kubelet identity. Manager.EnsureNodeIdentity creates
-    # one ServiceAccount per Mac mini in the operator's namespace and
-    # binds it to the chart's tart-kubelet ClusterRole.
-    resources: [serviceaccounts]
-    verbs: [get, list, watch, create, update, patch, delete]
+  # No Secret or ServiceAccount rule here: a cluster-wide one reads every
+  # Secret in the cluster, the 1Password service account token included. The
+  # operator's Secrets and node-identity ServiceAccounts all live in its own
+  # namespace, and its only other Secret write is a kubeadm bootstrap token in
+  # kube-system; both are namespaced Roles below, and the admission policy
+  # after them pins what it may write in kube-system and which
+  # ClusterRoleBindings it may write.
   - apiGroups: ["rbac.authorization.k8s.io"]
     # Per-machine binding referencing the chart's tart-kubelet
     # ClusterRole. We bind, never modify the role itself; the chart
-    # owns the role definition centrally.
+    # owns the role definition centrally. RBAC cannot scope a create by
+    # name, so `<name>-identity-writes` below admits only
+    # tart-kubelet-<machine> bindings of one ServiceAccount in this namespace.
     resources: [clusterrolebindings]
     verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    # `<name>-identity-writes` admits a RoleBinding only of a Role to one
+    # tart-kubelet-<node> ServiceAccount in this namespace: with `bind` on
+    # system:node, a RoleBinding of that ClusterRole would read a namespace's
+    # Secrets.
+    # Node access: per macOS host, a Role and RoleBinding in each namespace
+    # with Pods on its Node, naming the Secrets, ConfigMaps and ServiceAccount
+    # tokens those Pods use, plus the host's own Roles. The cache watches only
+    # the ones labelled tuist.dev/node-access-for.
+    resources: [roles, rolebindings]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    # Binding the chart's tart-kubelet Role in the runner namespace to each
+    # macOS host, without holding its permissions there.
+    resources: [roles]
+    resourceNames:
+      - {{ include "tuist.componentName" (dict "root" . "component" "tart-kubelet") }}
+    verbs: [bind]
+  # RBAC lets the operator write a Role granting only what it holds itself,
+  # and the node access Roles grant `get` on named Secrets and ConfigMaps and
+  # `create` on named ServiceAccount tokens. It holds those only in the
+  # namespaces macOS Pods run in (`<name>-macos-pod-refs` below), never
+  # cluster-wide: token create on any ServiceAccount is any ServiceAccount's
+  # access.
+  # Verbs no API serves, which the node access Roles grant by name and the
+  # tart-kubelet admission policy asks the authorizer about: binding a token
+  # to a Pod on the host's Node, and the fleet the host's Node may join.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [tuist-bind-token]
+  - apiGroups: ["tuist.dev"]
+    resources: [nodefleets]
+    verbs: [tuist-register]
   - apiGroups: ["rbac.authorization.k8s.io"]
     # `bind` verb on the two ClusterRoles the operator binds node identities to:
     # the chart's tart-kubelet role (the macOS shim) and the built-in system:node
@@ -186,7 +211,12 @@ rules:
     resources: [clusterroles]
     resourceNames:
       - {{ include "tuist.componentName" (dict "root" . "component" "tart-kubelet") }}
+      {{- if not .Values.macosFleet.linuxNodeCertificates }}
+      # Until the Linux kubelets join with certificates: a ServiceAccount bound
+      # to system:node reads every Secret (the Node authorizer scopes only
+      # system:node:<name> users), so this is the operator's widest grant.
       - system:node
+      {{- end }}
     verbs: [bind]
   - apiGroups: ["coordination.k8s.io"]
     resources: [leases]
@@ -211,6 +241,202 @@ rules:
     resources: [daemonsets]
     resourceNames: [cilium]
     verbs: [get]
+---
+# The operator's Secrets (fleet SSH keys, per-machine bootstrap, rack card
+# credentials, lease keys, node tokens) and the per-machine node-identity
+# ServiceAccounts, in its own namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-credentials
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: capi-scaleway-applesilicon
+rules:
+  - apiGroups: [""]
+    resources: [secrets, serviceaccounts]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Node access Roles for macOS Pods here (see `<name>-macos-pod-refs`), and
+  # each macOS host's kubeconfig token.
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-credentials
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: capi-scaleway-applesilicon
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-credentials
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+{{- range $ns := list (.Values.runnersFleet.namespace | default "tuist-runners") (.Values.sandboxes.namespace | default "tuist-sandboxes") | uniq }}
+{{- if ne $ns $.Release.Namespace }}
+---
+# The namespaces macOS Pods run in besides this one. The node access
+# controller grants each host, by name, the Secrets, ConfigMaps and
+# ServiceAccount tokens its Pods use here, which RBAC lets it write only while
+# it holds them itself.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-macos-pod-refs
+  namespace: {{ $ns }}
+  labels:
+    {{- include "tuist.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: capi-scaleway-applesilicon
+rules:
+  - apiGroups: [""]
+    resources: [secrets, configmaps]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-macos-pod-refs
+  namespace: {{ $ns }}
+  labels:
+    {{- include "tuist.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: capi-scaleway-applesilicon
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-macos-pod-refs
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}
+---
+# kubeadm bootstrap tokens for the Linux self-join (bootstrap-token-<id>).
+# Create and delete, never read: `<name>-identity-writes` admits only
+# bootstrap-token Secrets here.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-bootstrap-tokens
+  namespace: kube-system
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: capi-scaleway-applesilicon
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-bootstrap-tokens
+  namespace: kube-system
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: capi-scaleway-applesilicon
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-bootstrap-tokens
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+# What RBAC cannot say by name. The operator may write a ClusterRoleBinding
+# only as a node identity: named tart-kubelet-<machine>, binding the chart's
+# tart-kubelet role (or system:node, until macosFleet.linuxNodeCertificates
+# moves the Linux kubelets onto certificates) to the one ServiceAccount of the
+# same name in this namespace. Deleting one stays open, which revoking a
+# migrated node's old identity needs. Without this, `create clusterrolebindings` plus `bind` on
+# system:node would let the operator bind system:node, which reads every
+# Secret, to any subject, its own ServiceAccount included. RoleBindings (the
+# node access controller's) likewise bind only Roles to tart-kubelet-<node>,
+# never a ClusterRole such as system:node into a namespace. In kube-system it
+# may write only bootstrap-token Secrets.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-identity-writes
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: capi-scaleway-applesilicon
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["clusterrolebindings"]
+      - apiGroups: ["rbac.authorization.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["rolebindings"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["secrets"]
+  matchConditions:
+    - name: operator
+      expression: >-
+        request.userInfo.username == {{ printf "system:serviceaccount:%s:%s" .Release.Namespace $name | quote }}
+  variables:
+    - name: obj
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: nodeIdentitySubject
+      expression: >-
+        request.operation == 'DELETE' || request.resource.resource == 'secrets' ||
+        (size(object.subjects) == 1 &&
+         object.subjects[0].kind == 'ServiceAccount' &&
+         object.subjects[0].namespace == {{ .Release.Namespace | quote }} &&
+         object.subjects[0].name.startsWith('tart-kubelet-'))
+  validations:
+    - expression: >-
+        request.resource.resource != 'secrets' ||
+        request.namespace == {{ .Release.Namespace | quote }} ||
+        (request.namespace == 'kube-system' &&
+         variables.obj.metadata.name.startsWith('bootstrap-token-') &&
+         (request.operation == 'DELETE' || object.type == 'bootstrap.kubernetes.io/token'))
+      message: The CAPI operator writes no Secret outside its namespace but kube-system bootstrap tokens.
+    - expression: >-
+        request.resource.resource != 'clusterrolebindings' ||
+        (variables.obj.metadata.name.startsWith('tart-kubelet-') &&
+         (request.operation == 'DELETE' ||
+          (object.roleRef.kind == 'ClusterRole' &&
+         object.roleRef.name in [{{ include "tuist.componentName" (dict "root" . "component" "tart-kubelet") | quote }}{{ if not .Values.macosFleet.linuxNodeCertificates }}, 'system:node'{{ end }}] &&
+         variables.nodeIdentitySubject &&
+         object.subjects[0].name == object.metadata.name)))
+      message: The CAPI operator writes only tart-kubelet-<machine> node-identity ClusterRoleBindings.
+    - expression: >-
+        request.resource.resource != 'rolebindings' ||
+        (object.roleRef.kind == 'Role' && variables.nodeIdentitySubject)
+      message: The CAPI operator binds only Roles, and only to one tart-kubelet-<node> ServiceAccount in its namespace.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-identity-writes
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: capi-scaleway-applesilicon
+spec:
+  policyName: {{ $name }}-identity-writes
+  validationActions: [Deny]
 {{- if .Values.macosFleet.tailscaleEgress.enabled }}
 ---
 # Namespaced Role + RoleBinding granting the operator's SA the
@@ -412,7 +638,7 @@ spec:
     metadata:
       annotations:
         # Scrape the operator's controller-runtime + custom metrics
-        # (capt_scaleway_applesilicon_machine_phase) into Grafana Cloud via
+        # (capt_scaleway_applesilicon_machine_phase) into Pulse via
         # the k8s-monitoring chart's annotation autodiscovery. Without this
         # the :8080 endpoint is served but never scraped, so the
         # machine-stuck-Failed alert has no metric to fire on.
@@ -489,6 +715,16 @@ spec:
             {{- with $vmCacheGatewayCIDRs | uniq }}
             - --rackhost-vm-cache-gateway-cidrs={{ join "," . }}
             {{- end }}
+            {{- /* Each site's Actions cache store: the default site's from
+            rackFleet.actionsCacheStore, the others' from their sites entry. */}}
+            {{- with .Values.rackFleet.actionsCacheStore }}
+            - --rackhost-actions-cache-store={{ $.Values.rackFleet.site }}={{ . }}
+            {{- end }}
+            {{- range $name := keys (.Values.rackFleet.sites | default dict) | sortAlpha }}
+            {{- with dig $name "actionsCacheStore" "" $.Values.rackFleet.sites }}
+            - --rackhost-actions-cache-store={{ $name }}={{ . }}
+            {{- end }}
+            {{- end }}
             {{- with include "tuist.rackImageMirrors" . }}
             - --rackhost-image-mirrors={{ . }}
             - --rackhost-image-mirror-hosts={{ include "tuist.rackImageMirrorHosts" $ }}
@@ -513,11 +749,22 @@ spec:
             {{- if .Values.rackFleet.borrow.enabled }}
             - --rack-lease-fleet-name={{ include "tuist.rackFleetName" . }}
             - --rack-lease-hosts={{ join "," .Values.rackFleet.borrow.hosts }}
+            {{- /* A borrow-only env pushes the VM egress firewall to its lent
+            hosts too, so it passes the gateways their VMs may reach. */}}
+            {{- if not .Values.rackFleet.enabled }}
+            {{- with .Values.rackFleet.vmCacheGatewayCIDRs }}
+            - --rackhost-vm-cache-gateway-cidrs={{ join "," . }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- with .Values.macosFleet.apiServerURL }}
             - --api-server-url={{ . }}
             {{- end }}
             - --node-identity-cluster-role={{ include "tuist.componentName" (dict "root" . "component" "tart-kubelet") }}
+            - --node-identity-roles={{ .Values.runnersFleet.namespace | default "tuist-runners" }}/{{ include "tuist.componentName" (dict "root" . "component" "tart-kubelet") }}
+            {{- with .Values.macosFleet.tartKubelet.credentialTTL }}
+            - --node-credential-ttl={{ . }}
+            {{- end }}
             - --tartkubelet-host-cpu={{ .Values.macosFleet.tartKubelet.hostCPU | default 8 }}
             - --tartkubelet-host-memory-mb={{ .Values.macosFleet.tartKubelet.hostMemoryMB | default 16384 }}
             - --tartkubelet-max-pods={{ .Values.macosFleet.tartKubelet.maxPods | default 3 }}
@@ -545,6 +792,9 @@ spec:
             - --custom-cache-url={{ .Values.server.appUrl }}/api/internal/runners/cache-volumes
             - --custom-cache-namespace={{ .Values.runnersFleet.namespace | default "tuist-runners" }}
             - --custom-cache-service-account={{ include "tuist.componentName" (dict "root" . "component" "runner-cache-volumes") }}
+            {{- if .Values.runnersFleet.customCacheVolumes.block }}
+            - --block-cache-volumes
+            {{- end }}
             {{- end }}
             {{- if .Values.macosFleet.tailscale.enabled }}
             # Tailscale + node_exporter artifact paths. Both are
@@ -635,6 +885,11 @@ spec:
             # wedge the operator out of both dial paths at once.
             - --ssh-ingress-allow-cidrs={{ join "," . }}
             {{- end }}
+            {{- with .Values.macosFleet.hostSSH.caPublicKey }}
+            # Host SSH CA (public): hosts accept its certificates for the
+            # hidden tuist-diag user. Unset removes that login.
+            - {{ printf "--host-ssh-ca-public-key=%s" . | quote }}
+            {{- end }}
             {{- if .Values.xcresultProcessor.enabled }}
             # Auto-roll the xcresult-processor Deployment whenever the
             # set of Ready Mac minis changes, so Pods spread across new
@@ -656,6 +911,9 @@ spec:
             - --tailscale-egress-namespace={{ .Values.macosFleet.tailscaleEgress.namespace }}
             - --tailscale-egress-magicdns-suffix={{ required "macosFleet.tailscaleEgress.magicDNSSuffix is required when tailscaleEgress.enabled" .Values.macosFleet.tailscaleEgress.magicDNSSuffix }}
             - --tailscale-egress-proxy-tags={{ required "macosFleet.tailscaleEgress.proxyTags is required when tailscaleEgress.enabled" .Values.macosFleet.tailscaleEgress.proxyTags }}
+            {{- if .Values.macosFleet.sandboxPortRelay }}
+            - --sandbox-port-relay
+            {{- end }}
             {{- end }}
             {{- if .Values.macosFleet.adoptPoolPrefix }}
             # Orphan-reclaim sweep + delete-path pool-prefix fallback.
@@ -665,10 +923,22 @@ spec:
             # sweep is report-only unless orphanReclaim.activeReclaim is
             # set. See controllers/orphan_reclaimer.go.
             - --default-adopt-pool-prefix={{ .Values.macosFleet.adoptPoolPrefix }}
-            - --orphan-reclaim-zones={{ list (.Values.macosFleet.machine.zone | default "fr-par-1") (.Values.runnersFleet.machine.zone | default "fr-par-1") (.Values.buildersFleet.machine.zone | default "fr-par-1") | uniq | join "," }}
+            - --orphan-reclaim-zones={{ list (.Values.macosFleet.machine.zone | default "fr-par-1") (.Values.buildersFleet.machine.zone | default "fr-par-1") | uniq | join "," }}
             {{- if .Values.macosFleet.orphanReclaim.activeReclaim }}
             - --orphan-reclaim-claim-name-prefix={{ include "tuist.fullname" . }}-
             {{- end }}
+            {{- end }}
+            {{- if .Values.macosFleet.linuxNodeCertificates }}
+            - --linux-node-certificates
+            {{- end }}
+            - --linux-rollout-max-draining={{ .Values.macosFleet.linuxRolloutMaxDraining | default 1 }}
+            {{- with .Values.macosFleet.kataExtraEnableAnnotations }}
+            - --kata-extra-enable-annotations={{ join "," . }}
+            {{- end }}
+            {{- if .Values.macosFleet.nodeIdentitySweep.revoke }}
+            # Revoke node identities whose machine, lease and Node are gone
+            # (controllers/shared/node_identity_gc.go); report-only without.
+            - --node-identity-sweep-revoke
             {{- end }}
           env:
             # The manager holds about 130 MB of host binaries plus the

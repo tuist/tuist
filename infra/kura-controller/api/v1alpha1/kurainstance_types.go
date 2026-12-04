@@ -6,13 +6,6 @@ import (
 )
 
 type KuraInstanceSpec struct {
-	PlannedHandover *PlannedHandoverRequest `json:"plannedHandover,omitempty"`
-
-	ServingMode      string                   `json:"servingMode,omitempty"`
-	PrimaryPromotion *PrimaryPromotionRequest `json:"primaryPromotion,omitempty"`
-	// ReplicaRecovery authorizes exactly one permanently lost, positively fenced replica.
-	ReplicaRecovery *ReplicaRecoveryRequest `json:"replicaRecovery,omitempty"`
-
 	// StableHost is rendered independently from its regional DNS advertisement.
 	StableHost      string `json:"stableHost,omitempty"`
 	StableAdvertise bool   `json:"stableAdvertise,omitempty"`
@@ -55,6 +48,13 @@ type KuraInstanceSpec struct {
 	// +kubebuilder:validation:Enum="";tuist.dev/kura-disk
 	DiskResource string            `json:"diskResource,omitempty"`
 	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+	// ReplicaSpreadTopologyKey is a node label whose values the instance's
+	// replicas must not share: at most one replica per value, required rather
+	// than preferred. Set for a region whose node selector spans sites (the
+	// rack sites' runner cache, one storage node per site), so each site holds
+	// one replica and a rollout or a dark site leaves the other serving. Empty
+	// keeps the default co-location preference.
+	ReplicaSpreadTopologyKey string `json:"replicaSpreadTopologyKey,omitempty"`
 	// Tolerations let the runtime pod schedule onto tainted nodes. Preview
 	// environments use this to colocate Kura on the generic preview pool
 	// (which carries role=preview:NoSchedule) instead of pinning to a
@@ -89,6 +89,13 @@ type KuraInstanceSpec struct {
 	// no namespaceSelector matches — without an ipBlock rule the
 	// instance NetworkPolicy drops them.
 	ClientCIDRs []string `json:"clientCIDRs,omitempty"`
+
+	// GatewayEntrances publish a private instance on other sites' gateways, so
+	// a site whose own node for the account is missing or not serving can read
+	// this one through its local gateway. Each entrance gets its own Ingresses
+	// and DNS record and is observed on its own (status.gatewayEntrances); the
+	// instance's PrivateHost and its readiness never depend on one.
+	GatewayEntrances []GatewayEntrance `json:"gatewayEntrances,omitempty"`
 
 	// PodAnnotations are merged into the pod template (controller-owned
 	// annotations win). Used per region for traffic shaping, e.g.
@@ -136,6 +143,15 @@ type KuraInstanceSpec struct {
 	// Zero falls back to defaultMemoryCeilingMib. Values below the floor are
 	// clamped up to it, since a limit under the request is rejected by the API.
 	MemoryCeilingMib int32 `json:"memoryCeilingMib,omitempty"`
+
+	// MemoryFloorMaxMib lets the controller raise the floor above
+	// MemoryFloorMib, up to this value, when the instance's foreground
+	// requests outgrow the admission pool Kura derives from the floor (see
+	// memory_autosize.go). MemoryFloorMib becomes the minimum. A raised floor
+	// raises the ceiling by four times as much, since the pool cannot exceed a
+	// quarter of the ceiling. Zero, or a value not above the floor, keeps the
+	// floor fixed at MemoryFloorMib.
+	MemoryFloorMaxMib int32 `json:"memoryFloorMaxMib,omitempty"`
 
 	// CPUCeilingMilli is the CPU, in millicores, this instance may reach at
 	// peak. It becomes `limits.cpu`. There is no matching floor field because
@@ -296,9 +312,44 @@ type KuraInstancePeerRole struct {
 	Node string `json:"node,omitempty"`
 }
 
-type KuraInstanceStatus struct {
-	ReplicaRecovery *ReplicaRecoveryStatus `json:"replicaRecovery,omitempty"`
+// GatewayEntrance is one other site's way in to a private instance: its
+// gateway serves Host, admits ClientCIDRs, and proxies to the instance's
+// primary Service over the cluster network.
+type GatewayEntrance struct {
+	// Site is the rack site whose gateway serves the entrance. It names the
+	// entrance's objects, so it is unique within an instance.
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`
+	Site string `json:"site"`
+	// Host is the entrance's client hostname. It is served with the shared
+	// wildcard certificate only: an entrance mints no certificate of its own.
+	Host string `json:"host"`
+	// IngressClassName is the site gateway's host-network ingress class.
+	IngressClassName string `json:"ingressClassName"`
+	// ClientCIDRs are the site's runner networks the gateway admits.
+	ClientCIDRs []string `json:"clientCIDRs"`
+	// NodeSelector picks the site's gateway nodes; DNS targets one of their
+	// tuist.dev/pn-ipv4 addresses.
+	NodeSelector map[string]string `json:"nodeSelector"`
+	// RateLimitKBps bounds the send rate of each response through the
+	// entrance, in kilobytes per second. Zero sets no limit.
+	RateLimitKBps int32 `json:"rateLimitKBps,omitempty"`
+	// ConnectionLimit bounds the concurrent connections one client address may
+	// hold through the entrance. Zero sets no limit. ingress-nginx counts each
+	// concurrent HTTP/2 request as a connection, so for gRPC and h2 clients it
+	// bounds requests in flight, and the excess gets an HTML 503.
+	ConnectionLimit int32 `json:"connectionLimit,omitempty"`
+}
 
+type GatewayEntranceStatus struct {
+	Site               string       `json:"site"`
+	URL                string       `json:"url,omitempty"`
+	Reason             string       `json:"reason,omitempty"`
+	Message            string       `json:"message,omitempty"`
+	LastCheckedAt      *metav1.Time `json:"lastCheckedAt,omitempty"`
+	ObservedGeneration int64        `json:"observedGeneration,omitempty"`
+}
+
+type KuraInstanceStatus struct {
 	StableEndpoint *StableEndpointStatus `json:"stableEndpoint,omitempty"`
 	// PrivateURL is published only after the private gateway, DNS, certificate,
 	// and primary have been observed ready for EndpointObservedGeneration.
@@ -307,17 +358,21 @@ type KuraInstanceStatus struct {
 	EndpointMessage            string       `json:"endpointMessage,omitempty"`
 	PrivateURL                 string       `json:"privateURL,omitempty"`
 	EndpointObservedGeneration int64        `json:"endpointObservedGeneration,omitempty"`
-	Phase                      string       `json:"phase,omitempty"`
-	PublicURL                  string       `json:"publicURL,omitempty"`
-	GRPCPublicURL              string       `json:"grpcPublicURL,omitempty"`
-	ObservedImage              string       `json:"observedImage,omitempty"`
-	ReadyReplicas              int32        `json:"readyReplicas,omitempty"`
-	Message                    string       `json:"message,omitempty"`
-	LastReconciledAt           *metav1.Time `json:"lastReconciledAt,omitempty"`
+	// GatewayEntrances report each spec entrance's observation, like
+	// PrivateURL does for PrivateHost: URL is set only while the entrance's
+	// gateway, certificate, DNS and the serving primary are ready.
+	GatewayEntrances []GatewayEntranceStatus `json:"gatewayEntrances,omitempty"`
+	Phase            string                  `json:"phase,omitempty"`
+	PublicURL        string                  `json:"publicURL,omitempty"`
+	GRPCPublicURL    string                  `json:"grpcPublicURL,omitempty"`
+	ObservedImage    string                  `json:"observedImage,omitempty"`
+	ReadyReplicas    int32                   `json:"readyReplicas,omitempty"`
+	Message          string                  `json:"message,omitempty"`
+	LastReconciledAt *metav1.Time            `json:"lastReconciledAt,omitempty"`
 
 	// ImageHold names the operator procedure a requested image waits on
-	// (FencedImagePin, FencedReplacement, RecoveryRolloutHold), empty when
-	// the controller converges it alone. The rollout gate does not wait for
+	// (SpreadUnplaceable, ReplicaMoveHeld), empty when the controller
+	// converges it alone. The rollout gate does not wait for
 	// held instances.
 	ImageHold string `json:"imageHold,omitempty"`
 
@@ -338,6 +393,11 @@ type KuraInstanceStatus struct {
 	// status because nothing outside the controller sets it, and it has to
 	// outlive a controller restart.
 	CPUAutosize *KuraInstanceCPUAutosize `json:"cpuAutosize,omitempty"`
+
+	// MemoryAutosize carries the floor-pool observation behind a floor
+	// raised above spec.memoryFloorMib. Status for the same reasons as
+	// CPUAutosize.
+	MemoryAutosize *KuraInstanceMemoryAutosize `json:"memoryAutosize,omitempty"`
 
 	// NodePort exposure (spec.exposeNodePort): the address clients
 	// outside the pod network dial. NodeAddress is the
@@ -388,6 +448,38 @@ type KuraInstanceCPUAutosize struct {
 	ScheduleCapSetAt *metav1.Time `json:"scheduleCapSetAt,omitempty"`
 }
 
+// KuraInstanceMemoryAutosize retains, for each of a ring of fixed-length
+// windows (oldest first, BucketStartedAt the start of the last), the largest
+// floor any replica's admission pool demand asked for. A window that closed
+// with no reading holds -1. FloorMib is the floor the ring justifies, before
+// the spec's bounds and ScheduleCapMib apply.
+//
+// BucketWantedMib and BucketTimeouts accumulate the current window: its
+// largest requested floor counts only once the window has shed enough
+// requests. PodTimeouts holds each pod's last admission-timeout counter, so
+// the window's count survives a controller restart.
+//
+// ScheduleCapMib bounds the floor at what the scheduler has shown it will
+// admit, and expires so a box that has since freed up is retried.
+type KuraInstanceMemoryAutosize struct {
+	FloorMib        int32        `json:"floorMib,omitempty"`
+	BucketStartedAt *metav1.Time `json:"bucketStartedAt,omitempty"`
+	// +kubebuilder:validation:MaxItems=28
+	BucketFloorsMib  []int32                        `json:"bucketFloorsMib,omitempty"`
+	BucketWantedMib  int32                          `json:"bucketWantedMib,omitempty"`
+	BucketTimeouts   int64                          `json:"bucketTimeouts,omitempty"`
+	PodTimeouts      []KuraInstanceMemoryPodCounter `json:"podTimeouts,omitempty"`
+	ScheduleCapMib   int32                          `json:"scheduleCapMib,omitempty"`
+	ScheduleCapSetAt *metav1.Time                   `json:"scheduleCapSetAt,omitempty"`
+}
+
+// KuraInstanceMemoryPodCounter is a pod's last observed
+// floor_pool_admission_timeouts_total.
+type KuraInstanceMemoryPodCounter struct {
+	Pod      string `json:"pod"`
+	Timeouts int64  `json:"timeouts"`
+}
+
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
 // +kubebuilder:resource:path=kurainstances,scope=Namespaced,shortName=kura
@@ -412,52 +504,4 @@ type KuraInstanceList struct {
 
 func init() {
 	SchemeBuilder.Register(&KuraInstance{}, &KuraInstanceList{})
-}
-
-// ReplicaRecoveryRequest is an operator declaration, never inferred from NodeReady
-// or a missing Node. FenceEvidence must identify a verified power/storage fence.
-// The old host must remain fenced until its obsolete pod is removed locally.
-type ReplicaRecoveryRequest struct {
-	ID            string `json:"id"`
-	PodName       string `json:"podName"`
-	PodUID        string `json:"podUID"`
-	PVCUID        string `json:"pvcUID"`
-	PVUID         string `json:"pvUID"`
-	HostName      string `json:"hostName"`
-	FenceEvidence string `json:"fenceEvidence"`
-}
-
-type ReplicaRecoveryStatus struct {
-	// TargetPodUID records the exact original or unscheduled replacement pod to delete.
-	TargetPodUID      string                 `json:"targetPodUID,omitempty"`
-	SourceIncarnation string                 `json:"sourceIncarnation"`
-	Request           ReplicaRecoveryRequest `json:"request"`
-	Phase             string                 `json:"phase"`
-	SourcePod         string                 `json:"sourcePod"`
-	SourceUID         string                 `json:"sourceUID"`
-	PVCName           string                 `json:"pvcName"`
-	PVName            string                 `json:"pvName"`
-	StartedAt         string                 `json:"startedAt"`
-	VerifiedAt        string                 `json:"verifiedAt,omitempty"`
-	Message           string                 `json:"message,omitempty"`
-}
-
-// PrimaryPromotionRequest records positive external fencing of an exact old
-// holder. A timeout, Node deletion or a Service change is not fencing evidence.
-type PrimaryPromotionRequest struct {
-	PreviousEpoch       uint64 `json:"previousEpoch"`
-	PreviousPodUID      string `json:"previousPodUID"`
-	PreviousIncarnation string `json:"previousIncarnation"`
-	PreviousHost        string `json:"previousHost"`
-	FenceEvidence       string `json:"fenceEvidence"`
-	PodName             string `json:"podName"`
-	PodUID              string `json:"podUID"`
-	Incarnation         string `json:"incarnation"`
-}
-
-type PlannedHandoverRequest struct {
-	ID          string `json:"id"`
-	PodName     string `json:"podName"`
-	PodUID      string `json:"podUID"`
-	Incarnation string `json:"incarnation"`
 }

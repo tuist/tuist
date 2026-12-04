@@ -213,6 +213,14 @@ macminiEgress:
     # Off by default: it widens what these proxies will forward to, so an env
     # with no rack hardware should not carry it.
     acceptRoutes: false
+  # Namespaces whose Pods may not reach the egress proxies (a Cilium
+  # ingressDeny on the proxy Pods): the ones running account workloads, where
+  # a leaked tuist-diag key and certificate would otherwise reach a Mac
+  # mini's sshd without the orb SSH tunnel. Needs Cilium.
+  denyFromNamespaces:
+    - tuist-amp-orbs
+    - tuist-runners
+    - tuist-sandboxes
   # Per-mini ExternalName Services. The standard path is to leave
   # this list empty: the CAPI provider's
   # ScalewayAppleSiliconMachine reconciler materialises one

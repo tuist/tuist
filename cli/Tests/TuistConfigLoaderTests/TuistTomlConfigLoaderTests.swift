@@ -223,6 +223,10 @@ struct TuistTomlConfigLoaderTests {
             [workspace.metadata.tuist.test_insights.coverage]
             upload = true
 
+            [workspace.metadata.tuist.selective_testing]
+            strategy = "coverage"
+            tracked_files = ["tests/fixtures/**", "!tests/fixtures/README.md"]
+
             [profile.dev]
             debug = "line-tables-only"
             """,
@@ -243,6 +247,9 @@ struct TuistTomlConfigLoaderTests {
         let config = try await TuistTomlConfigLoader(fileSystem: fileSystem).loadCargoManifestConfig(at: source)
 
         #expect(config?.project == "org/workspace")
+        #expect(config?.selectiveTesting == .init(
+            strategy: "coverage", trackedFiles: ["tests/fixtures/**", "!tests/fixtures/README.md"]
+        ))
         #expect(config?.url == URL(string: "https://custom.tuist.dev")!)
         #expect(config?.testInsights?.coverage?.upload == true)
     }

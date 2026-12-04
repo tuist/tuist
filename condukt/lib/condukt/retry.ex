@@ -7,8 +7,9 @@ defmodule Condukt.Retry do
 
   - HTTP `408`, `425`, `429`, `500`, `502`, `503`, `504`
   - Streaming failures whose underlying `cause` matches the list above
-  - Stream errors whose textual reason mentions overload, rate-limit,
-    or timeout when no structured cause is available
+  - Stream errors, including raw provider messages, whose textual reason
+    mentions overload, rate-limit, timeout, or `upstream SSE stream failed`
+    when no structured cause is available
 
   Streaming calls only retry while no event has been emitted to the
   caller. Once a `:text` or `:thinking` chunk has been delivered the
@@ -126,13 +127,17 @@ defmodule Condukt.Retry do
     if transient_reason?(reason), do: :retry, else: :stop
   end
 
+  def default_classify(reason) when is_binary(reason) do
+    if transient_reason?(reason), do: :retry, else: :stop
+  end
+
   def default_classify(%ReqLLM.Error.API.Request{status: status}) when status in @retryable_statuses, do: :retry
 
   def default_classify(%ReqLLM.Error.API.Response{status: status}) when status in @retryable_statuses, do: :retry
 
   def default_classify(_), do: :stop
 
-  # Provider messages for requests whose input exceeds the context window.
+  # Provider messages for requests whose input exceeds the context window or request-byte cap.
   # Each pattern names an overflow, not a generic invalid request: output limits
   # such as "max_tokens is too large" and rate limits must not match.
   @context_overflow_patterns [
@@ -144,6 +149,8 @@ defmodule Condukt.Retry do
     ~r/exceeds the context window/i,
     # OpenAI error code, also used by OpenAI-compatible providers
     ~r/context_length_exceeded/i,
+    # OpenCode Go reports its request-byte cap as HTTP 400.
+    ~r/decoded body exceeds \d+ bytes/i,
     # OpenAI Chat Completions, OpenRouter, vLLM: "This model's maximum context length is 128000 tokens"
     ~r/maximum context length is \d+/i,
     # LiteLLM and OpenAI-compatible servers: "exceeds model's maximum context length (262144)"
@@ -164,12 +171,12 @@ defmodule Condukt.Retry do
 
   @doc """
   Returns `true` when a provider rejected a request because its input exceeds
-  the model's context window.
+  the model's context window or a known request-byte cap.
 
   Native sessions with a compactor compact and retry such a request once. A
   provider error matches when it has HTTP status `413`, or status `400` (or
-  none, for stream failures) together with a known context-length message or
-  error code from Anthropic, OpenAI, Google, Amazon Bedrock, xAI, Groq,
+  none, for stream failures) together with a known context-length or request-byte
+  limit message or error code from Anthropic, OpenAI, Google, Amazon Bedrock, xAI, Groq,
   Mistral, or an OpenAI-compatible server. A stream that fails with an error
   event, such as OpenAI's `response.failed`, matches on its message. Only the
   provider's error message, code, and type are inspected, never the request
@@ -215,7 +222,7 @@ defmodule Condukt.Retry do
   defp response_strings(_body), do: []
 
   defp transient_reason?(reason) do
-    needles = ["overloaded", "rate limit", "timeout", "timed out", " 503", " 504", " 429"]
+    needles = ["overloaded", "rate limit", "timeout", "timed out", " 503", " 504", " 429", "upstream sse stream failed"]
     downcased = String.downcase(reason)
     Enum.any?(needles, &String.contains?(downcased, &1))
   end

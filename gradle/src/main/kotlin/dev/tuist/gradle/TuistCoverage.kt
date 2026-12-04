@@ -5,9 +5,11 @@ import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.logging.Logging
+import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.compile.AbstractCompile
 import org.gradle.api.tasks.testing.Test
 import org.gradle.process.CommandLineArgumentProvider
 import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
@@ -33,6 +35,9 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.TreeMap
+import java.util.concurrent.Callable
+import java.util.jar.Manifest
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import javax.inject.Inject
 
@@ -47,6 +52,14 @@ open class CoverageExtension {
      * unless the `TUIST_TEST_COVERAGE` environment variable turns it on.
      */
     var enabled: Boolean? = null
+
+    /**
+     * Whether the code the Gradle TestKit builds of a test run counts as that test's coverage.
+     * When null (default), it does on Gradle 9.7 and later, which run a TestKit build with a Java
+     * agent under the configuration cache; earlier versions fail such a build, so their TestKit
+     * builds are never given the agent. Set `false` to leave TestKit builds out.
+     */
+    var testKit: Boolean? = null
 }
 
 internal object CoverageSettings {
@@ -80,7 +93,7 @@ enum class CoverageTaskOutcome {
     /** Its actions ran, whether its tests passed or failed. */
     EXECUTED,
 
-    /** Up to date, or loaded from the build cache: its tests did not run, and its outputs, the execution data included, are those of the run that executed it. */
+    /** Up to date, or loaded from the build cache: its tests did not run in this build. */
     RESTORED,
 
     /** It had no test classes. */
@@ -112,13 +125,144 @@ abstract class CoverageListenerArguments : CommandLineArgumentProvider {
     @get:Internal
     abstract val directory: DirectoryProperty
 
-    override fun asArguments(): Iterable<String> = listOf(
+    /** Whether TestKit builds may get the agent: turned on, and a Gradle that runs them with one. It changes only evidence, local state. */
+    @get:Internal
+    abstract val testKit: Property<Boolean>
+
+    /** The test task's runtime classpath, which tells whether its tests use TestKit. */
+    @get:Internal
+    abstract val testRuntime: ConfigurableFileCollection
+
+    /** The test task's classes, read for the `org.gradle.jvmargs` its tests give their TestKit builds. */
+    @get:Internal
+    abstract val testClasses: ConfigurableFileCollection
+
+    /** Whether the test task sets the test JVM's `org.gradle.jvmargs`, to which the agent is appended. */
+    @get:Internal
+    abstract val ownJvmArguments: Property<Boolean>
+
+    /** Whether the test task leaves TestKit builds out with its `tuist.coverage.testkit=false` system property. */
+    @get:Internal
+    abstract val optedOut: Property<Boolean>
+
+    @get:Internal
+    abstract val taskPath: Property<String>
+
+    @Transient
+    private var capturing: Boolean? = null
+
+    override fun asArguments(): Iterable<String> = listOfNotNull(
         "-javaagent:${listener.singleFile.absolutePath}",
-        "-D$EVIDENCE_DIRECTORY_PROPERTY=${directory.get().asFile.absolutePath}"
+        "-D$EVIDENCE_DIRECTORY_PROPERTY=${directory.get().asFile.absolutePath}",
+        "-D$TEST_KIT_SUPPORTED_PROPERTY=true".takeIf { capturesTestKit() }
     )
+
+    /**
+     * Whether the TestKit builds of the task's tests get the agent. The agent reaches them through
+     * the test JVM's `org.gradle.jvmargs`, which takes the place of a TestKit build's own: Gradle
+     * reads one value, and a system property of the JVM that starts the build wins over the
+     * build's `gradle.properties`. So tests that set it for their builds keep it, and run their
+     * builds without the agent, unless the test task sets it, which the agent is appended to.
+     */
+    fun capturesTestKit(): Boolean = capturing ?: decideTestKit().also { capturing = it }
+
+    private fun decideTestKit(): Boolean {
+        if (!testKit.getOrElse(false) || optedOut.getOrElse(false)) return false
+        val classpath = testRuntime.files
+        if (classpath.none { it.name.startsWith("gradle-test-kit") }) return false
+        if (ownJvmArguments.getOrElse(false)) return true
+        val pluginClasses = TestTaskCoverage.pluginUnderTestClasspath(classpath).toSet()
+        val declared = TestKitJvmArguments.declared((testClasses.files + classpath.filter { it.isDirectory }) - pluginClasses)
+            ?: return true
+        Logging.getLogger(CoverageListenerArguments::class.java).warn(testKitWarning(taskPath.get(), declared))
+        return false
+    }
 
     companion object {
         const val EVIDENCE_DIRECTORY_PROPERTY = "tuist.coverage.evidence.dir"
+
+        /** Set by the plugin; a test task leaves TestKit builds out with `systemProperty("tuist.coverage.testkit", "false")`. */
+        const val TEST_KIT_SUPPORTED_PROPERTY = "tuist.coverage.testkit.supported"
+
+        const val TEST_KIT_PROPERTY = "tuist.coverage.testkit"
+
+        /**
+         * Why the TestKit builds of [taskPath] run without the agent, and the test task setting
+         * that records them: the [values] its tests give `org.gradle.jvmargs`, set on the task.
+         */
+        fun testKitWarning(taskPath: String, values: List<String>): String {
+            val name = taskPath.substringAfterLast(':')
+            val project = taskPath.substringBeforeLast(':').ifEmpty { ":" }
+            val script = if (project == ":") "the root project's build script" else "the build script of $project"
+            val value = values.joinToString(" ").ifEmpty { "<the arguments your tests set>" }
+            return """
+                |Tuist: Coverage leaves out the code that the Gradle TestKit builds of $taskPath run.
+                |Its tests set org.gradle.jvmargs for those builds ($value), and coverage passes its agent to TestKit builds through the same property, which would replace yours.
+                |To record that code, set the same arguments on the test task in $script, and the agent is added to them:
+                |    tasks.named<Test>("$name") {
+                |        systemProperty("org.gradle.jvmargs", "$value")
+                |    }
+                |To leave TestKit builds out without this warning, set coverage { testKit = false } in settings.gradle.kts.
+            """.trimMargin()
+        }
+
+        /** The first Gradle that runs a TestKit build with a third-party Java agent under the configuration cache. */
+        val TEST_KIT_MINIMUM_GRADLE: org.gradle.util.GradleVersion = org.gradle.util.GradleVersion.version("9.7")
+
+        /**
+         * TestKit runs the Gradle of the build that runs the tests, unless a test names another
+         * with `withGradleVersion`, so that build's version decides.
+         */
+        fun testKitSupported(enabled: Boolean, gradle: org.gradle.util.GradleVersion = org.gradle.util.GradleVersion.current()): Boolean =
+            enabled && gradle.baseVersion >= TEST_KIT_MINIMUM_GRADLE
+    }
+}
+
+/**
+ * The `org.gradle.jvmargs` a test task's tests give their TestKit builds, found in its classes and
+ * resources: a `gradle.properties` line, or a string constant a test writes one from.
+ */
+internal object TestKitJvmArguments {
+    private val key = "org.gradle.jvmargs".toByteArray()
+
+    /** The values set after the property's name, or null when no file names it. */
+    fun declared(roots: Collection<File>): List<String>? {
+        var mentioned = false
+        val values = linkedSetOf<String>()
+        for (root in roots.filter { it.isDirectory }) {
+            for (file in root.walkTopDown().filter { it.isFile }) {
+                val bytes = try {
+                    file.readBytes()
+                } catch (_: Exception) {
+                    continue
+                }
+                var index = indexOf(bytes, 0)
+                while (index >= 0) {
+                    mentioned = true
+                    value(bytes, index + key.size)?.let(values::add)
+                    index = indexOf(bytes, index + key.size)
+                }
+            }
+        }
+        return if (mentioned) values.toList() else null
+    }
+
+    // The text after `=` (or `:`) up to the line's end or the end of the string constant.
+    private fun value(bytes: ByteArray, start: Int): String? {
+        var index = start
+        while (index < bytes.size && (bytes[index] == ' '.code.toByte() || bytes[index] == '\t'.code.toByte())) index++
+        if (index >= bytes.size || (bytes[index] != '='.code.toByte() && bytes[index] != ':'.code.toByte())) return null
+        val begin = ++index
+        while (index < bytes.size && bytes[index] in 0x20..0x7E && bytes[index] != '"'.code.toByte() && bytes[index] != '\\'.code.toByte()) index++
+        return String(bytes, begin, index - begin, Charsets.US_ASCII).trim().ifEmpty { null }
+    }
+
+    private fun indexOf(bytes: ByteArray, from: Int): Int {
+        outer@ for (index in from..bytes.size - key.size) {
+            for (offset in key.indices) if (bytes[index + offset] != key[offset]) continue@outer
+            return index
+        }
+        return -1
     }
 }
 
@@ -165,11 +309,31 @@ internal object TestTaskCoverage {
         project.pluginManager.withPlugin("java-base") { project.pluginManager.apply("jacoco") }
     }
 
+    /**
+     * Records the source files each compile task (Java, Groovy, Scala, Kotlin, Android's) compiles
+     * into its output directories, so a class maps to the file it was compiled from even when
+     * another file shares its package and name, such as a test copy of a main class. Recorded in
+     * `onlyIf`, so compilations that are up to date or come from the build cache count too.
+     */
+    fun recordCompilations(project: Project, insights: Provider<TuistTestInsightsService>) {
+        project.tasks.configureEach {
+            if (this !is AbstractCompile && !javaClass.name.startsWith("org.jetbrains.kotlin.gradle.tasks.KotlinCompile")) return@configureEach
+            val sources = inputs.sourceFiles
+            val outputs = outputs.files
+            usesService(insights)
+            onlyIf {
+                insights.get().registerCompilation(outputs.files, sources.files)
+                true
+            }
+        }
+    }
+
     fun configure(
         task: Test,
         project: Project,
         module: String,
-        insights: Provider<TuistTestInsightsService>
+        insights: Provider<TuistTestInsightsService>,
+        testKit: Boolean = true
     ) {
         val listenerJar = CoverageListenerJar.file(project.gradle.gradleUserHomeDir)
         val evidenceDirectory = project.layout.buildDirectory.dir("tuist/coverage/${task.name}")
@@ -180,12 +344,20 @@ internal object TestTaskCoverage {
         val taskPath = task.path
 
         task.localState.register(evidenceDirectory)
-        if (listenerJar != null) {
-            CoverageListenerJar.ensure(listenerJar)
-            val arguments = project.objects.newInstance(CoverageListenerArguments::class.java)
-            arguments.listener.from(listenerJar)
-            arguments.directory.set(evidenceDirectory)
-            task.jvmArgumentProviders.add(arguments)
+        val arguments = listenerJar?.let {
+            CoverageListenerJar.ensure(it)
+            project.objects.newInstance(CoverageListenerArguments::class.java).apply {
+                listener.from(it)
+                directory.set(evidenceDirectory)
+                this.testKit.set(CoverageListenerArguments.testKitSupported(testKit))
+                // Read when used: the `java` plugin sets the task's classpath after this runs.
+                testRuntime.from(Callable { task.classpath })
+                testClasses.from(Callable { task.testClassesDirs })
+                ownJvmArguments.set(project.provider { task.systemProperties.containsKey("org.gradle.jvmargs") })
+                optedOut.set(project.provider { task.systemProperties[CoverageListenerArguments.TEST_KIT_PROPERTY]?.toString().equals("false", ignoreCase = true) })
+                this.taskPath.set(task.path)
+                task.jvmArgumentProviders.add(this)
+            }
         }
 
         // Evaluated before Gradle decides whether to execute the task or restore its outputs, so
@@ -207,9 +379,147 @@ internal object TestTaskCoverage {
             )
             true
         }
+        val projectDirectory = project.projectDir
+        val jacocoExtension: Provider<JacocoTaskExtension> = project.provider {
+            task.extensions.findByType(JacocoTaskExtension::class.java)
+        }
         task.doFirst {
             evidenceDirectory.get().asFile.deleteRecursively()
+            val classpath = (this as Test).classpath.files
+            // The plugin under test's classes run only in the TestKit builds, so they are measured
+            // only when those builds get the agent; otherwise they would read as never run.
+            val pluginClasses = if (arguments?.capturesTestKit() == true) pluginUnderTestClasspath(classpath) else emptyList()
+            if (pluginClasses.isNotEmpty()) insights.get().addCoverageClasspath(taskPath, pluginClasses)
+            // Once the classes exist, before the test JVM starts. The patterns follow from the
+            // classpath, which is already an input, so leaving them out of the cache key is safe.
+            val jacoco = jacocoExtension.orNull
+            // Java 9 and later read arguments from a file, so the agent's options can be any length
+            // when the agent's argument can be found to move it there.
+            val agent = jvmArgumentProviders.indexOfFirst { (it as? org.gradle.api.Named)?.name == "jacocoAgent" }
+            val argumentFile = javaVersion.isJava9Compatible && agent >= 0
+            if (jacoco != null && jacoco.isEnabled && jacoco.includes.isNullOrEmpty()) {
+                repositoryIncludes(projectDirectory, classpath + pluginClasses, if (argumentFile) Int.MAX_VALUE else MAX_AGENT_ARGUMENT_LENGTH)
+                    .takeIf { it.isNotEmpty() }?.let { jacoco.includes = it }
+            }
+            if (argumentFile) moveLongJacocoArgumentToFile(this, agent)
         }
+    }
+
+    /**
+     * Passes the JaCoCo agent's argument to the test JVM as an argument file (`@file`) when it is
+     * too long for the command line: Linux refuses an argument past 128 KiB and Windows a command
+     * line past 32 KiB, and many `includes` easily get there. The JaCoCo plugin adds the argument
+     * through the provider named `jacocoAgent`, at [index].
+     */
+    private fun moveLongJacocoArgumentToFile(task: Test, index: Int) {
+        val providers = task.jvmArgumentProviders
+        val argument = providers[index].asArguments().singleOrNull() ?: return
+        if (argument.length <= MAX_AGENT_ARGUMENT_LENGTH) return
+        // Inside quotes, an argument file reads `\` as an escape.
+        val file = File(task.temporaryDir, "jacoco-agent.args")
+        file.writeText("\"" + argument.replace("\\", "\\\\").replace("\"", "\\\"") + "\"\n")
+        val path = file.absolutePath
+        providers[index] = CommandLineArgumentProvider { listOf("@$path") }
+    }
+
+    /**
+     * JaCoCo `includes` patterns for the packages of the repository's own classes on [classpath],
+     * so the agent instruments neither dependencies nor the JDK, Gradle and test frameworks, whose
+     * coverage is never reported. Empty outside a Git checkout, which instruments everything.
+     * `a.b.*` also matches `a.b.c`, so a package a dependency on [classpath] has classes in, or
+     * under, is named class by class instead: a stand-in such as `android.content.Intent` then
+     * instruments that one class, not the whole framework package Robolectric loads. Past
+     * [maxLength], for an agent argument that cannot go into an argument file, such a package is
+     * named whole when the repository has at least as many classes in and under it as its
+     * dependencies (Hilt's `hilt_aggregated_deps`, not `android.content`), and failing that,
+     * nothing is.
+     */
+    fun repositoryIncludes(directory: File, classpath: Collection<File>, maxLength: Int = Int.MAX_VALUE): List<String> {
+        val root = generateSequence(directory.absoluteFile) { it.parentFile }.firstOrNull { File(it, ".git").exists() }
+            ?: return emptyList()
+        val repository = CoverageRepository(root, emptyList()) { emptyMap() }
+        val (own, dependencies) = classpath.partition(repository::isOwnOutput)
+        val classNames = own.flatMap(::classNames).filter { !it.startsWith("META-INF/") && !it.endsWith("module-info") }.distinct()
+        val byPackage = classNames.groupBy { it.substringBeforeLast('/', "") }
+        // Classes in and under each package: `name.*` reaches a dependency class exactly when
+        // `name` has dependency classes.
+        fun MutableMap<String, Int>.add(name: String, count: Int) {
+            for (it in generateSequence(name) { it.substringBeforeLast('/', "").takeIf(String::isNotEmpty) }) merge(it, count, Int::plus)
+        }
+        val reached = HashMap<String, Int>()
+        for (dependency in dependencies) {
+            for ((name, count) in packagesOf(dependency)) reached.add(name, count)
+        }
+        val ownClasses = HashMap<String, Int>()
+        for ((name, members) in byPackage) ownClasses.add(name, members.size)
+        fun patterns(wildcardSafe: (String) -> Boolean): List<String> {
+            val patterns = mutableListOf<String>()
+            for ((name, members) in byPackage) {
+                val covered = generateSequence(name.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }
+                    .takeWhile { it.isNotEmpty() }
+                    .any { it in byPackage && wildcardSafe(it) }
+                when {
+                    covered -> {}
+                    name.isNotEmpty() && wildcardSafe(name) -> patterns += "${name.replace('/', '.')}.*"
+                    else -> members.mapTo(patterns) { it.replace('/', '.') }
+                }
+            }
+            return patterns.sorted()
+        }
+        fun List<String>.fits() = sumOf { it.length + 1 } <= maxLength
+        // Instrumenting a dependency's classes in a shared package costs execution data, not
+        // correctness, and without patterns everything is instrumented.
+        return patterns { it !in reached }.takeIf { it.fits() }
+            ?: patterns { (ownClasses[it] ?: 0) >= (reached[it] ?: 0) }.takeIf { it.fits() }
+            ?: emptyList()
+    }
+
+    /** Below Linux's 128 KiB limit on one argument and Windows' 32 KiB command line. */
+    private const val MAX_AGENT_ARGUMENT_LENGTH = 16 * 1024
+
+    /**
+     * The classpath Gradle TestKit's `withPluginClasspath()` injects into the builds a test task's
+     * tests run, which the `java-gradle-plugin` lists in `plugin-under-test-metadata.properties`
+     * on the test classpath: the listener's TestKit daemons run that code, which a separate test
+     * source set may not have on its own classpath.
+     */
+    fun pluginUnderTestClasspath(classpath: Collection<File>): List<File> =
+        classpath.asSequence()
+            .map { File(it, "plugin-under-test-metadata.properties") }
+            .filter { it.isFile }
+            .flatMap { metadata ->
+                val properties = java.util.Properties()
+                try {
+                    metadata.inputStream().use(properties::load)
+                } catch (_: Exception) {
+                    return@flatMap emptySequence()
+                }
+                properties.getProperty("implementation-classpath").orEmpty().split(File.pathSeparator).asSequence()
+            }
+            .filter { it.isNotEmpty() }
+            .map(::File)
+            .filter { it !in classpath }
+            .distinct()
+            .toList()
+
+    private fun classNames(entry: File): List<String> = when {
+        entry.isDirectory -> entry.walkTopDown().filter { it.isFile && it.name.endsWith(".class") }
+            .map { it.relativeTo(entry).invariantSeparatorsPath.removeSuffix(".class") }.toList()
+        entry.isFile && entry.name.endsWith(".jar") -> try {
+            ZipFile(entry).use { zip -> ClassIndex.jarClasses(zip).map { it.first }.toList() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        else -> emptyList()
+    }
+
+    /** A dependency jar's packages and their class counts, read once per daemon while the jar is unchanged: test tasks share most of them. */
+    private val jarPackages = java.util.concurrent.ConcurrentHashMap<Triple<String, Long, Long>, Map<String, Int>>()
+
+    private fun packagesOf(entry: File): Map<String, Int> {
+        fun read() = classNames(entry).filter { !it.startsWith("META-INF/") }.groupingBy { it.substringBeforeLast('/', "") }.eachCount()
+        if (!entry.isFile) return read()
+        return jarPackages.getOrPut(Triple(entry.absolutePath, entry.length(), entry.lastModified())) { read() }
     }
 }
 
@@ -243,20 +553,33 @@ data class CoverageFunctionPayload(
     @SerializedName("executable_lines") val executableLines: Int
 )
 
+/** Uploaded evidence names its `storage_key` instead of carrying `paths` and `scopes`. */
 data class CoverageEvidencePayload(
-    val paths: List<String>,
-    val scopes: List<CoverageEvidenceScope>,
+    val paths: List<String>?,
+    val scopes: List<CoverageEvidenceScope>?,
     @SerializedName("overlapped_tests") val overlappedTests: List<CoverageOverlappedTest>,
-    val status: String
+    val status: String,
+    @SerializedName("storage_key") val storageKey: String? = null
 )
 
+/** `lines` is null when the evidence is too large for the report's body with them. */
 data class CoverageEvidenceScope(
     val kind: String,
     val module: String,
     val suite: String,
     val name: String,
     val files: List<Int>,
-    val lines: List<List<Int>>
+    val lines: List<List<Int>>?
+)
+
+/** An uploaded evidence line: an inline scope that names its files by path. */
+private data class CoverageEvidenceUploadScope(
+    val kind: String,
+    val module: String,
+    val suite: String,
+    val name: String,
+    val files: List<String>,
+    val lines: List<List<Int>>?
 )
 
 data class CoverageOverlappedTest(val module: String, val suite: String, val name: String)
@@ -266,7 +589,9 @@ data class CoverageResult(
     val coverage: CoveragePayload,
     val evidence: CoverageEvidencePayload?,
     val onlyTestIdentifiers: List<String>?,
-    val skipTestIdentifiers: List<String>?
+    val skipTestIdentifiers: List<String>?,
+    /** Why the coverage is partial, empty when it isn't. */
+    val partialReasons: List<String> = emptyList()
 )
 
 /** A test the run executed, by module, class and name, as test insights reports it. */
@@ -276,12 +601,13 @@ data class CoverageExecutedTest(val module: String, val suite: String?, val name
 
 /**
  * Turns the test tasks of one build into the run's coverage: the `run` scope from the JaCoCo
- * execution data of every test task that executed or was restored, `target`, `suite` and `test`
- * evidence from the tasks that executed, and what the run left out.
+ * execution data of every test task that executed, `suite` and `test` evidence from those tasks,
+ * and what the run left out. What a test JVM ran outside every test class, or while tests
+ * overlapped, is in no scope.
  *
- * A restored task's execution data is that of the run that executed it on the same inputs, its
- * classes included, so it counts as measured. Its evidence describes tests this run did not
- * execute and is not reported again: the run that executed them reported it.
+ * A restored task (up to date or from the build cache) ran no test in this run, so its project
+ * is left out, as `-x` leaves it out, and the run is partial: its tests are carried from the
+ * evidence of the run that executed them.
  */
 internal class GradleCoverage(
     private val repository: CoverageRepository,
@@ -289,31 +615,44 @@ internal class GradleCoverage(
     private val moduleDirectories: Map<String, String>,
     private val records: Collection<CoverageTaskRecord>,
     private val outcomes: Map<String, CoverageTaskOutcome>,
+    /** The source files each compile task compiled into each of its output directories. */
+    private val compiledSources: Map<File, Set<File>>,
     /** Every test task of the build and its module; null when the build cannot know them (Isolated Projects, configuration on demand). */
     private val testTasks: Map<String, String>?,
     private val excludedTaskNames: Collection<String>,
     private val executedTests: List<CoverageExecutedTest>,
     private val modulesWithFailures: Set<String>,
-    private val sharded: Boolean
+    private val sharded: Boolean,
+    /** What coverage-based test selection skipped: `Module` and `Module/Suite/test` identifiers. */
+    private val selectionSkips: List<String> = emptyList()
 ) {
     private val logger = Logging.getLogger(GradleCoverage::class.java)
 
     fun build(): CoverageResult {
-        val measured = records.filter { outcomes[it.taskPath] in setOf(CoverageTaskOutcome.EXECUTED, CoverageTaskOutcome.RESTORED) }
-        val executed = measured.filter { outcomes[it.taskPath] == CoverageTaskOutcome.EXECUTED }
+        // A test task restored from the build cache, or up to date, ran no test in this run, so it
+        // is left out like one `-x` excluded: its project is named as skipped and its tests are
+        // carried from their evidence. Its restored execution data is not measured.
+        val measured = records.filter { outcomes[it.taskPath] == CoverageTaskOutcome.EXECUTED }
         val testsByModule = executedTests.groupBy { it.module }
         val unexplained = mutableListOf<String>()
+        val restored = records.filter { outcomes[it.taskPath] == CoverageTaskOutcome.RESTORED }
+        val executedModules = measured.map { it.module }.toSet()
+        val (restoredAlongside, restoredModules) = restored.partition { it.module in executedModules }
+        for (record in restoredAlongside) {
+            unexplained += "${record.taskPath} was restored while other tests of ${record.module} ran"
+        }
 
         val testRoots = measured.flatMap { it.testClassesDirs }.map { it.absoluteFile }.toSet()
         val classes = ClassIndex(measured.flatMap { it.classpath }.filter(repository::isOwnOutput).distinct())
-        val analysis = ClassAnalysis(classes, repository, moduleDirectories, testRoots)
+        val compiled = compiledSources.mapValues { (_, sources) -> sources.mapNotNull(repository::relative).toSet() }
+        val analysis = ClassAnalysis(classes, repository, moduleDirectories, testRoots, compiled, measured.flatMap { it.classpath }.distinct())
 
         val runStore = ExecutionDataStore()
         for (record in measured) {
             val exec = record.execFile
             when {
                 exec == null -> {
-                    if (outcomes[record.taskPath] == CoverageTaskOutcome.RESTORED || testsByModule[record.module].orEmpty().isNotEmpty()) {
+                    if (testsByModule[record.module].orEmpty().isNotEmpty()) {
                         unexplained += "${record.taskPath} ran its tests without JaCoCo"
                     }
                 }
@@ -322,7 +661,10 @@ internal class GradleCoverage(
         }
         val files = analysis.measure(runStore)
         if (analysis.mismatchedClasses.isNotEmpty()) {
-            unexplained += "the execution data of ${analysis.mismatchedClasses.size} class(es) does not match the classes on the test classpath"
+            val names = analysis.mismatchedClasses.take(MISMATCHES_NAMED).joinToString(", ") { it.replace('/', '.') }
+            val more = analysis.mismatchedClasses.size - MISMATCHES_NAMED
+            unexplained += "the execution data of ${analysis.mismatchedClasses.size} class(es) does not match the classes on the test classpath: " +
+                names + if (more > 0) " and $more more" else ""
         }
         if (analysis.unreadableClasses.isNotEmpty()) {
             unexplained += "${analysis.unreadableClasses.size} class(es) could not be analyzed"
@@ -330,11 +672,6 @@ internal class GradleCoverage(
 
         val narrowed = measured.filter { it.commandLineFilters.isNotEmpty() }.map { it.module }.toSet()
         for (record in measured) {
-            if (record.commandLineFilters.isNotEmpty() && outcomes[record.taskPath] == CoverageTaskOutcome.RESTORED &&
-                executed.none { it.module == record.module }
-            ) {
-                unexplained += "${record.taskPath} was restored with --tests filters, so which tests it ran is unknown"
-            }
             if (record.failFast && record.module in modulesWithFailures) {
                 unexplained += "${record.taskPath} stopped at its first failure"
             }
@@ -352,7 +689,8 @@ internal class GradleCoverage(
             testTasks.entries.groupBy({ it.value }, { it.key }).filterKeys { it !in ranModules }
         }
         val (excluded, unselected) = leftOut.entries.partition { (_, paths) -> paths.all(::isExcluded) }
-        val skipIdentifiers = excluded.map { it.key }.sorted()
+        val restoredSkips = restoredModules.map { it.module }.distinct().sorted()
+        val skipIdentifiers = (excluded.map { it.key } + restoredSkips + selectionSkips).distinct().sorted()
 
         val onlyIdentifiers = if (narrowed.isNotEmpty() || unselected.isNotEmpty()) {
             measured.map { it.module }.distinct().sorted().flatMap { module ->
@@ -366,8 +704,14 @@ internal class GradleCoverage(
             emptyList()
         }
 
-        unexplained.forEach { logger.info("Tuist: The run's coverage is partial: $it.") }
-        val partial = unexplained.isNotEmpty() || narrowed.isNotEmpty() || unselected.isNotEmpty() || excluded.isNotEmpty()
+        val reasons = unexplained +
+            narrowed.sorted().map { "--tests narrowed the tests of $it" } +
+            unselected.sortedBy { it.key }.map { (module, paths) -> "the build did not run the tests of $module (${paths.sorted().joinToString(", ")})" } +
+            excluded.sortedBy { it.key }.map { "-x excluded the tests of ${it.key}" } +
+            restoredSkips.map { "the tests of $it were restored from the build cache or up to date, so they did not run" }
+        if (reasons.isNotEmpty()) logger.warn("Tuist: The run's coverage is partial: ${reasons.joinToString("; ")}.")
+        // Coverage-based test selection skips tests on purpose, so it makes the run partial without a warning.
+        val partial = reasons.isNotEmpty() || selectionSkips.isNotEmpty()
 
         return CoverageResult(
             coverage = CoveragePayload(
@@ -376,9 +720,10 @@ internal class GradleCoverage(
                 partial = partial,
                 files = repository.payload(files)
             ),
-            evidence = evidence(executed, analysis),
+            evidence = evidence(measured, analysis),
             onlyTestIdentifiers = onlyIdentifiers.takeIf { it.isNotEmpty() },
-            skipTestIdentifiers = skipIdentifiers.takeIf { it.isNotEmpty() }
+            skipTestIdentifiers = skipIdentifiers.takeIf { it.isNotEmpty() },
+            partialReasons = reasons
         )
     }
 
@@ -395,10 +740,6 @@ internal class GradleCoverage(
         var failed = false
 
         for ((module, moduleRecords) in withAgent.groupBy { it.module }) {
-            val target = ExecutionDataStore()
-            moduleRecords.forEach { readExecutionData(it.execFile!!.readBytes(), target) }
-            scopes += CoverageScopeKey("target", module, "", "") to analysis.executed(target)
-
             val segments = LinkedHashMap<CoverageScopeKey, ExecutionDataStore>()
             for (record in moduleRecords) {
                 val files = record.evidenceDirectory.listFiles { file -> file.name.endsWith(".evidence") }.orEmpty().sortedBy { it.name }
@@ -422,7 +763,6 @@ internal class GradleCoverage(
             segments.forEach { (key, store) -> scopes += key to analysis.executed(store) }
         }
 
-        val testScoped = scopes.any { it.first.kind != "target" }
         val paths = scopes.flatMap { it.second.keys }.distinct().sorted()
         val index = paths.withIndex().associate { it.value to it.index }
         return CoverageEvidencePayload(
@@ -444,13 +784,16 @@ internal class GradleCoverage(
             },
             status = when {
                 failed -> "failed"
-                testScoped -> "collected"
+                scopes.isNotEmpty() -> "collected"
                 else -> "not_linked"
             }
         )
     }
 
     companion object {
+        /** How many mismatched classes the partial reason names. */
+        private const val MISMATCHES_NAMED = 10
+
         /**
          * A test identifier as the server parses it (`Module`, `Module/Suite/test`), each part
          * percent-encoded where it holds a `/` or a `%`, as parameterized test names can.
@@ -540,9 +883,7 @@ internal class ClassIndex(roots: List<File>) {
                 }
                 root.isFile && root.name.endsWith(".jar") -> try {
                     ZipFile(root).use { zip ->
-                        zip.entries().asSequence()
-                            .filter { !it.isDirectory && it.name.endsWith(".class") && !it.name.startsWith("META-INF/") }
-                            .forEach { add(root, it.name.removeSuffix(".class"), zip.getInputStream(it).use(InputStream::readBytes)) }
+                        jarClasses(zip).forEach { (name, entry) -> add(root, name, zip.getInputStream(entry).use(InputStream::readBytes)) }
                     }
                 } catch (_: Exception) {
                     // Not a readable jar: nothing of it is measured.
@@ -550,6 +891,29 @@ internal class ClassIndex(roots: List<File>) {
             }
         }
         byName = entries
+    }
+
+    companion object {
+        private val versioned = Regex("META-INF/versions/\\d+/(.+)")
+
+        /**
+         * A jar's class files by class name. Other `META-INF/` entries are not loaded as classes,
+         * except a multi-release jar's `META-INF/versions/N/` ones: a JVM of release N or later
+         * loads one instead of the root's class of that name, so each is another class of its name.
+         */
+        fun jarClasses(zip: ZipFile): Sequence<Pair<String, ZipEntry>> {
+            val multiRelease = zip.getEntry("META-INF/MANIFEST.MF")
+                ?.let { manifest -> zip.getInputStream(manifest).use { Manifest(it) }.mainAttributes.getValue("Multi-Release") }
+                .equals("true", ignoreCase = true)
+            return zip.entries().asSequence().filter { !it.isDirectory && it.name.endsWith(".class") }.mapNotNull { entry ->
+                val name = entry.name.removeSuffix(".class")
+                when {
+                    !name.startsWith("META-INF/") -> name
+                    multiRelease -> versioned.matchEntire(name)?.groupValues?.get(1)
+                    else -> null
+                }?.let { it to entry }
+            }
+        }
     }
 }
 
@@ -568,7 +932,11 @@ internal class ClassAnalysis(
     private val classes: ClassIndex,
     private val repository: CoverageRepository,
     private val moduleDirectories: Map<String, String>,
-    private val testRoots: Set<File>
+    private val testRoots: Set<File>,
+    /** Repository-relative source files by the absolute, normalized directory they were compiled into. */
+    private val compiledSources: Map<File, Set<String>>,
+    /** The test runtime classpath, whose other classes explain execution data under a repository class's name. */
+    private val dependencies: List<File> = emptyList()
 ) {
     val mismatchedClasses = sortedSetOf<String>()
     val unreadableClasses = sortedSetOf<String>()
@@ -577,13 +945,16 @@ internal class ClassAnalysis(
     /** Every class of the repository's classpath entries, with the lines the execution data covered. */
     fun measure(store: ExecutionDataStore): Map<String, FileCoverage> {
         val files = TreeMap<String, FileCoverage>()
+        val ids = HashMap<String, MutableSet<Long>>()
+        val productClasses = HashSet<String>()
         for ((name, entries) in classes.byName) {
             for (entry in entries) {
                 analyze(entry, store) { coverage ->
+                    ids.getOrPut(name) { HashSet() } += coverage.id
                     // Classes without a repository file, such as those Spring AOT precompiles and
                     // Spring Data defines again at runtime, count for nothing, so a mismatch there is moot.
                     val file = locate(entry, coverage) ?: return@analyze
-                    if (coverage.isNoMatch) mismatchedClasses += name
+                    if (!file.isTest) productClasses += name
                     val measured = files.getOrPut(file.path) { file }
                     for (line in coverage.firstLine..coverage.lastLine) {
                         if (coverage.firstLine <= 0) break
@@ -607,7 +978,35 @@ internal class ClassAnalysis(
                 }
             }
         }
+        // Execution data is lost only when it matches none of the classes of its name: another
+        // class of that name, such as a stub module's, a test copy or a test stand-in, is simply
+        // not the one a test JVM loaded. Test code counts for nothing, so a mismatch there is moot.
+        // A dependency's class under the name of a repository stand-in (Robolectric loads the
+        // framework's own `android.*` classes, which AGP's `android.jar` lists) is that class's data.
+        val unmatched = store.contents
+            .filter { data -> data.hasHits() && data.name in productClasses && data.id !in ids[data.name].orEmpty() }
+            .map { it.name }.toSet()
+        mismatchedClasses += unmatched - inDependencies(unmatched)
         return files
+    }
+
+    private fun inDependencies(names: Set<String>): Set<String> {
+        if (names.isEmpty()) return emptySet()
+        val found = HashSet<String>()
+        for (entry in dependencies) {
+            // The repository's own classes are what the data failed to match.
+            if (repository.isOwnOutput(entry)) continue
+            when {
+                entry.isDirectory -> names.filterTo(found) { File(entry, "$it.class").isFile }
+                entry.isFile && entry.name.endsWith(".jar") -> try {
+                    ZipFile(entry).use { zip -> names.filterTo(found) { zip.getEntry("$it.class") != null } }
+                } catch (_: Exception) {
+                    // Not a readable jar: it explains nothing.
+                }
+            }
+            if (found.size == names.size) break
+        }
+        return found
     }
 
     /** The lines of each repository file that a scope's execution data covered, by path. */
@@ -656,9 +1055,21 @@ internal class ClassAnalysis(
     private fun locate(entry: ClassIndex.Entry, coverage: IClassCoverage): FileCoverage? {
         val sourceFile = coverage.sourceFileName ?: return null
         val module = owner(entry.root)
-        val path = repository.locate(coverage.packageName, sourceFile, module?.let { moduleDirectories[it] }) ?: return null
+        val path = repository.locate(coverage.packageName, sourceFile, module?.let { moduleDirectories[it] }) {
+            compiledFrom(entry, coverage.name)
+        } ?: return null
         return FileCoverage(path, module, entry.root.absoluteFile in testRoots)
     }
+
+    /**
+     * The sources of the compilation a class came from: its directory's, or for a jar, such as a
+     * project dependency's, the compile output that holds the same class file.
+     */
+    private fun compiledFrom(entry: ClassIndex.Entry, name: String): Set<String>? =
+        compiledSources[entry.root.absoluteFile.normalize()]
+            ?: compiledSources.entries.firstOrNull { (directory, _) ->
+                File(directory, "$name.class").let { it.isFile && it.readBytes().contentEquals(entry.bytes) }
+            }?.value
 
     private fun owner(root: File): String? {
         val relative = repository.relative(root) ?: return null
@@ -737,11 +1148,18 @@ internal class CoverageRepository(val root: File, sourceFiles: Collection<String
      * file's name, preferring the class's own module. Kotlin does not require a file's directory
      * to match its package, so a file the module holds only once by that name also matches.
      */
-    fun locate(packageName: String, sourceFile: String, moduleDirectory: String?): String? {
+    fun locate(packageName: String, sourceFile: String, moduleDirectory: String?, compiledFrom: () -> Set<String>? = { null }): String? {
         val candidates = byName[sourceFile] ?: return null
         val suffix = if (packageName.isEmpty()) sourceFile else "$packageName/$sourceFile"
         fun inModule(path: String) = moduleDirectory != null && (moduleDirectory.isEmpty() || path.startsWith("$moduleDirectory/"))
         val matching = candidates.filter { it == suffix || it.endsWith("/$suffix") }
+        // Several files could be the class's, such as a main class and its test copy: the
+        // compilation that produced it says which one it was.
+        if (matching.size > 1 || (matching.isEmpty() && candidates.size > 1)) {
+            compiledFrom()?.let { compiled ->
+                (matching.filter { it in compiled }.minOrNull() ?: candidates.filter { it in compiled }.singleOrNull())?.let { return it }
+            }
+        }
         matching.filter(::inModule).minOrNull()?.let { return it }
         if (matching.isNotEmpty()) return matching.min()
         return candidates.filter(::inModule).singleOrNull()
@@ -810,8 +1228,9 @@ internal class CoverageRepository(val root: File, sourceFiles: Collection<String
 }
 
 /**
- * Sends a run's coverage inline when it compresses to no more than the server's threshold, and
- * otherwise uploads it first and names the upload in the run, as the other clients do.
+ * Sends a run's coverage inline when its uncompressed size is within the server's threshold, and
+ * otherwise uploads it DEFLATE-compressed first and names the upload in the run, as the other
+ * clients do.
  */
 internal class CoverageUploader(
     private val httpClient: TuistHttpClient,
@@ -821,15 +1240,56 @@ internal class CoverageUploader(
 ) {
     private val gson = com.google.gson.Gson()
 
-    fun attach(coverage: CoveragePayload, testRunId: String, config: CacheConfiguration): CoveragePayload {
+    private var threshold: Int? = null
+
+    /**
+     * Inline when the coverage's uncompressed size is within the server's threshold and within
+     * [budget], what the report's body limit leaves it.
+     */
+    fun attach(coverage: CoveragePayload, testRunId: String, config: CacheConfiguration, budget: Long): CoveragePayload {
         val files = coverage.files ?: return coverage
-        val compressed = deflate(files.joinToString("\n") { gson.toJson(it) }.toByteArray(Charsets.UTF_8))
-        if (compressed.size <= inlineThreshold(config)) return coverage
+        val ndjson = files.joinToString("\n") { gson.toJson(it) }.toByteArray(Charsets.UTF_8)
+        // The server holds an inline run to its body limit after inflating it, and coverage
+        // compresses tenfold or more, so the inline decision reads the uncompressed size.
+        if (ndjson.size <= minOf(inlineThreshold(config).toLong(), budget)) return coverage
 
         val upload = request(config, "POST", "uploads", mapOf("test_run_id" to testRunId))
         val storageKey = upload?.get("storage_key")?.asString ?: throw java.io.IOException("the server returned no storage key")
         val uploadUrl = upload.get("upload_url")?.asString ?: throw java.io.IOException("the server returned no upload URL")
-        httpClient.retrying("Coverage upload", replaySafe = true) {
+        put("Coverage upload", uploadUrl, deflate(ndjson))
+        return coverage.copy(files = null, storageKey = storageKey)
+    }
+
+    /**
+     * Uploads the run's per-test evidence, one scope per line naming its files by path, when its
+     * uncompressed size is past the server's threshold or [budget], what the report's body limit
+     * leaves it once the coverage is in. Null when it stays inline: it is small enough, or the
+     * server predates evidence uploads. Throws when the upload failed.
+     */
+    fun attachEvidence(evidence: CoverageEvidencePayload, testRunId: String, config: CacheConfiguration, budget: Long): CoverageEvidencePayload? {
+        val paths = evidence.paths ?: return null
+        val scopes = evidence.scopes ?: return null
+        val ndjson = java.io.ByteArrayOutputStream()
+        java.io.OutputStreamWriter(ndjson, Charsets.UTF_8).use { writer ->
+            scopes.forEach { scope ->
+                gson.toJson(
+                    CoverageEvidenceUploadScope(scope.kind, scope.module, scope.suite, scope.name, scope.files.map { paths[it] }, scope.lines),
+                    writer
+                )
+                writer.write("\n")
+            }
+        }
+        if (ndjson.size() <= minOf(inlineThreshold(config).toLong(), budget)) return null
+
+        val upload = request(config, "POST", "uploads", mapOf("test_run_id" to testRunId))
+        val storageKey = upload?.get("evidence_storage_key")?.asString ?: return null
+        val uploadUrl = upload.get("evidence_upload_url")?.asString ?: return null
+        put("Coverage evidence upload", uploadUrl, deflate(ndjson.toByteArray()))
+        return evidence.copy(paths = null, scopes = null, storageKey = storageKey)
+    }
+
+    private fun put(operation: String, uploadUrl: String, compressed: ByteArray) {
+        httpClient.retrying(operation, replaySafe = true) {
             val connection = httpClients.openConnection(java.net.URI(uploadUrl), readTimeoutMs = 120_000)
             try {
                 connection.requestMethod = "PUT"
@@ -838,21 +1298,21 @@ internal class CoverageUploader(
                 connection.outputStream.use { it.write(compressed) }
                 val status = connection.responseCode
                 if (status !in 200..299) {
-                    throw TuistRetry.statusFailure(connection, status) { java.io.IOException("the coverage upload failed with HTTP $status") }
+                    throw TuistRetry.statusFailure(connection, status) { java.io.IOException("the upload failed with HTTP $status") }
                 }
             } finally {
                 connection.disconnect()
             }
         }
-        return coverage.copy(files = null, storageKey = storageKey)
     }
 
+    // Asked once: coverage and evidence share it.
     private fun inlineThreshold(config: CacheConfiguration): Int =
-        try {
+        threshold ?: try {
             request(config, "GET", "settings", null)?.get("inline_threshold_bytes")?.asInt ?: DEFAULT_INLINE_THRESHOLD
         } catch (_: Exception) {
             DEFAULT_INLINE_THRESHOLD
-        }
+        }.also { threshold = it }
 
     private fun request(config: CacheConfiguration, method: String, path: String, body: Any?): com.google.gson.JsonObject? {
         val baseUrl = ServerUrlResolver.resolve(serverUrl, projectDir).trimEnd('/')
@@ -885,6 +1345,9 @@ internal class CoverageUploader(
     companion object {
         private const val DEFAULT_INLINE_THRESHOLD = 5_000_000
 
+        /** The server's 50 MB report body limit, less room for what the estimate leaves out. */
+        const val REPORT_LIMIT = 50_000_000L - 1_000_000L
+
         /** Raw DEFLATE, which the server inflates. */
         fun deflate(data: ByteArray): ByteArray {
             val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
@@ -909,7 +1372,7 @@ internal class CoverageUploader(
  *
  *     ./gradlew tuistCoverageComplete [-Ptuist.coverage.commit=SHA]
  *
- * The commit defaults to the one test runs report: `GIT_COMMIT`, or the checkout's `HEAD`.
+ * The commit defaults to the one test runs report: the checkout's `HEAD`.
  */
 abstract class TuistCoverageCompleteTask : org.gradle.api.DefaultTask() {
     @get:org.gradle.api.tasks.Input
@@ -925,6 +1388,10 @@ abstract class TuistCoverageCompleteTask : org.gradle.api.DefaultTask() {
     @get:org.gradle.api.tasks.Input
     @get:org.gradle.api.tasks.Optional
     abstract val commitSha: org.gradle.api.provider.Property<String>
+
+    /** Whether [commitSha] is the checkout's `HEAD` rather than `-Ptuist.coverage.commit`. */
+    @get:org.gradle.api.tasks.Input
+    abstract val commitFromCheckout: org.gradle.api.provider.Property<Boolean>
 
     @get:Internal
     abstract val rootDirectory: DirectoryProperty
@@ -946,8 +1413,11 @@ abstract class TuistCoverageCompleteTask : org.gradle.api.DefaultTask() {
         )
         val client = TuistHttpClient(provider, httpClients)
         val short = sha.take(7)
+        var commits = ""
         val coverage = try {
             client.execute { config ->
+                commits = provider.resolvedServerUrl
+                    .resolve("/${config.accountHandle}/${config.projectHandle}/tests/coverage/commits").toString()
                 val url = provider.resolvedServerUrl
                     .resolve("/api/projects/${config.accountHandle}/${config.projectHandle}/tests/coverage/commits/$sha/complete")
                 // Signalling again changes nothing.
@@ -961,7 +1431,7 @@ abstract class TuistCoverageCompleteTask : org.gradle.api.DefaultTask() {
                         when (val status = connection.responseCode) {
                             in 200..299 -> java.io.InputStreamReader(connection.inputStream, Charsets.UTF_8).use {
                                 com.google.gson.Gson().fromJson(it, com.google.gson.JsonObject::class.java)
-                                    ?.get("coverage")?.takeIf { value -> !value.isJsonNull }?.asString
+                                    ?.takeIf { commit -> commit.string("coverage") != null }
                             }
                             java.net.HttpURLConnection.HTTP_UNAUTHORIZED -> throw TokenExpiredException()
                             else -> throw TuistRetry.statusFailure(connection, status) {
@@ -977,9 +1447,48 @@ abstract class TuistCoverageCompleteTask : org.gradle.api.DefaultTask() {
             throw org.gradle.api.GradleException("Tuist: Could not mark the coverage of commit $short complete: ${e.message}", e)
         }
         if (coverage != null) {
-            logger.lifecycle("Tuist: Coverage of commit $short is complete: $coverage%.")
+            logger.lifecycle("Tuist: ${completionMessage(short, coverage)}\n  See the commit's coverage at $commits/$sha")
         } else {
-            logger.lifecycle("Tuist: No run of commit $short has reported coverage yet. Its coverage is marked complete once one does.")
+            // Usually the runs are still being processed, but a signal kept for a commit the runs
+            // didn't report never applies, so name the commit and how to signal another. The
+            // commit's own page is a 404 until one of its runs is processed, so link the list.
+            val resolved = if (commitFromCheckout.get()) ", the checkout's HEAD," else ""
+            logger.lifecycle(
+                """
+                Tuist: No run of commit $short$resolved has reported coverage yet. That's expected while its runs are still being processed: the signal is kept, and the commit's coverage is marked complete once one is.
+                  If your test runs reported another commit, signal that one with ./gradlew tuistCoverageComplete -Ptuist.coverage.commit=<sha>
+                  See the commits your runs reported coverage for at $commits
+                """.trimIndent()
+            )
+        }
+    }
+
+    private companion object {
+        fun com.google.gson.JsonObject.string(name: String): String? = get(name)?.takeIf { it.isJsonPrimitive }?.asString
+
+        /**
+         * What `tuist coverage complete` says: the figure the dashboard shows (`reported`, which
+         * counts the files of tests a run left out), the schemes that were partial, and why the
+         * figure may be a lower bound. The bare `coverage` is only what the runs measured.
+         */
+        fun completionMessage(short: String, commit: com.google.gson.JsonObject): String {
+            val reported = commit.get("reported")?.takeIf { it.isJsonObject }?.asJsonObject
+            val coverage = reported?.string("coverage") ?: commit.string("coverage")
+            val incomplete = reported?.string("kind") == "partial"
+            val gapReasons = reported?.get("gap_reasons")?.takeIf { it.isJsonArray }?.asJsonArray?.map { it.asString }.orEmpty()
+            val partialSchemes = commit.get("partial_schemes")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.map { it.asString }?.filter { it.isNotEmpty() }.orEmpty()
+            val partial = if (incomplete && partialSchemes.isNotEmpty()) " (partial: ${partialSchemes.joinToString(", ")})" else ""
+            val dirty = "dirty_run_excluded" in gapReasons
+            val note = when {
+                dirty ->
+                    " Some runs came from a checkout with uncommitted changes and don't count, because they measured code " +
+                        "that isn't the commit's, so the actual coverage may be higher." +
+                        "\n  Keep the checkout clean while the tests run, or keep the files the CI job writes out of it"
+                incomplete -> " The figure is incomplete, so the actual coverage may be higher."
+                else -> ""
+            }
+            return "Coverage of commit $short is complete: $coverage%$partial.$note"
         }
     }
 }

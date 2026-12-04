@@ -26,6 +26,7 @@ public enum Product: String, CustomStringConvertible, CaseIterable, Codable, Sen
     case systemExtension = "system_extension"
     case extensionKitExtension = "extension_kit_extension"
     case macro
+    case loginItem = "login_item"
 
     public var caseValue: String {
         switch self {
@@ -79,6 +80,8 @@ public enum Product: String, CustomStringConvertible, CaseIterable, Codable, Sen
             return "extensionKitExtension"
         case .macro:
             return "macro"
+        case .loginItem:
+            return "loginItem"
         }
     }
 
@@ -134,6 +137,8 @@ public enum Product: String, CustomStringConvertible, CaseIterable, Codable, Sen
             return "extensionKit extension"
         case .macro:
             return "Swift Macro"
+        case .loginItem:
+            return "login item"
         }
     }
 
@@ -151,7 +156,8 @@ public enum Product: String, CustomStringConvertible, CaseIterable, Codable, Sen
             .tvTopShelfExtension,
             .watch2Extension,
             .extensionKitExtension,
-            .macro:
+            .macro,
+            .loginItem:
             return true
         case
             .bundle,
@@ -217,6 +223,7 @@ public enum Product: String, CustomStringConvertible, CaseIterable, Codable, Sen
             base.append(.macro)
             base.append(.xpc)
             base.append(.systemExtension)
+            base.append(.loginItem)
         }
 
         //        if platform == .watchOS {
@@ -243,6 +250,6 @@ public enum Product: String, CustomStringConvertible, CaseIterable, Codable, Sen
     }
 
     public func canHostTests() -> Bool {
-        [.app, .appClip, .watch2App].contains(self)
+        [.app, .appClip, .watch2App, .loginItem].contains(self)
     }
 }

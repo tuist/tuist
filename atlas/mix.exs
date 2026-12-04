@@ -77,7 +77,7 @@ defmodule Atlas.MixProject do
       {:money, "~> 1.14"},
       {:forex, "~> 1.1"},
       {:flow, "~> 1.2"},
-      {:flop, "~> 0.26.0"},
+      {:flop, "~> 0.26.7"},
       {:ueberauth, "~> 0.10"},
       {:ueberauth_google, "~> 0.12"},
       {:uniq, "~> 0.6"},
@@ -110,7 +110,9 @@ defmodule Atlas.MixProject do
       {:javex, "~> 0.1.5"},
       {:browse, "~> 0.5"},
       {:browse_chrome, "~> 0.4"},
-      {:boruta, git: "https://github.com/malach-it/boruta_auth", branch: "master"}
+      # Pinned: upstream master's registration allow-list drops the PKCE and
+      # public-refresh settings Atlas relies on (see AGENTS.md, Client → Atlas).
+      {:boruta, git: "https://github.com/malach-it/boruta_auth", ref: "848755219075105bbcf73c8200d15bd18774f822"}
     ]
   end
 

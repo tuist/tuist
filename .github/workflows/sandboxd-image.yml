@@ -17,6 +17,11 @@ on:
       - infra/runner-cache/go.mod
       - .github/workflows/sandboxd-image.yml
       - .github/scripts/sandboxd-image-version.sh
+      # The guest agent sandboxd drives (validation/agent-compat.sh).
+      - infra/sandbox-image/cmd/sbx-agent/**
+      - infra/sandbox-image/internal/agent/**
+      - infra/sandbox-image/internal/exec/**
+      - infra/sandbox-image/internal/protocol/**
   workflow_dispatch: {}
   workflow_call:
     inputs:
@@ -38,8 +43,10 @@ env:
   IMAGE_NAME: tuist/sandboxd
 
 jobs:
+  # PR validation only. The cascade publishes source that already passed it
+  # on its PR, so publication does not wait on it.
   test:
-    if: github.event.pull_request.draft == false || github.event_name != 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
     runs-on: tuist-linux
     steps:
       - uses: actions/checkout@v4
@@ -56,10 +63,15 @@ jobs:
       - name: Vet
         working-directory: infra/sandboxd
         run: go vet ./...
+      # Paused and archived sandboxes keep the agent they booted with, so the
+      # daemon must still drive the last few agents. The script reads which
+      # commits changed the agent from history the shallow checkout lacks.
+      - name: Agent compatibility
+        run: |
+          git fetch --quiet --shallow-since=120.days origin "${{ inputs.commit_sha || github.sha }}"
+          bash infra/sandboxd/validation/agent-compat.sh 3
       - uses: docker/setup-buildx-action@v3
-        if: github.event_name == 'pull_request'
       - name: Validate build
-        if: github.event_name == 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -71,7 +83,6 @@ jobs:
 
   build:
     if: github.event_name != 'pull_request'
-    needs: test
     permissions:
       contents: read
       packages: write

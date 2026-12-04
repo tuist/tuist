@@ -7,12 +7,6 @@
 ---
 # Runners {#runners}
 
-> [!IMPORTANT]
-> **Invite-only**
->
-> Tuist Runners are currently invite-only while we scale capacity. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access for your account. Pricing will be announced when Runners become generally available.
-
-
 Tuist Runners are managed macOS and Linux runners for your GitHub Actions, Buildkite, GitLab CI, and Bitrise pipelines. Instead of running jobs on your CI provider's hosted machines, you point a job at a Tuist <.localized_link href="/guides/features/runners/profiles">profile</.localized_link> and it runs on Tuist's fleet, next to the same <.localized_link href="/guides/features/cache">cache</.localized_link> your team already uses, with no runner agent to install and no infrastructure to maintain. To work out what drives your CI bill before changing machines, see [CI costs](https://tuist.dev/solutions/ci-costs).
 
 Adopting them is usually a one-line change to a job:
@@ -82,11 +76,31 @@ Emulators use nested virtualization, so their timings can differ from a physical
 
 Each account has independent vCPU and memory concurrency limits for macOS and Linux. Before Tuist admits a job, it checks the job's <.localized_link href="/guides/features/runners/profiles#machine-shapes">machine shape</.localized_link> against all jobs currently running on that platform. The job starts only when both its vCPU and memory fit within the remaining capacity; otherwise it stays queued until capacity becomes available. Work on one platform never consumes the other platform's capacity.
 
-Air accounts have fixed concurrency limits. For Pro and Enterprise accounts, Tuist automatically adds headroom based on recurring usage and recent queued work that cannot fit alongside active runners. Automatic adjustments only increase limits: existing grants and contractual minimum capacity are preserved. Growth is gradual and bounded by safety ceilings, so a sudden burst does not grant unlimited concurrency. A higher account limit does not guarantee immediately available machines.
+Air accounts have fixed concurrency limits: two standard macOS jobs (16 vCPU / 48 GB) and 16 vCPU / 64 GB on Linux. Pro and Enterprise accounts start at six standard macOS jobs (48 vCPU / 144 GB) and 64 vCPU / 128 GB on Linux, and Tuist automatically adds headroom based on recurring usage and recent queued work that cannot fit alongside active runners. While a limit is low (up to twelve standard macOS jobs, or 128 vCPU / 512 GB on Linux), it can grow to fit all queued work as often as once an hour. Above that, it grows at most once a day and by at most 50% at a time, up to a safety ceiling, so a sudden burst does not grant unlimited concurrency. Automatic adjustments only increase limits: existing grants and contractual minimum capacity are preserved. A higher account limit does not guarantee immediately available machines.
 
 The **Concurrency** section of the Runners dashboard shows the peak admitted vCPU and memory usage for every hour, with a stepped line for the limit known at the start of each hour. Red bars reached that historical threshold; they do not by themselves prove a job waited. An increase during an hour can put its peak above the bucket-start line. Current limits are shown alongside each chart. Periods before history tracking began have no limit line rather than an assumed historical value.
 
 If workflows continue to queue at the safety ceiling, [contact us](mailto:contact@tuist.dev) with your account handle, platform, and expected parallel workload so we can review the required capacity.
+
+## Interactive access {#interactive-access}
+
+While a job is claimed or running, you can open a shell on its runner or watch its screen, for example to inspect a failing build or a stuck simulator. Both need a role that can attach to runners; the **Viewer** role can't.
+
+| | Dashboard | CLI | Platforms |
+| --- | --- | --- | --- |
+| Shell | **Terminal** tab on the job page | `tuist runner ssh <job>` | macOS and Linux |
+| Screen | **VNC** tab on the job page | `tuist runner vnc <job>` | macOS |
+
+Both commands take a Tuist runner job URL, a GitHub Actions job URL, or a GitHub Actions workflow job ID:
+
+```bash
+tuist runner ssh https://github.com/my-org/my-app/actions/runs/29385019740/job/87256360989
+tuist runner vnc 87256360989
+```
+
+`tuist runner vnc` serves the job's screen on `127.0.0.1` through the Tuist server and keeps running until you stop it with Ctrl-C. It prints a one-time password for your VNC viewer and, on macOS, opens the screen in Screen Sharing. Use `--no-open` to connect with another viewer, such as TigerVNC or Remmina on Linux, and `--port` to choose the local port instead of a free one.
+
+Access ends when the job ends. To keep a machine around for debugging, add a step that waits, such as `sleep 1800`, after the step you want to inspect.
 
 ## Network access {#network-access}
 
@@ -131,15 +145,22 @@ SSH covers `git@` dependencies, SSH submodules, deploy keys, and `ssh` or `scp` 
     link="/guides/features/runners/profiles"
 />
   <.home_card
+    title="Images"
+    details="See what's preinstalled on macOS and Linux runners: Xcode, simulators, the Metal toolchain, Docker, the Android SDK and more."
+    link="/guides/features/runners/images"
+/>
+  <.home_card
     title="Cache volumes"
     details="Keep the Xcode, module and Gradle caches and any other directory between jobs, with a private writable copy for each run."
     link="/guides/features/runners/cache-volumes"
 />
 </.home_cards>
 
-## Once graph actions {#once-graph-actions}
+## Struo graph actions {#struo-graph-actions}
 
-Once can execute eligible graph command actions on Tuist's Linux workers when the account has remote execution enabled and the server advertises compatible worker capabilities. This is action-level execution, separate from the CI-provider jobs above. See <.localized_link href="/guides/features/runners/once">Once remote execution</.localized_link> for setup, image requirements, and compatibility checks.
+<a id="once-graph-actions"></a>
+
+Struo can execute eligible graph command actions on Tuist's Linux workers when the account has remote execution enabled and the server advertises compatible worker capabilities. This is action-level execution, separate from the CI-provider jobs above. See <.localized_link href="/guides/features/runners/struo">Struo remote execution</.localized_link> for setup, image requirements, and compatibility checks.
 
 ## Why Tuist Runners {#why-tuist-runners}
 

@@ -25,21 +25,24 @@ Set up Tuist once, then keep using `mix compile` and `mix test`. The `tuist_ex` 
 
 ## Set up Tuist {#set-up-tuist}
 
-Create a project in the Tuist dashboard and choose **Mix (Elixir)** as its build system. Add the package to the dependencies in your `mix.exs`:
+Connect to the <.localized_link href="/guides/features/agentic-coding/mcp#configuration">Tuist MCP endpoint</.localized_link> at `https://tuist.dev/mcp` as the user. Call `list_accounts` and choose the intended account with `can_create_projects: true`; if a new team account is needed, call `create_organization` with its agreed `handle`. Call `list_projects` to reuse an existing project, or `create_project` with `account_handle`, `project_handle`, and `build_system: "mix"`, then confirm it with `get_project`. Neither account/project creation nor the Mix integration requires the Tuist CLI. The dashboard remains an alternative.
+
+MCP setup requires user authentication and permission to create projects; a read-only workspace identity or build/CI token is insufficient. The <.localized_link href="/guides/get-started#account-and-project">account setup steps</.localized_link> explain user consent, headless authentication, and workspace trust. MCP sign-in does not authenticate Mix: supply an authorized workload identity or scoped `TUIST_TOKEN` separately, as described below.
+
+Add the package to the dependencies in your `mix.exs`:
 
 <!-- @snippet: ../_tuist-ex-dependency -->
 
-Fetch it, configure your project, and log in:
+Fetch it and configure your project:
 
 ```bash
 mix deps.get
 mix tuist.setup --project account/project
-mix tuist.login
 ```
 
 Setup updates `mix.exs` with your project handle, enables dependency caching, and installs the compile and test aliases. It preserves other settings and standard test preparation such as Phoenix's database setup. If it cannot safely integrate a custom alias, it stops without changing the file.
 
-Commit the updated `mix.exs` so your team and CI use the same setup. No scripts or evaluation code to copy. Login opens a browser; see <.localized_link href="/guides/install-hex-package#authenticate">authentication</.localized_link> for headless login and CI credentials.
+Commit the updated `mix.exs` so your team and CI use the same setup. No scripts or evaluation code to copy. With an authorized `TUIST_TOKEN` or supported OpenID Connect identity supplied, skip login; compile and test authenticate automatically. For interactive use without supplied credentials, run `mix tuist.login`, which opens a browser by default. See <.localized_link href="/guides/install-hex-package#authenticate">authentication</.localized_link> for email/password login and CI credentials.
 
 Now run your usual commands:
 
@@ -49,6 +52,14 @@ mix test
 ```
 
 Builds appear under **Builds**, test runs under **Tests**, and dependency cache activity under **Mix cache**. This is the shared setup for all three. Flaky test detection uses the reported runs; retries and CI sharding are optional.
+
+### Verify through MCP {#verify}
+
+Call `list_mix_builds` with `account_handle` and `project_handle`, then `get_mix_build` with the returned `build_id`. Call `list_test_runs` for the same account/project and `get_test_run` for the returned `test_run_id`. Match the new IDs, timestamps, commit and Mix environment to this execution. Reports can take time to become readable; retry the reads within a bounded wait rather than resubmitting builds. A no-op compile may produce no report.
+
+Reporting is fail-open: a successful `mix test` proves the tests passed, not that Tuist accepted their report. With missing reports, use `TUIST_DEBUG=1` and check the selected project and build credentials without printing secrets. Confirm a deliberately failing disposable test is reported as failed, then restore it and verify a newer successful run. An expired or denied credential needs renewal or the appropriate permission, not a fallback to browser automation.
+
+The build detail separates `local_hits`, `remote_hits`, and `misses`. Already-current outputs or local snapshots do not prove remote transfer; follow the <.localized_link href="/guides/features/cache/elixir#see-your-cache-hits">cache verification steps</.localized_link> without clearing a team's shared cache. MCP is sufficient for these report reads; the [HTTP API](https://tuist.dev/api/docs) is an alternative.
 
 ## Dependency caching
 

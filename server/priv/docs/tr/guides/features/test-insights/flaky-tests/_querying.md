@@ -1,8 +1,8 @@
-## Kararsız ve karantinaya alınmış durum sorgulama {#querying}
+## Kararsız ve karantinaya alınmış durumu sorgulama {#querying}
 
 ### CLI {#querying-cli}
 
-`tuist test case` komut ağacı, Tuist'in bir test senaryosu hakkında izlediği her şeyi sunar:
+`tuist test case` komut ağacı, Tuist'in bir test senaryosu hakkında izlediği tüm bilgileri sunar:
 
 ```sh
 tuist test case list --flaky                       # only flaky test cases
@@ -17,4 +17,4 @@ Tüm bu komutlar betik yazımı için `--json` seçeneğini kabul eder.
 
 ### REST API {#querying-rest-api}
 
-Aynı verilere HTTP üzerinden erişilebilir. Rotaların, filtrelerin ve yanıt alanlarının tam listesi için API referansındaki [Test Senaryoları uç noktaları](https://tuist.dev/api/docs#tag/test-cases) bölümüne bakın. Bir test senaryosunun durumunu değiştirmek (kararsız olarak işaretlemek veya işareti kaldırmak, sessize almak, atlamak) için `PATCH /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}` uç noktasına `is_flaky` veya `state` parametreleriyle istek gönderin. Aynı değişiklik `tuist test case update` komutu ve `update_test_case` MCP aracı aracılığıyla da yapılabilir.
+Aynı verilere HTTP üzerinden de erişilebilir. Rotaların, filtrelerin ve yanıt alanlarının tam listesi için API referansındaki [Test Senaryoları uç noktalarını](https://tuist.dev/api/docs#tag/test-cases) inceleyin. Bir test senaryosunun durumunu değiştirmek (kararsız olarak işaretlemek veya işareti kaldırmak, sessize almak, atlamak) için `PATCH /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}` isteğini `is_flaky` veya `state` parametreleriyle gönderin. Aynı değişiklik `tuist test case update` komutu ve `update_test_case` MCP aracı aracılığıyla da yapılabilir.

@@ -1,6 +1,6 @@
-ARG ELIXIR_VERSION=1.19.5
-ARG OTP_VERSION=28.4.3
-ARG DEBIAN_VERSION=trixie-20260406-slim
+ARG ELIXIR_VERSION=1.20.5
+ARG OTP_VERSION=29.1.3
+ARG DEBIAN_VERSION=trixie-20261123-slim
 
 ARG BUILDER_IMAGE="hexpm/elixir:${ELIXIR_VERSION}-erlang-${OTP_VERSION}-debian-${DEBIAN_VERSION}"
 ARG RUNNER_IMAGE="debian:${DEBIAN_VERSION}"
@@ -48,7 +48,10 @@ RUN mix release
 
 FROM ${RUNNER_IMAGE}
 
+# `apt-get upgrade` installs the security fixes published since the pinned
+# Debian snapshot was built.
 RUN apt-get update -y && \
+	apt-get upgrade -y && \
 	apt-get install -y libstdc++6 openssl locales ca-certificates \
 	&& sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
 	&& update-ca-certificates \

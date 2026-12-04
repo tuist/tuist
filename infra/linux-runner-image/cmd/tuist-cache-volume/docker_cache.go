@@ -23,8 +23,9 @@ import (
 // the sidecar's supervisor to move dockerd onto it; after the job the supervisor
 // keeps only images and build cache, removes every tag, unmounts it and reports
 // what it kept. Any failure leaves dockerd on the job's ephemeral data root.
+var dockerStatePath = runnerStateFile(".tuist-docker.json")
+
 const (
-	dockerStatePath = "/home/runner/.tuist-docker.json"
 	dockerImageName = "docker.img"
 	// dockerMergeImageName is the clone of the saved head the host offers after
 	// the job, beside the data root's image.

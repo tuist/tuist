@@ -34,6 +34,7 @@ defmodule TuistWeb.BuildRunLive do
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.RunnerJobLive
   alias TuistWeb.RunnerWorkflowsLive
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @binary_cache_page_size 20

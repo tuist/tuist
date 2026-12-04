@@ -32,6 +32,7 @@ type orbFixture struct {
 	apiHit    chan http.Header
 	jwksHits  atomic.Int32
 	server    *httptest.Server
+	verifier  *orbVerifier
 }
 
 func newOrbFixture(t *testing.T) *orbFixture {
@@ -75,6 +76,7 @@ func newOrbFixture(t *testing.T) *orbFixture {
 		issuer: f.issuer, jwksURL: jwks.URL, audience: testAudience, workspaceID: testWorkspace, projectID: testProject,
 	}, http.DefaultClient)
 
+	f.verifier = verifier
 	f.server = httptest.NewServer(orbHandler(verifier, http.DefaultClient, policy.URL, proxy))
 	t.Cleanup(f.server.Close)
 	return f

@@ -63,6 +63,18 @@ ciliumEgressGateway:
 # the platform LoadBalancer should stay with the fsn1 general pool.
 ingress-nginx:
   controller:
+    # Take the client address only from the PROXY header, which a client
+    # cannot write. See the staging overlay and the base http-snippet for
+    # why: with forwarded headers on, a direct client that sends
+    # X-Forwarded-For-Proxy-Protocol chooses $remote_addr and passes the
+    # Cloudflare allowlist on Ingresses with `cloudflareOnly`. Apps behind
+    # Cloudflare read the visitor from CF-Connecting-IP or, for the Tuist
+    # server, X-Tuist-Edge-Address; neither changes.
+    config:
+      use-forwarded-headers: "false"
+    # Only the load balancer's PROXY address; see the staging overlay.
+    proxySetHeaders:
+      X-Tuist-Edge-Address: "$remote_addr"
     service:
       annotations:
         load-balancer.hetzner.cloud/location: fsn1
@@ -78,6 +90,29 @@ grpc-ingress-nginx:
       annotations:
         load-balancer.hetzner.cloud/location: fsn1
         load-balancer.hetzner.cloud/node-selector: topology.kubernetes.io/region=fsn1
+
+# The remote execution gateway's ingress, on the OVH Gravelines runner hosts
+# that also run the workers and the gateway Pods. Host network, like the
+# eu-west Kura gateway: OVH has no load balancer, so every host answers on its
+# own address, and reportNodeInternalIp publishes those addresses for
+# execution.tuist.dev. Clients connect directly, so no PROXY header.
+execution-eu-west-ingress-nginx:
+  enabled: true
+  controller:
+    kind: DaemonSet
+    hostNetwork: true
+    dnsPolicy: ClusterFirstWithHostNet
+    reportNodeInternalIp: true
+    nodeSelector:
+      node.cluster.x-k8s.io/pool: runners-linux
+    tolerations:
+      - {key: tuist.dev/runner-tier, operator: Equal, value: bare-metal, effect: NoSchedule}
+    publishService:
+      enabled: false
+    service:
+      type: ClusterIP
+      externalTrafficPolicy: ""
+      annotations: {}
 
 # Dedicated Kura ingress dataplanes. These are shared per region, not
 # per customer: customer-specific hosts route through the regional
@@ -186,8 +221,12 @@ kura-ap-southeast-ingress-nginx:
       externalTrafficPolicy: ""
       annotations: {}
 
-# The BER1 rack's cache gateway, on its storage node (values.yaml).
+# The alder rack's cache gateway, on its storage node (values.yaml).
 kura-ber1-runners-ingress-nginx:
+  enabled: true
+
+# The larch rack's cache gateway, on its storage node (values.yaml).
+kura-larch-runners-ingress-nginx:
   enabled: true
 
 # South America West (Santiago, Vultr). Same host-network shape as the other
@@ -275,3 +314,14 @@ kuraGatewayNetworkPolicy:
 
 clusterPortsHostPolicy:
   enabled: true
+
+hostSSHHostPolicy:
+  enabled: true
+
+# luft.work serves Luft (infra/helm/luft-server), which runs only in
+# this cluster, so only production runs its external-dns. The Cloudflare token
+# in `cloudflare-api-token` needs Zone.DNS:Edit on luft.work for both it and the
+# letsencrypt-cloudflare DNS-01 solver.
+luftDNS:
+  enabled: true
+  ownerId: tuist-production-luft

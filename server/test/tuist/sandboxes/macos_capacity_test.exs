@@ -2,10 +2,12 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  import Ecto.Query
   import ExUnit.CaptureLog
   import TuistTestSupport.Fixtures.AccountsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
+  alias Tuist.ClickHouseRepo
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
@@ -13,6 +15,10 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.MacosCapacity
   alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.Router
+  alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.SandboxEvent
+  alias Tuist.Sandboxes.Xcode
 
   setup do
     name = "mac-#{System.unique_integer([:positive])}"
@@ -104,6 +110,30 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
 
     assert {:ok, name} = Capacity.place(sandbox())
     assert name == warm.name
+  end
+
+  test "placement spreads creates across hosts by free slots, not host name", %{node: node} do
+    # Sorted by name, ber1's hosts come before larch's.
+    ber1 = %{node | name: "tuist-tuist-rack-fleet-ber1-runner-b03"}
+    larch = %{node | name: "tuist-tuist-rack-fleet-larch-runner-b03"}
+    nodes = [ber1, larch]
+    stub(Nodes, :connected_nodes, fn -> nodes end)
+    stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(nodes, &(&1.name == name))} end)
+
+    # Two idle hosts with two slots each take one sandbox each.
+    assert {:ok, first} = Capacity.place(sandbox(vcpus: 4))
+    assert {:ok, second} = Capacity.place(sandbox(vcpus: 4))
+    assert Enum.sort([first, second]) == [ber1.name, larch.name]
+
+    # A host already holding a VM is tried after an idle one, whatever its
+    # name, and the log tells the sites' same-named hosts apart.
+    Logger.put_module_level(MacosCapacity, :info)
+    on_exit(fn -> Logger.delete_module_level(MacosCapacity) end)
+    larch_name = larch.name
+    Repo.delete_all(from(s in Sandbox, where: s.node_name == ^larch_name))
+
+    log = capture_log([level: :info], fn -> assert {:ok, ^larch_name} = Capacity.place(sandbox(vcpus: 4)) end)
+    assert log =~ "hosts=ber1/b03=not_tried larch/b03=chosen"
   end
 
   test "placement logs why a host holding a warm VM was not chosen", %{node: node} do
@@ -201,15 +231,16 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     roomy = %{full | name: "b-#{System.unique_integer([:positive])}", disk: %{disk | budget_bytes: 10 * ceiling}}
 
     nodes = [full, roomy]
-    stub(Nodes, :connected_nodes, fn -> nodes end)
     stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(nodes, &(&1.name == name))} end)
 
     # One evicted environment still leaves room for a second.
+    stub(Nodes, :connected_nodes, fn -> [full] end)
     sandbox(state: :paused, node_name: full.name, node_uid: node.generation, resident: false)
     first = sandbox()
     assert {:ok, name} = Capacity.place(first)
     assert name == full.name
     first |> Repo.reload!() |> Ecto.Changeset.change(state: :paused, resident: false) |> Repo.update!()
+    stub(Nodes, :connected_nodes, fn -> nodes end)
 
     # Two evicted environments hold none of the grant's slots, but their disks fill the budget.
     assert {:ok, name} = Capacity.place(sandbox())
@@ -226,9 +257,10 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
   end
 
   test "a create the host refuses moves on to the next host", %{node: node} do
-    refusing = %{node | name: "a-#{System.unique_integer([:positive])}"}
-    accepting = %{node | name: "b-#{System.unique_integer([:positive])}", generation: "other-uid"}
-    accepting = put_in(accepting.admission["node_uid"], "other-uid")
+    refusing = %{node | name: "b-#{System.unique_integer([:positive])}"}
+    # One granted slot to the refusing host's two, so it is tried second.
+    accepting = %{node | name: "a-#{System.unique_integer([:positive])}", generation: "other-uid"}
+    accepting = update_in(accepting.admission, &Map.merge(&1, %{"node_uid" => "other-uid", "slots" => 1}))
     nodes = [refusing, accepting]
     stub(Nodes, :connected_nodes, fn -> nodes end)
     stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(nodes, &(&1.name == name))} end)
@@ -250,8 +282,183 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
 
     # A refusal whose cleanup also failed is not only a refusal.
     error = "macOS sandbox capacity unavailable: sandbox disk reserve\nreservation release failed"
-    expect(Nodes, :call, fn _name, "create", _args, _opts -> {:error, error} end)
+
+    expect(Nodes, :call, 2, fn
+      _name, "create", _args, _opts -> {:error, error}
+      _name, "delete", _args, _opts -> {:ok, %{}}
+    end)
+
     assert {:error, ^error} = Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
+  end
+
+  test "a create hands the host the Xcode its template boots, to select in the guest", %{node: node} do
+    stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6", "26.1.1"] end)
+    name = node.name
+    node = %{node | templates: [hd(node.templates), %{name: "macos-xcode-26-1-1", ready: true, tag: "image@sha256:def"}]}
+    stub(Nodes, :connected_nodes, fn -> [node] end)
+    stub(Nodes, :lookup, fn ^name -> {:ok, self(), node} end)
+    test_pid = self()
+
+    stub(Nodes, :call, fn ^name, "create", args, _opts ->
+      send(test_pid, {:create, args})
+      {:ok, %{}}
+    end)
+
+    assert {:ok, first} = Sandboxes.create_sandbox(account_fixture(), %{xcode_version: "26.1.1"})
+    assert_receive {:create, %{template: "macos-xcode-26-1-1", xcode_version: "26.1.1"}}
+    # The host has room for one 8-vCPU VM.
+    Repo.delete!(first)
+
+    # An Amp Orb type names only the template.
+    assert {:ok, _} = Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin, template: "macos-xcode-26-1-1"})
+    assert_receive {:create, %{xcode_version: "26.1.1"}}
+
+    # `macos` boots the default Xcode; a template the server knows no Xcode of selects none.
+    assert Xcode.version("macos") == "26.6"
+    assert Xcode.version("macos-xcode-15-4") == nil
+    stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> [] end)
+    assert Xcode.version("macos") == nil
+  end
+
+  test "an Xcode a served bundle holds boots from the bundle, once a host has the bundle's template ready",
+       %{node: node} do
+    # 27.1 has no template of its own: only the bundle serves it.
+    stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
+    stub(Tuist.Environment, :macos_sandbox_bundles, fn -> [%{name: "bundle-27", xcode_versions: ["27.0", "27.1"]}] end)
+    account = account_fixture()
+    assert Xcode.versions() == ["26.6", "27.0", "27.1"]
+    assert Xcode.version("macos-xcode-27-1") == "27.1"
+    name = node.name
+    bundle = %{name: "macos-bundle-27-xcode-27-1", ready: true, tag: "image@sha256:b27"}
+    node = %{node | templates: [hd(node.templates), bundle]}
+    stub(Nodes, :connected_nodes, fn -> [node] end)
+    stub(Nodes, :lookup, fn ^name -> {:ok, self(), node} end)
+    test_pid = self()
+
+    stub(Nodes, :call, fn ^name, "create", args, _opts ->
+      send(test_pid, {:create, args})
+      {:ok, %{}}
+    end)
+
+    assert {:ok, first} = Sandboxes.create_sandbox(account, %{xcode_version: "27.1"})
+    assert_receive {:create, %{template: "macos-bundle-27-xcode-27-1", xcode_version: "27.1"}}
+    assert first.template == "macos-bundle-27-xcode-27-1"
+    Repo.delete!(first)
+
+    # An Amp Orb type names the Xcode's own template, which maps to the bundle too.
+    assert {:ok, orb} = Sandboxes.create_sandbox(account, %{platform: :darwin, template: "macos-xcode-27-1"})
+    assert_receive {:create, %{template: "macos-bundle-27-xcode-27-1", xcode_version: "27.1"}}
+    Repo.delete!(orb)
+
+    # The API and MCP create passes the key with no snapshot when the repository has none.
+    assert {:ok, unsnapshotted} = Sandboxes.create_sandbox(account, %{xcode_version: "27.1"}, from_disk_snapshot: nil)
+    assert_receive {:create, %{template: "macos-bundle-27-xcode-27-1"}}
+    Repo.delete!(unsnapshotted)
+
+    # The default keeps its warm VMs.
+    assert {:ok, default} = Sandboxes.create_sandbox(account, %{platform: :darwin})
+    assert_receive {:create, %{template: "macos", xcode_version: "26.6"}}
+    Repo.delete!(default)
+  end
+
+  test "a failed create is deleted from its host at once and holds nothing there", %{node: node} do
+    name = node.name
+    error = "workspace: diskutil apfs addVolume disk3 APFS TuistSandboxWorkspace: exit status 1"
+
+    expect(Nodes, :call, 2, fn
+      ^name, "create", %{node_uid: "node-uid"}, _opts -> {:error, error}
+      ^name, "delete", %{sandbox_id: _id, node_uid: "node-uid"}, _opts -> {:ok, %{}}
+    end)
+
+    assert {:error, ^error} = Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
+
+    failed = Repo.one!(from(s in Sandbox, where: s.platform == :darwin and s.state == :error))
+    assert %{node_name: nil, node_uid: nil, resident: false, error_message: ^error} = failed
+
+    # The host had room for one 8-vCPU VM: the failed create no longer takes it.
+    expect(Nodes, :call, fn ^name, "create", _args, _opts -> {:ok, %{}} end)
+    assert {:ok, created} = Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
+    assert %{state: :running, node_name: ^name} = created
+
+    # The failure is kept on its `failed` event, which outlives the row.
+    assert [%{error_message: ^error, node_name: ^name, template: "macos"}] =
+             ClickHouseRepo.all(from(e in SandboxEvent, where: e.sandbox_id == ^failed.id and e.event == "failed"))
+  end
+
+  test "a failed create its host could not delete is deleted when the host reports it", %{node: node} do
+    name = node.name
+
+    expect(Nodes, :call, 2, fn
+      ^name, "create", _args, _opts -> {:error, :timeout}
+      ^name, "delete", _args, _opts -> {:error, :not_connected}
+    end)
+
+    assert {:error, :timeout} = Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
+    failed = Repo.one!(from(s in Sandbox, where: s.platform == :darwin and s.state == :error))
+    assert %{node_name: ^name, resident: true} = failed
+    assert {:error, :no_capacity} = Capacity.place(sandbox())
+
+    failed_id = failed.id
+    expect(Nodes, :call, fn ^name, "delete", %{sandbox_id: ^failed_id, node_uid: "node-uid"}, _opts -> {:ok, %{}} end)
+
+    report = %{
+      "generation" => node.generation,
+      "sandboxes" => [%{"id" => failed.id, "state" => "error", "resident" => false, "error" => "lost"}]
+    }
+
+    assert :ok = Sandboxes.reconcile_node_report(name, report)
+    assert %{state: :error, node_name: nil, resident: false} = Repo.reload!(failed)
+    assert {:ok, ^name} = Capacity.place(sandbox())
+  end
+
+  test "errored rows the host no longer lists stop holding it", %{node: node} do
+    old = DateTime.utc_now() |> DateTime.add(-3600, :second) |> DateTime.truncate(:second)
+    held = [node_name: node.name, node_uid: node.generation, state: :error, resident: true]
+
+    errored = fn opts ->
+      held |> Keyword.merge(opts) |> sandbox() |> Ecto.Changeset.change(updated_at: old) |> Repo.update!()
+    end
+
+    never_ran = errored.([])
+    used = errored.(last_active_at: old)
+    other_host = errored.(node_uid: "replaced-uid")
+    just_failed = sandbox(held)
+
+    assert :ok = Sandboxes.reconcile_node_report(node.name, %{"generation" => node.generation, "sandboxes" => []})
+
+    # The retention still counts from the failure.
+    assert %{node_name: nil, node_uid: nil, resident: false, updated_at: ^old} = Repo.reload!(never_ran)
+    assert %{node_name: name, resident: false, state: :error} = Repo.reload!(used)
+    assert name == node.name
+    # Another incarnation of the host says nothing about it, and a report can
+    # predate a failure that just happened.
+    assert %{resident: true} = Repo.reload!(other_host)
+    assert %{resident: true} = Repo.reload!(just_failed)
+  end
+
+  test "an errored session sandbox without a node is replaced, a placed one needs recovery", %{node: node} do
+    environment = agent_environment_fixture(platform: :darwin, template: "macos", vcpus: 8, memory_mb: 8192)
+    session_id = "sesn_#{System.unique_integer([:positive])}"
+    name = node.name
+
+    placed =
+      sandbox(
+        agent_environment_id: environment.id,
+        anthropic_session_id: session_id,
+        state: :error,
+        node_name: name,
+        node_uid: node.generation
+      )
+
+    assert {:error, :sandbox_recovery_required} = Router.find_or_create_sandbox(environment, session_id)
+
+    placed |> Ecto.Changeset.change(node_name: nil, node_uid: nil) |> Repo.update!()
+    assert :ok = MacosCapacity.admission(environment, session_id)
+
+    expect(Nodes, :call, fn ^name, "create", _args, _opts -> {:ok, %{}} end)
+    assert {:ok, created, true} = Router.find_or_create_sandbox(environment, session_id)
+    assert %{state: :running, node_name: ^name} = created
+    refute Repo.get(Sandbox, placed.id)
   end
 
   test "Linux placement never chooses a macOS node advertising the same template" do
@@ -260,17 +467,17 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
 
   test "native creation respects account quotas before requesting a VM" do
     account = account_fixture()
-    {:ok, account} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 4, sandbox_memory_gb_limit: 8})
+    {:ok, account} = Concurrency.update_limits(account, %{sandbox_macos_vcpus_limit: 4})
     reject(&Nodes.call/4)
 
-    assert {:error, :sandbox_concurrency_limit} = Sandboxes.create_sandbox(account, %{platform: :darwin})
-    assert Concurrency.usage(account.id) == %{vcpus: 0, memory_mb: 0}
+    assert {:error, :sandbox_macos_concurrency_limit} = Sandboxes.create_sandbox(account, %{platform: :darwin})
+    assert Concurrency.usage(account.id, :darwin) == %{vcpus: 0}
   end
 
   test "resident and evicted resumes acquire the account quota again", %{node: node} do
     for resident <- [true, false] do
       account = account_fixture()
-      {:ok, account} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 8, sandbox_memory_gb_limit: 8})
+      {:ok, account} = Concurrency.update_limits(account, %{sandbox_macos_vcpus_limit: 8})
 
       environment =
         agent_environment_fixture(account: account, platform: :darwin, template: "macos", vcpus: 8, memory_mb: 8192)
@@ -290,13 +497,13 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
 
       refute Capacity.admissible?(environment, "session")
       refute Capacity.admissible?(environment, "new-session")
-      assert {:error, :sandbox_concurrency_limit} = Capacity.admit(paused)
+      assert {:error, :sandbox_macos_concurrency_limit} = Capacity.admit(paused)
       assert Repo.reload!(paused).state == :paused
       assert Repo.reload!(paused).resident == resident
 
       held |> Ecto.Changeset.change(state: :paused) |> Repo.update!()
       assert {:ok, %{state: :resuming}} = Capacity.admit(paused)
-      assert Concurrency.usage(account.id) == %{vcpus: 8, memory_mb: 8192}
+      assert Concurrency.usage(account.id, :darwin) == %{vcpus: 8}
       paused |> Repo.reload!() |> Ecto.Changeset.change(state: :paused, resident: false) |> Repo.update!()
     end
   end
@@ -312,7 +519,7 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
 
       assert {:error, {:host_busy, :ci}} = Sandboxes.resume(paused)
       assert %{state: :paused, resident: true, error_message: nil} = Repo.reload!(paused)
-      assert Concurrency.usage(paused.account_id) == %{vcpus: 0, memory_mb: 0}
+      assert Concurrency.usage(paused.account_id, :darwin) == %{vcpus: 0}
 
       assert :ok =
                Sandboxes.reconcile_node_report(node.name, %{
@@ -356,6 +563,39 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     assert Sandboxes.workspace(created) == "/Users/runner/work"
     expect(Nodes, :call, fn _name, "pause", %{node_uid: "node-uid"}, _opts -> {:ok, %{"resident" => true}} end)
     assert {:ok, %{state: :paused, resident: true}} = Sandboxes.pause(created)
+  end
+
+  # A server rollout closes the host's socket while it boots the VM. The host
+  # keeps creating, so the same create goes to it again once it reconnects,
+  # rather than failing (and the reservation it holds refusing other hosts).
+  test "a create whose host connection dropped is sent again to that host once it reconnects", %{node: node} do
+    name = node.name
+
+    expect(Nodes, :call, fn ^name, "create", %{node_uid: "node-uid"} = args, _opts ->
+      send(self(), {:first_create, args})
+      {:error, :node_disconnected}
+    end)
+
+    test_pid = self()
+    # The resend waits for a connection other than the one the create went out on.
+    expect(Nodes, :await_reconnect, fn ^name, ^test_pid, _wait_ms -> {:ok, spawn(fn -> :ok end), %{name: name}} end)
+
+    expect(Nodes, :call, fn ^name, "create", args, _opts ->
+      assert_received {:first_create, ^args}
+      {:ok, %{"template_tag" => "image@sha256:abc"}}
+    end)
+
+    assert {:ok, %{state: :running, node_name: ^name, template_tag: "image@sha256:abc"}} =
+             Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
+  end
+
+  test "a create whose host does not come back fails without waiting longer", %{node: node} do
+    name = node.name
+    expect(Nodes, :call, fn ^name, "create", _args, _opts -> {:error, :node_disconnected} end)
+    expect(Nodes, :await_reconnect, fn ^name, _gone, _wait_ms -> {:error, :not_connected} end)
+    stub(Nodes, :call, fn ^name, "delete", _args, _opts -> {:error, :not_connected} end)
+
+    assert {:error, :node_disconnected} = Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
   end
 
   test "platform-only create uses the native template and shape", %{node: node} do
@@ -413,6 +653,17 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
       "stale" => put_in(node.admission["observed_at"], stale),
       "denied" => put_in(node.admission["allow"], false),
       "replaced" => put_in(node.admission["node_uid"], "old-node-uid"),
+      # What tart-kubelet forwards for a Node without a grant annotation.
+      "ungranted" => %{
+        node
+        | admission: %{
+            "node_uid" => "",
+            "control_uid" => "",
+            "observed_at" => "0001-01-01T00:00:00Z",
+            "allow" => false,
+            "slots" => 0
+          }
+      },
       "full" => put_in(node.admission["slots"], 0)
     }
 
@@ -426,6 +677,7 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
                "stale" => :grant_stale,
                "denied" => :grant_denied,
                "replaced" => :grant_mismatch,
+               "ungranted" => :no_grant,
                "full" => :no_room
              }}} = Capacity.admission(environment, "new-session")
 

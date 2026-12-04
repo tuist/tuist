@@ -117,11 +117,11 @@ Classification and labelling are covered in security onboarding and in the annua
 
 ## Exceptions
 
-Requests for an exception to this policy must be submitted to the IT Manager for approval and shall be reviewed at least annually.
+Requests for an exception to this policy must be submitted to the CTO for approval and shall be reviewed at least annually.
 
 ## Violations and enforcement
 
-Any known violations of this policy should be reported to the IT Manager. Violations can result in immediate withdrawal or suspension of system and network privileges and disciplinary action in accordance with company procedures up to and including termination of employment.
+Any known violations of this policy should be reported to the CTO. Violations can result in immediate withdrawal or suspension of system and network privileges and disciplinary action in accordance with company procedures up to and including termination of employment.
 
 ## Review
 

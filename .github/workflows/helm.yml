@@ -40,12 +40,18 @@ on:
       - .github/scripts/helm-adopt-release-objects*
       - .github/scripts/helm-move-release-objects*
       - .github/scripts/tart-kubelet-rollout-gate*
+      - .github/scripts/production-source-guard*
+      - .github/scripts/trusted-proxies-preflight*
+      - .github/scripts/cascade-order-guard*
+      - .github/scripts/cascade-queue-guard*
+      - .github/scripts/sandboxd-upgrade*
+      - .github/scripts/cilium-health-pairs*
+      - .github/scripts/cilium-udp-probe*
+      - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
       - server/lib/tuist_web/draining.ex
       - kura/ops/helm/kura/**
       - .github/workflows/helm.yml
-      - .github/workflows/pentest-deployment.yml
-      - .github/workflows/pentest-platform-reconcile.yml
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -60,12 +66,18 @@ on:
       - .github/scripts/helm-adopt-release-objects*
       - .github/scripts/helm-move-release-objects*
       - .github/scripts/tart-kubelet-rollout-gate*
+      - .github/scripts/production-source-guard*
+      - .github/scripts/trusted-proxies-preflight*
+      - .github/scripts/cascade-order-guard*
+      - .github/scripts/cascade-queue-guard*
+      - .github/scripts/sandboxd-upgrade*
+      - .github/scripts/cilium-health-pairs*
+      - .github/scripts/cilium-udp-probe*
+      - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
       - server/lib/tuist_web/draining.ex
       - kura/ops/helm/kura/**
       - .github/workflows/helm.yml
-      - .github/workflows/pentest-deployment.yml
-      - .github/workflows/pentest-platform-reconcile.yml
   merge_group: {}
 
 permissions:
@@ -104,20 +116,23 @@ jobs:
             "infra/helm/slack|values-ci.yaml"
             "infra/helm/mdm|values-ci.yaml"
             "infra/helm/noora-storybook|values-ci.yaml"
+            "infra/helm/luft-server|values-ci.yaml"
+            "infra/helm/luft-git|values-ci.yaml"
             "infra/helm/tuist|values-self-hosted-ci.yaml values-ci.yaml"
             "infra/helm/tuist|values-self-hosted-ci.yaml values-cluster-ci.yaml values-ci.yaml"
             "infra/helm/tuist|values-managed-common.yaml values-managed-staging.yaml values-ci.yaml"
             "infra/helm/tuist|values-managed-common.yaml values-managed-canary.yaml values-ci.yaml"
             "infra/helm/tuist|values-managed-common.yaml values-managed-production.yaml values-ci.yaml"
             "infra/helm/tuist|values-preview.yaml values-preview-kura.yaml values-preview-ci.yaml values-ci.yaml"
-            "infra/helm/tuist|values-pentest.yaml values-ci.yaml"
             "infra/helm/tuist|values-k3s-smoke.yaml"
             "infra/helm/k8s-monitoring|"
             "infra/helm/platform|"
             "infra/helm/rack-nodes|"
             "infra/helm/xcresult-processor|"
+            "infra/helm/runner-nodes|"
             "infra/helm/rack-cache-gateways|"
             "infra/helm/remote-execution|values-ci.yaml"
+            "infra/helm/symptoms|values-production.yaml values-ci.yaml"
           )
           failed=()
           for entry in "${configs[@]}"; do
@@ -152,6 +167,11 @@ jobs:
         run: |
           mise use -g aqua:prometheus/prometheus@3.5.0
           bash infra/helm/k8s-monitoring/test-kura-latency-query.sh
+      # Uses the promtool installed by the step above.
+      - name: Test Symptoms watcher and backstop alerts
+        run: bash infra/helm/k8s-monitoring/test-symptoms-alerts.sh
+      - name: Test Symptoms runtime telemetry dependencies
+        run: bash infra/helm/symptoms/test-runtime-config.sh
       - name: Test production metric write rules with Alloy
         run: python3 infra/helm/k8s-monitoring/test-metric-cost-controls.py
       - name: Test kubelet Lease telemetry and host alerts
@@ -164,16 +184,30 @@ jobs:
         run: bash infra/helm/k8s-monitoring/test-runner-macos-host-alerts.sh
       - name: Test runner host disk alert
         run: bash infra/helm/k8s-monitoring/test-runner-host-disk-alert.sh
+      - name: Test RustFS capacity alerts
+        run: bash infra/helm/k8s-monitoring/test-rustfs-capacity-alerts.sh
+      - name: Test runner VM host-OOM alert
+        run: python3 infra/helm/k8s-monitoring/test-runner-vm-oom-alert.py
       - name: Test runner queue time alert
         run: bash infra/helm/k8s-monitoring/test-runner-queue-time-alert.sh
+      - name: Test runner 16 vCPU queue alert
+        run: bash infra/helm/k8s-monitoring/test-runner-16vcpu-queue-alert.sh
+      - name: Test Linux sandbox refusal alert
+        run: bash infra/helm/k8s-monitoring/test-sandbox-refusal-alert.sh
       - name: Test remote execution alerts
         run: bash infra/helm/k8s-monitoring/test-remote-execution-alerts.sh
+      - name: Test threat indicator alerts
+        run: python3 infra/helm/k8s-monitoring/test-threat-indicator-alerts.py
       - name: Test alert copies split across Pulse environments
         run: bash infra/helm/k8s-monitoring/test-pulse-environment-copies.sh
       - name: Test Kura thin pool alerts
         run: |
           mise use -g aqua:prometheus/alertmanager@0.28.1
           bash infra/helm/k8s-monitoring/test-kura-thin-pool-alerts.sh
+      - name: Test Kura probe-loop alert
+        run: python3 infra/helm/k8s-monitoring/test-kura-probe-loop-alert.py
+      - name: Test Kura remote-execution read shed burst alert
+        run: python3 infra/helm/k8s-monitoring/test-kura-materialization-shed-burst-alert.py
 
   render:
     name: Render
@@ -214,14 +248,15 @@ jobs:
             "slack (production)|infra/helm/slack|slack|values-production.yaml values-ci.yaml"
             "mdm (production)|infra/helm/mdm|mdm|values-production.yaml values-ci.yaml"
             "noora-storybook (production)|infra/helm/noora-storybook|noora-storybook|values-production.yaml values-ci.yaml"
+            "luft-server (production)|infra/helm/luft-server|luft-server|values-production.yaml values-ci.yaml"
+            "luft-git (production)|infra/helm/luft-git|luft-git|values-production.yaml values-ci.yaml"
             "remote-execution (production)|infra/helm/remote-execution|remote-execution|values-managed-production.yaml values-ci.yaml"
             "tuist (production)|infra/helm/tuist|tuist|values-managed-common.yaml values-managed-production.yaml values-ci.yaml"
             "tuist (clustered self-hosted)|infra/helm/tuist|cluster-validation|values-self-hosted-ci.yaml values-cluster-ci.yaml values-ci.yaml"
             "tuist (preview)|infra/helm/tuist|preview-validation|values-preview.yaml values-preview-kura.yaml values-preview-ci.yaml values-ci.yaml"
-            "tuist (pentest)|infra/helm/tuist|pentest|values-pentest.yaml values-ci.yaml"
             "k8s-monitoring (production)|infra/helm/k8s-monitoring|k8s-monitoring|values-production.yaml"
             "platform (hetzner)|infra/helm/platform|platform|values-hetzner.yaml"
-            "platform (pentest)|infra/helm/platform|platform|values-hetzner.yaml values-tuist-pentest.yaml"
+            "symptoms (production)|infra/helm/symptoms|symptoms|values-production.yaml values-ci.yaml"
           )
           failed=()
           for entry in "${configs[@]}"; do
@@ -279,6 +314,10 @@ jobs:
       # Check cookie ownership after the full manifest render validation.
       - name: Test cluster cookie ownership and managed environment wiring
         run: python3 infra/helm/tuist/test-cluster-cookie.py
+      - name: Test Luft realtime clustering and private distribution
+        run: python3 infra/helm/luft-server/test-clustering.py
+      - name: Test Luft Git private API and durable storage boundary
+        run: python3 infra/helm/luft-git/test-chart.py
       - name: Test SSO domain verification deployment policy
         run: python3 infra/helm/tuist/test-sso-domain-verification.py
       - name: Test ClickHouse tailnet Service exposure
@@ -294,6 +333,12 @@ jobs:
         run: infra/mise/tasks/helm/rack-independence.sh
       - name: Server pods drain and the edge retries only unsent requests
         run: infra/mise/tasks/helm/server-rollout.sh
+      # Includes the gateway access log and audit receiver checks: no query string or credential
+      # header may reach the logs.
+      - name: RustFS store topology, isolation, gateway access log and audit scrubbing
+        run: |
+          bash infra/mise/tasks/helm/shard-storage-rustfs.sh
+          python3 infra/helm/shard-storage-rustfs/test-audit-receiver.py
       - name: Linux vRack rollout keeps runner cohorts isolated
         run: infra/mise/tasks/helm/linux-vrack.sh
       - name: KVM defaults and preparation gate
@@ -309,6 +354,22 @@ jobs:
         run: bash .github/scripts/helm-move-release-objects.test.sh
       - name: Canary waits for its macOS hosts to run the operator's tart-kubelet
         run: bash .github/scripts/tart-kubelet-rollout-gate.test.sh
+      - name: Production deploys only ship commits main contains
+        run: bash .github/scripts/production-source-guard.test.sh
+      - name: Server deploys refuse trusted proxies the cluster cannot resolve
+        run: |
+          mise use -g yq@4.52.5
+          bash .github/scripts/trusted-proxies-preflight.test.sh
+      - name: Overlapping cascade runs never deploy an older commit over a newer one
+        run: bash .github/scripts/cascade-order-guard.test.sh
+      - name: An older cascade run never pushes a newer one out of the canary queue
+        run: bash .github/scripts/cascade-queue-guard.test.sh
+      - name: In-place sandboxd upgrades hand over only to an armed daemon
+        run: bash .github/scripts/sandboxd-upgrade.test.sh
+      - name: Cilium rollouts read just-started, hung and stale agents as not known to pass
+        run: bash .github/scripts/cilium-health-pairs.test.sh
+      - name: Cilium's UDP probes name every node pair whose datagrams never arrived
+        run: bash .github/scripts/cilium-udp-probe.test.sh
       # The xcresult processor chart renders the tuist chart's processor
       # templates for the tuist release it names, which the loop above cannot
       # express either.
@@ -326,6 +387,35 @@ jobs:
               exit 1
             fi
             kubeconform -strict -summary xcresult-processor.yaml
+          done
+      # The runner-nodes chart renders the tuist chart's DaemonSets on the Linux
+      # runner boxes, which the tuist release must then leave out: one owner
+      # each, and none in the release a deploy waits on.
+      - name: kubeconform the runner-nodes chart
+        run: |
+          set -euo pipefail
+          want="tuist-tuist-kvm-device-plugin tuist-tuist-kvm-nri-plugin tuist-tuist-runner-cache-volumes tuist-tuist-sandboxd tuist-tuist-sandboxd-template"
+          for env in staging canary production; do
+            values=(-f infra/helm/tuist/values-managed-common.yaml -f "infra/helm/tuist/values-managed-$env.yaml" -f infra/helm/tuist/values-ci.yaml)
+            helm template tuist-runner-nodes infra/helm/runner-nodes --namespace tuist \
+              --set tuistRelease=tuist "${values[@]}" > runner-nodes.yaml
+            got="$(yq ea '[select(.kind == "DaemonSet") | .metadata.name] | sort | join(" ")' runner-nodes.yaml)"
+            if [ "$got" != "$want" ]; then
+              echo "::error::The $env render of infra/helm/runner-nodes has DaemonSets [$got], expected [$want]."
+              exit 1
+            fi
+            if [ "$(yq ea '[select(.kind != null and .kind != "DaemonSet")] | length' runner-nodes.yaml)" != 0 ]; then
+              echo "::error::The $env render of infra/helm/runner-nodes has objects other than DaemonSets; they belong to the tuist release."
+              exit 1
+            fi
+            for name in $want; do
+              if helm template tuist infra/helm/tuist --namespace tuist "${values[@]}" |
+                yq -e "select(.kind == \"DaemonSet\" and .metadata.name == \"$name\")" >/dev/null 2>&1; then
+                echo "::error::The $env tuist render still has DaemonSet $name, which infra/helm/runner-nodes owns."
+                exit 1
+              fi
+            done
+            kubeconform -strict -summary runner-nodes.yaml
           done
       # The rack charts render with another chart's values, which the loop
       # above cannot express. Deploys pass the CSI image; CI pins a placeholder.

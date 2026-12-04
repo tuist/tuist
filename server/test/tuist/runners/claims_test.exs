@@ -2,13 +2,16 @@ defmodule Tuist.Runners.ClaimsTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
   import Ecto.Query
+  import Mimic
   import TuistTestSupport.Fixtures.AccountsFixtures
 
   alias Tuist.Repo
+  alias Tuist.Runners.AirShare
   alias Tuist.Runners.Claim
   alias Tuist.Runners.Claims
   alias Tuist.Runners.ConcurrencyLimit
   alias Tuist.Runners.JobCompletion
+  alias Tuist.Runners.PodDispatch
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
 
@@ -170,6 +173,51 @@ defmodule Tuist.Runners.ClaimsTest do
     end
   end
 
+  describe "attempt/6 Air fleet share" do
+    @macos_baseline %{platform: :macos, vcpus: 8, memory_gb: 24}
+
+    # One baseline macOS guest's worth of fleet for every Air account together.
+    setup do
+      stub(AirShare, :budget, fn
+        :macos -> %{vcpus: 8, memory_gb: 24}
+        :linux -> :unknown
+      end)
+
+      :ok
+    end
+
+    test "refuses an Air account once Air accounts together hold the share" do
+      first = account_fixture()
+      second = account_fixture()
+
+      assert {:ok, claim} = Claims.attempt(3001, first.id, "fleet-macos", "air-pod-1", @macos_baseline)
+
+      assert {:error, {:air_fleet_share_reached, %{used: %{vcpus: 8, memory_gb: 24}}}} =
+               Claims.attempt(3002, second.id, "fleet-macos", "air-pod-2", @macos_baseline)
+
+      refute Repo.get_by(Claim, workflow_job_id: 3002)
+
+      # The share frees with the claim holding it.
+      :ok = Claims.release(3001, claim.claimed_at)
+      assert {:ok, _} = Claims.attempt(3002, second.id, "fleet-macos", "air-pod-2", @macos_baseline)
+    end
+
+    test "leaves paid and trial accounts and the other platform outside the share" do
+      air = account_fixture()
+      assert {:ok, _} = Claims.attempt(3101, air.id, "fleet-macos", "air-pod", @macos_baseline)
+
+      paid = account_fixture()
+      TuistTestSupport.Fixtures.BillingFixtures.subscription_fixture(account_id: paid.id, plan: :pro)
+      assert {:ok, _} = Claims.attempt(3102, paid.id, "fleet-macos", "paid-pod", @macos_baseline)
+
+      {:ok, trial} = Tuist.Runners.Trials.start(account_fixture())
+      assert {:ok, _} = Claims.attempt(3103, trial.id, "fleet-macos", "trial-pod", @macos_baseline)
+
+      # Linux capacity is unreadable here, so its share is not enforced.
+      assert {:ok, _} = Claims.attempt(3104, air.id, "fleet-linux", "air-linux-pod", @linux_resources)
+    end
+  end
+
   describe "mark_running/2" do
     test "promotes a claimed row to running" do
       account = pro_account_fixture()
@@ -182,12 +230,12 @@ defmodule Tuist.Runners.ClaimsTest do
       assert row.runner_name == "runner-abc"
     end
 
-    test "is a no-op when the row is gone" do
+    test "rejects dispatch when the row is gone" do
       account = pro_account_fixture()
       {:ok, claim} = Claims.attempt(1501, account.id, "fleet-a", "pod-1", @linux_resources)
       :ok = Claims.complete(1501)
 
-      assert :ok = Claims.mark_running(9_999_999, "runner-x", claim.claimed_at)
+      assert {:error, :stale_claim} = Claims.mark_running(9_999_999, "runner-x", claim.claimed_at)
     end
 
     test "a mint from a reaped claim cannot promote the generation that replaced it" do
@@ -205,7 +253,7 @@ defmodule Tuist.Runners.ClaimsTest do
       :ok = Claims.release(1502, reaped.claimed_at)
       {:ok, replacement} = Claims.attempt(1502, account.id, "fleet-a", "pod-fresh", @linux_resources)
 
-      assert :ok = Claims.mark_running(1502, "runner-from-reaped-pod", reaped.claimed_at)
+      assert {:error, :stale_claim} = Claims.mark_running(1502, "runner-from-reaped-pod", reaped.claimed_at)
 
       claim = Repo.one(from(c in Claim, where: c.workflow_job_id == ^1502))
       assert claim.lifecycle_state == "claimed"
@@ -215,6 +263,44 @@ defmodule Tuist.Runners.ClaimsTest do
       row = Repo.get!(WorkflowJob, 1502)
       assert row.status == "claimed"
       assert row.runner_name == nil
+    end
+  end
+
+  describe "record_dispatch/3" do
+    test "refuses the Pod's next claim after its claim row is deleted" do
+      account = pro_account_fixture()
+      {:ok, _claim} = Claims.attempt(1600, account.id, "fleet-a", "pod-1", @linux_resources)
+      assert :ok = Claims.record_dispatch("pod-1", account.id, 1600)
+      :ok = Claims.complete(1600)
+
+      other_account = pro_account_fixture()
+
+      assert {:error, :pod_committed} =
+               Claims.attempt(1601, other_account.id, "fleet-a", "pod-1", @linux_resources)
+
+      refute Repo.get(Claim, "pod-1")
+      assert {:ok, _claim} = Claims.attempt(1601, other_account.id, "fleet-a", "pod-2", @linux_resources)
+    end
+
+    test "a Pod whose dispatch failed before the record can claim again" do
+      account = pro_account_fixture()
+      {:ok, claim} = Claims.attempt(1610, account.id, "fleet-a", "pod-1", @linux_resources)
+      :ok = Claims.release(1610, claim.claimed_at)
+
+      assert {:ok, _claim} = Claims.attempt(1611, account.id, "fleet-a", "pod-1", @linux_resources)
+    end
+
+    test "the record survives deleting the account that ran the job" do
+      account = pro_account_fixture()
+      {:ok, _claim} = Claims.attempt(1630, account.id, "fleet-a", "pod-1", @linux_resources)
+      :ok = Claims.record_dispatch("pod-1", account.id, 1630)
+
+      Repo.delete!(account)
+
+      refute Repo.get(Claim, "pod-1")
+      assert %PodDispatch{workflow_job_id: 1630} = Repo.get(PodDispatch, "pod-1")
+      victim = pro_account_fixture()
+      assert {:error, :pod_committed} = Claims.attempt(1631, victim.id, "fleet-a", "pod-1", @linux_resources)
     end
   end
 
@@ -589,6 +675,65 @@ defmodule Tuist.Runners.ClaimsTest do
 
       refute Claims.executing?(7301)
       refute Claims.executing?(999_999)
+    end
+  end
+
+  describe "record_started_run/2" do
+    defp queued_in_run!(account, workflow_job_id, run_id) do
+      :ok =
+        WorkflowJobs.upsert_queued(%{
+          workflow_job_id: workflow_job_id,
+          account_id: account.id,
+          fleet_name: "fleet-a",
+          platform: "linux",
+          vcpus: 1,
+          memory_gb: 1,
+          repository: "acme/cli",
+          workflow_run_id: run_id
+        })
+    end
+
+    # GitHub gave the runner a job we never heard of, so no webhook or
+    # lookup will name it. The claimed job must become claimable now, while
+    # the Pod keeps the slot its runner is using.
+    test "re-queues the claimed job when the runner started a job of another run" do
+      account = pro_account_fixture()
+      queued_in_run!(account, 7401, 500)
+      {:ok, _} = Claims.attempt(7401, account.id, "fleet-a", "pod-1", @linux_resources)
+      :ok = mark_running!(7401, "runner-foreign")
+
+      assert {:displaced, %{workflow_job_id: 7401, requeued: true}} = Claims.record_started_run("pod-1", 501)
+
+      assert Repo.get!(WorkflowJob, 7401).status == "queued"
+      assert Repo.one!(from(c in Claim, where: c.pod_name == "pod-1")).workflow_job_id == nil
+      assert Claims.counts_per_account() == %{account.id => 1}
+      assert {:ok, _} = Claims.attempt(7401, account.id, "fleet-a", "pod-2", @linux_resources)
+    end
+
+    # The runner may be running the claimed job itself, or a sibling whose
+    # report names it; either way it is not ours to undo on this evidence.
+    test "leaves the claim alone when the runner started a job of the claimed job's run" do
+      account = pro_account_fixture()
+      queued_in_run!(account, 7402, 500)
+      {:ok, _} = Claims.attempt(7402, account.id, "fleet-a", "pod-1", @linux_resources)
+      :ok = mark_running!(7402, "runner-same")
+
+      assert :same_run = Claims.record_started_run("pod-1", 500)
+
+      assert Repo.get!(WorkflowJob, 7402).status == "running"
+      assert Repo.one!(from(c in Claim, where: c.pod_name == "pod-1")).workflow_job_id == 7402
+    end
+
+    test "does nothing once GitHub has reported what the runner executes" do
+      account = pro_account_fixture()
+      queued_in_run!(account, 7403, 500)
+      {:ok, _} = Claims.attempt(7403, account.id, "fleet-a", "pod-1", @linux_resources)
+      :ok = mark_running!(7403, "runner-bound")
+      assert :matched = Claims.record_execution("runner-bound", 7403, account.id)
+
+      assert :noop = Claims.record_started_run("pod-1", 501)
+
+      assert Repo.get!(WorkflowJob, 7403).status == "running"
     end
   end
 
@@ -985,16 +1130,40 @@ defmodule Tuist.Runners.ClaimsTest do
     # in `running`, which the time-based sweep must never touch, and its
     # ClickHouse row has already left `status = 'running'`, so the orphan
     # worker's scan cannot see it either.
-    test "releases a running claim whose job has a recorded completion" do
+    test "releases a running claim whose runner's job has a recorded completion" do
       account = pro_account_fixture()
 
       assert {:ok, _} = Claims.attempt(7001, account.id, "fleet-a", "pod-1", @linux_resources)
       assert :ok = mark_running!(7001, "runner-1")
+      assert :matched = Claims.record_execution("runner-1", 7001, account.id)
       completion_fixture(7001, account)
       backdate_claim(7001, 600)
 
       assert Claims.release_completed(DateTime.add(DateTime.utc_now(), -300, :second)) == 1
       refute Repo.exists?(from(c in Claim, where: c.workflow_job_id == 7001))
+    end
+
+    # The runner shuffle from the other side. Pod B was minted for J1, but
+    # GitHub ran J1 on pod A's runner. J1's completion says nothing about B's
+    # runner: it registered after its VM booted, so it is still idle inside
+    # its 300 s timeout when the claim passes the sweep's 300 s threshold,
+    # and GitHub then hands it J2. Releasing B's claim here left B running J2
+    # with nothing charging its slot.
+    test "leaves a claim whose claimed job completed on another runner" do
+      account = pro_account_fixture()
+
+      assert {:ok, _} = Claims.attempt(7012, account.id, "fleet-a", "pod-a", @linux_resources)
+      assert :ok = mark_running!(7012, "runner-a")
+      assert {:ok, _} = Claims.attempt(7011, account.id, "fleet-a", "pod-b", @linux_resources)
+      assert :ok = mark_running!(7011, "runner-b")
+
+      assert %{released: 1} = Claims.complete_by_runner_name("runner-a", account.id, 7011)
+      completion_fixture(7011, account)
+      backdate_claim_by_pod("pod-b", 330)
+
+      assert Claims.release_completed(DateTime.add(DateTime.utc_now(), -300, :second)) == 0
+      assert {:mismatch, _displaced} = Claims.record_execution("runner-b", 7012, account.id)
+      assert Map.get(Claims.counts_per_account(), account.id) == 1
     end
 
     # The discriminator has to be the completion row, not age. A long build
@@ -1017,6 +1186,8 @@ defmodule Tuist.Runners.ClaimsTest do
       account = pro_account_fixture()
 
       assert {:ok, _} = Claims.attempt(7003, account.id, "fleet-a", "pod-1", @linux_resources)
+      assert :ok = mark_running!(7003, "runner-1")
+      assert :matched = Claims.record_execution("runner-1", 7003, account.id)
       completion_fixture(7003, account)
 
       assert Claims.release_completed(DateTime.add(DateTime.utc_now(), -300, :second)) == 0
@@ -1029,6 +1200,7 @@ defmodule Tuist.Runners.ClaimsTest do
       for id <- [7101, 7102, 7103] do
         assert {:ok, _} = Claims.attempt(id, account.id, "fleet-a", "pod-#{id}", @linux_resources)
         assert :ok = mark_running!(id, "runner-#{id}")
+        assert :matched = Claims.record_execution("runner-#{id}", id, account.id)
         completion_fixture(id, account)
         backdate_claim(id, 600)
       end
@@ -1342,9 +1514,16 @@ defmodule Tuist.Runners.ClaimsTest do
   end
 
   # The paid plans' limits, which these tests' resource figures assume.
+  # A paid account whose macOS limit is two baseline guests (16 vCPU / 48 GB),
+  # small enough for the tests to fill.
   defp pro_account_fixture do
     account = account_fixture()
     Tuist.Runners.Concurrency.raise_to_plan_defaults(account, :pro)
+
+    ConcurrencyLimit
+    |> where([l], l.account_id == ^account.id and l.platform == :macos)
+    |> Repo.update_all(set: [vcpus: 16, memory_gb: 48])
+
     account
   end
 end

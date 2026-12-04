@@ -96,7 +96,7 @@ defmodule TuistWeb.BazelInvocationsLive do
       |> assign(:uri, uri)
       |> assign(:invocations, invocations)
       |> assign(:current_page, meta.current_page)
-      |> assign(:total_pages, meta.total_pages)
+      |> assign(:has_next_page, meta.has_next_page?)
       |> assign(:invocations_sort_by, sort_by)
       |> assign(:invocations_sort_order, sort_order)
       |> assign(:analytics_preset, analytics_preset)
@@ -221,15 +221,13 @@ defmodule TuistWeb.BazelInvocationsLive do
           label={@analytics_environment_label}
           secondary_text={dgettext("dashboard_projects", "Environment:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={{value, label} <- environment_options()}
             value={value}
             label={label}
             patch={"?#{Query.put(@uri.query, "analytics-environment", value)}"}
-            data-selected={@analytics_environment == value}
-          >
-            <:right_icon :if={@analytics_environment == value}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@analytics_environment == value}
+          />
         </.dropdown>
         <.build_status_dropdown
           id="bazel-builds-status-dropdown"
@@ -246,15 +244,6 @@ defmodule TuistWeb.BazelInvocationsLive do
           max={Date.utc_today()}
         >
           <:actions>
-            <.button
-              label={dgettext("dashboard_projects", "Cancel")}
-              variant="secondary"
-              phx-click={
-                JS.dispatch("phx:date-picker-cancel",
-                  detail: %{id: "bazel-invocations-date-range-picker"}
-                )
-              }
-            />
             <.button
               label={dgettext("dashboard_projects", "Apply")}
               phx-click={
@@ -431,14 +420,12 @@ defmodule TuistWeb.BazelInvocationsLive do
             label={dgettext("dashboard_projects", "Bazel version")}
             secondary_text={dgettext("dashboard_builds", "Type:")}
           >
-            <.dropdown_item
+            <.menu_item
               value="bazel-version"
               label={dgettext("dashboard_projects", "Bazel version")}
               patch={"?#{@uri.query}"}
-              data-selected
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected
+            />
           </.dropdown>
         </:actions>
         <.card_section
@@ -523,31 +510,25 @@ defmodule TuistWeb.BazelInvocationsLive do
               }
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :if={@bazel_resource_kind == :builds}
                 value="failure-category"
                 label={dgettext("dashboard_builds", "Failure category")}
                 patch={column_patch_sort(assigns, "failure-category")}
-                data-selected={@invocations_sort_by == "failure-category"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@invocations_sort_by == "failure-category"}
+              />
+              <.menu_item
                 value="duration"
                 label={dgettext("dashboard_builds", "Duration")}
                 patch={column_patch_sort(assigns, "duration")}
-                data-selected={@invocations_sort_by == "duration"}
-              >
-                <:right_icon :if={@invocations_sort_by == "duration"}><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@invocations_sort_by == "duration"}
+              />
+              <.menu_item
                 value="ran-at"
                 label={dgettext("dashboard_builds", "Ran at")}
                 patch={column_patch_sort(assigns, "ran-at")}
-                data-selected={@invocations_sort_by == "ran-at"}
-              >
-                <:right_icon :if={@invocations_sort_by == "ran-at"}><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@invocations_sort_by == "ran-at"}
+              />
             </.dropdown>
             <.filter_dropdown
               id="bazel-invocations-filter-dropdown"
@@ -636,10 +617,9 @@ defmodule TuistWeb.BazelInvocationsLive do
                 <.text_cell sublabel={DateFormatter.from_now(invocation.finished_at)} />
               </:col>
             </.table>
-            <.pagination_group
-              :if={@total_pages > 1}
-              current_page={@current_page}
-              number_of_pages={@total_pages}
+            <.page_pagination
+              page={@current_page}
+              has_next_page={@has_next_page}
               page_patch={fn page -> "?#{Query.put(@uri.query, "page", to_string(page))}" end}
             />
           </div>

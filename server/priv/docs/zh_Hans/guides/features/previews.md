@@ -2,7 +2,7 @@
 {
   "title": "Previews",
   "titleTemplate": ":title · 功能 · 指南 · Tuist",
-  "description": "通过 Tuist Previews 分享移动应用、桌面应用和命令行工具，让团队成员无需在本地重新构建即可试用。"
+  "description": "通过 Tuist Previews 分享移动应用、桌面应用和命令行工具，让团队成员无需在本地重新构建即可试用构建版本。"
 }
 ---
 # 预览 {#previews}
@@ -13,9 +13,9 @@ Tuist Previews 让团队成员无需在本地重新构建即可试用移动应�
 
 - **移动应用：** Android APK 以及 Apple 应用程序包或 IPA。受支持的设备、模拟器和签名要求取决于发布工作流。
 - **桌面应用：** macOS 应用程序包。
-- **命令行工具：** macOS 或 Linux 可执行文件，可单独提供或与依赖项打包在一起。
+- **命令行工具：** macOS 或 Linux 可执行文件，可单独提供或与依赖项一起打包。
 
-请参阅<.localized_link href="/guides/features/previews/types">支持的类型</.localized_link>以了解打包和兼容性要求。制品类型决定预览可以在哪里运行；它并不规定由哪个构建系统生成。
+请参阅<.localized_link href="/guides/features/previews/types">支持的类型</.localized_link>以了解打包和兼容性要求。制品类型决定预览可以在何处运行；它并不规定由哪个构建系统生成。
 
 ## 发布预览 {#publish-a-preview}
 
@@ -24,27 +24,27 @@ Tuist Previews 让团队成员无需在本地重新构建即可试用移动应�
 <.home_cards>
   <.home_card
     title="Xcode"
-    details="分享来自现有 Xcode 项目或 Tuist 生成项目的应用程序。"
+    details="共享来自现有 Xcode 项目或 Tuist 生成的项目的应用程序。"
     link="/guides/features/previews/xcode"
   />
   <.home_card
     title="Gradle"
-    details="分享来自 Gradle 项目的 Android 应用和原生命令行工具。"
+    details="共享来自 Gradle 项目的 Android 应用和原生命令行工具。"
     link="/guides/features/previews/gradle"
   />
   <.home_card
     title="Bazel"
-    details="通过配套的 Bazel 规则分享 Android 应用、Apple 应用和命令行工具。"
+    details="通过配套的 Bazel 规则共享 Android 应用、Apple 应用和命令行工具。"
     link="/guides/features/previews/bazel"
   />
   <.home_card
-    title="Once"
-    details="使用 Once 的原生制品提供者发布符合条件的 Android、Apple 模拟器和 macOS 应用程序。"
-    link="/guides/features/previews/once"
+    title="Struo"
+    details="使用 Struo 的原生制品提供商发布符合条件的 Android、Apple 模拟器和 macOS 应用程序。"
+    link="/guides/features/previews/struo"
   />
 </.home_cards>
 
-如果你已有受支持的构建，请使用 <.localized_link href="/cli/share">`tuist share`</.localized_link> 发布它，而无需集成构建系统。打包和签名要求仍然适用。
+如果你已有受支持的构建，请使用 <.localized_link href="/cli/share">`tuist share`</.localized_link> 发布它，而无需与构建系统集成。打包和签名要求仍然适用。
 
 ## 运行预览 {#run-a-preview}
 
@@ -74,7 +74,7 @@ Tuist Previews 让团队成员无需在本地重新构建即可试用移动应�
 
 ## 轨道 {#tracks}
 
-轨道将预览组织为命名组，例如 `beta` 用于内部测试人员，或 `nightly` 用于自动化构建。在工作流的发布命令中指定轨道；轨道会在首次使用时延迟创建。使用它们按用途对预览进行分组，并在 Tuist 仪表板中过滤预览。
+轨道将预览组织为命名组，例如用于内部测试人员的 `beta` 或用于自动构建的 `nightly`。在工作流的发布命令中指定轨道；轨道会在首次使用时惰性创建。使用它们按目的对预览进行分组，并在 Tuist 仪表板中过滤预览。
 
 ## README 徽章 {#readme-badge}
 

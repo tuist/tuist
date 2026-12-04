@@ -42,15 +42,9 @@
     & .noora-chart {
       height: 200px;
     }
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & > [data-part="selective-testing"] {
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
     & > [data-part="selective-testing-chart-section"] {
       & > [data-part="legends-and-toggle"] {
         display: flex;

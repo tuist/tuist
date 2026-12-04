@@ -250,7 +250,12 @@ public class CachedManifestLoader: ManifestLoading {
     }
 
     private func calculateEnvironmentHash() -> String? {
-        let tuistEnvVariables = Environment.current.manifestLoadingVariables.map { "\($0.key)=\($0.value)" }.sorted()
+        // A Tuist sandbox sets these afresh for every command, and only on the Mac building a
+        // repository's disk snapshot, so keying on them reused no manifest across commands.
+        let perInvocationKeys: Set<String> = ["TUIST_COMMAND_ID", "TUIST_OIDC_TOKEN", "TUIST_SANDBOX_SNAPSHOT"]
+        let tuistEnvVariables = Environment.current.manifestLoadingVariables
+            .filter { !perInvocationKeys.contains($0.key) }
+            .map { "\($0.key)=\($0.value)" }.sorted()
         guard !tuistEnvVariables.isEmpty else {
             return nil
         }

@@ -14,13 +14,6 @@ We offer a self-hosted version of the Tuist server for organizations that requir
 >
 > Self-hosting Tuist requires a legally valid paid license. The on-premise version of Tuist is available only for organizations on the Enterprise plan. If you are interested in this version, please reach out to [contact@tuist.dev](mailto:contact@tuist.dev).
 
-> [!WARNING]
-> **Legacy cache service**
->
-> The old self-hosted cache-node technology is deprecated for new installations. Use the <.localized_link href="/guides/features/cache/self-hosting">self-hosted cache guide</.localized_link> for current self-hosted cache infrastructure.
->
-> Existing deployments can still reference the legacy source documentation in GitHub's markdown viewer: [cache nodes](https://github.com/tuist/tuist/blob/main/server/priv/docs/en/guides/cache/self-host.md) and [cache architecture](https://github.com/tuist/tuist/blob/main/server/priv/docs/en/guides/cache/architecture.md).
-
 ## Release cadence {#release-cadence}
 
 The Tuist server and the Kura cache server ship through three GHCR image channels: **canary** (every commit to `main`), **release candidate** (cut every Monday, soaks a week), and **stable** (promoted the following Monday). Only stable releases move `:latest` and are resolved by default; canaries and release candidates are GitHub prereleases you opt into by pinning their tag. Server and Kura ride the same weekly train, in lockstep with the <.localized_link href="/cli/release/channels">Tuist CLI's release schedule</.localized_link>.
@@ -149,7 +142,7 @@ Before enabling insights access, upgrade all tools sharing credentials to versio
 - **Cache:** Supported CLI compilation/module caching, Bazel caching, and Gradle task caching. Cache purges and Remote Asset downloads still require credentials. Clients without support must continue authenticating.
 - **Bazel:** Reporting requires an explicit `TUIST_BAZEL_BES_BACKEND` and compatible Kura. Cache and reporting options are enabled independently. Rerun `tuist bazel setup` after changing credentials or either setting; rerun `tuist cache config` for compilation-cache configuration changes.
 
-Report requests are limited to 8 MB, 60 requests per minute and 10,000 per day per project. Configure shared Valkey for deployment-wide quotas with multiple replicas; otherwise limits are per process. If a configured shared quota backend is unavailable, unsigned reporting is rejected. Add ingress connection, body, and rate limits too.
+Report requests are limited to 8 MB, 60 requests per minute and 10,000 per day per project. Reports are also limited in how many items they hold, such as 20,000 tasks or test cases, and in their overall JSON structure. Large repositories can raise these limits with `TUIST_NETWORK_TRUSTED_INSIGHTS_MAX_BODY_BYTES`, up to the server's 50 MB request limit, and `TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER`, which multiplies every item and structure limit. A report over a limit is answered with HTTP 413. Raising them lets anyone on the trusted network send proportionally larger requests, so keep ingress body limits in line. Configure shared Valkey for deployment-wide quotas with multiple replicas; otherwise limits are per process. If a configured shared quota backend is unavailable, unsigned reporting is rejected. Add ingress connection, body, and rate limits too.
 
 ### Disable network-trusted access {#disable-network-trusted-publishing}
 
@@ -313,7 +306,11 @@ As an on-premise user, you'll receive a license that you'll need to expose as an
 | `TUIST_SECRET_KEY_BASE` | The key to use to encrypt information (e.g. sessions in a cookie) | Yes | | `c5786d9f869239cbddeca645575349a570ffebb332b64400c37256e1c9cb7ec831345d03dc0188edd129d09580d8cbf3ceaf17768e2048c037d9c31da5dcacfa` |
 | `TUIST_SECRET_KEY_PASSWORD` | Pepper to generate hashed passwords | No | `$TUIST_SECRET_KEY_BASE` | |
 | `TUIST_SECRET_KEY_TOKENS` | Secret key to generate random tokens | No | `$TUIST_SECRET_KEY_BASE` | |
-| `TUIST_SECRET_KEY_ENCRYPTION` | 32-byte key for AES-GCM encryption of sensitive data | No | `$TUIST_SECRET_KEY_BASE` | |
+| `TUIST_SECRET_KEY_TOKENS_PREVIOUS` | The previous `TUIST_SECRET_KEY_TOKENS`, which still verifies tokens issued before a rotation. Remove it once they have expired (30 days) | No | | |
+| `TUIST_SECRET_KEY_ENCRYPTION` | Key for AES-GCM encryption of sensitive data. Values longer than 32 bytes are cut to their first 32 bytes; prefer `TUIST_SECRET_KEY_ENCRYPTION_KEYS` | No | `$TUIST_SECRET_KEY_BASE` | |
+| `TUIST_SECRET_KEY_ENCRYPTION_KEYS` | Comma-separated `id:base64` encryption keys, each 32 bytes (`openssl rand -base64 32`). The first encrypts new data; the others and `TUIST_SECRET_KEY_ENCRYPTION` (id `V1`) still decrypt existing data. Move existing data to the current key with `bin/tuist eval 'Tuist.Release.reencrypt_vault("<id>")'` | No | | `k2:3q2+7w...` |
+| `TUIST_SECRET_KEY_ENCRYPTION_CURRENT_KEY` | Id of the key that encrypts new data, when it should not be the first of `TUIST_SECRET_KEY_ENCRYPTION_KEYS` | No | | `V1` |
+| `TUIST_SSO_CLIENT_ASSERTION_PRIVATE_KEYS` | One or more RSA private keys (2048 bits or more), concatenated as PEM, that let organizations authenticate Tuist to their OAuth2 SSO provider with `private_key_jwt` instead of a client secret. The first key signs; every key is published at `/.well-known/sso-client-jwks.json`, with a certificate for each at `/.well-known/sso-client-certificates/<kid>.pem`. To rotate, append the new key, let organizations register it, then move it first. Without it, organizations can only use a client secret. | No | | |
 | `TUIST_USE_IPV6` | When `1` it configures the app to use IPv6 addresses | No | `0` | `1`|
 | `TUIST_LOG_LEVEL` | The log level to use for the app | No | `info` | [Log levels](https://hexdocs.pm/logger/1.12.3/Logger.html#module-levels) |
 | `TUIST_GITHUB_APP_NAME` | The slug of your GitHub app, taken from `https://github.com/apps/<slug>`. Required to install the app. See <.localized_link href="/guides/server/self-host/server#platform-github">GitHub</.localized_link> | No | | `my-app` |
@@ -323,6 +320,8 @@ As an on-premise user, you'll receive a license that you'll need to expose as an
 | `TUIST_SERVER_VERSION_IDENTIFIER` | A label displayed as a badge in the dashboard navbar to identify the server instance (e.g. a version number or branch name) | No | Git branch in dev | `v1.2.3` |
 | `TUIST_WEB` | Enable the web server endpoint | No | `1` | `1` or `0` |
 | `TUIST_NETWORK_TRUSTED_INSIGHTS_ACCESS` | Allow submitting build and test insights without sign-in. See [Network-trusted access](#network-trusted-access) for setup and security requirements. | No | `false` | `true` |
+| `TUIST_NETWORK_TRUSTED_INSIGHTS_MAX_BODY_BYTES` | The largest body, compressed or decompressed, of a report submitted without sign-in. The server's 50 MB request limit still applies. See [Network-trusted access](#network-trusted-access). | No | `8000000` | `20000000` |
+| `TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER` | Multiplies the item and structure limits of reports submitted without sign-in. See [Network-trusted access](#network-trusted-access). | No | `1` | `3` |
 | `TUIST_NETWORK_TRUSTED_CACHE_ACCESS` | Allow cache reads and writes without sign-in. See [Network-trusted access](#network-trusted-access) for setup and security requirements. | No | `false` | `true` |
 | `TUIST_OTEL_EXPORTER_OTLP_ENDPOINT` | The gRPC endpoint of an OpenTelemetry Collector to send traces to | No | | `http://localhost:4317` |
 | `TUIST_LOKI_URL` | The base URL of a Loki-compatible endpoint to push logs to (e.g. Grafana Alloy or Loki) | No | | `http://localhost:3100` |
@@ -331,6 +330,16 @@ As an on-premise user, you'll receive a license that you'll need to expose as an
 > **Serve the app over HTTPS**
 >
 > Session cookies are flagged `Secure`, so browsers drop them over plain `http://` and users cannot sign in. Terminate TLS in front of the server (a reverse proxy with a certificate from your internal CA is enough) and set `TUIST_APP_URL` to the `https://` URL, even for internal or VPN-only deployments.
+
+#### Client addresses behind a reverse proxy {#client-addresses-behind-a-reverse-proxy}
+
+The server keys sign-in and API rate limits, and logs requests, by client address. Behind a reverse proxy it reads that address from `X-Forwarded-For`, and believes only what a proxy on a private network (RFC 1918, carrier-grade NAT, loopback, link-local or IPv6 unique local addresses) wrote: it takes the rightmost public address in the header, so a client cannot choose its own address by sending the header. Entries with a port, such as `203.0.113.7:51234`, are read too.
+
+If the proxy connects to the server from a public address, the server ignores the header and every request counts as coming from the proxy, so all clients share one rate-limit budget. Connect the proxy to the server over a private network to keep per-client limits. Earlier versions took the leftmost `X-Forwarded-For` entry from any connection.
+
+If anything you do not trust can reach the server over that private network, such as other workloads in a Kubernetes cluster, it can send these headers itself and choose its address. Set `TUIST_TRUSTED_PROXIES` to the proxies, as a comma-separated list of addresses, CIDR ranges and DNS names, and the server believes forwarding headers only from them. DNS names are resolved every five seconds, so a headless Service that selects your ingress controller Pods keeps the list current as the Pods are replaced, for example `TUIST_TRUSTED_PROXIES=ingress-nginx-controller-peers.ingress-nginx.svc.cluster.local`. A request from any other peer counts as coming from that peer.
+
+Once `TUIST_TRUSTED_PROXIES` is set, a name that resolves to no address trusts no proxy. It does not fall back to trusting every private peer, so every request through the proxy counts as coming from the proxy and all clients share one rate-limit budget. The server logs an error every minute while that lasts. If the DNS server cannot be reached, the server keeps a name's last addresses for up to five minutes; if it answers that the name does not exist, the server drops them at once. At boot the server waits up to three seconds for the names to resolve, then starts without trusting them and keeps retrying. Create the Service before you set the variable.
 
 ### Database configuration {#database-configuration}
 
@@ -844,7 +853,7 @@ docker compose down -v
 
 ## Kubernetes with Helm {#kubernetes-with-helm}
 
-Tuist provides an official Helm chart for deploying on Kubernetes. The chart packages the Tuist server and cache service, along with embedded infrastructure dependencies that you can swap for external providers as needed.
+Tuist provides an official Helm chart for deploying on Kubernetes. The chart packages the Tuist server along with embedded infrastructure dependencies that you can swap for external providers as needed. For caching, deploy Kura nodes with their own chart and point the server at them with `server.cacheEndpointUrl`, as the <.localized_link href="/guides/features/cache/self-hosting">self-hosted cache guide</.localized_link> describes. The chart no longer deploys the legacy cache service; remove any `cache:` block from your values when upgrading.
 
 ### Installing the chart {#installing-the-chart}
 
@@ -952,16 +961,15 @@ Use these settings when you need to:
 The chart scopes service accounts per application workload so you can grant identity only where it is needed:
 
 - `server.serviceAccount` applies to the Tuist server deployment and migration job
-- `cache.serviceAccount` applies to the cache deployment
 
-For example, when the cache uses an external S3 bucket on EKS, you can enable IRSA for the cache workload without also attaching the same IAM role to the embedded databases:
+For example, when the server uses an external S3 bucket on EKS, you can enable IRSA for the server workload without also attaching the same IAM role to the embedded databases:
 
 ```yaml
-cache:
+server:
   serviceAccount:
     create: true
     annotations:
-      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/tuist-cache
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/tuist-server
 ```
 
 ### Compatibility overrides {#helm-compatibility-overrides}
@@ -969,10 +977,6 @@ cache:
 The chart keeps storage- and mesh-specific tweaks opt-in so the defaults stay portable:
 
 ```yaml
-cache:
-  podSecurityContext:
-    fsGroup: 990
-
 clickhouse:
   embedded:
     service:
@@ -985,7 +989,6 @@ clickhouse:
 
 Use these overrides only when your cluster requires them:
 
-- `cache.podSecurityContext` is empty by default. Set `fsGroup` if your storage class or CSI driver needs shared group ownership on mounted volumes.
 - `clickhouse.embedded.service.nativePort` defaults to ClickHouse's standard `9000` native service port and can be changed when a service mesh or platform reserve conflicts with that port.
 - `clickhouse.embedded.systemLogs.ttlDays` is empty by default, leaving ClickHouse's unbounded retention on the embedded internal log tables such as `system.text_log`, `system.query_log`, `system.trace_log`, `system.metric_log`, and `system.part_log`. Setting it supersedes those tables once, so adopt it alongside `supersededTables: delete` — see <.localized_link href="/guides/server/self-host/server#capping-operational-log-retention">capping operational log retention</.localized_link>.
 - `clickhouse.embedded.systemLogs.level` defaults to `information` for the embedded ClickHouse server logger and `system.text_log`. Unlike `ttlDays`, it is not part of any table definition, so changing it never supersedes a table.

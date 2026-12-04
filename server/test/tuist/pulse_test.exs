@@ -79,6 +79,23 @@ defmodule Tuist.PulseTest do
     end
   end
 
+  test "own telemetry follows the configured account's enrollment", %{config: config} do
+    assert Pulse.own_telemetry?()
+
+    stub(Tuist.FeatureFlags, :pulse_enabled?, fn _ -> false end)
+    refute Pulse.own_telemetry?()
+
+    # An account that no longer exists, or none configured, takes nothing.
+    stub(Tuist.FeatureFlags, :pulse_enabled?, fn _ -> true end)
+    stub(Environment, :pulse_config, fn -> Keyword.put(config, :account_id, config[:account_id] + 1_000_000) end)
+    refute Pulse.own_telemetry?()
+
+    for id <- [nil, 0, "1"] do
+      stub(Environment, :pulse_config, fn -> [account_id: id] end)
+      refute Pulse.own_telemetry?()
+    end
+  end
+
   test "disabling the flag denies every read even for the configured organization's member", ctx do
     stub(Tuist.FeatureFlags, :pulse_enabled?, fn _ -> false end)
     reject(Req, :request, 1)
@@ -533,6 +550,7 @@ defmodule Tuist.PulseTest do
                " FROM errors WHERE timestamp > to_timestamp_seconds(#{start}) AND timestamp <= to_timestamp_seconds(#{finish})"
 
       assert sql =~ " AND service = 'server''s' AND fingerprint = '#{@fingerprint}'"
+      assert sql =~ " AND environment = 'prod''uction'"
 
       cond do
         sql =~ "GROUP BY service, fingerprint" ->
@@ -585,6 +603,7 @@ defmodule Tuist.PulseTest do
     assert {:ok, detail} =
              Pulse.error_issue(ctx.user, ctx.account, @fingerprint, %{
                "service" => "server's",
+               "environment" => "prod'uction",
                "end_at" => "2026-11-06T12:00:00Z",
                "page" => "2",
                "page_size" => "2"
@@ -714,6 +733,8 @@ defmodule Tuist.PulseTest do
           {400, :invalid_query},
           {422, :invalid_query},
           {429, :rate_limited},
+          {408, :timeout},
+          {504, :timeout},
           {302, :upstream_error},
           {401, :upstream_error},
           {500, :upstream_error}
@@ -1085,8 +1106,8 @@ defmodule Tuist.PulseTest do
              ]},
             {"errors", "errors", ~w(events fatal services),
              [
-               ~s|count(*) AS "events"|,
-               ~s|count(*) FILTER (WHERE "level" = 'fatal') AS "fatal"|,
+               ~s|count(DISTINCT event_id) AS "events"|,
+               ~s|count(DISTINCT event_id) FILTER (WHERE "level" = 'fatal') AS "fatal"|,
                ~s|count(DISTINCT nullif(service, '')) AS "services"|
              ]}
           ] do

@@ -43,6 +43,76 @@ defmodule Tuist.Runners.CacheVolumeBilling do
   def included_byte_months, do: @included_byte_months
 
   @doc """
+  The storage `account` gets free each billing period: the Price's free tier,
+  or more when a contract grants it (`runner_cache_volume_included_gigabytes`,
+  set by an operator with `update_included_storage/2`).
+  """
+  def included_byte_months(%Account{runner_cache_volume_included_gigabytes: gigabytes}) when is_integer(gigabytes),
+    do: max(gigabytes * @bytes_per_gigabyte, @included_byte_months)
+
+  def included_byte_months(%Account{}), do: @included_byte_months
+
+  def change_included_storage(%Account{} = account, attrs \\ %{}) do
+    account
+    |> Ecto.Changeset.cast(attrs, [:runner_cache_volume_included_gigabytes])
+    |> Ecto.Changeset.validate_number(:runner_cache_volume_included_gigabytes,
+      greater_than_or_equal_to: div(@included_byte_months, @bytes_per_gigabyte),
+      less_than: 1_000_000
+    )
+  end
+
+  # Used only by the operator UI. A blank value restores the default.
+  def update_included_storage(%Account{} = account, attrs), do: account |> change_included_storage(attrs) |> Repo.update()
+
+  @doc """
+  What Stripe is sent for `account` over `[window_start, window_end)`.
+
+  The Price's tiers give every account the same free tier, so storage an
+  account's contract includes beyond it is taken off before reporting. It is a
+  per-period allowance like the tier, so it is taken off the period's running
+  total rather than each window: the window reports how far past the extra
+  allowance the total moved, and the period's reports add up to
+  `max(total - extra, 0)`. Raises when the billing period cannot be resolved,
+  so the reporting job retries instead of reporting an unadjusted day.
+  """
+  def billable_meter_value(%Account{} = account, %DateTime{} = window_start, %DateTime{} = window_end) do
+    case included_byte_months(account) - @included_byte_months do
+      0 ->
+        meter_value(account.id, window_start, window_end)
+
+      extra ->
+        period_start = billing_period_start(account, window_start)
+        extra_byte_seconds = extra * @seconds_per_month
+
+        [before, through] =
+          Enum.map([window_start, window_end], fn at ->
+            account.id
+            |> byte_seconds_per_day(period_start, at)
+            |> Enum.map(& &1.byte_seconds)
+            |> Enum.sum()
+            |> Kernel.-(extra_byte_seconds)
+            |> max(0)
+            |> div(@bytes_per_megabyte * @seconds_per_month)
+          end)
+
+        through - before
+    end
+  end
+
+  # The start of the billing period `at` falls in. Reporting windows are split
+  # at renewals, so a window never straddles two periods.
+  defp billing_period_start(account, at) do
+    case Billing.current_billing_period(account) do
+      {period_start, _period_end} -> step_back(period_start, at)
+      nil -> raise "could not resolve the billing period of account #{account.id}"
+    end
+  end
+
+  defp step_back(period_start, at) do
+    if DateTime.after?(period_start, at), do: step_back(Timex.shift(period_start, months: -1), at), else: period_start
+  end
+
+  @doc """
   What the storage Price has to charge, in the shape
   `Tuist.Billing.UsagePricing.meter_prices/0` uses.
   """
@@ -171,7 +241,7 @@ defmodule Tuist.Runners.CacheVolumeBilling do
       period_start: DateTime.to_date(period_start),
       period_end: DateTime.to_date(period_end),
       usage_through: DateTime.to_date(usage_end),
-      included: @included_byte_months,
+      included: included_byte_months(account),
       history_complete: not DateTime.before?(period_start, history_start)
     }
 
@@ -189,7 +259,7 @@ defmodule Tuist.Runners.CacheVolumeBilling do
 
     gross = rows |> Enum.map(& &1.byte_seconds) |> Enum.sum() |> div(@seconds_per_month)
     trial = trial_byte_months(account, period_start, usage_end)
-    billable = max(gross - trial - @included_byte_months, 0)
+    billable = max(gross - trial - included_byte_months(account), 0)
     charge = cost(billable)
     subscribed = not is_nil(Billing.get_current_active_subscription(account))
 

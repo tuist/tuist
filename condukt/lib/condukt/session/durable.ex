@@ -11,7 +11,8 @@ defmodule Condukt.Session.Durable do
   #   {:assistant, run_id, message}     a model response
   #   {:input, run_id, messages}        steering that joined the run
   #   {:tool_intent, run_id, %{call_id: id, replay_safe: boolean}}
-  #                                     written before the tool runs
+  #                                     written before call/2; phase: :wake before wake/3
+  #   {:parking, run_id, record}        park/signal/timeout/done/end_turn, before applying
   #   {:tool_result, run_id, message}   in the order the calls finish
   #   {:messages, run_id, messages}     compaction replaced the history mid-run
   #   {:resume, run_id, nil}            a restarted session continued the run
@@ -39,6 +40,7 @@ defmodule Condukt.Session.Durable do
   # replayed onto it.
 
   alias Condukt.Message
+  alias Condukt.Session.Parking
   alias Condukt.SessionStore
   alias Condukt.SessionStore.Snapshot
 
@@ -52,6 +54,7 @@ defmodule Condukt.Session.Durable do
             run_seq: 0,
             last_run_id: nil,
             requests: [],
+            parking: %Parking{},
             current: nil,
             interrupted: nil
 
@@ -77,7 +80,8 @@ defmodule Condukt.Session.Durable do
       enabled: SessionStore.journal?(store),
       run_seq: last_run_id || 0,
       last_run_id: last_run_id,
-      requests: requests
+      requests: requests,
+      parking: %Parking{settled: Snapshot.closed_keys(snapshot)}
     }
 
     if durable.enabled,
@@ -102,6 +106,7 @@ defmodule Condukt.Session.Durable do
       records
       |> Enum.filter(fn {_kind, id, _payload} -> id > last end)
       |> Enum.chunk_by(fn {_kind, id, _payload} -> id end)
+      |> Enum.map(&start_first/1)
       |> follows(messages)
 
     {finished, newest} =
@@ -111,7 +116,7 @@ defmodule Condukt.Session.Durable do
 
     case newest do
       [[{:run_start, run_id, start} | rest]] ->
-        {%{durable | interrupted: replay(run_id, start, rest, messages)}, messages}
+        {%{durable | interrupted: replay(run_id, start, rest, messages, durable.parking)}, messages}
 
       [] ->
         {durable, messages}
@@ -119,6 +124,15 @@ defmodule Condukt.Session.Durable do
       _ ->
         Logger.warning("ignoring a session journal run without its start")
         {durable, messages}
+    end
+  end
+
+  # Image preparation runs in the worker before run_start. A signal can be
+  # committed meanwhile; retain its order relative to all parking records.
+  defp start_first(records) do
+    case Enum.split_while(records, fn {kind, _id, _payload} -> kind != :run_start end) do
+      {early, [start | rest]} -> [start | early ++ rest]
+      {_early, []} -> records
     end
   end
 
@@ -144,7 +158,7 @@ defmodule Condukt.Session.Durable do
   # but without an end, written by a build without end records or because the
   # write failed, gets the outcome it can be shown to have had.
   defp settle_finished([{:run_start, run_id, start} | rest], {durable, messages}) do
-    run = replay(run_id, start, rest, messages)
+    run = replay(run_id, start, rest, messages, durable.parking)
     messages = close(run.messages)
 
     result =
@@ -153,7 +167,11 @@ defmodule Condukt.Session.Durable do
         nil -> inferred_outcome(messages)
       end
 
-    {%{record_request(durable, run.request_id, result) | last_run_id: run_id}, messages}
+    {%{
+       record_request(durable, run.request_id, result)
+       | last_run_id: run_id,
+         parking: Parking.apply_record(run.parking, :end_turn)
+     }, messages}
   end
 
   defp settle_finished(_records, acc) do
@@ -170,11 +188,11 @@ defmodule Condukt.Session.Durable do
     end
   end
 
-  defp replay(run_id, start, records, messages) do
-    Enum.reduce(records, start_run(run_id, start, messages), &apply_record/2)
+  defp replay(run_id, start, records, messages, parking) do
+    Enum.reduce(records, start_run(run_id, start, messages, parking), &apply_record/2)
   end
 
-  defp start_run(run_id, start, messages) do
+  defp start_run(run_id, start, messages, parking) do
     %{
       run_id: run_id,
       request_id: start[:request_id],
@@ -185,7 +203,9 @@ defmodule Condukt.Session.Durable do
       turn: 0,
       restarts: 0,
       assistant: nil,
-      intents: %{}
+      intents: %{},
+      wake_intents: %{},
+      parking: parking
     }
   end
 
@@ -199,9 +219,24 @@ defmodule Condukt.Session.Durable do
       | messages: close(run.messages) ++ [message],
         assistant: message,
         intents: %{},
+        wake_intents: %{},
+        parking: %{run.parking | waits: %{}, running: %{}},
         turn: run.turn + 1,
         restarts: 0
     }
+  end
+
+  defp apply_record({:tool_intent, _id, %{call_id: call_id, replay_safe: safe?, phase: :wake}}, run) do
+    %{run | wake_intents: Map.put(run.wake_intents, call_id, safe?)}
+  end
+
+  defp apply_record({:parking, _id, record}, run) do
+    run = %{run | parking: Parking.apply_record(run.parking, record), restarts: 0}
+
+    case record do
+      {:park, id, _info} -> %{run | wake_intents: Map.delete(run.wake_intents, id)}
+      _other -> run
+    end
   end
 
   defp apply_record({:tool_intent, _id, %{call_id: call_id, replay_safe: safe?}}, run) do
@@ -209,12 +244,24 @@ defmodule Condukt.Session.Durable do
   end
 
   defp apply_record({:tool_result, _id, message}, run) do
-    %{run | messages: run.messages ++ [message], restarts: 0}
+    %{
+      run
+      | messages: run.messages ++ [message],
+        restarts: 0,
+        parking: Parking.apply_record(run.parking, {:done, message.tool_call_id})
+    }
   end
 
   # Steering is taken before a model request, after the round before it.
   defp apply_record({:input, _id, messages}, run) do
-    %{run | messages: close(run.messages) ++ messages, assistant: nil, intents: %{}}
+    %{
+      run
+      | messages: close(run.messages) ++ messages,
+        assistant: nil,
+        intents: %{},
+        wake_intents: %{},
+        parking: %{run.parking | waits: %{}, running: %{}}
+    }
   end
 
   # The same adjustment the session makes to its protected prompt boundary
@@ -229,7 +276,9 @@ defmodule Condukt.Session.Durable do
       | messages: messages,
         prompt_index: run.prompt_index + length(messages) - length(close(run.messages)),
         assistant: nil,
-        intents: %{}
+        intents: %{},
+        wake_intents: %{},
+        parking: %{run.parking | waits: %{}, running: %{}}
     }
   end
 
@@ -278,10 +327,10 @@ defmodule Condukt.Session.Durable do
   """
   def abandon(%__MODULE__{interrupted: run} = durable) do
     messages = close(run.messages)
-    {%{durable | interrupted: nil, current: current(run)}, messages, inferred_outcome(messages)}
+    {%{durable | interrupted: nil, current: current(run), parking: run.parking}, messages, inferred_outcome(messages)}
   end
 
-  defp current(run), do: %{run_id: run.run_id, request_id: run.request_id, journaled: true}
+  defp current(run), do: %{run_id: run.run_id, request_id: run.request_id, journaled: true, started: true}
 
   @doc "Records how the current run ended. The caller saves the snapshot next."
   def finish_run(%__MODULE__{current: nil} = durable, _result), do: durable
@@ -302,7 +351,7 @@ defmodule Condukt.Session.Durable do
   the next snapshot covers every run so far, so none of them comes back.
   """
   def reset(%__MODULE__{} = durable) do
-    %{durable | last_run_id: durable.run_seq, requests: [], current: nil, interrupted: nil}
+    %{durable | last_run_id: durable.run_seq, requests: [], current: nil, interrupted: nil, parking: Parking.new()}
   end
 
   @doc """
@@ -313,7 +362,7 @@ defmodule Condukt.Session.Durable do
   has been restarted `restart_limit` times in a row without making progress.
   """
   def resume(%__MODULE__{interrupted: run} = durable, replay_safe?) do
-    durable = %{durable | interrupted: nil, current: current(run)}
+    durable = %{durable | interrupted: nil, current: current(run), parking: run.parking}
 
     # An integer is smaller than any atom, so `:infinity` never gives up.
     if run.restarts >= durable.restart_limit do
@@ -333,7 +382,8 @@ defmodule Condukt.Session.Durable do
       messages: run.messages,
       turn: run.turn,
       max_turns: run.max_turns,
-      prompt_index: run.prompt_index
+      prompt_index: run.prompt_index,
+      parking: run.parking
     }
 
     {results, prefix} = split_results(run.messages)
@@ -358,16 +408,25 @@ defmodule Condukt.Session.Durable do
       # when its tool was replay-safe when it ran and still is now; otherwise
       # the model is told.
       true ->
-        {interrupted, rerun} =
-          Enum.split_with(missing, fn {id, name, _args} ->
-            Map.has_key?(run.intents, id) and not (run.intents[id] and replay_safe?.(name))
-          end)
+        {interrupted, rerun} = Enum.split_with(missing, &interrupted_call?(run, &1, replay_safe?))
 
         synthesized = Enum.map(interrupted, &interrupted_result/1)
         results = Map.merge(results, Map.new(synthesized, &{&1.tool_call_id, &1}))
+        parking = Enum.reduce(synthesized, run.parking, &Parking.apply_record(&2, {:done, &1.tool_call_id}))
 
         tools = %{step: :tools, prefix: prefix, calls: calls, results: results, rerun: rerun, interrupted: synthesized}
-        {Map.merge(plan, tools), synthesized}
+        {Map.merge(%{plan | parking: parking}, tools), synthesized}
+    end
+  end
+
+  # A committed park completes the preceding callback. Only a subsequent
+  # wake intent can make its effect uncertain; the initial call is not rerun.
+  defp interrupted_call?(run, {id, name, _args}, replay_safe?) do
+    intents = if Map.has_key?(run.parking.waits, id), do: run.wake_intents, else: run.intents
+
+    case Map.fetch(intents, id) do
+      :error -> false
+      {:ok, safe?} -> not (safe? and replay_safe?.(name))
     end
   end
 
