@@ -3,7 +3,8 @@
 rust = { version = "1.94.1", profile = "default", components = "clippy,rustfmt,llvm-tools" }
 # A canary: no stable release has per-test coverage evidence for plain `tuist cargo test`
 # (first in 4.220.0-canary.53) or coverage paths (first in 4.220.0-canary.83) yet. Move to
-# stable once one does.
+# stable once one does. After changing a version here, run `mise lock` in this directory:
+# CI installs with --locked from this directory's mise.lock.
 tuist = "4.220.0-canary.83"
 
 [tasks.build]
