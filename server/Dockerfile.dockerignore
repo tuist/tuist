@@ -21,6 +21,8 @@
 !server/native/**
 !server/rel/
 !server/rel/**
+!server/src/
+!server/src/**
 !server/clickhouse-preview-config.xml
 !tuist_common/
 !tuist_common/**

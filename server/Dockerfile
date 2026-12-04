@@ -201,6 +201,9 @@ COPY examples/xcode /examples/xcode
 COPY examples/xcode priv/examples/xcode
 
 COPY server/lib lib
+# Erlang sources, such as the tuist_dist_epmd module rel/env.sh names with
+# -epmd_module once TLS distribution is on.
+COPY server/src src
 
 # Colocated hooks and CSS (phoenix-colocated) are written only when their module
 # compiles, so restored project builds without them would drop those modules'
