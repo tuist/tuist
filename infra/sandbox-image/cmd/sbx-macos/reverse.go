@@ -24,7 +24,13 @@ import (
 // client that asked for it, like `ssh -R`. The listen op holds the listener
 // and reports each accepted connection; the host then runs one take op per
 // connection, which reaches the listen op through a Unix socket in the
-// guest user's own directory and splices that connection with its stdio.
+// guest user's own directory, receives the connection's socket over it
+// (SCM_RIGHTS) and splices it with its stdio. The listen op keeps no copy,
+// so a connection lives exactly as long as its take op: the host ends a
+// listen whenever the client's WebSocket drops, as on a server deploy, by
+// killing its `tart exec`, which also ends the guest process (staging,
+// 2026-12-04: a claimed connection the listen op still carried was cut
+// within 3 s of the drop).
 // Nothing here dials past the guest: the client decides where a connection
 // goes.
 
@@ -48,20 +54,15 @@ func reverseSocket(port int) string {
 // writes {"type":"listening"}, then {"type":"accepted","id":…} for each
 // connection, to out. When in reaches end of stream, which is the host ending
 // the forward, it closes the listener, its socket and every connection no take
-// op claimed, so the port is free for the next forward at once. It returns
-// once the connections take ops claimed have finished too: they are carried
-// by this process, and a listen ends whenever the client's WebSocket drops,
-// as on a server deploy, while the connections it handed out resume.
+// op claimed, and returns, so the port is free for the next forward at once.
 func listenReverse(port int, in io.Reader, out io.Writer) error {
 	if port < 1 || port > 65535 {
 		return errors.New("invalid port")
 	}
 	// When the host's `tart exec` is gone, the next heartbeat goes to a closed
-	// stdout, and Go ends a process whose write to fd 1 fails with SIGPIPE,
-	// taking the claimed connections with it (staging, 2026-12-04: every -R
-	// connection cut about 5 s after a server deploy). Ignored, the write
-	// fails and stops the listener instead. The listen op starts no process
-	// that would inherit it.
+	// stdout, and Go ends a process whose write to fd 1 fails with SIGPIPE.
+	// Ignored, the write fails and stops the listener, which removes its
+	// socket. The listen op starts no process that would inherit it.
 	signal.Ignore(syscall.SIGPIPE)
 	tcp, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
@@ -93,8 +94,6 @@ func listenReverse(port int, in io.Reader, out io.Writer) error {
 	pending := map[string]net.Conn{}
 	next := 0
 	done := make(chan struct{})
-	// claimed counts the connections take ops are carrying.
-	var claimed sync.WaitGroup
 	stop := sync.OnceFunc(func() {
 		close(done)
 		// Removed before the TCP port is freed, so a later listen on it
@@ -159,20 +158,22 @@ func listenReverse(port int, in io.Reader, out io.Writer) error {
 				mu.Lock()
 				accepted, ok := pending[id]
 				delete(pending, id)
-				if ok {
-					claimed.Add(1)
-				}
 				mu.Unlock()
 				if !ok {
 					_, _ = conn.Write([]byte("-\n"))
 					return
 				}
-				defer claimed.Done()
 				defer accepted.Close()
-				if _, err = conn.Write([]byte("+\n")); err != nil {
+				if handOver(conn.(*net.UnixConn), accepted.(*net.TCPConn)) != nil {
 					return
 				}
-				splicePair(conn, accepted)
+				// Keep this copy of the socket until the take op closes its
+				// end, which it does once it holds the connection: closing it
+				// while the handover is in flight made the take op read a
+				// false end of stream from the guest process (macOS, 6 of 40
+				// runs).
+				_ = conn.SetReadDeadline(time.Now().Add(handOverWait))
+				_, _ = io.Copy(io.Discard, conn)
 			}()
 		}
 	}()
@@ -198,10 +199,23 @@ func listenReverse(port int, in io.Reader, out io.Writer) error {
 		stop()
 	}()
 	<-done
-	// Once stop finished, pending is empty and no take op claims another.
 	stop()
-	claimed.Wait()
 	return nil
+}
+
+// handOverWait bounds how long the listen op keeps a handed-over socket for a
+// take op that never confirms it.
+const handOverWait = 10 * time.Second
+
+// handOver sends a take op "+\n" with the accepted connection's socket.
+func handOver(to *net.UnixConn, accepted *net.TCPConn) error {
+	f, err := accepted.File()
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, _, err = to.WriteMsgUnix([]byte("+\n"), syscall.UnixRights(int(f.Fd())), nil)
+	return err
 }
 
 // take splices stdio with connection id of the listen op on port, after a
@@ -218,12 +232,51 @@ func take(port int, id string, in io.Reader, out io.Writer) error {
 	if _, err = conn.Write([]byte(id + "\n")); err != nil {
 		return err
 	}
-	// One byte at a time, so nothing of the stream is read into a buffer here.
+	// At most the reply's two bytes, so nothing of the stream is read into a
+	// buffer here when a listen op from before the handover splices it.
 	reply := make([]byte, 2)
-	if _, err = io.ReadFull(conn, reply); err != nil || string(reply) != "+\n" {
+	oob := make([]byte, syscall.CmsgSpace(4))
+	n, oobn, _, _, err := conn.(*net.UnixConn).ReadMsgUnix(reply, oob)
+	if err == nil && n < 2 {
+		_, err = io.ReadFull(conn, reply[n:])
+	}
+	if err != nil || string(reply) != "+\n" {
 		return errors.New("the connection is gone")
 	}
-	return spliceStdio(conn, in, out, halfCloseGrace)
+	accepted, err := receivedConn(oob[:oobn])
+	if err != nil {
+		return err
+	}
+	if accepted == nil {
+		return spliceStdio(conn, in, out, halfCloseGrace)
+	}
+	defer accepted.Close()
+	_ = conn.Close()
+	return spliceStdio(accepted, in, out, halfCloseGrace)
+}
+
+// receivedConn is the connection a listen op handed over in oob, or nil when
+// it sent none.
+func receivedConn(oob []byte) (net.Conn, error) {
+	msgs, err := syscall.ParseSocketControlMessage(oob)
+	if err != nil || len(msgs) == 0 {
+		return nil, nil
+	}
+	var fds []int
+	for i := range msgs {
+		if more, err := syscall.ParseUnixRights(&msgs[i]); err == nil {
+			fds = append(fds, more...)
+		}
+	}
+	if len(fds) != 1 {
+		for _, fd := range fds {
+			_ = syscall.Close(fd)
+		}
+		return nil, errors.New("the connection is gone")
+	}
+	f := os.NewFile(uintptr(fds[0]), "reverse-connection")
+	defer f.Close()
+	return net.FileConn(f)
 }
 
 // halfCloseGrace is how long the take op still passes in to conn after conn

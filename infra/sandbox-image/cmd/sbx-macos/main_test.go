@@ -75,9 +75,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// The host ending a forward kills its `tart exec`, which closes the listen
-// op's stdout; the connections the listen op handed out must outlive it.
-func TestReverseForwardKeepsClaimedConnectionsAfterStdoutCloses(t *testing.T) {
+// The host ending a forward kills its `tart exec`, which ends the listen op's
+// process; the connections it handed out must outlive it.
+func TestReverseForwardKeepsClaimedConnectionsAfterTheListenProcessDies(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "rev")
 	if err != nil {
 		t.Fatal(err)
@@ -133,15 +133,17 @@ func TestReverseForwardKeepsClaimedConnectionsAfterStdoutCloses(t *testing.T) {
 	accepted := next()
 	clientIn, clientStdin := io.Pipe()
 	clientOut, clientStdout := io.Pipe()
-	go func() { _ = take(port, accepted.ID, clientIn, clientStdout); clientStdout.Close() }()
+	took := make(chan error, 1)
+	go func() { took <- take(port, accepted.ID, clientIn, clientStdout); clientStdout.Close() }()
 	fromGuest := bufio.NewReader(clientOut)
 	if line, err := fromGuest.ReadBytes('\n'); err != nil || !bytes.Contains(line, []byte(`"connected"`)) {
 		t.Fatalf("take line %q, %v", line, err)
 	}
 
-	// The host's `tart exec` is gone; heartbeats now fail.
-	stdout.Close()
-	time.Sleep(500 * time.Millisecond)
+	if err = listen.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = listen.Wait()
 
 	if _, err = clientStdin.Write([]byte("after the drop")); err != nil {
 		t.Fatal(err)
@@ -157,10 +159,10 @@ func TestReverseForwardKeepsClaimedConnectionsAfterStdoutCloses(t *testing.T) {
 	app.(*net.TCPConn).CloseWrite()
 	clientStdin.Close()
 	if reply, _ := io.ReadAll(fromGuest); string(reply) != "reply" {
-		t.Fatalf("client got %q", reply)
+		t.Fatalf("client got %q, take: %v", reply, <-took)
 	}
-	if err = listen.Wait(); err != nil {
-		t.Fatalf("listen op: %v", err)
+	if err = <-took; err != nil {
+		t.Fatal(err)
 	}
 }
 func TestStartReusesOnlyARunningWorkerWithTheSameID(t *testing.T) {
@@ -482,8 +484,11 @@ func TestReverseForwardKeepsClaimedConnectionsAfterTheListenEnds(t *testing.T) {
 	}
 	select {
 	case err = <-listened:
-		t.Fatalf("listen op ended with a claimed connection open: %v", err)
-	default:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("listen op still running after the host ended it")
 	}
 
 	// The claimed connection still carries bytes both ways.
@@ -506,13 +511,5 @@ func TestReverseForwardKeepsClaimedConnectionsAfterTheListenEnds(t *testing.T) {
 	}
 	if err = <-took; err != nil {
 		t.Fatal(err)
-	}
-	select {
-	case err = <-listened:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("listen op still running after its connections ended")
 	}
 }
