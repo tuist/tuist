@@ -175,6 +175,9 @@ type RackAppleSiliconMachineReconciler struct {
 	// handOverRuntime moves a host's runtime owner and lease key; nil is
 	// bootstrap.HandOverRuntime.
 	handOverRuntime func(ctx context.Context, cfg bootstrap.Config, owner, leaseKey string) (string, error)
+	// sandboxState lists a host's macOS sandbox journals and VMs; nil is
+	// bootstrap.SandboxState.
+	sandboxState func(ctx context.Context, cfg bootstrap.Config) ([]string, string, error)
 }
 
 func (r *RackAppleSiliconMachineReconciler) powerCycleSettle() time.Duration {

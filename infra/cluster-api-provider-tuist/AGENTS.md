@@ -524,7 +524,12 @@ picks the lend up rather than bootstrapping over it.
    key of its own (`rack-lease-<host>-ssh`) and publishing the public half in
    `status.sshPublicKey`; any other host it refuses.
 3. The lender cordons its Node and waits for its jobs to finish (a host is
-   never handed over mid-job), revokes the host's identity here, deletes its
+   never handed over mid-job) and for its macOS sandboxes to leave the host
+   (`bootstrap.SandboxState`: journals and `sbx-` VMs in tart-kubelet's
+   store). The cordon makes the env's server archive them off the host. A
+   journal names the Node that wrote it, and tart-kubelet under any other
+   Node refuses every VM over it, as larch-runner-a05 did in staging on
+   2026-12-03. Then it revokes the host's identity here, deletes its
    Node and its per-machine egress Service, and hands the runtime over
    (`bootstrap.HandOverRuntime`): it moves the host's runtime owner marker to
    the borrower and authorizes the borrower's key, then sets `spec.phase: Lent`
@@ -550,7 +555,9 @@ picks the lend up rather than bootstrapping over it.
 
 **Returning** (clearing `lendTo`) runs Returning, Released, Reclaimed. The
 lender sets `spec.phase: Returning`; the borrower cordons its Node, waits for
-its jobs, revokes the identity, deletes the Node and reports Released. Only
+its jobs and, on a host it ran its runtime on, for its macOS sandboxes to be
+archived (`SandboxesOnHost`), revokes the identity, deletes the Node and
+reports Released. Only
 then does the lender take the runtime back: it removes the borrower's key and
 moves the marker home, deletes the tailnet devices the host ran as in both
 envs (each takeover logs it in as a new device, and the old one would keep

@@ -178,6 +178,20 @@ func (r *RackAppleSiliconMachineReconciler) handOverToBorrower(
 		}
 		return lendingGate{stop: true, result: ctrl.Result{RequeueAfter: lendingDrainRequeue}}, nil
 	}
+	// The host's macOS sandboxes are bound to this env's Node: the borrower's
+	// tart-kubelet, under a new Node, would refuse every VM while one is left.
+	// The cordon makes this env's server archive them; wait until it has.
+	if left, err := r.hostSandboxes(ctx, machine, host, sshKey, knownFingerprint); err != nil || len(left) > 0 {
+		message := fmt.Sprintf("waiting for this env's server to archive the host's macOS sandboxes: %v", left)
+		if err != nil {
+			message = fmt.Sprintf("could not list the host's macOS sandboxes, so it is not handed over yet: %v", err)
+		}
+		host.Status.Lease.Message = message
+		if err := r.recordLending(ctx, host, host.Status.Lease); err != nil {
+			return lendingGate{}, err
+		}
+		return lendingGate{stop: true, result: ctrl.Result{RequeueAfter: lendingDrainRequeue}}, nil
+	}
 	if err := r.retireLocalNode(ctx, machine); err != nil {
 		return lendingGate{}, fmt.Errorf("retire the local Node: %w", err)
 	}
@@ -395,6 +409,28 @@ func (r *RackAppleSiliconMachineReconciler) handOver(
 		return err
 	}
 	return nil
+}
+
+// hostSandboxes lists the macOS sandbox journals and VMs left on the host.
+func (r *RackAppleSiliconMachineReconciler) hostSandboxes(
+	ctx context.Context,
+	machine *infrav1.RackAppleSiliconMachine,
+	host *infrav1.RackHost,
+	sshKey []byte,
+	knownFingerprint string,
+) ([]string, error) {
+	list := r.sandboxState
+	if list == nil {
+		list = bootstrap.SandboxState
+	}
+	left, fingerprint, err := list(ctx, bootstrap.Config{
+		IP:                   r.dialTarget(host),
+		SSHUser:              host.Spec.SSHUser,
+		SSHPrivateKey:        sshKey,
+		KnownHostFingerprint: knownFingerprint,
+	})
+	r.persistFingerprint(ctx, machine, fingerprint, knownFingerprint)
+	return left, err
 }
 
 func (r *RackAppleSiliconMachineReconciler) borrowerOf(ctx context.Context, env string) (client.Client, string, error) {
