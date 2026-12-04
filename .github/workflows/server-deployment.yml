@@ -337,7 +337,45 @@ jobs:
     name: Guard production source
     runs-on: tuist-linux
     timeout-minutes: 5
+    outputs:
+      server-debian-suites: ${{ steps.server-suites.outputs.suites }}
+      server-required-suites: ${{ steps.server-suites.outputs.required }}
     steps:
+      # Build both Debian suites of the server image, so an operator can flip
+      # a running environment to the other one without a deploy
+      # (infra/helm/tuist/scripts/server-debian-suite-switch.sh) and the next
+      # deploy still finds the image its switch names. Only the suite the
+      # environment's overlay (or a debian_suite input) names is required: a
+      # failure of the other one doesn't block the deploy, and the image check
+      # before the cluster is touched stops a deploy whose runtime switch names
+      # a build that failed. Commits from before the trixie build have no suite
+      # support, so they build bookworm only.
+      # Temporary: back to one suite once every environment is on trixie.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+          sparse-checkout: |
+            .github
+            infra/helm/tuist
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        if: hashFiles('.github/scripts/server-debian-suite.sh') != ''
+        with:
+          install_args: "--locked jq yq"
+          cache: "false"
+      - id: server-suites
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          DEBIAN_SUITE_OVERRIDE: ${{ inputs.debian_suite }}
+        run: |
+          set -euo pipefail
+          if [ -f .github/scripts/server-debian-suite.sh ]; then
+            echo 'suites=["bookworm","trixie"]' >> "$GITHUB_OUTPUT"
+            echo "required=$(bash .github/scripts/server-debian-suite.sh "$TARGET_ENVIRONMENT" | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+          else
+            echo 'suites=["bookworm"]' >> "$GITHUB_OUTPUT"
+            echo 'required=["bookworm"]' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: inputs.environment == 'production'
         with:
@@ -399,6 +437,14 @@ jobs:
     runs-on: tuist-linux-large
     # 60m absorbs a fully cold build (no buildcache hits).
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        debian_suite: ${{ fromJSON(needs.guard_production_source.outputs.server-debian-suites || '["bookworm"]') }}
+    # A suite the environment doesn't run can fail without failing the build.
+    continue-on-error: ${{ !contains(fromJSON(needs.guard_production_source.outputs.server-required-suites || '["bookworm"]'), matrix.debian_suite) }}
+    # Both legs report the same plain tag: the chart appends `-trixie` for a
+    # trixie environment.
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
       codebase_search_image_tag: ${{ steps.tag.outputs.image_tag }}
@@ -408,23 +454,13 @@ jobs:
         with:
           ref: ${{ env.DEPLOY_SHA }}
           submodules: false
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked yq"
-          cache: "false"
       - id: tag
         env:
-          TARGET_ENVIRONMENT: ${{ inputs.environment }}
-          DEBIAN_SUITE_OVERRIDE: ${{ inputs.debian_suite }}
+          DEBIAN_SUITE: ${{ matrix.debian_suite }}
         run: |
           echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
-          # The chart pulls `<image_tag>-trixie` for a trixie environment
-          # (server.image.debianSuite), so build that suite under that tag.
-          # Historical deploy SHAs without the suite script build bookworm.
-          suite=bookworm
-          if [ -x .github/scripts/server-debian-suite.sh ]; then
-            suite="$(.github/scripts/server-debian-suite.sh "$TARGET_ENVIRONMENT")"
-          fi
+          # The chart pulls `<image_tag>-trixie` for a trixie environment.
+          suite="$DEBIAN_SUITE"
           echo "debian_suite=$suite" >> "$GITHUB_OUTPUT"
           if [ "$suite" = trixie ]; then suffix=-trixie; else suffix=; fi
           echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
@@ -1289,27 +1325,6 @@ jobs:
           DEBIAN_SUITE: ${{ inputs.debian_suite }}
           TARGET_ENVIRONMENT: ${{ inputs.environment }}
         run: yq -i '.server.image.debianSuite = strenv(DEBIAN_SUITE)' "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml"
-      # A pinned image_tag from before an environment moved to trixie has no
-      # `-trixie` build; stop before the cluster is touched instead of
-      # rolling pods into ImagePullBackOff.
-      - name: Check the server image exists for the environment's Debian suite
-        if: hashFiles('.github/scripts/server-debian-suite.sh') != ''
-        env:
-          TARGET_ENVIRONMENT: ${{ inputs.environment }}
-        run: |
-          set -euo pipefail
-          tag="$IMAGE_TAG"
-          if [ "$(.github/scripts/server-debian-suite.sh "$TARGET_ENVIRONMENT")" = trixie ]; then
-            tag="${tag}-trixie"
-          fi
-          token="$(curl -fsS "https://${REGISTRY}/token?scope=repository:${IMAGE_NAME}:pull" | jq -r .token)"
-          if ! curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
-            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
-            "https://${REGISTRY}/v2/${IMAGE_NAME}/manifests/${tag}"; then
-            echo "::error title=Server image missing::${REGISTRY}/${IMAGE_NAME}:${tag} does not exist. To deploy an image built before this environment moved to trixie, pass debian_suite=bookworm."
-            exit 1
-          fi
-          echo "Deploying ${REGISTRY}/${IMAGE_NAME}:${tag}"
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.31.1
@@ -1331,6 +1346,51 @@ jobs:
           API="$(kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}')"
           echo "Reaching apiserver at $API"
           kubectl --request-timeout=10s get --raw /version >/dev/null
+      # The operator switch (`TUIST_SERVER_DEBIAN_SUITE` in the unowned
+      # `tuist-tuist-server-overrides` ConfigMap) wins over the overlay, as it does
+      # in the chart, so a no-deploy revert holds through this deploy. A
+      # dispatch's debian_suite input sets that switch, so one source decides.
+      # Every step below reads the overlay, so the effective suite is written
+      # into it. Temporary: remove with the switch.
+      - name: Honour the server Debian suite switch
+        if: hashFiles('.github/scripts/server-debian-suite.sh') != ''
+        env:
+          DEBIAN_SUITE: ${{ inputs.debian_suite }}
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          if [ -n "$DEBIAN_SUITE" ]; then
+            kubectl -n "$NAMESPACE" create configmap tuist-tuist-server-overrides --dry-run=client -o json \
+              | jq --arg suite "$DEBIAN_SUITE" '.data["TUIST_SERVER_DEBIAN_SUITE"] = $suite' \
+              | kubectl -n "$NAMESPACE" apply --server-side --field-manager=rollout-switch -f - >/dev/null
+          fi
+          switched="$(kubectl -n "$NAMESPACE" get configmap tuist-tuist-server-overrides \
+            -o jsonpath='{.data.TUIST_SERVER_DEBIAN_SUITE}' 2>/dev/null || true)"
+          if [ -n "$switched" ]; then
+            echo "Runtime switch: server Debian suite $switched"
+            SUITE="$switched" yq -i '.server.image.debianSuite = strenv(SUITE)' "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml"
+          fi
+      # A pinned image_tag from before an environment moved to trixie has no
+      # `-trixie` build; stop before the cluster is touched instead of
+      # rolling pods into ImagePullBackOff.
+      - name: Check the server image exists for the environment's Debian suite
+        if: hashFiles('.github/scripts/server-debian-suite.sh') != ''
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          tag="$IMAGE_TAG"
+          if [ "$(.github/scripts/server-debian-suite.sh "$TARGET_ENVIRONMENT")" = trixie ]; then
+            tag="${tag}-trixie"
+          fi
+          token="$(curl -fsS "https://${REGISTRY}/token?scope=repository:${IMAGE_NAME}:pull" | jq -r .token)"
+          if ! curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+            "https://${REGISTRY}/v2/${IMAGE_NAME}/manifests/${tag}"; then
+            echo "::error title=Server image missing::${REGISTRY}/${IMAGE_NAME}:${tag} does not exist. To deploy an image built before this environment moved to trixie, pass debian_suite=bookworm."
+            exit 1
+          fi
+          echo "Deploying ${REGISTRY}/${IMAGE_NAME}:${tag}"
       - name: Check the server's trusted proxies resolve
         # The server believes forwarding headers only from the ingress Pods
         # that `server.trustedProxies` names through a platform-chart Service.

@@ -142,6 +142,8 @@ jobs:
       docker-cache-changed: ${{ steps.deployable.outputs.docker-cache-changed }}
       kura-changed: ${{ steps.kura.outputs.kura-changed }}
       server-debian-suites: ${{ steps.server-suites.outputs.suites }}
+      server-required-suites: ${{ steps.server-suites.outputs.required }}
+      server-required-suites-hotfix: ${{ steps.server-suites.outputs.required-hotfix }}
       # Single source of truth for hotfix routing. "(hotfix)" in the commit
       # subject ships straight to production via the production-hotfix leg and
       # skips the canary cascade. The deploy-tail jobs (canary, production,
@@ -203,12 +205,20 @@ jobs:
           install_args: "--locked git-cliff jq yq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
-      # Canary and production share this run's server image build, so it
-      # builds every Debian suite their overlays name (server.image.debianSuite):
-      # one while they agree, both while trixie is on canary only.
+      # Every run builds both Debian suites of the server image, so an
+      # operator can flip canary or production to the other one without a
+      # deploy (infra/helm/tuist/scripts/server-debian-suite-switch.sh) and
+      # later deploys find the image the runtime switch names. Only the
+      # suites canary's and production's overlays name (production's alone for
+      # a hotfix) are required; a failure of the other one doesn't block the
+      # cascade. Temporary: back
+      # to one suite once every environment is on trixie.
       - id: server-suites
         if: steps.supersede.outputs.superseded != 'true'
-        run: echo "suites=$(.github/scripts/server-debian-suite.sh canary production | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+        run: |
+          echo 'suites=["bookworm","trixie"]' >> "$GITHUB_OUTPUT"
+          echo "required=$(.github/scripts/server-debian-suite.sh canary production | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+          echo "required-hotfix=$(.github/scripts/server-debian-suite.sh production | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
       - id: cliff-cache
         if: steps.supersede.outputs.superseded != 'true'
         run: |
@@ -486,8 +496,11 @@ jobs:
     runs-on: tuist-linux-large
     timeout-minutes: 75
     strategy:
+      fail-fast: false
       matrix:
         debian_suite: ${{ fromJSON(needs.check-releases.outputs.server-debian-suites || '["bookworm"]') }}
+    # A suite no target environment runs can fail without failing the build.
+    continue-on-error: ${{ !contains(fromJSON((needs.check-releases.outputs.is-hotfix == 'true' && needs.check-releases.outputs.server-required-suites-hotfix) || needs.check-releases.outputs.server-required-suites || '["bookworm"]'), matrix.debian_suite) }}
     # Both legs report the same plain tag: the chart appends `-trixie` for a
     # trixie environment.
     outputs:

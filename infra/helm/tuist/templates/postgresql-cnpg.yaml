@@ -42,7 +42,7 @@ metadata:
     app.kubernetes.io/component: postgresql
 spec:
   instances: {{ .Values.postgresql.cnpg.instances }}
-  imageName: {{ .Values.postgresql.cnpg.image.repository }}:{{ .Values.postgresql.cnpg.image.tag }}
+  imageName: {{ include "tuist.cnpgImage" . }}
   primaryUpdateStrategy: unsupervised
   primaryUpdateMethod: {{ .Values.postgresql.cnpg.primaryUpdateMethod | default "switchover" }}
 

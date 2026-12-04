@@ -137,22 +137,58 @@ loud instead. Every deploy pipeline sets the tag via --set at helm-upgrade
 time (see .github/workflows/server-deployment.yml); self-hosters must set it
 in their values file.
 
-server.image.debianSuite "trixie" selects the `<tag>-trixie` build of the
-same commit (OpenSSL 3.5, post-quantum TLS); empty or "bookworm" keeps the
-plain tag.
+The Debian suite selects the `<tag>-trixie` build of the same commit
+(OpenSSL 3.5, post-quantum TLS) for "trixie"; empty or "bookworm" keeps the
+plain tag. It comes from `tuist.serverDebianSuite`.
 */}}
 {{- define "tuist.serverImage" -}}
 {{- $tag := .Values.server.image.tag | default "" -}}
 {{- if eq $tag "" -}}
 {{- fail "server.image.tag is required. The chart's .Chart.AppVersion does not track the server image (published under ghcr.io/tuist/tuist on a 1.x cadence). Pin an explicit tag, e.g. `server: { image: { tag: \"1.318.0\" } }`, matching a release from https://github.com/tuist/tuist/releases?q=server." -}}
 {{- end -}}
-{{- $suite := .Values.server.image.debianSuite | default "bookworm" -}}
+{{- $suite := include "tuist.serverDebianSuite" . -}}
 {{- if eq $suite "trixie" -}}
 {{- $tag = printf "%s-trixie" $tag -}}
 {{- else if ne $suite "bookworm" -}}
 {{- fail (printf "server.image.debianSuite must be bookworm or trixie, not %q." $suite) -}}
 {{- end -}}
 {{- printf "%s:%s" .Values.server.image.repository $tag -}}
+{{- end -}}
+
+{{/*
+The server image's Debian suite. An operator switch wins over the overlay:
+the `TUIST_SERVER_DEBIAN_SUITE` key of the `<release>-server-overrides`
+ConfigMap, the same unowned ConfigMap `server.runtimeOverrides` loads into the
+server's environment. The chart never renders it, so a deploy can't reset
+it, and a revert set at runtime (scripts/server-debian-suite-switch.sh) holds
+through later deploys. `helm template` has no cluster, so it renders the
+overlay's value. Temporary: remove with the switch once every environment is
+on trixie.
+*/}}
+{{- define "tuist.serverDebianSuite" -}}
+{{- $switches := lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server-overrides")) -}}
+{{- $switched := "" -}}
+{{- if $switches -}}
+{{- $switched = index ($switches.data | default dict) "TUIST_SERVER_DEBIAN_SUITE" | default "" -}}
+{{- end -}}
+{{- $switched | default .Values.server.image.debianSuite | default "bookworm" -}}
+{{- end -}}
+
+{{/*
+The CNPG operand image. An operator switch wins over the overlay: the
+`TUIST_CNPG_IMAGE_TAG` key of the `<release>-server-overrides` ConfigMap
+(unowned, like the server Debian suite switch above). An operator reverts the
+operand by setting that key and patching the Cluster's `imageName` to the
+same tag, and later deploys render the tag they set. Temporary: remove once
+every environment runs the trixie operand.
+*/}}
+{{- define "tuist.cnpgImage" -}}
+{{- $switches := lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server-overrides")) -}}
+{{- $tag := "" -}}
+{{- if $switches -}}
+{{- $tag = index ($switches.data | default dict) "TUIST_CNPG_IMAGE_TAG" | default "" -}}
+{{- end -}}
+{{- printf "%s:%s" .Values.postgresql.cnpg.image.repository ($tag | default .Values.postgresql.cnpg.image.tag) -}}
 {{- end -}}
 
 {{/*

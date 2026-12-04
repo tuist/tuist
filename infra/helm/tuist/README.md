@@ -412,6 +412,16 @@ Each step also reverts at runtime, without a deploy, through objects the chart n
 
 To undo a revert, delete what it created (the NetworkPolicies, the revert ConfigMaps, `tuist-tuist-xcresult-processor-clickhouse-tls`, or the shared override key with `kubectl patch ... --type json -p '[{"op":"remove","path":"/data/TUIST_CLICKHOUSE_TLS_OVERRIDE"}]'`) and restart the same workloads. By deploy, the previous mode reverts each step as before: `only` to `use`, `use` to `serve`, `serve` to `off`.
 
+### Post-quantum key exchange (Debian trixie images)
+
+Erlang's TLS and PostgreSQL offer `X25519MLKEM768` only on OpenSSL 3.5, which the Debian trixie images ship. The overlays move an environment forward (`server.image.debianSuite: trixie`, and `postgresql.cnpg.image.tag: <version>-standard-trixie`), one deploy per environment, staging first. Every deploy builds the server in both suites, so either build of the running commit exists.
+
+The revert needs no deploy. An operator sets a key in the `<release>-server-overrides` ConfigMap, which the chart reads with `lookup` and never renders, and patches the running objects. Later deploys render what the key says, until the key is cleared. Canary and production need a cluster elevation first.
+
+- Server, processor and registry sync: `scripts/server-debian-suite-switch.sh <context> <namespace> bookworm` sets `TUIST_SERVER_DEBIAN_SUITE` and runs `kubectl set image` on the three Deployments. It refuses a build that doesn't exist. On staging, this took 1–7 minutes, depending on image pulls.
+- CNPG operand: `scripts/cnpg-operand-switch.sh <context> <namespace> 16.16-standard-bookworm` sets `TUIST_CNPG_IMAGE_TAG` and patches the Cluster's `imageName`. CNPG rolls the replicas, then switches over, which costs about 30 seconds of connection errors. It refuses a change of PostgreSQL major. On staging, this took 80–100 seconds.
+- Back to the overlay: run the same script with `trixie` (or the trixie tag), then with `clear` once the key matches the overlay.
+
 ### Distribution (`server.cluster.tls.mode`)
 
 `off` → `accept` → `on` → `only`, as in [Encrypt distribution traffic](#encrypt-distribution-traffic). Each step rolls the server pods, and every pair of neighbouring modes connects in both directions, so a roll in either direction keeps one cluster. Revert by stepping back one mode per deploy; the chart refuses a bigger step and a step taken before the previous roll finished.
