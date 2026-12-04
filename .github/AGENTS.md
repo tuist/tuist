@@ -764,7 +764,12 @@ covered only by the production schedule.
   (`scripts/runner-image-candidates.sh`, tested by its `.test.sh`): a line the
   deploy would move stays on its image, the release's image runs on the
   line's `…-candidate` pool for accounts on `runner_image_candidate_rollout`,
-  and the first deploy after a two-hour soak promotes it. The
+  and the first deploy after a two-hour soak promotes it when the candidate's
+  failure rate is not above its control's: the same flagged accounts' jobs
+  the line's own runners took (`Tuist.Runners.ImageCandidates`, read through
+  an RPC in a server Pod). A significant regression (one-sided z 2.33, five
+  extra failures) or unreadable outcomes keep it the candidate; fewer than 30
+  jobs on either side keep it soaking up to a day, then it promotes. The
   `tuist-runner-image-candidates` ConfigMap records each candidate's start;
   annotating it `tuist.dev/runner-image-candidates-hold=true` holds every
   promotion, and a release that skips staging promotes at once. A rollback

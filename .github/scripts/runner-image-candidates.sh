@@ -66,6 +66,66 @@ record() {
       + [$existing * $patch])' <<< "$records")"
 }
 
+# How the jobs routed to a candidate pool since its start ended, split by the
+# image that ran them (`Tuist.Runners.ImageCandidates.outcomes/2`): the line's
+# runners take the same accounts' jobs too, so they are the control. Read in
+# a server Pod, since only the server's database knows which runner ran a job.
+outcomes() {
+  local pool="$1" since="$2"
+  kubectl --request-timeout=60s --namespace "$server_namespace" exec deploy/tuist-tuist-server -c server -- \
+    /app/bin/tuist rpc "IO.puts(\"OUTCOMES=\" <> Jason.encode!(Tuist.Runners.ImageCandidates.outcomes(\"$pool\", DateTime.from_unix!($since))))" \
+    2>/dev/null | sed -n 's/^OUTCOMES=//p' | jq -ce 'select(.candidate.jobs != null and .control.jobs != null)'
+}
+
+# Whether a soaked candidate may be promoted: "promote <why>" or "<why not>".
+# A candidate whose failure rate is above its control's by more than chance
+# (one-sided two-proportion test at RUNNER_IMAGE_CANDIDATE_Z) and by at least
+# RUNNER_IMAGE_CANDIDATE_MIN_EXCESS failures stays the candidate. One with too
+# few jobs on either side to tell keeps soaking until
+# RUNNER_IMAGE_CANDIDATE_MAX_SOAK_SECONDS, since flagged accounts may run
+# nothing on a line; past that it is promoted on the line probes alone. Not
+# being able to read outcomes keeps the candidate: promotion must never be
+# what a broken read defaults to.
+judge() {
+  local namespace="$1" line="$2" variant="$3" since="$4" pool result
+  pool="$(jq -r --arg ns "$namespace" --arg line "$line" --arg variant "$variant" '
+    [.items[] | select(.metadata.namespace == $ns
+      and .metadata.labels["tuist.dev/runner-image-candidate"] == "true"
+      and .metadata.labels["tuist.dev/runner-image-variant"] == $variant
+      and ((.metadata.labels["tuist.dev/xcode-version"] // .metadata.labels["tuist.dev/xcode-bundle"]) == $line))
+     | .metadata.name] | first // ""' <<< "$pools")"
+  if [ -z "$pool" ]; then
+    echo "promote no candidate pool ran it"
+    return
+  fi
+  if ! result="$(outcomes "$pool" "$since")"; then
+    echo "its job outcomes could not be read"
+    return
+  fi
+  jq -r --argjson min_jobs "$min_jobs" --argjson min_excess "$min_excess" --argjson z "$z" \
+    --argjson age $((now - since)) --argjson max_soak "$max_soak" '
+    .candidate as $c | .control as $k
+    | "candidate \($c.failures)/\($c.jobs) failed, control \($k.failures)/\($k.jobs)" as $seen
+    | if $c.jobs < $min_jobs or $k.jobs < $min_jobs then
+        if $age >= $max_soak then "promote too few jobs to compare (\($seen)) after the longest soak"
+        else "too few jobs to compare yet (\($seen))" end
+      else
+        ($c.failures / $c.jobs) as $cr | ($k.failures / $k.jobs) as $kr
+        | (($c.failures + $k.failures) / ($c.jobs + $k.jobs)) as $p
+        | ([($p * (1 - $p) * (1 / $c.jobs + 1 / $k.jobs)), 0] | max | sqrt) as $se
+        | ($c.failures - $c.jobs * $kr) as $excess
+        | if $cr - $kr > $z * $se and $excess >= $min_excess
+          then "its failure rate regressed against the control (\($seen))"
+          else "promote its failure rate matches the control (\($seen))" end
+      end' <<< "$result"
+}
+
+server_namespace="${SERVER_NAMESPACE:-tuist}"
+min_jobs="${RUNNER_IMAGE_CANDIDATE_MIN_JOBS:-30}"
+min_excess="${RUNNER_IMAGE_CANDIDATE_MIN_EXCESS:-5}"
+z="${RUNNER_IMAGE_CANDIDATE_Z:-2.33}"
+max_soak="${RUNNER_IMAGE_CANDIDATE_MAX_SOAK_SECONDS:-86400}"
+
 # The lines the deploy would move: one row per namespace, line and variant,
 # from the line's own pools (not its candidate pool), on digest-pinned images.
 transitions="$(jq -r --argjson standalone "$digests" --argjson stacked "$stacked" '
@@ -107,8 +167,14 @@ while IFS=$'\t' read -r namespace line variant current next; do
   elif [ "$hold" = "hold" ]; then
     echo "$key: promotions are held ($record_name); $next stays the candidate." >&2
   elif [ $((now - since)) -ge "$soak" ]; then
-    echo "$key: $next has been the candidate for $((now - since))s; promoting it to every account." >&2
-    continue
+    verdict="$(judge "$namespace" "$line" "$variant" "$since")"
+    case "$verdict" in
+      promote*)
+        echo "$key: $next has been the candidate for $((now - since))s; ${verdict#promote }; promoting it to every account." >&2
+        continue ;;
+      *)
+        echo "$key: $next has been the candidate for $((now - since))s; $verdict; keeping everyone else on $current." >&2 ;;
+    esac
   else
     echo "$key: $next has been the candidate for $((now - since))s of ${soak}s; keeping everyone else on $current." >&2
   fi

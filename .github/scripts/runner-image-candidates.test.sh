@@ -28,6 +28,11 @@ case " \$* " in
     echo "patch \${@: -1}" >> "$scratch/writes.log"
     jq --argjson p "\${@: -1}" '.items[0] *= \$p' "$scratch/records.json" > "$scratch/records.next"
     mv "$scratch/records.next" "$scratch/records.json" ;;
+  *" exec deploy/tuist-tuist-server "*)
+    echo "exec \${@: -1}" >> "$scratch/writes.log"
+    [ -s "$scratch/outcomes.json" ] || exit 1
+    echo "boot chatter"
+    echo "OUTCOMES=\$(cat "$scratch/outcomes.json")" ;;
   *" create -f - "*)
     object="\$(cat)"
     echo "create \$object" >> "$scratch/writes.log"
@@ -44,7 +49,7 @@ cat > "$scratch/pools.json" <<JSON
 {"items": [
   {"metadata": {"namespace": "tuist-runners", "labels": {"tuist.dev/xcode-version": "26.6", "tuist.dev/runner-image-variant": "standalone"}}, "spec": {"image": "$repo@$old"}},
   {"metadata": {"namespace": "tuist-runners", "labels": {"tuist.dev/xcode-version": "26.6", "tuist.dev/runner-image-variant": "standalone"}}, "spec": {"image": "$repo@$old"}},
-  {"metadata": {"namespace": "tuist-runners", "labels": {"tuist.dev/xcode-version": "26.6", "tuist.dev/runner-image-variant": "standalone", "tuist.dev/runner-image-candidate": "true"}}, "spec": {"image": "$repo@$newer"}},
+  {"metadata": {"namespace": "tuist-runners", "name": "pool-26-6-candidate", "labels": {"tuist.dev/xcode-version": "26.6", "tuist.dev/runner-image-variant": "standalone", "tuist.dev/runner-image-candidate": "true"}}, "spec": {"image": "$repo@$newer"}},
   {"metadata": {"namespace": "tuist-runners", "labels": {"tuist.dev/xcode-bundle": "bundle-27", "tuist.dev/runner-image-variant": "stacked"}}, "spec": {"image": "$repo@$bundle_old"}},
   {"metadata": {"namespace": "tuist-runners", "labels": {"tuist.dev/xcode-version": "26.5", "tuist.dev/runner-image-variant": "standalone"}}, "spec": {"image": "$repo:macos-26-5-pinned"}}
 ]}
@@ -103,6 +108,31 @@ expect "$newer" "$bundle_new" 20000 "{
   \"candidates\": {\"26.6\": \"$newer\"}, \"candidates_stacked\": {}}" \
   "held promotions"
 mv "$scratch/unheld.json" "$scratch/records.json"
+
+# Past its soak, a candidate whose outcomes cannot be read stays the candidate.
+keep_newer="{
+  \"digests\": {\"26.6\": \"$old\", \"26.5\": \"$new\"}, \"stacked\": {\"bundle-27\": \"$bundle_new\"},
+  \"candidates\": {\"26.6\": \"$newer\"}, \"candidates_stacked\": {}}"
+expect "$newer" "$bundle_new" 14400 "$keep_newer" "unreadable outcomes"
+grep -qF 'outcomes("pool-26-6-candidate", DateTime.from_unix!(1792677600))' "$scratch/writes.log" \
+  || { echo "Expected the outcomes of the candidate pool since its start, got $(cat "$scratch/writes.log")" >&2; exit 1; }
+
+# 10 of 40 jobs failing on the candidate against 1 of 40 on the line's
+# runners is a regression; it stays the candidate.
+echo '{"candidate": {"jobs": 40, "failures": 10}, "control": {"jobs": 40, "failures": 1}}' > "$scratch/outcomes.json"
+expect "$newer" "$bundle_new" 14400 "$keep_newer" "a regressed failure rate"
+
+# Too few jobs on either side keeps it soaking, until the longest soak is over.
+echo '{"candidate": {"jobs": 40, "failures": 6}, "control": {"jobs": 12, "failures": 1}}' > "$scratch/outcomes.json"
+expect "$newer" "$bundle_new" 14400 "$keep_newer" "too few control jobs"
+expect "$newer" "$bundle_new" $((7200 + 86400)) "{
+  \"digests\": {\"26.6\": \"$newer\", \"26.5\": \"$new\"}, \"stacked\": {\"bundle-27\": \"$bundle_new\"},
+  \"candidates\": {}, \"candidates_stacked\": {}}" \
+  "too few jobs after the longest soak"
+
+# A failure rate within chance of the control's promotes it: customers'
+# failures are mostly their own code, so 6 of 40 against 3 of 40 is noise.
+echo '{"candidate": {"jobs": 40, "failures": 6}, "control": {"jobs": 40, "failures": 3}}' > "$scratch/outcomes.json"
 expect "$newer" "$bundle_new" 14400 "{
   \"digests\": {\"26.6\": \"$newer\", \"26.5\": \"$new\"}, \"stacked\": {\"bundle-27\": \"$bundle_new\"},
   \"candidates\": {}, \"candidates_stacked\": {}}" \
