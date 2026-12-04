@@ -105,7 +105,7 @@ for mode in "${modes[@]}"; do
   for _ in {1..60}; do curl --silent --fail http://127.0.0.1:9471/healthz >/dev/null && break; sleep 1; done
   id="freed-$mode"
   echo "== $mode (DIFF_SNAPSHOTS=$diff)"
-  docker exec "$daemon" /usr/local/bin/firecracker --version | head -1
+  docker exec "$daemon" /usr/local/bin/firecracker --version | sed -n 1p
   api POST /v1/sandboxes --data "{\"id\":\"$id\",\"template\":\"default\",\"vcpus\":2,\"memory_mb\":4096,\"workspace_gb\":1}" \
     | tee "$evidence/create-$mode.json"; echo
   guest "$id" 'mount -o remount,size=3g /dev/shm; head -c 512M /dev/urandom > /dev/shm/keep; sha256sum /dev/shm/keep > /dev/shm/keep.sha256; head -c 2G /dev/urandom > /dev/shm/fill; grep -E "MemFree|^Shmem:" /proc/meminfo'
