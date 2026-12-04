@@ -1,0 +1,165 @@
+name: Runner disk diagnostic
+
+# Dispatch-only investigation; no tags, releases or deployments. Serialize with
+# releases because their disk cleanup and these tests use the same builders.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: runner-image-release
+  cancel-in-progress: false
+
+jobs:
+  diagnose:
+    name: ${{ matrix.profile }} disk diagnostic
+    runs-on: [self-hosted, macos, bare-metal, macos-27, "${{ matrix.builder }}"]
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: bundle-26
+            builder: runner-image-builder-1
+            base: ghcr.io/tuist/macos-tahoe-xcode@sha256:edd4efaae2cc128bc6b28d12a318c9eaca8579eb5b6fac11028c827c259d0c8f
+            disk: 350
+          - profile: bundle-27-macos-27
+            builder: runner-image-builder-2
+            base: ghcr.io/tuist/macos-golden-gate-xcode@sha256:b292b42bf2e986a1b35a57a5684c6b5f33395bbf7ec0d79fdca88b95e6e60f12
+            disk: 274
+    env:
+      TART_REGISTRY_HOSTNAME: ghcr.io
+      TART_REGISTRY_USERNAME: tuist-bot
+      TART_REGISTRY_PASSWORD: ${{ github.token }}
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      TART_NO_AUTO_PRUNE: "1"
+      BASE_IMAGE: ${{ matrix.base }}
+      PROFILE: ${{ matrix.profile }}
+      DISK_SIZE_GB: ${{ matrix.disk }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Initialize Packer
+        working-directory: infra/runner-image
+        run: packer init -upgrade runner.pkr.hcl
+
+      - uses: ./.github/actions/reclaim-tart-disk
+        with:
+          free-floor-gb: "120"
+          keep: ${{ matrix.base }}
+
+      - uses: ./.github/actions/build-runner-image-binaries
+        if: matrix.profile == 'bundle-27-macos-27'
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Prepare diagnostic template
+        working-directory: infra/runner-image
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          def shell(lines, kind='provisioner'):
+              # Escape shell interpolation in HCL strings.
+              return '\n  ' + kind + ' "shell" {\n    inline = ' + json.dumps(lines).replace('${', '$${') + '\n  }\n'
+
+          original = Path('runner.pkr.hcl').read_text()
+          prefix, build = original.split('\nbuild {\n', 1)
+          snapshot = [
+              'set -uo pipefail',
+              'sw_vers',
+              'diskutil list',
+              'diskutil apfs list',
+              'df -h /System/Volumes/Data',
+              'store=$(diskutil info / | awk -F\': *\' \'/APFS Physical Store/ { print $2 }\')',
+              'sudo fsck_apfs -n -x -l /dev/r${store}',
+          ]
+          if os.environ['PROFILE'] == 'bundle-26':
+              # Run the release's actual resize provisioner, not a rewritten
+              # approximation, without spending time installing runner tooling.
+              resize = build.split('\n  provisioner "file" {', 1)[0]
+              assert resize.count('provisioner "shell"') == 1
+              assert 'resizeContainer' in resize
+              resize = resize.replace('  sources = ["source.tart-cli.runner"]\n', '', 1)
+              output = prefix + '\nbuild {\n  sources = ["source.tart-cli.runner"]\n'
+              output += shell(snapshot) + resize + shell(snapshot)
+              output += shell(snapshot, 'error-cleanup-provisioner') + '\n}\n'
+          else:
+              # Full production bake, including its final >=100 GiB disk budget.
+              # Also check that every advertised Xcode selects and actually runs.
+              position = original.rfind('\n}')
+              checks = [
+                  'set -euo pipefail',
+                  'for version in 27.0 27.1 27.2; do /opt/tuist/select-xcode.sh select "$version"; actual=$(xcodebuild -version); printf "%s\\n" "$actual"; test "${actual%%$\'\\n\'*}" = "Xcode $version"; done',
+              ]
+              output = original[:position] + shell(checks) + shell(snapshot, 'error-cleanup-provisioner') + original[position:]
+          Path('disk-diagnostic.pkr.hcl').write_text(output)
+          PY
+          packer validate -syntax-only disk-diagnostic.pkr.hcl
+
+      - name: Run isolated bakes
+        working-directory: infra/runner-image
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/stacked-tart:$PATH"
+          evidence="${RUNNER_TEMP}/disk-diagnostic-${PROFILE}"
+          mkdir -p "$evidence"
+          # Record host headroom throughout the resize, not just at cleanup.
+          (while true; do date -u; df -k /; sleep 10; done) > "$evidence/host-space.log" &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true; tart stop tuist-disk-diagnostic 2>/dev/null || true; tart delete tuist-disk-diagnostic 2>/dev/null || true; rm -f disk-diagnostic.pkr.hcl' EXIT
+          run_case() {
+            local mode="$1" result
+            date -u
+            df -k / | tee "$evidence/${mode}-host-before.txt"
+            tart list | tee "$evidence/${mode}-cache.txt"
+            set +e
+            env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
+              -var "base_image=${BASE_IMAGE}" \
+              -var output_image=tuist-disk-diagnostic \
+              -var "disk_size_gb=${DISK_SIZE_GB}" \
+              -var stacked=true \
+              -var "prebooted_simulators_path=${RUNNER_TEMP}/diagnostic-prebooted.json" \
+              disk-diagnostic.pkr.hcl 2>&1 | tee "$evidence/${mode}.log"
+            result=${PIPESTATUS[0]}
+            set -e
+            df -k / | tee "$evidence/${mode}-host-after.txt"
+            printf '%s\t%s\n' "$mode" "$result" | tee -a "$evidence/results.tsv"
+            tart stop tuist-disk-diagnostic 2>/dev/null || true
+            tart delete tuist-disk-diagnostic 2>/dev/null || true
+            return "$result"
+          }
+          if [ "$PROFILE" = bundle-26 ]; then
+            cached=1
+            if /usr/local/bin/tart list --source oci --quiet | grep -qxF "$BASE_IMAGE"; then
+              run_case retained && cached=0 || cached=$?
+            else
+              echo '::warning::Retained base absent; retained comparison is inconclusive'
+              printf 'retained-missing\t1\n' >> "$evidence/results.tsv"
+            fi
+            # Discard just this cached base after its test. A fresh pull of the
+            # exact same digest is the control; no moving tag can enter it.
+            if /usr/local/bin/tart list --source oci --quiet | grep -qxF "$BASE_IMAGE"; then
+              /usr/local/bin/tart delete "$BASE_IMAGE"
+            fi
+            /usr/local/bin/tart pull "$BASE_IMAGE" 2>&1 | tee "$evidence/fresh-pull.log"
+            fresh=0
+            run_case fresh || fresh=$?
+            cat "$evidence/results.tsv" >> "$GITHUB_STEP_SUMMARY"
+            [ "$cached" = 0 ] && [ "$fresh" = 0 ]
+          else
+            run_case golden-gate
+          fi
+
+      - name: Upload diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: disk-diagnostic-${{ matrix.profile }}
+          path: ${{ runner.temp }}/disk-diagnostic-${{ matrix.profile }}/
+          if-no-files-found: warn
