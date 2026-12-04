@@ -75,6 +75,19 @@ struct RunnerVNCHandshakeTests {
         #expect(await viewer.output == version + Data([1, 2]) + challenge + Data([0, 0, 0, 0]))
     }
 
+    /// macOS Screen Sharing answers Apple's RFB 3.889. Passed on unchanged, Tart's VNC server would expect Apple's
+    /// authentication and the relay would drop the connection.
+    @Test func speaksStandardRFB38ToBothSidesWhenTheViewerAnswersApplesVersion() async throws {
+        let apple = Data("RFB 003.889\n".utf8)
+        let relay = ScriptedStream(apple + Data([1, 1]) + Data([0, 0, 0, 0]))
+        let viewer = ScriptedStream(apple + Data([2]) + expectedResponse)
+
+        try await RunnerVNCHandshake.bridge(viewer: viewer, relay: relay, password: "tuistvnc", challenge: { challenge })
+
+        #expect(await relay.output == version + Data([1]))
+        #expect(await viewer.output == version + Data([1, 2]) + challenge + Data([0, 0, 0, 0]))
+    }
+
     @Test func rejectsAWrongPassword() async throws {
         let relay = ScriptedStream(relayInput)
         let viewer = ScriptedStream(version + Data([2]) + Data(repeating: 0, count: 16))
