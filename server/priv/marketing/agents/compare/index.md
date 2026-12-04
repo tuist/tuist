@@ -30,6 +30,10 @@ Follow the [documentation](/en/docs-markdown/guides/get-started), choose one sup
 
 [Remote build cache options for Xcode, Gradle, and Bazel](/marketing-markdown/compare/remote-build-cache) lists the managed and self-hosted caches teams most often evaluate, A to Z, with what each one's documentation says it caches and where Tuist fits.
 
+[Managed macOS CI runners compared: GitHub Actions, GitLab CI, and Buildkite](/marketing-markdown/compare/macos-ci-runners) lists the managed macOS runner services teams evaluate, A to Z, with the hardware and CI platforms each documents.
+
+[macOS sandboxes for coding agents: hosted options compared](/marketing-markdown/compare/macos-agent-sandboxes) lists the hosted macOS environments a coding agent can drive, A to Z, with what each provides and how agents control it.
+
 ## Compare project and build tools
 
 Some evaluations start from a developer tool rather than an infrastructure provider. [XcodeGen vs Tuist](/marketing-markdown/compare/xcodegen) shows how a team that keeps XcodeGen adds Tuist's build infrastructure, such as the Xcode cache, build and test insights, and previews, and when migrating to Tuist generated projects is worth it. [Swift Package Manager vs Tuist](/marketing-markdown/compare/swift-package-manager) compares modularizing an app with local packages and with a Tuist project, and shows how Tuist keeps using Swift Package Manager for dependencies. [Nx vs Tuist](/marketing-markdown/compare/nx) compares a monorepo task runner with build infrastructure that works inside each build system's own cache.

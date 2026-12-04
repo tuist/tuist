@@ -30,7 +30,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
   @tools [{"nx", "Nx"}, {"xcodegen", "XcodeGen"}, {"swift-package-manager", "Swift Package Manager"}]
   @tool_paths Enum.map(@tools, fn {slug, _name} -> "/compare/" <> slug end)
   # Category roundups list several options A to Z rather than comparing one provider.
-  @roundup_paths ["/compare/remote-build-cache"]
+  @roundup_paths ["/compare/macos-agent-sandboxes", "/compare/macos-ci-runners", "/compare/remote-build-cache"]
   @build_system_paths [
     "/build-systems"
     | Enum.map(["xcode", "gradle", "bazel", "elixir", "struo", "bazel-vs-gradle"], &"/build-systems/#{&1}")
