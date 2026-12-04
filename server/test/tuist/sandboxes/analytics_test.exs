@@ -280,6 +280,8 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
     assert %{count: 3, failed: 1} = result.builds
     # The build still running is not finished, so one of two succeeded.
     assert result.success_rate.value == 50.0
+    # Nothing finished in the previous day to compare against: no change, as the other widgets read it.
+    assert result.success_rate.trend == 0.0
     assert Enum.sum(result.builds.ready_values) == 1
     assert %{count: 2, avg: 180_000, p50: 60_000, p90: 300_000} = result.build_duration
   end

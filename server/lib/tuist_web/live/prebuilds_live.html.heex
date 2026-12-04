@@ -164,7 +164,7 @@
             id="prebuilds-chart"
             type="bar"
             labels={@analytics.result.dates}
-            extra_options={SandboxesLive.concurrency_chart_options(@analytics_preset)}
+            extra_options={builds_chart_options(@analytics.result.dates, @analytics_preset)}
             series={builds_series(@analytics.result)}
             y_axis_min={0}
             grid_lines

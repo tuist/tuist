@@ -141,7 +141,9 @@ defmodule Tuist.Sandboxes.Analytics do
 
     %{
       value: value,
-      trend: if(value && previous_value, do: Float.round(value - previous_value, 1)),
+      # Percentage points against the previous period. Like the other
+      # widgets' `trend/2`, a period without data to compare reads as no change.
+      trend: if(value, do: if(previous_value, do: Float.round(value - previous_value, 1), else: 0.0)),
       values: buckets |> Enum.with_index() |> Enum.map(fn {_bucket, index} -> rate.(Map.get(by_bucket, index, [])) end)
     }
   end
