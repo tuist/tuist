@@ -633,6 +633,48 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     assert Repo.reload!(sandbox)
   end
 
+  test "an Orb whose VM died is recovered on its node and cold boots its own disks", %{account: account} do
+    sandbox =
+      sandbox_fixture(
+        account: account,
+        amp_orb_id: "amp-thread",
+        state: :error,
+        node_name: "node-a",
+        error_message: "firecracker exited: signal: killed (out of memory in its cgroup)"
+      )
+
+    expect(Nodes, :call, fn "node-a", "recover", %{sandbox_id: id}, _opts ->
+      assert id == sandbox.id
+      {:ok, %{}}
+    end)
+
+    expect(Capacity, :admit, fn %{state: :paused} = actual, _opts -> {:ok, actual} end)
+    expect(Nodes, :call, fn "node-a", "resume", %{sandbox_id: _}, _opts -> {:ok, %{}} end)
+    expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+
+    assert {:ok, %{id: id, state: :running}} = AmpOrbs.dispatch(account, "amp-thread", spawn_params())
+    assert id == sandbox.id
+    assert %{state: :running, error_message: nil, node_name: "node-a"} = Repo.reload!(sandbox)
+  end
+
+  test "an Orb whose node refuses to recover it stays errored with its disk", %{account: account} do
+    sandbox =
+      sandbox_fixture(
+        account: account,
+        amp_orb_id: "amp-thread",
+        state: :error,
+        node_name: "node-a",
+        error_message: "firecracker exited: signal: killed"
+      )
+
+    expect(Nodes, :call, fn "node-a", "recover", _args, _opts ->
+      {:error, "sandbox is not recoverable: its disks were still loading from its archive"}
+    end)
+
+    assert {:error, {:invalid_state, :error}} = AmpOrbs.dispatch(account, "amp-thread", spawn_params())
+    assert %{state: :error, node_name: "node-a"} = Repo.reload!(sandbox)
+  end
+
   test "overlapping dispatch receives a bounded conflict without touching the VM", %{account: account} do
     parent = self()
 

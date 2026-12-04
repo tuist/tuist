@@ -1743,7 +1743,41 @@ defmodule Tuist.Sandboxes do
   end
 
   defp running_or_resume(%Sandbox{state: :archived} = sandbox), do: sandbox |> restore() |> start_lifetime()
+
+  defp running_or_resume(%Sandbox{platform: :linux, state: :error, error_message: "firecracker exited" <> _} = sandbox)
+       when is_binary(sandbox.node_name) do
+    with {:ok, sandbox} <- recover(sandbox), do: running_or_resume(sandbox)
+  end
+
   defp running_or_resume(%Sandbox{state: state}), do: {:error, {:invalid_state, state}}
+
+  # A Linux sandbox whose VM died under it (sandboxd saw its Firecracker
+  # exit: an OOM kill, a crash) still has its disks on its node. The node
+  # marks it paused for a cold boot on them (`recover`), so the next turn
+  # gets its files back instead of a stranded sandbox; its processes are
+  # gone. sandboxd refuses it when the disks are not whole, and the
+  # sandbox then stays errored as before.
+  defp recover(sandbox) do
+    case node_call(sandbox, "recover", %{sandbox_id: sandbox.id}, timeout: 30_000) do
+      {:ok, _} ->
+        Logger.info("sandboxes: recovered a sandbox whose VM died",
+          sandbox_id: sandbox.id,
+          node: sandbox.node_name,
+          reason: sandbox.error_message
+        )
+
+        update_sandbox(sandbox, %{state: :paused, paused_at: now(), error_message: nil})
+
+      {:error, reason} ->
+        Logger.warning("sandboxes: could not recover a sandbox whose VM died",
+          sandbox_id: sandbox.id,
+          node: sandbox.node_name,
+          reason: inspect(reason)
+        )
+
+        {:error, {:invalid_state, :error}}
+    end
+  end
 
   # A sandbox with a lifetime runs at most that long after each resume, so
   # one that expired and is used again gets a whole lifetime.

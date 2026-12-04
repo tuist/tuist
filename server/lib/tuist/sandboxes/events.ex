@@ -86,6 +86,9 @@ defmodule Tuist.Sandboxes.Events do
   # A restore that could not boot puts the sandbox back where it was.
   def record_transition(%Sandbox{state: :creating}, %Sandbox{state: :archived}, _extra), do: :ok
 
+  # A recovered sandbox's run already ended with its `failed` event.
+  def record_transition(%Sandbox{state: :error}, %Sandbox{state: :paused}, _extra), do: :ok
+
   def record_transition(%Sandbox{}, %Sandbox{} = sandbox, extra) do
     case transition_event(sandbox.state) do
       nil -> :ok
