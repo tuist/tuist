@@ -16,7 +16,7 @@ mkdir -p "$out"
 docker run --rm -v "$here:/patches:ro" -v "$out:/out" -e version="$version" -e commit="$commit" \
   rust:1.95.0-bookworm bash -euc '
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends musl-tools cmake clang libclang-dev linux-libc-dev >/dev/null
+    apt-get install -y -qq --no-install-recommends musl-tools cmake clang libclang-dev linux-libc-dev libseccomp-dev >/dev/null
     # musl-gcc does not search the kernel headers userfaultfd-sys needs;
     # Firecracker'"'"'s dev container links them in the same way.
     for dir in linux asm asm-generic; do
