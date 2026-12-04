@@ -564,7 +564,7 @@ clickhouse:
     # off -> serve -> use -> only. Back the same way. See "Encrypting
     # internal links" in README.md.
     tls:
-      mode: "off"
+      mode: "serve"
     persistence:
       size: 60Gi
       localVolume:
