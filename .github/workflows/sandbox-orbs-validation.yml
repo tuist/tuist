@@ -50,6 +50,10 @@ on:
         description: Measure whether a Diff pause keeps memory the guest freed (Diff against Full)
         type: boolean
         default: false
+      firecracker_patched:
+        description: With diff_freed_pages, also run Diff pauses on Firecracker built with infra/sandboxd/firecracker patches
+        type: boolean
+        default: false
       tools_drive:
         description: Boot the default and ci templates with their guest binaries only on the read-only tools drive
         type: boolean
@@ -381,7 +385,7 @@ jobs:
     name: Real Firecracker Diff pause after the guest frees memory
     if: github.event_name == 'workflow_dispatch' && inputs.diff_freed_pages && !inputs.live_amp
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -416,7 +420,12 @@ jobs:
           push: false
           tags: sandbox-orbs-daemon:validation
           cache-from: type=gha,scope=sandboxd-image
+      - name: Build patched Firecracker
+        if: inputs.firecracker_patched
+        run: bash infra/sandboxd/firecracker/build-patched.sh "$RUNNER_TEMP/firecracker-patched"
       - name: Diff and Full pauses after the guest frees 2 GiB
+        env:
+          PATCHED_FIRECRACKER: ${{ inputs.firecracker_patched && format('{0}/firecracker-patched/firecracker', runner.temp) || '' }}
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y xfsprogs

@@ -17,6 +17,11 @@
 #      stores) and the guest's MemFree before the second pause.
 # PASS prints both counts; the hypothesis holds when Diff keeps about 1024
 # more chunks than Full after the free.
+#
+# With PATCHED_FIRECRACKER (a Firecracker binary built with
+# infra/sandboxd/firecracker/0001-mark-discarded-ranges-dirty.patch), a third
+# run takes Diff pauses with that binary mounted over the image's, and must
+# keep no more than Full does: the patch marks discarded ranges dirty.
 # Guest snippets expand variables inside the VM, not in this host shell.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -77,42 +82,53 @@ chunks() {
     "$1/jail/firecracker/$2/root/mem"
 }
 
+patched=${PATCHED_FIRECRACKER:-}
+modes=(diff full)
+[[ -z "$patched" ]] || modes+=(patched)
 declare -A after_fill after_free
-for diff in true false; do
-  dir="$work/data/$diff"
+for mode in "${modes[@]}"; do
+  diff=true; [[ $mode != full ]] || diff=false
+  extra=()
+  [[ $mode != patched ]] || extra=(-v "$patched:/usr/local/bin/firecracker:ro")
+  dir="$work/data/$mode"
   sudo mkdir -p "$dir"
   docker run --rm -v "$dir:/host" -e TEMPLATE_TAG=validation "$template_image" >/dev/null
-  daemon="diff-freed-$diff-$run"
+  daemon="diff-freed-$mode-$run"
   docker run -d --name "$daemon" --privileged --cgroupns=host --dns 1.1.1.1 --dns 8.8.8.8 \
     -v "$dir:/data/sandboxes" -p 127.0.0.1:9471:9471 \
     -e ADMIN_ADDR=:9471 -e TEMPLATE_TAG=validation -e BOOT_TIMEOUT=120s -e TEMPLATE_BOOT_TIMEOUT=300s \
-    -e BALLOON_FREE_PAGE_REPORTING=true -e DIFF_SNAPSHOTS="$diff" \
+    -e BALLOON_FREE_PAGE_REPORTING=true -e DIFF_SNAPSHOTS="$diff" "${extra[@]}" \
     "$daemon_image" >/dev/null
   for _ in {1..60}; do curl --silent --fail http://127.0.0.1:9471/healthz >/dev/null && break; sleep 1; done
-  id="freed-$diff"
-  echo "== DIFF_SNAPSHOTS=$diff"
+  id="freed-$mode"
+  echo "== $mode (DIFF_SNAPSHOTS=$diff)"
+  docker exec "$daemon" /usr/local/bin/firecracker --version | head -1
   api POST /v1/sandboxes --data "{\"id\":\"$id\",\"template\":\"default\",\"vcpus\":2,\"memory_mb\":4096,\"workspace_gb\":1}" \
-    | tee "$evidence/create-$diff.json"; echo
+    | tee "$evidence/create-$mode.json"; echo
   guest "$id" 'mount -o remount,size=3g /dev/shm; head -c 2G /dev/urandom > /dev/shm/fill; grep -E "MemFree|^Shmem:" /proc/meminfo'
-  api POST "/v1/sandboxes/$id/pause" --data '{"sync_disks":true}' | tee "$evidence/pause1-$diff.json"; echo
-  after_fill[$diff]=$(chunks "$dir" "$id")
-  echo "after fill: ${after_fill[$diff]} non-zero chunks"
-  api POST "/v1/sandboxes/$id/resume" --data '{}' > "$evidence/resume-$diff.json"
+  api POST "/v1/sandboxes/$id/pause" --data '{"sync_disks":true}' | tee "$evidence/pause1-$mode.json"; echo
+  after_fill[$mode]=$(chunks "$dir" "$id")
+  echo "after fill: ${after_fill[$mode]} non-zero chunks"
+  api POST "/v1/sandboxes/$id/resume" --data '{}' > "$evidence/resume-$mode.json"
   guest "$id" 'rm /dev/shm/fill; sync; echo 3 > /proc/sys/vm/drop_caches; echo 1 > /proc/sys/vm/compact_memory; sleep 15; grep -E "MemFree|^Shmem:" /proc/meminfo' \
-    | tee "$evidence/meminfo-freed-$diff.txt"
-  api POST "/v1/sandboxes/$id/pause" --data '{"sync_disks":true}' | tee "$evidence/pause2-$diff.json"; echo
-  after_free[$diff]=$(chunks "$dir" "$id")
-  echo "after free: ${after_free[$diff]} non-zero chunks"
+    | tee "$evidence/meminfo-freed-$mode.txt"
+  api POST "/v1/sandboxes/$id/pause" --data '{"sync_disks":true}' | tee "$evidence/pause2-$mode.json"; echo
+  after_free[$mode]=$(chunks "$dir" "$id")
+  echo "after free: ${after_free[$mode]} non-zero chunks"
   docker logs "$daemon" 2>&1 | grep -E '"sandbox paused"|punched the memory|dropped the guest' | cut -c1-300 || true
   stop_daemon
 done
 
-echo "RESULT Diff: ${after_fill[true]} chunks after fill, ${after_free[true]} after free"
-echo "RESULT Full: ${after_fill[false]} chunks after fill, ${after_free[false]} after free"
-kept=$(( after_free[true] - after_free[false] ))
+echo "RESULT Diff: ${after_fill[diff]} chunks after fill, ${after_free[diff]} after free"
+echo "RESULT Full: ${after_fill[full]} chunks after fill, ${after_free[full]} after free"
+kept=$(( after_free[diff] - after_free[full] ))
 echo "RESULT Diff keeps $kept more non-zero chunks than Full after the guest freed 1024 chunks' worth"
-if (( kept > 512 )); then
-  echo 'PASS: hypothesis confirmed: a Diff pause keeps memory the guest freed and reported'
+(( kept > 512 )) || { echo 'FAIL: stock Diff pauses no longer keep freed memory; the control did not reproduce'; exit 1; }
+if [[ -n "$patched" ]]; then
+  echo "RESULT Patched Diff: ${after_fill[patched]} chunks after fill, ${after_free[patched]} after free"
+  extra_kept=$(( after_free[patched] - after_free[full] ))
+  (( extra_kept <= 64 )) || { echo "FAIL: the patched Firecracker's Diff still keeps $extra_kept more chunks than Full"; exit 1; }
+  echo "PASS: with the patch a Diff pause keeps $extra_kept more chunks than Full, against $kept without it"
 else
-  echo 'PASS: hypothesis refuted: a Diff pause does not keep freed memory'
+  echo 'PASS: a Diff pause keeps memory the guest freed and reported'
 fi
