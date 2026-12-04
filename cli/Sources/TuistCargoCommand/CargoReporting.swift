@@ -41,6 +41,8 @@ struct CargoReporting {
     /// The tracked-file patterns, relative to the workspace root, when the project opts into coverage-based test
     /// selection (`[selective_testing] strategy = "coverage"`); nil when it doesn't.
     var selectionTrackedFiles: [String]?
+    /// The coverage paths (`[test_insights.coverage] paths`), relative to the workspace root (`CargoCoveragePaths`).
+    var coveragePaths: [String] = []
 
     func metadata() async -> [String: Any] {
         let ci = CIController().ciInfo()
@@ -262,6 +264,7 @@ struct CargoReporting {
         var block: [String: Any] = [
             "tool": "llvm-cov", "tool_version": coverage.toolVersion, "platform": coverage.platform, "partial": result.partial,
         ]
+        if !result.paths.isEmpty { block["paths"] = result.paths }
         var files = result.files
         let paths = files.compactMap { $0["path"] as? String }
         let blobs = await CargoCoverage.blobIDs(

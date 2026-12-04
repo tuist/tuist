@@ -63,6 +63,30 @@ tracked_files = ["tests/fixtures/**", "!**/*.md"]
 >
 > - **Tuist's defaults** match at any depth of the repository: `Cargo.toml`, `Cargo.lock`, build scripts (`build.rs`), Cargo configuration files (`.cargo/config`, `.cargo/config.toml`) and toolchain pins (`rust-toolchain`, `rust-toolchain.toml`, `.tool-versions`, `mise.toml`). `**/Cargo.lock` matches the lockfile of your workspace, of any directory above it and of every other project in the repository.
 > - **Your patterns**, exclusions included, are relative to your workspace root. With the workspace at `cli/`, `tests/fixtures/**` tracks `cli/tests/fixtures/**`, and `!**/*.md` stops tracking Markdown files under `cli/` only.
+>
+> So an exclusion can't stop another project's files from matching a default. Use [coverage paths](#monorepos) for that.
+
+### Monorepos {#monorepos}
+
+The default tracked files match at any depth, so in a repository that holds other projects, a change to another project's `Cargo.lock` or `mise.toml` runs every one of your tests. Name the files that belong to your project with <.localized_link href="/guides/features/test-code-coverage/rust#coverage-paths">coverage paths</.localized_link>:
+
+```toml
+[workspace.metadata.tuist.test_insights.coverage]
+upload = true
+paths = ["**", "../shared/**"]
+
+[workspace.metadata.tuist.selective_testing]
+strategy = "coverage"
+```
+
+Like `tracked_files`, the patterns are relative to your workspace root. Tuist applies them in two steps:
+
+1. **Paths first.** The changed files outside your paths are dropped: they select no test and never run every test.
+2. **Tracked files on what's left.** Tracked-file patterns, Tuist's defaults included, are matched against the changed files that remain.
+
+`paths` doesn't turn any default off; it decides which files the defaults see. For a workspace in `cli/` with `paths = ["**"]`, a change to `server/mise.toml` is dropped in the first step, while a change to `cli/Cargo.lock` still matches the default `**/Cargo.lock` and runs every test. To stop tracking one of your own files, add a `!` pattern to [`tracked_files`](#tracked-files).
+
+The `src` directories of your workspace's `path` dependencies inside the repository are added to your paths for you. A test that runs code outside your paths isn't selected when that code changes, so list the shared code your tests run. Without `paths`, the whole repository counts.
 
 ## How it works {#how-it-works}
 

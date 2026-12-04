@@ -77,4 +77,48 @@ struct CargoTestImpactTests {
             ) == ["rust/tests/fixtures/**", "!rust/tests/fixtures/README.md", "shared/*.json"]
         )
     }
+
+    @Test func coveragePathsAddInRepositoryPathDependenciesOnlyWithAnInclude() {
+        let metadata: [String: Any] = ["packages": [
+            ["manifest_path": "/repo/rust/app/Cargo.toml", "dependencies": [
+                ["name": "core", "path": "/repo/rust/core"],
+                ["name": "shared", "path": "/repo/shared"],
+                ["name": "outside", "path": "/elsewhere/outside"],
+                ["name": "serde"],
+            ]],
+            ["manifest_path": "/repo/rust/core/Cargo.toml", "dependencies": [["name": "shared", "path": "/repo/shared"]]],
+        ]]
+
+        #expect(
+            CargoCoveragePaths.resolve(
+                ["**", " !app/src/generated.rs ", "../docs/../vendor/**", ""], metadata: metadata,
+                workspace: "/repo/rust", repository: "/repo"
+            ) == ["rust/**", "!rust/app/src/generated.rs", "vendor/**", "shared/src/**"]
+        )
+        #expect(
+            CargoCoveragePaths.resolve(
+                ["!app/src/generated.rs"],
+                metadata: metadata,
+                workspace: "/repo/rust",
+                repository: "/repo"
+            )
+                == ["!rust/app/src/generated.rs"]
+        )
+        #expect(CargoCoveragePaths.resolve([], metadata: metadata, workspace: "/repo/rust", repository: "/repo").isEmpty)
+    }
+
+    @Test func coverageScopeFollowsTheServersGlobRules() throws {
+        let scope = try #require(CargoCoveragePaths.Scope(["rust/**", "shared/src/*.rs", "!rust/app/src/generated.rs"]))
+
+        #expect(scope.contains("rust/app/src/lib.rs"))
+        #expect(scope.contains("shared/src/lib.rs"))
+        #expect(!scope.contains("shared/src/nested/lib.rs"))
+        #expect(!scope.contains("rust/app/src/generated.rs"))
+        #expect(!scope.contains("rusty/lib.rs"))
+        #expect(!scope.contains("vendor/helper.rs"))
+        let excludesOnly = try #require(CargoCoveragePaths.Scope(["!**/generated.rs"]))
+        #expect(excludesOnly.contains("vendor/helper.rs"))
+        #expect(!excludesOnly.contains("rust/app/src/generated.rs"))
+        #expect(CargoCoveragePaths.Scope([]) == nil)
+    }
 }

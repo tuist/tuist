@@ -111,6 +111,9 @@ public struct TestImpactRunRequest: Equatable, Sendable {
     /// The project's tracked-file patterns, repository-relative, a `!` in front of an exclusion: a
     /// change to a file one matches runs every test in scope.
     public let trackedFiles: [String]
+    /// The project's coverage paths, repository-relative, a `!` in front of an exclusion: changed files outside them neither
+    /// select a test nor match a tracked-file pattern. Empty is the whole repository.
+    public let paths: [String]
 
     public init(
         buildSystem: String = "xcode",
@@ -127,7 +130,8 @@ public struct TestImpactRunRequest: Equatable, Sendable {
         testPlan: String?,
         destination: String?,
         scope: String? = nil,
-        trackedFiles: [String] = []
+        trackedFiles: [String] = [],
+        paths: [String] = []
     ) {
         self.buildSystem = buildSystem
         self.headSHA = headSHA
@@ -144,6 +148,7 @@ public struct TestImpactRunRequest: Equatable, Sendable {
         self.destination = destination
         self.scope = scope
         self.trackedFiles = trackedFiles
+        self.paths = paths
     }
 }
 

@@ -132,7 +132,8 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                 upload: config?.testInsights.coverage.upload ?? false, environment: environment
             ),
             // The coverage strategy is the only one.
-            selectionTrackedFiles: config?.testInsights.selectiveTesting.flatMap { $0.strategy == nil ? nil : $0.trackedFiles }
+            selectionTrackedFiles: config?.testInsights.selectiveTesting.flatMap { $0.strategy == nil ? nil : $0.trackedFiles },
+            coveragePaths: config?.testInsights.coverage.paths ?? []
         )
         return CargoExecutionContext(
             executable: executable,
@@ -498,13 +499,17 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                 .warning(.alert("The run's code coverage was not collected: the project is not in a Git repository."))
             return report
         }
+        let workspaceRoot = metadata?["workspace_root"] as? String ?? context.directory.pathString
         report.result = await coverage.collect(
             binaries: binaries,
             executables: executables,
             tests: tests,
             packages: Self.coveragePackages(metadata),
-            workspaceRoot: metadata?["workspace_root"] as? String ?? context.directory.pathString,
+            workspaceRoot: workspaceRoot,
             repositoryRoot: repositoryRoot,
+            paths: CargoCoveragePaths.resolve(
+                context.reporting.coveragePaths, metadata: metadata, workspace: workspaceRoot, repository: repositoryRoot
+            ),
             workingDirectory: context.directory.pathString,
             remaps: remaps,
             partial: CargoCoverage.partial(context.arguments, failed: failed) || selectionSkipped

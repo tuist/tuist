@@ -96,6 +96,7 @@ public struct CreateTestImpactRunService: CreateTestImpactRunServicing {
             head_sha: request.headSHA,
             modules: modules,
             parent_shas: request.parentSHAs.isEmpty ? nil : request.parentSHAs,
+            paths: request.paths.isEmpty ? nil : request.paths,
             platform: request.platform,
             scope: request.scope,
             tracked_files: request.trackedFiles.isEmpty ? nil : request.trackedFiles,
