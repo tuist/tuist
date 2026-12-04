@@ -1210,6 +1210,13 @@ defmodule Tuist.Runners.CacheVolumes do
       is_nil(completion) or completion.conclusion != "success" ->
         discard(usage, now)
 
+      # Another use already moved the HEAD past this use's base, so its upload
+      # could only conflict: spare the host the verification and compression.
+      # A Docker branch merges with the newer head instead (`rebase`).
+      state == "active" and volume.key != @docker_key and
+          not Runners.fast_forward_viable?(volume.account_id, storage_name(volume), usage.base_generation) ->
+        discard(usage, now)
+
       state == "active" and cold_publish?(volume, usage) ->
         %{action: "seal", cold_publish: true}
 

@@ -307,6 +307,15 @@ defmodule Tuist.Runners.CacheVolumesDockerTest do
       assert %{base_generation: 1} = Repo.get!(Usage, docker.id)
     end
 
+    test "a successful job's data root still seals after another job saved, so its host can merge it", %{
+      docker: docker,
+      job: job
+    } do
+      complete(job)
+
+      assert {:ok, %{action: "seal"}} = CacheVolumes.report("linux-node", docker.id, report(%{}))
+    end
+
     test "refuses anything but the current head of a successful job", %{docker: docker, content: content, job: job} do
       assert {:error, :conflict} = rebase(docker.id, 1, content)
 
