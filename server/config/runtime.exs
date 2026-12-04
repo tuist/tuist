@@ -382,6 +382,8 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
       []
     end
 
+  clickhouse_connection = Tuist.Environment.clickhouse_connection_options(Tuist.Environment.clickhouse_url(secrets))
+
   config :libcluster, topologies: topologies
 
   # ## SSL Support
@@ -419,6 +421,7 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
 
   config :tuist, Tuist.ClickHouseRepo,
     url: Tuist.Environment.clickhouse_url(secrets),
+    scheme: clickhouse_connection[:scheme],
     pool_size: Tuist.Environment.clickhouse_pool_size(secrets),
     queue_target: Tuist.Environment.clickhouse_queue_target(secrets),
     queue_interval: Tuist.Environment.clickhouse_queue_interval(secrets),
@@ -446,11 +449,12 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
       # parallel_hash (good for medium tables), and hash (fallback for large tables)
       join_algorithm: "direct,parallel_hash,hash"
     ],
-    transport_opts: [
-      keepalive: true,
-      show_econnreset: true,
-      inet6: Tuist.Environment.use_ipv6?(secrets)
-    ]
+    transport_opts:
+      [
+        keepalive: true,
+        show_econnreset: true,
+        inet6: Tuist.Environment.use_ipv6?(secrets)
+      ] ++ clickhouse_connection[:tls_options]
 
   if ops_clickhouse_url = Tuist.Environment.ops_clickhouse_url(secrets) do
     ops_clickhouse_url =
@@ -459,8 +463,11 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
         Tuist.Environment.clickhouse_url(secrets)
       )
 
+    ops_clickhouse_connection = Tuist.Environment.clickhouse_connection_options(ops_clickhouse_url)
+
     config :tuist, Tuist.OpsClickHouseRepo,
       url: ops_clickhouse_url,
+      scheme: ops_clickhouse_connection[:scheme],
       pool_size: Tuist.Environment.ops_clickhouse_pool_size(secrets),
       queue_target: Tuist.Environment.clickhouse_queue_target(secrets),
       queue_interval: Tuist.Environment.clickhouse_queue_interval(secrets),
@@ -468,15 +475,17 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
         max_threads: 2,
         max_memory_usage: 1024 * 1024 * 1024
       ],
-      transport_opts: [
-        keepalive: true,
-        show_econnreset: true,
-        inet6: Tuist.Environment.use_ipv6?(secrets)
-      ]
+      transport_opts:
+        [
+          keepalive: true,
+          show_econnreset: true,
+          inet6: Tuist.Environment.use_ipv6?(secrets)
+        ] ++ ops_clickhouse_connection[:tls_options]
   end
 
   config :tuist, Tuist.IngestRepo,
     url: Tuist.Environment.clickhouse_url(secrets),
+    scheme: clickhouse_connection[:scheme],
     pool_size: Tuist.Environment.clickhouse_buffer_pool_size(secrets),
     queue_target: Tuist.Environment.clickhouse_queue_target(secrets),
     queue_interval: Tuist.Environment.clickhouse_queue_interval(secrets),
@@ -486,11 +495,12 @@ if Enum.member?([:prod, :stag, :can, :preview], env) do
       max_threads: Tuist.Environment.clickhouse_write_max_threads(secrets),
       max_memory_usage_for_user: Tuist.Environment.clickhouse_max_memory_usage_for_user_bytes(secrets)
     ],
-    transport_opts: [
-      keepalive: true,
-      show_econnreset: true,
-      inet6: Tuist.Environment.use_ipv6?(secrets)
-    ]
+    transport_opts:
+      [
+        keepalive: true,
+        show_econnreset: true,
+        inet6: Tuist.Environment.use_ipv6?(secrets)
+      ] ++ clickhouse_connection[:tls_options]
 
   config :tuist, Tuist.Repo, database_options
 

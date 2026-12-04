@@ -783,6 +783,56 @@ defmodule Tuist.EnvironmentTest do
     end
   end
 
+  describe "clickhouse_connection_options/1" do
+    defp stub_clickhouse_ca(pem) do
+      env = %{"TUIST_CLICKHOUSE_CA_CERT_PEM" => pem}
+      stub(System, :get_env, fn name -> Map.get(env, name) end)
+      stub(System, :get_env, fn name, default -> Map.get(env, name, default) end)
+    end
+
+    test "keeps plain HTTP, without TLS options, for an http URL even when a CA is configured" do
+      der = :public_key.pkix_test_root_cert(~c"ClickHouse CA", [])[:cert]
+      stub_clickhouse_ca(:public_key.pem_encode([{:Certificate, der, :not_encrypted}]))
+
+      assert Environment.clickhouse_connection_options("http://default:pw@tuist-tuist-clickhouse:8123/tuist") ==
+               [scheme: "http", tls_options: []]
+    end
+
+    test "verifies an https URL against the configured CA only" do
+      der = :public_key.pkix_test_root_cert(~c"ClickHouse CA", [])[:cert]
+      stub_clickhouse_ca(:public_key.pem_encode([{:Certificate, der, :not_encrypted}]))
+
+      assert Environment.clickhouse_connection_options("https://default:pw@tuist-tuist-clickhouse:8443/tuist") ==
+               [scheme: "https", tls_options: [verify: :verify_peer, cacerts: [der]]]
+    end
+
+    test "accepts the CA with newlines escaped, as tart-kubelet hands env to the xcresult VMs" do
+      der = :public_key.pkix_test_root_cert(~c"ClickHouse CA", [])[:cert]
+      pem = :public_key.pem_encode([{:Certificate, der, :not_encrypted}])
+      stub_clickhouse_ca(String.replace(pem, "\n", "\\n"))
+
+      assert [scheme: "https", tls_options: [verify: :verify_peer, cacerts: [^der]]] =
+               Environment.clickhouse_connection_options("https://tuist-clickhouse-staging.example.ts.net:8443/tuist")
+    end
+
+    test "verifies an https URL against the OS trust store without a configured CA" do
+      stub_clickhouse_ca(nil)
+
+      assert [scheme: "https", tls_options: [verify: :verify_peer, cacerts: cacerts]] =
+               Environment.clickhouse_connection_options("https://clickhouse.example.com:8443/tuist")
+
+      assert cacerts != []
+    end
+
+    test "raises when the configured CA holds no certificates" do
+      stub_clickhouse_ca("not a certificate")
+
+      assert_raise RuntimeError, ~r/TUIST_CLICKHOUSE_CA_CERT_PEM/, fn ->
+        Environment.clickhouse_connection_options("https://tuist-tuist-clickhouse:8443/tuist")
+      end
+    end
+  end
+
   describe "agent_auth_trusted_providers/1" do
     test "returns the default trusted providers when no override is configured" do
       assert Environment.agent_auth_trusted_providers(%{}) == [

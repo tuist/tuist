@@ -1725,6 +1725,40 @@ defmodule Tuist.Environment do
     get([:clickhouse, :url], secrets)
   end
 
+  # Connection options for a ClickHouse repo, from its URL's scheme. Ecto drops
+  # the scheme when it parses the URL, so it is passed back explicitly. An
+  # `https://` URL verifies the server against TUIST_CLICKHOUSE_CA_CERT_PEM
+  # (the managed server's chart-generated CA) or, without it, the OS store.
+  # The CA arrives as PEM content rather than a file because the xcresult
+  # processors run in Tart VMs that get env but no volumes.
+  def clickhouse_connection_options(url) do
+    case url && URI.parse(url) do
+      %URI{scheme: "https"} ->
+        cacerts =
+          case System.get_env("TUIST_CLICKHOUSE_CA_CERT_PEM") do
+            pem when pem in [nil, ""] -> :public_key.cacerts_get()
+            pem -> clickhouse_ca_certs!(pem)
+          end
+
+        [scheme: "https", tls_options: [verify: :verify_peer, cacerts: cacerts]]
+
+      _ ->
+        [scheme: "http", tls_options: []]
+    end
+  end
+
+  # tart-kubelet writes a VM's env file with newlines escaped as a literal
+  # `\\n` (infra/tart-kubelet escapeEnvValue), so the xcresult processors
+  # receive the PEM on one line.
+  defp clickhouse_ca_certs!(pem) do
+    pem = String.replace(pem, "\\n", "\n")
+
+    case for {:Certificate, der, :not_encrypted} <- :public_key.pem_decode(pem), do: der do
+      [] -> raise "TUIST_CLICKHOUSE_CA_CERT_PEM must hold PEM CA certificates"
+      ders -> ders
+    end
+  end
+
   def ops_clickhouse_url(secrets \\ secrets()) do
     get([:ops, :clickhouse_url], secrets) ||
       build_ops_clickhouse_url(
