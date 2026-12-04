@@ -82,6 +82,9 @@ type RackHostLeaseReconciler struct {
 	pushRuntime func(ctx context.Context, cfg bootstrap.Config) (string, error)
 	// probeHost checks the host can be pushed to; nil is bootstrap.Probe.
 	probeHost func(ctx context.Context, cfg bootstrap.Config) (string, error)
+	// sandboxState lists a host's macOS sandbox journals and VMs; nil is
+	// bootstrap.SandboxState.
+	sandboxState func(ctx context.Context, cfg bootstrap.Config) ([]string, string, error)
 }
 
 const leaseRequeue = 5 * time.Minute
@@ -427,6 +430,20 @@ func (r *RackHostLeaseReconciler) release(ctx context.Context, lease *infrav1.Ra
 			"waiting for %d job(s) to finish before giving %s back: %v", len(active), lease.Name, active)
 		return ctrl.Result{RequeueAfter: lendingDrainRequeue}, nil
 	}
+	// A host this env ran its runtime on may hold macOS sandboxes bound to this
+	// env's Node, which the lender's tart-kubelet would refuse every VM over.
+	// The cordon makes this env's server archive them; wait until it has.
+	if lease.Status.HostConfigHash != "" {
+		if left, err := r.hostSandboxes(ctx, lease); err != nil || len(left) > 0 {
+			lease.Status.State = infrav1.LeaseDraining
+			message := fmt.Sprintf("waiting for this env's server to archive the host's macOS sandboxes before giving %s back: %v", lease.Name, left)
+			if err != nil {
+				message = fmt.Sprintf("could not list %s's macOS sandboxes, so it is not given back yet: %v", lease.Name, err)
+			}
+			conditions.MarkFalse(lease, BootstrappedCondition, "SandboxesOnHost", clusterv1.ConditionSeverityInfo, "%s", message)
+			return ctrl.Result{RequeueAfter: lendingDrainRequeue}, nil
+		}
+	}
 	if err := r.retire(ctx, lease, nodes); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -446,6 +463,28 @@ func (r *RackHostLeaseReconciler) release(ctx context.Context, lease *infrav1.Ra
 	}
 	lease.Status.Phase = ""
 	return ctrl.Result{RequeueAfter: leaseRequeue}, nil
+}
+
+// hostSandboxes lists the macOS sandbox journals and VMs left on the host,
+// dialled with this env's lease key.
+func (r *RackHostLeaseReconciler) hostSandboxes(ctx context.Context, lease *infrav1.RackHostLease) ([]string, error) {
+	privateKey, _, err := r.CredentialsManager.EnsureLeaseKey(ctx, leaseKeySecretName(lease.Name), "tuist-rack-lease-"+lease.Name)
+	if err != nil {
+		return nil, err
+	}
+	list := r.sandboxState
+	if list == nil {
+		list = bootstrap.SandboxState
+	}
+	ip := lease.Spec.Host.Address
+	if h := rackEgressHost(r.egressConfig(), lease.Name); h != "" {
+		ip = h
+	}
+	left, _, err := list(ctx, bootstrap.Config{
+		IP: ip, SSHUser: lease.Spec.Host.SSHUser, SSHPrivateKey: privateKey,
+		KnownHostFingerprint: lease.Spec.Host.HostKeyFingerprint,
+	})
+	return left, err
 }
 
 // retire removes what this cluster holds for the host: the identity first, so

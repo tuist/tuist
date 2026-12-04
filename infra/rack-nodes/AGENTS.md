@@ -1359,13 +1359,15 @@ first.
 2. In production's `rackFleet.hosts`, set the host's `lendTo` to the borrowing
    env and deploy.
 3. Watch it: `kubectl get rh` in production shows the lease's state (Offered,
-   Draining while production's jobs on the host finish, then Lent), and
+   Draining while production's jobs on the host finish and its server
+   archives the host's macOS sandboxes, then Lent), and
    `kubectl $S get rhl` in the borrowing env shows the borrower's (Accepted,
    then Active once its runtime is on the host, with the Node it registers as
    `<rackFleet.name>-<host>`).
 
 **Return it**: drop `lendTo` in production and deploy. The borrower drains its
-Node, so its running jobs finish, and releases the host; production then takes
+Node, so its running jobs finish, waits for its server to archive the host's
+macOS sandboxes, and releases the host; production then takes
 the runtime back and bootstraps its own (Returning, then Reclaimed). It also
 deletes the tailnet devices the host ran as; if its tailnet API cannot, a
 `TailnetCleanupFailed` event names them for the Tailscale admin console.
