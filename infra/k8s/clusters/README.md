@@ -60,6 +60,46 @@ Two mechanisms apply these manifests, split deliberately (see
   glob without touching the workflow) and `machinedrainrules.yaml`.
   Flux never sees these files.
 
+### Changing a variable without a deploy
+
+A ClusterClass variable on a Cluster CR changes through a PR, and Flux applies
+it within ten minutes of the merge. To change one faster, or to revert one
+without pushing to main (an incident, or a step that misbehaves), pin the
+Cluster instead:
+
+```bash
+mise run k8s:cluster-variable <env> <variable> <value>     # or --unset
+```
+
+It runs against the current kubeconfig context, the management cluster's
+admin kubeconfig. It suspends `cluster-<env>` with the field manager
+`flux-client-side-apply`, then patches that one variable on the Cluster. The
+suspend has to come first and has to use that manager. Without the suspend,
+Flux puts main's value back within ten minutes. A suspend made with kubectl's
+default manager (`kubectl-patch`) lasts only until the parent `flux-system`
+Kustomization's next apply, which every push to main triggers, because
+kustomize-controller takes over every manager whose name starts with
+`kubectl`. The patch itself takes effect at once; the control plane then rolls
+one member at a time, which took about ten minutes on staging (2026-12-02).
+
+While it is pinned, Flux applies nothing from main to that Cluster, including
+unrelated changes such as a pool resize. Bring main to the pinned value, then
+hand the Cluster back:
+
+```bash
+mise run k8s:cluster-variable <env> --resume
+```
+
+`--resume` makes Flux fetch main first and prints the revision it will apply.
+If main still holds another value, Flux applies it and rolls the control
+plane again.
+
+A rehearsal against a local API server, applying with kustomize-controller
+v1.9.5's own apply code (`fluxcd/pkg/ssa` v0.76.2), showed all of this: a bare
+patch reverted by the next apply, a `kubectl-patch` suspend dropped by the
+parent's next apply, a `flux-client-side-apply` suspend kept through two, and
+`--resume` handing the Cluster back to main.
+
 Tenant `Cluster` CRs were migrated in from `tuist/{hive,once,atlas}`
 (`infra/k8s/cluster-production.yaml`). Keep each `workloads/<tenant>/cluster.yaml`
 byte-identical to the live object so the first Flux reconcile is a no-op;
@@ -451,14 +491,27 @@ off-peak, no deploy running, the load-balancer alert silenced).
 
 ### Reverting
 
-One PR, one roll, and nothing becomes unreadable on the way:
+Every step goes back one step, without a deploy, and nothing becomes
+unreadable on the way:
 
-1. Set `identity-first` and merge. Members write plaintext again and still
-   read everything encrypted.
-2. Once the roll finishes, `mise run k8s:etcd-encryption rewrite`, then
-   `verify identity`.
-3. Only then, if wanted, `off`. Keep the key Secret until `verify identity`
-   passes.
+| Step | Revert | Takes effect |
+| --- | --- | --- |
+| Key Secret created | `kubectl -n org-tuist delete secret <cluster>-etcd-encryption`, only while the variable is `off` | at once |
+| `identity-first` | `mise run k8s:cluster-variable <env> etcdEncryptionAtRest off` | one control-plane roll, about 10 minutes |
+| `secretbox-first` | `mise run k8s:cluster-variable <env> etcdEncryptionAtRest identity-first`, then after the roll `mise run k8s:etcd-encryption rewrite` and `verify identity` | writes go plaintext member by member over the roll, about 10 minutes; the rewrite takes as long as the Secrets take to read and write |
+| Rewrite | nothing to undo: every member reads both forms | n/a |
+
+A revert in the middle of a roll is safe: neighbouring values read each
+other's data, so the Cluster rolls to the reverted value with members of both
+values serving. Never go from `secretbox-first` to `off` in one step (the
+variable's rule refuses it), and keep the key Secret until `verify identity`
+passes. Then make main match and `--resume` (see "Changing a variable without
+a deploy").
+
+**Cleanup later:** once every cluster is on `secretbox-first`, the
+`identity-first` and `off` values, their branch of the patch and the
+transition rule can go. identity then stays listed second only as the way
+back.
 
 ### Validation
 
@@ -482,6 +535,17 @@ ServiceAccount signing key are not replaced; a Cluster created with the
 variable set gets them in the chosen algorithm too. A 1.36.6 API server with
 ECDSA-P256 leaves under RSA CAs served kubectl in the local simulation. No
 algorithm here is post-quantum; kubeadm has no ML-DSA yet.
+
+To revert, unset it without a deploy:
+`mise run k8s:cluster-variable <env> pkiEncryptionAlgorithm --unset`. The
+control plane rolls again (about ten minutes) and each new member generates
+RSA-2048 leaves under the same CAs, since `kubeadm join` creates a member's
+leaves and the CAs never change. In a local rehearsal (two 1.36.6 API servers
+and an etcd 3.6.6 member, all on ECDSA-P256 leaves under RSA-2048 CAs, moved
+back to RSA-2048 one at a time), every mix of ECDSA and RSA members, including
+an RSA etcd server with an ECDSA etcd client, kept serving, and the CA
+fingerprint did not change. Not rehearsed: etcd peer TLS between members of
+different algorithms (the simulation runs one etcd member).
 
 Kubelet serving certificates are still verified by nothing. The cloud pools
 set `serverTLSBootstrap` and caph approves their CSRs, but the bare-metal pools
