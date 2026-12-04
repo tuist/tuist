@@ -304,4 +304,24 @@ for refused in topology=cluster migration.standalone=serving persistence.hostPat
   fi
 done
 if helm template pulse "$chart" -n observability --set environment=management,storage.bucket=tuist-pulso-management > /dev/null 2>&1; then exit 1; fi
+# TLS: off renders none; serve and only mount the certificate and key, never
+# the CA key; only requires TLS and probes over HTTPS.
+if yq 'select(.metadata.name == "pulse-frontend-config")' "$tmp/rendered.yaml" | grep -q tls; then
+  echo "FAIL: TLS rendered while tls.mode is off" >&2
+  exit 1
+fi
+for mode in serve only; do
+  helm template pulse "$chart" -n observability --set tls.mode.staging=$mode > "$tmp/tls-$mode.yaml"
+  yq ea -o=json -I=0 '.' "$tmp/tls-$mode.yaml" | jq -s 'map(select(. != null))' | jq -e --arg mode $mode '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | .[0];
+    (one("ConfigMap"; "pulse-frontend-config").data."config.toml" |
+      contains("[http.tls]\nmode = \"" + (if $mode == "only" then "require" else "prefer" end) + "\"")) and
+    (one("Deployment"; "pulse-frontend").spec.template.spec |
+      ([.volumes[] | select(.name == "tls").secret.items[].key] == ["tls.crt", "tls.key"]) and
+      ((.containers[0].readinessProbe.httpGet.scheme // "HTTP") == (if $mode == "only" then "HTTPS" else "HTTP" end))) and
+    (one("Certificate"; "pulse-tls") | .spec.issuerRef.name == "pulse-ca" and (.spec.dnsNames | index("pulse.observability.svc.cluster.local"))) and
+    (one("Certificate"; "pulse-tls-ca").spec.isCA) and
+    all(.[]; .kind != "Secret")
+  ' | grep -qx true
+done
 echo 'PASS: per-environment private backend, scoped auth, isolated S3 prefix, HA topology on every workload cluster, side-by-side standalone migration and hostPath management backend'

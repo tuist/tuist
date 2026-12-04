@@ -487,6 +487,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: pulse-frontend
+  annotations:
+    # Read back by pulse.validate, which refuses a move of more than one step.
+    tuist.dev/tls-mode: {{ include "pulse.tlsMode" . | quote }}
 spec:
   replicas: {{ if .Values.cluster.frontend.stopped }}0{{ else }}{{ .Values.cluster.frontend.replicas }}{{ end }}
   strategy:
@@ -538,15 +541,28 @@ spec:
             preStop:
               sleep: {seconds: 10}
           readinessProbe:
-            httpGet: {path: /health, port: http}
+            httpGet: {path: /health, port: http{{ if eq (include "pulse.tlsMode" .) "only" }}, scheme: HTTPS{{ end }}}
             periodSeconds: 5
           volumeMounts:
             - {name: config, mountPath: /etc/pulse/config, readOnly: true}
             - {name: auth, mountPath: /etc/pulse/auth, readOnly: true}
             - {name: scratch, mountPath: /tmp}
+            {{- if ne (include "pulse.tlsMode" .) "off" }}
+            - {name: tls, mountPath: /etc/pulse/tls, readOnly: true}
+            {{- end }}
       volumes:
         - name: config
           configMap: {name: pulse-frontend-config}
+        {{- if ne (include "pulse.tlsMode" .) "off" }}
+        - name: tls
+          secret:
+            secretName: pulse-tls
+            # Never the CA key.
+            items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
+            defaultMode: 0440
+            # The pod waits for cert-manager to issue it rather than failing.
+            optional: false
+        {{- end }}
         {{- include "pulse.authVolumes" . | nindent 8 }}
         - name: scratch
           emptyDir: {sizeLimit: 64Mi}

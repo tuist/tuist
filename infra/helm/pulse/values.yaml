@@ -23,6 +23,22 @@ dashboard:
 # frontend restart is needed after the item is created or rotated. Keep the
 # password to letters and digits: it is placed in DSNs unescaped and the user
 # file splits on `=`.
+# TLS on the frontends' HTTP (4000) and Postgres (4003) ports, per environment
+# and one step per deploy: off -> serve -> only. Back the same way.
+#   serve: TLS beside plaintext on the same ports ([http.tls] and
+#          [postgres.tls] mode prefer); clients move to https:// one by one.
+#   only:  TLS only (require). Move every client first: the Alloy writers,
+#          the server and its sentryPulse copies, symptoms, and Grafana.
+# cert-manager issues the certificate from a CA of this release's own
+# (templates/tls.yaml); clients verify against `ca.crt` in Secret
+# `pulse-tls-ca`. Workload clusters only.
+tls:
+  mode:
+    staging: "off"
+    canary: "off"
+    production: "off"
+  # Skips the one-step check, for an environment no client reaches yet.
+  allowModeJump: false
 sentryWriter:
   environments: [staging, canary, production]
 # Environments whose Pulse has the read-only `symptoms` user, from

@@ -26,6 +26,38 @@
 {{- if and (eq .Values.topology "cluster") (or (lt (int .Values.cluster.frontend.replicas) 2) (lt (int .Values.cluster.datanode.replicas) 3)) }}
 {{- fail "cluster topology needs at least 2 frontends and 3 datanodes" }}
 {{- end }}
+{{- $tlsMode := include "pulse.tlsMode" . }}
+{{- if not (has $tlsMode (list "off" "serve" "only")) }}
+{{- fail (printf "tls.mode.%s must be off, serve or only, got %q" .Values.environment $tlsMode) }}
+{{- end }}
+{{- if and (ne $tlsMode "off") (ne .Values.topology "cluster") }}
+{{- fail "tls.mode applies to the cluster topology only" }}
+{{- end }}
+{{- /* One step per deploy: a jump would cut off clients still on the old step. */}}
+{{- $live := lookup "apps/v1" "Deployment" .Release.Namespace "pulse-frontend" }}
+{{- if and $live (not .Values.tls.allowModeJump) }}
+{{- $liveMode := get ($live.metadata.annotations | default dict) "tuist.dev/tls-mode" | default "off" }}
+{{- if and (eq $liveMode "off") (eq $tlsMode "only") }}
+{{- fail "tls.mode moves from off to only, which would refuse every plaintext client at once. Deploy serve first and move the clients." }}
+{{- end }}
+{{- if and (eq $liveMode "only") (eq $tlsMode "off") }}
+{{- fail "tls.mode moves from only to off, which would refuse every client already on https://. Deploy serve first and move the clients back." }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* This environment's TLS mode on the frontends: off, serve or only. */}}
+{{- define "pulse.tlsMode" -}}
+{{- get (.Values.tls.mode | default dict) .Values.environment | default "off" -}}
+{{- end }}
+
+{{/* The `mode` Pulse's TlsOption takes for this environment's tls.mode. */}}
+{{- define "pulse.tlsOption" -}}
+{{- $mode := include "pulse.tlsMode" . -}}
+mode = "{{ ternary "require" "prefer" (eq $mode "only") }}"
+cert_path = "/etc/pulse/tls/tls.crt"
+key_path = "/etc/pulse/tls/tls.key"
+watch = true
 {{- end }}
 
 {{/* Management shares production's bucket under its own root, which its
