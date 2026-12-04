@@ -57,6 +57,8 @@ impl Http<'_> {
             .session
             .access_token()
             .map_err(|_| "Sign in again to continue")?;
+        // reqwest's TLS takes the process-wide provider; see `rustls` in the workspace manifest.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = reqwest::blocking::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
