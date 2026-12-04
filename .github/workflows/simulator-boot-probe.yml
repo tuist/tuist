@@ -1,16 +1,9 @@
 name: Simulator boot probe
 
-# Throwaway measurement (branch exp/simulator-warm-overlay only). Each job runs
-# on a production runner of the bundle pool its label routes to and uses ONE
-# simulator, the first in its fresh VM: either one the image pre-booted (warm)
-# or a never-booted twin created in the job (fresh, same type and runtime).
-#   boot: `simctl boot` return time, then each `simctl bootstatus` phase with
-#         its time, and when launchd_sim, backboardd and SpringBoard appeared.
-#   unit: an app-hosted XCTest target (build-for-testing first, then timed
-#         test-without-building), as a typical app's unit-test job runs it.
-#   ui:   an XCUITest target that launches the app.
-# For tests: time until the first test case starts, and total wall time.
-# Lines start with SIMPROBE.
+# Throwaway measurement on fresh job VMs, never an image mutation.
+# Compare stock, wallpaper-only, and wallpaper/widgets-disabled devices.
+# Each gets the same untimed setup boot, three timed reboots, hosted unit
+# tests and UI tests. No service other than the named two is changed.
 
 on:
   push:
@@ -29,14 +22,10 @@ jobs:
       max-parallel: 6
       matrix:
         runner: [tuist-macos, tuist-macos-27-1, tuist-macos-26-6]
-        # plain: xcodebuild twice. launch: simctl launch of the app between the two runs.
-        # warmup: install, launch and uninstall a throwaway app (another bundle ID) first.
-        # warmup-install: warmup, then time the real app's first install.
-        # warmup-reboot: warmup, then shut the device down, as an image build would.
         kind: [warm]
-        variant: [plain, launch, warmup, warmup-install, warmup-reboot]
-        mode: [unit]
         attempt: [1, 2, 3]
+        variant: [stock, poster, poster-widgets]
+        mode: [unit]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -48,16 +37,19 @@ jobs:
           ATTEMPT: ${{ matrix.attempt }}
           VARIANT: ${{ matrix.variant }}
         run: |
-          # GitHub runs the step with bash -e; a probe step failing must not end the job.
-          set +e -uo pipefail
+          set -euo pipefail
           now() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
           stamp() { perl -MTime::HiRes=time -ne '$|=1; printf "%.1f %s", time - $ENV{T0}, $_'; }
+          t() { perl -e "printf '%.2f', $(now) - $1"; }
+          out="$RUNNER_TEMP/slim-results"; mkdir -p "$out"
+          report() { echo "$*" | tee -a "$out/summary.txt"; }
+          trap 'rc=$?; echo "SIMPROBE exit $rc"; exit "$rc"' EXIT
           devices="$HOME/Library/Developer/CoreSimulator/Devices"
           sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
           xcode=$(xcodebuild -version | head -n1)
           image=${TUIST_RUNNER_IMAGE:-unknown}
           warm=$(for d in "$devices"/*/; do
-            [ -d "$d/data" ] && [ "$(du -sk "$d/data" | cut -f1)" -gt 512000 ] && basename "$d"
+            if [ -d "$d/data" ] && [ "$(du -sk "$d/data" | cut -f1)" -gt 512000 ]; then basename "$d"; fi
           done | jq -R . | jq -sc .)
           # The newest-runtime pre-booted phone the selected Xcode can test on (not the Duo).
           pick=$(jq -nc --argjson warm "$warm" --arg sdk "$sdk" \
@@ -70,24 +62,13 @@ jobs:
               | {udid, name, type: .deviceTypeIdentifier, rt: $rt, ver: $v[$rt]}]
             | map(select(.ver != null and (.ver | ver) <= ($sdk | ver)))
             | sort_by((.ver | ver), .name) | reverse | .[0]')
-          if [ "$pick" = null ]; then echo "SIMPROBE $LABEL|$xcode|no pre-booted device for SDK $sdk"; exit 0; fi
+          if [ "$pick" = null ]; then echo "SIMPROBE $LABEL|$xcode|no pre-booted device for SDK $sdk"; exit 1; fi
           name=$(jq -r .name <<<"$pick"); rt=$(jq -r .rt <<<"$pick")
           if [ "$KIND" = warm ]; then udid=$(jq -r .udid <<<"$pick")
           else udid=$(xcrun simctl create probe-fresh "$(jq -r .type <<<"$pick")" "$rt"); fi
           data=$(du -sh "$devices/$udid/data" | cut -f1)
-          head="SIMPROBE $LABEL|$xcode|$image|$MODE|attempt $ATTEMPT|$rt|$name|$KIND|data $data"
-
-          # When each simulator process first appears, relative to T0.
-          watch_procs() {
-            local seen=" " p
-            while :; do
-              for p in launchd_sim backboardd SpringBoard testmanagerd ProbeApp.app/ProbeApp ProbeAppUITests-Runner; do
-                case "$seen" in *" $p "*) continue ;; esac
-                if pgrep -f "$p" >/dev/null; then echo "$p $(perl -e "printf '%.1f', $(now) - $T0")"; seen="$seen$p "; fi
-              done
-              sleep 0.2
-            done
-          }
+          head="SIMPROBE $LABEL|$xcode|$image|attempt $ATTEMPT|$rt|$name|$VARIANT|data $data"
+          report "$head|cpus $(sysctl -n hw.ncpu)|memory $(sysctl -n hw.memsize)|udid $udid"
 
           if [ "$MODE" != boot ]; then
             p="$RUNNER_TEMP/probe"; mkdir -p "$p/App" "$p/Tests" "$p/UITests"; cd "$p"
@@ -144,63 +125,86 @@ jobs:
           }
           EOF
             tuist=$(command -v tuist || echo /opt/tuist/cli/bin/tuist)
-            "$tuist" generate --no-open >/tmp/gen.log 2>&1 || { tail -40 /tmp/gen.log; echo "$head|generate failed"; exit 0; }
-            xcodebuild build-for-testing -project Probe.xcodeproj -scheme "$MODE" -destination "generic/platform=iOS Simulator" \
-              -derivedDataPath "$p/dd" -quiet >/tmp/build.log 2>&1 || { tail -40 /tmp/build.log; echo "$head|build failed"; exit 0; }
+            "$tuist" generate --no-open >"$out/generate.log" 2>&1 || { tail -40 "$out/generate.log"; exit 1; }
+            for scheme in unit ui; do
+              xcodebuild build-for-testing -project Probe.xcodeproj -scheme "$scheme" -destination "generic/platform=iOS Simulator" \
+                -derivedDataPath "$p/dd" -quiet >"$out/build-$scheme.log" 2>&1 || { tail -40 "$out/build-$scheme.log"; exit 1; }
+            done
             sleep 20
           fi
 
-          export T0=$(now)
-          watch_procs > /tmp/procs & watcher=$!
-          if [ "$MODE" = boot ]; then
-            xcrun simctl boot "$udid"; t_boot=$(perl -e "printf '%.1f', $(now) - $T0")
-            xcrun simctl bootstatus "$udid" 2>&1 | stamp > /tmp/bootstatus
-            total=$(perl -e "printf '%.1f', $(now) - $T0")
-            sleep 1; kill $watcher
-            echo "$head|simctl boot $t_boot|booted $total|procs $(tr '\n' ' ' < /tmp/procs)"
-            # Each bootstatus phase: the time it was first reported.
-            uniq -f1 /tmp/bootstatus | sed "s/^/SIMPROBE-PHASE $LABEL|$KIND|attempt $ATTEMPT| /"
-          else
-            prods="$p/dd/Build/Products/Debug-iphonesimulator"
-            t() { perl -e "printf '%.1f', $(now) - $1"; }
-            steps=""
-            step() { local s; s=$(now); "$@" >/tmp/step.log 2>&1 || { echo "step failed: $*"; tail -5 /tmp/step.log; }; steps="$steps $STEP $(t "$s")"; }
-            run_xcb() {
-              local n=$1 s; s=$(now)
-              T0=$s xcodebuild test-without-building -project Probe.xcodeproj -scheme "$MODE" -destination "id=$udid" \
-                -parallel-testing-enabled NO -derivedDataPath "$p/dd" 2>&1 | T0=$s stamp > /tmp/test$n.log; rc=${PIPESTATUS[0]}
-              echo "run$n first $(grep -m1 -iE 'test case .*started' /tmp/test$n.log | cut -d' ' -f1) wall $(t "$s") rc $rc"
-              [ "$rc" = 0 ] || tail -30 /tmp/test$n.log
-            }
-            warmup() {
-              local dummy="$RUNNER_TEMP/Warm.app"
-              rm -rf "$dummy"; cp -R "$prods/ProbeApp.app" "$dummy"; rm -rf "$dummy/PlugIns"
-              /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier dev.tuist.warm" "$dummy/Info.plist"
-              codesign --force --sign - "$dummy" >/dev/null 2>&1 || echo "codesign of the throwaway app failed"
-              STEP=boot step xcrun simctl bootstatus "$udid" -b
-              STEP=warm-install step xcrun simctl install "$udid" "$dummy"
-              STEP=warm-launch step xcrun simctl launch "$udid" dev.tuist.warm
-              STEP=warm-uninstall step sh -c "xcrun simctl terminate $udid dev.tuist.warm; xcrun simctl uninstall $udid dev.tuist.warm"
-            }
-            r1=""; r2=""
-            case "$VARIANT" in
-              plain) r1=$(run_xcb 1); r2=$(run_xcb 2) ;;
-              launch)
-                r1=$(run_xcb 1)
-                STEP=launch-app step xcrun simctl launch "$udid" dev.tuist.probe.app
-                xcrun simctl terminate "$udid" dev.tuist.probe.app >/dev/null 2>&1
-                r2=$(run_xcb 2) ;;
-              warmup) warmup; r1=$(run_xcb 1); r2=$(run_xcb 2) ;;
-              warmup-install)
-                warmup
-                STEP=install-app step xcrun simctl install "$udid" "$prods/ProbeApp.app"
-                r1=$(run_xcb 1); r2=$(run_xcb 2) ;;
-              warmup-reboot)
-                warmup
-                STEP=shutdown step xcrun simctl shutdown "$udid"
-                sleep 10
-                r1=$(run_xcb 1); r2=$(run_xcb 2) ;;
-            esac
-            kill $watcher 2>/dev/null
-            echo "$head|$VARIANT|steps$steps|$r1|$r2|procs $(tr '\n' ' ' < /tmp/procs)"
-          fi
+          # Identical setup boot on every arm: no cold runtime/setup advantage.
+          perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl bootstatus "$udid" -b >"$out/setup-boot.log" 2>&1
+          xcrun simctl spawn "$udid" launchctl list >"$out/services-before.txt"
+          xcrun simctl spawn "$udid" launchctl print-disabled system >"$out/disabled-before.txt"
+          labels=""
+          case "$VARIANT" in
+            stock) ;;
+            poster) labels="com.apple.PosterBoard" ;;
+            poster-widgets) labels="com.apple.PosterBoard com.apple.chronod" ;;
+          esac
+          # Check actual services exist; launchctl disable accepts nonexistent names.
+          for label in $labels; do
+            awk -v l="$label" '$3 == l { found=1 } END { exit !found }' "$out/services-before.txt"
+            xcrun simctl spawn "$udid" launchctl disable "system/$label"
+          done
+          verify_services() {
+            local tag=$1 label file
+            xcrun simctl spawn "$udid" launchctl print-disabled system >"$out/disabled-$tag.txt"
+            xcrun simctl spawn "$udid" launchctl list >"$out/services-$tag.txt"
+            for label in $labels; do
+              grep -F "\"$label\" => true" "$out/disabled-$tag.txt"
+              # A disabled override alone is not proof it stopped starting.
+              awk -v l="$label" '$3 == l && $1 ~ /^[0-9]+$/ { bad=1 } END { exit bad }' "$out/services-$tag.txt"
+            done
+            # Everything except the deliberately changed labels must be unchanged.
+            for file in before "$tag"; do
+              awk '/=>/ && !/"com.apple\.(PosterBoard|chronod)"/' "$out/disabled-$file.txt" | sort >"$out/kept-$file.txt"
+            done
+            diff -u "$out/kept-before.txt" "$out/kept-$tag.txt"
+            for label in com.apple.gamed com.apple.sleepd com.apple.apsd com.apple.diagnosticd; do
+              if grep -F "\"$label\" => true" "$out/disabled-$tag.txt"; then
+                echo "Required service disabled: $label"; return 1
+              fi
+              awk -v l="$label" '$3 == l { found=1 } END { exit !found }' "$out/services-$tag.txt"
+            done
+          }
+          for round in 1 2 3; do
+            xcrun simctl shutdown "$udid"
+            sleep 10
+            export T0=$(now)
+            perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl boot "$udid" >"$out/boot-$round.log" 2>&1
+            boot=$(t "$T0")
+            perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl bootstatus "$udid" 2>&1 | stamp >"$out/bootstatus-$round.log"
+            total=$(t "$T0")
+            report "$head|round $round|boot $boot|ready $total"
+            verify_services "$round"
+            sleep 20
+          done
+          # Hosted XCTest first, XCUITest second in every arm, same booted device.
+          # Test time excludes boot and the deliberate settling waits above.
+          for scheme in unit ui; do
+            s=$(now)
+            set +e
+            xcodebuild test-without-building -project Probe.xcodeproj -scheme "$scheme" -destination "id=$udid" \
+              -parallel-testing-enabled NO -derivedDataPath "$p/dd" -resultBundlePath "$out/$scheme.xcresult" \
+              2>&1 | T0=$s stamp >"$out/test-$scheme.log"
+            rc=$?
+            set -e
+            wall=$(t "$s")
+            first=$(grep -m1 -iE 'test case .*started' "$out/test-$scheme.log" | cut -d' ' -f1 || true)
+            report "$head|$scheme|first $first|wall $wall|rc $rc"
+            if [ "$rc" != 0 ]; then tail -60 "$out/test-$scheme.log"; exit "$rc"; fi
+            expected=42; [ "$scheme" != ui ] || expected=2
+            grep -Eq "Executed $expected tests?, with 0 failures" "$out/test-$scheme.log"
+            [ -n "$first" ]
+            verify_services "after-$scheme"
+          done
+          xcrun simctl shutdown "$udid"
+      - name: Preserve raw evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slim-${{ matrix.runner }}-${{ matrix.variant }}-${{ matrix.attempt }}
+          path: ${{ runner.temp }}/slim-results
+          retention-days: 14
