@@ -98,6 +98,12 @@ spec:
         value: ""
       - name: statefulRaidLevel
         value: 1
+      # Encryption at rest for Secrets: off -> identity-first ->
+      # secretbox-first, one completed control-plane roll per step, and the
+      # same way back. Never remove this entry; see "Encryption at rest" in
+      # infra/k8s/clusters/README.md.
+      - name: etcdEncryptionAtRest
+        value: "off"
     workers:
       machineDeployments:
         - class: hcloud-worker

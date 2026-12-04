@@ -78,6 +78,12 @@ spec:
       # does.
       - name: statefulRaidLevel
         value: 1
+      # Encryption at rest for Secrets: off -> identity-first ->
+      # secretbox-first, one completed control-plane roll per step, and the
+      # same way back. Never remove this entry; see "Encryption at rest" in
+      # infra/k8s/clusters/README.md.
+      - name: etcdEncryptionAtRest
+        value: "off"
       # Insert InternalIP so the apiserver can reach kubelets on nodes with no
       # ExternalIP and an unresolvable Hostname (the Scaleway Elastic Metal kura
       # node + the macOS-PN fleet) for `kubectl logs`/`exec`. Flipping this

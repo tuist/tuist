@@ -364,10 +364,132 @@ own patch. A second patch that writes either array replaces the first's
 entries without any error, and the control plane rolls without them.
 
 `mise run k8s:lint-clusterclass-patches` renders the control-plane patches
-with every variable on and fails when a flag or volume one patch renders is
-missing from the result, when a File volume has no file, or when the defaults
-change the base template's API server args or volumes, which would roll every
-control plane. `mgmt-cluster-apply.yml` runs it before applying anything.
+with every variable on, and with each feature on alone, and fails when a
+flag or volume one patch renders is missing from the result, when a File
+volume has no file, or when the defaults change the base template at all,
+which would roll every control plane. `mgmt-cluster-apply.yml` runs it before
+applying anything.
+
+## Encryption at rest
+
+Without an `EncryptionConfiguration` the API server stores Secrets in etcd as
+plaintext. The `etcdEncryptionAtRest` variable adds one for `secrets`, with
+secretbox (XSalsa20-Poly1305, a 256-bit key). It protects etcd data that
+leaves a control-plane node: snapshots, a disk Hetzner reuses, a leaked etcd
+client certificate. It does not protect against root on a control-plane node,
+which holds the key, or against the management cluster, which holds it next to
+the cluster's CA keys; Cluster API also passes the key to the server as user
+data, like those CA keys.
+
+The variable has three values, and every Cluster CR declares it (a test in
+`clusterclass-check` fails otherwise):
+
+| Value | API server reads | API server writes |
+| --- | --- | --- |
+| `off` | plaintext | plaintext (no `--encryption-provider-config`) |
+| `identity-first` | plaintext and secretbox | plaintext |
+| `secretbox-first` | secretbox and plaintext | secretbox |
+
+Each change rolls the control plane one member at a time, so for a while
+members of two neighbouring values serve together. Neighbours read what each
+other write. `off` and `secretbox-first` do not, and the variable's validation
+rule refuses a change between them. A member configured `off` in a cluster
+holding encrypted Secrets never becomes Ready (its Secrets cache fails with
+`identity transformer tried to read encrypted data`), so the roll would stall.
+The rule only sees changes from a value the Cluster already declares, which is
+why no Cluster CR may drop the entry.
+
+The key lives in `<cluster>-etcd-encryption` (key `key`, base64 of 32 random
+bytes) in `org-tuist` on the management cluster: `tuist-staging`,
+`tuist-canary`, `tuist` for production, `atlas-production`. Cluster API copies it to each new
+control-plane member, and `/usr/local/sbin/tuist-etcd-encryption-config`
+joins it with the step's provider order before kubeadm runs. A missing Secret
+leaves the new Machine waiting for its bootstrap data while the old members
+keep serving; create the Secret or set the value back. A key that is not 32
+bytes stops the member before kubeadm.
+
+**Losing the key loses every Secret written since `secretbox-first`.** Most are
+ESO-synced from 1Password and come back on the next sync; the rest (Helm
+release state, ServiceAccount token Secrets, cert-manager keys, CNPG's
+generated Secrets) do not.
+
+### Turning it on, per cluster (staging, then canary, then production)
+
+Everything here is a person's job: the key Secret needs the management
+kubeconfig, and the rewrite reads and writes every Secret with the workload
+cluster's admin kubeconfig, which no elevation grants. Use the pre-roll checks
+in "Resizing the control plane" for each roll (three healthy etcd voters,
+off-peak, no deploy running, the load-balancer alert silenced).
+
+1. Create the key, store it first in 1Password (`tuist-k8s-mgmt-admin`, item
+   `ETCD_ENCRYPTION`, one field per cluster), then on the management cluster:
+
+   ```bash
+   KEY="$(head -c 32 /dev/urandom | base64)"   # or: op read ...
+   kubectl -n org-tuist create secret generic <cluster>-etcd-encryption \
+     --from-literal=key="$KEY"
+   kubectl -n org-tuist label secret <cluster>-etcd-encryption \
+     cluster.x-k8s.io/cluster-name=<cluster>
+   unset KEY
+   ```
+
+2. Set `etcdEncryptionAtRest: identity-first` on that Cluster CR and merge.
+   Wait until the KubeadmControlPlane reports every replica up to date and
+   Ready. Nothing is encrypted yet; every member can now read secretbox.
+3. Set `secretbox-first` and merge. Wait for the same.
+4. Rewrite every Secret, so the ones written before step 3 are encrypted, and
+   check etcd holds no plaintext Secret:
+
+   ```bash
+   mise run k8s:etcd-encryption rewrite
+   mise run k8s:etcd-encryption verify secretbox
+   ```
+
+   `verify` prints counts and key names, never values. Run the rewrite after
+   the roll finishes: a write served by a member still on `identity-first`
+   stays plaintext.
+
+### Reverting
+
+One PR, one roll, and nothing becomes unreadable on the way:
+
+1. Set `identity-first` and merge. Members write plaintext again and still
+   read everything encrypted.
+2. Once the roll finishes, `mise run k8s:etcd-encryption rewrite`, then
+   `verify identity`.
+3. Only then, if wanted, `off`. Keep the key Secret until `verify identity`
+   passes.
+
+### Validation
+
+`clusterclass-check` renders each value and checks the provider order, the
+flag, the volume and the key file, and that the transition rule allows exactly
+the neighbouring pairs. Cluster API v1.13.8's variable validation, run on the
+same definition, refused `off` to `secretbox-first` and back and allowed the
+rest. A local simulation (Kubernetes 1.36.6 API servers sharing one etcd 3.6.6,
+with the files this ClusterClass renders) moved three members one at a time
+through every step and back, wrote from members of both values at each mixed
+step, and read every Secret from every member; the rewrite and `verify` passed
+in both directions.
+
+## PKI algorithm
+
+`pkiEncryptionAlgorithm` sets kubeadm's `encryptionAlgorithm`. Unset is RSA-2048.
+On an existing cluster, setting it rolls the control plane and the new members'
+API server, etcd and front-proxy leaf certificates use it, under the existing
+ten-year RSA-2048 CAs. The CAs and the
+ServiceAccount signing key are not replaced; a Cluster created with the
+variable set gets them in the chosen algorithm too. A 1.36.6 API server with
+ECDSA-P256 leaves under RSA CAs served kubectl in the local simulation. No
+algorithm here is post-quantum; kubeadm has no ML-DSA yet.
+
+Kubelet serving certificates are still verified by nothing. The cloud pools
+set `serverTLSBootstrap` and caph approves their CSRs, but the bare-metal pools
+(kubeadm's default kubelet configuration), the OVH, Vultr and rack Linux
+kubelets (`cluster-api-provider-tuist` self-signs deliberately) and tart-kubelet
+have no CA-signed serving certificate, so `--kubelet-certificate-authority` or
+dropping metrics-server's `--kubelet-insecure-tls` would break logs, exec and
+metrics on those nodes.
 
 ## Adapting from caph upstream
 
