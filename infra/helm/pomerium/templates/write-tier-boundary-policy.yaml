@@ -39,6 +39,7 @@ failurePolicy is Fail so a broken expression denies rather than reopens.
 {{- $ns := printf "^(%s)$" (join "|" $v.workloadNamespaces) }}
 {{- $sas := printf "^(%s)$" (join "|" $v.protectedServiceAccounts) }}
 {{- $pods := printf "^(%s)$" (join "|" $v.protectedPods) }}
+{{- $imgs := printf "['%s']" (join "','" $v.allowedImageRegistries) }}
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -131,6 +132,19 @@ spec:
         PID or IPC namespace, hostPath volumes or host ports. Node-level
         debugging is a break-glass step.
       reason: Forbidden
+    # An ephemeral container is a pod-spec write, not a CONNECT, so the
+    # connect policy's protectedPods check below never sees it: `kubectl debug
+    # --target` into a protected pod injects a debug container that shares the
+    # target container's process namespace (its /proc, environment and mounts),
+    # and reads what exec would have, with the output coming back through
+    # pods/log, which no policy here gates. The checks above still refuse a
+    # privileged or host debug container; this refuses an ordinary one into a
+    # pod the tier may not exec into at all.
+    - expression: {{ printf "request.subResource != 'ephemeralcontainers' || !request.name.matches('%s')" $pods | quote }}
+      messageExpression: >-
+        'The write tier may not add an ephemeral (debug) container to ' + request.name +
+        ', which runs privileged, on the host or as a ServiceAccount that holds more than the tier.'
+      reason: Forbidden
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -170,6 +184,105 @@ spec:
         object.?path.orValue('') + '.'
       reason: Forbidden
 ---
+{{- /*
+The write tier holds update/patch/delete on PersistentVolumes through
+`tuist-volume-decommission` (access-tiers.yaml), for the orphan-PV cleanup
+whose only PV write is flipping `persistentVolumeReclaimPolicy` to Delete
+before deleting. A PV's `claimRef` binds it to one PVC, and a Retain PV
+outlives its PVC with its data; repointing or clearing claimRef lets a new
+PVC in a workload namespace bind a volume from another namespace (a database's
+in tuist-ops, say), which an ordinary pod the pod fence allows then mounts and
+reads. The decommission flow never touches claimRef, so pinning it closes the
+steal while leaving that flow working. Re-binding a released volume by hand
+stays a break-glass step. The CSI driver and PV controller act as their own
+ServiceAccounts, so the write-group match never fires on them.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-write-tier-volumes
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["persistentvolumes"]
+  matchConditions:
+    - name: write-tier
+      expression: {{ printf "request.userInfo.groups.exists(g, g == '%s')" $group | quote }}
+  variables:
+    - name: oldRef
+      expression: "oldObject.spec.?claimRef"
+    - name: newRef
+      expression: "object.spec.?claimRef"
+  validations:
+    # claimRef is immutable to the tier: it may stay as it is, but it may not
+    # be cleared (releasing the volume for a new claim) or repointed. Identity
+    # is namespace/name/uid; the controller-written resourceVersion is ignored.
+    - expression: >-
+        (variables.oldRef == optional.none() && variables.newRef == optional.none()) ||
+        (variables.oldRef != optional.none() && variables.newRef != optional.none() &&
+         variables.newRef.value().?namespace.orValue('') == variables.oldRef.value().?namespace.orValue('') &&
+         variables.newRef.value().?name.orValue('') == variables.oldRef.value().?name.orValue('') &&
+         variables.newRef.value().?uid.orValue('') == variables.oldRef.value().?uid.orValue(''))
+      message: >-
+        The write tier may not change a PersistentVolume's claimRef (releasing
+        or repointing it binds another namespace's volume to a new claim).
+        Decommissioning a volume uses reclaimPolicy and delete, not claimRef.
+      reason: Forbidden
+---
+{{- /*
+The write tier holds write on `runnerpools` and `kura.tuist.dev/*` through the
+aggregated edit roles. The runners-controller turns a RunnerPool into a pod
+carrying the fleet's dispatch token (so a rogue image claims real customer CI
+jobs and their secrets), and kura-controller turns a KuraInstance into an
+internet-facing cache process; neither pod is created by the tier, so the pod
+fence above never matches it. Pinning image and agentImage to the Tuist-built
+registries keeps the drift-healing and region-cutover writes the roles exist
+for and refuses one that would run an attacker image under a trusted identity.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-write-tier-controller-images
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["tuist.dev"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["runnerpools"]
+      - apiGroups: ["kura.tuist.dev"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["kurainstances"]
+  matchConditions:
+    - name: write-tier
+      expression: {{ printf "request.userInfo.groups.exists(g, g == '%s')" $group | quote }}
+  variables:
+    - name: allowed
+      expression: {{ $imgs | quote }}
+    # image is required on both kinds; agentImage is RunnerPool-only and
+    # optional. An empty agentImage runs the pool's own image, already checked.
+    - name: images
+      expression: >-
+        [object.spec.?image.orValue('')].filter(i, i != '') +
+        [object.spec.?agentImage.orValue('')].filter(i, i != '')
+  validations:
+    - expression: >-
+        variables.images.all(img, variables.allowed.exists(p, img.startsWith(p)))
+      messageExpression: >-
+        'The write tier may only set a RunnerPool or KuraInstance image from an allowed registry (' +
+        variables.allowed.join(', ') + '); a controller turns these into pods under a trusted identity.'
+      reason: Forbidden
+---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
@@ -188,5 +301,25 @@ metadata:
     {{- include "pomerium.labels" . | nindent 4 }}
 spec:
   policyName: tuist-write-tier-connect
+  validationActions: {{ toJson $v.validationActions }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-write-tier-volumes
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+spec:
+  policyName: tuist-write-tier-volumes
+  validationActions: {{ toJson $v.validationActions }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-write-tier-controller-images
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+spec:
+  policyName: tuist-write-tier-controller-images
   validationActions: {{ toJson $v.validationActions }}
 {{- end }}

@@ -248,3 +248,15 @@ writeTierBoundary:
     - "tuist-tuist-capi-.*"
     - "tuist-tuist-runners-controller-.*"
     - ".*-kura-controller-.*"
+  # Registry prefixes a RunnerPool or KuraInstance the tier writes may name in
+  # its image (and a RunnerPool's agentImage). The tier holds write on
+  # `runnerpools` and `kura.tuist.dev/*` through the aggregated edit roles
+  # (access-tiers.yaml), and the controllers turn those CRs into pods carrying
+  # the dispatch token (a runner) or an internet-facing cache process. The pod
+  # fence never sees that laundering, because the controller, not the tier,
+  # creates the pod. Pinning the image to Tuist-built registries keeps the
+  # drift-healing and region-cutover uses the roles exist for while refusing a
+  # pool or instance that would run an attacker image under a trusted identity.
+  # RE2 prefixes, matched against the start of the ref.
+  allowedImageRegistries:
+    - "ghcr.io/tuist/"

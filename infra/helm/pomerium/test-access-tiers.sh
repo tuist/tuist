@@ -181,7 +181,23 @@ for env in staging canary production; do
       "UPDATE deployments", "UPDATE daemonsets", "CREATE jobs", "CREATE cronjobs"]) and
     fences("tuist-write-tier-connect"; ["CONNECT pods/exec", "CONNECT pods/attach",
       "CONNECT pods/portforward", "CONNECT nodes/proxy"]) and
-    bound("tuist-write-tier-pod-specs") and bound("tuist-write-tier-connect")
+    # An ephemeral (debug) container into a protected pod is a pod-spec write,
+    # not a CONNECT, so the pod-specs policy must refuse it on protectedPods.
+    (policy("tuist-write-tier-pod-specs") | any(.spec.validations[];
+      (.expression | contains("request.subResource != '\''ephemeralcontainers'\''") and
+        contains("request.name.matches")))) and
+    # PV claimRef is immutable to the tier: releasing or repointing a Retain
+    # volume binds data from another namespace to a new claim.
+    fences("tuist-write-tier-volumes"; ["UPDATE persistentvolumes"]) and
+    (policy("tuist-write-tier-volumes") | any(.spec.validations[]; .message | contains("claimRef"))) and
+    # RunnerPool/KuraInstance images are pinned to the allowed registries, since
+    # a controller turns those CRs into pods under a trusted identity.
+    fences("tuist-write-tier-controller-images"; ["CREATE runnerpools", "UPDATE runnerpools",
+      "CREATE kurainstances", "UPDATE kurainstances"]) and
+    (policy("tuist-write-tier-controller-images") | any(.spec.variables[];
+      .name == "allowed" and (.expression | contains("ghcr.io/tuist/")))) and
+    bound("tuist-write-tier-pod-specs") and bound("tuist-write-tier-connect") and
+    bound("tuist-write-tier-volumes") and bound("tuist-write-tier-controller-images")
   ' "$work/$variant.json" >/dev/null || {
     echo "FAIL: $variant write-tier admission fence changed" >&2
     exit 1
