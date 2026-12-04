@@ -1,6 +1,11 @@
 environment: staging
 host: symptoms-staging.taild6d7bb.ts.net
 
+# Temporary headroom while the first packed-history refresh reads legacy snapshots.
+resources:
+  limits:
+    memory: 2Gi
+
 tuist:
   url: http://tuist-tuist-server.tuist-staging.svc.cluster.local
   namespace: tuist-staging

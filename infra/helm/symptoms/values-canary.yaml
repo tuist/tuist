@@ -1,6 +1,11 @@
 environment: canary
 host: symptoms-canary.taild6d7bb.ts.net
 
+# Temporary headroom while the first packed-history refresh reads legacy snapshots.
+resources:
+  limits:
+    memory: 2Gi
+
 tuist:
   url: http://tuist-tuist-server.tuist-canary.svc.cluster.local
   namespace: tuist-canary

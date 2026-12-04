@@ -509,22 +509,39 @@ defmodule Symptoms.Pipeline do
   # history leaves it out while the symptom is open at board tier or above,
   # or once it is labelled bad.
   defp mark_open_windows(open_symptoms, window_seconds, window_start) do
-    Enum.each(open_symptoms, fn {entity_id, symptom_id} ->
-      since =
-        Repo.one(
-          from(d in DegradedRun,
-            where: d.entity_id == ^entity_id and d.window_seconds == ^window_seconds,
-            select: d.since
+    open_symptoms
+    |> Enum.chunk_every(2_000)
+    |> Enum.each(fn batch ->
+      ids = Enum.map(batch, &elem(&1, 0))
+
+      starts =
+        Map.new(
+          Repo.all(
+            from(d in DegradedRun,
+              where: d.entity_id in ^ids and d.window_seconds == ^window_seconds,
+              select: {d.entity_id, d.since}
+            )
           )
-        ) || window_start
+        )
+
+      rows =
+        Enum.map(batch, fn {entity_id, symptom_id} ->
+          %{entity_id: entity_id, symptom_id: symptom_id, since: Map.get(starts, entity_id, window_start)}
+        end)
+
+      types = %{entity_id: :integer, symptom_id: Ecto.UUID, since: :utc_datetime_usec}
 
       Repo.update_all(
         from(w in StreamWindow,
+          join: marking in values(rows, types),
+          on: w.entity_id == marking.entity_id,
           where:
-            w.entity_id == ^entity_id and w.window_seconds == ^window_seconds and w.window_start <= ^window_start and
-              w.window_start >= ^since
+            w.window_seconds == ^window_seconds and w.window_start <= ^window_start and
+              w.window_start >= marking.since,
+          where: not w.open_symptom or fragment("? IS DISTINCT FROM ?", w.symptom_id, marking.symptom_id),
+          update: [set: [open_symptom: true, symptom_id: marking.symptom_id]]
         ),
-        set: [open_symptom: true, symptom_id: symptom_id]
+        []
       )
     end)
   end

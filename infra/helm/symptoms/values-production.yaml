@@ -1,6 +1,11 @@
 environment: production
 host: symptoms-production.taild6d7bb.ts.net
 
+# Temporary headroom while the first packed-history refresh reads legacy snapshots.
+resources:
+  limits:
+    memory: 2Gi
+
 # Production starts with paging off. Turn it on only once shadow precision
 # covers the backstops (README "Backstops and watching the watcher").
 decision:

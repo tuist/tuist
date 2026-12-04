@@ -70,6 +70,48 @@ defmodule Symptoms.CalibrateDbTest do
     assert Symptoms.Baselines.lookup("metric", @now).(hd(streams), route) == nil
   end
 
+  test "baseline refresh preserves history selection and reads pre-upgrade snapshots" do
+    route = %{service: "tuist-server", kind: "route", key: "GET /history"}
+    Store.touch_source_entities("metric", [route], @now)
+    [stream | other_streams] = Symptoms.Baselines.history_streams("metric")
+
+    windows = [
+      %{window_start: DateTime.shift(@now, week: -4), statistic: 1},
+      %{window_start: DateTime.shift(@now, week: -1, minute: 15), statistic: 7.5},
+      %{window_start: DateTime.shift(@now, week: -5), statistic: 88},
+      %{window_start: DateTime.shift(@now, week: -1, hour: 1), statistic: 12},
+      %{window_start: DateTime.shift(@now, week: -1, minute: 20), statistic: 77, open_symptom: true},
+      %{window_start: @now, statistic: 66},
+      %{window_start: DateTime.shift(@now, minute: 1), statistic: 55}
+    ]
+
+    legacy = %{Store.entity_tuple(route) => %{stream => {:history, windows}}}
+    Repo.insert!(%SourceBaseline{source: "metric", data: :erlang.term_to_binary(legacy), entities: 1, computed_at: @now})
+
+    assert Symptoms.Baselines.lookup("metric", @now).(stream, route) == [1, 7.5]
+
+    # Sources can return Unix seconds or DateTimes. The inclusive oldest
+    # boundary, exclusive current boundary and open-symptom exclusion survive
+    # packing, and looking up another hour must not reuse this hour's values.
+    [first | rest] = windows
+    history = [%{first | window_start: DateTime.to_unix(first.window_start)} | rest]
+    Process.put({HistorySource, stream}, {:ok, history})
+    for other <- other_streams, do: Process.put({HistorySource, other}, {:ok, []})
+
+    assert :ok = Symptoms.Baselines.refresh(HistorySource, @now)
+    assert Symptoms.Baselines.lookup("metric", @now).(stream, route) == [1, 7.5]
+    assert Symptoms.Baselines.lookup("metric", DateTime.shift(@now, hour: 1)).(stream, route) == [12]
+    assert Symptoms.Baselines.lookup("metric", @now).(hd(other_streams), route) == nil
+
+    # A frozen legacy history is packed without accepting the new empty read.
+    Repo.update_all(SourceBaseline, set: [data: :erlang.term_to_binary(legacy)])
+    Repo.update!(Ecto.Changeset.change(symptom(), state: "open", entity_id: Store.entity_id(route)))
+    Process.put({HistorySource, stream}, {:ok, []})
+    assert :ok = Symptoms.Baselines.refresh(HistorySource, @now)
+    assert Symptoms.Baselines.lookup("metric", @now).(stream, route) == [1, 7.5]
+    assert Symptoms.Baselines.lookup("metric", DateTime.shift(@now, hour: 1)).(stream, route) == [12]
+  end
+
   defp entity(key) do
     entity = %{service: "tuist-server", kind: "route", key: key}
     Store.resolve_entities([entity], DateTime.shift(@now, day: -30))
