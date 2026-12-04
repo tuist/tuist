@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
-	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -19,10 +19,10 @@ import (
 	"github.com/tuist/tuist/infra/sandboxd/internal/fakevm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/network"
-	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/sandboxd/internal/template"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vsock"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 type eventSink struct {
@@ -1997,6 +1997,87 @@ func lastSnapshotType(inst *fakevm.Instance) any {
 		}
 	}
 	return got
+}
+
+// A lost snapshot clears the dirty log but does not update the restore
+// base. Check restored bytes, not just which snapshot type the manager asks
+// for: writes before the loss, writes after it, and untouched pages must all
+// survive. The ordinary Diff case also checks the fake's merge semantics.
+func TestDiffSnapshotsPreserveGuestMemory(t *testing.T) {
+	for _, interruption := range []string{"none", "cancelled_pause", "handover"} {
+		t.Run(interruption, func(t *testing.T) {
+			h := newHarness(t)
+			h.launcher.ModelMemory = true
+			h.m.cfg.DiffSnapshots = true
+			ctx := context.Background()
+			h.create(t, testID, 1)
+			for page, value := range []byte{0x17, 0x39, 0x5b} {
+				h.launcher.Last().WriteGuestPage(page, value)
+			}
+			if _, err := h.m.Pause(ctx, testID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.Resume(ctx, testID); err != nil {
+				t.Fatal(err)
+			}
+			inst := h.launcher.Last()
+			inst.WriteGuestPage(0, 0x7d)
+			switch interruption {
+			case "cancelled_pause":
+				pauseCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				var once sync.Once
+				inst.AfterSnapshot = func(requestCtx context.Context) {
+					once.Do(func() {
+						cancel()
+						<-requestCtx.Done()
+					})
+				}
+				if _, err := h.m.Pause(pauseCtx, testID); !errors.Is(err, context.Canceled) {
+					t.Fatalf("pause after snapshot creation: %v, want cancellation", err)
+				}
+			case "handover":
+				// Model an older daemon that took a snapshot without
+				// recording the loss of tracking before handing the VM over.
+				if err := inst.API().PatchVMState(ctx, firecracker.VMPaused); err != nil {
+					t.Fatal(err)
+				}
+				if err := inst.API().CreateSnapshot(ctx, firecracker.SnapshotCreateParams{
+					SnapshotType: firecracker.SnapshotFull,
+					SnapshotPath: inst.GuestPath("/discarded.snapshot"),
+					MemFilePath:  inst.GuestPath("/discarded.mem"),
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := inst.API().PatchVMState(ctx, firecracker.VMResumed); err != nil {
+					t.Fatal(err)
+				}
+				h.m.Handover(ctx)
+				h = h.restart(t)
+				h.m.cfg.DiffSnapshots = true
+				h.net.Existing = []string{"sbx-" + testID}
+				if err := h.m.Recover(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Include a nonzero-to-zero change: a diff must write dirty
+			// zero pages too, not leave their old nonzero contents behind.
+			inst.WriteGuestPage(1, 0)
+			want := append(bytes.Repeat([]byte{0x7d}, 4096), make([]byte, 4096)...)
+			want = append(want, bytes.Repeat([]byte{0x5b}, 4096)...)
+			for cycle := range 2 {
+				if _, err := h.m.Pause(ctx, testID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := h.m.Resume(ctx, testID); err != nil {
+					t.Fatal(err)
+				}
+				if got := h.launcher.Last().GuestBytes(); !bytes.Equal(got, want) {
+					t.Fatalf("cycle %d: restored guest memory differs from writes before/after interruption or untouched pages", cycle)
+				}
+			}
+		})
+	}
 }
 
 // A snapshot Firecracker was asked for cleared KVM's dirty log even when
