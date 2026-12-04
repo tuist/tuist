@@ -38,6 +38,14 @@ const (
 	// preemptionSettle is how long a marked or deleting Pod counts as a seat
 	// already on its way back to the fleet.
 	preemptionSettle = 2 * time.Minute
+
+	// runnerImageCandidateLabel marks the pool that runs a line's candidate
+	// image for the accounts trying a release first (the Helm chart's
+	// `…-candidate` pools). Such a pool scales like any other but never
+	// takes seats from its siblings: it is not starved for preemption and
+	// takes no host reservation. On 2026-12-03 one preempted 40 warm runners
+	// of its line in an hour and customers' fan-outs booted cold.
+	runnerImageCandidateLabel = "tuist.dev/runner-image-candidate"
 )
 
 // preemptionPool is one pool's share of the planner's input.
@@ -161,6 +169,11 @@ func planPreemption(poolName string, pools []*preemptionPool) ([]*corev1.Pod, []
 	return nil, nil
 }
 
+// isRunnerImageCandidate reports whether pool runs a line's candidate image.
+func isRunnerImageCandidate(pool *tuistv1.RunnerPool) bool {
+	return pool.Labels[runnerImageCandidateLabel] == "true"
+}
+
 // classifyForPreemption folds one pool's Pods into the planner's input.
 func classifyForPreemption(member fleetMember, replicas int32, pods []corev1.Pod, now time.Time) *preemptionPool {
 	p := &preemptionPool{
@@ -188,7 +201,7 @@ func classifyForPreemption(member fleetMember, replicas int32, pods []corev1.Pod
 		}
 
 		if !bound {
-			if rejectedForCapacity(pod, now) {
+			if rejectedForCapacity(pod, now) && !isRunnerImageCandidate(member.pool) {
 				p.rejected++
 			}
 			if isIdle(pod) && !isStaleRunner(pod, member.pool) {

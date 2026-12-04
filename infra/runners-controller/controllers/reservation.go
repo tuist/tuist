@@ -203,7 +203,7 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 		}
 	}
 
-	if starvedFor < preemptionWait {
+	if starvedFor < preemptionWait || isRunnerImageCandidate(pool) {
 		return nil
 	}
 	if reservationCount(nodes) >= maxFleetReservations {

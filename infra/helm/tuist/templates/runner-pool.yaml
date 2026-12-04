@@ -366,9 +366,10 @@ announcement names its image for the line, tart-kubelet ranks it in the line's
 golden budget slot, kept beside the image the line's own pool still runs. It
 adds `tuist.dev/runner-image-candidate`,
 which the staging gate skips, and not `tuist.dev/macos-sandbox-template`, since
-sandboxes never boot it. It keeps at most one warm runner, the line's
-own floor capped at one, and learns none: a learned floor kept 8 to 12 idle
-runners on a bundle only one account used.
+sandboxes never boot it. It scales like any image, with the line's floors, and
+the line's own pool also takes its queued jobs
+(`Tuist.Runners.Catalog.claimable_fleet_names/1`), so a flagged job never waits
+for a candidate runner while the line has a warm one.
 */}}
 {{- $variants := list (dict "name" $poolName "image" $poolImage "dispatchLabel" (printf "shape-macos-%s%s" $sitePart $xcodeTag) "candidate" false) }}
 {{- if $site }}
@@ -382,10 +383,6 @@ runners on a bundle only one account used.
 {{- end }}
 {{- end }}
 {{- range $variant := $variants }}
-{{- $candidateFloor := 0 }}
-{{- if and $variant.candidate (dig "enabled" false (default dict $autoscaling)) }}
-{{- $candidateFloor = min 1 (dig "minWarmPoolFloor" 1 $autoscaling) }}
-{{- end }}
 ---
 apiVersion: tuist.dev/v1alpha1
 kind: RunnerPool
@@ -429,7 +426,7 @@ metadata:
     {{- end }}
 spec:
   labels: []
-  replicas: {{ ternary $candidateFloor $replicas $variant.candidate }}
+  replicas: {{ $replicas }}
   image: {{ $variant.image | quote }}
   os: darwin
   fleetSelector: {{ $placement.fleet | quote }}
@@ -447,16 +444,12 @@ spec:
   {{- if $autoscaling }}
   autoscaling:
     enabled: {{ dig "enabled" false $autoscaling }}
-    minWarmPoolFloor: {{ ternary $candidateFloor (dig "minWarmPoolFloor" 1 $autoscaling) $variant.candidate }}
+    minWarmPoolFloor: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
-    {{- if not $variant.candidate }}
     maxLearnedWarmPoolFloor: {{ . }}
     {{- end }}
-    {{- end }}
     {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
-    {{- if not $variant.candidate }}
     minLearnedWarmPoolFloor: {{ . }}
-    {{- end }}
     {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}

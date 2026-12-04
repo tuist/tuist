@@ -2085,3 +2085,22 @@ func TestReservation_CountsSandboxDaemonsAtTheirFloor(t *testing.T) {
 		t.Errorf("rl-1 was handed back and reserved again (reserved at %s, now %s)", reservedAt, got)
 	}
 }
+
+// A candidate pool never takes a host from its siblings (2026-12-03).
+func TestReservation_RunnerImageCandidateTakesNoHost(t *testing.T) {
+	pool := largePool()
+	pool.Labels = map[string]string{runnerImageCandidateLabel: "true"}
+	starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+	r := reservationReconciler(pool, smallPool(), m4Node("m4-0"), m4Node("m4-1"), starved,
+		placedPod("small-0", "macos-26-6", "m4-0", "acme"),
+		placedPod("small-1", "macos-26-6", "m4-0", "acme"),
+	)
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+	for _, name := range []string{"m4-0", "m4-1"} {
+		if isReserved(nodeByName(t, r, name)) {
+			t.Fatalf("%s was reserved for a candidate pool", name)
+		}
+	}
+}

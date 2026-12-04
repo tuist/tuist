@@ -840,3 +840,26 @@ func TestAutoscaler_PreemptsWholeHostsForAOncePerHostShape(t *testing.T) {
 		t.Fatalf("marked = %v, want %s (b03 and b01 emptied whole)", got, want)
 	}
 }
+
+// A candidate pool's queue waits for seats the fleet has free: it never
+// preempts a sibling's warm runners (2026-12-03).
+func TestAutoscaler_RunnerImageCandidateDoesNotPreemptSiblings(t *testing.T) {
+	r, c := rackFixture(t, 4, 5*time.Minute)
+	candidate := &tuistv1.RunnerPool{}
+	if err := c.Get(context.Background(), client.ObjectKey{Name: "ber1", Namespace: "tuist-runners"}, candidate); err != nil {
+		t.Fatal(err)
+	}
+	candidate.Labels = map[string]string{runnerImageCandidateLabel: "true"}
+	if err := c.Update(context.Background(), candidate); err != nil {
+		t.Fatal(err)
+	}
+	reconcileOnce(t, r, "macos-ber1-27-0")
+	got := &tuistv1.RunnerPool{}
+	_ = c.Get(context.Background(), client.ObjectKey{Name: "macos-ber1-27-0", Namespace: "tuist-runners"}, got)
+	if got.Spec.Replicas != 7 {
+		t.Fatalf("Replicas = %d, want 7 (a candidate's queue waits for free seats; the cooldown holds)", got.Spec.Replicas)
+	}
+	if marked := markedPods(t, c, "macos-ber1-27-0"); len(marked) != 0 {
+		t.Fatalf("marked = %v, want none for a candidate pool", marked)
+	}
+}
