@@ -445,7 +445,13 @@ defmodule Noora.Filter do
 
   def active_filter(assigns) do
     ~H"""
-    <div id={@filter.id} class="noora-filter" data-empty={is_nil(@filter.value)}>
+    <%!-- Chips slide into the gap a removed one leaves (NooraFilterChip). --%>
+    <div
+      id={@filter.id}
+      class="noora-filter"
+      phx-hook="NooraFilterChip"
+      data-empty={is_nil(@filter.value)}
+    >
       <span data-part="label">{@filter.display_name}</span>
       <div
         :if={length(operators(@filter)) > 1}
