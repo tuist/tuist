@@ -94,7 +94,8 @@ about to revoke.
 - **Flux on mgmt.** Suspend the Kustomizations so drift correction does not
   re-apply something you changed by hand
   ([flux/mgmt/README.md → Suspending and resuming](flux/mgmt/README.md#suspending-and-resuming-a-kustomization)):
-  `kubectl -n flux-system patch kustomization <name> --type merge -p '{"spec":{"suspend":true}}'`.
+  `kubectl -n flux-system patch kustomization <name> --type merge --field-manager=flux-client-side-apply -p '{"spec":{"suspend":true}}'`
+  (without that field manager, a parent Kustomization's next apply resumes it).
 - **Cluster API.** Pause every Cluster so CAPI and the providers stop creating,
   replacing or deleting machines with cloud credentials:
   `kubectl -n org-tuist patch cluster <name> --type merge -p '{"spec":{"paused":true}}'`.
