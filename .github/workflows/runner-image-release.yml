@@ -208,17 +208,17 @@ jobs:
           # about 24 GiB more of a job's disk (release 46896218146), so bundle-26
           # takes 350 GB and the Tahoe bundle-27 270 GB. A Tahoe image grows its
           # container past its base's; a Golden Gate one cannot, so its bundle's
-          # Layer 1 is built at the 260 GB it runs with.
+          # Layer 1 is built at the 270 GB it runs with.
           # bundle-pre holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
-          # Golden Gate bundles: 264, not 260. Tart sizes a stacked disk in
-          # 512-byte blocks, but the 260 GB Layer 1 base was rounded up to a
-          # 4096-byte multiple (260000002048), so a 260 GB runner layer is
+          # Golden Gate bundles: 274, not 270. Tart sizes a stacked disk in
+          # 512-byte blocks, but the Layer 1 base is rounded up to a
+          # 4096-byte multiple (260000002048 for 260 GB), so a same-size runner layer is
           # smaller than its base ("ASIF overlay block count shrinks the stacked
           # disk", release 46934513973). The guest cannot grow its container past
           # the base, which leaves the 4 GB above it unpartitioned.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=274 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
@@ -335,17 +335,17 @@ jobs:
           # about 24 GiB more of a job's disk (release 46896218146), so bundle-26
           # takes 350 GB and the Tahoe bundle-27 270 GB. A Tahoe image grows its
           # container past its base's; a Golden Gate one cannot, so its bundle's
-          # Layer 1 is built at the 260 GB it runs with.
+          # Layer 1 is built at the 270 GB it runs with.
           # bundle-pre holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
-          # Golden Gate bundles: 264, not 260. Tart sizes a stacked disk in
-          # 512-byte blocks, but the 260 GB Layer 1 base was rounded up to a
-          # 4096-byte multiple (260000002048), so a 260 GB runner layer is
+          # Golden Gate bundles: 274, not 270. Tart sizes a stacked disk in
+          # 512-byte blocks, but the Layer 1 base is rounded up to a
+          # 4096-byte multiple (260000002048 for 260 GB), so a same-size runner layer is
           # smaller than its base ("ASIF overlay block count shrinks the stacked
           # disk", release 46934513973). The guest cannot grow its container past
           # the base, which leaves the 4 GB above it unpartitioned.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=274 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           export PATH="$PWD/stacked-tart:$PATH"
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
