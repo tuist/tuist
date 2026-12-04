@@ -989,11 +989,13 @@ const (
 // A guest whose available memory falls under balloonLowMiB gets up to
 // balloonStepMiB of its balloon back each poll. A re-inflation leaves
 // balloonMarginMiB available, above the low mark, so the two never chase
-// each other.
+// each other. A 16-vCPU build allocates faster than one step a poll: from
+// a 512 MiB low mark a production guest fell to 162 MiB available before
+// the first deflate landed, so the low mark leaves a poll's worth of room.
 const (
-	balloonLowMiB    = 512
+	balloonLowMiB    = 1024
 	balloonStepMiB   = 1024
-	balloonMarginMiB = 1024
+	balloonMarginMiB = 1536
 )
 
 // reinflateBudgetMiB bounds how far one Firecracker process's balloon is

@@ -1862,20 +1862,20 @@ func TestBurstingGuestIsHeldToItsMemoryRequest(t *testing.T) {
 		t.Fatalf("deflated a guest past its container's room: %v", got)
 	}
 	// With room, a guest is left alone.
-	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3072, ActualMiB: 1000, AvailableMemory: mib(1500)})
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3072, ActualMiB: 1000, AvailableMemory: mib(2000)})
 	if given, short := h.m.deflateBalloon(ctx, inst.API(), meta, -1); given != 0 || short {
 		t.Fatalf("deflated a guest with room: %d MiB, short %v", given, short)
 	}
 	if got := balloonTargets(inst); len(got) != 3 {
 		t.Fatalf("deflated a guest with room: %v", got)
 	}
-	// Once 1500 MiB is available again it inflates by that, less a margin.
+	// Once 2000 MiB is available again it inflates by that, less a margin.
 	h.m.holdBalloon(ctx, inst.API(), meta, -1)
-	if got := balloonTargets(inst); len(got) != 4 || got[3] != 1000+1500-balloonMarginMiB {
+	if got := balloonTargets(inst); len(got) != 4 || got[3] != 1000+2000-balloonMarginMiB {
 		t.Fatalf("balloon targets after the burst ended %v", got)
 	}
 	// And to the whole target when the guest has room for it.
-	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 1476, ActualMiB: 1476, AvailableMemory: mib(3000)})
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 1476, ActualMiB: 1476, AvailableMemory: mib(3200)})
 	h.m.holdBalloon(ctx, inst.API(), meta, -1)
 	if got := balloonTargets(inst); len(got) != 5 || got[4] != 3072 {
 		t.Fatalf("balloon targets with room %v", got)
