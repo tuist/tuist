@@ -943,6 +943,8 @@ sandboxes:
   # session ran here.
   ciTemplate:
     enabled: true
+    # Installed by sandboxd on first use, after qualifying on staging.
+    onDemand: true
   # Firecracker in its own vmm container (step 2a of seamless daemon
   # restarts), after qualifying on staging.
   vmm:
