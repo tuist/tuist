@@ -1,0 +1,15 @@
+name: VNC demo
+on:
+  push:
+    branches: [vnc-demo]
+jobs:
+  demo:
+    runs-on: tuist-macos
+    timeout-minutes: 45
+    steps:
+      - name: Boot a simulator so the screen has something on it
+        run: |
+          xcrun simctl boot "iPhone 17 Pro" || true
+          open -a Simulator
+      - name: Keep the machine around for 40 minutes
+        run: sleep 2400
