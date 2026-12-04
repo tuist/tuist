@@ -1,9 +1,10 @@
 name: Simulator boot probe
 
 # Throwaway measurement on fresh job VMs, never an image mutation.
-# Compare stock, wallpaper-only, and wallpaper/widgets-disabled devices.
-# Each gets the same untimed setup boot, three timed reboots, hosted unit
-# tests and UI tests. No service other than the named two is changed.
+# Compare stock and PosterBoard-only on the FIRST device boot in each VM.
+# Merge the override offline; never boot the device to configure it. Time
+# hosted tests immediately after boot readiness, then UI tests. Both arms
+# exercise the proposed Layer 2 launchd-store ownership handoff.
 
 on:
   push:
@@ -24,7 +25,7 @@ jobs:
         runner: [tuist-macos, tuist-macos-27-1, tuist-macos-26-6]
         kind: [warm]
         attempt: [1, 2, 3]
-        variant: [stock, poster, poster-widgets]
+        variant: [stock, poster]
         mode: [unit]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -69,12 +70,26 @@ jobs:
           data=$(du -sh "$devices/$udid/data" | cut -f1)
           head="SIMPROBE $LABEL|$xcode|$image|attempt $ATTEMPT|$rt|$name|$VARIANT|data $data"
           report "$head|cpus $(sysctl -n hw.ncpu)|memory $(sysctl -n hw.memsize)|udid $udid"
-          # Layer 2 moved the device data but left this host-side directory owned
-          # by admin. Repair only this disposable device, identically in all arms,
-          # before launchd starts so it can save its overrides across a reboot.
           store="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$udid"
           sudo ls -ld "$store" >"$out/store-owner-before.txt"
-          sudo chown -R "$(id -u):$(id -g)" "$store"
+          # Exact proposed Layer 2 command, including the root-side glob.
+          sudo /bin/bash -ec 'for device in /Users/runner/Library/Developer/CoreSimulator/Devices/*; do [ -d "$device/data" ] || continue; state=/private/var/tmp/com.apple.CoreSimulator.SimDevice.${device##*/}; if [ -d "$state" ]; then chown -R runner:staff "$state"; fi; done'
+          test -w "$store"; test -w "$store/disabled.plist"
+          touch "$store/probe-owner-check"; rm "$store/probe-owner-check"
+          ls -ld "$store" >"$out/store-owner-after.txt"
+          plutil -convert json -o "$out/disabled-before.json" "$store/disabled.plist"
+          jq -r 'to_entries[] | select(.value == true) | .key' "$out/disabled-before.json" | sort >"$out/kept-before.txt"
+          # Stock must really be stock with respect to the candidate service.
+          jq -e '.["com.apple.PosterBoard"] != true' "$out/disabled-before.json"
+          if [ "$VARIANT" = poster ]; then
+            jq '.["com.apple.PosterBoard"] = true' "$out/disabled-before.json" >"$store/probe-disabled.json"
+            plutil -convert xml1 -o "$store/disabled.plist" "$store/probe-disabled.json"
+            rm "$store/probe-disabled.json"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.PosterBoard' "$store/disabled.plist")" = true
+          fi
+          # A generic build must not sneak in a simulator boot. launchd writes
+          # this log on startup; verify it stayed unchanged before the timed boot.
+          log_before=$(stat -f '%m:%z' "$store/launchd.log")
 
           if [ "$MODE" != boot ]; then
             p="$RUNNER_TEMP/probe"; mkdir -p "$p/App" "$p/Tests" "$p/UITests"; cd "$p"
@@ -139,73 +154,40 @@ jobs:
             sleep 20
           fi
 
-          # Identical setup boot on every arm: no cold runtime/setup advantage.
-          perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl bootstatus "$udid" -b >"$out/setup-boot.log" 2>&1
-          sleep 20
-          xcrun simctl spawn "$udid" launchctl list >"$out/services-before.txt"
-          xcrun simctl spawn "$udid" launchctl print-disabled system >"$out/disabled-before.txt"
-          labels=""
-          case "$VARIANT" in
-            stock) ;;
-            poster) labels="com.apple.PosterBoard" ;;
-            poster-widgets) labels="com.apple.PosterBoard com.apple.chronod" ;;
-          esac
-          # Check actual services exist; launchctl disable accepts nonexistent names.
-          for label in $labels; do
-            awk -v l="$label" '$3 == l { found=1 } END { exit !found }' "$out/services-before.txt"
-            target=$(xcrun simctl spawn "$udid" launchctl print "system/$label" | awk 'NR == 1 {print $1}')
-            xcrun simctl spawn "$udid" launchctl disable "$target"
-          done
-          # launchd flushes the store asynchronously. Read back the persisted
-          # booleans before shutdown instead of assuming disable's success saved it.
-          for label in $labels; do
-            saved=false
-            for retry in $(seq 1 20); do
-              if [ "$(/usr/libexec/PlistBuddy -c "Print :$label" "$store/disabled.plist" 2>/dev/null)" = true ]; then
-                saved=true; break
-              fi
-              sleep 1
-            done
-            "$saved"
-          done
+          test "$log_before" = "$(stat -f '%m:%z' "$store/launchd.log")"
+          xcrun simctl list -j devices booted | jq -e '[.devices[][]] | length == 0'
           verify_services() {
-            local tag=$1 label file
+            local tag=$1 label
             xcrun simctl spawn "$udid" launchctl print-disabled system >"$out/disabled-$tag.txt"
             xcrun simctl spawn "$udid" launchctl list >"$out/services-$tag.txt"
-            for label in $labels; do
-              awk -v l="\"$label\"" '$1 == l && ($3 == "disabled" || $3 == "true") { found=1 } END { exit !found }' "$out/disabled-$tag.txt"
+            if [ "$VARIANT" = poster ]; then
+              awk '$1 == "\"com.apple.PosterBoard\"" && ($3 == "disabled" || $3 == "true") { found=1 } END { exit !found }' "$out/disabled-$tag.txt"
               # A disabled override alone is not proof it stopped starting.
-              awk -v l="$label" '$3 == l && $1 ~ /^[0-9]+$/ { bad=1 } END { exit bad }' "$out/services-$tag.txt"
-            done
+              awk '$3 == "com.apple.PosterBoard" && $1 ~ /^[0-9]+$/ { bad=1 } END { exit bad }' "$out/services-$tag.txt"
+            else
+              awk '$3 == "com.apple.PosterBoard" { found=1 } END { exit !found }' "$out/services-$tag.txt"
+            fi
             # Disabled state outside our list must be unchanged. A runtime can
             # add explicit enabled entries; absence also means enabled.
-            for file in before "$tag"; do
-              awk '($3 == "disabled" || $3 == "true") && !/"com.apple\.(PosterBoard|chronod)"/ {print $1}' "$out/disabled-$file.txt" | sort >"$out/kept-$file.txt"
-            done
+            awk '($3 == "disabled" || $3 == "true") && $1 != "\"com.apple.PosterBoard\"" {gsub(/"/, "", $1); print $1}' "$out/disabled-$tag.txt" | sort >"$out/kept-$tag.txt"
             diff -u "$out/kept-before.txt" "$out/kept-$tag.txt"
             # diagnosticd is not a simulator launchd label on these stock images;
             # its overrides, if any, are covered by the full unchanged-state diff.
-            for label in com.apple.gamed com.apple.sleepd com.apple.apsd; do
+            for label in com.apple.gamed com.apple.sleepd com.apple.apsd com.apple.chronod; do
               if awk -v l="\"$label\"" '$1 == l && ($3 == "disabled" || $3 == "true") { found=1 } END { exit !found }' "$out/disabled-$tag.txt"; then
                 echo "Required service disabled: $label"; return 1
               fi
               awk -v l="$label" '$3 == l { found=1 } END { exit !found }' "$out/services-$tag.txt"
             done
           }
-          for round in 1 2 3; do
-            xcrun simctl shutdown "$udid"
-            sleep 10
-            export T0=$(now)
-            perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl boot "$udid" >"$out/boot-$round.log" 2>&1
-            boot=$(t "$T0")
-            perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl bootstatus "$udid" 2>&1 | stamp >"$out/bootstatus-$round.log"
-            total=$(t "$T0")
-            report "$head|round $round|boot $boot|ready $total"
-            verify_services "$round"
-            sleep 20
-          done
-          # Hosted XCTest first, XCUITest second in every arm, same booted device.
-          # Test time excludes boot and the deliberate settling waits above.
+          export T0=$(now)
+          perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl boot "$udid" >"$out/boot-first.log" 2>&1
+          boot=$(t "$T0")
+          perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl bootstatus "$udid" 2>&1 | stamp >"$out/bootstatus-first.log"
+          total=$(t "$T0")
+          report "$head|first-boot|boot $boot|ready $total"
+          # No settling wait or service inspection before hosted tests. Include
+          # boot-to-first-test and boot-to-suite-end, in addition to xcodebuild time.
           for scheme in unit ui; do
             s=$(now)
             set +e
@@ -221,8 +203,14 @@ jobs:
             expected=42; [ "$scheme" != ui ] || expected=2
             grep -Eq "Executed $expected tests?, with 0 failures" "$out/test-$scheme.log"
             [ -n "$first" ]
+            if [ "$scheme" = unit ]; then
+              report "$head|boot-and-unit|first $(perl -e "printf '%.2f', $s - $T0 + $first")|wall $(perl -e "printf '%.2f', $s - $T0 + $wall")"
+            fi
             verify_services "after-$scheme"
           done
+          xcrun simctl shutdown "$udid"
+          perl -e 'alarm shift; exec @ARGV' 120 xcrun simctl bootstatus "$udid" -b >"$out/persistence-boot.log" 2>&1
+          verify_services after-reboot
           xcrun simctl shutdown "$udid"
       - name: Preserve raw evidence even on failure
         if: always()
