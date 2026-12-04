@@ -40,10 +40,12 @@ fi
 # the image lacks is ignored, so a typo cannot keep the processor off
 # the tailnet. The switch runs before `tailscale up`, while the VM has no
 # tailnet session to lose; on a launchd restart the daemon already
-# matches and nothing is reinstalled.
+# matches and nothing is reinstalled. TAILSCALE_VERSION_OVERRIDE, from a
+# ConfigMap no chart renders, wins over both, so an operator moves or rolls
+# back an environment's VMs with kubectl and a Pod roll, without a deploy.
 TAILSCALE_RELEASES=/opt/tuist/tailscale
 TAILSCALE_DEFAULT="$(cat "${TAILSCALE_RELEASES}/default")"
-TAILSCALE_RELEASE="${TAILSCALE_VERSION:-${TAILSCALE_DEFAULT}}"
+TAILSCALE_RELEASE="${TAILSCALE_VERSION_OVERRIDE:-${TAILSCALE_VERSION:-${TAILSCALE_DEFAULT}}}"
 if [ ! -x "${TAILSCALE_RELEASES}/${TAILSCALE_RELEASE}/tailscaled" ]; then
   echo "tailscale-up: this image carries no Tailscale ${TAILSCALE_RELEASE} ($(ls "${TAILSCALE_RELEASES}" | tr '\n' ' ')); running ${TAILSCALE_DEFAULT}" >&2
   TAILSCALE_RELEASE="${TAILSCALE_DEFAULT}"

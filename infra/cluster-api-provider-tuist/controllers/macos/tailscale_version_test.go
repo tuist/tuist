@@ -18,6 +18,12 @@ func tailscaleFleet() bootstrap.Config {
 	return cfg
 }
 
+func nextTailscaleFleet() bootstrap.Config {
+	cfg := tartFleet()
+	cfg.TailscaleBinaries = testTailscaleReleases["1.106.4"]
+	return cfg
+}
+
 func pinTailscale(version string) func(*infrav1.RackAppleSiliconMachine) {
 	return func(m *infrav1.RackAppleSiliconMachine) {
 		m.Annotations = map[string]string{TailscaleVersionAnnotation: version}
@@ -35,6 +41,9 @@ func TestHostTailscale_PinnedMachineGetsThePinnedRelease(t *testing.T) {
 		{"unpinned", tailscaleFleet(), rackMachine("m"), testTailscaleReleases["1.96.5"]},
 		{"pinned", tailscaleFleet(), rackMachine("m", pinTailscale("1.106.4")), testTailscaleReleases["1.106.4"]},
 		{"pinned to a release the image lacks", tailscaleFleet(), rackMachine("m", pinTailscale("1.106.9")), testTailscaleReleases["1.96.5"]},
+		// The pin is the rollback that needs no deploy, so it has to win over
+		// a fleet that macosFleet.tailscale.version already moved.
+		{"pinned back under a fleet on the next release", nextTailscaleFleet(), rackMachine("m", pinTailscale("1.96.5")), testTailscaleReleases["1.96.5"]},
 		// The chart leaves the tailnet out of a fleet by passing no default
 		// tarball; a pin must not install Tailscale there.
 		{"pinned on a fleet without Tailscale", tartFleet(), rackMachine("m", pinTailscale("1.106.4")), nil},

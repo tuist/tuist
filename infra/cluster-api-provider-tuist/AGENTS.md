@@ -2422,10 +2422,26 @@ tailscale status --json | jq '.Peer[] | {HostName, Protocol}'
 ```
 
 The Tailscale admin console's Machines page (or the devices API's
-`clientVersion`) lists every device's version. Roll one host first, then set
-`macosFleet.tailscale.version` for staging, canary and production in turn, and
-remove the annotations. Roll back by pointing either back at the previous
-release; keep it in the image until no environment selects it.
+`clientVersion`) lists every device's version.
+
+The annotation is the switch and the revert, and neither needs a deploy: no
+chart renders these objects, and the operators patch them by merge, so a
+deploy keeps it. It wins over `macosFleet.tailscale.version` in either
+direction. A host borrowed from another env is pinned on its `RackHostLease`
+in the borrowing cluster.
+
+```bash
+kubectl -n <ns> annotate --overwrite samm|rasm|rackhostlease <name> tuist.dev/tailscale-version=1.106.4  # move
+kubectl -n <ns> annotate --overwrite samm|rasm|rackhostlease <name> tuist.dev/tailscale-version=1.96.5   # revert
+kubectl -n <ns> annotate --overwrite samm,rasm,rackhostlease --all tuist.dev/tailscale-version=1.96.5    # revert an env
+```
+
+The annotation starts a reconcile at once; the push takes about as long as a
+drift push, and the host is off the tailnet for a few seconds. Move each env
+by annotation, one host first, and set `macosFleet.tailscale.version` only once
+every env runs the release, then remove the annotations. A Machine created
+after a revert follows the fleet value, so annotate it too. Keep a release in
+the image until no environment selects it.
 
 Rack Linux nodes install Tailscale from pkgs.tailscale.com at install time
 (`rackinstall` seed), at whatever release is newest then. Their node
@@ -2436,7 +2452,19 @@ before restarting containerd and the kubelet (any configuration change restarts
 both). The install runs in a transient systemd unit, because the package
 restarts `tailscaled` and the operator's own apply reaches the node over the
 tailnet. An edge is one of its site's two subnet routers, so move one edge,
-check `tailscale status` on it, then its pair.
+check `tailscale status` on it, then its pair. The annotation moves and reverts
+a node without a deploy, as on the Macs, and wins over the fleet value:
+`kubectl -n <ns> annotate --overwrite rlm <name> tuist.dev/tailscale-version=<release>`.
+The node agent applies it within its 30-second poll; apt installs the release
+in either direction.
+
+Production's nodes ran these releases before any was pinned (read from the
+admin console on 2026-12-04). They are the revert targets for the first move:
+
+| Nodes | Release |
+| --- | --- |
+| ber1-edge-a, ber1-edge-b, ber1-store-a | 1.104.5 |
+| larch-edge-a, larch-edge-b, larch-store-a | 1.104.7 |
 
 ## Module layout
 

@@ -141,7 +141,18 @@ taken from Homebrew, which installs whatever is newest on build day.
 `TAILSCALE_VERSION` (`xcresultProcessor.tailscale.version`) makes
 `tailscale-up.sh` switch the VM's daemon to another carried release before it
 joins; the stdout log's `tailscale-up: running Tailscale <version>` line says
-which one booted. Roll it per environment and back by that value. Change the
+which one booted. Roll it per environment and back by that value, or, without
+a deploy, by the `TAILSCALE_VERSION_OVERRIDE` ConfigMap, which wins over it
+and which no chart renders, so a deploy keeps it:
+
+```bash
+kubectl -n <ns> create configmap tuist-tuist-xcresult-processor-tailscale \
+  --from-literal=version=1.104.7 --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n <ns> rollout restart deploy/tuist-tuist-xcresult-processor
+```
+
+Deleting the ConfigMap and restarting returns to the chart's value. An image
+built before the override ignores it. Change the
 default only to a release every environment already runs, since a new image
 reaches every environment through the release cascade.
 
