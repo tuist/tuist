@@ -1,6 +1,13 @@
 {{- if .Values.enabled }}
 {{- $server := required "serverURL is required" .Values.serverURL }}
 {{- $serverTLS := .Values.serverTLS.enabled }}
+{{- /* An operator's runtime cap on the server's internal TLS (the tuist chart's
+internal-tls-cap.sh) keeps remote execution on plaintext through later
+deploys, whatever this value says. */}}
+{{- $overrides := lookup "v1" "ConfigMap" .Values.serverNamespace .Values.serverTLS.overrideConfigMap }}
+{{- if and $serverTLS (hasKey (($overrides | default dict).data | default dict) "TUIST_INTERNAL_TLS_CAP") }}
+{{- $serverTLS = false }}
+{{- end }}
 {{- $serverCA := "" }}
 {{- if $serverTLS }}
 {{- /* The server Service's TLS port (server.internalTLS). Its CA comes from the

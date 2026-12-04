@@ -788,9 +788,30 @@ http://{{ include "tuist.componentName" (dict "root" . "component" "clickhouse")
 {{- .Values.server.cluster.tls.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "server-cluster-tls")) -}}
 {{- end -}}
 
-{{/* The internal API's TLS mode in effect (server.internalTLS). */}}
+{{/*
+The internal API's TLS mode in effect (server.internalTLS): `mode`, capped by
+the TUIST_INTERNAL_TLS_CAP key of the operator-owned server overrides
+ConfigMap (server.runtimeOverrides; infra/mise/tasks/k8s/internal-tls-cap.sh).
+The chart never renders that ConfigMap, so a cap set at runtime holds through
+every later deploy. The server reads the same key through envFrom.
+*/}}
 {{- define "tuist.internalTLSMode" -}}
-{{- if .Values.server.enabled -}}{{ .Values.server.internalTLS.mode | default "off" }}{{- else -}}off{{- end -}}
+{{- if .Values.server.enabled -}}
+{{- $mode := .Values.server.internalTLS.mode | default "off" -}}
+{{- $overrideName := include "tuist.internalTLSOverrideName" . -}}
+{{- $override := lookup "v1" "ConfigMap" .Release.Namespace $overrideName -}}
+{{- $data := ($override | default dict).data | default dict -}}
+{{- $cap := get $data "TUIST_INTERNAL_TLS_CAP" -}}
+{{- if and (hasKey $data "TUIST_INTERNAL_TLS_CAP") (not (has $cap (list "off" "serve"))) -}}
+{{- fail (printf "TUIST_INTERNAL_TLS_CAP in the %s ConfigMap must be off or serve, got %q." $overrideName $cap) -}}
+{{- end -}}
+{{- if eq $cap "off" -}}off{{- else if and (eq $cap "serve") (eq $mode "use") -}}serve{{- else -}}{{ $mode }}{{- end -}}
+{{- else -}}off{{- end -}}
+{{- end -}}
+
+{{/* The operator-owned server overrides ConfigMap (server.runtimeOverrides). */}}
+{{- define "tuist.internalTLSOverrideName" -}}
+{{- include "tuist.componentName" (dict "root" . "component" "server-overrides") -}}
 {{- end -}}
 
 {{- define "tuist.internalTLSSecretName" -}}
@@ -862,9 +883,21 @@ caller still trusts the public CAs.
 /etc/ssl/certs:/etc/pki/tls/certs:{{ include "tuist.internalCAMountPath" . }}
 {{- end -}}
 
+{{/*
+A `use` caller's environment: its CA directories, and the internal API's URL
+its arguments refer to (tuist.serverInternalURLArg), so an operator moves it
+back to plaintext with `kubectl set env` (internal-tls-cap.sh).
+*/}}
 {{- define "tuist.internalCAEnv" -}}
 - name: SSL_CERT_DIR
   value: {{ include "tuist.internalCACertDirs" . | quote }}
+- name: TUIST_SERVER_INTERNAL_URL
+  value: {{ include "tuist.serverInternalURL" . | quote }}
+{{- end -}}
+
+{{/* The internal API's URL in a `use` caller's arguments; the URL itself otherwise. */}}
+{{- define "tuist.serverInternalURLArg" -}}
+{{- if eq (include "tuist.internalTLSMode" .) "use" -}}$(TUIST_SERVER_INTERNAL_URL){{- else -}}{{ include "tuist.serverInternalURL" . }}{{- end -}}
 {{- end -}}
 
 {{- define "tuist.internalCAVolumeMount" -}}

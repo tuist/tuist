@@ -607,11 +607,13 @@ if Enum.member?([:prod, :stag, :can, :preview, :dev], env) do
   # The same endpoint over TLS 1.3 on a second port, for the in-cluster callers
   # of the internal API (the Helm chart's server.internalTLS). The plaintext
   # listener stays: the ingress and every other caller still use it.
-  case System.get_env("TUIST_INTERNAL_TLS_PORT") do
-    internal_tls_port when internal_tls_port in [nil, ""] ->
+  # TUIST_INTERNAL_TLS_CAP=off is the operator's runtime revert: it skips the
+  # listener at the next restart without a deploy.
+  case {System.get_env("TUIST_INTERNAL_TLS_PORT"), System.get_env("TUIST_INTERNAL_TLS_CAP")} do
+    {internal_tls_port, cap} when internal_tls_port in [nil, ""] or cap == "off" ->
       :ok
 
-    internal_tls_port ->
+    {internal_tls_port, _cap} ->
       internal_tls_dir = System.get_env("TUIST_INTERNAL_TLS_DIR", "/var/run/secrets/server-internal-tls")
 
       config :tuist, TuistWeb.Endpoint,

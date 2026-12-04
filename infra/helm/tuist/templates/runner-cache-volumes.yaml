@@ -173,7 +173,7 @@ spec:
           command: [/usr/local/bin/cache-volumes]
           args:
             - --namespace={{ $namespace }}
-            - --authorize-url={{ include "tuist.serverInternalURL" . }}/api/internal/runners/cache-volumes/authorize
+            - --authorize-url={{ include "tuist.serverInternalURLArg" . }}/api/internal/runners/cache-volumes/authorize
             - --max-slots={{ .Values.runnersFleetLinux.cacheVolumes.maxSlots }}
             - --min-free-gb={{ .Values.runnersFleetLinux.cacheVolumes.minFreeGB }}
             - --disk-guard-free-percent={{ .Values.runnersFleetLinux.cacheVolumes.diskGuardFreePercent | default 0 }}

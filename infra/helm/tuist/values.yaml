@@ -656,6 +656,12 @@ server:
     # keeps them with `lookup`; renderers without cluster access must provide it.
     existingSecret: ""
     allowModeJump: false
+    # Reverting without a deploy: `mise run k8s:internal-tls-cap <env>
+    # serve|off` moves the callers back to plaintext at runtime and creates
+    # TUIST_INTERNAL_TLS_CAP in the operator-owned <release>-server-overrides
+    # ConfigMap (server.runtimeOverrides), which caps `mode` here (and turns
+    # remote execution's serverTLS off) on every later deploy until `... clear`
+    # removes the key. The server reads the key through envFrom. See README.md.
   # Dedicated origin for build event traffic. Fronts the gRPC surface for
   # `once.events.v1` (build, test, cache, and exec invocations alike), and
   # on a follow-up will also carry native BEP. The subdomain is

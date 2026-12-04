@@ -373,8 +373,17 @@ These stay on plaintext: the ingress, Kura, the sandboxd data-key init container
 The CA and certificate are generated once into `<release>-server-internal-tls`, read back on every upgrade, and kept when the mode returns to `off`. The CA is published as the `<release>-server-internal-ca` ConfigMap in the release, sandbox and runner-cache namespaces. While a `serve` roll runs, the Service's `https-internal` port only has endpoints on pods that already serve TLS, and nothing calls it until `use`. The chart refuses a jump of more than one step and a step taken before the previous roll finished, like the modes above.
 
 - Turn on: `serve` → `use` in the environment's overlay, one deploy each, then `serverTLS.enabled: true` in the remote-execution overlay.
-- Revert from remote execution: `serverTLS.enabled: false`. Gateways roll and workers restart in place on plaintext.
-- Revert from `use`: `serve`. Callers move back to plaintext, which never stopped serving.
-- Revert from `serve`: `off` removes the TLS listener and the Service port.
+
+Revert without a deploy (no push, image or workflow):
+
+```sh
+mise run k8s:internal-tls-cap <env> serve   # callers back to plaintext; the server keeps serving TLS
+mise run k8s:internal-tls-cap <env> off     # also restarts the server pods without the TLS listener
+mise run k8s:internal-tls-cap <env> clear   # removes the cap once the overlay matches it
+```
+
+`serve` sets `TUIST_INTERNAL_TLS_CAP` in the operator-owned `<release>-server-overrides` ConfigMap (the server's runtime overrides, `server.runtimeOverrides`), points the controller, cache-volumes and the remote-execution gateway at the plaintext URL (`kubectl set env`), rewrites `SERVER_URL` in the sandboxd and remote-execution worker ConfigMaps and restarts those daemons in place, and sets the server Deployment's mode annotation so the step guards see the live state. `off` also restarts the server pods, which read the cap through `envFrom` and skip the TLS listener. The charts read the cap with `lookup` and never render that ConfigMap, so every later deploy renders the capped mode (and remote execution's `serverTLS` off) until `clear`. Take the step forward again with `clear` and a deploy, from `serve` only.
+
+The overlay route still works: step back one mode per deploy, with `serverTLS.enabled: false` before the server goes back to `off`.
 
 The server is Erlang on OpenSSL 3.0, so these connections negotiate X25519. They will offer X25519MLKEM768 once the image moves to OpenSSL 3.5. The Go callers already offer it.

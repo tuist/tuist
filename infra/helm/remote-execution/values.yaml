@@ -13,6 +13,10 @@ serverTLS:
   enabled: false
   caConfigMap: tuist-tuist-server-internal-ca
   serverTLSPort: 8443
+  # The tuist release's runtime overrides, in serverNamespace. While its
+  # TUIST_INTERNAL_TLS_CAP key exists, this release calls the server in
+  # plaintext (internal-tls-cap.sh).
+  overrideConfigMap: tuist-tuist-server-overrides
   # CI renders only (values-ci.yaml): a CA used instead of reading the
   # ConfigMap and the live server, which offline renders cannot reach.
   ciCA: ""

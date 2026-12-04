@@ -181,6 +181,8 @@ spec:
               value: {{ .Values.server.internalTLS.port | quote }}
             - name: TUIST_INTERNAL_TLS_DIR
               value: /var/run/secrets/server-internal-tls
+            # TUIST_INTERNAL_TLS_CAP comes from the runtime overrides (envFrom);
+            # an entry here would beat it, so the chart never sets it.
             {{- end }}
           {{- $serverConfigEnvFrom := include "tuist.serverConfigEnvFrom" . | trim }}
           {{- if or $serverConfigEnvFrom .Values.server.extraEnvFrom .Values.server.runtimeOverrides.enabled }}
