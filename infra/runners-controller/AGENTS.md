@@ -400,7 +400,14 @@ cancellable and leaves the reserve intact. See
     flight and non-runner Pods once its idle runners are retired. Pods
     outside the runners namespace are not counted except sandbox daemons,
     whose allocation is read separately and cannot be drained by retiring
-    runners. The RunnerPool reconciler
+    runners. Choosing and releasing the host counts each daemon at its chart
+    floor (`MEMORY_FLOOR_GIB`, `CPU_FLOOR_MILLI`; `nodeAfterSandboxReclaim`),
+    because a reserved host's grant has the server pause its idle sandboxes
+    and shrink the daemons; ties go to the host whose sandboxes hold the least
+    above it. "Clears at once" still counts them as they are, so a warm spare
+    never takes such a host and a queued job waits the full grace. Counted as
+    they are, no host qualified while every host ran a sandbox (2026-12-03:
+    the 16vcpu-64gb pool took no reservation for nearly two hours). The RunnerPool reconciler
     then taints one eligible host
     `tuist.dev/reserved-for=<pool>:NoSchedule`, preferring a host that
     clears at once, then the fewest running jobs and, among those, one

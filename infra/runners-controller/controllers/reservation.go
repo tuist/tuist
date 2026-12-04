@@ -548,7 +548,7 @@ func (r *RunnerPoolReconciler) longerStarvedPool(
 	}
 	available := make([]corev1.Node, len(nodes))
 	for i := range nodes {
-		available[i] = *nodeWithoutSandboxes(&nodes[i], daemons)
+		available[i] = *nodeAfterSandboxReclaim(&nodes[i], daemons)
 	}
 
 	var pools tuistv1.RunnerPoolList
@@ -710,6 +710,10 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 
 	permanent := permanentFootprints(fleetPods, pool, r.SandboxesNamespace)
 	need := unplacedFootprint(pool, pods)
+	sandboxExcessCPU := map[string]int64{}
+	for _, d := range daemons {
+		sandboxExcessCPU[d.node] += d.cpuMilli - d.floorCPUMilli
+	}
 	clearsAtOnce := func(node *corev1.Node) bool {
 		available := nodeWithoutSandboxes(node, daemons)
 		if pool.Spec.OS == "linux" {
@@ -730,7 +734,14 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		if inReservationCooldown(node, now) {
 			continue
 		}
-		available := nodeWithoutSandboxes(node, daemons)
+		// Sandbox daemons count at their floor: a reserved host's grant asks
+		// the server to pause its idle sandboxes and shrink the daemons, so
+		// their CPU and memory clear like idle runners do. Counted at what
+		// they hold now, no host qualified while every host ran a sandbox:
+		// on 2026-12-03 from 15:18 to 17:07 sandboxes held 2.4 to 8.3 CPUs on
+		// all 15 hosts, the 16vcpu-64gb pool (30.01 of 31 CPUs) took no
+		// reservation, and its queued jobs waited up to 8,700 s.
+		available := nodeAfterSandboxReclaim(node, daemons)
 		// The host has to seat the Pod beside what a reservation never
 		// clears: this pool's own Pods and the Pods that are not runners.
 		// The release below uses the same test, so a host it hands back is
@@ -785,6 +796,11 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		}
 		if owned[candidates[a].Name] != owned[candidates[b].Name] {
 			return owned[candidates[a].Name] < owned[candidates[b].Name]
+		}
+		// Then the host whose sandboxes hold the least above their floor,
+		// since a sandbox in a turn is waited out like a job.
+		if excessA, excessB := sandboxExcessCPU[candidates[a].Name], sandboxExcessCPU[candidates[b].Name]; excessA != excessB {
+			return excessA < excessB
 		}
 		_, warmA := candidates[a].Labels[golden]
 		_, warmB := candidates[b].Labels[golden]
@@ -866,7 +882,10 @@ func (r *RunnerPoolReconciler) reservedHostSeated(
 		return false, fmt.Errorf("list pods on reserved node %s: %w", node.Name, err)
 	}
 	permanent := permanentFootprints(fleetPods, pool, r.SandboxesNamespace)
-	return !fitsBeside(nodeWithoutSandboxes(node, daemons), permanent[node.Name], unplacedFootprint(pool, pods)), nil
+	// At the daemons' floor, as the target was picked: their sandboxes are
+	// still being paused, and counted as they are now the host would read as
+	// seated and go back before they were.
+	return !fitsBeside(nodeAfterSandboxReclaim(node, daemons), permanent[node.Name], unplacedFootprint(pool, pods)), nil
 }
 
 // permanentFootprints is, per node, what a reservation for `pool` can never

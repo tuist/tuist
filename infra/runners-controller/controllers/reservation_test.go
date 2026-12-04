@@ -1984,3 +1984,80 @@ func TestReservation_WarmSpareTakesOnlyAHostThatClearsWithoutCost(t *testing.T) 
 		})
 	}
 }
+
+// A reserved host's grant asks the server to pause its idle sandboxes and
+// shrink the daemons to their floor, so a reservation counts them at that
+// floor. On 2026-12-03 every production host ran sandboxes holding 2.4 to
+// 8.3 CPUs, the 16vcpu-64gb pool (30.01 of 31 CPUs) took no reservation from
+// 15:18 to 17:07, and its queued jobs waited up to 8,700 s.
+func TestReservation_CountsSandboxDaemonsAtTheirFloor(t *testing.T) {
+	pool := linuxMidPool()
+	pool.Spec.PodCPUMilli = 30000
+	starved := kataPod(pendingPod("mid-0", pool.Name, 5*time.Minute), 30000, 32768)
+	daemon := func(name, node string, vmmCPUMilli int64) *corev1.Pod {
+		requests := func(cpuMilli, memory int64) corev1.ResourceRequirements {
+			return corev1.ResourceRequirements{Requests: corev1.ResourceList{
+				corev1.ResourceCPU:    *resource.NewMilliQuantity(cpuMilli, resource.DecimalSI),
+				corev1.ResourceMemory: *resource.NewQuantity(memory, resource.BinarySI),
+			}}
+		}
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "tuist-sandboxes", Labels: map[string]string{sandboxdLabel: "true"}},
+			Spec: corev1.PodSpec{NodeName: node, Containers: []corev1.Container{
+				{Name: sandboxdContainer, Resources: requests(100, 512<<20), Env: []corev1.EnvVar{
+					{Name: "MEMORY_FLOOR_GIB", Value: "1"},
+					{Name: "CPU_FLOOR_MILLI", Value: "250"},
+				}},
+				{Name: vmmContainer, Resources: requests(vmmCPUMilli, 20*gib)},
+			}},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		}
+	}
+
+	r := reservationReconciler(pool, linuxSmallPool(), riseLNode("rl-0"), riseLNode("rl-1"), starved,
+		daemon("sandboxd-0", "rl-0", 8250),
+		daemon("sandboxd-1", "rl-1", 6250),
+		kataPod(placedPod("rl-1-warm", linuxSmallPoolName, "rl-1", ""), 2000, 8192),
+	)
+	r.SandboxesNamespace = "tuist-sandboxes"
+	// Demand for the queued job, and the sandbox reclaim the reservation
+	// publishes before tainting.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPost {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: 1})
+	}))
+	defer server.Close()
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.SignalsClient = scaling.NewClient(server.URL)
+	r.SignalsClient.TokenPath = token
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+	if isReserved(nodeByName(t, r, "rl-0")) {
+		t.Error("rl-0 was reserved although rl-1's sandboxes hold less above their floor")
+	}
+	if !isReserved(nodeByName(t, r, "rl-1")) {
+		t.Fatal("rl-1 seats the shape once its sandboxes are at their floor and should be reserved")
+	}
+
+	// Its sandboxes have not shrunk yet: a later pass keeps the host rather
+	// than reading it as seated and handing it back, which would take it
+	// again at once and restart its timeout on every pass.
+	reservedAt := nodeByName(t, r, "rl-1").Annotations[reservationAtAnnotation]
+	r.Now = func() time.Time { return reservationNow.Add(time.Minute) }
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+	if !isReserved(nodeByName(t, r, "rl-1")) {
+		t.Fatal("released rl-1 before its sandboxes reached their floor")
+	}
+	if got := nodeByName(t, r, "rl-1").Annotations[reservationAtAnnotation]; got != reservedAt {
+		t.Errorf("rl-1 was handed back and reserved again (reserved at %s, now %s)", reservedAt, got)
+	}
+}

@@ -198,6 +198,11 @@ func executionWarmSlots(workers []executionWorker, warm int32) map[string]int32 
 // its ConfigMap, not its environment, and read as 0 its ceiling stopped
 // the floor from growing any worker past what it already held.
 func configGiB(pod *corev1.Pod, config map[string]string, name string) int64 {
+	return configInt(pod, config, name) << 30
+}
+
+// configInt is configGiB's lookup without the unit: a positive integer, else 0.
+func configInt(pod *corev1.Pod, config map[string]string, name string) int64 {
 	value, found := config[name]
 	for _, c := range pod.Spec.Containers {
 		if c.Name != sandboxdContainer {
@@ -209,8 +214,8 @@ func configGiB(pod *corev1.Pod, config map[string]string, name string) int64 {
 			}
 		}
 	}
-	if gib, err := strconv.ParseInt(value, 10, 64); found && err == nil && gib > 0 {
-		return gib << 30
+	if n, err := strconv.ParseInt(value, 10, 64); found && err == nil && n > 0 {
+		return n
 	}
 	return 0
 }
