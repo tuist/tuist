@@ -611,6 +611,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
           matched_path: "Tests/Fixtures/25/user.json",
           matched_pattern: "Tests/Fixtures/25/**",
           tracked_files: fixtures ++ ["!docs/**"],
+          paths: ["app/**", "!app/generated/**"],
           selected: []
         )
 
@@ -620,6 +621,9 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       {:ok, lv, _html} = live(conn, path)
 
       refute has_element?(lv, "#test-selection-fallback")
+
+      assert lv |> element("#selection-coverage-paths-table tr", "app/**") |> render() =~ "Includes"
+      assert lv |> element("#selection-coverage-paths-table tr", "!app/generated/**") |> render() =~ "Excludes"
 
       assert has_element?(
                lv,
@@ -653,6 +657,8 @@ defmodule TuistWeb.TestSelectionsLiveTest do
         )
 
       assert has_element?(lv, "#test-selection-fallback", "Coverage not applied: No baseline")
+      refute has_element?(lv, "#selection-coverage-paths-table")
+      assert render(lv) =~ "No coverage paths were configured"
       refute has_element?(lv, "[data-part='selection-debug-card']")
       refute has_element?(lv, "[data-part='selection-details-section']")
     end

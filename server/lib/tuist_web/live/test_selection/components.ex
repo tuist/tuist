@@ -184,6 +184,10 @@ defmodule TuistWeb.TestSelection.Components do
   defp tracked_files_docs_url(guide, anchor),
     do: "https://tuist.dev/en/docs/guides/features/selective-testing/#{guide}#{anchor}"
 
+  @doc "The docs on a build system's coverage paths; nil for one without a guide."
+  def coverage_paths_docs_url("mix"), do: tracked_files_docs_url("elixir", "#monorepos")
+  def coverage_paths_docs_url(_build_system), do: nil
+
   @doc "Where a build system's projects configure their tracked files."
   def tracked_files_config("xcode"), do: "Tuist.swift"
   def tracked_files_config("mix"), do: "mix.exs"
