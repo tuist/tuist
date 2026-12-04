@@ -635,6 +635,12 @@ struct SetupCacheCommandService { // swiftlint:disable:this type_body_length
             environmentVariables["TUIST_CAS_PREFETCH"] = "full"
         }
 
+        // Keeps the post-quantum key share out of the proxy's TLS handshake with
+        // the cache, for networks whose middleboxes drop the larger ClientHello.
+        if let classicalKeyExchange = Environment.current.variables["TUIST_CAS_CLASSICAL_KEY_EXCHANGE"] {
+            environmentVariables["TUIST_CAS_CLASSICAL_KEY_EXCHANGE"] = classicalKeyExchange
+        }
+
         for key in ["TUIST_CAS_PLUGIN_PATH", "TUIST_CAS_PROXY_PATH", "TUIST_CAS_UPSTREAM_PLUGIN"] {
             if let value = Environment.current.variables[key] {
                 environmentVariables[key] = value
