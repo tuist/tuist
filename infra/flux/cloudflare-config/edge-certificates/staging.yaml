@@ -1,6 +1,6 @@
 # staging edge certificate: a P-384 chain (Let's Encrypt YE1/YE2) for
 # Cloudflare to serve on staging.tuist.dev, plus an RSA-2048 certificate in the same
-# Cloudflare pack for clients without ECDSA. Listed in ../kustomization.yaml
+# Cloudflare pack for clients without ECDSA. Listed in kustomization.yaml
 # only once this environment's rollout starts; see README.md.
 apiVersion: cert-manager.io/v1
 kind: Certificate

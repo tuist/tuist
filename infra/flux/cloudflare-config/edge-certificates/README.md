@@ -14,14 +14,14 @@ Why: [ismywebsitepostquantum](https://ismywebsitepostquantum.vercel.app/tuist.de
 
 ## Rollout: staging, then canary, then production
 
-Merging this directory changes nothing: `../kustomization.yaml` does not list it. Each step below is one commit, applied by Flux within 10 minutes.
+Merging this directory changes nothing: the `cloudflare-edge-certificates` Flux Kustomization (`infra/flux/mgmt/cloudflare-edge-certificates.yaml`) applies `kustomization.yaml` here, which lists no environment. That Kustomization is separate from `cloudflare-config` so the revert below can suspend it without freezing the other Cloudflare rules. Each step below is one commit, applied by Flux within 10 minutes.
 
-1. **Issue (no Cloudflare change).** Add `edge-certificates/issuer.yaml` (first time only) and `edge-certificates/<env>.yaml` to `../kustomization.yaml`. Check:
+1. **Issue (no Cloudflare change).** Add `issuer.yaml` (first time only) and `<env>.yaml` to `kustomization.yaml`. Check:
    ```sh
    kubectl -n cloudflare-operator get certificates          # Ready=True
    kubectl get cloudflarecustomcertificates                 # read_only, proposedChanges "create ..."
    ```
-2. **Serve.** Set both `edge-<env>-*` CRs to `mode: active`. Check the host (staging.tuist.dev, canary.tuist.dev, or tuist.dev):
+2. **Serve.** Set both `edge-<env>-*` CRs to `mode: active` in `<env>.yaml`. Check the host (staging.tuist.dev, canary.tuist.dev, or tuist.dev):
    ```sh
    echo | openssl s_client -connect $HOST:443 -servername $HOST -sigalgs ECDSA+SHA256:ECDSA+SHA384 -showcerts 2>/dev/null | grep -E "s:|i:|NIST CURVE" ; # P-384 leaf, CN=YE1|YE2
    echo | openssl s_client -connect $HOST:443 -servername $HOST -sigalgs RSA-PSS+SHA256:RSA+SHA256 2>/dev/null | grep -E "s:|i:"  # RSA fallback, CN=YR1|YR2
@@ -30,11 +30,28 @@ Merging this directory changes nothing: `../kustomization.yaml` does not list it
 
 `staging.yaml` and `canary.yaml` cover only their exact hostname, which outranks the zone's wildcard certificates, so they change nothing else. `production.yaml` covers `tuist.dev` and `*.tuist.dev`, which is every first-level proxied hostname in the zone (docs, handbook, status, the Pages and Workers hostnames). Deeper names such as `a.b.tuist.dev` keep Cloudflare's certificates. luft.work is a different zone and needs its own copy.
 
-## Revert
+## Revert (no deploy, no push)
 
-Remove the environment's line from `../kustomization.yaml` (or revert the step's commit). Flux prunes the CRs, the operator deletes the custom certificates (retainOnDelete is false), and Cloudflare serves its Universal certificate again within seconds. If Cloudflare refuses to delete the pack's primary certificate while the other is present, the operator retries until both are gone. Setting `mode: read_only` instead stops renewals but leaves the uploaded certificate in place.
+On the management cluster, for the environment `<env>`:
 
-Break-glass without Git: delete the custom certificate in the dashboard (SSL/TLS → Edge Certificates) and set `paused: true` on the CR, or the operator uploads it again within five minutes.
+```sh
+kubectl -n flux-system patch kustomization cloudflare-edge-certificates --type=merge -p '{"spec":{"suspend":true}}'
+kubectl delete cloudflarecustomcertificate edge-<env>-ecdsa edge-<env>-rsa
+```
+
+The delete returns once the operator has deleted both custom certificates in Cloudflare (its finalizer), and Cloudflare serves its Universal certificate again. Keep the CRs in `active` for this: an operator in `read_only` never writes to Cloudflare, so **patching to `read_only` before deleting leaves the custom certificate served**. Suspending is required: without it Flux re-creates the CRs as `active` on its next reconcile and they upload again. Deploys do not resume it, because `spec.suspend` is not set in Git and Flux's server-side apply leaves a field it does not own alone. The other Cloudflare rules keep reconciling.
+
+Then, in Git and without hurry, remove `<env>.yaml` from `kustomization.yaml` (or set it back to `read_only`) and resume:
+
+```sh
+kubectl -n flux-system patch kustomization cloudflare-edge-certificates --type=merge -p '{"spec":{"suspend":false}}'
+```
+
+Resuming before the Git change re-creates and re-uploads the certificates. Leaving the Kustomization suspended also stops every other environment's renewal uploads, so do not leave it suspended for more than a few weeks (an uploaded certificate expires 90 days after issue).
+
+Rehearsed with kustomize-controller v1.9.5 and the operator against a fake Cloudflare API: the revert deleted both certificates in under a second, a requested reconcile and a re-apply of the Flux object kept it suspended, and resuming uploaded them again. Without the suspend, Flux re-created and re-uploaded within one reconcile.
+
+Break-glass if the operator is down: delete the custom certificates in the dashboard (SSL/TLS → Edge Certificates) after the suspend, then delete the CRs once the operator is back, or set `paused: true` on them.
 
 ## Watch
 

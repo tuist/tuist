@@ -1,36 +1,44 @@
 {{- /*
 Sets the private key of every Let's Encrypt cert-manager Certificate in the
 cluster (ingress-shim's, Helm charts', the operator-free ones) through a
-MutatingAdmissionPolicy, so one value per cluster switches all of them.
+MutatingAdmissionPolicy. The switch is the ConfigMap platform/
+origin-certificate-keys, which this chart never renders or reads, so it is
+flipped and reverted with kubectl, without a deploy, and a deploy leaves it as
+it is:
 
-  mode: ecdsa-p384  ECDSA P-384 keys, which Let's Encrypt issues from its P-384
-                    intermediates (YE1/YE2).
-  mode: rsa-2048    The revert: back to RSA-2048 keys (YR1/YR2 chains).
+  data.mode: ecdsa-p384  ECDSA P-384 keys, which Let's Encrypt issues from its
+                         P-384 intermediates (YE1/YE2).
+  data.mode: rsa-2048    The revert: RSA-2048 keys (YR1/YR2 chains).
+  data.exclude           Space-separated <namespace>/<name> Certificates to leave
+                         alone. Only for Certificates not switched yet.
 
-Both set rotationPolicy Always. cert-manager refuses to renew a Certificate
-whose Secret holds a key of another type while the policy is Never (its
-default), and ingress-shim resets the key fields of the Certificates it owns
-to that default on its next sync. So never drop the policy straight from
-ecdsa-p384: deploy rsa-2048 first, let every Certificate reissue, then unset.
+Without the ConfigMap (or with another mode) the policy does nothing.
+`mise run k8s:origin-certificate-keys <kubeconfig> set <mode>` writes it and
+rewrites the existing Certificates through the policy.
 
-The policy only acts on writes. k8s:install-platform touches each matching
-Certificate after the upgrade so existing ones are rewritten through it.
-Certificates that set their own key type (the Kura wildcard, ECDSA P-256)
-are left alone, as are those listed in excludeCertificates.
+Both modes set rotationPolicy Always. cert-manager refuses to renew a
+Certificate whose Secret holds a key of another type while the policy is Never
+(its default), and ingress-shim resets the key fields of the Certificates it
+owns to that default on its next sync. So never delete the ConfigMap (or
+exclude a Certificate) while it says ecdsa-p384: set rsa-2048, let every
+Certificate reissue, then delete it.
+
+Certificates that set their own key type (the Kura wildcard, ECDSA P-256) are
+left alone. failurePolicy Fail: an error that silently skipped the policy would
+let ingress-shim reset a switched Certificate's key and strand it, as above.
+Without the ConfigMap the binding's parameterNotFoundAction skips the policy.
+Break-glass for a faulty policy, also without a deploy: delete the binding.
 */ -}}
-{{- $mode := .Values.originCertificateKeys.mode -}}
-{{- if $mode }}
-{{- $keys := dict "ecdsa-p384" (dict "algorithm" "ECDSA" "size" 384) "rsa-2048" (dict "algorithm" "RSA" "size" 2048) -}}
-{{- $key := required (printf "originCertificateKeys.mode must be ecdsa-p384 or rsa-2048, got %q" $mode) (get $keys $mode) -}}
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
 metadata:
   name: tuist-origin-certificate-keys
-  annotations:
-    tuist.dev/origin-key-policy: {{ $mode | quote }}
 spec:
   failurePolicy: Fail
   reinvocationPolicy: Never
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
   matchConstraints:
     resourceRules:
       - apiGroups: ["cert-manager.io"]
@@ -38,11 +46,15 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["certificates"]
   matchConditions:
+    - name: mode-set
+      expression: >-
+        has(params.data) && 'mode' in params.data && params.data.mode in ['ecdsa-p384', 'rsa-2048']
     - name: lets-encrypt-issuer
       expression: object.spec.issuerRef.name.startsWith('letsencrypt')
     - name: not-excluded
       expression: >-
-        !((object.metadata.namespace + '/' + object.metadata.name) in {{ .Values.originCertificateKeys.excludeCertificates | toJson }})
+        !('exclude' in params.data) ||
+        !((object.metadata.namespace + '/' + object.metadata.name) in params.data.exclude.split(' '))
     # cert-manager's default key or one this policy set: never a key type
     # the Certificate's owner chose itself.
     - name: key-not-chosen-by-owner
@@ -55,12 +67,12 @@ spec:
         expression: >-
           Object{
             metadata: Object.metadata{
-              annotations: {"tuist.dev/origin-key-policy": {{ $mode | quote }}}
+              annotations: {"tuist.dev/origin-key-policy": params.data.mode}
             },
             spec: Object.spec{
               privateKey: Object.spec.privateKey{
-                algorithm: {{ $key.algorithm | quote }},
-                size: {{ $key.size }},
+                algorithm: params.data.mode == 'ecdsa-p384' ? 'ECDSA' : 'RSA',
+                size: params.data.mode == 'ecdsa-p384' ? 384 : 2048,
                 rotationPolicy: "Always"
               }
             }
@@ -72,4 +84,7 @@ metadata:
   name: tuist-origin-certificate-keys
 spec:
   policyName: tuist-origin-certificate-keys
-{{- end }}
+  paramRef:
+    name: origin-certificate-keys
+    namespace: platform
+    parameterNotFoundAction: Allow

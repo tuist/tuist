@@ -34,7 +34,9 @@ differ from `spec.hosts`, whose key does not match, or that expires within
 Cloudflare's 14-day upload minimum. Without `adopt` it binds to the custom
 certificate with the same hosts and key type (an ECDSA and an RSA certificate
 share a pack), else creates one. `retainOnDelete` defaults to false here:
-deleting the CR is the revert, handing the hostnames back to Universal SSL.
+deleting the CR in `active` is the revert, handing the hostnames back to
+Universal SSL. A CR in `read_only` deletes nothing in Cloudflare, so a revert
+must not switch it to `read_only` first.
 Its use is in `infra/flux/cloudflare-config/edge-certificates/README.md`.
 
 `CloudflareBotManagement` deliberately does not expose `spec.retainOnDelete`. Deleting

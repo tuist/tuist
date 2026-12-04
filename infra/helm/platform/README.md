@@ -86,34 +86,56 @@ transport regression; the values checks do not require nginx.
 
 ## Origin certificate keys
 
-`originCertificateKeys.mode` sets the key type of every Let's Encrypt
-Certificate in the cluster (issuer name starting with `letsencrypt`): unset
-keeps cert-manager's default RSA-2048 (Let's Encrypt YR1/YR2), `ecdsa-p384`
-moves them to P-384 keys, which Let's Encrypt signs from its P-384 YE1/YE2
-intermediates. A MutatingAdmissionPolicy does it, so ingress-shim's
-Certificates and chart-rendered ones switch together, and
-`k8s:origin-certificate-keys <kubeconfig> apply` (run by `k8s:install-platform`)
-rewrites the existing ones through it; each reissues within minutes. A
-Certificate that chooses its own key type (the Kura wildcard, ECDSA P-256) or is
-listed in `excludeCertificates` is left alone. P-384 is not post-quantum; it
-raises the chain to the NSA's interim CNSA level and the grade of
+The ConfigMap `platform/origin-certificate-keys` sets the key type of every
+Let's Encrypt Certificate in the cluster (issuer name starting with
+`letsencrypt`). Without it, they keep cert-manager's default RSA-2048 (Let's
+Encrypt YR1/YR2). With `mode: ecdsa-p384` they move to P-384 keys, which Let's
+Encrypt signs from its P-384 YE1/YE2 intermediates. A MutatingAdmissionPolicy
+that this chart always installs reads the ConfigMap, so ingress-shim's
+Certificates and chart-rendered ones switch together. No chart renders or reads
+the ConfigMap, so switching and reverting need no deploy, and a deploy leaves
+the mode alone. A Certificate that chooses its own key type (the Kura wildcard,
+ECDSA P-256) or is listed in the ConfigMap's space-separated `exclude` is left
+alone. P-384 is not post-quantum; it raises the chain to the NSA's interim CNSA
+level and the grade of
 [ismywebsitepostquantum](https://ismywebsitepostquantum.vercel.app).
 
-Rollout is one value per cluster overlay (`values-tuist-staging.yaml`, then
-`values-tuist-canary.yaml`, then `values-tuist.yaml`), deployed by the normal
-server deployment. Check with `mise -C infra run k8s:origin-certificate-keys
-<kubeconfig> status` (Certificates only; it reads no Secrets) and
-`openssl s_client -connect <host>:443 -servername <host>` on a DNS-only host
-such as registry-staging.tuist.dev.
+Rollout, one cluster at a time (staging, then canary, then production), each a
+cluster write:
 
-Revert by setting `mode: rsa-2048` in the same overlay, not by removing the
-value. Every Certificate reissues as RSA-2048 with `rotationPolicy: Always`.
-Removing the value straight from `ecdsa-p384` strands them: ingress-shim resets
-the key fields of its Certificates to cert-manager's default (RSA, rotation
-`Never`), and cert-manager then refuses to renew a Secret holding an ECDSA key
-("User intervention required"). Once every Certificate is RSA again, the value
-can be removed without another reissue. Both paths, and that failure, were
-reproduced on k3s v1.36 with cert-manager v1.16.2 and Pebble.
+```sh
+kubectl -n platform create configmap origin-certificate-keys --from-literal=exclude="<ns>/<name> ..."   # optional, before the switch
+mise -C infra run k8s:origin-certificate-keys <kubeconfig> set ecdsa-p384
+```
+
+`set` writes the mode and rewrites every existing Certificate through the
+policy; each reissues within seconds to minutes. `k8s:install-platform` runs the
+same rewrite after every upgrade. Check with `mise -C infra run
+k8s:origin-certificate-keys <kubeconfig> status` (Certificates only; it reads no
+Secrets) and `openssl s_client -connect <host>:443 -servername <host>` on a
+DNS-only host such as registry-staging.tuist.dev.
+
+Revert, also without a deploy:
+
+```sh
+mise -C infra run k8s:origin-certificate-keys <kubeconfig> set rsa-2048
+```
+
+Every switched Certificate reissues as RSA-2048 with `rotationPolicy: Always`.
+Do not delete the ConfigMap (or add a switched Certificate to `exclude`) while
+it says `ecdsa-p384`: ingress-shim resets the key fields of its Certificates to
+cert-manager's default (RSA, rotation `Never`), and cert-manager then refuses to
+renew a Secret holding an ECDSA key ("User intervention required"). `set
+rsa-2048` recovers that too. Once `status` shows every Certificate Ready on RSA,
+the ConfigMap can be deleted without another reissue. Break-glass for a faulty
+policy: `kubectl delete mutatingadmissionpolicybinding
+tuist-origin-certificate-keys` (the next deploy restores it).
+
+Rehearsed on k3s v1.36.7 with cert-manager v1.16.2 and Pebble: `set ecdsa-p384`
+took 1 s and every switched Certificate served P-384 within 12 s; a deploy and
+an ingress-shim resync reissued nothing; `set rsa-2048` had every Certificate on
+RSA within 12 s and survived a later deploy; the stranded case recovered in
+13 s; deleting the ConfigMap afterwards reissued nothing.
 
 ## Local validation
 

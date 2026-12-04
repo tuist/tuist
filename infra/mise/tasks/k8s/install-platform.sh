@@ -338,9 +338,10 @@ if ! proxy_trust_current; then
   fi
 fi
 
-# The origin key policy (originCertificateKeys) acts only on writes: rewrite
-# the existing Let's Encrypt Certificates through it so a mode change reaches
-# them in this deploy. A no-op when the cluster has no policy.
+# The origin key policy acts only on writes: rewrite the existing Let's
+# Encrypt Certificates through it, so Certificates a deploy rewrote (ingress-shim
+# resyncs, chart upgrades) keep the mode in platform/origin-certificate-keys.
+# A no-op when that ConfigMap does not exist.
 log "Applying the origin certificate key policy"
 bash "$REPO_ROOT/infra/mise/tasks/k8s/origin-certificate-keys.sh" "$WL_KUBECONFIG" apply
 

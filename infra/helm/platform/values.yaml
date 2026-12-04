@@ -797,11 +797,6 @@ clusterIssuer:
 # keys and P-384 intermediates; `rsa-2048` is the revert, and the only safe
 # way back from `ecdsa-p384` (see templates/origin-certificate-keys.yaml).
 # Each change reissues every matching certificate.
-originCertificateKeys:
-  mode: ""
-  # <namespace>/<name> of Certificates to leave on their own key type.
-  excludeCertificates: []
-
 # The alder rack's runner-cache gateway, on its storage nodes beside the rack's
 # minis, which reach it over the machines segment. A rack node runs a pod
 # network of its own and reaches no Service, so the gateway resolves through

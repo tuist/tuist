@@ -11,9 +11,3 @@ resources:
   - skip-sbfm-api-paths.yaml
   - skip-sbfm-marketing-pages.yaml
   - verified-crawlers-rate-limit.yaml
-# Edge certificates (edge-certificates/README.md) are listed here one
-# environment at a time, as their rollout starts:
-#   - edge-certificates/issuer.yaml
-#   - edge-certificates/staging.yaml
-#   - edge-certificates/canary.yaml
-#   - edge-certificates/production.yaml
