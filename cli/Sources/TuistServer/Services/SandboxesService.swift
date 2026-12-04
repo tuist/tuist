@@ -10,6 +10,7 @@ public typealias SandboxesPage = Operations.listSandboxes.Output.Ok.Body.jsonPay
 public typealias ServerSandbox = Components.Schemas.Sandbox
 public typealias ServerSandboxPlatform = Operations.createSandbox.Input.Body.jsonPayload.platformPayload
 public typealias SandboxAnalytics = Operations.getSandboxAnalytics.Output.Ok.Body.jsonPayload
+public typealias ServerSandboxSettings = Components.Schemas.SandboxSettings
 public typealias ServerSandboxCommand = Components.Schemas.SandboxCommand
 public typealias ServerSandboxCommandLogLine = Components.Schemas.SandboxCommandLogLine
 
@@ -35,6 +36,14 @@ public protocol SandboxesServicing: Sendable {
     func getSandbox(accountHandle: String, serverURL: URL, sandboxID: String) async throws -> ServerSandbox
     func getSandboxAnalytics(accountHandle: String, serverURL: URL, start: Date?, end: Date?) async throws
         -> SandboxAnalytics
+    func getSandboxSettings(accountHandle: String, serverURL: URL) async throws -> ServerSandboxSettings
+    /// Changes only the settings given.
+    func updateSandboxSettings(
+        accountHandle: String,
+        serverURL: URL,
+        memberLimitEnabled: Bool?,
+        runningSandboxesPerMember: Int?
+    ) async throws -> ServerSandboxSettings
     func createSandbox(
         accountHandle: String,
         serverURL: URL,
@@ -249,6 +258,44 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         }
         switch response {
         case let .ok(value): return try value.body.json
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func getSandboxSettings(accountHandle: String, serverURL: URL) async throws -> ServerSandboxSettings {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).getSandboxSettings(.init(
+                path: .init(account_handle: accountHandle)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try Self.convert(value.body.json)
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func updateSandboxSettings(
+        accountHandle: String,
+        serverURL: URL,
+        memberLimitEnabled: Bool?,
+        runningSandboxesPerMember: Int?
+    ) async throws -> ServerSandboxSettings {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).updateSandboxSettings(.init(
+                path: .init(account_handle: accountHandle),
+                body: .json(.init(
+                    member_limit_enabled: memberLimitEnabled,
+                    running_sandboxes_per_member: runningSandboxesPerMember
+                ))
+            ))
+        }
+        switch response {
+        case let .ok(value): return try Self.convert(value.body.json)
         case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
         case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
         case .tooManyRequests: throw SandboxesServiceError.limited

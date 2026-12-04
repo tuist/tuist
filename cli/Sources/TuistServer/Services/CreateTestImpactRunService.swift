@@ -140,6 +140,11 @@ public struct CreateTestImpactRunService: CreateTestImpactRunServicing {
             switch response.body {
             case let .json(error): return .failed(error.message)
             }
+        // Only a request with `resolve_baseline`, which this client doesn't send, gets a 409.
+        case let .conflict(response):
+            switch response.body {
+            case let .json(conflict): return .failed("The test impact run was refused: \(conflict.reason).")
+            }
         case let .tooManyRequests(response):
             switch response.body {
             case let .json(error): return .failed(error.message)

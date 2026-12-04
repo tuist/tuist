@@ -867,6 +867,27 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   transaction `Concurrency.admit/3` tries again for 3 s first. Legacy Tuist threads' sandboxes are hidden from the account and use
   none of it (`Sandboxes.not_thread/0`). Disk is not an account limit: each node's disk budget bounds
   it, and archiving frees it, so concurrency analytics chart no disk.
+- Per-member limit (`Concurrency.change_member_limits/2`): a count, not a
+  budget (Marek's decision, 2026-12: vCPUs and burst memory confused people).
+  While `sandbox_member_limit_enabled`, each member runs at most
+  `sandbox_member_running_limit` sandboxes (creating, resuming or running),
+  Linux and macOS together. Off keeps the number; on requires one (a check
+  constraint). Account admins set it on the organization Settings → Sandboxes
+  tab (`SandboxSettingsLive`), `PATCH .../sandboxes/settings`, MCP
+  `update_sandbox_settings` and `tuist sandbox settings update`; members read it
+  (`Query.run(:settings)`). Checked after the account's limits under the same
+  account lock, on create and every resume, refusing with
+  `:sandbox_member_concurrency_limit` (429 `member_limit`), retryable like the
+  account's. A sandbox counts against `created_by_user_id`, set only
+  server-side: `Query.run(:create)` takes the user (session, MCP user, or an
+  OAuth account token's `issued_by`), never a parameter; the router copies a
+  Tuist-started Managed Agents session's `created_by_user_id`;
+  `CaptureAmpCreatorWorker` links an Orb to the account member with its
+  verified email after boot, so only its resumes count. Claude Code sessions
+  and shared tokens name nobody and count only against the account. Member
+  refusals are not `sandbox_limit_refusals` (they must not grow account
+  limits). Spend is not limited per member: usage rides the runner meters
+  per account.
 - Idle Orbs: node reports carry each running VM's `cpu_ms` (on macOS the server reads
   it only for Orbs). A reading more
   than 20 ms per second above `guest_cpu_ms` since `last_active_at`, or

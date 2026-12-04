@@ -1123,13 +1123,13 @@ components:
           x-struct:
           x-validate:
       required:
-        - end_at
         - page
         - page_size
         - total_count
         - total_pages
         - has_next_page
         - has_previous_page
+        - end_at
       title: PulsePagination
       type: object
       x-struct:
@@ -4460,6 +4460,25 @@ components:
       type: object
       x-struct:
       x-validate:
+    TestImpactDiffRequired:
+      properties:
+        baseline_sha:
+          description: The baseline to diff the checkout against.
+          type: string
+          x-struct:
+          x-validate:
+        reason:
+          description: '`diff_required`.'
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - reason
+        - baseline_sha
+      title: TestImpactDiffRequired
+      type: object
+      x-struct:
+      x-validate:
     BazelBuildStepDetail:
       properties:
         category:
@@ -6354,6 +6373,28 @@ components:
       type: object
       x-struct:
       x-validate:
+    SandboxSettings:
+      additionalProperties: false
+      description: The account's sandbox settings.
+      properties:
+        member_limit_enabled:
+          description: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
+          type: boolean
+          x-struct:
+          x-validate:
+        running_sandboxes_per_member:
+          description: How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - member_limit_enabled
+        - running_sandboxes_per_member
+      title: SandboxSettings
+      type: object
+      x-struct:
+      x-validate:
     NotificationEvents:
       properties:
         events:
@@ -7267,8 +7308,8 @@ components:
         - id
         - unit
         - value
-        - previous_value
         - points
+        - previous_value
       title: PulseWidget
       type: object
       x-struct:
@@ -7585,13 +7626,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - end_at
             - page
             - page_size
             - total_count
             - total_pages
             - has_next_page
             - has_previous_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -7808,6 +7849,43 @@ components:
       type: object
       x-struct:
       x-validate:
+    MissingCommitFilesRequest:
+      properties:
+        parent_shas:
+          description: The parents of the commits, for one the graph doesn't have yet.
+          items:
+            description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+            pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+            type: string
+            x-struct:
+            x-validate:
+          maxItems: 128
+          type: array
+          x-struct:
+          x-validate:
+        repository_url:
+          description: "The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped."
+          type: string
+          x-struct:
+          x-validate:
+        shas:
+          items:
+            description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+            pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+            type: string
+            x-struct:
+            x-validate:
+          maxItems: 100
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - repository_url
+        - shas
+      title: MissingCommitFilesRequest
+      type: object
+      x-struct:
+      x-validate:
     SendSandboxAgentSessionMessage:
       properties:
         text:
@@ -7891,6 +7969,49 @@ components:
       title: TestCaseRunsList
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.Tests.TestCaseRunsList
+      x-validate:
+    MissingGitHistoryRequest:
+      properties:
+        files_sha:
+          description: "The commit whose files the client would upload: the checkout's."
+          pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+          type: string
+          x-struct:
+          x-validate:
+        parent_shas:
+          description: The parents of `files_sha`, for a commit the graph doesn't have yet.
+          items:
+            description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+            pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+            type: string
+            x-struct:
+            x-validate:
+          maxItems: 128
+          type: array
+          x-struct:
+          x-validate:
+        repository_url:
+          description: "The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped."
+          type: string
+          x-struct:
+          x-validate:
+        shas:
+          description: "The commits the client can see, nearest first: at most the project's `window_commits` (`getGitHistorySettings`), in one request."
+          items:
+            description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+            pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+            type: string
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - repository_url
+        - shas
+      title: MissingGitHistoryRequest
+      type: object
+      x-struct:
       x-validate:
     RunnerVolume:
       additionalProperties: false
@@ -8244,15 +8365,15 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - mnemonic
-              - status_code
-              - execution_path
-              - cached_result
-              - queued_at
               - queue_ms
+              - queued_at
               - input_fetch_ms
               - execution_ms
               - output_upload_ms
+              - mnemonic
+              - execution_path
+              - cached_result
+              - status_code
             title: BazelRemoteAction
             type: object
             x-struct:
@@ -10454,6 +10575,15 @@ components:
           type: boolean
           x-struct:
           x-validate:
+        paths:
+          description: "The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. Absent or empty means the whole repository."
+          items:
+            type: string
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
         platform:
           description: The platform the tests ran on, from the destination the client resolved, such as `ios` or `macos`. Coverage-based test selection only picks a baseline whose runs tested the same platform. Absent where the build system has none.
           type: string
@@ -10644,15 +10774,15 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - mnemonic
-        - status_code
-        - execution_path
-        - cached_result
-        - queued_at
         - queue_ms
+        - queued_at
         - input_fetch_ms
         - execution_ms
         - output_upload_ms
+        - mnemonic
+        - execution_path
+        - cached_result
+        - status_code
       title: BazelRemoteAction
       type: object
       x-struct:
@@ -11072,6 +11202,21 @@ components:
         - websocket_url
         - websocket_protocol
       title: RunnerShellSession
+      type: object
+      x-struct:
+      x-validate:
+    UploadGitHistoryResponse:
+      properties:
+        files_reason:
+          type: string
+          x-struct:
+          x-validate:
+        files_status:
+          description: '`written`, `queued`, `rejected` or `invalid`.'
+          type: string
+          x-struct:
+          x-validate:
+      title: UploadGitHistoryResponse
       type: object
       x-struct:
       x-validate:
@@ -11779,8 +11924,8 @@ components:
         - release
         - environment
         - account_handle
-        - trace_id
         - event_id
+        - trace_id
       title: PulseErrorEvent
       type: object
       x-struct:
@@ -11873,6 +12018,120 @@ components:
         - object_format
         - commits
       title: UploadCommitsRequest
+      type: object
+      x-struct:
+      x-validate:
+    UploadGitHistoryRequest:
+      properties:
+        branch_heads:
+          description: The newest commit the client saw on each branch.
+          items:
+            properties:
+              branch:
+                type: string
+                x-struct:
+                x-validate:
+              observed_at:
+                description: When the client saw the branch at that commit. An observation older than the one that last moved the branch leaves it where it is. The server's time when absent.
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              sha:
+                description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - branch
+              - sha
+            type: object
+            x-struct:
+            x-validate:
+          maxItems: 100
+          type: array
+          x-struct:
+          x-validate:
+        commits:
+          description: At most the project's `window_commits`, in one request.
+          items:
+            properties:
+              committed_at:
+                description: The committer date.
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              parents:
+                description: The parent SHAs, first parent first.
+                items:
+                  description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                  pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                  type: string
+                  x-struct:
+                  x-validate:
+                maxItems: 128
+                type: array
+                x-struct:
+                x-validate:
+              sha:
+                description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - sha
+              - parents
+              - committed_at
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        files:
+          properties:
+            base_sha:
+              description: The commit the upload is a diff from; absent for a whole tree.
+              type: string
+              x-struct:
+              x-validate:
+            sha:
+              description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+              pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+              type: string
+              x-struct:
+              x-validate:
+            storage_key:
+              type: string
+              x-struct:
+              x-validate:
+          required:
+            - sha
+            - storage_key
+          type: object
+          x-struct:
+          x-validate:
+        object_format:
+          description: The repository's Git object format.
+          enum:
+            - sha1
+            - sha256
+          type: string
+          x-struct:
+          x-validate:
+        repository_url:
+          description: "The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped."
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - repository_url
+        - object_format
+        - commits
+      title: UploadGitHistoryRequest
       type: object
       x-struct:
       x-validate:
@@ -12682,6 +12941,66 @@ components:
         - id
         - is_ci
       title: BuildParams
+      type: object
+      x-struct:
+      x-validate:
+    MissingCommitFilesResponse:
+      properties:
+        missing:
+          items:
+            properties:
+              bases:
+                description: Commits to diff from, nearest first.
+                items:
+                  description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                  pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                  type: string
+                  x-struct:
+                  x-validate:
+                type: array
+                x-struct:
+                x-validate:
+              sha:
+                description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                type: string
+                x-struct:
+                x-validate:
+              storage_key:
+                description: The key to send with `uploadCommitFiles`.
+                type: string
+                x-struct:
+                x-validate:
+              upload_url:
+                description: A short-lived URL to PUT the upload to.
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - sha
+              - bases
+              - storage_key
+              - upload_url
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        pending:
+          description: 'Commits whose uploaded files the server is still writing: not missing, but not readable yet, so neither to upload again nor to rely on.'
+          items:
+            description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+            pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+            type: string
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - missing
+      title: MissingCommitFilesResponse
       type: object
       x-struct:
       x-validate:
@@ -13628,6 +13947,22 @@ components:
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.ArtifactUploadId
       x-validate:
+    CreateSimulator:
+      additionalProperties: false
+      properties:
+        device:
+          description: The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+          maxLength: 200
+          minLength: 1
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - device
+      title: CreateSimulator
+      type: object
+      x-struct:
+      x-validate:
     CrashReportParams:
       description: Parameters to upload a single crash report.
       properties:
@@ -13698,6 +14033,25 @@ components:
       title: TestImpactBaseline
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.Tests.TestImpact.Baseline
+      x-validate:
+    UpdateSandboxSettings:
+      additionalProperties: false
+      properties:
+        member_limit_enabled:
+          description: Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
+          type: boolean
+          x-struct:
+          x-validate:
+        running_sandboxes_per_member:
+          description: How many sandboxes, Linux and macOS together, each member may run at once. null clears it, which needs the limit off. Kept while the limit is off.
+          minimum: 1
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+      title: UpdateSandboxSettings
+      type: object
+      x-struct:
       x-validate:
     CargoCrate:
       properties:
@@ -14742,8 +15096,8 @@ components:
               - release
               - environment
               - account_handle
-              - trace_id
               - event_id
+              - trace_id
             title: PulseErrorEvent
             type: object
             x-struct:
@@ -14930,13 +15284,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - end_at
             - page
             - page_size
             - total_count
             - total_pages
             - has_next_page
             - has_previous_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -14987,6 +15341,78 @@ components:
         - failure
       title: OnceRunStatus
       type: string
+      x-struct:
+      x-validate:
+    MissingGitHistoryResponse:
+      properties:
+        missing_commits:
+          items:
+            description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+            pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+            type: string
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        missing_files:
+          description: "`files_sha` with its bases and upload URL when the server lacks its files; empty when it has them, when no `files_sha` was given, or when the project doesn't measure coverage."
+          items:
+            properties:
+              bases:
+                description: Commits to diff from, nearest first.
+                items:
+                  description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                  pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                  type: string
+                  x-struct:
+                  x-validate:
+                type: array
+                x-struct:
+                x-validate:
+              sha:
+                description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                type: string
+                x-struct:
+                x-validate:
+              storage_key:
+                description: The key to send with `uploadGitHistory`.
+                type: string
+                x-struct:
+                x-validate:
+              upload_url:
+                description: A short-lived URL to PUT the upload to.
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - sha
+              - bases
+              - storage_key
+              - upload_url
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        pending_files:
+          description: '`files_sha` when the server is still writing the files uploaded for it: not missing, but not readable yet.'
+          items:
+            description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+            pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+            type: string
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - missing_commits
+        - missing_files
+      title: MissingGitHistoryResponse
+      type: object
       x-struct:
       x-validate:
     SandboxAnalyticsConcurrencyPoint:
@@ -15244,6 +15670,36 @@ components:
         - executable_lines
         - coverage
       title: CoverageTarget
+      type: object
+      x-struct:
+      x-validate:
+    UploadCommitFilesRequest:
+      properties:
+        base_sha:
+          description: The commit the upload is a diff from; absent for a whole tree.
+          type: string
+          x-struct:
+          x-validate:
+        repository_url:
+          description: "The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped."
+          type: string
+          x-struct:
+          x-validate:
+        sha:
+          description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+          pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+          type: string
+          x-struct:
+          x-validate:
+        storage_key:
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - repository_url
+        - sha
+        - storage_key
+      title: UploadCommitFilesRequest
       type: object
       x-struct:
       x-validate:
@@ -15778,6 +16234,23 @@ components:
         - queued
         - running
       title: RemoteExecutionActivity
+      type: object
+      x-struct:
+      x-validate:
+    UploadCommitFilesResponse:
+      properties:
+        reason:
+          type: string
+          x-struct:
+          x-validate:
+        status:
+          description: '`written`, `queued` or `rejected`.'
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - status
+      title: UploadCommitFilesResponse
       type: object
       x-struct:
       x-validate:
@@ -16918,6 +17391,69 @@ components:
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.ArtifactMultipartUploadParts
       x-validate:
+    Simulator:
+      additionalProperties: false
+      properties:
+        device_id:
+          description: The simulator's UDID once created.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        device_type:
+          type: string
+          x-struct:
+          x-validate:
+        id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        inserted_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        last_active_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        runtime:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        sandbox_id:
+          description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        session:
+          description: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+          type: string
+          x-struct:
+          x-validate:
+        state:
+          description: '`creating` or `ready`; an open string.'
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - device_id
+        - device_type
+        - id
+        - inserted_at
+        - last_active_at
+        - runtime
+        - sandbox_id
+        - session
+        - state
+      title: Simulator
+      type: object
+      x-struct:
+      x-validate:
     SandboxAnalyticsSetup:
       additionalProperties: false
       description: How long Amp Orbs' `.agents/setup` ran. Points without any have null figures.
@@ -17137,8 +17673,8 @@ components:
               - id
               - unit
               - value
-              - previous_value
               - points
+              - previous_value
             title: PulseWidget
             type: object
             x-struct:
@@ -17247,6 +17783,82 @@ components:
       title: TestImpactRun
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.Tests.TestImpact.Run
+      x-validate:
+    Simulators:
+      additionalProperties: false
+      properties:
+        simulators:
+          items:
+            additionalProperties: false
+            properties:
+              device_id:
+                description: The simulator's UDID once created.
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              device_type:
+                type: string
+                x-struct:
+                x-validate:
+              id:
+                format: uuid
+                type: string
+                x-struct:
+                x-validate:
+              inserted_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              last_active_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              runtime:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              sandbox_id:
+                description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                format: uuid
+                type: string
+                x-struct:
+                x-validate:
+              session:
+                description: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+                type: string
+                x-struct:
+                x-validate:
+              state:
+                description: '`creating` or `ready`; an open string.'
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - device_id
+              - device_type
+              - id
+              - inserted_at
+              - last_active_at
+              - runtime
+              - sandbox_id
+              - session
+              - state
+            title: Simulator
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - simulators
+      title: Simulators
+      type: object
+      x-struct:
       x-validate:
     TestSuiteRunStatus:
       enum:
@@ -18713,45 +19325,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - output_count
-        - stderr_size_bytes
-        - action_digest
+        - arguments
         - errors
-        - configuration_id
-        - output_upload_ms
-        - stderr_truncated
-        - sandbox_id
-        - tool_name
-        - stdout_truncated
-        - status_message
-        - timestamps
-        - cached_result
-        - execution_path
+        - tool_version
+        - mnemonic
+        - working_directory
         - execution_ms
-        - environment
+        - status_code
+        - input_fetch_ms
+        - invocation_id
+        - arguments_truncated
         - platform
-        - queued_at
-        - output_paths
         - stderr
-        - queue_ms
+        - worker
+        - timeout_ms
+        - output_paths
+        - stderr_size_bytes
+        - sandbox_id
         - exit_code
-        - stdout_size_bytes
+        - environment
         - target
         - stdout
-        - input_fetch_ms
-        - mnemonic
-        - duration_ms
-        - working_directory
+        - output_count
         - id
-        - arguments_truncated
-        - arguments
-        - status_code
-        - tool_version
-        - memory_gb
-        - timeout_ms
-        - worker
-        - invocation_id
+        - cached_result
+        - action_digest
+        - status_message
+        - output_upload_ms
+        - configuration_id
         - do_not_cache
+        - stdout_truncated
+        - duration_ms
+        - tool_name
+        - stderr_truncated
+        - memory_gb
+        - queue_ms
+        - execution_path
+        - timestamps
+        - queued_at
+        - stdout_size_bytes
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -22110,6 +22722,50 @@ components:
       type: string
       x-struct:
       x-validate:
+    RunnerVNCSession:
+      properties:
+        expires_at:
+          description: When the session expires.
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        session_id:
+          description: The runner VNC session ID.
+          type: integer
+          x-struct:
+          x-validate:
+        state:
+          description: The current runner VNC session state.
+          type: string
+          x-struct:
+          x-validate:
+        websocket_protocol:
+          description: The session token to connect with.
+          type: string
+          x-struct:
+          x-validate:
+        websocket_url:
+          description: The WebSocket URL to connect to.
+          type: string
+          x-struct:
+          x-validate:
+        workflow_job_id:
+          description: The GitHub Actions workflow job ID.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - session_id
+        - workflow_job_id
+        - state
+        - expires_at
+        - websocket_url
+        - websocket_protocol
+      title: RunnerVNCSession
+      type: object
+      x-struct:
+      x-validate:
     SandboxResourceLimits:
       additionalProperties: false
       properties:
@@ -22456,9 +23112,23 @@ components:
           type: array
           x-struct:
           x-validate:
+        paths:
+          description: "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run."
+          items:
+            type: string
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
         platform:
           description: The platform the tests run on. Absent where the build system has none.
           type: string
+          x-struct:
+          x-validate:
+        resolve_baseline:
+          description: "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff."
+          type: boolean
           x-struct:
           x-validate:
         scope:
@@ -24323,6 +24993,292 @@ paths:
           description: Metadata limits
       summary: Discover the supported custom metadata budget without sending credentials or build data.
       tags: []
+  /api/accounts/{account_handle}/sandboxes/simulators:
+    get:
+      callbacks: {}
+      operationId: listSimulators
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  simulators:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        device_id:
+                          description: The simulator's UDID once created.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        device_type:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        id:
+                          format: uuid
+                          type: string
+                          x-struct:
+                          x-validate:
+                        inserted_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        last_active_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        runtime:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        sandbox_id:
+                          description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                          format: uuid
+                          type: string
+                          x-struct:
+                          x-validate:
+                        session:
+                          description: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        state:
+                          description: '`creating` or `ready`; an open string.'
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - device_id
+                        - device_type
+                        - id
+                        - inserted_at
+                        - last_active_at
+                        - runtime
+                        - sandbox_id
+                        - session
+                        - state
+                      title: Simulator
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - simulators
+                title: Simulators
+                type: object
+                x-struct:
+                x-validate:
+          description: Simulators
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List the account's cloud simulators.
+      tags:
+        - Sandboxes
+    post:
+      callbacks: {}
+      description: Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+      operationId: createSimulator
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                device:
+                  description: The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+                  maxLength: 200
+                  minLength: 1
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - device
+              title: CreateSimulator
+              type: object
+              x-struct:
+              x-validate:
+        description: Simulator params
+        required: false
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  device_id:
+                    description: The simulator's UDID once created.
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  device_type:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  inserted_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  last_active_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  runtime:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  sandbox_id:
+                    description: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  session:
+                    description: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  state:
+                    description: '`creating` or `ready`; an open string.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - device_id
+                  - device_type
+                  - id
+                  - inserted_at
+                  - last_active_at
+                  - runtime
+                  - sandbox_id
+                  - session
+                  - state
+                title: Simulator
+                type: object
+                x-struct:
+                x-validate:
+          description: Simulator
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Create a cloud simulator.
+      tags:
+        - Sandboxes
   /api/accounts/{account_handle}/runners/volumes/analytics:
     get:
       callbacks: {}
@@ -25700,6 +26656,14 @@ paths:
             type: string
             x-struct:
             x-validate:
+        - description: "`new` makes the connection resumable: when the host supports it, the 101 response's `x-tuist-port-session` header names the session, and binary frames carry the host's session records instead of raw bytes. Passing that session ID instead carries the same connection on a new WebSocket for about a minute after the previous one dropped, such as during a server deploy."
+          in: query
+          name: session
+          required: false
+          schema:
+            type: string
+            x-struct:
+            x-validate:
       responses:
         '101':
           description: The WebSocket carrying the connection
@@ -25767,107 +26731,6 @@ paths:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
       summary: Forward a TCP connection to a port in a sandbox.
-      tags:
-        - Sandboxes
-  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen:
-    get:
-      callbacks: {}
-      description: "A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{\"type\":\"listening\"}` once, then `{\"type\":\"connection\",\"id\":…}` for each connection a process in the sandbox makes, or `{\"type\":\"error\",\"error\":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`."
-      operationId: listenSandboxPort
-      parameters:
-        - description: The account handle.
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The sandbox identifier.
-          in: path
-          name: sandbox_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The guest port to listen on.
-          in: path
-          name: port
-          required: true
-          schema:
-            maximum: 65535
-            minimum: 1
-            type: integer
-            x-struct:
-            x-validate:
-      responses:
-        '101':
-          description: The WebSocket carrying the reverse forward's announcements
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox forwards no ports (`ports_unsupported`)
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox was not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox is not in a state that allows the operation
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node rejected the operation
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: No sandbox node is available
-        '504':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The sandbox node did not answer in time
-      summary: Forward connections from a port in a sandbox back to the caller.
       tags:
         - Sandboxes
   /api/accounts/{account_handle}/runners/jobs/{workflow_job_id}:
@@ -33018,8 +33881,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - previous_value
                         - points
+                        - previous_value
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -41571,8 +42434,8 @@ paths:
                         - release
                         - environment
                         - account_handle
-                        - trace_id
                         - event_id
+                        - trace_id
                       title: PulseErrorEvent
                       type: object
                       x-struct:
@@ -41759,13 +42622,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - end_at
                       - page
                       - page_size
                       - total_count
                       - total_pages
                       - has_next_page
                       - has_previous_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -41850,6 +42713,107 @@ paths:
       summary: 'Get one Pulse error issue: its summary, occurrences and latest scrubbed event.'
       tags:
         - Pulse
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen:
+    get:
+      callbacks: {}
+      description: "A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{\"type\":\"listening\"}` once, then `{\"type\":\"connection\",\"id\":…}` for each connection a process in the sandbox makes, or `{\"type\":\"error\",\"error\":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`."
+      operationId: listenSandboxPort
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The guest port to listen on.
+          in: path
+          name: port
+          required: true
+          schema:
+            maximum: 65535
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '101':
+          description: The WebSocket carrying the reverse forward's announcements
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox forwards no ports (`ports_unsupported`)
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Forward connections from a port in a sandbox back to the caller.
+      tags:
+        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/xcode/builds/{build_id}/cache-tasks:
     get:
       callbacks: {}
@@ -43817,6 +44781,118 @@ paths:
       summary: Gradle build health, duration metrics and failure tables.
       tags:
         - Metrics
+  /api/projects/{account_handle}/{project_handle}/tests/git-history/files:
+    post:
+      callbacks: {}
+      description: "Stores the files of a commit from the upload `findMissingCommitFiles` gave a URL for: `git diff --raw -z --no-renames --no-abbrev <base_sha> <sha>` against one of the offered bases, or, without `base_sha`, `git ls-tree -r -z --full-tree <sha>`, raw-DEFLATE compressed. `written` means the commit's files are known; `queued` that a job finishes writing them; `rejected` that the diff no longer applies to the base's files, and the client uploads the tree instead."
+      operationId: uploadCommitFiles
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The handle of the project.
+          in: path
+          name: project_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                base_sha:
+                  description: The commit the upload is a diff from; absent for a whole tree.
+                  type: string
+                  x-struct:
+                  x-validate:
+                repository_url:
+                  description: "The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped."
+                  type: string
+                  x-struct:
+                  x-validate:
+                sha:
+                  description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                  pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                  type: string
+                  x-struct:
+                  x-validate:
+                storage_key:
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - repository_url
+                - sha
+                - storage_key
+              title: UploadCommitFilesRequest
+              type: object
+              x-struct:
+              x-validate:
+        description: The upload
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  reason:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  status:
+                    description: '`written`, `queued` or `rejected`.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - status
+                title: UploadCommitFilesResponse
+                type: object
+                x-struct:
+                x-validate:
+          description: What became of the upload
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The repository URL names no repository
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You need to be authenticated to access this resource
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The authenticated subject is not authorized to perform this action
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The project was not found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The upload can't be read
+      summary: Store a commit's files from an upload.
+      tags:
+        - Tests
   /api/projects/{account_handle}/{project_handle}/bazel/invocations/{invocation_id}/remote-actions/{operation_id}:
     get:
       callbacks: {}
@@ -44133,45 +45209,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - output_count
-                  - stderr_size_bytes
-                  - action_digest
+                  - arguments
                   - errors
-                  - configuration_id
-                  - output_upload_ms
-                  - stderr_truncated
-                  - sandbox_id
-                  - tool_name
-                  - stdout_truncated
-                  - status_message
-                  - timestamps
-                  - cached_result
-                  - execution_path
+                  - tool_version
+                  - mnemonic
+                  - working_directory
                   - execution_ms
-                  - environment
+                  - status_code
+                  - input_fetch_ms
+                  - invocation_id
+                  - arguments_truncated
                   - platform
-                  - queued_at
-                  - output_paths
                   - stderr
-                  - queue_ms
+                  - worker
+                  - timeout_ms
+                  - output_paths
+                  - stderr_size_bytes
+                  - sandbox_id
                   - exit_code
-                  - stdout_size_bytes
+                  - environment
                   - target
                   - stdout
-                  - input_fetch_ms
-                  - mnemonic
-                  - duration_ms
-                  - working_directory
+                  - output_count
                   - id
-                  - arguments_truncated
-                  - arguments
-                  - status_code
-                  - tool_version
-                  - memory_gb
-                  - timeout_ms
-                  - worker
-                  - invocation_id
+                  - cached_result
+                  - action_digest
+                  - status_message
+                  - output_upload_ms
+                  - configuration_id
                   - do_not_cache
+                  - stdout_truncated
+                  - duration_ms
+                  - tool_name
+                  - stderr_truncated
+                  - memory_gb
+                  - queue_ms
+                  - execution_path
+                  - timestamps
+                  - queued_at
+                  - stdout_size_bytes
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -45950,15 +47026,15 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - mnemonic
-                        - status_code
-                        - execution_path
-                        - cached_result
-                        - queued_at
                         - queue_ms
+                        - queued_at
                         - input_fetch_ms
                         - execution_ms
                         - output_upload_ms
+                        - mnemonic
+                        - execution_path
+                        - cached_result
+                        - status_code
                       title: BazelRemoteAction
                       type: object
                       x-struct:
@@ -51318,13 +52394,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - end_at
                       - page
                       - page_size
                       - total_count
                       - total_pages
                       - has_next_page
                       - has_previous_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -58010,6 +59086,68 @@ paths:
       summary: List webhook endpoints for an account.
       tags:
         - Webhooks
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}:
+    delete:
+      callbacks: {}
+      operationId: deleteSimulator
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '204':
+          description: The simulator was deleted
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator was not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Delete a cloud simulator.
+      tags:
+        - Sandboxes
   /api/accounts/{account_handle}/ai/providers/{id}:
     delete:
       callbacks: {}
@@ -62638,9 +63776,23 @@ paths:
                   type: array
                   x-struct:
                   x-validate:
+                paths:
+                  description: "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run."
+                  items:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  type: array
+                  x-struct:
+                  x-validate:
                 platform:
                   description: The platform the tests run on. Absent where the build system has none.
                   type: string
+                  x-struct:
+                  x-validate:
+                resolve_baseline:
+                  description: "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff."
+                  type: boolean
                   x-struct:
                   x-validate:
                 scope:
@@ -62721,6 +63873,29 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: "The project doesn't exist or test impact analysis isn't enabled for it"
+        '409':
+          content:
+            application/json:
+              schema:
+                properties:
+                  baseline_sha:
+                    description: The baseline to diff the checkout against.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  reason:
+                    description: '`diff_required`.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - reason
+                  - baseline_sha
+                title: TestImpactDiffRequired
+                type: object
+                x-struct:
+                x-validate:
+          description: "With `resolve_baseline`, the server can't diff the stored files: send the diff from `baseline_sha`"
         '429':
           content:
             application/json:
@@ -63366,6 +64541,102 @@ paths:
       summary: It generates a signed URL for uploading a part.
       tags:
         - Cache
+  /api/runners/interactive/vnc:
+    post:
+      callbacks: {}
+      description: Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
+      operationId: createRunnerVNCSession
+      parameters:
+        - description: A dashboard job URL, GitHub Actions job URL, or workflow job ID.
+          in: query
+          name: job_ref
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  expires_at:
+                    description: When the session expires.
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  session_id:
+                    description: The runner VNC session ID.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  state:
+                    description: The current runner VNC session state.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  websocket_protocol:
+                    description: The session token to connect with.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  websocket_url:
+                    description: The WebSocket URL to connect to.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  workflow_job_id:
+                    description: The GitHub Actions workflow job ID.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - session_id
+                  - workflow_job_id
+                  - state
+                  - expires_at
+                  - websocket_url
+                  - websocket_protocol
+                title: RunnerVNCSession
+                type: object
+                x-struct:
+                x-validate:
+          description: Runner VNC session
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The job reference is missing
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is not authenticated
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The authenticated subject is not authorized
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The runner job was not found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: VNC access is unavailable for the runner job
+      summary: Create a runner VNC session.
+      tags:
+        - Runners
   /api/accounts/{account_handle}/runners/catalog:
     get:
       callbacks: {}
@@ -63926,102 +65197,6 @@ paths:
       summary: It completes a multi-part upload
       tags:
         - Analytics
-  /api/runners/interactive/vnc:
-    post:
-      callbacks: {}
-      description: Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
-      operationId: createRunnerVNCSession
-      parameters:
-        - description: A dashboard job URL, GitHub Actions job URL, or workflow job ID.
-          in: query
-          name: job_ref
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  expires_at:
-                    description: When the session expires.
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  session_id:
-                    description: The runner VNC session ID.
-                    type: integer
-                    x-struct:
-                    x-validate:
-                  state:
-                    description: The current runner VNC session state.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  websocket_protocol:
-                    description: The session token to connect with.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  websocket_url:
-                    description: The WebSocket URL to connect to.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  workflow_job_id:
-                    description: The GitHub Actions workflow job ID.
-                    type: integer
-                    x-struct:
-                    x-validate:
-                required:
-                  - session_id
-                  - workflow_job_id
-                  - state
-                  - expires_at
-                  - websocket_url
-                  - websocket_protocol
-                title: RunnerVNCSession
-                type: object
-                x-struct:
-                x-validate:
-          description: Runner VNC session
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: The job reference is missing
-        '401':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: The request is not authenticated
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: The authenticated subject is not authorized
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: The runner job was not found
-        '422':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: VNC access is unavailable for the runner job
-      summary: Create a runner VNC session.
-      tags:
-        - Runners
   /api/runners/interactive/shell:
     post:
       callbacks: {}
@@ -68677,6 +69852,178 @@ paths:
       summary: List targets for a test run.
       tags:
         - Tests
+  /api/accounts/{account_handle}/sandboxes/settings:
+    get:
+      callbacks: {}
+      description: The per-member limit on running sandboxes. Requires an account member.
+      operationId: getSandboxSettings
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                description: The account's sandbox settings.
+                properties:
+                  member_limit_enabled:
+                    description: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  running_sandboxes_per_member:
+                    description: How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - member_limit_enabled
+                  - running_sandboxes_per_member
+                title: SandboxSettings
+                type: object
+                x-struct:
+                x-validate:
+          description: Sandbox settings
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Get the account's sandbox settings.
+      tags:
+        - Sandboxes
+    patch:
+      callbacks: {}
+      description: Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.
+      operationId: updateSandboxSettings
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                member_limit_enabled:
+                  description: Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                running_sandboxes_per_member:
+                  description: How many sandboxes, Linux and macOS together, each member may run at once. null clears it, which needs the limit off. Kept while the limit is off.
+                  minimum: 1
+                  nullable: true
+                  type: integer
+                  x-struct:
+                  x-validate:
+              title: UpdateSandboxSettings
+              type: object
+              x-struct:
+              x-validate:
+        description: Settings
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                description: The account's sandbox settings.
+                properties:
+                  member_limit_enabled:
+                    description: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  running_sandboxes_per_member:
+                    description: How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - member_limit_enabled
+                  - running_sandboxes_per_member
+                title: SandboxSettings
+                type: object
+                x-struct:
+                x-validate:
+          description: Sandbox settings
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid settings
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Update the account's sandbox settings.
+      tags:
+        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/generations:
     get:
       callbacks: {}
@@ -71180,6 +72527,162 @@ paths:
       summary: Get a webhook endpoint.
       tags:
         - Webhooks
+  /api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing:
+    post:
+      callbacks: {}
+      description: "Given commit SHAs, returns the ones whose files the server doesn't know, each with the commits it may upload them as a diff from (`bases`, nearest first: commits whose files it knows) and a short-lived URL to PUT the upload to. The client diffs against the base it has that changes the fewest files, or lists the whole tree when it has none, uploads Git's output raw-DEFLATE compressed, and finishes with `uploadCommitFiles`. Replaces `findMissingCommitListings` and `uploadCommitListing`, without a file limit."
+      operationId: findMissingCommitFiles
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The handle of the project.
+          in: path
+          name: project_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                parent_shas:
+                  description: The parents of the commits, for one the graph doesn't have yet.
+                  items:
+                    description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                    pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                    type: string
+                    x-struct:
+                    x-validate:
+                  maxItems: 128
+                  type: array
+                  x-struct:
+                  x-validate:
+                repository_url:
+                  description: "The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped."
+                  type: string
+                  x-struct:
+                  x-validate:
+                shas:
+                  items:
+                    description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                    pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                    type: string
+                    x-struct:
+                    x-validate:
+                  maxItems: 100
+                  type: array
+                  x-struct:
+                  x-validate:
+              required:
+                - repository_url
+                - shas
+              title: MissingCommitFilesRequest
+              type: object
+              x-struct:
+              x-validate:
+        description: The SHAs to check
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  missing:
+                    items:
+                      properties:
+                        bases:
+                          description: Commits to diff from, nearest first.
+                          items:
+                            description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                            pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                            type: string
+                            x-struct:
+                            x-validate:
+                          type: array
+                          x-struct:
+                          x-validate:
+                        sha:
+                          description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                          pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                          type: string
+                          x-struct:
+                          x-validate:
+                        storage_key:
+                          description: The key to send with `uploadCommitFiles`.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        upload_url:
+                          description: A short-lived URL to PUT the upload to.
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - sha
+                        - bases
+                        - storage_key
+                        - upload_url
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  pending:
+                    description: 'Commits whose uploaded files the server is still writing: not missing, but not readable yet, so neither to upload again nor to rely on.'
+                    items:
+                      description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                      pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - missing
+                title: MissingCommitFilesResponse
+                type: object
+                x-struct:
+                x-validate:
+          description: The commits whose files the server lacks
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The repository URL names no repository
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You need to be authenticated to access this resource
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The authenticated subject is not authorized to perform this action
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The project was not found
+      summary: Find which commits' files the server lacks, and where to upload them.
+      tags:
+        - Tests
   /api/accounts/{account_handle}/ai/task-routes/{id}:
     delete:
       callbacks: {}
@@ -72291,6 +73794,380 @@ paths:
                 $ref: '#/components/schemas/Error'
           description: The project was not found
       summary: Get the code coverage upload settings for a project.
+      tags:
+        - Tests
+  /api/projects/{account_handle}/{project_handle}/tests/git-history:
+    post:
+      callbacks: {}
+      description: "`uploadCommits` and `uploadCommitFiles` in one request. The commits and branch heads are stored first, so the commit whose files follow has its place in the graph. `files` names the upload `findMissingGitHistory` gave a URL for: `git diff --raw -z --no-renames --no-abbrev <base_sha> <sha>` against one of the offered bases, or, without `base_sha`, `git ls-tree -r -z --full-tree <sha>`, raw-DEFLATE compressed. `files_status` is `written` when the commit's files are known, `queued` when a job finishes writing them, `rejected` when the diff no longer applies to the base's files (upload the tree instead), and `invalid` when the upload can't be read; it's absent without `files` or for a project that doesn't measure coverage. The commits are stored whatever becomes of the files."
+      operationId: uploadGitHistory
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The handle of the project.
+          in: path
+          name: project_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                branch_heads:
+                  description: The newest commit the client saw on each branch.
+                  items:
+                    properties:
+                      branch:
+                        type: string
+                        x-struct:
+                        x-validate:
+                      observed_at:
+                        description: When the client saw the branch at that commit. An observation older than the one that last moved the branch leaves it where it is. The server's time when absent.
+                        format: date-time
+                        type: string
+                        x-struct:
+                        x-validate:
+                      sha:
+                        description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                        pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                        type: string
+                        x-struct:
+                        x-validate:
+                    required:
+                      - branch
+                      - sha
+                    type: object
+                    x-struct:
+                    x-validate:
+                  maxItems: 100
+                  type: array
+                  x-struct:
+                  x-validate:
+                commits:
+                  description: At most the project's `window_commits`, in one request.
+                  items:
+                    properties:
+                      committed_at:
+                        description: The committer date.
+                        format: date-time
+                        type: string
+                        x-struct:
+                        x-validate:
+                      parents:
+                        description: The parent SHAs, first parent first.
+                        items:
+                          description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                          pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                          type: string
+                          x-struct:
+                          x-validate:
+                        maxItems: 128
+                        type: array
+                        x-struct:
+                        x-validate:
+                      sha:
+                        description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                        pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                        type: string
+                        x-struct:
+                        x-validate:
+                    required:
+                      - sha
+                      - parents
+                      - committed_at
+                    type: object
+                    x-struct:
+                    x-validate:
+                  type: array
+                  x-struct:
+                  x-validate:
+                files:
+                  properties:
+                    base_sha:
+                      description: The commit the upload is a diff from; absent for a whole tree.
+                      type: string
+                      x-struct:
+                      x-validate:
+                    sha:
+                      description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                      pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                      type: string
+                      x-struct:
+                      x-validate:
+                    storage_key:
+                      type: string
+                      x-struct:
+                      x-validate:
+                  required:
+                    - sha
+                    - storage_key
+                  type: object
+                  x-struct:
+                  x-validate:
+                object_format:
+                  description: The repository's Git object format.
+                  enum:
+                    - sha1
+                    - sha256
+                  type: string
+                  x-struct:
+                  x-validate:
+                repository_url:
+                  description: "The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped."
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - repository_url
+                - object_format
+                - commits
+              title: UploadGitHistoryRequest
+              type: object
+              x-struct:
+              x-validate:
+        description: The commits and files
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  files_reason:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  files_status:
+                    description: '`written`, `queued`, `rejected` or `invalid`.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                title: UploadGitHistoryResponse
+                type: object
+                x-struct:
+                x-validate:
+          description: What was stored
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The repository URL names no repository
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You need to be authenticated to access this resource
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The authenticated subject is not authorized to perform this action
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The project was not found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: More commits than the project's window_commits
+      summary: Upload commits, branch heads and a commit's files, in one request.
+      tags:
+        - Tests
+  /api/projects/{account_handle}/{project_handle}/tests/git-history/missing:
+    post:
+      callbacks: {}
+      description: "`findMissingCommits` and `findMissingCommitFiles` in one request: the SHAs among `shas` the repository's commit graph lacks and, when `files_sha` is given and the project measures coverage, whether the server lacks that commit's files, with the commits it may upload them as a diff from and a short-lived URL to PUT the upload to. The bases are found from the graph and, for a commit whose parents the graph doesn't have yet, among the known commits of `shas`, which the client lists nearest first. Finish with `uploadGitHistory`."
+      operationId: findMissingGitHistory
+      parameters:
+        - description: The handle of the account.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The handle of the project.
+          in: path
+          name: project_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              properties:
+                files_sha:
+                  description: "The commit whose files the client would upload: the checkout's."
+                  pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                  type: string
+                  x-struct:
+                  x-validate:
+                parent_shas:
+                  description: The parents of `files_sha`, for a commit the graph doesn't have yet.
+                  items:
+                    description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                    pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                    type: string
+                    x-struct:
+                    x-validate:
+                  maxItems: 128
+                  type: array
+                  x-struct:
+                  x-validate:
+                repository_url:
+                  description: "The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped."
+                  type: string
+                  x-struct:
+                  x-validate:
+                shas:
+                  description: "The commits the client can see, nearest first: at most the project's `window_commits` (`getGitHistorySettings`), in one request."
+                  items:
+                    description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                    pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                    type: string
+                    x-struct:
+                    x-validate:
+                  type: array
+                  x-struct:
+                  x-validate:
+              required:
+                - repository_url
+                - shas
+              title: MissingGitHistoryRequest
+              type: object
+              x-struct:
+              x-validate:
+        description: The commits to check
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  missing_commits:
+                    items:
+                      description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                      pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  missing_files:
+                    description: "`files_sha` with its bases and upload URL when the server lacks its files; empty when it has them, when no `files_sha` was given, or when the project doesn't measure coverage."
+                    items:
+                      properties:
+                        bases:
+                          description: Commits to diff from, nearest first.
+                          items:
+                            description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                            pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                            type: string
+                            x-struct:
+                            x-validate:
+                          type: array
+                          x-struct:
+                          x-validate:
+                        sha:
+                          description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                          pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                          type: string
+                          x-struct:
+                          x-validate:
+                        storage_key:
+                          description: The key to send with `uploadGitHistory`.
+                          type: string
+                          x-struct:
+                          x-validate:
+                        upload_url:
+                          description: A short-lived URL to PUT the upload to.
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - sha
+                        - bases
+                        - storage_key
+                        - upload_url
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  pending_files:
+                    description: '`files_sha` when the server is still writing the files uploaded for it: not missing, but not readable yet.'
+                    items:
+                      description: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                      pattern: ^[0-9a-f]{40}([0-9a-f]{24})?$
+                      type: string
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - missing_commits
+                  - missing_files
+                title: MissingGitHistoryResponse
+                type: object
+                x-struct:
+                x-validate:
+          description: What the server lacks
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The repository URL names no repository
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: You need to be authenticated to access this resource
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The authenticated subject is not authorized to perform this action
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The project was not found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: More commits than the project's window_commits
+      summary: Find which commits and which commit files the server lacks, in one request.
       tags:
         - Tests
   /api/projects/{account_handle}/{project_handle}/bazel/cache-events:

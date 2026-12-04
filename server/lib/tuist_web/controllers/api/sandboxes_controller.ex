@@ -30,6 +30,7 @@ defmodule TuistWeb.API.SandboxesController do
   @member_actions [
     :index,
     :analytics,
+    :show_settings,
     :create,
     :show,
     :exec,
@@ -82,6 +83,7 @@ defmodule TuistWeb.API.SandboxesController do
     :not_connected,
     :sandbox_concurrency_limit,
     :sandbox_macos_concurrency_limit,
+    :sandbox_member_concurrency_limit,
     :sandbox_account_busy,
     :locked
   ]
@@ -590,6 +592,38 @@ defmodule TuistWeb.API.SandboxesController do
 
   def analytics(%{assigns: %{selected_account: account}} = conn, params),
     do: respond(conn, Query.run(:analytics, account, string_keys(params)))
+
+  operation(:show_settings,
+    summary: "Get the account's sandbox settings.",
+    description: "The per-member limit on running sandboxes. Requires an account member.",
+    operation_id: "getSandboxSettings",
+    parameters: SandboxSchemas.parameters(:settings),
+    responses: Map.put(@error_responses, :ok, {"Sandbox settings", "application/json", SandboxSchemas.settings()})
+  )
+
+  def show_settings(%{assigns: %{selected_account: account}} = conn, _params),
+    do: respond(conn, Query.run(:settings, account, %{}))
+
+  operation(:update_settings,
+    summary: "Update the account's sandbox settings.",
+    description:
+      "Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.",
+    operation_id: "updateSandboxSettings",
+    parameters: [account_handle: [in: :path, type: :string, required: true]],
+    request_body:
+      {"Settings", "application/json",
+       %{SandboxSchemas.inputs(:update_settings) | title: "UpdateSandboxSettings"}
+       |> Map.update!(:properties, &Map.delete(&1, :account_handle))
+       |> Map.update!(:required, &List.delete(&1, :account_handle)), required: true},
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Sandbox settings", "application/json", SandboxSchemas.settings()},
+        bad_request: {"Invalid settings", "application/json", Error}
+      })
+  )
+
+  def update_settings(%{assigns: %{selected_account: account}, body_params: body} = conn, _params),
+    do: respond(conn, Query.run(:update_settings, account, string_keys(body)))
 
   operation(:create,
     summary: "Create a sandbox.",

@@ -2017,4 +2017,38 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> json_response(:bad_request)
     end
   end
+
+  describe "sandbox settings" do
+    test "members read them, admins change them, and invalid settings change nothing", %{conn: conn} do
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+      account = organization.account
+      member = AccountsFixtures.user_fixture(preload: [:account])
+      :ok = Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+      path = ~p"/api/accounts/#{account.name}/sandboxes/settings"
+      as = fn user -> Authentication.put_current_user(conn, user) end
+
+      assert %{"member_limit_enabled" => false, "running_sandboxes_per_member" => nil} =
+               member |> as.() |> get(path) |> json_response(:ok)
+
+      member |> as.() |> patch(path, %{member_limit_enabled: true}) |> json_response(:forbidden)
+
+      token = token_conn(account, ["account:sandboxes:write"])
+      assert %{"member_limit_enabled" => false} = token |> get(path) |> json_response(:ok)
+      token |> patch(path, %{member_limit_enabled: true}) |> json_response(:forbidden)
+
+      assert %{"code" => "invalid_input", "message" => "running_sandboxes_per_member is required while the limit is on"} =
+               admin |> as.() |> patch(path, %{member_limit_enabled: true}) |> json_response(:bad_request)
+
+      assert %{"member_limit_enabled" => true, "running_sandboxes_per_member" => 2} =
+               admin
+               |> as.()
+               |> patch(path, %{member_limit_enabled: true, running_sandboxes_per_member: 2})
+               |> json_response(:ok)
+
+      # Only the fields given change.
+      assert %{"member_limit_enabled" => false, "running_sandboxes_per_member" => 2} =
+               admin |> as.() |> patch(path, %{member_limit_enabled: false}) |> json_response(:ok)
+    end
+  end
 end

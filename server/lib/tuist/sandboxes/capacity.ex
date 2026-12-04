@@ -1468,7 +1468,12 @@ defmodule Tuist.Sandboxes.Capacity do
             admitted(sandbox)
 
           {:error, reason}
-          when reason in [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit, :sandbox_account_busy] ->
+          when reason in [
+                 :sandbox_concurrency_limit,
+                 :sandbox_macos_concurrency_limit,
+                 :sandbox_member_concurrency_limit,
+                 :sandbox_account_busy
+               ] ->
             {:error, reason}
 
           _no_room ->

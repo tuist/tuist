@@ -27,6 +27,18 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/metadata/limits`.
     /// - Remark: Generated from `#/paths//api/metadata/limits/get(getCustomMetadataLimits)`.
     func getCustomMetadataLimits(_ input: Operations.getCustomMetadataLimits.Input) async throws -> Operations.getCustomMetadataLimits.Output
+    /// List the account's cloud simulators.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)`.
+    func listSimulators(_ input: Operations.listSimulators.Input) async throws -> Operations.listSimulators.Output
+    /// Create a cloud simulator.
+    ///
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
+    func createSimulator(_ input: Operations.createSimulator.Input) async throws -> Operations.createSimulator.Output
     /// Get account or volume storage, activity and trends for a time range.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/volumes/analytics`.
@@ -73,13 +85,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect/get(connectSandboxPort)`.
     func connectSandboxPort(_ input: Operations.connectSandboxPort.Input) async throws -> Operations.connectSandboxPort.Output
-    /// Forward connections from a port in a sandbox back to the caller.
-    ///
-    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)`.
-    func listenSandboxPort(_ input: Operations.listenSandboxPort.Input) async throws -> Operations.listenSandboxPort.Output
     /// Get a runner job.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/jobs/{workflow_job_id}`.
@@ -607,6 +612,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/pulse/errors/issues/{fingerprint}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/pulse/errors/issues/{fingerprint}/get(getPulseErrorIssue)`.
     func getPulseErrorIssue(_ input: Operations.getPulseErrorIssue.Input) async throws -> Operations.getPulseErrorIssue.Output
+    /// Forward connections from a port in a sandbox back to the caller.
+    ///
+    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)`.
+    func listenSandboxPort(_ input: Operations.listenSandboxPort.Input) async throws -> Operations.listenSandboxPort.Output
     /// List cacheable tasks for a given build.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/xcode/builds/{build_id}/cache-tasks`.
@@ -675,6 +687,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/gradle/builds/metrics`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/gradle/builds/metrics/get(gradleBuildMetrics)`.
     func gradleBuildMetrics(_ input: Operations.gradleBuildMetrics.Input) async throws -> Operations.gradleBuildMetrics.Output
+    /// Store a commit's files from an upload.
+    ///
+    /// Stores the files of a commit from the upload `findMissingCommitFiles` gave a URL for: `git diff --raw -z --no-renames --no-abbrev <base_sha> <sha>` against one of the offered bases, or, without `base_sha`, `git ls-tree -r -z --full-tree <sha>`, raw-DEFLATE compressed. `written` means the commit's files are known; `queued` that a job finishes writing them; `rejected` that the diff no longer applies to the base's files, and the client uploads the tree instead.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history/files`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/post(uploadCommitFiles)`.
+    func uploadCommitFiles(_ input: Operations.uploadCommitFiles.Input) async throws -> Operations.uploadCommitFiles.Output
     /// Get one remote action of a Bazel invocation.
     ///
     /// Returns the action's command, environment, platform, worker, exit code, the start of its standard output and error, output paths and phase timings.
@@ -1141,6 +1160,11 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/webhooks`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/get(listWebhookEndpoints)`.
     func listWebhookEndpoints(_ input: Operations.listWebhookEndpoints.Input) async throws -> Operations.listWebhookEndpoints.Output
+    /// Delete a cloud simulator.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)`.
+    func deleteSimulator(_ input: Operations.deleteSimulator.Input) async throws -> Operations.deleteSimulator.Output
     /// Updates an AI provider
     ///
     /// A new key replaces the old one for every model using the provider. Linked Claude organizations can't be edited.
@@ -1297,6 +1321,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/cache/multipart/generate-url`.
     /// - Remark: Generated from `#/paths//api/cache/multipart/generate-url/post(generateCacheArtifactMultipartUploadURL)`.
     func generateCacheArtifactMultipartUploadURL(_ input: Operations.generateCacheArtifactMultipartUploadURL.Input) async throws -> Operations.generateCacheArtifactMultipartUploadURL.Output
+    /// Create a runner VNC session.
+    ///
+    /// Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
+    ///
+    /// - Remark: HTTP `POST /api/runners/interactive/vnc`.
+    /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)`.
+    func createRunnerVNCSession(_ input: Operations.createRunnerVNCSession.Input) async throws -> Operations.createRunnerVNCSession.Output
     /// List the machine shapes and Xcode versions runner profiles can use.
     ///
     /// Shapes are the vcpus and memory_gb pairs available per platform. Xcode versions apply to macOS profiles. Entries marked default are what the default profiles use.
@@ -1332,13 +1363,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/runs/{run_id}/complete`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/runs/{run_id}/complete/post(completeAnalyticsArtifactMultipartUploadProject)`.
     func completeAnalyticsArtifactMultipartUploadProject(_ input: Operations.completeAnalyticsArtifactMultipartUploadProject.Input) async throws -> Operations.completeAnalyticsArtifactMultipartUploadProject.Output
-    /// Create a runner VNC session.
-    ///
-    /// Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
-    ///
-    /// - Remark: HTTP `POST /api/runners/interactive/vnc`.
-    /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)`.
-    func createRunnerVNCSession(_ input: Operations.createRunnerVNCSession.Input) async throws -> Operations.createRunnerVNCSession.Output
     /// Create a runner shell session.
     ///
     /// Creates an interactive shell session for a running runner job.
@@ -1511,6 +1535,20 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/targets`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/targets/get(listTestTargets)`.
     func listTestTargets(_ input: Operations.listTestTargets.Input) async throws -> Operations.listTestTargets.Output
+    /// Get the account's sandbox settings.
+    ///
+    /// The per-member limit on running sandboxes. Requires an account member.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)`.
+    func getSandboxSettings(_ input: Operations.getSandboxSettings.Input) async throws -> Operations.getSandboxSettings.Output
+    /// Update the account's sandbox settings.
+    ///
+    /// Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)`.
+    func updateSandboxSettings(_ input: Operations.updateSandboxSettings.Input) async throws -> Operations.updateSandboxSettings.Output
     /// List generations associated with a given project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/generations`.
@@ -1583,6 +1621,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/{webhook_endpoint_id}/get(getWebhookEndpoint)`.
     func getWebhookEndpoint(_ input: Operations.getWebhookEndpoint.Input) async throws -> Operations.getWebhookEndpoint.Output
+    /// Find which commits' files the server lacks, and where to upload them.
+    ///
+    /// Given commit SHAs, returns the ones whose files the server doesn't know, each with the commits it may upload them as a diff from (`bases`, nearest first: commits whose files it knows) and a short-lived URL to PUT the upload to. The client diffs against the base it has that changes the fewest files, or lists the whole tree when it has none, uploads Git's output raw-DEFLATE compressed, and finishes with `uploadCommitFiles`. Replaces `findMissingCommitListings` and `uploadCommitListing`, without a file limit.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/post(findMissingCommitFiles)`.
+    func findMissingCommitFiles(_ input: Operations.findMissingCommitFiles.Input) async throws -> Operations.findMissingCommitFiles.Output
     /// Updates a task route
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/ai/task-routes/{id}`.
@@ -1621,6 +1666,20 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/settings`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/settings/get(getCoverageSettings)`.
     func getCoverageSettings(_ input: Operations.getCoverageSettings.Input) async throws -> Operations.getCoverageSettings.Output
+    /// Upload commits, branch heads and a commit's files, in one request.
+    ///
+    /// `uploadCommits` and `uploadCommitFiles` in one request. The commits and branch heads are stored first, so the commit whose files follow has its place in the graph. `files` names the upload `findMissingGitHistory` gave a URL for: `git diff --raw -z --no-renames --no-abbrev <base_sha> <sha>` against one of the offered bases, or, without `base_sha`, `git ls-tree -r -z --full-tree <sha>`, raw-DEFLATE compressed. `files_status` is `written` when the commit's files are known, `queued` when a job finishes writing them, `rejected` when the diff no longer applies to the base's files (upload the tree instead), and `invalid` when the upload can't be read; it's absent without `files` or for a project that doesn't measure coverage. The commits are stored whatever becomes of the files.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/post(uploadGitHistory)`.
+    func uploadGitHistory(_ input: Operations.uploadGitHistory.Input) async throws -> Operations.uploadGitHistory.Output
+    /// Find which commits and which commit files the server lacks, in one request.
+    ///
+    /// `findMissingCommits` and `findMissingCommitFiles` in one request: the SHAs among `shas` the repository's commit graph lacks and, when `files_sha` is given and the project measures coverage, whether the server lacks that commit's files, with the commits it may upload them as a diff from and a short-lived URL to PUT the upload to. The bases are found from the graph and, for a commit whose parents the graph doesn't have yet, among the known commits of `shas`, which the client lists nearest first. Finish with `uploadGitHistory`.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history/missing`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/missing/post(findMissingGitHistory)`.
+    func findMissingGitHistory(_ input: Operations.findMissingGitHistory.Input) async throws -> Operations.findMissingGitHistory.Output
     /// List Bazel remote-cache events for a project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bazel/cache-events`.
@@ -1868,6 +1927,36 @@ extension APIProtocol {
     public func getCustomMetadataLimits(headers: Operations.getCustomMetadataLimits.Input.Headers = .init()) async throws -> Operations.getCustomMetadataLimits.Output {
         try await getCustomMetadataLimits(Operations.getCustomMetadataLimits.Input(headers: headers))
     }
+    /// List the account's cloud simulators.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)`.
+    public func listSimulators(
+        path: Operations.listSimulators.Input.Path,
+        headers: Operations.listSimulators.Input.Headers = .init()
+    ) async throws -> Operations.listSimulators.Output {
+        try await listSimulators(Operations.listSimulators.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Create a cloud simulator.
+    ///
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
+    public func createSimulator(
+        path: Operations.createSimulator.Input.Path,
+        headers: Operations.createSimulator.Input.Headers = .init(),
+        body: Operations.createSimulator.Input.Body? = nil
+    ) async throws -> Operations.createSimulator.Output {
+        try await createSimulator(Operations.createSimulator.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Get account or volume storage, activity and trends for a time range.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/volumes/analytics`.
@@ -1977,21 +2066,6 @@ extension APIProtocol {
         try await connectSandboxPort(Operations.connectSandboxPort.Input(
             path: path,
             query: query,
-            headers: headers
-        ))
-    }
-    /// Forward connections from a port in a sandbox back to the caller.
-    ///
-    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)`.
-    public func listenSandboxPort(
-        path: Operations.listenSandboxPort.Input.Path,
-        headers: Operations.listenSandboxPort.Input.Headers = .init()
-    ) async throws -> Operations.listenSandboxPort.Output {
-        try await listenSandboxPort(Operations.listenSandboxPort.Input(
-            path: path,
             headers: headers
         ))
     }
@@ -3282,6 +3356,21 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Forward connections from a port in a sandbox back to the caller.
+    ///
+    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)`.
+    public func listenSandboxPort(
+        path: Operations.listenSandboxPort.Input.Path,
+        headers: Operations.listenSandboxPort.Input.Headers = .init()
+    ) async throws -> Operations.listenSandboxPort.Output {
+        try await listenSandboxPort(Operations.listenSandboxPort.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// List cacheable tasks for a given build.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/xcode/builds/{build_id}/cache-tasks`.
@@ -3444,6 +3533,23 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// Store a commit's files from an upload.
+    ///
+    /// Stores the files of a commit from the upload `findMissingCommitFiles` gave a URL for: `git diff --raw -z --no-renames --no-abbrev <base_sha> <sha>` against one of the offered bases, or, without `base_sha`, `git ls-tree -r -z --full-tree <sha>`, raw-DEFLATE compressed. `written` means the commit's files are known; `queued` that a job finishes writing them; `rejected` that the diff no longer applies to the base's files, and the client uploads the tree instead.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history/files`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/post(uploadCommitFiles)`.
+    public func uploadCommitFiles(
+        path: Operations.uploadCommitFiles.Input.Path,
+        headers: Operations.uploadCommitFiles.Input.Headers = .init(),
+        body: Operations.uploadCommitFiles.Input.Body? = nil
+    ) async throws -> Operations.uploadCommitFiles.Output {
+        try await uploadCommitFiles(Operations.uploadCommitFiles.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Get one remote action of a Bazel invocation.
@@ -4582,6 +4688,19 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Delete a cloud simulator.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)`.
+    public func deleteSimulator(
+        path: Operations.deleteSimulator.Input.Path,
+        headers: Operations.deleteSimulator.Input.Headers = .init()
+    ) async throws -> Operations.deleteSimulator.Output {
+        try await deleteSimulator(Operations.deleteSimulator.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Updates an AI provider
     ///
     /// A new key replaces the old one for every model using the provider. Linked Claude organizations can't be edited.
@@ -4972,6 +5091,21 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Create a runner VNC session.
+    ///
+    /// Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
+    ///
+    /// - Remark: HTTP `POST /api/runners/interactive/vnc`.
+    /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)`.
+    public func createRunnerVNCSession(
+        query: Operations.createRunnerVNCSession.Input.Query,
+        headers: Operations.createRunnerVNCSession.Input.Headers = .init()
+    ) async throws -> Operations.createRunnerVNCSession.Output {
+        try await createRunnerVNCSession(Operations.createRunnerVNCSession.Input(
+            query: query,
+            headers: headers
+        ))
+    }
     /// List the machine shapes and Xcode versions runner profiles can use.
     ///
     /// Shapes are the vcpus and memory_gb pairs available per platform. Xcode versions apply to macOS profiles. Entries marked default are what the default profiles use.
@@ -5049,21 +5183,6 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
-        ))
-    }
-    /// Create a runner VNC session.
-    ///
-    /// Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
-    ///
-    /// - Remark: HTTP `POST /api/runners/interactive/vnc`.
-    /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)`.
-    public func createRunnerVNCSession(
-        query: Operations.createRunnerVNCSession.Input.Query,
-        headers: Operations.createRunnerVNCSession.Input.Headers = .init()
-    ) async throws -> Operations.createRunnerVNCSession.Output {
-        try await createRunnerVNCSession(Operations.createRunnerVNCSession.Input(
-            query: query,
-            headers: headers
         ))
     }
     /// Create a runner shell session.
@@ -5478,6 +5597,38 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Get the account's sandbox settings.
+    ///
+    /// The per-member limit on running sandboxes. Requires an account member.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)`.
+    public func getSandboxSettings(
+        path: Operations.getSandboxSettings.Input.Path,
+        headers: Operations.getSandboxSettings.Input.Headers = .init()
+    ) async throws -> Operations.getSandboxSettings.Output {
+        try await getSandboxSettings(Operations.getSandboxSettings.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Update the account's sandbox settings.
+    ///
+    /// Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)`.
+    public func updateSandboxSettings(
+        path: Operations.updateSandboxSettings.Input.Path,
+        headers: Operations.updateSandboxSettings.Input.Headers = .init(),
+        body: Operations.updateSandboxSettings.Input.Body
+    ) async throws -> Operations.updateSandboxSettings.Output {
+        try await updateSandboxSettings(Operations.updateSandboxSettings.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// List generations associated with a given project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/generations`.
@@ -5652,6 +5803,23 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Find which commits' files the server lacks, and where to upload them.
+    ///
+    /// Given commit SHAs, returns the ones whose files the server doesn't know, each with the commits it may upload them as a diff from (`bases`, nearest first: commits whose files it knows) and a short-lived URL to PUT the upload to. The client diffs against the base it has that changes the fewest files, or lists the whole tree when it has none, uploads Git's output raw-DEFLATE compressed, and finishes with `uploadCommitFiles`. Replaces `findMissingCommitListings` and `uploadCommitListing`, without a file limit.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/post(findMissingCommitFiles)`.
+    public func findMissingCommitFiles(
+        path: Operations.findMissingCommitFiles.Input.Path,
+        headers: Operations.findMissingCommitFiles.Input.Headers = .init(),
+        body: Operations.findMissingCommitFiles.Input.Body? = nil
+    ) async throws -> Operations.findMissingCommitFiles.Output {
+        try await findMissingCommitFiles(Operations.findMissingCommitFiles.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Updates a task route
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/ai/task-routes/{id}`.
@@ -5744,6 +5912,40 @@ extension APIProtocol {
         try await getCoverageSettings(Operations.getCoverageSettings.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Upload commits, branch heads and a commit's files, in one request.
+    ///
+    /// `uploadCommits` and `uploadCommitFiles` in one request. The commits and branch heads are stored first, so the commit whose files follow has its place in the graph. `files` names the upload `findMissingGitHistory` gave a URL for: `git diff --raw -z --no-renames --no-abbrev <base_sha> <sha>` against one of the offered bases, or, without `base_sha`, `git ls-tree -r -z --full-tree <sha>`, raw-DEFLATE compressed. `files_status` is `written` when the commit's files are known, `queued` when a job finishes writing them, `rejected` when the diff no longer applies to the base's files (upload the tree instead), and `invalid` when the upload can't be read; it's absent without `files` or for a project that doesn't measure coverage. The commits are stored whatever becomes of the files.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/post(uploadGitHistory)`.
+    public func uploadGitHistory(
+        path: Operations.uploadGitHistory.Input.Path,
+        headers: Operations.uploadGitHistory.Input.Headers = .init(),
+        body: Operations.uploadGitHistory.Input.Body? = nil
+    ) async throws -> Operations.uploadGitHistory.Output {
+        try await uploadGitHistory(Operations.uploadGitHistory.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Find which commits and which commit files the server lacks, in one request.
+    ///
+    /// `findMissingCommits` and `findMissingCommitFiles` in one request: the SHAs among `shas` the repository's commit graph lacks and, when `files_sha` is given and the project measures coverage, whether the server lacks that commit's files, with the commits it may upload them as a diff from and a short-lived URL to PUT the upload to. The bases are found from the graph and, for a commit whose parents the graph doesn't have yet, among the known commits of `shas`, which the client lists nearest first. Finish with `uploadGitHistory`.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history/missing`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/missing/post(findMissingGitHistory)`.
+    public func findMissingGitHistory(
+        path: Operations.findMissingGitHistory.Input.Path,
+        headers: Operations.findMissingGitHistory.Input.Headers = .init(),
+        body: Operations.findMissingGitHistory.Input.Body? = nil
+    ) async throws -> Operations.findMissingGitHistory.Output {
+        try await findMissingGitHistory(Operations.findMissingGitHistory.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// List Bazel remote-cache events for a project.
@@ -12719,6 +12921,33 @@ public enum Components {
                 ])
             }
         }
+        /// - Remark: Generated from `#/components/schemas/TestImpactDiffRequired`.
+        public struct TestImpactDiffRequired: Codable, Hashable, Sendable {
+            /// The baseline to diff the checkout against.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TestImpactDiffRequired/baseline_sha`.
+            public var baseline_sha: Swift.String
+            /// `diff_required`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/TestImpactDiffRequired/reason`.
+            public var reason: Swift.String
+            /// Creates a new `TestImpactDiffRequired`.
+            ///
+            /// - Parameters:
+            ///   - baseline_sha: The baseline to diff the checkout against.
+            ///   - reason: `diff_required`.
+            public init(
+                baseline_sha: Swift.String,
+                reason: Swift.String
+            ) {
+                self.baseline_sha = baseline_sha
+                self.reason = reason
+            }
+            public enum CodingKeys: String, CodingKey {
+                case baseline_sha
+                case reason
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/BazelBuildStepDetail`.
         public struct BazelBuildStepDetail: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/BazelBuildStepDetail/category`.
@@ -15466,6 +15695,50 @@ public enum Components {
                 case strategy
             }
         }
+        /// The account's sandbox settings.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SandboxSettings`.
+        public struct SandboxSettings: Codable, Hashable, Sendable {
+            /// Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSettings/member_limit_enabled`.
+            public var member_limit_enabled: Swift.Bool
+            /// How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSettings/running_sandboxes_per_member`.
+            public var running_sandboxes_per_member: Swift.Int?
+            /// Creates a new `SandboxSettings`.
+            ///
+            /// - Parameters:
+            ///   - member_limit_enabled: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
+            ///   - running_sandboxes_per_member: How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
+            public init(
+                member_limit_enabled: Swift.Bool,
+                running_sandboxes_per_member: Swift.Int? = nil
+            ) {
+                self.member_limit_enabled = member_limit_enabled
+                self.running_sandboxes_per_member = running_sandboxes_per_member
+            }
+            public enum CodingKeys: String, CodingKey {
+                case member_limit_enabled
+                case running_sandboxes_per_member
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.member_limit_enabled = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .member_limit_enabled
+                )
+                self.running_sandboxes_per_member = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .running_sandboxes_per_member
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "member_limit_enabled",
+                    "running_sandboxes_per_member"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/NotificationEvents`.
         public struct NotificationEvents: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NotificationEvents/eventsPayload`.
@@ -17951,6 +18224,39 @@ public enum Components {
                 ])
             }
         }
+        /// - Remark: Generated from `#/components/schemas/MissingCommitFilesRequest`.
+        public struct MissingCommitFilesRequest: Codable, Hashable, Sendable {
+            /// The parents of the commits, for one the graph doesn't have yet.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MissingCommitFilesRequest/parent_shas`.
+            public var parent_shas: [Swift.String]?
+            /// The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MissingCommitFilesRequest/repository_url`.
+            public var repository_url: Swift.String
+            /// - Remark: Generated from `#/components/schemas/MissingCommitFilesRequest/shas`.
+            public var shas: [Swift.String]
+            /// Creates a new `MissingCommitFilesRequest`.
+            ///
+            /// - Parameters:
+            ///   - parent_shas: The parents of the commits, for one the graph doesn't have yet.
+            ///   - repository_url: The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+            ///   - shas:
+            public init(
+                parent_shas: [Swift.String]? = nil,
+                repository_url: Swift.String,
+                shas: [Swift.String]
+            ) {
+                self.parent_shas = parent_shas
+                self.repository_url = repository_url
+                self.shas = shas
+            }
+            public enum CodingKeys: String, CodingKey {
+                case parent_shas
+                case repository_url
+                case shas
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SendSandboxAgentSessionMessage`.
         public struct SendSandboxAgentSessionMessage: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SendSandboxAgentSessionMessage/text`.
@@ -18059,6 +18365,49 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case pagination_metadata
                 case test_case_runs
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/MissingGitHistoryRequest`.
+        public struct MissingGitHistoryRequest: Codable, Hashable, Sendable {
+            /// The commit whose files the client would upload: the checkout's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MissingGitHistoryRequest/files_sha`.
+            public var files_sha: Swift.String?
+            /// The parents of `files_sha`, for a commit the graph doesn't have yet.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MissingGitHistoryRequest/parent_shas`.
+            public var parent_shas: [Swift.String]?
+            /// The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MissingGitHistoryRequest/repository_url`.
+            public var repository_url: Swift.String
+            /// The commits the client can see, nearest first: at most the project's `window_commits` (`getGitHistorySettings`), in one request.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MissingGitHistoryRequest/shas`.
+            public var shas: [Swift.String]
+            /// Creates a new `MissingGitHistoryRequest`.
+            ///
+            /// - Parameters:
+            ///   - files_sha: The commit whose files the client would upload: the checkout's.
+            ///   - parent_shas: The parents of `files_sha`, for a commit the graph doesn't have yet.
+            ///   - repository_url: The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+            ///   - shas: The commits the client can see, nearest first: at most the project's `window_commits` (`getGitHistorySettings`), in one request.
+            public init(
+                files_sha: Swift.String? = nil,
+                parent_shas: [Swift.String]? = nil,
+                repository_url: Swift.String,
+                shas: [Swift.String]
+            ) {
+                self.files_sha = files_sha
+                self.parent_shas = parent_shas
+                self.repository_url = repository_url
+                self.shas = shas
+            }
+            public enum CodingKeys: String, CodingKey {
+                case files_sha
+                case parent_shas
+                case repository_url
+                case shas
             }
         }
         /// - Remark: Generated from `#/components/schemas/RunnerVolume`.
@@ -21848,6 +22197,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/Coverage/partial`.
             public var partial: Swift.Bool
+            /// The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. Absent or empty means the whole repository.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Coverage/paths`.
+            public var paths: [Swift.String]?
             /// The platform the tests ran on, from the destination the client resolved, such as `ios` or `macos`. Coverage-based test selection only picks a baseline whose runs tested the same platform. Absent where the build system has none.
             ///
             /// - Remark: Generated from `#/components/schemas/Coverage/platform`.
@@ -21869,6 +22222,7 @@ public enum Components {
             /// - Parameters:
             ///   - files:
             ///   - partial: Whether the run left tests out on purpose (filters, selective testing), so its coverage describes only the tests that ran.
+            ///   - paths: The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. Absent or empty means the whole repository.
             ///   - platform: The platform the tests ran on, from the destination the client resolved, such as `ios` or `macos`. Coverage-based test selection only picks a baseline whose runs tested the same platform. Absent where the build system has none.
             ///   - storage_key: The storage key `createCoverageUpload` returned for this run's id, once the client PUT the compressed coverage there; sent instead of `files` when the coverage is too large to send inline.
             ///   - tool: The tool that measured the coverage, such as `cover` for Mix or `llvm-cov` (`xccov` from older clients) for Xcode.
@@ -21876,6 +22230,7 @@ public enum Components {
             public init(
                 files: Components.Schemas.Coverage.filesPayload? = nil,
                 partial: Swift.Bool,
+                paths: [Swift.String]? = nil,
                 platform: Swift.String? = nil,
                 storage_key: Swift.String? = nil,
                 tool: Swift.String,
@@ -21883,6 +22238,7 @@ public enum Components {
             ) {
                 self.files = files
                 self.partial = partial
+                self.paths = paths
                 self.platform = platform
                 self.storage_key = storage_key
                 self.tool = tool
@@ -21891,6 +22247,7 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case files
                 case partial
+                case paths
                 case platform
                 case storage_key
                 case tool
@@ -22727,6 +23084,31 @@ public enum Components {
                 case websocket_protocol
                 case websocket_url
                 case workflow_job_id
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UploadGitHistoryResponse`.
+        public struct UploadGitHistoryResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryResponse/files_reason`.
+            public var files_reason: Swift.String?
+            /// `written`, `queued`, `rejected` or `invalid`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryResponse/files_status`.
+            public var files_status: Swift.String?
+            /// Creates a new `UploadGitHistoryResponse`.
+            ///
+            /// - Parameters:
+            ///   - files_reason:
+            ///   - files_status: `written`, `queued`, `rejected` or `invalid`.
+            public init(
+                files_reason: Swift.String? = nil,
+                files_status: Swift.String? = nil
+            ) {
+                self.files_reason = files_reason
+                self.files_status = files_status
+            }
+            public enum CodingKeys: String, CodingKey {
+                case files_reason
+                case files_status
             }
         }
         /// The URL to upload an artifact.
@@ -23908,6 +24290,171 @@ public enum Components {
                 case repository_url
             }
         }
+        /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest`.
+        public struct UploadGitHistoryRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/branch_headsPayload`.
+            public struct branch_headsPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/branch_headsPayload/branch`.
+                public var branch: Swift.String
+                /// When the client saw the branch at that commit. An observation older than the one that last moved the branch leaves it where it is. The server's time when absent.
+                ///
+                /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/branch_headsPayload/observed_at`.
+                public var observed_at: Foundation.Date?
+                /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                ///
+                /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/branch_headsPayload/sha`.
+                public var sha: Swift.String
+                /// Creates a new `branch_headsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - branch:
+                ///   - observed_at: When the client saw the branch at that commit. An observation older than the one that last moved the branch leaves it where it is. The server's time when absent.
+                ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                public init(
+                    branch: Swift.String,
+                    observed_at: Foundation.Date? = nil,
+                    sha: Swift.String
+                ) {
+                    self.branch = branch
+                    self.observed_at = observed_at
+                    self.sha = sha
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case branch
+                    case observed_at
+                    case sha
+                }
+            }
+            /// The newest commit the client saw on each branch.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/branch_heads`.
+            public typealias branch_headsPayload = [Components.Schemas.UploadGitHistoryRequest.branch_headsPayloadPayload]
+            /// The newest commit the client saw on each branch.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/branch_heads`.
+            public var branch_heads: Components.Schemas.UploadGitHistoryRequest.branch_headsPayload?
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/commitsPayload`.
+            public struct commitsPayloadPayload: Codable, Hashable, Sendable {
+                /// The committer date.
+                ///
+                /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/commitsPayload/committed_at`.
+                public var committed_at: Foundation.Date
+                /// The parent SHAs, first parent first.
+                ///
+                /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/commitsPayload/parents`.
+                public var parents: [Swift.String]
+                /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                ///
+                /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/commitsPayload/sha`.
+                public var sha: Swift.String
+                /// Creates a new `commitsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - committed_at: The committer date.
+                ///   - parents: The parent SHAs, first parent first.
+                ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                public init(
+                    committed_at: Foundation.Date,
+                    parents: [Swift.String],
+                    sha: Swift.String
+                ) {
+                    self.committed_at = committed_at
+                    self.parents = parents
+                    self.sha = sha
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case committed_at
+                    case parents
+                    case sha
+                }
+            }
+            /// At most the project's `window_commits`, in one request.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/commits`.
+            public typealias commitsPayload = [Components.Schemas.UploadGitHistoryRequest.commitsPayloadPayload]
+            /// At most the project's `window_commits`, in one request.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/commits`.
+            public var commits: Components.Schemas.UploadGitHistoryRequest.commitsPayload
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/files`.
+            public struct filesPayload: Codable, Hashable, Sendable {
+                /// The commit the upload is a diff from; absent for a whole tree.
+                ///
+                /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/files/base_sha`.
+                public var base_sha: Swift.String?
+                /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                ///
+                /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/files/sha`.
+                public var sha: Swift.String
+                /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/files/storage_key`.
+                public var storage_key: Swift.String
+                /// Creates a new `filesPayload`.
+                ///
+                /// - Parameters:
+                ///   - base_sha: The commit the upload is a diff from; absent for a whole tree.
+                ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                ///   - storage_key:
+                public init(
+                    base_sha: Swift.String? = nil,
+                    sha: Swift.String,
+                    storage_key: Swift.String
+                ) {
+                    self.base_sha = base_sha
+                    self.sha = sha
+                    self.storage_key = storage_key
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case base_sha
+                    case sha
+                    case storage_key
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/files`.
+            public var files: Components.Schemas.UploadGitHistoryRequest.filesPayload?
+            /// The repository's Git object format.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/object_format`.
+            @frozen public enum object_formatPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case sha1 = "sha1"
+                case sha256 = "sha256"
+            }
+            /// The repository's Git object format.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/object_format`.
+            public var object_format: Components.Schemas.UploadGitHistoryRequest.object_formatPayload
+            /// The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadGitHistoryRequest/repository_url`.
+            public var repository_url: Swift.String
+            /// Creates a new `UploadGitHistoryRequest`.
+            ///
+            /// - Parameters:
+            ///   - branch_heads: The newest commit the client saw on each branch.
+            ///   - commits: At most the project's `window_commits`, in one request.
+            ///   - files:
+            ///   - object_format: The repository's Git object format.
+            ///   - repository_url: The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+            public init(
+                branch_heads: Components.Schemas.UploadGitHistoryRequest.branch_headsPayload? = nil,
+                commits: Components.Schemas.UploadGitHistoryRequest.commitsPayload,
+                files: Components.Schemas.UploadGitHistoryRequest.filesPayload? = nil,
+                object_format: Components.Schemas.UploadGitHistoryRequest.object_formatPayload,
+                repository_url: Swift.String
+            ) {
+                self.branch_heads = branch_heads
+                self.commits = commits
+                self.files = files
+                self.object_format = object_format
+                self.repository_url = repository_url
+            }
+            public enum CodingKeys: String, CodingKey {
+                case branch_heads
+                case commits
+                case files
+                case object_format
+                case repository_url
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/AccountToken`.
         public struct AccountToken: Codable, Hashable, Sendable {
             /// Whether token has access to all projects.
@@ -25079,6 +25626,76 @@ public enum Components {
                 case targets
                 case xcode_cache_upload_enabled
                 case xcode_version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/MissingCommitFilesResponse`.
+        public struct MissingCommitFilesResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MissingCommitFilesResponse/missingPayload`.
+            public struct missingPayloadPayload: Codable, Hashable, Sendable {
+                /// Commits to diff from, nearest first.
+                ///
+                /// - Remark: Generated from `#/components/schemas/MissingCommitFilesResponse/missingPayload/bases`.
+                public var bases: [Swift.String]
+                /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                ///
+                /// - Remark: Generated from `#/components/schemas/MissingCommitFilesResponse/missingPayload/sha`.
+                public var sha: Swift.String
+                /// The key to send with `uploadCommitFiles`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/MissingCommitFilesResponse/missingPayload/storage_key`.
+                public var storage_key: Swift.String
+                /// A short-lived URL to PUT the upload to.
+                ///
+                /// - Remark: Generated from `#/components/schemas/MissingCommitFilesResponse/missingPayload/upload_url`.
+                public var upload_url: Swift.String
+                /// Creates a new `missingPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - bases: Commits to diff from, nearest first.
+                ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                ///   - storage_key: The key to send with `uploadCommitFiles`.
+                ///   - upload_url: A short-lived URL to PUT the upload to.
+                public init(
+                    bases: [Swift.String],
+                    sha: Swift.String,
+                    storage_key: Swift.String,
+                    upload_url: Swift.String
+                ) {
+                    self.bases = bases
+                    self.sha = sha
+                    self.storage_key = storage_key
+                    self.upload_url = upload_url
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case bases
+                    case sha
+                    case storage_key
+                    case upload_url
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/MissingCommitFilesResponse/missing`.
+            public typealias missingPayload = [Components.Schemas.MissingCommitFilesResponse.missingPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/MissingCommitFilesResponse/missing`.
+            public var missing: Components.Schemas.MissingCommitFilesResponse.missingPayload
+            /// Commits whose uploaded files the server is still writing: not missing, but not readable yet, so neither to upload again nor to rely on.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MissingCommitFilesResponse/pending`.
+            public var pending: [Swift.String]?
+            /// Creates a new `MissingCommitFilesResponse`.
+            ///
+            /// - Parameters:
+            ///   - missing:
+            ///   - pending: Commits whose uploaded files the server is still writing: not missing, but not readable yet, so neither to upload again nor to rely on.
+            public init(
+                missing: Components.Schemas.MissingCommitFilesResponse.missingPayload,
+                pending: [Swift.String]? = nil
+            ) {
+                self.missing = missing
+                self.pending = pending
+            }
+            public enum CodingKeys: String, CodingKey {
+                case missing
+                case pending
             }
         }
         /// - Remark: Generated from `#/components/schemas/BazelBuildStepsList`.
@@ -26762,6 +27379,33 @@ public enum Components {
                 case status
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CreateSimulator`.
+        public struct CreateSimulator: Codable, Hashable, Sendable {
+            /// The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSimulator/device`.
+            public var device: Swift.String
+            /// Creates a new `CreateSimulator`.
+            ///
+            /// - Parameters:
+            ///   - device: The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+            public init(device: Swift.String) {
+                self.device = device
+            }
+            public enum CodingKeys: String, CodingKey {
+                case device
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.device = try container.decode(
+                    Swift.String.self,
+                    forKey: .device
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "device"
+                ])
+            }
+        }
         /// Parameters to upload a single crash report.
         ///
         /// - Remark: Generated from `#/components/schemas/CrashReportParams`.
@@ -26863,6 +27507,48 @@ public enum Components {
                 case baseline_sha
                 case diff_cached
                 case reason
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UpdateSandboxSettings`.
+        public struct UpdateSandboxSettings: Codable, Hashable, Sendable {
+            /// Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxSettings/member_limit_enabled`.
+            public var member_limit_enabled: Swift.Bool?
+            /// How many sandboxes, Linux and macOS together, each member may run at once. null clears it, which needs the limit off. Kept while the limit is off.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxSettings/running_sandboxes_per_member`.
+            public var running_sandboxes_per_member: Swift.Int?
+            /// Creates a new `UpdateSandboxSettings`.
+            ///
+            /// - Parameters:
+            ///   - member_limit_enabled: Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
+            ///   - running_sandboxes_per_member: How many sandboxes, Linux and macOS together, each member may run at once. null clears it, which needs the limit off. Kept while the limit is off.
+            public init(
+                member_limit_enabled: Swift.Bool? = nil,
+                running_sandboxes_per_member: Swift.Int? = nil
+            ) {
+                self.member_limit_enabled = member_limit_enabled
+                self.running_sandboxes_per_member = running_sandboxes_per_member
+            }
+            public enum CodingKeys: String, CodingKey {
+                case member_limit_enabled
+                case running_sandboxes_per_member
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.member_limit_enabled = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .member_limit_enabled
+                )
+                self.running_sandboxes_per_member = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .running_sandboxes_per_member
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "member_limit_enabled",
+                    "running_sandboxes_per_member"
+                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/CargoCrate`.
@@ -28981,6 +29667,86 @@ public enum Components {
             case success = "success"
             case failure = "failure"
         }
+        /// - Remark: Generated from `#/components/schemas/MissingGitHistoryResponse`.
+        public struct MissingGitHistoryResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/MissingGitHistoryResponse/missing_commits`.
+            public var missing_commits: [Swift.String]
+            /// - Remark: Generated from `#/components/schemas/MissingGitHistoryResponse/missing_filesPayload`.
+            public struct missing_filesPayloadPayload: Codable, Hashable, Sendable {
+                /// Commits to diff from, nearest first.
+                ///
+                /// - Remark: Generated from `#/components/schemas/MissingGitHistoryResponse/missing_filesPayload/bases`.
+                public var bases: [Swift.String]
+                /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                ///
+                /// - Remark: Generated from `#/components/schemas/MissingGitHistoryResponse/missing_filesPayload/sha`.
+                public var sha: Swift.String
+                /// The key to send with `uploadGitHistory`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/MissingGitHistoryResponse/missing_filesPayload/storage_key`.
+                public var storage_key: Swift.String
+                /// A short-lived URL to PUT the upload to.
+                ///
+                /// - Remark: Generated from `#/components/schemas/MissingGitHistoryResponse/missing_filesPayload/upload_url`.
+                public var upload_url: Swift.String
+                /// Creates a new `missing_filesPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - bases: Commits to diff from, nearest first.
+                ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                ///   - storage_key: The key to send with `uploadGitHistory`.
+                ///   - upload_url: A short-lived URL to PUT the upload to.
+                public init(
+                    bases: [Swift.String],
+                    sha: Swift.String,
+                    storage_key: Swift.String,
+                    upload_url: Swift.String
+                ) {
+                    self.bases = bases
+                    self.sha = sha
+                    self.storage_key = storage_key
+                    self.upload_url = upload_url
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case bases
+                    case sha
+                    case storage_key
+                    case upload_url
+                }
+            }
+            /// `files_sha` with its bases and upload URL when the server lacks its files; empty when it has them, when no `files_sha` was given, or when the project doesn't measure coverage.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MissingGitHistoryResponse/missing_files`.
+            public typealias missing_filesPayload = [Components.Schemas.MissingGitHistoryResponse.missing_filesPayloadPayload]
+            /// `files_sha` with its bases and upload URL when the server lacks its files; empty when it has them, when no `files_sha` was given, or when the project doesn't measure coverage.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MissingGitHistoryResponse/missing_files`.
+            public var missing_files: Components.Schemas.MissingGitHistoryResponse.missing_filesPayload
+            /// `files_sha` when the server is still writing the files uploaded for it: not missing, but not readable yet.
+            ///
+            /// - Remark: Generated from `#/components/schemas/MissingGitHistoryResponse/pending_files`.
+            public var pending_files: [Swift.String]?
+            /// Creates a new `MissingGitHistoryResponse`.
+            ///
+            /// - Parameters:
+            ///   - missing_commits:
+            ///   - missing_files: `files_sha` with its bases and upload URL when the server lacks its files; empty when it has them, when no `files_sha` was given, or when the project doesn't measure coverage.
+            ///   - pending_files: `files_sha` when the server is still writing the files uploaded for it: not missing, but not readable yet.
+            public init(
+                missing_commits: [Swift.String],
+                missing_files: Components.Schemas.MissingGitHistoryResponse.missing_filesPayload,
+                pending_files: [Swift.String]? = nil
+            ) {
+                self.missing_commits = missing_commits
+                self.missing_files = missing_files
+                self.pending_files = pending_files
+            }
+            public enum CodingKeys: String, CodingKey {
+                case missing_commits
+                case missing_files
+                case pending_files
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SandboxAnalyticsConcurrencyPoint`.
         public struct SandboxAnalyticsConcurrencyPoint: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxAnalyticsConcurrencyPoint/at`.
@@ -29395,6 +30161,47 @@ public enum Components {
                 case executable_lines
                 case files_count
                 case name
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UploadCommitFilesRequest`.
+        public struct UploadCommitFilesRequest: Codable, Hashable, Sendable {
+            /// The commit the upload is a diff from; absent for a whole tree.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadCommitFilesRequest/base_sha`.
+            public var base_sha: Swift.String?
+            /// The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadCommitFilesRequest/repository_url`.
+            public var repository_url: Swift.String
+            /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadCommitFilesRequest/sha`.
+            public var sha: Swift.String
+            /// - Remark: Generated from `#/components/schemas/UploadCommitFilesRequest/storage_key`.
+            public var storage_key: Swift.String
+            /// Creates a new `UploadCommitFilesRequest`.
+            ///
+            /// - Parameters:
+            ///   - base_sha: The commit the upload is a diff from; absent for a whole tree.
+            ///   - repository_url: The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+            ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+            ///   - storage_key:
+            public init(
+                base_sha: Swift.String? = nil,
+                repository_url: Swift.String,
+                sha: Swift.String,
+                storage_key: Swift.String
+            ) {
+                self.base_sha = base_sha
+                self.repository_url = repository_url
+                self.sha = sha
+                self.storage_key = storage_key
+            }
+            public enum CodingKeys: String, CodingKey {
+                case base_sha
+                case repository_url
+                case sha
+                case storage_key
             }
         }
         /// - Remark: Generated from `#/components/schemas/SandboxPagination`.
@@ -30204,6 +31011,31 @@ public enum Components {
                     "queued",
                     "running"
                 ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UploadCommitFilesResponse`.
+        public struct UploadCommitFilesResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UploadCommitFilesResponse/reason`.
+            public var reason: Swift.String?
+            /// `written`, `queued` or `rejected`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UploadCommitFilesResponse/status`.
+            public var status: Swift.String
+            /// Creates a new `UploadCommitFilesResponse`.
+            ///
+            /// - Parameters:
+            ///   - reason:
+            ///   - status: `written`, `queued` or `rejected`.
+            public init(
+                reason: Swift.String? = nil,
+                status: Swift.String
+            ) {
+                self.reason = reason
+                self.status = status
+            }
+            public enum CodingKeys: String, CodingKey {
+                case reason
+                case status
             }
         }
         /// The maximum number of builds to return in a single page.
@@ -31752,6 +32584,129 @@ public enum Components {
                 case upload_id
             }
         }
+        /// - Remark: Generated from `#/components/schemas/Simulator`.
+        public struct Simulator: Codable, Hashable, Sendable {
+            /// The simulator's UDID once created.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Simulator/device_id`.
+            public var device_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Simulator/device_type`.
+            public var device_type: Swift.String
+            /// - Remark: Generated from `#/components/schemas/Simulator/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/Simulator/inserted_at`.
+            public var inserted_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/Simulator/last_active_at`.
+            public var last_active_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/Simulator/runtime`.
+            public var runtime: Swift.String?
+            /// The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Simulator/sandbox_id`.
+            public var sandbox_id: Swift.String
+            /// The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Simulator/session`.
+            public var session: Swift.String
+            /// `creating` or `ready`; an open string.
+            ///
+            /// - Remark: Generated from `#/components/schemas/Simulator/state`.
+            public var state: Swift.String
+            /// Creates a new `Simulator`.
+            ///
+            /// - Parameters:
+            ///   - device_id: The simulator's UDID once created.
+            ///   - device_type:
+            ///   - id:
+            ///   - inserted_at:
+            ///   - last_active_at:
+            ///   - runtime:
+            ///   - sandbox_id: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+            ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+            ///   - state: `creating` or `ready`; an open string.
+            public init(
+                device_id: Swift.String? = nil,
+                device_type: Swift.String,
+                id: Swift.String,
+                inserted_at: Foundation.Date,
+                last_active_at: Foundation.Date,
+                runtime: Swift.String? = nil,
+                sandbox_id: Swift.String,
+                session: Swift.String,
+                state: Swift.String
+            ) {
+                self.device_id = device_id
+                self.device_type = device_type
+                self.id = id
+                self.inserted_at = inserted_at
+                self.last_active_at = last_active_at
+                self.runtime = runtime
+                self.sandbox_id = sandbox_id
+                self.session = session
+                self.state = state
+            }
+            public enum CodingKeys: String, CodingKey {
+                case device_id
+                case device_type
+                case id
+                case inserted_at
+                case last_active_at
+                case runtime
+                case sandbox_id
+                case session
+                case state
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.device_id = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .device_id
+                )
+                self.device_type = try container.decode(
+                    Swift.String.self,
+                    forKey: .device_type
+                )
+                self.id = try container.decode(
+                    Swift.String.self,
+                    forKey: .id
+                )
+                self.inserted_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .inserted_at
+                )
+                self.last_active_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .last_active_at
+                )
+                self.runtime = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .runtime
+                )
+                self.sandbox_id = try container.decode(
+                    Swift.String.self,
+                    forKey: .sandbox_id
+                )
+                self.session = try container.decode(
+                    Swift.String.self,
+                    forKey: .session
+                )
+                self.state = try container.decode(
+                    Swift.String.self,
+                    forKey: .state
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "device_id",
+                    "device_type",
+                    "id",
+                    "inserted_at",
+                    "last_active_at",
+                    "runtime",
+                    "sandbox_id",
+                    "session",
+                    "state"
+                ])
+            }
+        }
         /// How long Amp Orbs' `.agents/setup` ran. Points without any have null figures.
         ///
         /// - Remark: Generated from `#/components/schemas/SandboxAnalyticsSetup`.
@@ -32360,6 +33315,156 @@ public enum Components {
                 case outcome
                 case reason
                 case skipped_tests
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/Simulators`.
+        public struct Simulators: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload`.
+            public struct simulatorsPayloadPayload: Codable, Hashable, Sendable {
+                /// The simulator's UDID once created.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/device_id`.
+                public var device_id: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/device_type`.
+                public var device_type: Swift.String
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/id`.
+                public var id: Swift.String
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/inserted_at`.
+                public var inserted_at: Foundation.Date
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/last_active_at`.
+                public var last_active_at: Foundation.Date
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/runtime`.
+                public var runtime: Swift.String?
+                /// The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/sandbox_id`.
+                public var sandbox_id: Swift.String
+                /// The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/session`.
+                public var session: Swift.String
+                /// `creating` or `ready`; an open string.
+                ///
+                /// - Remark: Generated from `#/components/schemas/Simulators/simulatorsPayload/state`.
+                public var state: Swift.String
+                /// Creates a new `simulatorsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - device_id: The simulator's UDID once created.
+                ///   - device_type:
+                ///   - id:
+                ///   - inserted_at:
+                ///   - last_active_at:
+                ///   - runtime:
+                ///   - sandbox_id: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+                ///   - state: `creating` or `ready`; an open string.
+                public init(
+                    device_id: Swift.String? = nil,
+                    device_type: Swift.String,
+                    id: Swift.String,
+                    inserted_at: Foundation.Date,
+                    last_active_at: Foundation.Date,
+                    runtime: Swift.String? = nil,
+                    sandbox_id: Swift.String,
+                    session: Swift.String,
+                    state: Swift.String
+                ) {
+                    self.device_id = device_id
+                    self.device_type = device_type
+                    self.id = id
+                    self.inserted_at = inserted_at
+                    self.last_active_at = last_active_at
+                    self.runtime = runtime
+                    self.sandbox_id = sandbox_id
+                    self.session = session
+                    self.state = state
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case device_id
+                    case device_type
+                    case id
+                    case inserted_at
+                    case last_active_at
+                    case runtime
+                    case sandbox_id
+                    case session
+                    case state
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.device_id = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .device_id
+                    )
+                    self.device_type = try container.decode(
+                        Swift.String.self,
+                        forKey: .device_type
+                    )
+                    self.id = try container.decode(
+                        Swift.String.self,
+                        forKey: .id
+                    )
+                    self.inserted_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .inserted_at
+                    )
+                    self.last_active_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .last_active_at
+                    )
+                    self.runtime = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .runtime
+                    )
+                    self.sandbox_id = try container.decode(
+                        Swift.String.self,
+                        forKey: .sandbox_id
+                    )
+                    self.session = try container.decode(
+                        Swift.String.self,
+                        forKey: .session
+                    )
+                    self.state = try container.decode(
+                        Swift.String.self,
+                        forKey: .state
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "device_id",
+                        "device_type",
+                        "id",
+                        "inserted_at",
+                        "last_active_at",
+                        "runtime",
+                        "sandbox_id",
+                        "session",
+                        "state"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/Simulators/simulators`.
+            public typealias simulatorsPayload = [Components.Schemas.Simulators.simulatorsPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/Simulators/simulators`.
+            public var simulators: Components.Schemas.Simulators.simulatorsPayload
+            /// Creates a new `Simulators`.
+            ///
+            /// - Parameters:
+            ///   - simulators:
+            public init(simulators: Components.Schemas.Simulators.simulatorsPayload) {
+                self.simulators = simulators
+            }
+            public enum CodingKeys: String, CodingKey {
+                case simulators
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.simulators = try container.decode(
+                    Components.Schemas.Simulators.simulatorsPayload.self,
+                    forKey: .simulators
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "simulators"
+                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/TestSuiteRunStatus`.
@@ -39301,6 +40406,65 @@ public enum Components {
             case in_progress = "in_progress"
             case not_measured = "not_measured"
         }
+        /// - Remark: Generated from `#/components/schemas/RunnerVNCSession`.
+        public struct RunnerVNCSession: Codable, Hashable, Sendable {
+            /// When the session expires.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunnerVNCSession/expires_at`.
+            public var expires_at: Foundation.Date
+            /// The runner VNC session ID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunnerVNCSession/session_id`.
+            public var session_id: Swift.Int
+            /// The current runner VNC session state.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunnerVNCSession/state`.
+            public var state: Swift.String
+            /// The session token to connect with.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunnerVNCSession/websocket_protocol`.
+            public var websocket_protocol: Swift.String
+            /// The WebSocket URL to connect to.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunnerVNCSession/websocket_url`.
+            public var websocket_url: Swift.String
+            /// The GitHub Actions workflow job ID.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunnerVNCSession/workflow_job_id`.
+            public var workflow_job_id: Swift.Int
+            /// Creates a new `RunnerVNCSession`.
+            ///
+            /// - Parameters:
+            ///   - expires_at: When the session expires.
+            ///   - session_id: The runner VNC session ID.
+            ///   - state: The current runner VNC session state.
+            ///   - websocket_protocol: The session token to connect with.
+            ///   - websocket_url: The WebSocket URL to connect to.
+            ///   - workflow_job_id: The GitHub Actions workflow job ID.
+            public init(
+                expires_at: Foundation.Date,
+                session_id: Swift.Int,
+                state: Swift.String,
+                websocket_protocol: Swift.String,
+                websocket_url: Swift.String,
+                workflow_job_id: Swift.Int
+            ) {
+                self.expires_at = expires_at
+                self.session_id = session_id
+                self.state = state
+                self.websocket_protocol = websocket_protocol
+                self.websocket_url = websocket_url
+                self.workflow_job_id = workflow_job_id
+            }
+            public enum CodingKeys: String, CodingKey {
+                case expires_at
+                case session_id
+                case state
+                case websocket_protocol
+                case websocket_url
+                case workflow_job_id
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SandboxResourceLimits`.
         public struct SandboxResourceLimits: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxResourceLimits/memory_gb`.
@@ -39726,10 +40890,18 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/parent_shas`.
             public var parent_shas: [Swift.String]?
+            /// The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/paths`.
+            public var paths: [Swift.String]?
             /// The platform the tests run on. Absent where the build system has none.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/platform`.
             public var platform: Swift.String?
+            /// Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/resolve_baseline`.
+            public var resolve_baseline: Swift.Bool?
             /// The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/scope`.
@@ -39797,7 +40969,9 @@ public enum Components {
             ///   - mix: Mix only: the scope the invocation tests.
             ///   - modules: Every test module in scope: what the invocation asked for, each marked `skipped` when the client skipped it because its hash matched. The rules decide the tests of the modules not skipped. The baseline's tests in skipped modules count as requested and skipped, and are never run. When every module is skipped, the server records a selection of nothing, without a diff or the rules.
             ///   - parent_shas: The parents of the checked-out commit, as sent to the baseline request, so the server can resolve the same baseline again.
+            ///   - paths: The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run.
             ///   - platform: The platform the tests run on. Absent where the build system has none.
+            ///   - resolve_baseline: Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff.
             ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
             ///   - tracked_files: Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run.
             ///   - xcode: Xcode only: the scope the invocation tests.
@@ -39817,7 +40991,9 @@ public enum Components {
                 mix: Components.Schemas.CreateTestImpactRunParams.mixPayload? = nil,
                 modules: Components.Schemas.CreateTestImpactRunParams.modulesPayload,
                 parent_shas: [Swift.String]? = nil,
+                paths: [Swift.String]? = nil,
                 platform: Swift.String? = nil,
+                resolve_baseline: Swift.Bool? = nil,
                 scope: Swift.String? = nil,
                 tracked_files: [Swift.String]? = nil,
                 xcode: Components.Schemas.CreateTestImpactRunParams.xcodePayload? = nil
@@ -39837,7 +41013,9 @@ public enum Components {
                 self.mix = mix
                 self.modules = modules
                 self.parent_shas = parent_shas
+                self.paths = paths
                 self.platform = platform
+                self.resolve_baseline = resolve_baseline
                 self.scope = scope
                 self.tracked_files = tracked_files
                 self.xcode = xcode
@@ -39858,7 +41036,9 @@ public enum Components {
                 case mix
                 case modules
                 case parent_shas
+                case paths
                 case platform
+                case resolve_baseline
                 case scope
                 case tracked_files
                 case xcode
@@ -43244,6 +44424,1096 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List the account's cloud simulators.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)`.
+    public enum listSimulators {
+        public static let id: Swift.String = "listSimulators"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listSimulators.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listSimulators.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listSimulators.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listSimulators.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.listSimulators.Input.Path,
+                headers: Operations.listSimulators.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload`.
+                        public struct simulatorsPayloadPayload: Codable, Hashable, Sendable {
+                            /// The simulator's UDID once created.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/device_id`.
+                            public var device_id: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/device_type`.
+                            public var device_type: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/id`.
+                            public var id: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/inserted_at`.
+                            public var inserted_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/last_active_at`.
+                            public var last_active_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/runtime`.
+                            public var runtime: Swift.String?
+                            /// The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/sandbox_id`.
+                            public var sandbox_id: Swift.String
+                            /// The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/session`.
+                            public var session: Swift.String
+                            /// `creating` or `ready`; an open string.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulatorsPayload/state`.
+                            public var state: Swift.String
+                            /// Creates a new `simulatorsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - device_id: The simulator's UDID once created.
+                            ///   - device_type:
+                            ///   - id:
+                            ///   - inserted_at:
+                            ///   - last_active_at:
+                            ///   - runtime:
+                            ///   - sandbox_id: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                            ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+                            ///   - state: `creating` or `ready`; an open string.
+                            public init(
+                                device_id: Swift.String? = nil,
+                                device_type: Swift.String,
+                                id: Swift.String,
+                                inserted_at: Foundation.Date,
+                                last_active_at: Foundation.Date,
+                                runtime: Swift.String? = nil,
+                                sandbox_id: Swift.String,
+                                session: Swift.String,
+                                state: Swift.String
+                            ) {
+                                self.device_id = device_id
+                                self.device_type = device_type
+                                self.id = id
+                                self.inserted_at = inserted_at
+                                self.last_active_at = last_active_at
+                                self.runtime = runtime
+                                self.sandbox_id = sandbox_id
+                                self.session = session
+                                self.state = state
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case device_id
+                                case device_type
+                                case id
+                                case inserted_at
+                                case last_active_at
+                                case runtime
+                                case sandbox_id
+                                case session
+                                case state
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.device_id = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .device_id
+                                )
+                                self.device_type = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .device_type
+                                )
+                                self.id = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .id
+                                )
+                                self.inserted_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .inserted_at
+                                )
+                                self.last_active_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .last_active_at
+                                )
+                                self.runtime = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .runtime
+                                )
+                                self.sandbox_id = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .sandbox_id
+                                )
+                                self.session = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .session
+                                )
+                                self.state = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .state
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "device_id",
+                                    "device_type",
+                                    "id",
+                                    "inserted_at",
+                                    "last_active_at",
+                                    "runtime",
+                                    "sandbox_id",
+                                    "session",
+                                    "state"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulators`.
+                        public typealias simulatorsPayload = [Operations.listSimulators.Output.Ok.Body.jsonPayload.simulatorsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/json/simulators`.
+                        public var simulators: Operations.listSimulators.Output.Ok.Body.jsonPayload.simulatorsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - simulators:
+                        public init(simulators: Operations.listSimulators.Output.Ok.Body.jsonPayload.simulatorsPayload) {
+                            self.simulators = simulators
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case simulators
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.simulators = try container.decode(
+                                Operations.listSimulators.Output.Ok.Body.jsonPayload.simulatorsPayload.self,
+                                forKey: .simulators
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "simulators"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/200/content/application\/json`.
+                    case json(Operations.listSimulators.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listSimulators.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulators.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulators.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Simulators
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listSimulators.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listSimulators.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulators.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listSimulators.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listSimulators.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listSimulators.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listSimulators.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listSimulators.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listSimulators.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listSimulators.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listSimulators.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listSimulators.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Create a cloud simulator.
+    ///
+    /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
+    public enum createSimulator {
+        public static let id: Swift.String = "createSimulator"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.createSimulator.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createSimulator.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createSimulator.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createSimulator.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/json/device`.
+                    public var device: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - device: The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.
+                    public init(device: Swift.String) {
+                        self.device = device
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case device
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.device = try container.decode(
+                            Swift.String.self,
+                            forKey: .device
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "device"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/requestBody/content/application\/json`.
+                case json(Operations.createSimulator.Input.Body.jsonPayload)
+            }
+            public var body: Operations.createSimulator.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.createSimulator.Input.Path,
+                headers: Operations.createSimulator.Input.Headers = .init(),
+                body: Operations.createSimulator.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// The simulator's UDID once created.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/device_id`.
+                        public var device_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/device_type`.
+                        public var device_type: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/last_active_at`.
+                        public var last_active_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/runtime`.
+                        public var runtime: Swift.String?
+                        /// The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/sandbox_id`.
+                        public var sandbox_id: Swift.String
+                        /// The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/session`.
+                        public var session: Swift.String
+                        /// `creating` or `ready`; an open string.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/json/state`.
+                        public var state: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - device_id: The simulator's UDID once created.
+                        ///   - device_type:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - last_active_at:
+                        ///   - runtime:
+                        ///   - sandbox_id: The account's Mac the simulator runs on. Pass it to the device tools with `session`.
+                        ///   - session: The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator.
+                        ///   - state: `creating` or `ready`; an open string.
+                        public init(
+                            device_id: Swift.String? = nil,
+                            device_type: Swift.String,
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            last_active_at: Foundation.Date,
+                            runtime: Swift.String? = nil,
+                            sandbox_id: Swift.String,
+                            session: Swift.String,
+                            state: Swift.String
+                        ) {
+                            self.device_id = device_id
+                            self.device_type = device_type
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.last_active_at = last_active_at
+                            self.runtime = runtime
+                            self.sandbox_id = sandbox_id
+                            self.session = session
+                            self.state = state
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case device_id
+                            case device_type
+                            case id
+                            case inserted_at
+                            case last_active_at
+                            case runtime
+                            case sandbox_id
+                            case session
+                            case state
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.device_id = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .device_id
+                            )
+                            self.device_type = try container.decode(
+                                Swift.String.self,
+                                forKey: .device_type
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.inserted_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .inserted_at
+                            )
+                            self.last_active_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .last_active_at
+                            )
+                            self.runtime = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .runtime
+                            )
+                            self.sandbox_id = try container.decode(
+                                Swift.String.self,
+                                forKey: .sandbox_id
+                            )
+                            self.session = try container.decode(
+                                Swift.String.self,
+                                forKey: .session
+                            )
+                            self.state = try container.decode(
+                                Swift.String.self,
+                                forKey: .state
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "device_id",
+                                "device_type",
+                                "id",
+                                "inserted_at",
+                                "last_active_at",
+                                "runtime",
+                                "sandbox_id",
+                                "session",
+                                "state"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/201/content/application\/json`.
+                    case json(Operations.createSimulator.Output.Created.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createSimulator.Output.Created.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSimulator.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSimulator.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Simulator
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.createSimulator.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            public var created: Operations.createSimulator.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSimulator.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSimulator.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.createSimulator.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.createSimulator.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSimulator.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSimulator.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createSimulator.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createSimulator.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSimulator.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSimulator.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.createSimulator.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.createSimulator.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.createSimulator.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSimulator.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.createSimulator.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.createSimulator.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.createSimulator.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.createSimulator.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSimulator.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSimulator.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.createSimulator.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.createSimulator.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSimulator.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSimulator.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.createSimulator.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.createSimulator.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/POST/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createSimulator.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createSimulator.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.createSimulator.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.createSimulator.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
                             response: self
                         )
                     }
@@ -46860,12 +49130,21 @@ public enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect/GET/query/connection`.
                 public var connection: Swift.String?
+                /// `new` makes the connection resumable: when the host supports it, the 101 response's `x-tuist-port-session` header names the session, and binary frames carry the host's session records instead of raw bytes. Passing that session ID instead carries the same connection on a new WebSocket for about a minute after the previous one dropped, such as during a server deploy.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect/GET/query/session`.
+                public var session: Swift.String?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - connection: A connection a reverse forward announced (`GET .../ports/:port/listen`): carries that connection a guest process made instead of dialing the port. Each is claimed once.
-                public init(connection: Swift.String? = nil) {
+                ///   - session: `new` makes the connection resumable: when the host supports it, the 101 response's `x-tuist-port-session` header names the session, and binary frames carry the host's session records instead of raw bytes. Passing that session ID instead carries the same connection on a new WebSocket for about a minute after the previous one dropped, such as during a server deploy.
+                public init(
+                    connection: Swift.String? = nil,
+                    session: Swift.String? = nil
+                ) {
                     self.connection = connection
+                    self.session = session
                 }
             }
             public var query: Operations.connectSandboxPort.Input.Query
@@ -47359,576 +49638,6 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.gatewayTimeout`.
             /// - SeeAlso: `.gatewayTimeout`.
             public var gatewayTimeout: Operations.connectSandboxPort.Output.GatewayTimeout {
-                get throws {
-                    switch self {
-                    case let .gatewayTimeout(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gatewayTimeout",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Forward connections from a port in a sandbox back to the caller.
-    ///
-    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)`.
-    public enum listenSandboxPort {
-        public static let id: Swift.String = "listenSandboxPort"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/path`.
-            public struct Path: Sendable, Hashable {
-                /// The account handle.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/path/account_handle`.
-                public var account_handle: Swift.String
-                /// The sandbox identifier.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/path/sandbox_id`.
-                public var sandbox_id: Swift.String
-                /// The guest port to listen on.
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/path/port`.
-                public var port: Swift.Int
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle: The account handle.
-                ///   - sandbox_id: The sandbox identifier.
-                ///   - port: The guest port to listen on.
-                public init(
-                    account_handle: Swift.String,
-                    sandbox_id: Swift.String,
-                    port: Swift.Int
-                ) {
-                    self.account_handle = account_handle
-                    self.sandbox_id = sandbox_id
-                    self.port = port
-                }
-            }
-            public var path: Operations.listenSandboxPort.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listenSandboxPort.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listenSandboxPort.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.listenSandboxPort.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            public init(
-                path: Operations.listenSandboxPort.Input.Path,
-                headers: Operations.listenSandboxPort.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct SwitchingProtocols: Sendable, Hashable {
-                /// Creates a new `SwitchingProtocols`.
-                public init() {}
-            }
-            /// The WebSocket carrying the reverse forward's announcements
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/101`.
-            ///
-            /// HTTP response code: `101 switchingProtocols`.
-            case switchingProtocols(Operations.listenSandboxPort.Output.SwitchingProtocols)
-            /// The WebSocket carrying the reverse forward's announcements
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/101`.
-            ///
-            /// HTTP response code: `101 switchingProtocols`.
-            public static var switchingProtocols: Self {
-                .switchingProtocols(.init())
-            }
-            /// The associated value of the enum case if `self` is `.switchingProtocols`.
-            ///
-            /// - Throws: An error if `self` is not `.switchingProtocols`.
-            /// - SeeAlso: `.switchingProtocols`.
-            public var switchingProtocols: Operations.listenSandboxPort.Output.SwitchingProtocols {
-                get throws {
-                    switch self {
-                    case let .switchingProtocols(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "switchingProtocols",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listenSandboxPort.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listenSandboxPort.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox forwards no ports (`ports_unsupported`)
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.listenSandboxPort.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.listenSandboxPort.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listenSandboxPort.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listenSandboxPort.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.listenSandboxPort.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.listenSandboxPort.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listenSandboxPort.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listenSandboxPort.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.listenSandboxPort.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.listenSandboxPort.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listenSandboxPort.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listenSandboxPort.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox is not in a state that allows the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.listenSandboxPort.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.listenSandboxPort.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.listenSandboxPort.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listenSandboxPort.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.listenSandboxPort.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.listenSandboxPort.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.listenSandboxPort.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.listenSandboxPort.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/502/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listenSandboxPort.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listenSandboxPort.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node rejected the operation
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.listenSandboxPort.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.listenSandboxPort.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/503/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listenSandboxPort.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listenSandboxPort.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// No sandbox node is available
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.listenSandboxPort.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.listenSandboxPort.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct GatewayTimeout: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/504/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/504/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listenSandboxPort.Output.GatewayTimeout.Body
-                /// Creates a new `GatewayTimeout`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listenSandboxPort.Output.GatewayTimeout.Body) {
-                    self.body = body
-                }
-            }
-            /// The sandbox node did not answer in time
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/504`.
-            ///
-            /// HTTP response code: `504 gatewayTimeout`.
-            case gatewayTimeout(Operations.listenSandboxPort.Output.GatewayTimeout)
-            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
-            ///
-            /// - Throws: An error if `self` is not `.gatewayTimeout`.
-            /// - SeeAlso: `.gatewayTimeout`.
-            public var gatewayTimeout: Operations.listenSandboxPort.Output.GatewayTimeout {
                 get throws {
                     switch self {
                     case let .gatewayTimeout(response):
@@ -94342,6 +96051,576 @@ public enum Operations {
             }
         }
     }
+    /// Forward connections from a port in a sandbox back to the caller.
+    ///
+    /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)`.
+    public enum listenSandboxPort {
+        public static let id: Swift.String = "listenSandboxPort"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The sandbox identifier.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/path/sandbox_id`.
+                public var sandbox_id: Swift.String
+                /// The guest port to listen on.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/path/port`.
+                public var port: Swift.Int
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - sandbox_id: The sandbox identifier.
+                ///   - port: The guest port to listen on.
+                public init(
+                    account_handle: Swift.String,
+                    sandbox_id: Swift.String,
+                    port: Swift.Int
+                ) {
+                    self.account_handle = account_handle
+                    self.sandbox_id = sandbox_id
+                    self.port = port
+                }
+            }
+            public var path: Operations.listenSandboxPort.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listenSandboxPort.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listenSandboxPort.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listenSandboxPort.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.listenSandboxPort.Input.Path,
+                headers: Operations.listenSandboxPort.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct SwitchingProtocols: Sendable, Hashable {
+                /// Creates a new `SwitchingProtocols`.
+                public init() {}
+            }
+            /// The WebSocket carrying the reverse forward's announcements
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/101`.
+            ///
+            /// HTTP response code: `101 switchingProtocols`.
+            case switchingProtocols(Operations.listenSandboxPort.Output.SwitchingProtocols)
+            /// The WebSocket carrying the reverse forward's announcements
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/101`.
+            ///
+            /// HTTP response code: `101 switchingProtocols`.
+            public static var switchingProtocols: Self {
+                .switchingProtocols(.init())
+            }
+            /// The associated value of the enum case if `self` is `.switchingProtocols`.
+            ///
+            /// - Throws: An error if `self` is not `.switchingProtocols`.
+            /// - SeeAlso: `.switchingProtocols`.
+            public var switchingProtocols: Operations.listenSandboxPort.Output.SwitchingProtocols {
+                get throws {
+                    switch self {
+                    case let .switchingProtocols(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "switchingProtocols",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listenSandboxPort.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listenSandboxPort.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox forwards no ports (`ports_unsupported`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.listenSandboxPort.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.listenSandboxPort.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listenSandboxPort.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listenSandboxPort.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listenSandboxPort.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listenSandboxPort.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listenSandboxPort.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listenSandboxPort.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.listenSandboxPort.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.listenSandboxPort.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listenSandboxPort.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listenSandboxPort.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox is not in a state that allows the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.listenSandboxPort.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.listenSandboxPort.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listenSandboxPort.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listenSandboxPort.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listenSandboxPort.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listenSandboxPort.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listenSandboxPort.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listenSandboxPort.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadGateway: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/502/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/502/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listenSandboxPort.Output.BadGateway.Body
+                /// Creates a new `BadGateway`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listenSandboxPort.Output.BadGateway.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node rejected the operation
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/502`.
+            ///
+            /// HTTP response code: `502 badGateway`.
+            case badGateway(Operations.listenSandboxPort.Output.BadGateway)
+            /// The associated value of the enum case if `self` is `.badGateway`.
+            ///
+            /// - Throws: An error if `self` is not `.badGateway`.
+            /// - SeeAlso: `.badGateway`.
+            public var badGateway: Operations.listenSandboxPort.Output.BadGateway {
+                get throws {
+                    switch self {
+                    case let .badGateway(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badGateway",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/503/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listenSandboxPort.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listenSandboxPort.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// No sandbox node is available
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.listenSandboxPort.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.listenSandboxPort.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct GatewayTimeout: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/504/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/GET/responses/504/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listenSandboxPort.Output.GatewayTimeout.Body
+                /// Creates a new `GatewayTimeout`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listenSandboxPort.Output.GatewayTimeout.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox node did not answer in time
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen/get(listenSandboxPort)/responses/504`.
+            ///
+            /// HTTP response code: `504 gatewayTimeout`.
+            case gatewayTimeout(Operations.listenSandboxPort.Output.GatewayTimeout)
+            /// The associated value of the enum case if `self` is `.gatewayTimeout`.
+            ///
+            /// - Throws: An error if `self` is not `.gatewayTimeout`.
+            /// - SeeAlso: `.gatewayTimeout`.
+            public var gatewayTimeout: Operations.listenSandboxPort.Output.GatewayTimeout {
+                get throws {
+                    switch self {
+                    case let .gatewayTimeout(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// List cacheable tasks for a given build.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/xcode/builds/{build_id}/cache-tasks`.
@@ -99842,6 +102121,477 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Store a commit's files from an upload.
+    ///
+    /// Stores the files of a commit from the upload `findMissingCommitFiles` gave a URL for: `git diff --raw -z --no-renames --no-abbrev <base_sha> <sha>` against one of the offered bases, or, without `base_sha`, `git ls-tree -r -z --full-tree <sha>`, raw-DEFLATE compressed. `written` means the commit's files are known; `queued` that a job finishes writing them; `rejected` that the diff no longer applies to the base's files, and the client uploads the tree instead.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history/files`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/post(uploadCommitFiles)`.
+    public enum uploadCommitFiles {
+        public static let id: Swift.String = "uploadCommitFiles"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The handle of the project.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/path/project_handle`.
+                public var project_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                ///   - project_handle: The handle of the project.
+                public init(
+                    account_handle: Swift.String,
+                    project_handle: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.project_handle = project_handle
+                }
+            }
+            public var path: Operations.uploadCommitFiles.Input.Path
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.uploadCommitFiles.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.uploadCommitFiles.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.uploadCommitFiles.Input.Headers
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// The commit the upload is a diff from; absent for a whole tree.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/requestBody/json/base_sha`.
+                    public var base_sha: Swift.String?
+                    /// The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/requestBody/json/repository_url`.
+                    public var repository_url: Swift.String
+                    /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/requestBody/json/sha`.
+                    public var sha: Swift.String
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/requestBody/json/storage_key`.
+                    public var storage_key: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - base_sha: The commit the upload is a diff from; absent for a whole tree.
+                    ///   - repository_url: The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+                    ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                    ///   - storage_key:
+                    public init(
+                        base_sha: Swift.String? = nil,
+                        repository_url: Swift.String,
+                        sha: Swift.String,
+                        storage_key: Swift.String
+                    ) {
+                        self.base_sha = base_sha
+                        self.repository_url = repository_url
+                        self.sha = sha
+                        self.storage_key = storage_key
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case base_sha
+                        case repository_url
+                        case sha
+                        case storage_key
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/requestBody/content/application\/json`.
+                case json(Operations.uploadCommitFiles.Input.Body.jsonPayload)
+            }
+            public var body: Operations.uploadCommitFiles.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.uploadCommitFiles.Input.Path,
+                headers: Operations.uploadCommitFiles.Input.Headers = .init(),
+                body: Operations.uploadCommitFiles.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/200/content/json/reason`.
+                        public var reason: Swift.String?
+                        /// `written`, `queued` or `rejected`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/200/content/json/status`.
+                        public var status: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - reason:
+                        ///   - status: `written`, `queued` or `rejected`.
+                        public init(
+                            reason: Swift.String? = nil,
+                            status: Swift.String
+                        ) {
+                            self.reason = reason
+                            self.status = status
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case reason
+                            case status
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/200/content/application\/json`.
+                    case json(Operations.uploadCommitFiles.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.uploadCommitFiles.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadCommitFiles.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadCommitFiles.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// What became of the upload
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/post(uploadCommitFiles)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.uploadCommitFiles.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.uploadCommitFiles.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadCommitFiles.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadCommitFiles.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The repository URL names no repository
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/post(uploadCommitFiles)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.uploadCommitFiles.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.uploadCommitFiles.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Unauthorized: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/401/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/401/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadCommitFiles.Output.Unauthorized.Body
+                /// Creates a new `Unauthorized`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadCommitFiles.Output.Unauthorized.Body) {
+                    self.body = body
+                }
+            }
+            /// You need to be authenticated to access this resource
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/post(uploadCommitFiles)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Operations.uploadCommitFiles.Output.Unauthorized)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            public var unauthorized: Operations.uploadCommitFiles.Output.Unauthorized {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadCommitFiles.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadCommitFiles.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// The authenticated subject is not authorized to perform this action
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/post(uploadCommitFiles)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.uploadCommitFiles.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.uploadCommitFiles.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadCommitFiles.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadCommitFiles.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The project was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/post(uploadCommitFiles)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.uploadCommitFiles.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.uploadCommitFiles.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadCommitFiles.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadCommitFiles.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The upload can't be read
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/post(uploadCommitFiles)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.uploadCommitFiles.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.uploadCommitFiles.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
                             response: self
                         )
                     }
@@ -138872,6 +141622,312 @@ public enum Operations {
             }
         }
     }
+    /// Delete a cloud simulator.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)`.
+    public enum deleteSimulator {
+        public static let id: Swift.String = "deleteSimulator"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/path/simulator_id`.
+                public var simulator_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - simulator_id:
+                public init(
+                    account_handle: Swift.String,
+                    simulator_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.simulator_id = simulator_id
+                }
+            }
+            public var path: Operations.deleteSimulator.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteSimulator.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteSimulator.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.deleteSimulator.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.deleteSimulator.Input.Path,
+                headers: Operations.deleteSimulator.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct NoContent: Sendable, Hashable {
+                /// Creates a new `NoContent`.
+                public init() {}
+            }
+            /// The simulator was deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            case noContent(Operations.deleteSimulator.Output.NoContent)
+            /// The simulator was deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            public static var noContent: Self {
+                .noContent(.init())
+            }
+            /// The associated value of the enum case if `self` is `.noContent`.
+            ///
+            /// - Throws: An error if `self` is not `.noContent`.
+            /// - SeeAlso: `.noContent`.
+            public var noContent: Operations.deleteSimulator.Output.NoContent {
+                get throws {
+                    switch self {
+                    case let .noContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "noContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteSimulator.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteSimulator.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.deleteSimulator.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.deleteSimulator.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteSimulator.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteSimulator.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The simulator was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.deleteSimulator.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.deleteSimulator.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.deleteSimulator.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteSimulator.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.deleteSimulator.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.deleteSimulator.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.deleteSimulator.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.deleteSimulator.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Updates an AI provider
     ///
     /// A new key replaces the old one for every model using the provider. Linked Claude organizations can't be edited.
@@ -150601,10 +153657,18 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/parent_shas`.
                     public var parent_shas: [Swift.String]?
+                    /// The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/paths`.
+                    public var paths: [Swift.String]?
                     /// The platform the tests run on. Absent where the build system has none.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/platform`.
                     public var platform: Swift.String?
+                    /// Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/resolve_baseline`.
+                    public var resolve_baseline: Swift.Bool?
                     /// The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/scope`.
@@ -150672,7 +153736,9 @@ public enum Operations {
                     ///   - mix: Mix only: the scope the invocation tests.
                     ///   - modules: Every test module in scope: what the invocation asked for, each marked `skipped` when the client skipped it because its hash matched. The rules decide the tests of the modules not skipped. The baseline's tests in skipped modules count as requested and skipped, and are never run. When every module is skipped, the server records a selection of nothing, without a diff or the rules.
                     ///   - parent_shas: The parents of the checked-out commit, as sent to the baseline request, so the server can resolve the same baseline again.
+                    ///   - paths: The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run.
                     ///   - platform: The platform the tests run on. Absent where the build system has none.
+                    ///   - resolve_baseline: Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff.
                     ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
                     ///   - tracked_files: Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run.
                     ///   - xcode: Xcode only: the scope the invocation tests.
@@ -150692,7 +153758,9 @@ public enum Operations {
                         mix: Operations.createTestImpactRun.Input.Body.jsonPayload.mixPayload? = nil,
                         modules: Operations.createTestImpactRun.Input.Body.jsonPayload.modulesPayload,
                         parent_shas: [Swift.String]? = nil,
+                        paths: [Swift.String]? = nil,
                         platform: Swift.String? = nil,
+                        resolve_baseline: Swift.Bool? = nil,
                         scope: Swift.String? = nil,
                         tracked_files: [Swift.String]? = nil,
                         xcode: Operations.createTestImpactRun.Input.Body.jsonPayload.xcodePayload? = nil
@@ -150712,7 +153780,9 @@ public enum Operations {
                         self.mix = mix
                         self.modules = modules
                         self.parent_shas = parent_shas
+                        self.paths = paths
                         self.platform = platform
+                        self.resolve_baseline = resolve_baseline
                         self.scope = scope
                         self.tracked_files = tracked_files
                         self.xcode = xcode
@@ -150733,7 +153803,9 @@ public enum Operations {
                         case mix
                         case modules
                         case parent_shas
+                        case paths
                         case platform
+                        case resolve_baseline
                         case scope
                         case tracked_files
                         case xcode
@@ -151010,6 +154082,84 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/responses/409/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// The baseline to diff the checkout against.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/responses/409/content/json/baseline_sha`.
+                        public var baseline_sha: Swift.String
+                        /// `diff_required`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/responses/409/content/json/reason`.
+                        public var reason: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - baseline_sha: The baseline to diff the checkout against.
+                        ///   - reason: `diff_required`.
+                        public init(
+                            baseline_sha: Swift.String,
+                            reason: Swift.String
+                        ) {
+                            self.baseline_sha = baseline_sha
+                            self.reason = reason
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case baseline_sha
+                            case reason
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/responses/409/content/application\/json`.
+                    case json(Operations.createTestImpactRun.Output.Conflict.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createTestImpactRun.Output.Conflict.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createTestImpactRun.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createTestImpactRun.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// With `resolve_baseline`, the server can't diff the stored files: send the diff from `baseline_sha`
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/post(createTestImpactRun)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.createTestImpactRun.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.createTestImpactRun.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
                             response: self
                         )
                     }
@@ -153366,6 +156516,452 @@ public enum Operations {
             }
         }
     }
+    /// Create a runner VNC session.
+    ///
+    /// Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
+    ///
+    /// - Remark: HTTP `POST /api/runners/interactive/vnc`.
+    /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)`.
+    public enum createRunnerVNCSession {
+        public static let id: Swift.String = "createRunnerVNCSession"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/query`.
+            public struct Query: Sendable, Hashable {
+                /// A dashboard job URL, GitHub Actions job URL, or workflow job ID.
+                ///
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/query/job_ref`.
+                public var job_ref: Swift.String
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - job_ref: A dashboard job URL, GitHub Actions job URL, or workflow job ID.
+                public init(job_ref: Swift.String) {
+                    self.job_ref = job_ref
+                }
+            }
+            public var query: Operations.createRunnerVNCSession.Input.Query
+            /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRunnerVNCSession.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRunnerVNCSession.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createRunnerVNCSession.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - query:
+            ///   - headers:
+            public init(
+                query: Operations.createRunnerVNCSession.Input.Query,
+                headers: Operations.createRunnerVNCSession.Input.Headers = .init()
+            ) {
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// When the session expires.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/expires_at`.
+                        public var expires_at: Foundation.Date
+                        /// The runner VNC session ID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/session_id`.
+                        public var session_id: Swift.Int
+                        /// The current runner VNC session state.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/state`.
+                        public var state: Swift.String
+                        /// The session token to connect with.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/websocket_protocol`.
+                        public var websocket_protocol: Swift.String
+                        /// The WebSocket URL to connect to.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/websocket_url`.
+                        public var websocket_url: Swift.String
+                        /// The GitHub Actions workflow job ID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/workflow_job_id`.
+                        public var workflow_job_id: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - expires_at: When the session expires.
+                        ///   - session_id: The runner VNC session ID.
+                        ///   - state: The current runner VNC session state.
+                        ///   - websocket_protocol: The session token to connect with.
+                        ///   - websocket_url: The WebSocket URL to connect to.
+                        ///   - workflow_job_id: The GitHub Actions workflow job ID.
+                        public init(
+                            expires_at: Foundation.Date,
+                            session_id: Swift.Int,
+                            state: Swift.String,
+                            websocket_protocol: Swift.String,
+                            websocket_url: Swift.String,
+                            workflow_job_id: Swift.Int
+                        ) {
+                            self.expires_at = expires_at
+                            self.session_id = session_id
+                            self.state = state
+                            self.websocket_protocol = websocket_protocol
+                            self.websocket_url = websocket_url
+                            self.workflow_job_id = workflow_job_id
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case expires_at
+                            case session_id
+                            case state
+                            case websocket_protocol
+                            case websocket_url
+                            case workflow_job_id
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/application\/json`.
+                    case json(Operations.createRunnerVNCSession.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createRunnerVNCSession.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Runner VNC session
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.createRunnerVNCSession.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.createRunnerVNCSession.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The job reference is missing
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.createRunnerVNCSession.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.createRunnerVNCSession.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Unauthorized: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/401/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/401/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.Unauthorized.Body
+                /// Creates a new `Unauthorized`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.Unauthorized.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is not authenticated
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Operations.createRunnerVNCSession.Output.Unauthorized)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            public var unauthorized: Operations.createRunnerVNCSession.Output.Unauthorized {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// The authenticated subject is not authorized
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createRunnerVNCSession.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createRunnerVNCSession.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The runner job was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.createRunnerVNCSession.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.createRunnerVNCSession.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// VNC access is unavailable for the runner job
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.createRunnerVNCSession.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.createRunnerVNCSession.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// List the machine shapes and Xcode versions runner profiles can use.
     ///
     /// Shapes are the vcpus and memory_gb pairs available per platform. Xcode versions apply to macOS profiles. Entries marked default are what the default profiles use.
@@ -155353,452 +158949,6 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "internalServerError",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Create a runner VNC session.
-    ///
-    /// Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
-    ///
-    /// - Remark: HTTP `POST /api/runners/interactive/vnc`.
-    /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)`.
-    public enum createRunnerVNCSession {
-        public static let id: Swift.String = "createRunnerVNCSession"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/query`.
-            public struct Query: Sendable, Hashable {
-                /// A dashboard job URL, GitHub Actions job URL, or workflow job ID.
-                ///
-                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/query/job_ref`.
-                public var job_ref: Swift.String
-                /// Creates a new `Query`.
-                ///
-                /// - Parameters:
-                ///   - job_ref: A dashboard job URL, GitHub Actions job URL, or workflow job ID.
-                public init(job_ref: Swift.String) {
-                    self.job_ref = job_ref
-                }
-            }
-            public var query: Operations.createRunnerVNCSession.Input.Query
-            /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRunnerVNCSession.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRunnerVNCSession.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.createRunnerVNCSession.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - query:
-            ///   - headers:
-            public init(
-                query: Operations.createRunnerVNCSession.Input.Query,
-                headers: Operations.createRunnerVNCSession.Input.Headers = .init()
-            ) {
-                self.query = query
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// When the session expires.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/expires_at`.
-                        public var expires_at: Foundation.Date
-                        /// The runner VNC session ID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/session_id`.
-                        public var session_id: Swift.Int
-                        /// The current runner VNC session state.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/state`.
-                        public var state: Swift.String
-                        /// The session token to connect with.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/websocket_protocol`.
-                        public var websocket_protocol: Swift.String
-                        /// The WebSocket URL to connect to.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/websocket_url`.
-                        public var websocket_url: Swift.String
-                        /// The GitHub Actions workflow job ID.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/workflow_job_id`.
-                        public var workflow_job_id: Swift.Int
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - expires_at: When the session expires.
-                        ///   - session_id: The runner VNC session ID.
-                        ///   - state: The current runner VNC session state.
-                        ///   - websocket_protocol: The session token to connect with.
-                        ///   - websocket_url: The WebSocket URL to connect to.
-                        ///   - workflow_job_id: The GitHub Actions workflow job ID.
-                        public init(
-                            expires_at: Foundation.Date,
-                            session_id: Swift.Int,
-                            state: Swift.String,
-                            websocket_protocol: Swift.String,
-                            websocket_url: Swift.String,
-                            workflow_job_id: Swift.Int
-                        ) {
-                            self.expires_at = expires_at
-                            self.session_id = session_id
-                            self.state = state
-                            self.websocket_protocol = websocket_protocol
-                            self.websocket_url = websocket_url
-                            self.workflow_job_id = workflow_job_id
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case expires_at
-                            case session_id
-                            case state
-                            case websocket_protocol
-                            case websocket_url
-                            case workflow_job_id
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/application\/json`.
-                    case json(Operations.createRunnerVNCSession.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.createRunnerVNCSession.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRunnerVNCSession.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRunnerVNCSession.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Runner VNC session
-            ///
-            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.createRunnerVNCSession.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.createRunnerVNCSession.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/400/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRunnerVNCSession.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRunnerVNCSession.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// The job reference is missing
-            ///
-            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.createRunnerVNCSession.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.createRunnerVNCSession.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Unauthorized: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/401/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/401/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRunnerVNCSession.Output.Unauthorized.Body
-                /// Creates a new `Unauthorized`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRunnerVNCSession.Output.Unauthorized.Body) {
-                    self.body = body
-                }
-            }
-            /// The request is not authenticated
-            ///
-            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/401`.
-            ///
-            /// HTTP response code: `401 unauthorized`.
-            case unauthorized(Operations.createRunnerVNCSession.Output.Unauthorized)
-            /// The associated value of the enum case if `self` is `.unauthorized`.
-            ///
-            /// - Throws: An error if `self` is not `.unauthorized`.
-            /// - SeeAlso: `.unauthorized`.
-            public var unauthorized: Operations.createRunnerVNCSession.Output.Unauthorized {
-                get throws {
-                    switch self {
-                    case let .unauthorized(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unauthorized",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/403/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRunnerVNCSession.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRunnerVNCSession.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// The authenticated subject is not authorized
-            ///
-            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.createRunnerVNCSession.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.createRunnerVNCSession.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/404/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRunnerVNCSession.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRunnerVNCSession.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// The runner job was not found
-            ///
-            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.createRunnerVNCSession.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.createRunnerVNCSession.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct UnprocessableContent: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/422/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/422/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRunnerVNCSession.Output.UnprocessableContent.Body
-                /// Creates a new `UnprocessableContent`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRunnerVNCSession.Output.UnprocessableContent.Body) {
-                    self.body = body
-                }
-            }
-            /// VNC access is unavailable for the runner job
-            ///
-            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/422`.
-            ///
-            /// HTTP response code: `422 unprocessableContent`.
-            case unprocessableContent(Operations.createRunnerVNCSession.Output.UnprocessableContent)
-            /// The associated value of the enum case if `self` is `.unprocessableContent`.
-            ///
-            /// - Throws: An error if `self` is not `.unprocessableContent`.
-            /// - SeeAlso: `.unprocessableContent`.
-            public var unprocessableContent: Operations.createRunnerVNCSession.Output.UnprocessableContent {
-                get throws {
-                    switch self {
-                    case let .unprocessableContent(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unprocessableContent",
                             response: self
                         )
                     }
@@ -168781,6 +171931,724 @@ public enum Operations {
             }
         }
     }
+    /// Get the account's sandbox settings.
+    ///
+    /// The per-member limit on running sandboxes. Requires an account member.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)`.
+    public enum getSandboxSettings {
+        public static let id: Swift.String = "getSandboxSettings"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.getSandboxSettings.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSandboxSettings.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getSandboxSettings.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getSandboxSettings.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getSandboxSettings.Input.Path,
+                headers: Operations.getSandboxSettings.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// The account's sandbox settings.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/200/content/json/member_limit_enabled`.
+                        public var member_limit_enabled: Swift.Bool
+                        /// How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/200/content/json/running_sandboxes_per_member`.
+                        public var running_sandboxes_per_member: Swift.Int?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - member_limit_enabled: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
+                        ///   - running_sandboxes_per_member: How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
+                        public init(
+                            member_limit_enabled: Swift.Bool,
+                            running_sandboxes_per_member: Swift.Int? = nil
+                        ) {
+                            self.member_limit_enabled = member_limit_enabled
+                            self.running_sandboxes_per_member = running_sandboxes_per_member
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case member_limit_enabled
+                            case running_sandboxes_per_member
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.member_limit_enabled = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .member_limit_enabled
+                            )
+                            self.running_sandboxes_per_member = try container.decodeIfPresent(
+                                Swift.Int.self,
+                                forKey: .running_sandboxes_per_member
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "member_limit_enabled",
+                                "running_sandboxes_per_member"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/200/content/application\/json`.
+                    case json(Operations.getSandboxSettings.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getSandboxSettings.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxSettings.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxSettings.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Sandbox settings
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getSandboxSettings.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getSandboxSettings.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxSettings.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getSandboxSettings.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getSandboxSettings.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getSandboxSettings.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getSandboxSettings.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getSandboxSettings.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getSandboxSettings.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getSandboxSettings.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getSandboxSettings.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getSandboxSettings.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Update the account's sandbox settings.
+    ///
+    /// Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.
+    ///
+    /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/settings`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)`.
+    public enum updateSandboxSettings {
+        public static let id: Swift.String = "updateSandboxSettings"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.updateSandboxSettings.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateSandboxSettings.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.updateSandboxSettings.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.updateSandboxSettings.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/requestBody/json/member_limit_enabled`.
+                    public var member_limit_enabled: Swift.Bool?
+                    /// How many sandboxes, Linux and macOS together, each member may run at once. null clears it, which needs the limit off. Kept while the limit is off.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/requestBody/json/running_sandboxes_per_member`.
+                    public var running_sandboxes_per_member: Swift.Int?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - member_limit_enabled: Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
+                    ///   - running_sandboxes_per_member: How many sandboxes, Linux and macOS together, each member may run at once. null clears it, which needs the limit off. Kept while the limit is off.
+                    public init(
+                        member_limit_enabled: Swift.Bool? = nil,
+                        running_sandboxes_per_member: Swift.Int? = nil
+                    ) {
+                        self.member_limit_enabled = member_limit_enabled
+                        self.running_sandboxes_per_member = running_sandboxes_per_member
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case member_limit_enabled
+                        case running_sandboxes_per_member
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.member_limit_enabled = try container.decodeIfPresent(
+                            Swift.Bool.self,
+                            forKey: .member_limit_enabled
+                        )
+                        self.running_sandboxes_per_member = try container.decodeIfPresent(
+                            Swift.Int.self,
+                            forKey: .running_sandboxes_per_member
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "member_limit_enabled",
+                            "running_sandboxes_per_member"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/requestBody/content/application\/json`.
+                case json(Operations.updateSandboxSettings.Input.Body.jsonPayload)
+            }
+            public var body: Operations.updateSandboxSettings.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.updateSandboxSettings.Input.Path,
+                headers: Operations.updateSandboxSettings.Input.Headers = .init(),
+                body: Operations.updateSandboxSettings.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// The account's sandbox settings.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/200/content/json/member_limit_enabled`.
+                        public var member_limit_enabled: Swift.Bool
+                        /// How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/200/content/json/running_sandboxes_per_member`.
+                        public var running_sandboxes_per_member: Swift.Int?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - member_limit_enabled: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
+                        ///   - running_sandboxes_per_member: How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
+                        public init(
+                            member_limit_enabled: Swift.Bool,
+                            running_sandboxes_per_member: Swift.Int? = nil
+                        ) {
+                            self.member_limit_enabled = member_limit_enabled
+                            self.running_sandboxes_per_member = running_sandboxes_per_member
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case member_limit_enabled
+                            case running_sandboxes_per_member
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.member_limit_enabled = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .member_limit_enabled
+                            )
+                            self.running_sandboxes_per_member = try container.decodeIfPresent(
+                                Swift.Int.self,
+                                forKey: .running_sandboxes_per_member
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "member_limit_enabled",
+                                "running_sandboxes_per_member"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/200/content/application\/json`.
+                    case json(Operations.updateSandboxSettings.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.updateSandboxSettings.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxSettings.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxSettings.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Sandbox settings
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.updateSandboxSettings.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.updateSandboxSettings.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxSettings.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxSettings.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid settings
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.updateSandboxSettings.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.updateSandboxSettings.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxSettings.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.updateSandboxSettings.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.updateSandboxSettings.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.updateSandboxSettings.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.updateSandboxSettings.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.updateSandboxSettings.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.updateSandboxSettings.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.updateSandboxSettings.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.updateSandboxSettings.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.updateSandboxSettings.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// List generations associated with a given project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/generations`.
@@ -175124,6 +178992,463 @@ public enum Operations {
             }
         }
     }
+    /// Find which commits' files the server lacks, and where to upload them.
+    ///
+    /// Given commit SHAs, returns the ones whose files the server doesn't know, each with the commits it may upload them as a diff from (`bases`, nearest first: commits whose files it knows) and a short-lived URL to PUT the upload to. The client diffs against the base it has that changes the fewest files, or lists the whole tree when it has none, uploads Git's output raw-DEFLATE compressed, and finishes with `uploadCommitFiles`. Replaces `findMissingCommitListings` and `uploadCommitListing`, without a file limit.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/post(findMissingCommitFiles)`.
+    public enum findMissingCommitFiles {
+        public static let id: Swift.String = "findMissingCommitFiles"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The handle of the project.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/path/project_handle`.
+                public var project_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                ///   - project_handle: The handle of the project.
+                public init(
+                    account_handle: Swift.String,
+                    project_handle: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.project_handle = project_handle
+                }
+            }
+            public var path: Operations.findMissingCommitFiles.Input.Path
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.findMissingCommitFiles.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.findMissingCommitFiles.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.findMissingCommitFiles.Input.Headers
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// The parents of the commits, for one the graph doesn't have yet.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/requestBody/json/parent_shas`.
+                    public var parent_shas: [Swift.String]?
+                    /// The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/requestBody/json/repository_url`.
+                    public var repository_url: Swift.String
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/requestBody/json/shas`.
+                    public var shas: [Swift.String]
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - parent_shas: The parents of the commits, for one the graph doesn't have yet.
+                    ///   - repository_url: The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+                    ///   - shas:
+                    public init(
+                        parent_shas: [Swift.String]? = nil,
+                        repository_url: Swift.String,
+                        shas: [Swift.String]
+                    ) {
+                        self.parent_shas = parent_shas
+                        self.repository_url = repository_url
+                        self.shas = shas
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case parent_shas
+                        case repository_url
+                        case shas
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/requestBody/content/application\/json`.
+                case json(Operations.findMissingCommitFiles.Input.Body.jsonPayload)
+            }
+            public var body: Operations.findMissingCommitFiles.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.findMissingCommitFiles.Input.Path,
+                headers: Operations.findMissingCommitFiles.Input.Headers = .init(),
+                body: Operations.findMissingCommitFiles.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content/json/missingPayload`.
+                        public struct missingPayloadPayload: Codable, Hashable, Sendable {
+                            /// Commits to diff from, nearest first.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content/json/missingPayload/bases`.
+                            public var bases: [Swift.String]
+                            /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content/json/missingPayload/sha`.
+                            public var sha: Swift.String
+                            /// The key to send with `uploadCommitFiles`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content/json/missingPayload/storage_key`.
+                            public var storage_key: Swift.String
+                            /// A short-lived URL to PUT the upload to.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content/json/missingPayload/upload_url`.
+                            public var upload_url: Swift.String
+                            /// Creates a new `missingPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - bases: Commits to diff from, nearest first.
+                            ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                            ///   - storage_key: The key to send with `uploadCommitFiles`.
+                            ///   - upload_url: A short-lived URL to PUT the upload to.
+                            public init(
+                                bases: [Swift.String],
+                                sha: Swift.String,
+                                storage_key: Swift.String,
+                                upload_url: Swift.String
+                            ) {
+                                self.bases = bases
+                                self.sha = sha
+                                self.storage_key = storage_key
+                                self.upload_url = upload_url
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case bases
+                                case sha
+                                case storage_key
+                                case upload_url
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content/json/missing`.
+                        public typealias missingPayload = [Operations.findMissingCommitFiles.Output.Ok.Body.jsonPayload.missingPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content/json/missing`.
+                        public var missing: Operations.findMissingCommitFiles.Output.Ok.Body.jsonPayload.missingPayload
+                        /// Commits whose uploaded files the server is still writing: not missing, but not readable yet, so neither to upload again nor to rely on.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content/json/pending`.
+                        public var pending: [Swift.String]?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - missing:
+                        ///   - pending: Commits whose uploaded files the server is still writing: not missing, but not readable yet, so neither to upload again nor to rely on.
+                        public init(
+                            missing: Operations.findMissingCommitFiles.Output.Ok.Body.jsonPayload.missingPayload,
+                            pending: [Swift.String]? = nil
+                        ) {
+                            self.missing = missing
+                            self.pending = pending
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case missing
+                            case pending
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/200/content/application\/json`.
+                    case json(Operations.findMissingCommitFiles.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.findMissingCommitFiles.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingCommitFiles.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingCommitFiles.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// The commits whose files the server lacks
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/post(findMissingCommitFiles)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.findMissingCommitFiles.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.findMissingCommitFiles.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingCommitFiles.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingCommitFiles.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The repository URL names no repository
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/post(findMissingCommitFiles)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.findMissingCommitFiles.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.findMissingCommitFiles.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Unauthorized: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/401/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/401/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingCommitFiles.Output.Unauthorized.Body
+                /// Creates a new `Unauthorized`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingCommitFiles.Output.Unauthorized.Body) {
+                    self.body = body
+                }
+            }
+            /// You need to be authenticated to access this resource
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/post(findMissingCommitFiles)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Operations.findMissingCommitFiles.Output.Unauthorized)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            public var unauthorized: Operations.findMissingCommitFiles.Output.Unauthorized {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingCommitFiles.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingCommitFiles.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// The authenticated subject is not authorized to perform this action
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/post(findMissingCommitFiles)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.findMissingCommitFiles.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.findMissingCommitFiles.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingCommitFiles.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingCommitFiles.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The project was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/files/missing/post(findMissingCommitFiles)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.findMissingCommitFiles.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.findMissingCommitFiles.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Updates a task route
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/ai/task-routes/{id}`.
@@ -178180,6 +182505,1129 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Upload commits, branch heads and a commit's files, in one request.
+    ///
+    /// `uploadCommits` and `uploadCommitFiles` in one request. The commits and branch heads are stored first, so the commit whose files follow has its place in the graph. `files` names the upload `findMissingGitHistory` gave a URL for: `git diff --raw -z --no-renames --no-abbrev <base_sha> <sha>` against one of the offered bases, or, without `base_sha`, `git ls-tree -r -z --full-tree <sha>`, raw-DEFLATE compressed. `files_status` is `written` when the commit's files are known, `queued` when a job finishes writing them, `rejected` when the diff no longer applies to the base's files (upload the tree instead), and `invalid` when the upload can't be read; it's absent without `files` or for a project that doesn't measure coverage. The commits are stored whatever becomes of the files.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/post(uploadGitHistory)`.
+    public enum uploadGitHistory {
+        public static let id: Swift.String = "uploadGitHistory"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The handle of the project.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/path/project_handle`.
+                public var project_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                ///   - project_handle: The handle of the project.
+                public init(
+                    account_handle: Swift.String,
+                    project_handle: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.project_handle = project_handle
+                }
+            }
+            public var path: Operations.uploadGitHistory.Input.Path
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.uploadGitHistory.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.uploadGitHistory.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.uploadGitHistory.Input.Headers
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/branch_headsPayload`.
+                    public struct branch_headsPayloadPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/branch_headsPayload/branch`.
+                        public var branch: Swift.String
+                        /// When the client saw the branch at that commit. An observation older than the one that last moved the branch leaves it where it is. The server's time when absent.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/branch_headsPayload/observed_at`.
+                        public var observed_at: Foundation.Date?
+                        /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/branch_headsPayload/sha`.
+                        public var sha: Swift.String
+                        /// Creates a new `branch_headsPayloadPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - branch:
+                        ///   - observed_at: When the client saw the branch at that commit. An observation older than the one that last moved the branch leaves it where it is. The server's time when absent.
+                        ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                        public init(
+                            branch: Swift.String,
+                            observed_at: Foundation.Date? = nil,
+                            sha: Swift.String
+                        ) {
+                            self.branch = branch
+                            self.observed_at = observed_at
+                            self.sha = sha
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case branch
+                            case observed_at
+                            case sha
+                        }
+                    }
+                    /// The newest commit the client saw on each branch.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/branch_heads`.
+                    public typealias branch_headsPayload = [Operations.uploadGitHistory.Input.Body.jsonPayload.branch_headsPayloadPayload]
+                    /// The newest commit the client saw on each branch.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/branch_heads`.
+                    public var branch_heads: Operations.uploadGitHistory.Input.Body.jsonPayload.branch_headsPayload?
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/commitsPayload`.
+                    public struct commitsPayloadPayload: Codable, Hashable, Sendable {
+                        /// The committer date.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/commitsPayload/committed_at`.
+                        public var committed_at: Foundation.Date
+                        /// The parent SHAs, first parent first.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/commitsPayload/parents`.
+                        public var parents: [Swift.String]
+                        /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/commitsPayload/sha`.
+                        public var sha: Swift.String
+                        /// Creates a new `commitsPayloadPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - committed_at: The committer date.
+                        ///   - parents: The parent SHAs, first parent first.
+                        ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                        public init(
+                            committed_at: Foundation.Date,
+                            parents: [Swift.String],
+                            sha: Swift.String
+                        ) {
+                            self.committed_at = committed_at
+                            self.parents = parents
+                            self.sha = sha
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case committed_at
+                            case parents
+                            case sha
+                        }
+                    }
+                    /// At most the project's `window_commits`, in one request.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/commits`.
+                    public typealias commitsPayload = [Operations.uploadGitHistory.Input.Body.jsonPayload.commitsPayloadPayload]
+                    /// At most the project's `window_commits`, in one request.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/commits`.
+                    public var commits: Operations.uploadGitHistory.Input.Body.jsonPayload.commitsPayload
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/files`.
+                    public struct filesPayload: Codable, Hashable, Sendable {
+                        /// The commit the upload is a diff from; absent for a whole tree.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/files/base_sha`.
+                        public var base_sha: Swift.String?
+                        /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/files/sha`.
+                        public var sha: Swift.String
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/files/storage_key`.
+                        public var storage_key: Swift.String
+                        /// Creates a new `filesPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - base_sha: The commit the upload is a diff from; absent for a whole tree.
+                        ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                        ///   - storage_key:
+                        public init(
+                            base_sha: Swift.String? = nil,
+                            sha: Swift.String,
+                            storage_key: Swift.String
+                        ) {
+                            self.base_sha = base_sha
+                            self.sha = sha
+                            self.storage_key = storage_key
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case base_sha
+                            case sha
+                            case storage_key
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/files`.
+                    public var files: Operations.uploadGitHistory.Input.Body.jsonPayload.filesPayload?
+                    /// The repository's Git object format.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/object_format`.
+                    @frozen public enum object_formatPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case sha1 = "sha1"
+                        case sha256 = "sha256"
+                    }
+                    /// The repository's Git object format.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/object_format`.
+                    public var object_format: Operations.uploadGitHistory.Input.Body.jsonPayload.object_formatPayload
+                    /// The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/json/repository_url`.
+                    public var repository_url: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - branch_heads: The newest commit the client saw on each branch.
+                    ///   - commits: At most the project's `window_commits`, in one request.
+                    ///   - files:
+                    ///   - object_format: The repository's Git object format.
+                    ///   - repository_url: The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+                    public init(
+                        branch_heads: Operations.uploadGitHistory.Input.Body.jsonPayload.branch_headsPayload? = nil,
+                        commits: Operations.uploadGitHistory.Input.Body.jsonPayload.commitsPayload,
+                        files: Operations.uploadGitHistory.Input.Body.jsonPayload.filesPayload? = nil,
+                        object_format: Operations.uploadGitHistory.Input.Body.jsonPayload.object_formatPayload,
+                        repository_url: Swift.String
+                    ) {
+                        self.branch_heads = branch_heads
+                        self.commits = commits
+                        self.files = files
+                        self.object_format = object_format
+                        self.repository_url = repository_url
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case branch_heads
+                        case commits
+                        case files
+                        case object_format
+                        case repository_url
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/requestBody/content/application\/json`.
+                case json(Operations.uploadGitHistory.Input.Body.jsonPayload)
+            }
+            public var body: Operations.uploadGitHistory.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.uploadGitHistory.Input.Path,
+                headers: Operations.uploadGitHistory.Input.Headers = .init(),
+                body: Operations.uploadGitHistory.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/200/content/json/files_reason`.
+                        public var files_reason: Swift.String?
+                        /// `written`, `queued`, `rejected` or `invalid`.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/200/content/json/files_status`.
+                        public var files_status: Swift.String?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - files_reason:
+                        ///   - files_status: `written`, `queued`, `rejected` or `invalid`.
+                        public init(
+                            files_reason: Swift.String? = nil,
+                            files_status: Swift.String? = nil
+                        ) {
+                            self.files_reason = files_reason
+                            self.files_status = files_status
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case files_reason
+                            case files_status
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/200/content/application\/json`.
+                    case json(Operations.uploadGitHistory.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.uploadGitHistory.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadGitHistory.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadGitHistory.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// What was stored
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/post(uploadGitHistory)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.uploadGitHistory.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.uploadGitHistory.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadGitHistory.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadGitHistory.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The repository URL names no repository
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/post(uploadGitHistory)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.uploadGitHistory.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.uploadGitHistory.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Unauthorized: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/401/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/401/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadGitHistory.Output.Unauthorized.Body
+                /// Creates a new `Unauthorized`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadGitHistory.Output.Unauthorized.Body) {
+                    self.body = body
+                }
+            }
+            /// You need to be authenticated to access this resource
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/post(uploadGitHistory)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Operations.uploadGitHistory.Output.Unauthorized)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            public var unauthorized: Operations.uploadGitHistory.Output.Unauthorized {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadGitHistory.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadGitHistory.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// The authenticated subject is not authorized to perform this action
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/post(uploadGitHistory)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.uploadGitHistory.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.uploadGitHistory.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadGitHistory.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadGitHistory.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The project was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/post(uploadGitHistory)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.uploadGitHistory.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.uploadGitHistory.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.uploadGitHistory.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.uploadGitHistory.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// More commits than the project's window_commits
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/post(uploadGitHistory)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.uploadGitHistory.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.uploadGitHistory.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Find which commits and which commit files the server lacks, in one request.
+    ///
+    /// `findMissingCommits` and `findMissingCommitFiles` in one request: the SHAs among `shas` the repository's commit graph lacks and, when `files_sha` is given and the project measures coverage, whether the server lacks that commit's files, with the commits it may upload them as a diff from and a short-lived URL to PUT the upload to. The bases are found from the graph and, for a commit whose parents the graph doesn't have yet, among the known commits of `shas`, which the client lists nearest first. Finish with `uploadGitHistory`.
+    ///
+    /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/git-history/missing`.
+    /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/missing/post(findMissingGitHistory)`.
+    public enum findMissingGitHistory {
+        public static let id: Swift.String = "findMissingGitHistory"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// The handle of the account.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The handle of the project.
+                ///
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/path/project_handle`.
+                public var project_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The handle of the account.
+                ///   - project_handle: The handle of the project.
+                public init(
+                    account_handle: Swift.String,
+                    project_handle: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.project_handle = project_handle
+                }
+            }
+            public var path: Operations.findMissingGitHistory.Input.Path
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.findMissingGitHistory.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.findMissingGitHistory.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.findMissingGitHistory.Input.Headers
+            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// The commit whose files the client would upload: the checkout's.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/requestBody/json/files_sha`.
+                    public var files_sha: Swift.String?
+                    /// The parents of `files_sha`, for a commit the graph doesn't have yet.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/requestBody/json/parent_shas`.
+                    public var parent_shas: [Swift.String]?
+                    /// The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/requestBody/json/repository_url`.
+                    public var repository_url: Swift.String
+                    /// The commits the client can see, nearest first: at most the project's `window_commits` (`getGitHistorySettings`), in one request.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/requestBody/json/shas`.
+                    public var shas: [Swift.String]
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - files_sha: The commit whose files the client would upload: the checkout's.
+                    ///   - parent_shas: The parents of `files_sha`, for a commit the graph doesn't have yet.
+                    ///   - repository_url: The repository's remote URL (`git remote get-url origin`), which identifies the commit graph: several projects can share one repository and a fork has its own. Credentials in the URL are stripped.
+                    ///   - shas: The commits the client can see, nearest first: at most the project's `window_commits` (`getGitHistorySettings`), in one request.
+                    public init(
+                        files_sha: Swift.String? = nil,
+                        parent_shas: [Swift.String]? = nil,
+                        repository_url: Swift.String,
+                        shas: [Swift.String]
+                    ) {
+                        self.files_sha = files_sha
+                        self.parent_shas = parent_shas
+                        self.repository_url = repository_url
+                        self.shas = shas
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case files_sha
+                        case parent_shas
+                        case repository_url
+                        case shas
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/requestBody/content/application\/json`.
+                case json(Operations.findMissingGitHistory.Input.Body.jsonPayload)
+            }
+            public var body: Operations.findMissingGitHistory.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.findMissingGitHistory.Input.Path,
+                headers: Operations.findMissingGitHistory.Input.Headers = .init(),
+                body: Operations.findMissingGitHistory.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/json/missing_commits`.
+                        public var missing_commits: [Swift.String]
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/json/missing_filesPayload`.
+                        public struct missing_filesPayloadPayload: Codable, Hashable, Sendable {
+                            /// Commits to diff from, nearest first.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/json/missing_filesPayload/bases`.
+                            public var bases: [Swift.String]
+                            /// A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/json/missing_filesPayload/sha`.
+                            public var sha: Swift.String
+                            /// The key to send with `uploadGitHistory`.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/json/missing_filesPayload/storage_key`.
+                            public var storage_key: Swift.String
+                            /// A short-lived URL to PUT the upload to.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/json/missing_filesPayload/upload_url`.
+                            public var upload_url: Swift.String
+                            /// Creates a new `missing_filesPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - bases: Commits to diff from, nearest first.
+                            ///   - sha: A commit SHA (40 lowercase hex digits, or 64 in a SHA-256 repository).
+                            ///   - storage_key: The key to send with `uploadGitHistory`.
+                            ///   - upload_url: A short-lived URL to PUT the upload to.
+                            public init(
+                                bases: [Swift.String],
+                                sha: Swift.String,
+                                storage_key: Swift.String,
+                                upload_url: Swift.String
+                            ) {
+                                self.bases = bases
+                                self.sha = sha
+                                self.storage_key = storage_key
+                                self.upload_url = upload_url
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case bases
+                                case sha
+                                case storage_key
+                                case upload_url
+                            }
+                        }
+                        /// `files_sha` with its bases and upload URL when the server lacks its files; empty when it has them, when no `files_sha` was given, or when the project doesn't measure coverage.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/json/missing_files`.
+                        public typealias missing_filesPayload = [Operations.findMissingGitHistory.Output.Ok.Body.jsonPayload.missing_filesPayloadPayload]
+                        /// `files_sha` with its bases and upload URL when the server lacks its files; empty when it has them, when no `files_sha` was given, or when the project doesn't measure coverage.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/json/missing_files`.
+                        public var missing_files: Operations.findMissingGitHistory.Output.Ok.Body.jsonPayload.missing_filesPayload
+                        /// `files_sha` when the server is still writing the files uploaded for it: not missing, but not readable yet.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/json/pending_files`.
+                        public var pending_files: [Swift.String]?
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - missing_commits:
+                        ///   - missing_files: `files_sha` with its bases and upload URL when the server lacks its files; empty when it has them, when no `files_sha` was given, or when the project doesn't measure coverage.
+                        ///   - pending_files: `files_sha` when the server is still writing the files uploaded for it: not missing, but not readable yet.
+                        public init(
+                            missing_commits: [Swift.String],
+                            missing_files: Operations.findMissingGitHistory.Output.Ok.Body.jsonPayload.missing_filesPayload,
+                            pending_files: [Swift.String]? = nil
+                        ) {
+                            self.missing_commits = missing_commits
+                            self.missing_files = missing_files
+                            self.pending_files = pending_files
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case missing_commits
+                            case missing_files
+                            case pending_files
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/200/content/application\/json`.
+                    case json(Operations.findMissingGitHistory.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.findMissingGitHistory.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingGitHistory.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingGitHistory.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// What the server lacks
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/missing/post(findMissingGitHistory)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.findMissingGitHistory.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.findMissingGitHistory.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingGitHistory.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingGitHistory.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The repository URL names no repository
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/missing/post(findMissingGitHistory)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.findMissingGitHistory.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.findMissingGitHistory.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Unauthorized: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/401/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/401/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingGitHistory.Output.Unauthorized.Body
+                /// Creates a new `Unauthorized`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingGitHistory.Output.Unauthorized.Body) {
+                    self.body = body
+                }
+            }
+            /// You need to be authenticated to access this resource
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/missing/post(findMissingGitHistory)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Operations.findMissingGitHistory.Output.Unauthorized)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            public var unauthorized: Operations.findMissingGitHistory.Output.Unauthorized {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingGitHistory.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingGitHistory.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// The authenticated subject is not authorized to perform this action
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/missing/post(findMissingGitHistory)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.findMissingGitHistory.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.findMissingGitHistory.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingGitHistory.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingGitHistory.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The project was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/missing/post(findMissingGitHistory)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.findMissingGitHistory.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.findMissingGitHistory.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/git-history/missing/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.findMissingGitHistory.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.findMissingGitHistory.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// More commits than the project's window_commits
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/git-history/missing/post(findMissingGitHistory)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.findMissingGitHistory.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.findMissingGitHistory.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
                             response: self
                         )
                     }

@@ -22,6 +22,15 @@ defmodule Tuist.Sandboxes.Concurrency do
 
   Disk is not an account limit: each node budgets it (`Tuist.Sandboxes.Capacity`)
   and the archive tier frees it.
+
+  Account admins can also cap how many sandboxes each member runs at once,
+  Linux and macOS together (`sandbox_member_running_limit`, applied while
+  `sandbox_member_limit_enabled`). A sandbox counts against its
+  `created_by_user_id`, on create and on every resume, under the same
+  account lock. A sandbox no person can be named for (an account token
+  nobody signed in for, a Claude Code session, an Amp Orb before its creator
+  is captured) counts only against the account. Member refusals are not
+  recorded as demand: the account had room, so they must not grow its limits.
   """
   import Ecto.Changeset
   import Ecto.Query
@@ -35,6 +44,7 @@ defmodule Tuist.Sandboxes.Concurrency do
   @busy_wait_ms 3_000
   @busy_poll_ms 50
   @limit_poll_ms 2_000
+  @member_fields [:sandbox_member_limit_enabled, :sandbox_member_running_limit]
   @limit_reasons [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit]
 
   # Half a rack host (16 vCPUs, two VMs at most): what the smallest Mac takes.
@@ -60,6 +70,26 @@ defmodule Tuist.Sandboxes.Concurrency do
 
   # Used only by the operator UI, never by account settings/API changesets.
   def update_limits(account, attrs), do: account |> change_limits(attrs) |> Repo.update()
+
+  @doc """
+  The per-member limit, which account admins set (unlike the account's own
+  limits, which only operators change). Turning it off keeps the number, so
+  turning it back on restores it; it can only be on with a number.
+  """
+  def change_member_limits(account, attrs \\ %{}) do
+    changeset =
+      account
+      |> cast(attrs, @member_fields, empty_values: [""])
+      |> validate_number(:sandbox_member_running_limit, greater_than: 0, message: "must be at least 1")
+      |> check_constraint(:sandbox_member_running_limit, name: :accounts_sandbox_member_running_limit_positive)
+      |> check_constraint(:sandbox_member_running_limit, name: :accounts_sandbox_member_limit_set_when_enabled)
+
+    if get_field(changeset, :sandbox_member_limit_enabled),
+      do: validate_required(changeset, [:sandbox_member_running_limit], message: "is required while the limit is on"),
+      else: changeset
+  end
+
+  def update_member_limits(account, attrs), do: account |> change_member_limits(attrs) |> Repo.update()
 
   @doc """
   Raises `account`'s macOS sandbox limit to at least `plan`'s default. Never
@@ -90,12 +120,8 @@ defmodule Tuist.Sandboxes.Concurrency do
   def usage(account_id, platform) when platform in [:linux, :darwin] do
     charged =
       Repo.all(
-        from s in Sandbox,
-          as: :sandbox,
-          where:
-            s.account_id == ^account_id and s.purpose == :agent and s.platform == ^platform and
-              s.state in [:creating, :resuming, :running],
-          where: ^Tuist.Sandboxes.not_thread(),
+        from s in running(account_id),
+          where: s.platform == ^platform,
           select: %{
             platform: s.platform,
             vcpus: s.vcpus,
@@ -193,21 +219,51 @@ defmodule Tuist.Sandboxes.Concurrency do
     end
   end
 
-  defp check_limits(account, %{platform: :darwin} = requested) do
-    used = usage(account.id, :darwin)
+  defp check_limits(account, requested) do
+    with :ok <- check_account_limits(account, requested) do
+      check_member_limits(account, requested, Map.get(requested, :created_by_user_id))
+    end
+  end
 
-    if used.vcpus + macos_vcpus(requested) > account.sandbox_macos_vcpus_limit,
+  defp check_account_limits(account, %{platform: :darwin} = requested) do
+    if over_macos?(usage(account.id, :darwin), requested, account.sandbox_macos_vcpus_limit),
       do: {:error, :sandbox_macos_concurrency_limit},
       else: :ok
   end
 
-  defp check_limits(account, %{memory_mb: memory_mb} = requested) do
-    used = usage(account.id, :linux)
+  defp check_account_limits(account, requested) do
+    if over_linux?(usage(account.id, :linux), requested, account.sandbox_vcpus_limit, account.sandbox_memory_gb_limit),
+      do: {:error, :sandbox_concurrency_limit},
+      else: :ok
+  end
 
-    if used.vcpus * 1000 + Sandbox.guaranteed_cpu_milli(requested) > account.sandbox_vcpus_limit * 1000 or
-         used.memory_mb + memory_mb > account.sandbox_memory_gb_limit * 1024,
-       do: {:error, :sandbox_concurrency_limit},
-       else: :ok
+  # The sandbox being admitted is not running yet, so it is the one more.
+  defp check_member_limits(
+         %Account{sandbox_member_limit_enabled: true, sandbox_member_running_limit: limit} = account,
+         _requested,
+         user_id
+       )
+       when is_integer(limit) and not is_nil(user_id) do
+    running = Repo.aggregate(from(s in running(account.id), where: s.created_by_user_id == ^user_id), :count)
+    if running + 1 > limit, do: {:error, :sandbox_member_concurrency_limit}, else: :ok
+  end
+
+  defp check_member_limits(_account, _requested, _user_id), do: :ok
+
+  defp over_macos?(used, requested, limit), do: used.vcpus + macos_vcpus(requested) > limit
+
+  defp over_linux?(used, %{memory_mb: memory_mb} = requested, vcpus_limit, memory_gb_limit) do
+    used.vcpus * 1000 + Sandbox.guaranteed_cpu_milli(requested) > vcpus_limit * 1000 or
+      used.memory_mb + memory_mb > memory_gb_limit * 1024
+  end
+
+  # The account's sandboxes holding its budget: agent sandboxes starting or
+  # running, other than Tuist threads'.
+  defp running(account_id) do
+    from s in Sandbox,
+      as: :sandbox,
+      where: s.account_id == ^account_id and s.purpose == :agent and s.state in [:creating, :resuming, :running],
+      where: ^Tuist.Sandboxes.not_thread()
   end
 
   @doc """
@@ -252,7 +308,7 @@ defmodule Tuist.Sandboxes.Concurrency do
   """
   def retry_at_limit(deadline, attempt) do
     case attempt.() do
-      {:error, reason} = refused when reason in @limit_reasons ->
+      {:error, reason} = refused when reason in @limit_reasons or reason == :sandbox_member_concurrency_limit ->
         poll_ms = :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:limit_poll_ms, @limit_poll_ms)
 
         if System.monotonic_time(:millisecond) + poll_ms < deadline do

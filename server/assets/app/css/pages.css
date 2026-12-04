@@ -67,6 +67,7 @@
 @import "./pages/shards.css";
 @import "./pages/snapshots.css";
 @import "./pages/authentication_settings.css";
+@import "./pages/sandbox_settings.css";
 @import "./pages/webhooks.css";
 @import "./pages/webhook.css";
 @import "./pages/webhook_event.css";

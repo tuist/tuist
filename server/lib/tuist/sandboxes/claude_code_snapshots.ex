@@ -87,6 +87,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     :no_node,
     :sandbox_concurrency_limit,
     :sandbox_macos_concurrency_limit,
+    :sandbox_member_concurrency_limit,
     :sandbox_account_busy,
     :node_disconnected,
     :not_connected,

@@ -140,7 +140,7 @@ msgid "Sandboxes"
 msgstr ""
 
 #: lib/tuist_web/live/sandbox_live.ex:112
-#: lib/tuist_web/live/sandbox_live.ex:148
+#: lib/tuist_web/live/sandbox_live.ex:151
 #, elixir-autogen, elixir-format
 msgid "Something went wrong. Please retry."
 msgstr ""
@@ -164,7 +164,7 @@ msgstr ""
 msgid "The machine running it reported an error."
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:146
+#: lib/tuist_web/live/sandbox_live.ex:149
 #, elixir-autogen, elixir-format
 msgid "The machine running this sandbox is unreachable. Please retry."
 msgstr ""
@@ -189,7 +189,7 @@ msgstr ""
 msgid "This sandbox failed"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_live.ex:157
+#: lib/tuist_web/live/sandbox_live.ex:160
 #, elixir-autogen, elixir-format
 msgid "This sandbox was deleted."
 msgstr ""
@@ -708,4 +708,9 @@ msgstr ""
 #: lib/tuist_web/live/prebuilds_live.html.heex:371
 #, elixir-autogen, elixir-format
 msgid "Finished"
+msgstr ""
+
+#: lib/tuist_web/live/sandbox_live.ex:146
+#, elixir-autogen, elixir-format
+msgid "Its creator is already running as many sandboxes as each member may."
 msgstr ""

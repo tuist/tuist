@@ -256,6 +256,18 @@ You pay for sandboxes while they run. Paused and archived sandboxes are free, an
 
 Sandboxes share your account's free monthly <.localized_link href="/guides/features/runners">runner</.localized_link> minutes, 100 macOS minutes and 2,500 Linux minutes, with runners. A Mac minute spends one free macOS minute. Linux usage spends the free Linux minutes by its value, at $0.0024 a minute. Sandbox usage appears on your invoice as runner compute, and the Usage page in your account shows it month by month. An account on the free plan can't create sandboxes once the free minutes are spent, until the next month; sandboxes already running keep running.
 
+## Limit sandboxes per member {#member-limit}
+
+Your organization's sandbox limits cap all of its members together. To keep one member from using all of it, an organization admin can also cap how many sandboxes each member runs at once:
+
+- **Dashboard**: Settings → Sandboxes. Turn on **Limit running sandboxes per member**, enter the number and save.
+- **CLI**: `tuist sandbox settings update --member-limit on --running-per-member 2`. `tuist sandbox settings` shows the current settings.
+- **API and MCP**: `PATCH /api/accounts/{account_handle}/sandboxes/settings` with `member_limit_enabled` and `running_sandboxes_per_member`, or the `update_sandbox_settings` tool.
+
+The limit counts Linux sandboxes and Macs together. Paused and archived sandboxes don't count, so a member at the limit can pause or delete one to start another. A sandbox counts against the member who created it, through the dashboard, the CLI, the API or MCP, an agent session Tuist started for them, or, from its first resume, an Amp Orb whose verified email matches their account. Sandboxes created with an account token, and Claude Code sessions, can't be tied to a member, so only the organization's limits apply to them. A member at the limit gets a `member_limit` error. Turning the limit off keeps the number for next time.
+
+The limit caps how many sandboxes each member runs at once. It doesn't cap what they spend in a month, which your organization pays as one account.
+
 ## Measure setup time and total cost {#measure-value}
 
 Start with one repository and its normal build or test command. Compare the same commit, toolchain, machine shape and command before and after one change, such as enabling a compatible shared cache or preparing a [ready Mac](#ready-macs). Record these cases separately:

@@ -51,6 +51,25 @@ defmodule Tuist.Sandboxes.Schemas do
     object(if(logs?, do: "PrebuildDetails", else: "Prebuild"), fields)
   end
 
+  def settings do
+    %{
+      object("SandboxSettings", %{
+        member_limit_enabled: %{
+          boolean()
+          | description:
+              "Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits."
+        },
+        running_sandboxes_per_member: %Schema{
+          type: :integer,
+          nullable: true,
+          description:
+            "How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account."
+        }
+      })
+      | description: "The account's sandbox settings."
+    }
+  end
+
   def sandbox do
     %Schema{
       title: "Sandbox",
@@ -244,6 +263,8 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def response(:delete), do: object("SandboxDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
+  def response(action) when action in [:settings, :update_settings], do: settings()
+
   def response(:analytics) do
     resources = fn title -> object(title, %{vcpus: integer(), memory_gb: number()}) end
 
@@ -353,6 +374,25 @@ defmodule Tuist.Sandboxes.Schemas do
       vcpus: %Schema{type: :integer, minimum: 1},
       sort_by: %Schema{type: :string, enum: @sorts},
       sort_order: %Schema{type: :string, enum: ["asc", "desc"]}
+    }
+  end
+
+  defp fields(:settings), do: %{}
+
+  defp fields(:update_settings) do
+    %{
+      member_limit_enabled: %{
+        boolean()
+        | description:
+            "Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before."
+      },
+      running_sandboxes_per_member: %Schema{
+        type: :integer,
+        minimum: 1,
+        nullable: true,
+        description:
+          "How many sandboxes, Linux and macOS together, each member may run at once. null clears it, which needs the limit off. Kept while the limit is off."
+      }
     }
   end
 
@@ -520,7 +560,9 @@ defmodule Tuist.Sandboxes.Schemas do
     %{sandbox_id: uuid()}
   end
 
-  defp required(action) when action in [:list, :analytics, :create, :list_prebuilds, :simulators], do: [:account_handle]
+  defp required(action)
+       when action in [:list, :analytics, :create, :list_prebuilds, :simulators, :settings, :update_settings],
+       do: [:account_handle]
 
   defp required(:create_simulator), do: [:account_handle, :device]
   defp required(:delete_simulator), do: [:account_handle, :simulator_id]

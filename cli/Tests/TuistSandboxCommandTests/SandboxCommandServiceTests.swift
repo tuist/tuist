@@ -100,6 +100,21 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
+    func updatingSettingsSendsOnlyTheGivenFieldsAndShowsTheResult() async throws {
+        given(sandboxesService).updateSandboxSettings(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            memberLimitEnabled: .value(true),
+            runningSandboxesPerMember: .value(nil)
+        ).willReturn(try Self.decode("{\"member_limit_enabled\":true,\"running_sandboxes_per_member\":2}"))
+
+        try await subject().updateSettings(options: Self.values(), memberLimitEnabled: true, runningPerMember: nil)
+
+        #expect(ui().contains("Limit running sandboxes per member: on"))
+        #expect(ui().contains("Running sandboxes per member: 2"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
     func anExplicitAccountNeedsNoFullHandleAndAnOlderServersStateStandsInForStatus() async throws {
         given(sandboxesService).getSandbox(
             accountHandle: .value("other-account"),

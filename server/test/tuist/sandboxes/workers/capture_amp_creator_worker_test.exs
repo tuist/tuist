@@ -8,6 +8,7 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker
+  alias TuistTestSupport.Fixtures.AccountsFixtures
 
   @tag :tmp_dir
   test "captures a signed creator once with Amp outside the bridge's PATH", %{tmp_dir: home} do
@@ -162,6 +163,31 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorkerTest do
              amp_creator_username: nil,
              amp_creator_email: "first@example.com"
            } = Repo.reload!(sandbox)
+  end
+
+  test "counts the Orb against the account member with the creator's verified email, never an outsider" do
+    now = DateTime.utc_now()
+    member = AccountsFixtures.user_fixture(email: "member@example.com", email_verified_at: now)
+    _outsider = AccountsFixtures.user_fixture(email: "outsider@example.com", email_verified_at: now)
+    _unverified = AccountsFixtures.user_fixture(email: "unverified@example.com")
+    %{account: account} = AccountsFixtures.organization_fixture(creator: member, preload: [:account])
+
+    for {email, expected} <- [
+          {"Member@Example.com", member.id},
+          {"outsider@example.com", nil},
+          {"unverified@example.com", nil}
+        ] do
+      uuid = Ecto.UUID.generate()
+      sandbox = sandbox_fixture(account: account, amp_orb_id: "amp-" <> uuid)
+      stub(Sandboxes, :exec_running, fn _, _, _ -> {:ok, %{exit_code: 0, stdout: "proof"}} end)
+
+      stub(OIDC, :amp_creator, fn _, _ ->
+        {:ok, %{user_id: "user_creator", name: nil, username: nil, email: email, thread_id: "T-" <> uuid}}
+      end)
+
+      assert :ok = perform_job(CaptureAmpCreatorWorker, %{sandbox_id: sandbox.id})
+      assert Repo.reload!(sandbox).created_by_user_id == expected
+    end
   end
 
   test "does not infer an email from the captured display label" do

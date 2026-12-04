@@ -18,12 +18,14 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.GetSandboxAnalytics
   alias Tuist.MCP.Components.Tools.GetSandboxDeviceUI
   alias Tuist.MCP.Components.Tools.GetSandboxScreenshot
+  alias Tuist.MCP.Components.Tools.GetSandboxSettings
   alias Tuist.MCP.Components.Tools.LaunchSandboxApp
   alias Tuist.MCP.Components.Tools.ListPrebuilds
   alias Tuist.MCP.Components.Tools.ListSandboxDevices
   alias Tuist.MCP.Components.Tools.ListSandboxes
   alias Tuist.MCP.Components.Tools.OpenSandboxURL
   alias Tuist.MCP.Components.Tools.SendSandboxDeviceInput
+  alias Tuist.MCP.Components.Tools.UpdateSandboxSettings
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
@@ -57,6 +59,31 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     assert %{"structuredContent" => %{"bucket" => "day", "concurrency" => %{"limits" => %{"vcpus" => 32}}}} =
              GetSandboxAnalytics.call(conn, %{"account_handle" => account.name})
+  end
+
+  test "members read the sandbox settings; only admins change them", %{account: account, conn: conn} do
+    args = %{"account_handle" => account.name, "member_limit_enabled" => true, "running_sandboxes_per_member" => 2}
+
+    stub(Tuist.Authorization, :authorize, fn
+      :sandboxes_write, :subject, %{id: id} when id == account.id -> :ok
+      _action, :subject, _account -> {:error, :forbidden}
+    end)
+
+    assert %{"structuredContent" => %{"member_limit_enabled" => false}} =
+             GetSandboxSettings.call(conn, %{"account_handle" => account.name})
+
+    assert %{"isError" => true} = UpdateSandboxSettings.call(conn, args)
+    refute Repo.reload!(account).sandbox_member_limit_enabled
+
+    stub(Tuist.Authorization, :authorize, fn _action, :subject, %{id: id} when id == account.id -> :ok end)
+
+    assert %{"structuredContent" => %{"member_limit_enabled" => true, "running_sandboxes_per_member" => 2}} =
+             UpdateSandboxSettings.call(conn, args)
+
+    assert %{"isError" => true, "content" => [%{"text" => text}]} =
+             UpdateSandboxSettings.call(conn, %{"account_handle" => account.name, "running_sandboxes_per_member" => nil})
+
+    assert text =~ "code: invalid_input"
   end
 
   test "prebuild tools return retained metadata and output with account authorization", %{

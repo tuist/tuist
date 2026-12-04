@@ -23,7 +23,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # Prebuilds keep their script's output, which can hold secrets: only
   # account administrators read them, as in the HTTP API. Starting a build
   # is a member action.
-  @admin_actions [:list_prebuilds, :show_prebuild]
+  @admin_actions [:list_prebuilds, :show_prebuild, :update_settings]
 
   # The same rule as the HTTP API (`TuistWeb.API.SandboxesController`):
   # members (`:sandboxes_write`) use every sandbox in the account, and only
@@ -46,11 +46,14 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   defp admin_access(action, conn, account) when action in @admin_actions do
     case MCPTool.authorize_account(conn.assigns, account, :update, :account) do
       {:ok, _} -> :ok
-      _ -> {:error, "Prebuilds require an account administrator."}
+      _ -> {:error, admin_message(action)}
     end
   end
 
   defp admin_access(_action, _conn, _account), do: :ok
+
+  defp admin_message(:update_settings), do: "Changing the account's sandbox settings requires an account administrator."
+  defp admin_message(_action), do: "Prebuilds require an account administrator."
 
   # A repository Mac's cache proxy signs in for its creator. One created for a
   # user, through an `mcp` credential they granted or claimed (`current_user`,
@@ -230,6 +233,42 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxAnalytics do
       "Get an account's sandbox vCPU-hours, sandboxes created, session, setup and time-to-start durations, and peak vCPUs and memory against its limits for a time range, with trends against the previous range. Defaults to the last 30 days; maximum range is 90 days. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:analytics, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSandboxSettings do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_sandbox_settings",
+    title: "Get Sandbox Settings",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:settings)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.settings())
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Get an account's sandbox settings: whether each member may run only a limited number of sandboxes at once, and that number. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:settings, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.UpdateSandboxSettings do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "update_sandbox_settings",
+    title: "Update Sandbox Settings",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:update_settings)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.settings())
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Turn an account's per-member limit on running sandboxes on or off (`member_limit_enabled`) and set it (`running_sandboxes_per_member`, Linux and macOS together). Only the fields given change. Requires an account administrator."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:update_settings, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.CreateSandbox do

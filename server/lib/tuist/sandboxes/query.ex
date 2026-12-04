@@ -5,6 +5,8 @@ defmodule Tuist.Sandboxes.Query do
   errors. Shapes are in `Tuist.Sandboxes.Schemas`.
   """
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Accounts.User
   alias Tuist.RateLimit
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Analytics
@@ -29,6 +31,10 @@ defmodule Tuist.Sandboxes.Query do
   @create_fields ~w(platform template xcode_version vcpus memory_mb workspace_gb lifetime_seconds)
   @capacity_wait_ms 25_000
   @creates_per_minute 10
+  @settings_fields [
+    {"member_limit_enabled", :sandbox_member_limit_enabled},
+    {"running_sandboxes_per_member", :sandbox_member_running_limit}
+  ]
 
   def run(:list_prebuilds, account, params) do
     with {:ok, page, size} <- pagination(params) do
@@ -180,6 +186,33 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # The account's sandbox settings: the per-member limit
+  # (`Concurrency.change_member_limits/2`). Members read them; changing them
+  # is for account admins, which the HTTP API and MCP tools check.
+  def run(:settings, account, _params), do: {:ok, settings(account)}
+
+  # Only the fields given change; `running_sandboxes_per_member: null`
+  # clears the number, which only an account with the limit off may do.
+  def run(:update_settings, account, params) do
+    attrs =
+      for {param, field} <- @settings_fields, Map.has_key?(params, param), into: %{}, do: {field, params[param]}
+
+    case Concurrency.update_member_limits(account, attrs) do
+      {:ok, account} ->
+        {:ok, settings(account)}
+
+      {:error, changeset} ->
+        names = Map.new(@settings_fields, fn {param, field} -> {field, param} end)
+
+        message =
+          changeset
+          |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
+          |> Enum.map_join(", ", fn {field, messages} -> "#{names[field]} #{Enum.join(messages, ", ")}" end)
+
+        {:error, {:invalid_input, message}}
+    end
+  end
+
   def run(:analytics, account, params) do
     with {:ok, {start, finish}} <- period(params) do
       overview = Analytics.overview(account.id, start_datetime: start, end_datetime: finish)
@@ -250,6 +283,8 @@ defmodule Tuist.Sandboxes.Query do
     attrs = Map.put_new(attrs, :lifetime_seconds, Sandbox.default_lifetime_seconds())
     # The most any command in it may hold: whoever reaches inside must cover it.
     attrs = Map.put(attrs, :guest_grant, CommandCredentials.creator_grant(boot_subject(params, created_by), account))
+    # Whose per-member limit it counts against; never taken from `params`.
+    attrs = Map.put(attrs, :created_by_user_id, creator_user_id(created_by))
 
     with :ok <- limit_creates(account),
          {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
@@ -274,6 +309,15 @@ defmodule Tuist.Sandboxes.Query do
       {:ok, sandbox(held)}
     end
   end
+
+  # The person behind the request: a user, through a session or MCP, or the
+  # user who authorized an OAuth account token (as runs are attributed,
+  # `TuistWeb.Authentication.attributed_user/1`). A shared account or
+  # project token names nobody and counts only against the account.
+  defp creator_user_id({:mcp_user, subject}), do: creator_user_id(subject)
+  defp creator_user_id(%User{id: id}), do: id
+  defp creator_user_id(%AuthenticatedAccount{issued_by: %User{id: id}}), do: id
+  defp creator_user_id(_subject), do: nil
 
   # Every 503 comes after the server already waited for a node or for
   # capacity, so an immediate retry only repeats that wait. The hint is
@@ -352,6 +396,11 @@ defmodule Tuist.Sandboxes.Query do
     do:
       {:too_many_requests, "account_limit",
        "The account is running all the Macs its macOS sandbox limit allows. Pause or delete a Mac it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Linux sandboxes have a limit of their own."}
+
+  defp describe(:sandbox_member_concurrency_limit),
+    do:
+      {:too_many_requests, "member_limit",
+       "You are running as many sandboxes as an account admin allows each member. Pause or delete a sandbox you no longer need, or ask an account admin to raise the per-member limit; retrying does not help until then."}
 
   defp describe({:platform_not_enabled, platform}) do
     name = if platform == :darwin, do: "macOS", else: "Linux"
@@ -519,7 +568,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)
@@ -768,6 +817,13 @@ defmodule Tuist.Sandboxes.Query do
 
   defp iso(%Date{} = date), do: date |> DateTime.new!(~T[00:00:00], "Etc/UTC") |> iso()
   defp iso(%DateTime{} = value), do: value |> DateTime.truncate(:second) |> DateTime.to_iso8601()
+
+  defp settings(account) do
+    %{
+      member_limit_enabled: account.sandbox_member_limit_enabled,
+      running_sandboxes_per_member: account.sandbox_member_running_limit
+    }
+  end
 
   defp changeset_message(changeset) do
     changeset

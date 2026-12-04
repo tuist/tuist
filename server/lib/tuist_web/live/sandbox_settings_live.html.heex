@@ -1,0 +1,62 @@
+<div id="sandbox-settings">
+  <h1 data-part="title">
+    {dgettext("dashboard_account", "Settings")}
+  </h1>
+  <TuistWeb.AppLayoutComponents.settings_tab_menu
+    selected_account={@selected_account}
+    current_path={@current_path}
+    current_user={@current_user}
+  />
+  <.card_section data-part="member-limits-card-section" id="sandbox-member-limits">
+    <div data-part="header">
+      <div data-part="toggle-row">
+        <.toggle
+          id={"sandbox-member-limit-toggle-#{@member_limit_enabled?}"}
+          checked={@member_limit_enabled?}
+          data-on-checked-change="toggle_member_limit"
+        />
+        <span data-part="title">
+          {dgettext("dashboard_account", "Limit running sandboxes per member")}
+        </span>
+      </div>
+      <span data-part="subtitle">
+        {dgettext(
+          "dashboard_account",
+          "Cap how many sandboxes each member can run at once. Paused sandboxes don't count."
+        )}
+      </span>
+    </div>
+    <.form
+      for={@member_limits_form}
+      id="sandbox-member-limits-form"
+      data-part="content"
+      phx-submit="update_member_limits"
+    >
+      <input
+        type="hidden"
+        name={@member_limits_form[:sandbox_member_limit_enabled].name}
+        value={to_string(@member_limit_enabled?)}
+      />
+      <label data-part="label" for={@member_limits_form[:sandbox_member_running_limit].id}>
+        {dgettext("dashboard_account", "Running sandboxes per member")}
+      </label>
+      <div data-part="row">
+        <div data-part="field">
+          <.text_input
+            field={@member_limits_form[:sandbox_member_running_limit]}
+            input_type="number"
+            min={1}
+            disabled={not @member_limit_enabled?}
+          />
+        </div>
+        <.button
+          type="submit"
+          variant="primary"
+          size="large"
+          disabled={not @member_limit_enabled?}
+          label={dgettext("dashboard_account", "Save")}
+        />
+      </div>
+    </.form>
+  </.card_section>
+</div>

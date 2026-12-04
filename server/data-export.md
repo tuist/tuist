@@ -807,6 +807,23 @@ and are deleted with it. Existing values are initialized from the account's
 Linux CI limits; no usage history or additional object-storage data is
 created.
 
+The per-member sandbox limit (`accounts.sandbox_member_limit_enabled`, a
+boolean, and `accounts.sandbox_member_running_limit`, how many sandboxes each
+member may run at once; NULL when never set) is set by account admins on the
+organization Settings → Sandboxes tab, the API, MCP or `tuist sandbox settings`. Include them in
+account metadata exports by `accounts.id`. They remain for the account's
+lifetime, are deleted with it, and keep no history. The member a sandbox counts
+against is `sandboxes.created_by_user_id`: the signed-in user (dashboard
+session, MCP credential, or the user who authorized an OAuth account token)
+who created it through the API, MCP or `tuist sandbox`; the user who started a
+Managed Agents session through Tuist (copied from
+`sandbox_agent_sessions.created_by_user_id`); or, for an Amp Orb, the active
+Tuist member of the account whose verified email matches the signed verified
+email captured in `sandboxes.amp_creator_email`. It is NULL otherwise. It is
+used only for limit admission, never for access. It follows the sandbox row's
+retention, is nilified when the user is deleted, and is exported with
+`SELECT id, created_by_user_id FROM sandboxes WHERE account_id = $1`.
+
 Sandbox fleet allocation (`sandbox_nodes`) is operational infrastructure state,
 not account data, and is excluded from account exports. Each row is keyed by
 cluster node name and stores the current daemon Pod name, requested memory limit,

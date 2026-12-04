@@ -147,6 +147,9 @@ defmodule Tuist.Sandboxes.Sandbox do
     belongs_to :provider_environment, Tuist.Sandboxes.ProviderEnvironment, type: :binary_id
     belongs_to :amp_integration, Tuist.Sandboxes.AmpIntegration, type: :binary_id
     belongs_to :agent_environment, AgentEnvironment
+    # The Tuist user whose per-member limit the sandbox counts against
+    # (`Tuist.Sandboxes.Concurrency`); nil when no person can be named.
+    belongs_to :created_by_user, Tuist.Accounts.User
 
     timestamps(type: :utc_datetime)
   end
@@ -245,7 +248,8 @@ defmodule Tuist.Sandboxes.Sandbox do
       :workspace_gb,
       :guaranteed_cpu_milli,
       :lifetime_seconds,
-      :guest_grant
+      :guest_grant,
+      :created_by_user_id
     ])
     |> validate_required([:account_id, :template, :vcpus, :memory_mb, :workspace_gb])
     |> validate_lifetime()
