@@ -910,6 +910,9 @@ defmodule Tuist.Runners do
       pool reconciler replaces the Pod with one on the current
       image. In-flight customer jobs are unaffected because
       the check runs only on idle polls (before claim attempt).
+    * `{:error, :pod_retiring}` — the polling Pod is being deleted or is
+      gone, so its guest is halting. HTTP 410, like `:drain`. A claim
+      already won when the Pod turns out to be gone is released.
   """
   def dispatch_for_sa(namespace, sa_name, guest \\ %{}) when is_binary(namespace) and is_binary(sa_name) do
     :telemetry.span(Telemetry.event_name_dispatch_request(), %{}, fn ->
@@ -1726,6 +1729,11 @@ defmodule Tuist.Runners do
       {:ok, _} ->
         :ok
 
+      # Deleted since `check_not_stale/3` read it: the guest is halting and
+      # will not run a job, so the caller hands the job back to the queue.
+      {:error, :not_found} ->
+        {:error, :pod_retiring}
+
       {:error, reason} when attempts_left > 1 ->
         Logger.warning("runners: pod label stamp failed; retrying",
           pod: pod_name,
@@ -2092,8 +2100,18 @@ defmodule Tuist.Runners do
     pod_name = pod_name_from_sa(sa_name)
 
     case K8sClient.get_pod(namespace, pod_name) do
+      {:error, :not_found} ->
+        {:error, :pod_retiring}
+
       {:ok, pod} ->
         cond do
+          # The controller reports a Pod stopped and then deletes it, and the
+          # guest keeps polling until it halts. A job claimed in that window
+          # stays on a runner that never starts until PodReconciliationWorker
+          # releases it, 15 minutes later.
+          retiring?(pod) ->
+            {:error, :pod_retiring}
+
           operator_drain?(pod) ->
             Logger.info("runners: honoring operator drain",
               pod: pod_name,
@@ -2128,6 +2146,8 @@ defmodule Tuist.Runners do
         {:ok, nil}
     end
   end
+
+  defp retiring?(pod), do: get_in(pod, ["metadata", "deletionTimestamp"]) != nil
 
   # A Pod carries the account label once its dispatch has committed.
   defp committed?(pod), do: is_binary(get_in(pod, ["metadata", "labels", @account_label]))

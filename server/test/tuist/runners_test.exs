@@ -113,6 +113,38 @@ defmodule Tuist.RunnersTest do
       assert {:error, :drain} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
 
+    # The controller reports a Pod stopped and then deletes it, while the
+    # guest keeps polling until it halts. A job claimed in that window
+    # waited out PodReconciliationWorker's 15 minutes on 2026-12-04.
+    test "refuses a Pod the controller is deleting before attempting a claim" do
+      pod =
+        "pod-1"
+        |> pod_with_image("ghcr.io/tuist/tuist-runner@sha256:current")
+        |> put_in(["metadata", "deletionTimestamp"], "2026-12-04T21:55:31Z")
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod} end)
+      reject(&Jobs.pick_queued_top_k/5)
+      reject(&Claims.attempt/6)
+
+      assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "refuses a Pod that is already gone before attempting a claim" do
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:error, :not_found} end)
+      reject(&Jobs.pick_queued_top_k/5)
+      reject(&Claims.attempt/6)
+
+      assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
     test "returns :drain when Pod is stale and the controller marked it drain-eligible" do
       old_image = "ghcr.io/tuist/tuist-runner@sha256:old"
       new_image = "ghcr.io/tuist/tuist-runner@sha256:new"
@@ -1541,6 +1573,46 @@ defmodule Tuist.RunnersTest do
 
       assert {:ok, %{runner_name: runner_name}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
       assert String.starts_with?(runner_name, "pod-1-")
+    end
+
+    test "returns the job to the queue when the Pod is deleted between its read and the owner-label stamp" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default")
+      claimed_at = DateTime.utc_now()
+      test_pid = self()
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+        {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+      end)
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
+
+      expect(Claims, :attempt, fn 90_001, _account_id, "fleet-a", "pod-1", _resources, nil ->
+        {:ok, %{claimed_at: claimed_at}}
+      end)
+
+      expect(Jobs, :record_claimed, fn ^candidate, "pod-1", ^claimed_at -> :ok end)
+
+      expect(Dispatch, :pool_summary_by_name, fn "fleet-a" ->
+        {:ok, %{dispatch_label: "shape-linux-4vcpu-16gb", runner_labels: ["self-hosted", "Linux", "X64"]}}
+      end)
+
+      stub(K8sClient, :patch_pod, fn "tuist-runners", "pod-1", _patch -> {:error, :not_found} end)
+      reject(&GitHubClient.generate_jit_config/3)
+
+      expect(Claims, :release, fn 90_001, ^claimed_at ->
+        send(test_pid, :released)
+        :ok
+      end)
+
+      assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      assert_received :released
+      refute Repo.get(PodDispatch, "pod-1")
     end
   end
 
