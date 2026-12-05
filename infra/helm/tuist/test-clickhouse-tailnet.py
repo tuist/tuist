@@ -63,7 +63,7 @@ class ClickHouseTailnetTests(unittest.TestCase):
     def test_use_refuses_a_clickhouse_that_verifies_keepers_address(self):
         # Staging 2026-12-05: on 26.3.29.7 every Keeper session failed the name
         # check against the Service's IP and the replica exited at startup.
-        for tag in ("26.3", "26.3.29.7"):
+        for tag in ("26.3", "26.3.29.7", "26.3.33.24", "26.10.1.1"):
             for mode in ("use", "only"):
                 with self.subTest(tag=tag, mode=mode), self.assertRaises(subprocess.CalledProcessError) as refused:
                     render(overrides=[f"clickhouse.managed.tls.mode={mode}", "clickhouse.managed.tls.allowModeJump=true",
@@ -72,7 +72,7 @@ class ClickHouseTailnetTests(unittest.TestCase):
         render(overrides=["clickhouse.managed.tls.mode=serve", "clickhouse.managed.tls.allowModeJump=true",
                           "clickhouse.managed.image.tag=26.3"])
         render(overrides=["clickhouse.managed.tls.mode=use", "clickhouse.managed.tls.allowModeJump=true",
-                          "clickhouse.managed.image.tag=26.3.33.122"])
+                          "clickhouse.managed.image.tag=26.3.34.136"])
 
     def test_tls_serves_https_on_the_tailnet_and_moves_part_fetches_at_use(self):
         serve = render(overrides=["clickhouse.managed.tls.mode=serve", "clickhouse.managed.tls.allowModeJump=true"])

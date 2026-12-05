@@ -8,14 +8,15 @@ extendedVerification. Before ClickHouse PR #116724 the secure Keeper client
 checked the address it resolved the Service to, which no certificate names,
 so every session failed and the replica exited at startup (KEEPER_EXCEPTION,
 exit 231; staging 2026-12-05 on 26.3.29.7). The fix carries the configured
-host name: 26.3.33, 26.7.14, 26.8.10 and 26.10 onwards. A floating tag such
+host name: 26.3.34, 26.7.14, 26.8.10 and 26.10.10 onwards (26.3.33.24
+still checks the address; the backport landed after it). A floating tag such
 as "26.3" names whatever patch a node cached, so require a full version.
 */}}
 {{- if include "tuist.clickhouseTLSUsed" . }}
 {{- $parts := regexFind "^[0-9]+\\.[0-9]+\\.[0-9]+" (toString $m.image.tag) }}
-{{- $fixed := and $parts (or (semverCompare ">=26.10.0" $parts) (semverCompare "~26.3.33" $parts) (semverCompare "~26.7.14" $parts) (semverCompare "~26.8.10" $parts)) }}
+{{- $fixed := and $parts (or (semverCompare ">=26.10.10" $parts) (semverCompare ">=26.3.34 <26.4.0" $parts) (semverCompare "~26.7.14" $parts) (semverCompare "~26.8.10" $parts)) }}
 {{- if not $fixed }}
-{{- fail (printf "clickhouse.managed.tls.mode %s needs a ClickHouse whose secure Keeper client verifies Keeper's host name (26.3.33+, 26.7.14+, 26.8.10+ or 26.10+), pinned to a full version; clickhouse.managed.image.tag is %q." (include "tuist.clickhouseTLSMode" .) (toString $m.image.tag)) }}
+{{- fail (printf "clickhouse.managed.tls.mode %s needs a ClickHouse whose secure Keeper client verifies Keeper's host name (26.3.34+, 26.7.14+, 26.8.10+ or 26.10.10+), pinned to a full version; clickhouse.managed.image.tag is %q." (include "tuist.clickhouseTLSMode" .) (toString $m.image.tag)) }}
 {{- end }}
 {{- end }}
 {{- /*
