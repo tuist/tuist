@@ -14,6 +14,10 @@ SERVICE = "tailnet-validation-tuist-clickhouse-tailnet"
 KUBECTL = os.environ.get("KUBECTL", "kubectl")
 
 
+# A ClickHouse whose secure Keeper client verifies Keeper's name, not its address.
+KEEPER_HOST_FIX = "clickhouse.managed.image.tag=26.3.77.6"
+
+
 def run(*command):
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
@@ -56,9 +60,23 @@ class ClickHouseTailnetTests(unittest.TestCase):
         self.assertNotIn("allocateLoadBalancerNodePorts:", service)
         self.assertNotIn("nodePort:", service)
 
+    def test_use_refuses_a_clickhouse_that_verifies_keepers_address(self):
+        # Staging 2026-12-05: on 26.3.29.7 every Keeper session failed the name
+        # check against the Service's IP and the replica exited at startup.
+        for tag in ("26.3", "26.3.29.7"):
+            for mode in ("use", "only"):
+                with self.subTest(tag=tag, mode=mode), self.assertRaises(subprocess.CalledProcessError) as refused:
+                    render(overrides=[f"clickhouse.managed.tls.mode={mode}", "clickhouse.managed.tls.allowModeJump=true",
+                                      f"clickhouse.managed.image.tag={tag}"])
+                self.assertIn("verifies Keeper's host name", refused.exception.stderr)
+        render(overrides=["clickhouse.managed.tls.mode=serve", "clickhouse.managed.tls.allowModeJump=true",
+                          "clickhouse.managed.image.tag=26.3"])
+        render(overrides=["clickhouse.managed.tls.mode=use", "clickhouse.managed.tls.allowModeJump=true",
+                          "clickhouse.managed.image.tag=26.3.33.122"])
+
     def test_tls_serves_https_on_the_tailnet_and_moves_part_fetches_at_use(self):
         serve = render(overrides=["clickhouse.managed.tls.mode=serve", "clickhouse.managed.tls.allowModeJump=true"])
-        use = render(overrides=["clickhouse.managed.tls.mode=use", "clickhouse.managed.tls.allowModeJump=true"])
+        use = render(overrides=["clickhouse.managed.tls.mode=use", "clickhouse.managed.tls.allowModeJump=true", KEEPER_HOST_FIX])
         service = tailnet_service(serve)
         self.assertEqual(re.findall(r"^    - name: (.+)$", service, re.M), ["http", "https"])
         self.assertIn("      port: 8443\n      targetPort: 8443\n      nodePort: null\n", service)
@@ -104,7 +122,7 @@ class ClickHouseTailnetTests(unittest.TestCase):
         self.assertIn("mountPath: /etc/clickhouse-server/config.d/tuist-zz-tls-revert.xml\n              subPath: replicas.xml", use)
         self.assertIn("name: tailnet-validation-tuist-clickhouse-tls-revert\n            optional: true", use)
         # `only`'s revert is a manifest of plaintext-only policies, not objects.
-        only = render(overrides=["clickhouse.managed.tls.mode=only", "clickhouse.managed.tls.allowModeJump=true"])
+        only = render(overrides=["clickhouse.managed.tls.mode=only", "clickhouse.managed.tls.allowModeJump=true", KEEPER_HOST_FIX])
         manifest = re.search(r"  networkpolicies.yaml: \|\n(.*?)\n---|  networkpolicies.yaml: \|\n(.*)\Z", only, re.S)
         manifest = manifest.group(1) or manifest.group(2)
         self.assertEqual(re.findall(r"^      name: (\S+)$", manifest, re.M),

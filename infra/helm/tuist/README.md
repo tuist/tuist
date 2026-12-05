@@ -356,6 +356,8 @@ Only `serve` to `use` and back roll the server pods; the other steps only add or
 
 Covers the managed ClickHouse and its Keepers: the server and every other client, part fetches between replicas, `clusterAllReplicas` queries, Keeper sessions and backups. Keeper's raft port stays plaintext, because raft TLS is every member or none and would drop the quorum while members roll; pod-to-pod encryption covers it.
 
+`use` and `only` need `clickhouse.managed.image.tag` pinned to a full version whose secure Keeper client checks Keeper's host name: 26.3.33, 26.7.14, 26.8.10 or 26.10 onwards ([ClickHouse #116724](https://github.com/ClickHouse/ClickHouse/pull/116724)). Older builds check the address the Keeper Service resolves to, which no certificate names, so the replica cannot open a session and exits at startup (exit code 231); the chart refuses the step. Pin it in the environment's overlay at `serve` or with the `use` step; the pin alone rolls ClickHouse and Keeper once.
+
 | Mode | ClickHouse and Keeper listen on | Clients use | Replicas fetch parts, query peers and reach Keeper on | NetworkPolicy admits |
 | --- | --- | --- | --- | --- |
 | `off` | 8123, 9000, 9009; Keeper 9181 | `http://…:8123` | 9009, 9000, 9181 | plaintext |
