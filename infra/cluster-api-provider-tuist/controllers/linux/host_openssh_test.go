@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -119,6 +120,41 @@ func TestHostOpenSSHScriptParses(t *testing.T) {
 		}
 		if !strings.Contains(root, "MODE='"+mode+"'\n") {
 			t.Errorf("%s: mode not set", mode)
+		}
+	}
+}
+
+// The exemptions reach sshd as one PerSourcePenaltyExemptList value, and
+// only on the backport: noble's sshd rejects the option.
+func TestHostOpenSSHPenaltyExempt(t *testing.T) {
+	backport, err := LoadOpenSSHBackport(writeOpenSSHBackport(t, testOpenSSHVersion,
+		"openssh-client_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb",
+		"openssh-server_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb",
+		"openssh-sftp-server_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := renderHostOpenSSHScript(OpenSSHBackport, backport)
+	// kubeadm's pod subnet and --ssh-ingress-allow-cidrs, as main passes them.
+	if err := backport.SetOpenSSHPenaltyExempt([]string{"192.168.0.0/16", " 78.47.186.71/32", "78.47.186.71", "192.168.4.0/16", ""}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"192.168.0.0/16", "78.47.186.71/32"}; !slices.Equal(backport.PenaltyExempt, want) {
+		t.Fatalf("exempt = %v, want %v", backport.PenaltyExempt, want)
+	}
+	script := renderHostOpenSSHScript(OpenSSHBackport, backport)
+	if !strings.Contains(script, "PENALTY_EXEMPT='192.168.0.0/16,78.47.186.71/32'\n") {
+		t.Fatal("the backport switch does not carry the exemptions")
+	}
+	if script == before {
+		t.Fatal("changing the exemptions must change the switch, so converged hosts get them")
+	}
+	if !strings.Contains(renderHostOpenSSHScript(OpenSSHStock, backport), "PENALTY_EXEMPT=''\n") {
+		t.Fatal("the stock switch must carry no exemptions")
+	}
+	for _, bad := range []string{"192.168.0.0/33", "not-a-network", "1.2.3.4/8; rm -rf /"} {
+		if err := backport.SetOpenSSHPenaltyExempt([]string{bad}); err == nil {
+			t.Errorf("accepted %q", bad)
 		}
 	}
 }

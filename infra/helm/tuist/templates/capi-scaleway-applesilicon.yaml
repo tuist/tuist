@@ -231,9 +231,11 @@ rules:
     # cluster-info to system:authenticated by default via
     # system:public-info-viewer, but Tuist-managed Hetzner clusters
     # don't ship that binding, so we grant the operator's SA explicit
-    # read on the single ConfigMap by name.
+    # read on the single ConfigMap by name. kube-system/kubeadm-config gives
+    # the pod subnet, which hosts on the OpenSSH backport exempt from sshd's
+    # per-source penalties (controllers/linux/host_openssh.go).
     resources: [configmaps]
-    resourceNames: [cluster-info]
+    resourceNames: [cluster-info, kubeadm-config]
     verbs: [get]
   - apiGroups: ["apps"]
     # The rack Linux kind refuses to join a node while the Cilium agent would

@@ -16,6 +16,13 @@
 #     local connection must get through key exchange (with ML-KEM for the
 #     backport) to user authentication. Any failure reinstalls the previous
 #     packages and restarts again.
+# While a host is on the backport, a drop-in exempts PENALTY_EXEMPT (the
+# cluster's pod network and the operator's egress, from host_openssh.go) from
+# OpenSSH 9.8+'s PerSourcePenalties: every operator connection, and every orb
+# session through the kube-impersonator, arrives from one of a few shared
+# addresses. OpenSSH 9.6 rejects the option, so the drop-in exists only with
+# the backport's sshd: it is written after the backport's packages and
+# removed before noble's.
 # Exit codes: 0 switched or already there; 3 refused or rolled back (the host
 # runs what it ran before); 5 the rollback itself failed (look at the host).
 set -uo pipefail
@@ -23,7 +30,7 @@ set -uo pipefail
 PACKAGES="openssh-client openssh-server openssh-sftp-server"
 POLICY=/usr/sbin/policy-rc.d
 POLICY_MARK="# tuist-openssh-switch"
-WORK="$STATE/work"
+EXEMPT_DROPIN=/etc/ssh/sshd_config.d/005-tuist-penalty-exempt.conf
 
 t0=$(date +%s.%N)
 log() { printf 'openssh %6ss: %s\n' "$(awk -v a="$t0" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }')" "$*"; }
@@ -70,6 +77,25 @@ install_debs() {
     fi
   done
 }
+
+# exempt_config is the drop-in for PENALTY_EXEMPT; empty when there is none.
+exempt_config() {
+  [ -n "${PENALTY_EXEMPT:-}" ] || return 0
+  printf '# Managed by cluster-api-provider-tuist (host_openssh.sh) while OpenSSH is\n'
+  printf '# the backport; OpenSSH 9.6 does not know this option.\n'
+  printf 'PerSourcePenaltyExemptList %s\n' "$PENALTY_EXEMPT"
+}
+exempt_current() {
+  [ "$(cat "$EXEMPT_DROPIN" 2>/dev/null)" = "$(exempt_config)" ]
+}
+write_exempt() {
+  if [ -z "${PENALTY_EXEMPT:-}" ]; then rm -f "$EXEMPT_DROPIN"; return 0; fi
+  exempt_config >"$EXEMPT_DROPIN.tmp" && chmod 0644 "$EXEMPT_DROPIN.tmp" && mv -f "$EXEMPT_DROPIN.tmp" "$EXEMPT_DROPIN"
+}
+# hide_exempt and restore_exempt move the drop-in out of sshd's way while
+# noble's sshd is checked or installed, and back if it is refused.
+hide_exempt() { if [ -f "$EXEMPT_DROPIN" ]; then mv -f "$EXEMPT_DROPIN" "$STATE/exempt.saved"; fi; }
+restore_exempt() { if [ -f "$STATE/exempt.saved" ]; then mv -f "$STATE/exempt.saved" "$EXEMPT_DROPIN"; fi; }
 
 # The address and port a local probe dials: the first ListenAddress, with a
 # wildcard replaced by loopback.
@@ -128,17 +154,18 @@ activate() {
   probe "$1"
 }
 
-# preflight_sshd DEB checks the sshd in DEB accepts the live config before
-# anything is installed.
+# preflight_sshd DEB [ARG...] checks the sshd in DEB accepts the live config,
+# plus ARGs, before anything is installed.
 preflight_sshd() {
-  local tmp
+  local tmp deb="$1"
+  shift
   tmp="$(mktemp -d)"
-  dpkg-deb -x "$1" "$tmp" || { rm -rf "$tmp"; return 1; }
+  dpkg-deb -x "$deb" "$tmp" || { rm -rf "$tmp"; return 1; }
   if [ -x "$tmp/usr/lib/openssh/sshd-session" ]; then
     "$tmp/usr/sbin/sshd" -t -o "SshdSessionPath=$tmp/usr/lib/openssh/sshd-session" \
-      -o "SshdAuthPath=$tmp/usr/lib/openssh/sshd-auth"
+      -o "SshdAuthPath=$tmp/usr/lib/openssh/sshd-auth" "$@"
   else
-    "$tmp/usr/sbin/sshd" -t
+    "$tmp/usr/sbin/sshd" -t "$@"
   fi
   local rc=$?
   rm -rf "$tmp"
@@ -190,11 +217,23 @@ case "$MODE" in
     new="$(pkg_dir "$BACKPORT_VERSION")"
     [ -f "$new/SHA256SUMS" ] || refuse "no backport packages in $new"
     if [ "$current" = "$BACKPORT_VERSION" ]; then
-      if probe mlkem768x25519-sha256; then log "already on $BACKPORT_VERSION"; exit 0; fi
-      activate mlkem768x25519-sha256 && { log "already on $BACKPORT_VERSION; listener restarted"; exit 0; }
-      refuse "$BACKPORT_VERSION is installed but its listener does not answer with ML-KEM"
+      if exempt_current; then
+        if probe mlkem768x25519-sha256; then log "already on $BACKPORT_VERSION"; exit 0; fi
+        activate mlkem768x25519-sha256 && { log "already on $BACKPORT_VERSION; listener restarted"; exit 0; }
+        refuse "$BACKPORT_VERSION is installed but its listener does not answer with ML-KEM"
+      fi
+      # Only the exemptions changed.
+      cp -p "$EXEMPT_DROPIN" "$STATE/exempt.previous" 2>/dev/null || rm -f "$STATE/exempt.previous"
+      if write_exempt && activate mlkem768x25519-sha256; then
+        log "penalty exemptions now: ${PENALTY_EXEMPT:-none}"
+        exit 0
+      fi
+      if [ -f "$STATE/exempt.previous" ]; then mv -f "$STATE/exempt.previous" "$EXEMPT_DROPIN"; else rm -f "$EXEMPT_DROPIN"; fi
+      activate mlkem768x25519-sha256 || { log "ROLLBACK FAILED: sshd may not accept connections"; exit 5; }
+      refuse "sshd rejected the penalty exemptions ${PENALTY_EXEMPT:-none}; kept the previous ones"
     fi
-    preflight_sshd "$new"/openssh-server_*.deb || refuse "sshd $BACKPORT_VERSION rejects this host's sshd config"
+    preflight_sshd "$new"/openssh-server_*.deb ${PENALTY_EXEMPT:+-o "PerSourcePenaltyExemptList=$PENALTY_EXEMPT"} ||
+      refuse "sshd $BACKPORT_VERSION rejects this host's sshd config or the penalty exemptions"
     log "sshd $BACKPORT_VERSION accepts the live config"
     if ! is_backport "$current"; then
       cache_stock "$current" || refuse "could not keep stock openssh $current for the way back"
@@ -203,11 +242,13 @@ case "$MODE" in
     back="$STATE/stock"
     if is_backport "$current"; then back="$(pkg_dir "$current")"; fi
     [ -f "$back/SHA256SUMS" ] || [ -f "$back/VERSION" ] || refuse "no packages to roll back to"
-    if install_debs "$new" && log "installed $BACKPORT_VERSION" && activate mlkem768x25519-sha256; then
-      log "switched to $BACKPORT_VERSION"
+    if install_debs "$new" && log "installed $BACKPORT_VERSION" && write_exempt && activate mlkem768x25519-sha256; then
+      log "switched to $BACKPORT_VERSION; penalty exemptions: ${PENALTY_EXEMPT:-none}"
       exit 0
     fi
     log "rolling back to $current"
+    # A backport being replaced by another keeps the drop-in; noble does not.
+    is_backport "$current" || rm -f "$EXEMPT_DROPIN"
     if install_debs "$back" && activate ""; then
       log "rolled back to $current"
       exit 3
@@ -216,16 +257,24 @@ case "$MODE" in
     exit 5
     ;;
   stock)
-    if ! is_backport "$current"; then log "already on stock $current"; exit 0; fi
-    stock="$(stock_dir)" || refuse "no stock openssh packages available"
+    if ! is_backport "$current"; then
+      # Noble's sshd rejects the drop-in; never leave one behind with it.
+      if [ -f "$EXEMPT_DROPIN" ]; then rm -f "$EXEMPT_DROPIN"; log "removed a stale penalty drop-in"; fi
+      log "already on stock $current"
+      exit 0
+    fi
+    hide_exempt
+    stock="$(stock_dir)" || { restore_exempt; refuse "no stock openssh packages available"; }
     version="$(cat "$stock/VERSION")"
-    preflight_sshd "$stock"/openssh-server_*.deb || refuse "stock sshd $version rejects this host's sshd config"
-    log "stock sshd $version accepts the live config"
+    preflight_sshd "$stock"/openssh-server_*.deb || { restore_exempt; refuse "stock sshd $version rejects this host's sshd config"; }
+    log "stock sshd $version accepts the live config without the penalty exemptions"
     if install_debs "$stock" && log "installed $version" && activate ""; then
+      rm -f "$STATE/exempt.saved"
       log "switched to stock $version"
       exit 0
     fi
     log "rolling forward to $current again"
+    restore_exempt
     if [ -d "$(pkg_dir "$current")" ] && install_debs "$(pkg_dir "$current")" && activate mlkem768x25519-sha256; then
       log "back on $current"
       exit 3

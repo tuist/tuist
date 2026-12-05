@@ -45,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/yaml"
 
 	infrav1 "github.com/tuist/tuist/infra/cluster-api-provider-tuist/api/v1alpha1"
 	"github.com/tuist/tuist/infra/cluster-api-provider-tuist/controllers/linux"
@@ -1108,7 +1109,11 @@ func main() {
 		setupLog.Error(err, "load the OpenSSH backport; hosts annotated tuist.dev/openssh=backport keep their OpenSSH", "dir", openSSHNobleDir)
 		openSSHBackport = nil
 	} else {
-		setupLog.Info("carrying an OpenSSH backport", "version", openSSHBackport.Version)
+		exempt := append(clusterPodSubnets(mgr.GetAPIReader()), parseCommaList(sshIngressAllowRaw)...)
+		if err := openSSHBackport.SetOpenSSHPenaltyExempt(exempt); err != nil {
+			setupLog.Error(err, "OpenSSH backport hosts get no penalty exemptions")
+		}
+		setupLog.Info("carrying an OpenSSH backport", "version", openSSHBackport.Version, "penaltyExempt", openSSHBackport.PenaltyExempt)
 	}
 	if err := (&linux.RackLinuxHostReconciler{
 		Client:             mgr.GetClient(),
@@ -1481,6 +1486,27 @@ func controlPlaneVersion(cfg *rest.Config) func(context.Context) (string, error)
 // readRackNodeBinary reads the rack-node binary a rack Linux fleet joins its
 // hosts with. Without a fleet, or without the binary, it is nil, and a join
 // reports that it has none.
+// clusterPodSubnets reads the pod subnet kubeadm set the cluster up with
+// (kube-system/kubeadm-config, networking.podSubnet; comma-separated when
+// dual-stack). Nil when it cannot be read.
+func clusterPodSubnets(reader client.Reader) []string {
+	cm := &corev1.ConfigMap{}
+	if err := reader.Get(context.Background(), types.NamespacedName{Namespace: "kube-system", Name: "kubeadm-config"}, cm); err != nil {
+		setupLog.Error(err, "read the cluster's pod subnet; OpenSSH backport hosts do not exempt it from penalties")
+		return nil
+	}
+	var config struct {
+		Networking struct {
+			PodSubnet string `json:"podSubnet"`
+		} `json:"networking"`
+	}
+	if err := yaml.Unmarshal([]byte(cm.Data["ClusterConfiguration"]), &config); err != nil || config.Networking.PodSubnet == "" {
+		setupLog.Error(err, "kubeadm-config has no networking.podSubnet; OpenSSH backport hosts do not exempt it from penalties")
+		return nil
+	}
+	return parseCommaList(config.Networking.PodSubnet)
+}
+
 func readRackNodeBinary(path, fleet string) []byte {
 	if fleet == "" || path == "" {
 		return nil

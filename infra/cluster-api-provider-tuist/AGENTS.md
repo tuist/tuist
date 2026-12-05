@@ -3002,10 +3002,17 @@ kubectl get node <name> -o jsonpath='{.metadata.annotations.tuist\.dev/openssh-a
   (`PerSourcePenalties`, on by default): 5 s per failed authentication and
   1 s per connection dropped before it, and once an address has 15 s it is
   refused until they lapse. Callers that share an address (cluster egress,
-  the kube-impersonator's orb tunnel) share the penalty.
+  the kube-impersonator's orb tunnel) would share the penalty, so `backport`
+  hosts exempt them in `/etc/ssh/sshd_config.d/005-tuist-penalty-exempt.conf`
+  (`PerSourcePenaltyExemptList`): the pod subnet from
+  `kube-system/kubeadm-config` plus `--ssh-ingress-allow-cidrs`. Changing
+  either rewrites only the drop-in; `stock` removes it, since 9.6 rejects the
+  keyword.
 - Ubuntu 26.04's security updates are not picked up by `apt`: bump
   `OPENSSH_NOBLE_SOURCE` and its sha256s with each `resolute-security`
-  release, which rolls every `backport` host on its next resync.
+  release, which rolls every `backport` host on its next resync. The weekly
+  `OpenSSH Noble Backport` workflow fails, and posts to Slack, when the pin
+  is behind, and prints the new pins.
 
 ## Node memory governance
 

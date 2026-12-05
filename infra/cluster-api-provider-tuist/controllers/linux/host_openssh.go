@@ -10,9 +10,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -64,6 +66,41 @@ var hostOpenSSHSwitch string
 type OpenSSHBackportPackages struct {
 	Version string
 	tarball []byte
+
+	// PenaltyExempt are the source networks a backport host exempts from
+	// OpenSSH 9.8+'s PerSourcePenalties: the shared addresses the operator's
+	// and the orbs' connections arrive from. Set it with
+	// SetOpenSSHPenaltyExempt.
+	PenaltyExempt []string
+}
+
+// SetOpenSSHPenaltyExempt sets the networks backport hosts exempt from
+// PerSourcePenalties, normalised and deduplicated. The operator's
+// connections to OVH and Vultr hosts, which are cluster members, and the
+// kube-impersonator's orb tunnel arrive from pod addresses (the cluster's pod
+// subnet); a dial routed through the operator's stable egress arrives from
+// that address (--ssh-ingress-allow-cidrs). Without an exemption, a few failed
+// logins from one of them lock every caller behind it out for a while.
+func (b *OpenSSHBackportPackages) SetOpenSSHPenaltyExempt(cidrs []string) error {
+	var exempt []string
+	for _, raw := range cidrs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil {
+			addr, addrErr := netip.ParseAddr(raw)
+			if addrErr != nil {
+				return fmt.Errorf("penalty exemption %q: %w", raw, err)
+			}
+			prefix = netip.PrefixFrom(addr, addr.BitLen())
+		}
+		exempt = append(exempt, prefix.Masked().String())
+	}
+	slices.Sort(exempt)
+	b.PenaltyExempt = slices.Compact(exempt)
+	return nil
 }
 
 var openSSHPackagePattern = regexp.MustCompile(`^(openssh-client|openssh-server|openssh-sftp-server)_(.+)_amd64\.deb$`)
@@ -139,7 +176,12 @@ func renderHostOpenSSHScript(mode string, backport *OpenSSHBackportPackages) str
 	if backport != nil {
 		version = backport.Version
 	}
-	fmt.Fprintf(&b, "MODE=%s\nBACKPORT_VERSION=%s\nSTATE=%s\nUNIT=%s\n", shellSingleQuote(mode), shellSingleQuote(version), openSSHStateDir, openSSHUnit)
+	exempt := ""
+	if backport != nil && mode == OpenSSHBackport {
+		exempt = strings.Join(backport.PenaltyExempt, ",")
+	}
+	fmt.Fprintf(&b, "MODE=%s\nBACKPORT_VERSION=%s\nPENALTY_EXEMPT=%s\nSTATE=%s\nUNIT=%s\n",
+		shellSingleQuote(mode), shellSingleQuote(version), shellSingleQuote(exempt), openSSHStateDir, openSSHUnit)
 	b.WriteString(`install -d -m 0700 "$STATE" "$STATE/packages"
 `)
 	if mode == OpenSSHBackport {
@@ -174,7 +216,7 @@ rm -f "$STATE/switch.status"
 # always succeeds and leaves the switch's status in a file.
 systemd-run --quiet --collect --unit="$UNIT" --description="Tuist OpenSSH switch ($MODE)" \
   -p Type=oneshot -p TimeoutStartSec=900 \
-  --setenv=MODE="$MODE" --setenv=BACKPORT_VERSION="$BACKPORT_VERSION" --setenv=STATE="$STATE" \
+  --setenv=MODE="$MODE" --setenv=BACKPORT_VERSION="$BACKPORT_VERSION" --setenv=PENALTY_EXEMPT="$PENALTY_EXEMPT" --setenv=STATE="$STATE" \
   /bin/bash -c 'bash "$STATE/switch.sh" >"$STATE/switch.log" 2>&1; echo $? >"$STATE/switch.status"' || true
 cat "$STATE/switch.log" 2>/dev/null || true
 [ -s "$STATE/switch.status" ] || { echo "openssh: the switch did not report a result" >&2; exit 1; }
