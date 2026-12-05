@@ -222,8 +222,14 @@ memory image until they cold boot.
   with another key or ID. `archive_disks` takes `seal` the same way. With
   `background` (the server's early upload of a paused Orb whose jail it
   keeps as a cache) the parts are paced to `BACKGROUND_ARCHIVE_MIB_PER_SECOND`
-  (default 100, `archive.Uploader.Pace`), so the upload never crowds out a
-  warm restore or a forced archive. The sandbox stays paused on the node;
+  (default 100, `archive.Uploader.Pace`), and each part waits while a restore
+  on the node downloads its archive or faults its memory in from the store
+  (`Manager.restoreStreaming`, `archive.Uploader.YieldTo`), at most 10
+  minutes in all, logged as `yielded` on `sandbox archived`. The pace alone
+  did not keep the upload from crowding out restores: once the server
+  uploaded every paused Orb this way (2026-12-04), warm restores took 4.95 to
+  6.2 ms a stored memory chunk instead of 3.8 to 4.3. Lazy disks still
+  filling after the guest answers do not hold it back. The sandbox stays paused on the node;
   the server deletes it once the upload is complete, except after a
   `background` one. A `resume` or `delete`
   cancels an archive in flight instead of waiting for it, and so does the end

@@ -218,18 +218,14 @@ func (m *Manager) Archive(ctx context.Context, args protocol.ArchiveArgs) (res p
 		header.Memory = &archive.MemoryHeader{Size: memory.size, Compat: m.cfg.SnapshotCompat}
 		header.CachePlaceholder = vm.Exists(filepath.Join(sb.root, firecracker.CachePath))
 	}
-	var pace int64
-	if args.Background {
-		pace = m.cfg.BackgroundArchiveBytesPerSecond
-	}
-	res, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, memory, pace, start)
+	res, yielded, err := m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, memory, args.Background, start)
 	if err != nil {
 		if sb.resumesSince(resumes) {
 			return res, ErrArchiveInterrupted
 		}
 		return res, err
 	}
-	m.log.Info("sandbox archived", "sandbox", args.SandboxID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "memory_bytes", res.MemoryBytes, "tail_offset", res.TailOffset, "parts", len(res.Parts), "disks_synced", meta.DisksSynced, "background", args.Background, "duration", time.Since(start))
+	m.log.Info("sandbox archived", "sandbox", args.SandboxID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "memory_bytes", res.MemoryBytes, "tail_offset", res.TailOffset, "parts", len(res.Parts), "disks_synced", meta.DisksSynced, "background", args.Background, "yielded", yielded, "duration", time.Since(start))
 	return res, nil
 }
 
@@ -254,10 +250,10 @@ func (m *Manager) ArchiveDisks(ctx context.Context, args protocol.ArchiveDisksAr
 	}
 	defer closeSources()
 	// A save requires a synced pause, so the disks hold every write.
-	res, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, archive.Header{
+	res, _, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, archive.Header{
 		Template: snap.Template, Tag: snap.Tag, WorkspaceGB: snap.WorkspaceGB,
 		SourceSandbox: snap.SourceSandbox, CreatedAt: time.Now().UTC(), DisksSynced: true,
-	}, sources, nil, 0, start)
+	}, sources, nil, false, start)
 	if err != nil {
 		return res, err
 	}
@@ -320,18 +316,24 @@ func (a *archivedMemory) close() {
 // image's chunks first when there is one, then the disk stream, which also
 // carries the VM state and the memory index and is hashed on its own so a
 // warm restore can read and check just this tail. With sealArgs, every
-// byte is sealed before it leaves the node (archive.Seal). A pace above
-// zero caps the bytes per second it sends (Uploader.Pace).
-func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64, sealArgs *protocol.ArchiveSeal, header archive.Header, sources []archive.Source, memory *archivedMemory, pace int64, start time.Time) (res protocol.ArchiveResult, err error) {
+// byte is sealed before it leaves the node (archive.Seal). A background
+// upload is paced (Uploader.Pace) and holds its parts back while a restore
+// on the node streams from the store (Uploader.YieldTo), answering how long
+// it held them.
+func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64, sealArgs *protocol.ArchiveSeal, header archive.Header, sources []archive.Source, memory *archivedMemory, background bool, start time.Time) (res protocol.ArchiveResult, yielded time.Duration, err error) {
 	seal, err := archiveSeal(sealArgs)
 	if err != nil {
-		return res, err
+		return res, 0, err
 	}
 	uploader, err := archive.NewUploader(ctx, m.http, partURLs, partSize)
 	if err != nil {
-		return res, err
+		return res, 0, err
 	}
-	uploader.Pace(pace)
+	if background {
+		uploader.Pace(m.cfg.BackgroundArchiveBytesPerSecond)
+		uploader.YieldTo(m.restoreStreaming, backgroundArchiveYieldBudget)
+		defer func() { yielded = uploader.Yielded() }()
+	}
 	var tail io.Writer = uploader
 	tailHash := sha256.New()
 	var tailOffset, memoryBytes, diskBytes int64
@@ -344,7 +346,7 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 		}
 		if err != nil {
 			uploader.Close()
-			return res, err
+			return res, 0, err
 		}
 		defer indexFile.Close()
 		sources = append(sources, archive.Source{Name: firecracker.SnapshotPath, File: memory.snapshot}, archive.Source{Name: archive.MemoryIndexName, File: indexFile})
@@ -353,7 +355,7 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 			sources, diskBytes, closeIndexes, err = writeLazyDisks(uploader, sources, seal)
 			if err != nil {
 				uploader.Close()
-				return res, err
+				return res, 0, err
 			}
 			defer closeIndexes()
 		}
@@ -373,7 +375,7 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 		err = closeErr
 	}
 	if err != nil {
-		return res, err
+		return res, 0, err
 	}
 	parts := make([]protocol.ArchivePart, 0, len(uploader.Parts()))
 	for _, part := range uploader.Parts() {
@@ -387,7 +389,7 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 		res.TailOffset, res.TailSHA256 = tailOffset, hex.EncodeToString(tailHash.Sum(nil))
 		res.Compat, res.MemoryBytes, res.LazyDisks = header.Memory.Compat, memoryBytes, memory.lazyDisks
 	}
-	return res, nil
+	return res, 0, nil
 }
 
 // writeLazyDisks writes the rootfs and the workspace among sources to the
@@ -452,12 +454,44 @@ func (sb *Sandbox) resumesSince(resumes uint64) bool {
 	return sb.resumes != resumes
 }
 
+// backgroundArchiveYieldBudget bounds how long one background archive holds
+// its parts back for restores (restoreStreaming), so it still finishes,
+// well inside the server's 31-minute archive call, on a node that restores
+// all the time. A restore's memory took 15 s at p50 and 37 s at p90 on
+// 2026-12-05.
+const backgroundArchiveYieldBudget = 10 * time.Minute
+
+// restoreStreaming reports whether a restore on the node is downloading its
+// archive or still faulting its memory in from the store: someone waits for
+// it, and a background archive uploading beside it slowed the memory from
+// 3.8 to 6.2 ms a stored chunk on 2026-12-04. Disks still filling after
+// the guest answers do not count; they fill for minutes after every
+// restore.
+func (m *Manager) restoreStreaming() bool {
+	if m.restoring.Load() > 0 {
+		return true
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, sb := range m.sandboxes {
+		sb.mu.Lock()
+		pending := sb.memoryPending
+		sb.mu.Unlock()
+		if pending {
+			return true
+		}
+	}
+	return false
+}
+
 // createFromArchive is Create's path for a sandbox restored from an
 // archive: the jail gets the archived kernel and disks, downloaded and
 // checked against the size and checksum they were uploaded with, and the VM
 // cold boots on them. The caller holds sb.opMu and discards the sandbox when
 // this fails; the archive itself is never touched.
 func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args protocol.CreateArgs, log *slog.Logger) (res protocol.CreateResult, err error) {
+	m.restoring.Add(1)
+	defer m.restoring.Add(-1)
 	src := args.FromArchive
 	if src.URL == "" || src.Bytes <= 0 || src.SHA256 == "" {
 		return res, errors.New("from_archive needs a URL, a size and a checksum")

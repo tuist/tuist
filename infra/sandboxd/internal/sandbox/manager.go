@@ -161,6 +161,9 @@ type Manager struct {
 
 	// defaultTag is the current DefaultTemplateTag.
 	defaultTag atomic.Pointer[string]
+	// restoring counts the creates from an archive in flight
+	// (restoreStreaming).
+	restoring atomic.Int32
 
 	mu        sync.Mutex
 	sandboxes map[string]*Sandbox
