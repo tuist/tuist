@@ -2,9 +2,14 @@ defmodule TuistWeb.API.ShardsControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: false
   use Mimic
 
+  import Ecto.Query
   import OpenApiSpex.TestAssertions, only: [assert_schema: 3]
 
+  alias Tuist.IngestRepo
+  alias Tuist.Repo
   alias Tuist.Shards
+  alias Tuist.Shards.RecentShardPlan
+  alias Tuist.Shards.ShardPlan
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
@@ -872,24 +877,9 @@ defmodule TuistWeb.API.ShardsControllerTest do
           |> post(path, body)
         end
 
-        plan_id =
-          api
-          |> post_json.(%{reference: "github-123-1", modules: ["AppTests", "CoreTests"], shard_total: 2})
-          |> json_response(:ok)
-          |> Map.fetch!("id")
+        plan_id = create_lagging_plan(conn, user, project, %{modules: ["AppTests", "CoreTests"], shard_total: 2})
 
-        for table <- ["shard_plans", "shard_plan_modules", "shard_plan_test_suites"] do
-          column = if table == "shard_plans", do: "id", else: "shard_plan_id"
-
-          Tuist.IngestRepo.query!(
-            "ALTER TABLE #{table} DELETE WHERE #{column} = {$0:UUID} SETTINGS mutations_sync = 1",
-            [plan_id]
-          )
-        end
-
-        assert {:error, :not_found} = Shards.get_shard_plan(plan_id)
-
-        plan = if identifier == :reference, do: %{reference: "github-123-1"}, else: %{shard_plan_id: plan_id}
+        plan = if identifier == :reference, do: %{reference: "github-456-1"}, else: %{shard_plan_id: plan_id}
         key = "#{project.account.id}/#{project.id}/shards/#{plan_id}/shared.aar"
 
         stub(Tuist.Storage, :multipart_start, fn ^key, _actor -> {:ok, "upload-id"} end)
@@ -918,5 +908,199 @@ defmodule TuistWeb.API.ShardsControllerTest do
                  |> json_response(:ok)
       end
     end
+  end
+
+  # Shards start as soon as the build job finishes uploading and report right after they run,
+  # often before a lagging ClickHouse replica has the plan (production replicas have fallen
+  # minutes behind). Deleting the plan's rows reproduces such a replica for every read path.
+  describe "shards started right after the plan was created" do
+    # Only Xcode projects resolve shard artifacts differently.
+    for build_system <- [:xcode, :gradle], identifier <- [:shard_plan_id, :reference] do
+      @tag build_system: build_system, identifier: identifier
+      test "download a #{build_system} module plan by #{identifier} when no replica returns the plan yet", %{
+        conn: conn,
+        user: user,
+        build_system: build_system,
+        identifier: identifier
+      } do
+        project =
+          ProjectsFixtures.project_fixture(preload: [:account], account_id: user.account.id, build_system: build_system)
+
+        plan_id = create_lagging_plan(conn, user, project, %{modules: ["AppTests", "CoreTests"], shard_total: 2})
+
+        shards = for index <- 0..1, do: get_lagging_shard(conn, user, project, plan_id, index, identifier)
+
+        assert Enum.all?(shards, &(&1["shard_plan_id"] == plan_id))
+        assert shards |> Enum.flat_map(& &1["modules"]) |> Enum.sort() == ["AppTests", "CoreTests"]
+      end
+    end
+
+    for identifier <- [:shard_plan_id, :reference] do
+      @tag identifier: identifier
+      test "download a suite plan by #{identifier}, catch-all shard included, when no replica returns the plan yet",
+           %{conn: conn, user: user, project: project, identifier: identifier} do
+        plan_id =
+          create_lagging_plan(conn, user, project, %{
+            granularity: "suite",
+            modules: ["AppTests"],
+            test_suites: ["AppTests/LoginTests", "AppTests/HomeTests", "AppTests/SettingsTests"],
+            shard_total: 3
+          })
+
+        [first, second] = for index <- 0..1, do: get_lagging_shard(conn, user, project, plan_id, index, identifier)
+
+        catch_all =
+          get_lagging_shard(conn, user, project, plan_id, 2, identifier, &Headers.put_cli_version(&1, "4.202.0"))
+
+        assert [first, second, catch_all] |> Enum.map(& &1["shard_plan_id"]) |> Enum.uniq() == [plan_id]
+        assert catch_all["modules"] == []
+
+        assert [first, second] |> Enum.flat_map(fn shard -> shard["suites"]["AppTests"] end) |> Enum.sort() ==
+                 catch_all["skip"] |> Enum.map(&String.replace_prefix(&1, "AppTests/", "")) |> Enum.sort()
+      end
+    end
+
+    test "download the newest plan when a rerun reuses the reference", %{conn: conn, user: user, project: project} do
+      _first = create_lagging_plan(conn, user, project, %{modules: ["OldTests"], shard_total: 1})
+      second = create_lagging_plan(conn, user, project, %{modules: ["NewTests"], shard_total: 1})
+
+      shard = get_lagging_shard(conn, user, project, second, 0, :reference)
+
+      assert shard["shard_plan_id"] == second
+      assert shard["modules"] == ["NewTests"]
+    end
+
+    test "fall back to ClickHouse for a recent plan written before the copy carried assignments", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      plan_id = create_plan(conn, user, project, %{modules: ["AppTests"], shard_total: 1})
+
+      without_plan_fields(plan_id)
+
+      stub(Tuist.Storage, :object_exists?, fn _key, _actor -> true end)
+      stub(Tuist.Storage, :generate_download_url, fn key, _actor -> "https://storage/#{key}" end)
+
+      for identifier <- [:shard_plan_id, :reference] do
+        assert %{"shard_plan_id" => ^plan_id, "modules" => ["AppTests"]} =
+                 get_lagging_shard(conn, user, project, plan_id, 0, identifier)
+      end
+
+      assert {:ok, %{id: ^plan_id, shard_count: 1}} = Shards.get_shard_plan(plan_id)
+    end
+
+    # During a rolling deploy the newest copy can come from a pod that did not store assignments
+    # yet. A lagging replica still returns the previous plan for the reference, whose artifacts
+    # belong to another build, so that plan must not be served.
+    test "never serve the previous plan when the newest copy has no assignments", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      _previous = create_plan(conn, user, project, %{modules: ["OldTests"], shard_total: 1})
+      plan_id = create_lagging_plan(conn, user, project, %{modules: ["NewTests"], shard_total: 1})
+      without_plan_fields(plan_id)
+
+      assert conn
+             |> Authentication.put_current_user(user)
+             |> get("/api/projects/#{project.account.name}/#{project.name}/tests/shards/github-456-1/0")
+             |> json_response(:not_found)
+    end
+
+    test "report a shard when no replica returns the plan yet", %{conn: conn, user: user, project: project} do
+      stub(Tuist.Tasks, :run_async, fn _ -> :ok end)
+
+      plan_id = create_lagging_plan(conn, user, project, %{modules: ["AppTests"], shard_total: 1})
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{project.account.name}/#{project.name}/tests", %{
+          id: UUIDv7.generate(),
+          duration: 100,
+          is_ci: true,
+          status: "success",
+          test_modules: [],
+          shard_plan_id: plan_id,
+          shard_index: 0
+        })
+
+      assert %{"id" => _} = json_response(response, :ok)
+    end
+
+    test "refuse a report against another project's plan", %{conn: conn, user: user, project: project} do
+      other = ProjectsFixtures.project_fixture(preload: [:account], account_id: user.account.id)
+      plan_id = create_lagging_plan(conn, user, other, %{modules: ["AppTests"], shard_total: 1})
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{project.account.name}/#{project.name}/tests", %{
+          id: UUIDv7.generate(),
+          duration: 100,
+          is_ci: true,
+          status: "success",
+          test_modules: [],
+          shard_plan_id: plan_id,
+          shard_index: 0
+        })
+
+      assert json_response(response, :bad_request)
+
+      assert conn
+             |> Authentication.put_current_user(user)
+             |> get("/api/projects/#{project.account.name}/#{project.name}/tests/shards/x/0?shard_plan_id=#{plan_id}")
+             |> json_response(:not_found)
+    end
+  end
+
+  defp create_plan(conn, user, project, params) do
+    conn
+    |> Authentication.put_current_user(user)
+    |> put_req_header("content-type", "application/json")
+    |> post(
+      "/api/projects/#{project.account.name}/#{project.name}/tests/shards",
+      Map.put(params, :reference, "github-456-1")
+    )
+    |> json_response(:ok)
+    |> Map.fetch!("id")
+  end
+
+  defp create_lagging_plan(conn, user, project, params) do
+    plan_id = create_plan(conn, user, project, params)
+
+    for table <- ["shard_plans", "shard_plan_modules", "shard_plan_test_suites"] do
+      column = if table == "shard_plans", do: "id", else: "shard_plan_id"
+
+      IngestRepo.query!(
+        "ALTER TABLE #{table} DELETE WHERE #{column} = {$0:UUID} SETTINGS mutations_sync = 1",
+        [plan_id]
+      )
+    end
+
+    refute IngestRepo.one(from(s in ShardPlan, where: s.id == ^plan_id))
+    plan_id
+  end
+
+  defp without_plan_fields(plan_id) do
+    Repo.update_all(from(r in RecentShardPlan, where: r.plan_id == ^plan_id),
+      set: [assignments: nil, shard_count: nil, granularity: nil, reporting_version: nil]
+    )
+  end
+
+  defp get_lagging_shard(conn, user, project, plan_id, index, identifier, put_headers \\ & &1) do
+    stub(Tuist.Storage, :object_exists?, fn _key, _actor -> true end)
+    stub(Tuist.Storage, :generate_download_url, fn key, _actor -> "https://storage/#{key}" end)
+
+    query = if identifier == :shard_plan_id, do: "?shard_plan_id=#{plan_id}", else: ""
+
+    conn
+    |> Authentication.put_current_user(user)
+    |> put_headers.()
+    |> get("/api/projects/#{project.account.name}/#{project.name}/tests/shards/github-456-1/#{index}#{query}")
+    |> json_response(:ok)
   end
 end

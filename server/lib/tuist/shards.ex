@@ -113,17 +113,28 @@ defmodule Tuist.Shards do
 
     plan = %{plan | assignments: assignments}
 
-    insert_recent_plan!(plan)
-    {:ok, plan} = IngestRepo.insert(plan)
+    recent = insert_recent_plan!(plan)
+
+    # Best effort: when a ClickHouse insert visibly fails, the client gets an error and no job
+    # should run this plan, so its Postgres copy goes too. A write that commits and then times
+    # out, or a plan row whose assignment rows failed, still leaves the plan in ClickHouse.
+    plan =
+      try do
+        {:ok, plan} = IngestRepo.insert(plan)
+        if modules != [], do: IngestRepo.insert_all(ShardPlanModule, modules)
+        if suites != [], do: IngestRepo.insert_all(ShardPlanTestSuite, suites)
+        plan
+      rescue
+        error ->
+          {_deleted, _} = Repo.delete_all(from(r in RecentShardPlan, where: r.plan_id == ^recent.plan_id))
+          reraise error, __STACKTRACE__
+      end
 
     :telemetry.execute(
       [:tuist, :shards, :plan, :created],
       %{count: 1},
       ShardStorage.telemetry_tags(plan.storage_target, account, Keyword.get(opts, :runner_grant))
     )
-
-    if modules != [], do: IngestRepo.insert_all(ShardPlanModule, modules)
-    if suites != [], do: IngestRepo.insert_all(ShardPlanTestSuite, suites)
 
     %{
       plan: plan,
@@ -164,8 +175,16 @@ defmodule Tuist.Shards do
     {granularity, units, concurrency, timing_data, nil}
   end
 
+  # Shards report right after they run, which can be seconds after the plan was created.
   def get_shard_plan(id) do
-    case read_plan(fn -> IngestRepo.one(from(s in ShardPlan, where: s.id == ^id, limit: 1)) end) do
+    recent =
+      case Ecto.UUID.cast(id) do
+        {:ok, id} -> Repo.get(RecentShardPlan, id)
+        :error -> nil
+      end
+
+    case recent_shard_plan(recent) ||
+           read_plan(fn -> IngestRepo.one(from(s in ShardPlan, where: s.id == ^id, limit: 1)) end) do
       nil -> {:error, :not_found}
       plan -> {:ok, plan}
     end
@@ -314,18 +333,49 @@ defmodule Tuist.Shards do
     end
   end
 
-  # Postgres keeps a new plan's upload fields until every ClickHouse replica has the plan;
-  # plans older than a day fall back to ClickHouse. A reference resolves to its
-  # latest plan, as in `get_plan/2`.
+  # Postgres keeps a copy of a new plan, assignments included, until every ClickHouse replica
+  # has it: uploads follow creation within a second and shards start as soon as the uploads
+  # finish, while replicas have lagged minutes behind. Plans older than a day fall back to
+  # ClickHouse. A reference resolves to its latest plan, as in `get_plan/2`.
   defp insert_recent_plan!(plan) do
     Repo.insert!(%RecentShardPlan{
       plan_id: plan.id,
       project_id: plan.project_id,
       reference: plan.reference,
       storage_target: plan.storage_target,
-      inserted_at: DateTime.from_naive!(plan.inserted_at, "Etc/UTC")
+      inserted_at: DateTime.from_naive!(plan.inserted_at, "Etc/UTC"),
+      shard_count: plan.shard_count,
+      granularity: plan.granularity,
+      assignments: plan.assignments,
+      reporting_version: plan.reporting_version,
+      build_run_id: plan.build_run_id,
+      gradle_build_id: plan.gradle_build_id,
+      test_impact_run_id: plan.test_impact_run_id
     })
   end
+
+  # Rows written before the plan fields were added have no assignments and are read from
+  # ClickHouse instead. An empty manifest would make `preload_assignments/2` read the
+  # replicated assignment tables, so it falls back too.
+  defp recent_shard_plan(%RecentShardPlan{assignments: assignments} = recent)
+       when is_binary(assignments) and assignments != "" do
+    %ShardPlan{
+      id: recent.plan_id,
+      reference: recent.reference,
+      project_id: recent.project_id,
+      shard_count: recent.shard_count,
+      granularity: recent.granularity,
+      build_run_id: recent.build_run_id,
+      gradle_build_id: recent.gradle_build_id,
+      inserted_at: DateTime.to_naive(recent.inserted_at),
+      reporting_version: recent.reporting_version,
+      assignments: assignments,
+      storage_target: recent.storage_target,
+      test_impact_run_id: recent.test_impact_run_id
+    }
+  end
+
+  defp recent_shard_plan(_recent), do: nil
 
   defp upload_plan_id(project_id, reference) do
     recent_plan_id =
@@ -346,7 +396,13 @@ defmodule Tuist.Shards do
 
   defp upload_plan(project_id, plan_id) do
     with {:ok, plan_id} <- Ecto.UUID.cast(plan_id),
-         %RecentShardPlan{} = plan <- Repo.get_by(RecentShardPlan, plan_id: plan_id, project_id: project_id) do
+         %{} = plan <-
+           Repo.one(
+             from(r in RecentShardPlan,
+               where: r.plan_id == ^plan_id and r.project_id == ^project_id,
+               select: %{storage_target: r.storage_target, inserted_at: r.inserted_at}
+             )
+           ) do
       plan
     else
       _ ->
@@ -542,28 +598,53 @@ defmodule Tuist.Shards do
   defp all_suite_modules(plan), do: plan.test_suites |> Enum.map(& &1.module_name) |> Enum.uniq()
 
   defp get_plan(project_id, reference) do
-    read_plan(fn ->
-      IngestRepo.one(
-        from(s in ShardPlan,
-          where: s.project_id == ^project_id,
-          where: s.reference == ^reference,
-          order_by: [desc: s.inserted_at],
+    recent =
+      Repo.one(
+        from(r in RecentShardPlan,
+          where: r.project_id == ^project_id and r.reference == ^reference,
+          order_by: [desc: r.inserted_at],
           limit: 1
         )
       )
-    end)
+
+    # A newest copy without assignments (written by code that predates them) still names the
+    # plan, so ClickHouse is read by its ID: a lagging replica could return an older plan for
+    # the reference.
+    case recent do
+      nil ->
+        read_plan(fn ->
+          IngestRepo.one(
+            from(s in ShardPlan,
+              where: s.project_id == ^project_id,
+              where: s.reference == ^reference,
+              order_by: [desc: s.inserted_at],
+              limit: 1
+            )
+          )
+        end)
+
+      recent ->
+        recent_shard_plan(recent) || get_plan_by_id(project_id, recent.plan_id)
+    end
   end
 
   defp get_plan_by_id(project_id, plan_id) do
-    read_plan(fn ->
-      IngestRepo.one(
-        from(s in ShardPlan,
-          where: s.project_id == ^project_id,
-          where: s.id == ^plan_id,
-          limit: 1
+    recent =
+      case Ecto.UUID.cast(plan_id) do
+        {:ok, plan_id} -> Repo.get_by(RecentShardPlan, plan_id: plan_id, project_id: project_id)
+        :error -> nil
+      end
+
+    recent_shard_plan(recent) ||
+      read_plan(fn ->
+        IngestRepo.one(
+          from(s in ShardPlan,
+            where: s.project_id == ^project_id,
+            where: s.id == ^plan_id,
+            limit: 1
+          )
         )
-      )
-    end)
+      end)
   end
 
   # A replica can see a plan before its separately inserted assignment rows. Keep reads atomic
