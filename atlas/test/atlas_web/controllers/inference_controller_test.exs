@@ -169,6 +169,150 @@ defmodule AtlasWeb.InferenceControllerTest do
     end
   end
 
+  test "reconstructs only the final transport attempt of a streaming fallback", %{conn: conn} do
+    partial = completion_event("failed", %{"role" => "assistant", "content" => "FIRST-"})
+    role_only = completion_event("failed", %{"role" => "assistant"})
+    final = completion_event("final", %{"role" => "assistant", "content" => "SECOND"}, "stop") <> "data: [DONE]\n\n"
+    rejection = %{"error" => %{"message" => "unavailable"}}
+
+    for {first, status, body, expected_status} <- [
+          {partial, 200, final, 200},
+          {role_only, 200, "", 502},
+          {nil, 200, final, 200},
+          {partial, 503, JSON.encode!(rejection), 503}
+        ] do
+      {binding, token} = relay_fixture()
+      {:ok, listener} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: true])
+      {:ok, port} = :inet.port(listener)
+      on_exit(fn -> :gen_tcp.close(listener) end)
+
+      server =
+        start_supervised!(
+          {Task,
+           fn ->
+             socket = accept_request(listener)
+
+             if first do
+               :ok =
+                 :gen_tcp.send(socket, [
+                   "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n",
+                   Integer.to_string(byte_size(first), 16),
+                   "\r\n",
+                   first,
+                   "\r\n"
+                 ])
+
+               # Close only after the collector received the failed attempt's bytes.
+               await_collected(byte_size(first))
+             end
+
+             # No terminating chunk: Mint must report a real transport failure.
+             :gen_tcp.close(socket)
+             socket = accept_request(listener)
+             content_type = if status == 200, do: "text/event-stream", else: "application/json"
+
+             :ok =
+               :gen_tcp.send(socket, [
+                 "HTTP/1.1 #{status} Response\r\nContent-Type: #{content_type}\r\n",
+                 "Connection: close\r\nContent-Length: #{byte_size(body)}\r\n\r\n",
+                 body
+               ])
+
+             :gen_tcp.close(socket)
+           end},
+          id: make_ref()
+        )
+
+      monitor = Process.monitor(server)
+
+      Inference.put_process_config(
+        providers: %{"test" => %{base_url: "http://127.0.0.1:#{port}", api_key: "test"}},
+        request: fn request ->
+          if request[:json]["stream"] do
+            into = Keyword.fetch!(request, :into)
+
+            request
+            |> Keyword.put(:receive_timeout, 5000)
+            |> Keyword.put(:into, fn {:data, data} = event, acc ->
+              result = into.(event, acc)
+              send(server, {:collected, byte_size(data)})
+              result
+            end)
+            |> Req.request()
+          else
+            {:ok, %Req.Response{status: 400, body: %{"error" => %{"code" => "streaming_required"}}}}
+          end
+        end
+      )
+
+      on_exit(&Inference.delete_process_config/0)
+
+      response =
+        conn
+        |> assign(:inference_model_binding, binding)
+        |> assign(:inference_token, token)
+        |> InferenceController.chat_completions(%{"model" => binding.name, "messages" => []})
+
+      result = json_response(response, expected_status)
+
+      case expected_status do
+        200 ->
+          assert result["id"] == "final"
+          assert [choice] = result["choices"]
+          assert choice["message"]["content"] == "SECOND"
+          assert choice["finish_reason"] == "stop"
+
+        502 ->
+          assert result["error"]["type"] == "server_error"
+
+        503 ->
+          assert result == rejection
+      end
+
+      assert_receive {:DOWN, ^monitor, :process, ^server, :normal}, 5000
+    end
+  end
+
+  defp completion_event(id, delta, finish_reason \\ nil) do
+    payload = %{
+      "id" => id,
+      "created" => 1,
+      "model" => "model",
+      "choices" => [%{"index" => 0, "delta" => delta, "finish_reason" => finish_reason}]
+    }
+
+    "data: #{JSON.encode!(payload)}\n\n"
+  end
+
+  defp accept_request(listener) do
+    {:ok, socket} = :gen_tcp.accept(listener, 5000)
+    :ok = :inet.setopts(socket, packet: :http_bin)
+    {:ok, {:http_request, :POST, _, _}} = :gen_tcp.recv(socket, 0, 5000)
+    read_request_headers(socket, 0)
+    socket
+  end
+
+  defp await_collected(remaining) when remaining <= 0, do: :ok
+
+  defp await_collected(remaining) do
+    assert_receive {:collected, count}, 5000
+    await_collected(remaining - count)
+  end
+
+  defp read_request_headers(socket, content_length) do
+    case :gen_tcp.recv(socket, 0, 5000) do
+      {:ok, {:http_header, _, :"Content-Length", _, length}} ->
+        read_request_headers(socket, String.to_integer(length))
+
+      {:ok, {:http_header, _, _, _, _}} ->
+        read_request_headers(socket, content_length)
+
+      {:ok, :http_eoh} ->
+        :ok = :inet.setopts(socket, packet: :raw)
+        if content_length > 0, do: assert({:ok, _} = :gen_tcp.recv(socket, content_length, 5000))
+    end
+  end
+
   defp relay_fixture do
     unique = System.unique_integer([:positive])
 

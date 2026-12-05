@@ -169,6 +169,14 @@ defmodule AtlasWeb.InferenceController do
       request
       |> Inference.streaming_request()
       |> Keyword.put(:into, collect_streamed_completion(stream_ref))
+      |> Keyword.update!(:retry, fn retry ->
+        fn request, response_or_error ->
+          retry? = retry.(request, response_or_error)
+          # Req retries the transport, but cannot undo the collector's external writes.
+          if retry?, do: Process.put(stream_ref, [])
+          retry?
+        end
+      end)
 
     try do
       case Inference.request_fun().(request) do
