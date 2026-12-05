@@ -496,13 +496,15 @@ build {
   # Automatically" pane, which is exactly what the dashboard VNC
   # would then show. macOS 11+ rejects silent .mobileconfig installs,
   # so seed the macOS 15+ SkipSetupItems preferences directly and also
-  # write the older seen flags that previous Setup Assistant releases
-  # still consult.
+  # mark the panes seen for runner. These VMs are not MDM-enrolled, so
+  # the managed preferences alone do not suppress every onboarding pane.
+  # Keep the per-user flags complete, including Accessibility, and stamp
+  # the current OS version so the cloned image does not repeat onboarding.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
       "echo 'admin' | sudo -S true",
-      "SETUP_ITEMS=(AppleID Appearance Biometric Diagnostics FileVault iCloudStorage Intelligence Location Privacy ScreenTime Siri SoftwareUpdate UnlockWithWatch UpdateCompleted Welcome)",
+      "SETUP_ITEMS=(Accessibility AppleID Appearance AppStore Biometric Diagnostics FileVault iCloudDiagnostics iCloudStorage Intelligence Location OSShowcase Privacy ScreenTime Siri SoftwareUpdate TermsOfAddress TOS UnlockWithWatch UpdateCompleted Welcome)",
       "sudo mkdir -p '/Library/Managed Preferences' '/Library/Managed Preferences/runner'",
       "write_skip_items() { local plist=\"$1\"; sudo rm -f \"$plist\"; sudo plutil -create xml1 \"$plist\"; sudo /usr/libexec/PlistBuddy -c 'Add :SkipSetupItems array' \"$plist\"; for item in \"$${SETUP_ITEMS[@]}\"; do sudo /usr/libexec/PlistBuddy -c \"Add :SkipSetupItems: string $item\" \"$plist\"; done; sudo chmod 644 \"$plist\"; }",
       "write_skip_items '/Library/Managed Preferences/com.apple.SetupAssistant.managed.plist'",
@@ -513,16 +515,13 @@ build {
       "sudo chmod 755 '/Library/Managed Preferences' '/Library/Managed Preferences/runner'",
       "PRODUCT_VERSION=$(sw_vers -productVersion)",
       "BUILD_VERSION=$(sw_vers -buildVersion)",
-      "sudo defaults write /Library/Preferences/com.apple.SetupAssistant DidSeeCloudSetup -bool true",
-      "sudo defaults write /Library/Preferences/com.apple.SetupAssistant DidSeeSiriSetup -bool true",
-      "sudo defaults write /Library/Preferences/com.apple.SetupAssistant DidSeePrivacy -bool true",
-      "sudo defaults write /Library/Preferences/com.apple.SetupAssistant LastSeenCloudProductVersion \"$PRODUCT_VERSION\"",
-      "sudo defaults write /Library/Preferences/com.apple.SetupAssistant LastSeenBuddyBuildVersion \"$BUILD_VERSION\"",
-      "sudo -u runner defaults write com.apple.SetupAssistant DidSeeCloudSetup -bool true",
-      "sudo -u runner defaults write com.apple.SetupAssistant DidSeeSiriSetup -bool true",
-      "sudo -u runner defaults write com.apple.SetupAssistant DidSeePrivacy -bool true",
-      "sudo -u runner defaults write com.apple.SetupAssistant LastSeenCloudProductVersion \"$PRODUCT_VERSION\"",
-      "sudo -u runner defaults write com.apple.SetupAssistant LastSeenBuddyBuildVersion \"$BUILD_VERSION\"",
+      "mark_seen() {",
+      "  for key in DidSeeAccessibility DidSeeActivationLock DidSeeAppStore DidSeeAppearanceSetup DidSeeApplePaySetup DidSeeCloudSetup DidSeeLockdownMode DidSeePrivacy DidSeeScreenTime DidSeeSiriSetup DidSeeSyncSetup DidSeeSyncSetup2 DidSeeTermsOfAddress DidSeeTouchIDSetup DidSeeiCloudLoginForStorageServices; do \"$@\" \"$key\" -bool true; done",
+      "  for key in DidSeeNewFeaturesProductVersion LastSeenAgeRangeSelectionProductVersion LastSeenCloudProductVersion LastSeenDiagnosticsProductVersion LastSeenIntelligenceProductVersion LastSeenSiriProductVersion LastSeenSyncProductVersion LastSeeniCloudStorageServicesProductVersion; do \"$@\" \"$key\" -string \"$PRODUCT_VERSION\"; done",
+      "  \"$@\" LastSeenBuddyBuildVersion -string \"$BUILD_VERSION\"",
+      "}",
+      "mark_seen sudo defaults write /Library/Preferences/com.apple.SetupAssistant",
+      "mark_seen sudo -u runner -H defaults write com.apple.SetupAssistant",
       "sudo -u runner defaults write com.apple.SoftwareUpdate AutomaticCheckEnabled -bool false",
       "sudo -u runner defaults write com.apple.SoftwareUpdate AutomaticDownload -bool false"
     ]
@@ -1011,6 +1010,21 @@ build {
     ]
   }
 
+  provisioner "file" {
+    source      = "${path.root}/setup-assistant.sh"
+    destination = "/tmp/setup-assistant.sh"
+  }
+
+  # Complete runner's first-login flow while the skip list is effective.
+  # ManagedClient removes unmanaged skip preferences on the next boot.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo bash /tmp/setup-assistant.sh",
+      "rm -f /tmp/setup-assistant.sh"
+    ]
+  }
+
   # Register the simulator runtimes as disk images instead of cryptexes.
   # Layer 1 registers Xcode 27's runtimes as cryptexes personalized for the
   # build VM, and every runner VM gets its own identity (`tart set
@@ -1066,6 +1080,20 @@ build {
       "sudo /opt/tuist/tcc-approvals.sh wait",
       "sudo -u runner /opt/tuist/tcc-approvals.sh check",
       "if [ -e /var/tmp/tuist-sim-runtimes-cryptex ]; then rm -f /var/tmp/tuist-sim-runtimes-cryptex; elif [ -e /var/tmp/tuist-sim-runtimes-dmg ]; then KEPT=$(cat /var/tmp/tuist-sim-runtimes-dmg); rm -f /var/tmp/tuist-sim-runtimes-dmg; NOW=$(sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep -c mountAsDMG || true); [ \"$NOW\" -ge \"$KEPT\" ] || { echo \"$NOW simulator runtimes are disk images after the reboot, $KEPT before\" >&2; exit 1; }; elif sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep personalizeAndMountAsCryptex >/dev/null; then echo 'a simulator runtime is registered as a cryptex again after the reboot' >&2; exit 1; fi"
+    ]
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/setup-assistant_test.sh"
+    destination = "/tmp/setup-assistant_test.sh"
+  }
+
+  # Gate publication on the actual desktop after reboot, not just preferences.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo bash /tmp/setup-assistant_test.sh",
+      "rm -f /tmp/setup-assistant_test.sh"
     ]
   }
 
