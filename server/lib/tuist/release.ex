@@ -47,6 +47,7 @@ defmodule Tuist.Release do
     git_refs
     git_commits
     git_commit_parents
+    recent_shard_plans
   )
   @swift_registry_sync_write_tables ~w(oban_jobs oban_peers)
   @grafana_query_log_view "grafana_query_log"
