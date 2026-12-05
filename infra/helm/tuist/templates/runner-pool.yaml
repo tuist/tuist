@@ -444,12 +444,22 @@ spec:
   {{- if $autoscaling }}
   autoscaling:
     enabled: {{ dig "enabled" false $autoscaling }}
+    {{- if $variant.candidate }}
+    {{- /* A candidate keeps at most one runner warm and otherwise scales on its own
+    queue: the line's pool, which also claims its profile-routed jobs, holds
+    the warm runners its accounts learned (`Tuist.Runners.LearnedWarmFloors`),
+    on the image every account of the line can use. A learned floor here held
+    seats customers' bursts needed. */}}
+    minWarmPoolFloor: {{ min 1 (dig "minWarmPoolFloor" 1 $autoscaling) }}
+    holdRecentPeak: false
+    {{- else }}
     minWarmPoolFloor: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
     {{- end }}
     {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
     minLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
     {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}

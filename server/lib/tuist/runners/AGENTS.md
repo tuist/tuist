@@ -77,7 +77,10 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   only its own. Explicit `shape-macos-…` labels stay on their requested pool, so image probes cannot fall back to the line's old image.
   Claims record the claiming pool, so attribute a job's outcome
   to an image by its claim, not its `fleet_name`
-  (`ImageCandidates.outcomes/2`, the deploy's promotion gate). Removing the entry
+  (`ImageCandidates.outcomes/2`, the deploy's promotion gate). The candidate
+  learns no warm floor and holds at most one warm runner: its jobs count
+  toward the line's learned floor (`LearnedWarmFloors`), so warm seats stay
+  on the image every account of the line can use. Removing the entry
   retires the pool and strands the jobs still queued on it, so turn the flag
   off and let them drain first, whether promoting or rolling back.
   Production deploys set the maps themselves
