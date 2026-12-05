@@ -205,6 +205,9 @@ server:
   # in README.md.
   internalTLS:
     mode: "use"
+    # Kura's control plane over TLS. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap staging serve`.
+    kura: true
 
   # Non-secret runtime config. Traces go to the in-cluster Alloy receiver
   # (deployed by infra/helm/k8s-monitoring) via OTLP gRPC; Alloy forwards
