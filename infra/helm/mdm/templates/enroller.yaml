@@ -73,6 +73,16 @@ spec:
                   name: {{ $fullname }}-runtime
                   key: svc-account-password-hash-b64
                   optional: true
+          # Operator switches the chart never renders, so a deploy does not
+          # reset them: ENROLLER_ACCOUNT_PASSWORD and
+          # ENROLLER_ACCOUNT_PASSWORD_PROVIDERS, set by
+          # `mise -C infra run k8s:mdm-account-password` ("Service account
+          # password" in infra/mdm/README.md). Keep every key here out of env
+          # above, which would win over it.
+          envFrom:
+            - configMapRef:
+                name: {{ $fullname }}-enroller-overrides
+                optional: true
           ports:
             - name: http
               containerPort: 9004
