@@ -3012,6 +3012,20 @@ kubectl get node <name> -o jsonpath='{.metadata.annotations.tuist\.dev/openssh-a
   `tuist.dev/openssh-failed` holds the mode and script hash; a failed switch
   is not retried until it changes. Log on the host:
   `/var/lib/tuist/openssh/switch.log`.
+- A listener systemd stopped tracking (`ssh.service: Found left-over process
+  ... (sshd)` in syslog) survives every `KillMode=process` restart and keeps
+  accepting beside the new one. After a switch it runs the other version's
+  per-connection binary: a 9.6 listener re-execs `/usr/sbin/sshd -R`, which
+  10.x refuses (`sshd[...]: -R not supported here` in syslog), and the
+  connection resets before authentication. The restart therefore stops every
+  `[listener]` in ssh.service's control group but its `MainPID`, and fails
+  (rolling back) if one does not exit. A switch the provider could not reach
+  logs `OpenSSH switch did not finish; will retry` and is retried only on
+  the 10-minute resync.
+- Roll the backport beyond one host only after a staging host has gone
+  backport → stock → backport with each step stamped on the Node within a
+  minute of the annotation, and the provider's own dials reached it from an
+  exempt address (the pod subnet) with no resets.
 - OpenSSH 9.8+ penalises source addresses that fail to authenticate
   (`PerSourcePenalties`, on by default): 5 s per failed authentication and
   1 s per connection dropped before it, and once an address has 15 s it is

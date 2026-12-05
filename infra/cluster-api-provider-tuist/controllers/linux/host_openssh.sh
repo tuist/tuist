@@ -138,13 +138,44 @@ probe() {
 restart_listener() {
   systemctl daemon-reload || true
   if systemctl is-active --quiet ssh.service; then
-    systemctl restart ssh.service
+    systemctl restart ssh.service || return 1
   elif systemctl is-active --quiet ssh.socket; then
     # Socket-activated and idle: the next connection starts the new sshd.
-    return 0
+    :
   else
-    systemctl start ssh.socket ssh.service
+    systemctl start ssh.socket ssh.service || return 1
   fi
+  stop_stray_listeners
+}
+
+# A listener systemd no longer tracks as ssh.service's main process ("Found
+# left-over process ... in control group" on every start) survives each
+# KillMode=process restart and keeps accepting connections beside the new one.
+# After a switch it runs the other version's per-connection binary: a 9.6
+# listener re-execs /usr/sbin/sshd -R, which 10.x refuses ("-R not supported
+# here"), so some connections reset before authentication. Stop every
+# listener in the unit's control group but its main process; sessions are
+# separate processes and keep running.
+stop_stray_listeners() {
+  local main procs pid stray="" i
+  main="$(systemctl show -p MainPID --value ssh.service 2>/dev/null)"
+  procs="${SSH_CGROUP_PROCS:-/sys/fs/cgroup$(systemctl show -p ControlGroup --value ssh.service 2>/dev/null)/cgroup.procs}"
+  [ -r "$procs" ] || return 0
+  while read -r pid; do
+    [ -n "$pid" ] && [ "$pid" != "$main" ] || continue
+    tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null | grep -qF '[listener]' || continue
+    log "stopping stray sshd listener $pid: $(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null)"
+    kill -TERM "$pid" 2>/dev/null
+    stray="$stray $pid"
+  done <"$procs"
+  for pid in $stray; do
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$pid" 2>/dev/null || continue 2
+      sleep 0.5
+    done
+    log "stray sshd listener $pid did not exit"
+    return 1
+  done
 }
 
 # activate PROBE_KEX: check, restart, probe.
@@ -201,6 +232,9 @@ stock_dir() {
   [ -n "$version" ] || return 1
   cache_stock "$version" >&2 && echo "$STATE/stock"
 }
+
+# Tests source the functions above without switching anything.
+[ "${HOST_OPENSSH_FUNCTIONS_ONLY:-}" = 1 ] && return 0
 
 # A subshell: os-release sets VERSION and friends.
 os="$(. /etc/os-release && echo "${VERSION_CODENAME:-} ${PRETTY_NAME:-}")"

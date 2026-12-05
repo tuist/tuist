@@ -12,8 +12,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -120,6 +123,72 @@ func TestHostOpenSSHScriptParses(t *testing.T) {
 		}
 		if !strings.Contains(root, "MODE='"+mode+"'\n") {
 			t.Errorf("%s: mode not set", mode)
+		}
+	}
+}
+
+// On a staging host, a 9.6 listener that systemd had stopped tracking
+// survived the switch's KillMode=process restarts and kept accepting beside
+// the new 10.2 listener. It re-exec'd /usr/sbin/sshd -R, which 10.2 refuses
+// ("-R not supported here"), so a third of connections reset, the provider's
+// among them. The restart must stop such listeners and leave the unit's main
+// listener and every session alone.
+func TestHostOpenSSHStopsStrayListeners(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep binary")
+	}
+	start := func(title string) *exec.Cmd {
+		cmd := &exec.Cmd{Path: sleep, Args: []string{title, "60"}}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+		return cmd
+	}
+	main := start("sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups")
+	stray := start("sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups")
+	session := start("sshd: ubuntu@notty")
+	strayDone := make(chan struct{})
+	go func() { _, _ = stray.Process.Wait(); close(strayDone) }()
+
+	dir := t.TempDir()
+	procs := filepath.Join(dir, "cgroup.procs")
+	pids := strings.Join([]string{
+		strconv.Itoa(main.Process.Pid), strconv.Itoa(stray.Process.Pid), strconv.Itoa(session.Process.Pid),
+	}, "\n") + "\n"
+	if err := os.WriteFile(procs, []byte(pids), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	systemctl := "#!/bin/sh\ncase \"$*\" in *MainPID*) echo \"$MAIN_PID\" ;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(systemctl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "host_openssh.sh")
+	if err := os.WriteFile(script, []byte(hostOpenSSHSwitch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", "-c", `HOST_OPENSSH_FUNCTIONS_ONLY=1; . "$1"; stop_stray_listeners`, "test", script)
+	cmd.Env = append(os.Environ(),
+		"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"SSH_CGROUP_PROCS="+procs,
+		"MAIN_PID="+strconv.Itoa(main.Process.Pid))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("stop_stray_listeners: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "stopping stray sshd listener "+strconv.Itoa(stray.Process.Pid)) {
+		t.Errorf("no log of the stray listener:\n%s", out)
+	}
+	select {
+	case <-strayDone:
+	case <-time.After(2 * time.Second):
+		t.Errorf("the stray listener %d still runs", stray.Process.Pid)
+	}
+	for name, c := range map[string]*exec.Cmd{"main listener": main, "session": session} {
+		if err := c.Process.Signal(syscall.Signal(0)); err != nil {
+			t.Errorf("the %s %d was stopped: %v", name, c.Process.Pid, err)
 		}
 	}
 }
