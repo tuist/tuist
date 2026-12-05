@@ -366,6 +366,12 @@ clickhouse:
     # internal links" in README.md.
     tls:
       mode: "serve"
+    # The chart's "26.3" floats: each node ran whatever patch it cached
+    # (on 2026-12-05: replicas 26.3.32.14 and 26.3.33.24, Keeper
+    # 26.3.77.6). Pinned to the newest of them, so nothing moves back.
+    # `use` needs 26.3.34 or later (see clickhouse-managed.yaml).
+    image:
+      tag: "26.3.77.6"
     # Canary carries no production-sized copy: its AX42-1s have a 2x512 GB
     # mirror each, so this is sized for the environment's own data. What
     # canary is for is the shape production will run, which staging does not
