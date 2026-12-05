@@ -2443,6 +2443,20 @@ every env runs the release, then remove the annotations. A Machine created
 after a revert follows the fleet value, so annotate it too. Keep a release in
 the image until no environment selects it.
 
+Annotating a `samm` or `rasm` needs the write tier; a `rackhostlease` or `rlm`
+needs `tuist-fleet-unwedge`'s patch on them (standing on staging, an elevation
+on canary and production). RBAC cannot limit a patch to annotations, so that
+grant also lets the write tier patch a lease's spec, which belongs to the
+lender, and a RackLinuxMachine's. Patch only the annotation.
+
+Confirm a link from the 1.106.3 operator proxies, which report no `Protocol`:
+`tailscale whois --json <peer IP> | jq .Node.Cap` reads 152 for a 1.106 peer,
+and `tailscale debug metrics` counts
+`wireguard_handshake_hybrid_{initiator,responder}_completed` beside the
+classical counters. On staging on 2026-12-05, a Scaleway mini's pin took 20 to
+35 s from annotation to pushed hash and its revert 23 s; the xcresult VM's
+ConfigMap switch and restart took 60 to 90 s to a Ready VM.
+
 Rack Linux nodes install Tailscale from pkgs.tailscale.com at install time
 (`rackinstall` seed), at whatever release is newest then. Their node
 configuration pins it once `rackLinuxFleet.tailscale.version` or a
