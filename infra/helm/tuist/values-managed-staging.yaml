@@ -437,18 +437,26 @@ server:
       maxSurge: 0
       maxUnavailable: 1
 
-  # Staging is squeezed onto 2 cpx22 workers (~2.5Gi allocatable each, ~1.5Gi
-  # eaten by system DaemonSets). Requests are sized for *scheduling*, not for
-  # actual runtime memory usage — the BEAM regularly uses 700-900MiB. Limits
-  # carry the real headroom; the burstable QoS class is intentional given how
-  # idle staging stays.
+  # The BEAM uses about 1.3Gi at rest. A 384Mi request let the scheduler pack
+  # both replicas onto one ~7.5Gi md-0 worker during a rollout, which
+  # ran out of memory on 2026-12-05 and took staging down for 4 minutes.
+  # Request what the server uses, and prefer one replica per node.
   resources:
     requests:
       cpu: "250m"
-      memory: "384Mi"
+      memory: "1Gi"
     limits:
       cpu: "1000m"
       memory: "1536Mi"
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/component: server
+            topologyKey: kubernetes.io/hostname
 
   # The migration hook is an extra pod that starts before Helm can
   # terminate any existing workload pod. `Tuist.Release.migrate` only loads
