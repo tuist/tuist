@@ -957,9 +957,26 @@ back to plaintext with `kubectl set env` (internal-tls-cap.sh).
     name: {{ include "tuist.internalCAName" . }}
 {{- end -}}
 
-{{/* The embedded Valkey's TLS mode in effect: "off" without an embedded Valkey. */}}
+{{/*
+The embedded Valkey's TLS mode in effect: "off" without an embedded Valkey.
+With runtime overrides, the TUIST_REDIS_TLS_CAP key of the operator-owned
+server overrides ConfigMap caps it (`mise run k8s:server-runtime-switch
+redis off` writes it) to revert serve: no server uses the TLS Valkey before
+use, and every later deploy renders the capped mode.
+*/}}
 {{- define "tuist.redisTLSMode" -}}
-{{- if and .Values.redis.enabled (eq .Values.redis.mode "embedded") -}}{{ .Values.redis.embedded.tls.mode | default "off" }}{{- else -}}off{{- end -}}
+{{- if and .Values.redis.enabled (eq .Values.redis.mode "embedded") -}}
+{{- $mode := .Values.redis.embedded.tls.mode | default "off" -}}
+{{- $cap := "" -}}
+{{- if .Values.server.runtimeOverrides.enabled -}}
+{{- $overrides := lookup "v1" "ConfigMap" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server-overrides")) -}}
+{{- $cap = get (($overrides | default dict).data | default dict) "TUIST_REDIS_TLS_CAP" -}}
+{{- end -}}
+{{- if and $cap (ne $cap "off") -}}
+{{- fail (printf "TUIST_REDIS_TLS_CAP in the server overrides ConfigMap must be off, got %q." $cap) -}}
+{{- end -}}
+{{- if and $cap (has $mode (list "off" "serve")) -}}off{{- else if $cap -}}{{- fail (printf "redis.embedded.tls.mode moves to %q, but TUIST_REDIS_TLS_CAP=off in the server overrides ConfigMap reverted serve. Clear it (mise run k8s:server-runtime-switch -- <context> %s redis clear) first." $mode .Release.Namespace) -}}{{- else -}}{{ $mode }}{{- end -}}
+{{- else -}}off{{- end -}}
 {{- end -}}
 
 {{/* "true" when the server talks to the embedded Valkey over TLS. */}}

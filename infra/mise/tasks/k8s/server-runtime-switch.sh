@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
   cat >&2 <<'EOF'
 Usage: server-runtime-switch.sh CONTEXT NAMESPACE distribution MODE|clear
-       server-runtime-switch.sh CONTEXT NAMESPACE redis serve|clear
+       server-runtime-switch.sh CONTEXT NAMESPACE redis serve|off|clear
        server-runtime-switch.sh CONTEXT NAMESPACE status
 
 Reverts a TLS link the values file moved forward, without a deploy. It writes
@@ -17,6 +17,9 @@ beats the chart's server-defaults on every later deploy, and rolls the server.
                      later than the values file's server.cluster.tls.mode.
   redis serve        points the server back at the plaintext Valkey while the
                      values file's redis.embedded.tls.mode is use.
+  redis off          while the values file is at serve, stops the TLS Valkey
+                     (no server uses it yet) and caps later deploys at off with
+                     TUIST_REDIS_TLS_CAP. No server pod restarts.
   clear              removes the override, so pods return to the values file.
 
 Moves one step at a time and only after the previous rollout finished, so a
@@ -36,12 +39,32 @@ k() { kubectl --context "$context" -n "$namespace" "$@"; }
 
 # The value of KEY in the overrides ConfigMap or, decoded, Secret; the Secret
 # comes later in envFrom, so it wins.
+# Identities that cannot read Secrets, such as an orb's, see only the ConfigMap,
+# which is the only object this task writes.
 override() {
-  local value
-  value=$(k get secret "$overrides" -o json --ignore-not-found | jq -r --arg key "$1" '.data[$key] // empty | @base64d')
+  local value=""
+  if k auth can-i get "secret/$overrides" > /dev/null 2>&1; then
+    value=$(k get secret "$overrides" -o json --ignore-not-found | jq -r --arg key "$1" '.data[$key] // empty | @base64d')
+  fi
   [[ -n $value ]] || value=$(k get configmap "$overrides" -o json --ignore-not-found | jq -r --arg key "$1" '.data[$key] // empty')
   printf '%s' "$value"
 }
+
+helm_idle() {
+  # A deploy that rendered before this patch could roll pods on top of it.
+  # Helm's release Secrets say so; without access to them, the migration Job,
+  # a pre-upgrade hook recreated by every upgrade, still running says the same.
+  local pending
+  if k auth can-i list secrets > /dev/null 2>&1; then
+    pending=$(k get secret -l owner=helm,status=pending-upgrade -o name)
+  else
+    pending=$(k get job "$prefix-server-migrate" -o json --ignore-not-found | jq -r 'select(.status.completionTime == null) | .metadata.name')
+  fi
+  [[ -z $pending ]] && return
+  echo "A Helm upgrade is in progress in $namespace. Wait for it to finish, then run this again." >&2
+  exit 1
+}
+
 
 deployment=$(k get deployment "$server" -o json)
 annotation() { jq -r --arg key "$1" '.metadata.annotations[$key] // empty' <<< "$deployment"; }
@@ -50,10 +73,39 @@ applied() { jq -r --arg key "$1" '.spec.template.metadata.annotations[$key] // e
 if [[ $link == status ]]; then
   echo "distribution: values file $(annotation tuist.dev/distribution-tls-mode), override '$(override TUIST_CLUSTER_DISTRIBUTION_TLS)', rolled out '$(applied tuist.dev/distribution-tls-override)'"
   redis_override=$(override TUIST_REDIS_URL)
-  echo "redis: values file $(annotation tuist.dev/redis-tls-mode), override ${redis_override:+serve (plaintext Valkey)}, rolled out '$(applied tuist.dev/redis-tls-override)'"
+  echo "redis: values file $(annotation tuist.dev/redis-tls-mode), override ${redis_override:+serve (plaintext Valkey)}, rolled out '$(applied tuist.dev/redis-tls-override)', cap '$(override TUIST_REDIS_TLS_CAP)'"
   exit 0
 fi
 [[ -n $target ]] || usage
+
+# Reverting serve touches no server pod: it stops the TLS Valkey nobody uses yet
+# and caps the chart's mode, so later deploys render off until cleared.
+if [[ $link == redis ]]; then
+  cap=$(override TUIST_REDIS_TLS_CAP)
+  if [[ $target == off || ( $target == clear && -n $cap ) ]]; then
+    overlay=$(annotation tuist.dev/redis-tls-mode)
+    helm_idle
+    started=$SECONDS
+    k get configmap "$overrides" > /dev/null 2>&1 || k create configmap "$overrides" > /dev/null
+    if [[ $target == off ]]; then
+      [[ $overlay == serve ]] || { echo "redis off reverts serve only; the values file is at $overlay." >&2; exit 1; }
+      k patch configmap "$overrides" --type merge -p '{"data":{"TUIST_REDIS_TLS_CAP":"off"}}' > /dev/null
+      k scale deployment "$prefix-redis-tls" --replicas=0 > /dev/null
+      k rollout status deployment "$prefix-redis-tls" --timeout=5m > /dev/null
+      echo "redis: the TLS Valkey is stopped after $((SECONDS - started))s, capped at off against deploys until cleared."
+    else
+      k patch configmap "$overrides" --type json -p '[{"op":"remove","path":"/data/TUIST_REDIS_TLS_CAP"}]' > /dev/null
+      if k get deployment "$prefix-redis-tls" > /dev/null 2>&1; then
+        k scale deployment "$prefix-redis-tls" --replicas=1 > /dev/null
+        k rollout status deployment "$prefix-redis-tls" --timeout=5m > /dev/null
+        echo "redis: the TLS Valkey runs again after $((SECONDS - started))s."
+      else
+        echo "redis: cap cleared; the next deploy brings the TLS Valkey back."
+      fi
+    fi
+    exit 0
+  fi
+fi
 
 case "$link" in
   distribution)
@@ -75,7 +127,7 @@ case "$link" in
       [[ $overlay == use ]] || { echo "redis serve needs redis.embedded.tls.mode=use in the values file (it is $overlay): only then does the plaintext Valkey still run." >&2; exit 1; }
       value=redis://$prefix-redis:6379
     elif [[ $target != "$overlay" ]]; then
-      echo "redis takes serve or clear." >&2; exit 2
+      echo "redis takes serve, off or clear." >&2; exit 2
     fi
     ;;
   *) usage ;;
@@ -98,11 +150,7 @@ if [[ $distance -gt 1 ]]; then
   exit 1
 fi
 
-# A deploy that rendered before this patch could roll pods on top of it.
-if k get secret -l owner=helm,status=pending-upgrade -o name | grep -q .; then
-  echo "A Helm upgrade is in progress in $namespace. Wait for it to finish, then run this again." >&2
-  exit 1
-fi
+helm_idle
 # Every pod must run the current mode, so the roll below only mixes it with
 # the target, one step away.
 jq -e '(.status.observedGeneration >= .metadata.generation)

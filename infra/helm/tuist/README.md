@@ -443,7 +443,9 @@ mise run k8s:server-runtime-switch -- tuist-k8s-staging tuist-staging status
 mise run k8s:server-runtime-switch -- tuist-k8s-staging tuist-staging distribution clear
 ```
 
-The task moves one step per run and only after the previous rollout finished, so a roll mixes two neighbouring modes. It refuses a mode later than the values file's. While an override is set, the chart refuses a deploy that changes that link's mode: lower the values file to the reverted mode, or clear the override, first. Steps that only add or remove a Valkey (`off`↔`serve`, `use`↔`only`) remove nothing a server uses, so they have no runtime switch; revert them with a deploy.
+The task moves one step per run and only after the previous rollout finished, so a roll mixes two neighbouring modes. It refuses a mode later than the values file's. While an override is set, the chart refuses a deploy that changes that link's mode: lower the values file to the reverted mode, or clear the override, first. `redis off` reverts `serve` without a deploy: it stops the TLS Valkey, which no server uses yet, and sets `TUIST_REDIS_TLS_CAP=off` in the overrides ConfigMap, which the chart reads with `lookup` so later deploys render `off` (no TLS Valkey) until `redis clear`. While the cap is set, the chart refuses a deploy that moves the mode to `use`. No server pod restarts. `use`↔`only` only adds or removes the plaintext Valkey, which no server uses at `only`; revert it with a deploy.
+
+The task reads the overrides Secret only when the caller may, and otherwise treats a running `server-migrate` Job (a pre-upgrade hook) as an upgrade in progress, so it also works for identities without Secret access.
 
 ### Internal API (`server.internalTLS.mode`)
 
