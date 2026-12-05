@@ -45,7 +45,7 @@ spec:
     name: edge-staging-ecdsa-tls
   hosts: [staging.tuist.dev]
   bundleMethod: force
-  mode: read_only
+  mode: active
 ---
 apiVersion: cloudflare.tuist.dev/v1alpha1
 kind: CloudflareCustomCertificate
@@ -58,4 +58,4 @@ spec:
     name: edge-staging-rsa-tls
   hosts: [staging.tuist.dev]
   bundleMethod: force
-  mode: read_only
+  mode: active
