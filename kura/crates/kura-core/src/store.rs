@@ -484,12 +484,6 @@ impl RefreshTrigger {
     fn hints_siblings(self) -> bool {
         self != Self::Sibling
     }
-
-    /// Whether this refresh may copy out of `generation`. Lifetime extension
-    /// only rescues Old data.
-    fn copies_from(self, generation: Option<SegmentGeneration>) -> bool {
-        generation == Some(SegmentGeneration::Old)
-    }
 }
 
 /// Backstop so an unbounded burst of old-artifact reads cannot grow the
@@ -2901,13 +2895,9 @@ impl Store {
     }
 
     /// Queues this node's copy of `artifact_id` for promotion when it holds
-    /// `version_ms` or newer in an Old segment: the counterpart of a
-    /// sibling's promotion hint.
+    /// `version_ms` or newer outside the active segment: the counterpart of a
+    /// sibling's promotion hint (see [`Store::refresh_copies_from`]).
     pub fn refresh_from_sibling_hint(&self, artifact_id: &str, version_ms: u64) {
-        let segment_state = self.segment_state_snapshot();
-        if segment_state.state.old.is_empty() {
-            return;
-        }
         let Ok(Some(manifest)) = self.manifest(artifact_id) else {
             return;
         };
@@ -2917,8 +2907,29 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return;
         };
-        if segment_state.generations.get(segment_id).copied() == Some(SegmentGeneration::Old) {
+        if self.refresh_copies_from(RefreshTrigger::Sibling, segment_id) {
             self.enqueue_promotion(artifact_id, RefreshTrigger::Sibling);
+        }
+    }
+
+    /// Whether a `trigger` refresh may copy an artifact out of `segment_id`.
+    /// Lifetime extension only rescues Old data. A sibling's hint means its
+    /// copy just became the newest; this node's copy was written at another
+    /// time and may sit in a younger band, and the sibling hints again only
+    /// once its copy is Old again, after this one would be evicted. So a hint
+    /// moves any copy outside the active segment.
+    fn refresh_copies_from(&self, trigger: RefreshTrigger, segment_id: &str) -> bool {
+        let segment_state = self.segment_state_snapshot();
+        match segment_state.generations.get(segment_id) {
+            Some(SegmentGeneration::Old) => true,
+            Some(_) => {
+                trigger == RefreshTrigger::Sibling
+                    && segment_state
+                        .state
+                        .active()
+                        .is_none_or(|active| active.segment_id != segment_id)
+            }
+            None => false,
         }
     }
 
@@ -3285,9 +3296,10 @@ impl Store {
         }
     }
 
-    /// Promotes one artifact out of an Old segment, re-validating that the
-    /// manifest still exists and still lives in an Old segment (it may have
-    /// been promoted by a writer, replaced, or reclaimed since it was queued).
+    /// Promotes one artifact out of an Old segment (or, for a sibling hint,
+    /// any segment but the active one), re-validating that the manifest still
+    /// exists and still lives where `trigger` may copy from (it may have been
+    /// promoted by a writer, replaced, or reclaimed since it was queued).
     async fn promote_artifact(
         &self,
         artifact_id: &str,
@@ -3299,7 +3311,7 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return Ok(());
         };
-        if self.segment_generation(segment_id)? != Some(SegmentGeneration::Old) {
+        if !self.refresh_copies_from(trigger, segment_id) {
             return Ok(());
         }
         self.maybe_refresh_manifest(manifest, trigger)
@@ -3329,7 +3341,7 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return Ok(Some(manifest));
         };
-        if !trigger.copies_from(self.segment_generation(segment_id)?) {
+        if !self.refresh_copies_from(trigger, segment_id) {
             return Ok(Some(manifest));
         }
 
@@ -3341,7 +3353,7 @@ impl Store {
         let Some(current_segment_id) = current.segment_id.as_deref() else {
             return Ok(Some(current));
         };
-        if !trigger.copies_from(self.segment_generation(current_segment_id)?) {
+        if !self.refresh_copies_from(trigger, current_segment_id) {
             return Ok(Some(current));
         }
         if !self.storage_exists(&current).await? {
@@ -19451,7 +19463,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_hint_queues_only_a_copy_held_in_an_old_segment() {
+    async fn a_hint_queues_only_a_copy_held_outside_the_active_segment() {
         let (_temp_dir, _config, store) = temp_store();
         let aged_id = store_with_one_aged_blob(&store).await;
         let aged_version = manifest_version_ms(&store.manifest(&aged_id).unwrap().unwrap());
@@ -19482,6 +19494,58 @@ mod tests {
         );
         assert_eq!(store.pending_promotion(&live.artifact_id), None);
         assert_eq!(store.pending_promotion("absent"), None);
+    }
+
+    // A sibling promotes its copy when it reads it from an Old segment, and
+    // hints this node then. Both rings fill at about the same rate but were
+    // written at different times, so this node's copy can sit in a younger
+    // band at that moment. The sibling's next hint comes only once its fresh
+    // copy is Old again, four fifths of a ring later, by when this node has
+    // evicted its own copy along with every action-cache entry referencing it.
+    #[tokio::test]
+    async fn a_hint_promotes_a_copy_held_outside_the_active_segment() {
+        let (_temp_dir, _config, store) = temp_store();
+        let held = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-held",
+                "application/octet-stream",
+                b"held",
+            )
+            .await
+            .expect("failed to persist artifact");
+        let held_segment = held
+            .segment_id
+            .clone()
+            .expect("segment-backed artifact should have a segment id");
+        store
+            .save_segment_state(&SegmentState {
+                old: Vec::new(),
+                current: vec![SegmentReference::new(held_segment.clone(), 1)],
+                new: vec![SegmentReference::new("fresh-segment".into(), 2)],
+            })
+            .expect("failed to seed segment state");
+
+        store.refresh_from_sibling_hint(&held.artifact_id, manifest_version_ms(&held));
+        assert_eq!(
+            store.pending_promotion(&held.artifact_id),
+            Some(RefreshTrigger::Sibling)
+        );
+
+        store
+            .promote_artifact(&held.artifact_id, RefreshTrigger::Sibling)
+            .await
+            .unwrap();
+        assert_ne!(
+            store
+                .manifest(&held.artifact_id)
+                .unwrap()
+                .unwrap()
+                .segment_id,
+            Some(held_segment),
+            "the copy leaves the band the sibling's copy just left"
+        );
     }
 
     #[tokio::test]
