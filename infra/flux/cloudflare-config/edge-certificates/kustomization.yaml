@@ -7,4 +7,6 @@ kind: Kustomization
 #   - staging.yaml
 #   - canary.yaml
 #   - production.yaml
-resources: []
+resources:
+  - issuer.yaml
+  - staging.yaml
