@@ -261,6 +261,24 @@ func TestConfigureNodeReportsEphemeralStorage(t *testing.T) {
 	}
 }
 
+func TestConfigureNodeAdvertisesTwoMacosVMSlots(t *testing.T) {
+	m := &Maintainer{NodeName: "mac-mini-1", MaxPods: 5}
+	node := &corev1.Node{}
+
+	m.configureNode(node, nil)
+
+	// Two VMs, not the pods capacity, which also counts the control Pod and
+	// terminating predecessors.
+	for name, list := range map[string]corev1.ResourceList{
+		"Capacity":    node.Status.Capacity,
+		"Allocatable": node.Status.Allocatable,
+	} {
+		if q := list[MacosVMResource]; q.Value() != 2 {
+			t.Fatalf("%s %s = %s, want 2", name, MacosVMResource, q.String())
+		}
+	}
+}
+
 func TestConfigureNodeMergesDynamicLabels(t *testing.T) {
 	m := &Maintainer{
 		NodeName:   "mac-mini-1",

@@ -162,12 +162,14 @@ func main() {
 		DispatchInternalURL: dispatchInternalURL,
 		DindImage:           dindImage,
 		SidecarImage:        sidecarImage,
-		RegistryMirror:      registryMirror,
-		ExecutionEndpoint:   executionEndpoint,
-		ClusterDNSIP:        clusterDNSIP,
-		ClusterDomain:       clusterDomain,
-		Recorder:            mgr.GetEventRecorderFor("runnerpool-controller"),
-		SignalsClient:       signalsClient,
+		// Env, not a flag, so a chart that sets it never crashes an older binary.
+		MacosVMResource:   os.Getenv("TUIST_RUNNER_MACOS_VM_RESOURCE") == "true",
+		RegistryMirror:    registryMirror,
+		ExecutionEndpoint: executionEndpoint,
+		ClusterDNSIP:      clusterDNSIP,
+		ClusterDomain:     clusterDomain,
+		Recorder:          mgr.GetEventRecorderFor("runnerpool-controller"),
+		SignalsClient:     signalsClient,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RunnerPool reconciler")
 		os.Exit(1)

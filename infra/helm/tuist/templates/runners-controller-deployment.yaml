@@ -307,6 +307,12 @@ spec:
             - name: TUIST_RUNNER_EXECUTION_ENDPOINT
               value: {{ printf "grpc://%s.%s.svc.cluster.local:50051" $gateway.name $gateway.namespace | quote }}
             {{- end }}
+            {{- if .Values.runnersController.macosVMResource }}
+            # darwin runner Pods request one tuist.dev/macos-vm. Turn on only
+            # once every macOS host's tart-kubelet advertises it.
+            - name: TUIST_RUNNER_MACOS_VM_RESOURCE
+              value: "true"
+            {{- end }}
             {{- with .Values.runnersController.sidecarImage }}
             # Trusted image for the token-holding sidecars of Linux runner Pods.
             - name: TUIST_RUNNER_SIDECAR_IMAGE

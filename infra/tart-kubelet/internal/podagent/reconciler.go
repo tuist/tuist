@@ -318,9 +318,21 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		} else if waiting {
 			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
+		hadVM := r.Store.Get(pod.Namespace, pod.Name) != nil
+		teardownStart := time.Now()
 		if err := r.deletePod(ctx, pod); err != nil {
 			logger.Error(err, "delete failed; will retry")
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		}
+		// The host's sandbox capacity check counts a deleted Pod until its
+		// finalizer comes off just below, so this is when its VM slot is
+		// free. On 2026-12-04 a create on larch b03 was refused 39 s after
+		// the warm runner it waited for was retired, and nothing said how
+		// long that runner's VM took to go.
+		if hadVM {
+			logger.Info("pod VM torn down",
+				"teardown", time.Since(teardownStart).Round(time.Millisecond).String(),
+				"sinceDeletion", time.Since(pod.DeletionTimestamp.Time).Round(time.Millisecond).String())
 		}
 		if err := r.completePodDeletion(ctx, pod); err != nil {
 			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {

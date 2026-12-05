@@ -2171,3 +2171,37 @@ func TestRunnerTerminationOutcome(t *testing.T) {
 		}
 	}
 }
+
+// A darwin runner takes one of its host's two VM slots, the same slot a
+// macOS sandbox reservation takes, so the scheduler cannot bind a runner
+// into a seat a sandbox holds. Linux runners are not Tart VMs.
+func TestCreateRunner_RequestsAMacosVMSlotForDarwinPools(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pool *tuistv1.RunnerPool
+		want int64
+	}{
+		{"darwin", func() *tuistv1.RunnerPool { p := newPool("macos-vm-darwin", "img", 1); p.Spec.OS = "darwin"; return p }(), 1},
+		{"linux", newLinuxKataPool("macos-vm-linux", 1, 6), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := mustScheme(t)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.pool).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+			r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch", DindImage: "dind", MacosVMResource: true}
+			if _, err := r.createRunner(context.Background(), tc.pool, 0); err != nil {
+				t.Fatalf("createRunner: %v", err)
+			}
+			var pods corev1.PodList
+			if err := c.List(context.Background(), &pods); err != nil || len(pods.Items) != 1 {
+				t.Fatalf("pods = %d, err %v; want 1", len(pods.Items), err)
+			}
+			res := pods.Items[0].Spec.Containers[0].Resources
+			if got := res.Requests[podtemplate.MacosVMResource]; got.Value() != tc.want {
+				t.Errorf("request = %s VM slots, want %d", got.String(), tc.want)
+			}
+			if got := res.Limits[podtemplate.MacosVMResource]; got.Value() != tc.want {
+				t.Errorf("limit = %s VM slots, want %d", got.String(), tc.want)
+			}
+		})
+	}
+}

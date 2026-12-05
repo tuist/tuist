@@ -14,6 +14,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
+
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/nodeagent"
 )
 
 const (
@@ -206,6 +208,10 @@ func (k *KubeCapacity) Hold(ctx context.Context, r *Record) error {
 		return err
 	}
 	resources := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(fmt.Sprint(r.VCPUs)), corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", r.MemoryMB))}
+	// One VM slot, so the scheduler never binds a CI runner into the seat
+	// this sandbox holds (nodeagent.MacosVMResource). Hold compares only CPU
+	// and memory, so a reservation created before this keeps its charge.
+	resources[nodeagent.MacosVMResource] = *resource.NewQuantity(1, resource.DecimalSI)
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: k.Namespace, Labels: map[string]string{RoleLabel: "execution", IDLabel: r.SandboxID}, Annotations: map[string]string{NodeUIDAnnotation: k.NodeUID}, Finalizers: []string{ReservationFinalizer}}, Spec: corev1.PodSpec{NodeName: k.Node, RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: &no, Containers: []corev1.Container{{Name: "sandbox", Image: "tuist-macos-sandbox-reservation", Resources: corev1.ResourceRequirements{Requests: resources, Limits: resources}}}}}
 	existing, err := k.Kube.CoreV1().Pods(k.Namespace).Create(ctx, pod, metav1.CreateOptions{})
 	if apierrors.IsAlreadyExists(err) {

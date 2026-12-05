@@ -14,6 +14,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
@@ -122,6 +123,12 @@ type RunnerPoolReconciler struct {
 	// bumped. Empty means Linux pods skip the sidecar — fine for
 	// macOS-only installs.
 	DindImage string
+
+	// MacosVMResource makes darwin runner Pods request one
+	// podtemplate.MacosVMResource. Off until every macOS host runs a
+	// tart-kubelet that advertises it: a host that does not can never seat
+	// a Pod that requests it.
+	MacosVMResource bool
 
 	// SidecarImage is the Tuist-owned image for the poller, metrics and
 	// shell sidecars, which hold the dispatch token. Empty runs them on
@@ -647,8 +654,10 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// 0.6 s after a sandbox retirement lowered it, so no overflow was left,
 	// the marked runner stayed, and the host refused the create after 45 s
 	// while the planner counted the runner as already leaving. A pool that
-	// still needs the runner creates a replacement on the next reconcile,
-	// where the sandbox's reservation no longer leaves room for it.
+	// still needs the runner creates a replacement on the next reconcile.
+	// Only a VM slot request (MacosVMResource) keeps that replacement off
+	// the sandbox's host: by CPU and memory alone a small sandbox leaves
+	// room for it.
 	now := r.now()
 	markRank := func(p *corev1.Pod) int {
 		switch preemptedFor, marked := preemptionMark(p, now); {
@@ -810,6 +819,18 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 		return "", fmt.Errorf("build pod: %w", err)
 	}
 	r.preferCacheVolumeNode(ctx, pool, pod, queuePosition)
+	if r.MacosVMResource && pool.Spec.OS == "darwin" {
+		one := *resource.NewQuantity(1, resource.DecimalSI)
+		c := &pod.Spec.Containers[0]
+		if c.Resources.Requests == nil {
+			c.Resources.Requests = corev1.ResourceList{}
+		}
+		if c.Resources.Limits == nil {
+			c.Resources.Limits = corev1.ResourceList{}
+		}
+		c.Resources.Requests[podtemplate.MacosVMResource] = one
+		c.Resources.Limits[podtemplate.MacosVMResource] = one
+	}
 	if err := controllerutil.SetControllerReference(pool, pod, r.Scheme); err != nil {
 		return "", fmt.Errorf("pod owner ref: %w", err)
 	}

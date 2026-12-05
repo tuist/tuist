@@ -99,6 +99,14 @@ const (
 	// the guest, where it resolves to the guest kernel's own KVM device.
 	KVMResourceName corev1.ResourceName = "devices.tuist.dev/kvm"
 
+	// MacosVMResource is the extended resource a macOS host advertises one of
+	// per VM slot it can run (two). A darwin runner Pod requests one, and so
+	// does the sandbox service's reservation, so the scheduler never binds a
+	// runner into a seat a sandbox holds.
+	//
+	// CONTRACT: tart-kubelet (`nodeagent.MacosVMResource`) advertises it.
+	MacosVMResource corev1.ResourceName = "tuist.dev/macos-vm"
+
 	// KVMContainersAnnotation names, comma-separated, the containers
 	// kvm-nri-plugin gives /dev/kvm to (internal/kvmnri). Exclusive-CPU
 	// pools use it instead of KVMResourceName.

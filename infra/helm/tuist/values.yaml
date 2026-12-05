@@ -4036,6 +4036,15 @@ runnersController:
   # linux-runner-image release's `<version>-sidecar` tag. Empty runs them on
   # each pool's own image. Passed as an env var, so older controllers ignore it.
   sidecarImage: ""
+  # darwin runner Pods request one `tuist.dev/macos-vm`, the per-host VM slot
+  # tart-kubelet advertises (two) and macOS sandbox reservations request, so
+  # the scheduler never binds a runner into a seat a sandbox holds. Turn on
+  # only after every macOS host runs a tart-kubelet that advertises it
+  # (`kubectl get nodes -l kubernetes.io/os=darwin -o
+  # custom-columns=N:.metadata.name,VM:.status.allocatable.tuist\.dev/macos-vm`):
+  # a host without it can never seat a runner. Env var, so older controllers
+  # ignore it.
+  macosVMResource: false
   dindImage: "public.ecr.aws/docker/library/docker:28-dind@sha256:2a232a42256f70d78e3cc5d2b5d6b3276710a0de0596c145f627ecfae90282ac"
   # Override for the URL the dind dockerd mirrors docker.io through (with
   # a matching insecure-registry, since it's http in-cluster). Empty (the
