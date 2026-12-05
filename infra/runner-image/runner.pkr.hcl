@@ -1109,7 +1109,7 @@ build {
               print(f'Desktop screenshot: {screenshot}', flush=True)
           except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
               print(f'Desktop screenshot failed: {error}; stderr={error.stderr!r}', flush=True)
-          subprocess.run(command + ['rm', '-f', '/tmp/setup-assistant_test.sh'], check=True, timeout=10)
+          subprocess.run(command + ['sudo', '-n', 'rm', '-f', '/tmp/setup-assistant_test.sh'], check=True, timeout=10)
       PY
       SCRIPT
     ]
