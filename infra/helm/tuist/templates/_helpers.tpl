@@ -845,6 +845,15 @@ every later deploy. The server reads the same key through envFrom.
 {{- else -}}off{{- end -}}
 {{- end -}}
 
+{{/*
+Truthy when Kura's control plane takes part in internal TLS
+(server.internalTLS.kura): from `serve` on, Kura may reach the TLS port and
+the controller mounts the CA for instances the server moves to it.
+*/}}
+{{- define "tuist.internalTLSKura" -}}
+{{- if and .Values.server.internalTLS.kura .Values.kuraController.enabled (ne (include "tuist.internalTLSMode" .) "off") -}}true{{- end -}}
+{{- end -}}
+
 {{/* The operator-owned server overrides ConfigMap (server.runtimeOverrides). */}}
 {{- define "tuist.internalTLSOverrideName" -}}
 {{- include "tuist.componentName" (dict "root" . "component" "server-overrides") -}}

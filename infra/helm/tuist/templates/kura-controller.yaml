@@ -415,6 +415,9 @@ spec:
             {{- if .Values.kuraController.privateReplication.enabled }}
             - --private-replication=true
             {{- end }}
+            {{- if include "tuist.internalTLSKura" . }}
+            - --server-ca-configmap={{ include "tuist.internalCAName" . }}
+            {{- end }}
             {{- if .Values.kuraScheduler.assignPods }}
             {{- if not .Values.kuraScheduler.enabled }}
             {{- fail "kuraScheduler.assignPods requires kuraScheduler.enabled: pods naming a scheduler that is not running stay Pending" }}

@@ -128,6 +128,50 @@ defmodule Tuist.EnvironmentTest do
     end
   end
 
+  describe "kura_tuist_base_url/0" do
+    defp kura_env(vars) do
+      stub(System, :get_env, fn name, default ->
+        case Map.fetch(vars, name) do
+          {:ok, value} ->
+            value
+
+          :error ->
+            if name in ["TUIST_KURA_TUIST_TLS_URL", "TUIST_INTERNAL_TLS_CAP"],
+              do: default,
+              else: Mimic.call_original(System, :get_env, [name, default])
+        end
+      end)
+
+      stub(System, :get_env, fn
+        "TUIST_KURA_TUIST_BASE_URL" -> Map.get(vars, "TUIST_KURA_TUIST_BASE_URL")
+        name -> Mimic.call_original(System, :get_env, [name])
+      end)
+    end
+
+    test "moves Kura to the internal TLS URL unless the operator capped internal TLS" do
+      plain = "http://tuist-tuist-server.tuist.svc.cluster.local.:80"
+      tls = "https://tuist-tuist-server.tuist.svc.cluster.local"
+
+      kura_env(%{"TUIST_KURA_TUIST_BASE_URL" => plain})
+      assert Environment.kura_tuist_base_url() == plain
+      assert Environment.kura_tuist_tls_url() == nil
+
+      kura_env(%{"TUIST_KURA_TUIST_BASE_URL" => plain, "TUIST_KURA_TUIST_TLS_URL" => tls})
+      assert Environment.kura_tuist_base_url() == tls
+
+      for cap <- ["serve", "off"] do
+        kura_env(%{
+          "TUIST_KURA_TUIST_BASE_URL" => plain,
+          "TUIST_KURA_TUIST_TLS_URL" => tls,
+          "TUIST_INTERNAL_TLS_CAP" => cap
+        })
+
+        assert Environment.kura_tuist_base_url() == plain
+        assert Environment.kura_tuist_tls_url() == nil
+      end
+    end
+  end
+
   describe "network_trusted_cache_access_enabled?/2" do
     test "only an explicit boolean on a self-hosted instance enables cache access" do
       assert Environment.network_trusted_cache_access_enabled?(false, true)

@@ -585,6 +585,13 @@ environment.
             # domain before the lookup that answers.
             - name: TUIST_KURA_TUIST_BASE_URL
               value: {{ printf "http://%s.%s.svc.cluster.local.:%v" (include "tuist.componentName" (dict "root" . "component" "server")) .Release.Namespace (.Values.server.service.port | default 80) | quote }}
+            {{- if and (include "tuist.internalTLSKura" .) (eq (include "tuist.internalTLSMode" .) "use") }}
+            # Wins over the plaintext URL unless TUIST_INTERNAL_TLS_CAP is set
+            # (server.internalTLS.kura). Relative: Kura pods resolve with
+            # ndots:2, and a trailing dot would reach the TLS hostname check.
+            - name: TUIST_KURA_TUIST_TLS_URL
+              value: {{ include "tuist.serverInternalURL" . | quote }}
+            {{- end }}
             {{- $redisUrl := include "tuist.redisUrl" . }}
             {{- if and .Values.redis.enabled $redisUrl }}
             {{- /* With runtime overrides the URL, password included, is in the server-defaults Secret. */}}

@@ -714,8 +714,25 @@ defmodule Tuist.Environment do
     end)
   end
 
+  @doc """
+  The server URL managed Kura nodes enroll, authorize and report against.
+
+  `TUIST_KURA_TUIST_TLS_URL` (the internal API over TLS, rendered by the chart
+  with `server.internalTLS.kura`) wins unless `TUIST_INTERNAL_TLS_CAP` is set:
+  the operator's runtime revert (`mise run k8s:internal-tls-cap`) moves Kura
+  back to the plaintext URL with every other internal caller.
+  """
   def kura_tuist_base_url do
-    System.get_env("TUIST_KURA_TUIST_BASE_URL")
+    kura_tuist_tls_url() || System.get_env("TUIST_KURA_TUIST_BASE_URL")
+  end
+
+  @doc "The internal TLS URL Kura nodes use, or nil while they stay on plaintext."
+  def kura_tuist_tls_url do
+    case {System.get_env("TUIST_KURA_TUIST_TLS_URL", ""), System.get_env("TUIST_INTERNAL_TLS_CAP", "")} do
+      {"", _cap} -> nil
+      {url, ""} -> url
+      {_url, _cap} -> nil
+    end
   end
 
   @doc "The public gRPC endpoint of the remote execution gateways, such as `grpcs://execution.tuist.dev`."

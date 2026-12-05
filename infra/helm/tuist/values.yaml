@@ -644,8 +644,8 @@ server:
   #   use    those callers call https://<server>.<namespace>.svc.cluster.local
   #          and trust that CA. The remote-execution release moves with its own
   #          `serverTLS` value, after this one.
-  # The plaintext listener stays in every mode: the ingress, Kura and the
-  # Linux runner Pods' sidecars still call it. The chart compares `mode` with
+  # The plaintext listener stays in every mode: the ingress, the Linux runner
+  # Pods' sidecars and Kura (unless `kura` below) still call it. The chart compares `mode` with
   # the live Deployment and refuses a jump of more than one step and a step
   # while the previous rollout is unfinished; `allowModeJump` overrides both.
   internalTLS:
@@ -656,6 +656,15 @@ server:
     # keeps them with `lookup`; renderers without cluster access must provide it.
     existingSecret: ""
     allowModeJump: false
+    # Kura's control plane (enrollment, authorization, usage): in `use`, the
+    # server hands managed Kura instances the TLS URL instead of the plaintext
+    # one, so their client credentials stop crossing the pod network in clear.
+    # From `serve` on, the CA is also published in kuraController.namespace,
+    # the server admits Kura on the TLS port and the Kura controller mounts the
+    # CA into every instance whose URL is https. Moving the URL re-applies each
+    # instance, which the controller rolls behind its primary handoff; so does
+    # the revert below, which moves Kura back with the other callers.
+    kura: false
     # Reverting without a deploy: `mise run k8s:internal-tls-cap <env>
     # serve|off` moves the callers back to plaintext at runtime and creates
     # TUIST_INTERNAL_TLS_CAP in the operator-owned <release>-server-overrides

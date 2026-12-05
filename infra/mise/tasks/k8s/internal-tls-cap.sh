@@ -7,9 +7,10 @@ set -euo pipefail
 # The runtime revert of server.internalTLS (infra/helm/tuist/README.md,
 # "Internal API"). It never needs a push, an image or a deploy:
 #
-#   serve  The runners controller, the Linux cache-volumes agent, sandboxd and
-#          remote execution call the server's plaintext port again. The server
-#          keeps serving TLS, so callers that have not moved yet keep working.
+#   serve  The runners controller, the Linux cache-volumes agent, sandboxd,
+#          remote execution and Kura (server.internalTLS.kura) call the
+#          server's plaintext port again. The server keeps serving TLS, so
+#          callers that have not moved yet keep working.
 #   off    serve, then the server pods restart without the TLS listener.
 #   clear  Deletes the cap. The next deploy renders the overlay's mode again
 #          (the chart refuses `use` from a capped `off`: cap `serve` first).
@@ -115,11 +116,32 @@ done
 
 # The server: the annotation the step guards read, then the listener.
 k -n "$namespace" annotate deployment "$server" tuist.dev/internal-tls-mode="$cap" --overwrite >/dev/null
-if [ "$cap" = off ] || [ "$previous" = off ]; then
+# Kura takes its control-plane URL from the server (TUIST_KURA_TUIST_TLS_URL
+# unless the cap is set), so moving it back needs server pods that read the cap.
+kura_tls=$(k -n "$namespace" get deployment "$server" -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="TUIST_KURA_TUIST_TLS_URL")].value}' 2>/dev/null || true)
+if [ "$cap" = off ] || [ "$previous" = off ] || [ -n "$kura_tls" ]; then
   # TUIST_INTERNAL_TLS_CAP reaches the server through envFrom (needs
   # server.runtimeOverrides.enabled); it applies at a pod's start.
   k -n "$namespace" rollout restart "deployment/$server" >/dev/null
   k -n "$namespace" rollout status "deployment/$server" --timeout=30m >/dev/null
   say "server pods restarted with the TLS listener $([ "$cap" = off ] && echo off || echo on)"
+fi
+if [ -n "$kura_tls" ]; then
+  # The reconciler re-applies every instance within a few ticks (200 a
+  # minute); the controller then rolls each one behind its primary handoff.
+  kura_namespace=${KURA_NAMESPACE:-kura}
+  https_instances() {
+    k -n "$kura_namespace" get kurainstances -o json |
+      jq --arg url "$kura_tls" '[.items[] | select(any(.spec.extraEnv[]?; .name == "KURA_CONTROL_PLANE_URL" and .value == $url))] | length'
+  }
+  for _ in $(seq 1 60); do [ "$(https_instances)" = 0 ] && break; sleep 10; done
+  say "KuraInstances on $kura_tls: $(https_instances)"
+  for _ in $(seq 1 180); do
+    pending=$(k -n "$kura_namespace" get statefulsets -o json |
+      jq '[.items[] | select(.status.updatedReplicas != .spec.replicas or .status.readyReplicas != .spec.replicas or (.spec.template.spec.volumes // [] | any(.name == "server-internal-ca")))] | length')
+    [ "$pending" = 0 ] && break
+    sleep 10
+  done
+  say "Kura StatefulSets still rolling back or mounting the CA: $pending"
 fi
 say "done: internal TLS capped at $cap in $env"

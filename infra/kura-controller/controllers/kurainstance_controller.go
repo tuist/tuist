@@ -190,9 +190,13 @@ type KuraInstanceReconciler struct {
 	ConnectivityDiagnosticsInstances []string
 	ConnectivityDiagnosticsExpiresAt time.Time
 	ConnectivityDiagnosticsPrepare   bool
-	gatewayCacheMu                   sync.Mutex
-	gatewayCache                     map[string]gatewaySnapshot
-	clientDNSCache                   map[string]clientDNSObservation
+	// ServerCAConfigMap names the ConfigMap (key ca.crt) with the server's
+	// internal CA. Instances whose control-plane URL is https in the cluster
+	// mount it; empty leaves every instance on its system roots.
+	ServerCAConfigMap string
+	gatewayCacheMu    sync.Mutex
+	gatewayCache      map[string]gatewaySnapshot
+	clientDNSCache    map[string]clientDNSObservation
 
 	// podSamples holds the last-known /status/rollout report per pod, keyed
 	// by instance. It exists for the rollout-health aggregate: a pod that
@@ -3645,6 +3649,7 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		sts.Spec.Template.Spec.Tolerations = tolerations
 		configurePodEgressBandwidth(instance, &sts.Spec.Template, previousTemplate, r.EgressTreeNodePools)
 		r.configureConnectivityDiagnostics(instance, &sts.Spec.Template, previousTemplate)
+		r.configureServerCA(instance, &sts.Spec.Template)
 		if err := r.configurePrivateReplication(ctx, instance, &sts.Spec.Template, previousTemplate); err != nil {
 			return err
 		}
