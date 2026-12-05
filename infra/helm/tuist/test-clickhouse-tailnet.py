@@ -164,8 +164,11 @@ class ClickHouseTailnetTests(unittest.TestCase):
                     self.assertEqual(after["metadata"]["annotations"], before["metadata"]["annotations"])
                     for field in ("clusterIP", "clusterIPs", "selector", "loadBalancerClass"):
                         self.assertEqual(after["spec"][field], before["spec"][field])
-                    self.assertEqual(after["spec"]["ports"], [{"name": "http", "port": 8123,
-                                                              "protocol": "TCP", "targetPort": 8123}])
+                    expected = [{"name": "http", "port": 8123, "protocol": "TCP", "targetPort": 8123}]
+                    # https appears once the rendered environment serves ClickHouse TLS.
+                    if "    - name: https\n" in hardened:
+                        expected.append({"name": "https", "port": 8443, "protocol": "TCP", "targetPort": 8443})
+                    self.assertEqual(after["spec"]["ports"], expected)
                     # Another ordinary upgrade must not restore an allocation.
                     run("helm", "upgrade", "tailnet-validation", directory, "-n", namespace)
                     self.assertFalse(any(port.get("nodePort") for port in live()["spec"]["ports"]))
