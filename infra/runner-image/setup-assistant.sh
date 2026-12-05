@@ -56,4 +56,14 @@ fi
 # Clear both storage formats before cloning this provisioning session.
 sudo -u runner -H defaults -currentHost write com.apple.loginwindow TALAppsToRelaunchAtLogin -array
 rm -f '/Users/runner/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps'
+
+# loginwindow launches Setup Assistant at every login while a MiniBuddyLaunch
+# preference is set (macOS 27 reopened it on the Apple Account pane). Its domain
+# is not documented, so clear it from every preferences file that carries it.
+while IFS= read -r -d '' plist; do
+  plutil -extract MiniBuddyLaunch raw "$plist" >/dev/null 2>&1 || continue
+  echo "Clearing MiniBuddyLaunch in $plist"
+  sudo -u "$(stat -f %Su "$plist")" defaults delete "${plist%.plist}" MiniBuddyLaunch
+done < <(find /Library/Preferences /Users/runner/Library/Preferences /private/var/root/Library/Preferences \
+  -name '*.plist' -print0 2>/dev/null)
 echo 'PASS: Setup Assistant completed unattended'
