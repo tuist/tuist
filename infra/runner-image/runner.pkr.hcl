@@ -1089,11 +1089,29 @@ build {
   }
 
   # Gate publication on the actual desktop after reboot, not just preferences.
-  provisioner "shell" {
+  # Retain the screen on the builder before Packer deletes a failed guest.
+  provisioner "shell-local" {
+    environment_vars = ["TUIST_GUEST_VM=${var.output_image}", "TUIST_DESKTOP_SCREENSHOT=${path.root}/build/desktop-after-reboot.png"]
     inline = [
-      "set -euo pipefail",
-      "sudo bash /tmp/setup-assistant_test.sh",
-      "rm -f /tmp/setup-assistant_test.sh"
+      <<-SCRIPT
+      python3 - <<'PY'
+      import base64, os, pathlib, subprocess
+      command = ['tart', 'exec', os.environ['TUIST_GUEST_VM']]
+      screenshot = pathlib.Path(os.environ['TUIST_DESKTOP_SCREENSHOT'])
+      screenshot.unlink(missing_ok=True)
+      try:
+          subprocess.run(command + ['sudo', '-n', 'bash', '/tmp/setup-assistant_test.sh'], check=True, timeout=210)
+      finally:
+          try:
+              result = subprocess.run(command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && /usr/bin/base64 -i "$shot"'], capture_output=True, check=True, timeout=30)
+              screenshot.parent.mkdir(parents=True, exist_ok=True)
+              screenshot.write_bytes(base64.b64decode(result.stdout))
+              print(f'Desktop screenshot: {screenshot}', flush=True)
+          except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+              print(f'Desktop screenshot failed: {error}; stderr={error.stderr!r}', flush=True)
+          subprocess.run(command + ['rm', '-f', '/tmp/setup-assistant_test.sh'], check=True, timeout=10)
+      PY
+      SCRIPT
     ]
   }
 

@@ -22,4 +22,12 @@ for ((attempt = 0; attempt < 120; attempt++)); do
 done
 
 echo 'Runner desktop did not become ready without Setup Assistant within 120 seconds' >&2
+echo "Console owner: $(stat -f %Su /dev/console)"
+ps -axo pid,ppid,uid,comm | grep -E 'Finder|Setup Assistant|loginwindow' || true
+sudo -u runner -H defaults read com.apple.SetupAssistant || true
+sudo -u runner -H defaults -currentHost read com.apple.loginwindow TALAppsToRelaunchAtLogin || true
+plutil -p '/Users/runner/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps' || true
+/usr/bin/log show --last 5m --style compact --info \
+  --predicate 'process == "loginwindow" AND (eventMessage CONTAINS[c] "setup" OR eventMessage CONTAINS[c] "restore" OR eventMessage CONTAINS[c] "MiniBuddy")' \
+  | tail -n 100 || true
 exit 1
