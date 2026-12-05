@@ -68,7 +68,8 @@ const (
 	// at once: clearing it retires warm Pods and waits on no job, so it
 	// costs those Pods a cold start and nothing else. A guarded fast path
 	// uses preemptionWait when fresh queued demand can be served entirely
-	// by eligible idle runners already above their pools' replica allocations.
+	// by eligible idle runners. On Linux, allocated warm stock may yield
+	// too, provided its own dispatchable demand remains covered elsewhere.
 	idleHostReservationGrace = 30 * time.Second
 
 	// reservationTimeout bounds how long one host stays held. The Pods a
@@ -411,8 +412,34 @@ func (r *RunnerPoolReconciler) canFastReserve(ctx context.Context, pool *tuistv1
 		if err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: pool.Namespace, Name: name}, sibling); err != nil {
 			return false, err
 		}
-		if sibling.Spec.Autoscaling == nil || !sibling.Spec.Autoscaling.Enabled || count > alive[name]-sibling.Spec.Replicas {
+		if sibling.Spec.Autoscaling == nil || !sibling.Spec.Autoscaling.Enabled {
 			return false, nil
+		}
+		if count > alive[name]-sibling.Spec.Replicas {
+			if pool.Spec.OS != "linux" {
+				return false, nil
+			}
+			// The memory allocation can still fund this warm stock while
+			// CPU or packing prevents the queued runner from landing. Reclaim
+			// only stock its own queue does not need; the CPU-aware allocator
+			// also lowers its replica target when the shared budget is full.
+			demand, err := r.SignalsClient.Signals(ctx, name)
+			if err != nil {
+				return false, fmt.Errorf("fetch victim demand for fast reservation: %w", err)
+			}
+			var elsewhere int32
+			for i := range pods.Items {
+				pod := &pods.Items[i]
+				_, marked := preemptionMark(pod, now)
+				if pod.Namespace == pool.Namespace && pod.Labels["tuist.dev/runner-pool"] == name &&
+					isAlive(pod) && isIdle(pod) && !marked && !isStaleRunner(pod, sibling) && isWarmCapacity(pod, sibling) &&
+					pod.Spec.NodeName != "" && pod.Spec.NodeName != node.Name {
+					elsewhere++
+				}
+			}
+			if demand.Queued+demand.BlockedDemand() > elsewhere {
+				return false, nil
+			}
 		}
 		for i := range pods.Items {
 			pod := &pods.Items[i]

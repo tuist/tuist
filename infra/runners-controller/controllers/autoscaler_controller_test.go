@@ -333,6 +333,7 @@ func linuxFleetPool(name string, replicas int32, podMemMB int32, floor, maxRepl 
 			OS:            "linux",
 			FleetSelector: "runners-linux",
 			DispatchLabel: name + "-label",
+			PodCPUMilli:   1000,
 			PodMemoryMB:   podMemMB,
 			Autoscaling: &tuistv1.RunnerPoolAutoscaling{
 				Enabled:                  true,
@@ -348,7 +349,7 @@ func linuxNode(name string, allocatableGiB int64) *corev1.Node {
 	return &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   name,
-			Labels: map[string]string{"node.cluster.x-k8s.io/pool": "runners-linux"},
+			Labels: map[string]string{"node.cluster.x-k8s.io/pool": "runners-linux", "kubernetes.io/os": "linux"},
 		},
 		Status: corev1.NodeStatus{
 			Conditions: []corev1.NodeCondition{{
@@ -356,9 +357,86 @@ func linuxNode(name string, allocatableGiB int64) *corev1.Node {
 				Status: corev1.ConditionTrue,
 			}},
 			Allocatable: corev1.ResourceList{
+				corev1.ResourceCPU:    *resource.NewQuantity(allocatableGiB, resource.DecimalSI),
 				corev1.ResourceMemory: *resource.NewQuantity(allocatableGiB*1024*1024*1024, resource.BinarySI),
 			},
 		},
+	}
+}
+
+func TestAutoscaler_LinuxWarmStockYieldsToSharedCPURequests(t *testing.T) {
+	warm := linuxFleetPool("warm", 1, 32768, 1, 30)
+	queued := linuxFleetPool("queued", 2, 65536, 0, 30)
+	busy := linuxFleetPool("busy", 1, 8192, 0, 30)
+	for _, pool := range []*tuistv1.RunnerPool{warm, queued, busy} {
+		pool.Spec.RuntimeClass = "kata-qemu"
+		pool.Spec.PodCPUMilli = 30000
+	}
+	busy.Spec.PodCPUMilli = 2000
+	r, server := setupReconciler(t, warm, scaling.Signals{Fleet: warm.Name})
+	server.Close()
+	r.MemReserveFraction = 1
+	r.SandboxesNamespace = "tuist-sandboxes"
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		signals := map[string]scaling.Signals{
+			warm.Name: {}, queued.Name: {Queued: 2}, busy.Name: {Occupied: 1},
+		}
+		_ = json.NewEncoder(w).Encode(signals[req.URL.Query().Get("fleet")])
+	}))
+	defer server.Close()
+	token := r.SignalsClient.TokenPath
+	r.SignalsClient = scaling.NewClient(server.URL)
+	r.SignalsClient.TokenPath = token
+	node := linuxNodeWithResources("a", "runners-linux", 31, 128*1024)
+	node.Status.Allocatable[corev1.ResourceCPU] = resource.MustParse("31500m")
+	worker := sandboxDaemonPod("worker", "a", 1, 1, false)
+	worker.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("250m")
+	worker.Status.ContainerStatuses[0].AllocatedResources[corev1.ResourceCPU] = resource.MustParse("1")
+	runtimeClass := &nodev1.RuntimeClass{
+		ObjectMeta: metav1.ObjectMeta{Name: "kata-qemu"},
+		Overhead: &nodev1.Overhead{PodFixed: corev1.ResourceList{
+			corev1.ResourceCPU: resource.MustParse("250m"), corev1.ResourceMemory: resource.MustParse("2560Mi"),
+		}},
+	}
+	for _, obj := range []client.Object{queued, busy, node,
+		linuxNodeWithResources("b", "runners-linux", 31, 128*1024),
+		linuxNodeWithResources("c", "runners-linux", 31, 128*1024), worker, runtimeClass} {
+		if err := r.Create(context.Background(), obj); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Memory and the shared whole-host cap fit all four Pods. CPU does not:
+	// real demand costs 2 × 30.25 + 2.25 = 62.75 CPUs, leaving 29.75
+	// of (93.5 - 1), just short of the warm runner's 30.25.
+	for _, name := range []string{warm.Name, queued.Name, busy.Name, warm.Name} {
+		reconcileOnce(t, r, name)
+	}
+	for name, want := range map[string]int32{warm.Name: 0, queued.Name: 2, busy.Name: 1} {
+		got := &tuistv1.RunnerPool{}
+		if err := r.Get(context.Background(), client.ObjectKey{Namespace: warm.Namespace, Name: name}, got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Spec.Replicas != want {
+			t.Fatalf("%s replicas = %d, want %d", name, got.Spec.Replicas, want)
+		}
+	}
+
+	// Once the kubelet applies the shrink, 93.25 CPUs fund that runner too.
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(worker), worker); err != nil {
+		t.Fatal(err)
+	}
+	worker.Status.ContainerStatuses[0].AllocatedResources[corev1.ResourceCPU] = resource.MustParse("250m")
+	if err := r.Status().Update(context.Background(), worker); err != nil {
+		t.Fatal(err)
+	}
+	reconcileOnce(t, r, warm.Name)
+	got := &tuistv1.RunnerPool{}
+	if err := r.Get(context.Background(), client.ObjectKeyFromObject(warm), got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Spec.Replicas != 1 {
+		t.Fatalf("warm replicas after shrink = %d, want 1", got.Spec.Replicas)
 	}
 }
 
@@ -640,7 +718,7 @@ func TestAutoscaler_FleetCapacityExcludesUnhealthyNodes(t *testing.T) {
 		Build()
 	r := &AutoscalerReconciler{Client: fakeClient, Scheme: scheme, MemReserveFraction: 1}
 
-	got, err := r.fleetAllocatableMemory(context.Background(), pool.Spec.FleetSelector)
+	got, err := r.fleetAllocatableResource(context.Background(), pool.Spec.FleetSelector, corev1.ResourceMemory)
 	if err != nil {
 		t.Fatalf("fleetAllocatableMemory: %v", err)
 	}

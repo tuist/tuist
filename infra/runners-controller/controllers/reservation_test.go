@@ -1568,21 +1568,46 @@ func TestReservation_TakesAnIdleHostEarly(t *testing.T) {
 
 func TestReservation_FastReclaim(t *testing.T) {
 	type fixture struct {
-		sibling *tuistv1.RunnerPool
-		pending *corev1.Pod
-		victims []*corev1.Pod
-		nodes   []*corev1.Node
-		extra   []client.Object
-		signals scaling.Signals
+		sibling       *tuistv1.RunnerPool
+		pending       *corev1.Pod
+		victims       []*corev1.Pod
+		nodes         []*corev1.Node
+		extra         []client.Object
+		signals       scaling.Signals
+		victimSignals scaling.Signals
 	}
 	for _, tc := range []struct {
 		name          string
 		change        func(*fixture)
+		linux         bool
 		freshClaim    bool
 		failedSignals bool
+		failedVictim  bool
 		want          bool
 	}{
 		{name: "surplus warm runners yield at five seconds", want: true},
+		{name: "allocated Linux warm runners yield at five seconds", linux: true, want: true},
+		{name: "Linux victim queue remains covered elsewhere", linux: true, want: true, change: func(f *fixture) {
+			f.sibling.Spec.Replicas = 3
+			f.victimSignals.Queued = 1
+			elsewhere := f.victims[0].DeepCopy()
+			elsewhere.Name, elsewhere.Spec.NodeName = "elsewhere", "m4-1"
+			busy := elsewhere.DeepCopy()
+			busy.Name = "busy"
+			busy.Labels["tuist.dev/runner-pool-owner"] = "test-account"
+			f.extra = append(f.extra, elsewhere, busy)
+		}},
+		{name: "Linux victim has dispatchable work", linux: true, change: func(f *fixture) {
+			f.victimSignals.Queued = 1
+		}},
+		{name: "Linux victim keeps a withheld contender", linux: true, change: func(f *fixture) {
+			f.victimSignals.Withheld = 1
+		}},
+		{name: "Linux victim demand unavailable", linux: true, failedVictim: true},
+		{name: "Linux victim claimed since target selection", linux: true, freshClaim: true},
+		{name: "Linux demand still needs five seconds", linux: true, change: func(f *fixture) {
+			f.pending.Status.Conditions[0].LastTransitionTime = metav1.NewTime(reservationNow.Add(-4 * time.Second))
+		}},
 		{name: "before five seconds", change: func(f *fixture) {
 			f.pending.Status.Conditions[0].LastTransitionTime = metav1.NewTime(reservationNow.Add(-4 * time.Second))
 		}},
@@ -1652,6 +1677,20 @@ func TestReservation_FastReclaim(t *testing.T) {
 				}}}
 				f.victims = append(f.victims, pod)
 			}
+			if tc.linux {
+				pool.Spec.OS, f.sibling.Spec.OS = "linux", "linux"
+				pool.Spec.FleetSelector, f.sibling.Spec.FleetSelector = linuxReservationFleet, linuxReservationFleet
+				pool.Spec.PodCPUMilli, pool.Spec.PodMemoryMB = 30000, 65536
+				f.sibling.Spec.Replicas = 2
+				f.nodes = []*corev1.Node{riseLNode("m4-0"), riseLNode("m4-1")}
+				kataPod(f.pending, 30000, 65536)
+				for _, pod := range f.victims {
+					kataPod(pod, 15000, 16384)
+					pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "poller", State: corev1.ContainerState{
+						Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(reservationNow.Add(-time.Hour))},
+					}}}
+				}
+			}
 			if tc.change != nil {
 				tc.change(&f)
 			}
@@ -1663,11 +1702,16 @@ func TestReservation_FastReclaim(t *testing.T) {
 				r.APIReader = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(objects...).Build()
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if tc.failedSignals {
+				victim := req.URL.Query().Get("fleet") == f.sibling.Name
+				if tc.failedSignals || (tc.failedVictim && victim) {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
-				_ = json.NewEncoder(w).Encode(f.signals)
+				if victim {
+					_ = json.NewEncoder(w).Encode(f.victimSignals)
+				} else {
+					_ = json.NewEncoder(w).Encode(f.signals)
+				}
 			}))
 			defer server.Close()
 			token := filepath.Join(t.TempDir(), "token")
@@ -1677,7 +1721,7 @@ func TestReservation_FastReclaim(t *testing.T) {
 			r.SignalsClient = scaling.NewClient(server.URL)
 			r.SignalsClient.TokenPath = token
 			err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*f.pending})
-			if (err != nil) != tc.failedSignals {
+			if (err != nil) != (tc.failedSignals || tc.failedVictim) {
 				t.Fatalf("reconcileReservation: %v", err)
 			}
 			if got := isReserved(nodeByName(t, r, "m4-0")); got != tc.want {

@@ -136,7 +136,7 @@ func executionWorkersOf(daemons []sandboxDaemon, nodes map[string]bool, slot int
 
 // executionDemand is the remote execution pool's input to the compute
 // allocator and the memory to give back to the budget, which already left
-// the workers' carve-outs out (fleetAllocatableMemory): only whole slots
+// the workers' carve-outs out (fleetAllocatableResource): only whole slots
 // return, the daemon reserve stays out.
 func executionDemand(workers []executionWorker, floor int32, slot int64) (scaling.PoolDemand, int64) {
 	var held, ceiling int32

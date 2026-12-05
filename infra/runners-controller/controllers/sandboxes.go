@@ -158,6 +158,10 @@ func listSandboxDaemons(ctx context.Context, reader client.Reader, namespace str
 		daemon.terminating = !pod.DeletionTimestamp.IsZero()
 		footprint := podFootprint(pod)
 		daemon.cpuMilli = footprint.Cpu().MilliValue()
+		cpuAsked, cpuAllocated := daemonCPU(pod)
+		if !native {
+			daemon.cpuMilli = max(daemon.cpuMilli, cpuAsked, cpuAllocated)
+		}
 		daemon.floorMemory, daemon.floorCPUMilli = daemon.memory, daemon.cpuMilli
 		if !native && !daemon.terminating {
 			daemon.floorMemory, daemon.floorCPUMilli = daemonFloor(pod, config, daemon.memory, daemon.cpuMilli)
@@ -169,7 +173,7 @@ func listSandboxDaemons(ctx context.Context, reader client.Reader, namespace str
 		if pod.DeletionTimestamp.IsZero() && resizeDeferred(pod) && asked > allocated {
 			daemon.deferred = asked - allocated
 		}
-		if cpuAsked, cpuAllocated := daemonCPU(pod); !native && pod.DeletionTimestamp.IsZero() && resizeDeferred(pod) && cpuAsked > cpuAllocated {
+		if !native && pod.DeletionTimestamp.IsZero() && resizeDeferred(pod) && cpuAsked > cpuAllocated {
 			daemon.deferredCPU = cpuAsked - cpuAllocated
 		}
 		daemons = append(daemons, daemon)
@@ -291,17 +295,6 @@ func resizeDeferred(pod *corev1.Pod) bool {
 		}
 	}
 	return false
-}
-
-// sandboxMemoryOnNodes sums the daemons' memory on the given nodes.
-func sandboxMemoryOnNodes(daemons []sandboxDaemon, nodes map[string]bool) int64 {
-	var total int64
-	for _, d := range daemons {
-		if nodes[d.node] {
-			total += d.memory
-		}
-	}
-	return total
 }
 
 // sandboxCandidate is an idle warm runner that could make room on a node.

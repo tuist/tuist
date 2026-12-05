@@ -304,14 +304,14 @@ func policyKnobs(pool *tuistv1.RunnerPool) scaling.PolicyKnobs {
 // per-pool policy. Everything else runs through the compute allocator,
 // which apportions a shared capacity budget across sibling pools and
 // squeezes idle pools' speculative warm buffers before another pool's
-// real queued work. The budget unit depends on OS:
+// real queued work. The budgets depend on OS:
 //
 //   - Linux pools share a bare-metal node pool, contending for
-//     memory; budget = sum of allocatable memory bytes across the
-//     fleet's nodes, scaled by a reserve fraction for DaemonSets and
-//     kata sandbox overhead.
+//     CPU and memory. CPU grants bound memory targets; both budgets
+//     exclude sandbox daemon allocations. Only memory has an additional
+//     reserve fraction. Pod costs include RuntimeClass overhead.
 //   - macOS pools share a Mac mini fleet and contend for the same
-//     unit; budget = sum of allocatable memory bytes, unscaled. A
+//     memory; budget = sum of allocatable memory bytes, unscaled. A
 //     Pod's cost is its memory request, so the quotient is the guest
 //     count each host admits — 1 on an M2-L, 2 on an M4-XL — which is
 //     the same division kube-scheduler performs when it places the
@@ -429,9 +429,30 @@ func (r *AutoscalerReconciler) allocate(
 			demands[i].LoadSeats = loadCaps[key]
 		}
 	}
+	cpuDemands := append([]scaling.PoolDemand(nil), demands...)
 	for i := range demands {
+		cpuDemands[i].PerPodCost = int64(shapes[demands[i].ShapeKey].cpuMilli)
 		if group, ok := hostGroups[demands[i].ShapeKey]; ok {
 			demands[i].ShapeKey = group
+			cpuDemands[i].ShapeKey = group
+		}
+	}
+
+	// Linux runners request CPU as well as memory. Independent shape caps
+	// cannot stop different shapes promising the same CPUs: a small shape's
+	// warm stock must yield when a whole-host shape has dispatchable work,
+	// even if their combined memory fits. Use the same priority tiers in
+	// both dimensions, with the CPU grants bounding the byte allocation.
+	if pool.Spec.OS == "linux" {
+		cpu, err := r.fleetAllocatableResource(ctx, pool.Spec.FleetSelector, corev1.ResourceCPU)
+		if err != nil {
+			logger.Error(err, "read fleet CPU; leaving replicas unchanged",
+				"fleetSelector", pool.Spec.FleetSelector)
+			return pool.Spec.Replicas, nil
+		}
+		cpuAlloc := scaling.AllocateCompute(cpuDemands, cpu, shapeCaps)
+		for i := range demands {
+			demands[i].Target = min(demands[i].Target, cpuAlloc[demands[i].Name])
 		}
 	}
 
@@ -772,7 +793,7 @@ func nodeSeatsForShape(node *corev1.Node, shape podShape) int32 {
 func (r *AutoscalerReconciler) fleetCapacity(ctx context.Context, pool *tuistv1.RunnerPool) (int64, error) {
 	switch pool.Spec.OS {
 	case "linux":
-		return r.fleetAllocatableMemory(ctx, pool.Spec.FleetSelector)
+		return r.fleetAllocatableResource(ctx, pool.Spec.FleetSelector, corev1.ResourceMemory)
 	case "darwin":
 		return r.macosFleetAllocatableMemory(ctx, pool.Spec.FleetSelector)
 	default:
@@ -916,9 +937,11 @@ func (r *AutoscalerReconciler) gatherFleetDemands(
 	return demands, shapes, members, nil
 }
 
-// fleetAllocatableMemory sums allocatable memory across nodes in the
-// `fleetSelector` bare-metal pool, scaled by the reserve fraction.
-func (r *AutoscalerReconciler) fleetAllocatableMemory(ctx context.Context, fleetSelector string) (int64, error) {
+// fleetAllocatableResource is the Linux budget in bytes or millicores,
+// excluding unhealthy nodes and the daemons' scheduler-visible allocations.
+// Only memory has an additional reserve fraction; allocatable CPU already
+// excludes the kubelet's system reserve.
+func (r *AutoscalerReconciler) fleetAllocatableResource(ctx context.Context, fleetSelector string, name corev1.ResourceName) (int64, error) {
 	var nodes corev1.NodeList
 	if err := r.List(ctx, &nodes, client.MatchingLabels{fleetNodePoolLabel: fleetSelector}); err != nil {
 		return 0, fmt.Errorf("list fleet nodes: %w", err)
@@ -933,14 +956,20 @@ func (r *AutoscalerReconciler) fleetAllocatableMemory(ctx context.Context, fleet
 			continue
 		}
 		included[nodes.Items[i].Name] = true
-		if mem := nodes.Items[i].Status.Allocatable.Memory(); mem != nil {
-			total += mem.Value()
+		quantity := nodes.Items[i].Status.Allocatable[name]
+		if name == corev1.ResourceCPU {
+			total += quantity.MilliValue()
+		} else {
+			total += quantity.Value()
 		}
 	}
 
-	reserve := r.MemReserveFraction
-	if reserve <= 0 {
-		reserve = defaultMemReserveFraction
+	if name == corev1.ResourceMemory {
+		reserve := r.MemReserveFraction
+		if reserve <= 0 {
+			reserve = defaultMemReserveFraction
+		}
+		total = int64(float64(total) * reserve)
 	}
 	// Sandbox daemons' carve-outs are Pod requests the reserve fraction does
 	// not cover, and they move: counting them here is what hands memory to
@@ -950,8 +979,17 @@ func (r *AutoscalerReconciler) fleetAllocatableMemory(ctx context.Context, fleet
 	if err != nil {
 		return 0, err
 	}
-	budget := int64(float64(total)*reserve) - sandboxMemoryOnNodes(daemons, included)
-	return max(budget, 0), nil
+	for _, daemon := range daemons {
+		if !included[daemon.node] {
+			continue
+		}
+		if name == corev1.ResourceCPU {
+			total -= daemon.cpuMilli
+		} else {
+			total -= daemon.memory
+		}
+	}
+	return max(total, 0), nil
 }
 
 // macosFleetAllocatableMemory sums allocatable memory across the Mac

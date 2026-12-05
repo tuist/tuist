@@ -190,8 +190,7 @@ cancellable and leaves the reserve intact. See
   surplus the fast reservation needs. When no host qualifies, the node
   reservation (below) waits out the jobs instead.
 
-  The capacity unit is allocatable memory bytes on both platforms; only
-  what the per-Pod cost includes differs:
+  The allocator uses memory bytes on both platforms and CPU millicores on Linux:
 
   - Linux: budget = sum of allocatable memory across nodes labeled
     `node.cluster.x-k8s.io/pool=<FleetSelector>` (scaled by
@@ -203,8 +202,7 @@ cancellable and leaves the reserve intact. See
     cannot be read, the autoscaler leaves replicas unchanged rather
     than scaling with an incomplete cost. Pool-list and sibling-signal
     failures still use the independent per-pool target so a transient
-    read failure cannot freeze scale-up for queued work. Memory is the
-    only dimension — Kata pins it per microVM and CPU is oversubscribed.
+    read failure cannot freeze scale-up for queued work. Apply the same priority tiers to allocatable CPU less daemon CPU, including RuntimeClass CPU overhead in each Pod's cost, then bound the memory targets by those CPU grants. Independent shape caps do not account for different shapes sharing the same CPUs. Real load stays funded in both dimensions; warm stock yields when either is full. Count pending daemon shrinks at their larger allocated/applied CPU until the kubelet releases it.
 
     Queued CI and sandbox work have equal admission priority with zero additional
     warm sandbox memory. The fleet's first enabled pool publishes short-lived
@@ -417,7 +415,7 @@ cancellable and leaves the reserve intact. See
     service until it cleared. Waiting is correct there, and the
     allocator's cross-pool reclaim already arranges it.
 
-    Before the ordinary reservation graces, a five-second sustained `Insufficient` rejection may reserve a host only when fresh dispatchable demand exceeds bound idle runners and its idle victims are warm, nonstale, past their grace, and entirely surplus to their pools' current replica allocations. Confirm fit with uncached Pods across namespaces, including native sandbox VM slots; never accelerate a reservation that must wait for a running job or count a deleting runner's seat twice. Keep the slower paths below.
+    Before the ordinary reservation graces, a five-second sustained `Insufficient` rejection may reserve a host only when fresh dispatchable demand exceeds bound idle runners and its idle victims are warm, nonstale and past their grace. On macOS they must also be surplus to their pools' replica allocations. On Linux, allocated warm runners may yield when fresh victim-pool signals show that warm, unmarked, current-template runners on other hosts cover its queued jobs and withheld contender. Confirm fit with uncached Pods across namespaces, including native sandbox VM slots; never accelerate a reservation that must wait for a running job or count a deleting runner's seat twice. Keep the slower paths and the one-host reservation limit.
 
     When a qualifying Pod has sat unscheduled past `reservationGrace`
     (2m), or past `idleHostReservationGrace` (30s) when the best
