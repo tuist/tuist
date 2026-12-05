@@ -258,12 +258,13 @@ server:
     enabled: true
 
   # Request sized so a surge pod (chart-default maxSurge: 1) co-schedules
-  # alongside the live pod on the canary nodepool. Steady-state
-  # working set is ~700 MiB; the 2 GiB limit absorbs that under load.
+  # alongside the live pod on the canary nodepool. A pod uses ~1.3 GiB
+  # (BEAM plus Chromium for Open Graph images), so the request covers it;
+  # the 2 GiB limit absorbs spikes.
   resources:
     requests:
       cpu: "250m"
-      memory: "256Mi"
+      memory: "1Gi"
     limits:
       cpu: "2000m"
       memory: "2Gi"
