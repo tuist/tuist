@@ -288,7 +288,7 @@ ARG OPENSSH_NOBLE_REBUILD
 ARG OPENSSH_NOBLE_SOURCE_SHA256S
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      ca-certificates curl dpkg-dev debhelper dh-exec dh-runit libaudit-dev libedit-dev \
+      build-essential ca-certificates curl dpkg-dev debhelper dh-exec dh-runit libaudit-dev libedit-dev \
       libfido2-dev libkrb5-dev libpam0g-dev libselinux1-dev libssl-dev libwrap0-dev \
       pkgconf systemd-dev zlib1g-dev
 WORKDIR /build
