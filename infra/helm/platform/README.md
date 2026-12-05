@@ -137,6 +137,14 @@ an ingress-shim resync reissued nothing; `set rsa-2048` had every Certificate on
 RSA within 12 s and survived a later deploy; the stranded case recovered in
 13 s; deleting the ConfigMap afterwards reissued nothing.
 
+On staging (2026-12-05): `set ecdsa-p384` returned in 8 s and its four
+Let's Encrypt Certificates served P-384 leaves from YE1/YE2 within 91 s (new
+DNS-01 authorizations); `set rsa-2048` had them back on RSA in 17 s and the
+second `set ecdsa-p384` took 19 s, because Let's Encrypt reuses
+authorizations for 30 days. Each flip is a new certificate for every name, and
+Let's Encrypt allows five per exact set of names a week, so do not rehearse
+more than once per environment a week.
+
 ## Local validation
 
 ```bash

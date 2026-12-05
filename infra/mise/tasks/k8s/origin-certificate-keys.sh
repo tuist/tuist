@@ -36,8 +36,9 @@ if [ "$ACTION" = set ]; then
       exit 1
       ;;
   esac
-  kubectl get mutatingadmissionpolicybinding "$POLICY" >/dev/null
-  # A merge patch keeps data.exclude.
+  # A merge patch keeps data.exclude. Whether the policy is installed shows
+  # in apply's dry-run probe: people and agents hold `edit`, which cannot
+  # read cluster-scoped admission policies.
   kubectl -n platform create configmap "$CONFIGMAP" --from-literal=mode="$3" 2>/dev/null ||
     kubectl -n platform patch configmap "$CONFIGMAP" --type=merge -p "{\"data\":{\"mode\":\"$3\"}}" >/dev/null
   ACTION=apply
@@ -46,7 +47,7 @@ fi
 case "$ACTION" in
   apply)
     mode="$(kubectl -n platform get configmap "$CONFIGMAP" --ignore-not-found -o jsonpath='{.data.mode}')"
-    if [ -z "$mode" ] || ! kubectl get mutatingadmissionpolicy "$POLICY" >/dev/null 2>&1; then
+    if [ -z "$mode" ]; then
       echo "No origin key mode in this cluster; leaving Certificates alone."
       exit 0
     fi
@@ -58,7 +59,7 @@ case "$ACTION" in
       probed="$(kubectl create --dry-run=server -o jsonpath='{.metadata.annotations.tuist\.dev/origin-key-policy}' -f - <<<"$probe")"
       [ "$probed" = "$mode" ] && break
       if [ "$attempt" = 60 ]; then
-        echo "ERROR: the $POLICY policy is not rewriting Certificates after 60s" >&2
+        echo "ERROR: the $POLICY policy is not rewriting Certificates after 60s; is the platform chart with it deployed?" >&2
         exit 1
       fi
       sleep 1
