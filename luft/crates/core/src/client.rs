@@ -192,7 +192,7 @@ impl MobileClient {
             .collect();
         let mut response = json!({"view":{
             "profiles":profiles, "accounts":self.accounts(),
-            "active_profile_id":self.vault.active_profile_id,
+            "active_profile_id":self.active().ok().map(|index| &self.vault.profiles[index].id),
             "generation":self.vault.generation,
             "navigation":self.navigation,
         },"data":data});
@@ -1296,25 +1296,37 @@ impl MobileClient {
             json!({"Content-Type":"application/x-www-form-urlencoded"}),
             Some(body),
         )?;
+        let status = response.0;
         match token_pair(response) {
             Ok((access, refresh)) => {
-                let valid_identity = Claims::parse(&access)
-                    .is_ok_and(|claims| claims.identity().as_deref() == Some(&p.identity));
-                self.vault.profiles[index].access = access;
-                self.vault.profiles[index].refresh = refresh;
-                self.vault.profiles[index].rejected = !valid_identity;
-                // The spent pair must never return, even if native persistence fails.
+                let rejection = match Claims::parse(&access) {
+                    Ok(claims) if claims.identity().as_deref() == Some(&p.identity) => None,
+                    Ok(_) => Some("identity_mismatch"),
+                    Err(_) => Some("invalid_access_token"),
+                };
+                if let Some(reason) = rejection {
+                    self.reject_session(index, reason, host);
+                } else {
+                    self.vault.profiles[index].access = access;
+                    self.vault.profiles[index].refresh = refresh;
+                }
+                // Never reuse the spent pair, even if native persistence fails.
                 self.dirty = true;
                 write(host, &self.vault)?;
                 self.dirty = false;
-                if valid_identity {
+                if rejection.is_none() {
                     Ok(())
                 } else {
                     Err("Credentials rejected")
                 }
             }
             Err("Credentials rejected") => {
-                self.vault.profiles[index].rejected = true;
+                let reason = match status {
+                    400 => "invalid_grant",
+                    401 => "unauthorized",
+                    _ => "incomplete_token_response",
+                };
+                self.reject_session(index, reason, host);
                 self.dirty = true;
                 write(host, &self.vault)?;
                 self.dirty = false;
@@ -1322,6 +1334,16 @@ impl MobileClient {
             }
             Err(error) => Err(error),
         }
+    }
+
+    fn reject_session(&mut self, index: usize, reason: &str, host: &mut dyn Host) {
+        let profile = &mut self.vault.profiles[index];
+        profile.rejected = true;
+        if self.vault.active_profile_id.as_ref() == Some(&profile.id) {
+            // Older in-flight results must not restore the signed-in workspace.
+            self.vault.generation += 1;
+        }
+        log(host, &format!("session: refresh rejected reason={reason}"));
     }
 
     fn api(&mut self, index: usize, method: &str, url: Url, host: &mut dyn Host) -> Result<Value> {

@@ -704,7 +704,7 @@ fn home_uses_selected_scope_and_never_the_offline_thread_store() {
 }
 
 #[test]
-fn home_presents_a_refused_refresh_as_sign_in_required_on_the_first_read() {
+fn home_routes_to_login_on_the_first_refused_refresh() {
     for wrapped in [false, true] {
         for status in [400, 401, 503] {
             let (mut client, mut host) = (MobileClient::new(), Fake::default());
@@ -728,12 +728,14 @@ fn home_presents_a_refused_refresh_as_sign_in_required_on_the_first_read() {
             if status == 503 {
                 assert_eq!(response["error"], "Token service unavailable");
                 assert!(response["data"].is_null());
+                assert!(response["view"]["active_profile_id"].is_string());
                 continue;
             }
             assert!(response.get("error").is_none(), "{response}");
             assert_eq!(response["data"]["reason"], "sign_in_required");
             assert!(response["data"]["snapshot"].is_null());
-            assert_eq!(response["view"]["generation"], generation);
+            assert!(response["view"]["active_profile_id"].is_null());
+            assert!(response["view"]["generation"].as_u64() > generation.as_u64());
             assert!(host.directory.is_none(), "Home opened an offline store");
             assert!(host.responses.is_empty());
         }
@@ -1471,20 +1473,47 @@ fn rotated_pair_survives_failed_write_and_retries_before_any_network() {
 }
 #[test]
 fn transient_refresh_keeps_pair_definitive_rejection_blocks_profile() {
-    for (status, body, rejected) in [
-        (503, json!({}), false),
-        (400, json!({"error":"invalid_grant"}), true),
-        (401, json!({}), true),
-        (200, json!({"access_token":"only"}), true),
+    for (status, body, reason) in [
+        (503, json!({}), None),
+        (400, json!({"error":"invalid_grant"}), Some("invalid_grant")),
+        (401, json!({}), Some("unauthorized")),
+        (
+            200,
+            json!({"access_token":"only"}),
+            Some("incomplete_token_response"),
+        ),
+        (
+            200,
+            json!({"access_token":"malformed","refresh_token":"rotated-secret"}),
+            Some("invalid_access_token"),
+        ),
+        (
+            200,
+            json!({"access_token":token(i64::MAX,2),"refresh_token":"rotated-secret"}),
+            Some("identity_mismatch"),
+        ),
     ] {
         let (mut c, mut h) = (MobileClient::new(), Fake::default());
         let id = login(&mut c, &mut h, "https://one.test", 1, 1);
+        let before = call(&mut c, &mut h, "snapshot", json!({}));
         h.responses.push_back((status, body));
         let result = call(&mut c, &mut h, "projects", json!({}));
         assert!(result["error"].is_string());
-        assert_eq!(c.vault.profiles[0].rejected, rejected);
-        assert_eq!(c.vault.profiles[0].refresh, "refresh-1");
-        if rejected {
+        assert_eq!(result["view"]["profiles"][0]["id"], id);
+        assert_eq!(result["view"]["profiles"][0]["rejected"], reason.is_some());
+        let messages: Vec<_> = h
+            .logs
+            .iter()
+            .filter(|message| message.starts_with("session:"))
+            .map(String::as_str)
+            .collect();
+        if let Some(reason) = reason {
+            assert_eq!(
+                messages,
+                [format!("session: refresh rejected reason={reason}")]
+            );
+            assert!(result["view"]["active_profile_id"].is_null());
+            assert!(result["view"]["generation"].as_u64() > before["view"]["generation"].as_u64());
             assert!(
                 call(
                     &mut c,
@@ -1494,6 +1523,19 @@ fn transient_refresh_keeps_pair_definitive_rejection_blocks_profile() {
                 )["error"]
                     .is_string()
             );
+            let mut reopened = MobileClient::new();
+            let snapshot = call(&mut reopened, &mut h, "snapshot", json!({}));
+            assert!(snapshot["view"]["active_profile_id"].is_null());
+            assert_eq!(
+                login(&mut reopened, &mut h, "https://one.test", 1, i64::MAX),
+                id
+            );
+            let snapshot = call(&mut reopened, &mut h, "snapshot", json!({}));
+            assert_eq!(snapshot["view"]["active_profile_id"], id);
+        } else {
+            assert!(messages.is_empty());
+            assert_eq!(result["view"]["active_profile_id"], id);
+            assert_eq!(c.vault.profiles[0].refresh, "refresh-1");
         }
     }
 }

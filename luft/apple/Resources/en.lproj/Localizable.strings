@@ -6,13 +6,11 @@
 "Your message is saved. Workspace capacity is temporarily unavailable." = "Your message is saved. Workspace capacity is temporarily unavailable.";
 "Retry your saved request without sending another message" = "Retry your saved request without sending another message";
 "Ops" = "Ops";
-"Welcome to Luft" = "Welcome to Luft";
-"Sign in to access your projects and\ncollaborate with your team" = "Sign in to access your projects and\ncollaborate with your team";
+"A new way to work is in the air." = "A new way to work is in the air.";
 "Sign in with Tuist" = "Sign in with Tuist";
 "Sign in with Apple" = "Sign in with Apple";
 "Sign in with Google" = "Sign in with Google";
 "Sign in with GitHub" = "Sign in with GitHub";
-"or" = "or";
 "Self-hosted server" = "Self-hosted server";
 "Self-hosted" = "Self-hosted";
 "Use the root address of your Tuist server" = "Use the root address of your Tuist server";

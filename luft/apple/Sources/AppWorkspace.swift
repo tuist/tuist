@@ -51,13 +51,7 @@ struct AppWorkspace: View {
                 // now would flash it before a signed-in workspace.
                 Color.clear
             } else if client.view.active == nil {
-                #if os(iOS)
-                    NavigationStack {
-                        LogInView(client: client).toolbar { profileButton }
-                    }
-                #else
-                    LogInView(client: client)
-                #endif
+                LogInView(client: client)
             } else {
                 #if os(macOS)
                     // On the Mac, a source-list sidebar takes the place of the tab bar. Conversations
