@@ -136,12 +136,16 @@ if [ -n "$kura_tls" ]; then
   }
   for _ in $(seq 1 60); do [ "$(https_instances)" = 0 ] && break; sleep 10; done
   say "KuraInstances on $kura_tls: $(https_instances)"
+  # Done when no template and no pod mounts the CA. Not when every StatefulSet
+  # is Ready: an instance held for an unrelated reason (a replica that cannot
+  # schedule) never is, and its pods that predate the move never had the CA.
   for _ in $(seq 1 180); do
-    pending=$(k -n "$kura_namespace" get statefulsets -o json |
-      jq '[.items[] | select(.status.updatedReplicas != .spec.replicas or .status.readyReplicas != .spec.replicas or (.spec.template.spec.volumes // [] | any(.name == "server-internal-ca")))] | length')
+    templates=$(k -n "$kura_namespace" get statefulsets -o json | jq '[.items[] | select(.spec.template.spec.volumes // [] | any(.name == "server-internal-ca"))] | length')
+    pods=$(k -n "$kura_namespace" get pods -o json | jq '[.items[] | select(.metadata.deletionTimestamp == null and (.spec.volumes // [] | any(.name == "server-internal-ca")))] | length')
+    pending=$((templates + pods))
     [ "$pending" = 0 ] && break
     sleep 10
   done
-  say "Kura StatefulSets still rolling back or mounting the CA: $pending"
+  say "Kura StatefulSets or pods still mounting the CA: $pending"
 fi
 say "done: internal TLS capped at $cap in $env"
