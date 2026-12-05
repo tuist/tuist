@@ -828,10 +828,6 @@ clickhouse:
       # Keeper runs on the general pool rather than these two boxes, so one
       # machine failing cannot take both a data replica and the quorum.
       replicas: 3
-      # Step 1 of the 26.3.77.6 pin: the Keepers alone, one member at a time,
-      # while the replicas stay on the floating "26.3" (26.3.33.24 on
-      # 2026-12-05). The next deploy moves `image.tag` and drops this.
-      imageTag: "26.3.77.6"
       # Say that, rather than leaving it to the scheduler. The processor pool
       # is not tainted, so a member with no selector can land there, and that
       # pool has no room to give: a processor replica requests 10Gi against
