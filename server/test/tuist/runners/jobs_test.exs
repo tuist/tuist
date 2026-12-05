@@ -1940,7 +1940,7 @@ defmodule Tuist.Runners.JobsTest do
       assert {:ok, ^candidate} = Jobs.pick_queued("fleet-pg-reads", [])
     end
 
-    test "a line's own pool also takes its candidate pool's queued jobs, not the reverse" do
+    test "a line's pool takes candidate profile jobs but not jobs pinned to the candidate pool" do
       account = account_fixture()
       now = DateTime.utc_now()
 
@@ -1951,7 +1951,11 @@ defmodule Tuist.Runners.JobsTest do
         }
       end)
 
-      for {workflow_job_id, fleet_name, age} <- [{9630, "pool-line-candidate", 120}, {9631, "pool-line", 60}] do
+      for {workflow_job_id, fleet_name, label, age} <- [
+            {9629, "pool-line-candidate", "shape-macos-ber1-line-candidate", 180},
+            {9630, "pool-line-candidate", "tuist-macos", 120},
+            {9631, "pool-line", "shape-macos-ber1-line", 60}
+          ] do
         :ok =
           WorkflowJobs.upsert_queued(%{
             workflow_job_id: workflow_job_id,
@@ -1967,7 +1971,7 @@ defmodule Tuist.Runners.JobsTest do
             job_name: "build",
             head_branch: "main",
             head_sha: "deadbeef",
-            requested_dispatch_label: "tuist-macos",
+            requested_dispatch_label: label,
             enqueued_at: DateTime.add(now, -age, :second)
           })
       end
@@ -1975,7 +1979,10 @@ defmodule Tuist.Runners.JobsTest do
       assert {:ok, [%{workflow_job_id: 9630, fleet_name: "pool-line-candidate"}, %{workflow_job_id: 9631}]} =
                Jobs.pick_queued_top_k("pool-line", [], [], [], 20)
 
-      assert {:ok, [%{workflow_job_id: 9630}]} = Jobs.pick_queued_top_k("pool-line-candidate", [], [], [], 20)
+      assert {:ok, %{workflow_job_id: 9630}} = Jobs.pick_queued("pool-line")
+
+      assert {:ok, [%{workflow_job_id: 9629}, %{workflow_job_id: 9630}]} =
+               Jobs.pick_queued_top_k("pool-line-candidate", [], [], [], 20)
     end
 
     test "queued counts come from the Postgres lifecycle table" do

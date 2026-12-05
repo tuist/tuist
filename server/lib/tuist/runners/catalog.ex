@@ -523,6 +523,8 @@ defmodule Tuist.Runners.Catalog do
   for a line's own pool, its candidate pool's. Jobs routed to a candidate then
   run on whichever image has a runner free first, so trying a release never
   makes a job wait for a candidate runner while its line has a warm one.
+  Explicit `shape-macos-…` pool labels stay pinned to their requested pool;
+  the queue query excludes them when claiming another pool's jobs.
   """
   def claimable_fleet_names(fleet_name) when is_binary(fleet_name) do
     [fleet_name | List.wrap(candidate_pool_name(fleet_name))]

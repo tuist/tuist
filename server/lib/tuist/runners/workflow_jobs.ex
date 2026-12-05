@@ -49,6 +49,7 @@ defmodule Tuist.Runners.WorkflowJobs do
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.JobCompletion
   alias Tuist.Runners.Jobs
+  alias Tuist.Runners.Profile
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.WorkflowJob
@@ -833,7 +834,8 @@ defmodule Tuist.Runners.WorkflowJobs do
   `(enqueued_at ASC, workflow_job_id ASC)` order. `enqueued_floor`
   mirrors the ClickHouse read's lookback bound so a flag flip cannot
   resurface jobs the CH path had already aged out of view. `fleet_names` may
-  be one pool or several (`Catalog.claimable_fleet_names/1`).
+  be one pool or several (`Catalog.claimable_fleet_names/1`), with the claiming
+  pool first. Only profile-routed jobs may fall back to another pool.
   """
   def pick_queued_top_k(
         fleet_names,
@@ -845,9 +847,14 @@ defmodule Tuist.Runners.WorkflowJobs do
       )
       when (is_binary(fleet_names) or is_list(fleet_names)) and is_integer(k) and k > 0 do
     fleet_names = List.wrap(fleet_names)
+    own_fleet = List.first(fleet_names)
+    profile_labels = Profile.prefix() <> "%"
 
     from(j in WorkflowJob,
       where: j.fleet_name in ^fleet_names and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+      # Explicit pool labels (including candidate image probes) must not run
+      # on a different image just because the line has an idle runner.
+      where: j.fleet_name == ^own_fleet or like(j.requested_dispatch_label, ^profile_labels),
       where: ^not_held(),
       order_by: [asc: j.enqueued_at, asc: j.workflow_job_id],
       limit: ^k,
