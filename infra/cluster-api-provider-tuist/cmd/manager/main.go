@@ -1042,6 +1042,7 @@ func main() {
 		Env:                           rackEnv,
 		Borrowers:                     rackBorrowers,
 		Tailnet:                       rackTailnet,
+		APIReader:                     mgr.GetAPIReader(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RackAppleSiliconMachineReconciler")
 		os.Exit(1)

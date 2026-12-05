@@ -1591,6 +1591,113 @@ func TestAutoLoginScriptNeedsNoDeveloperTools(t *testing.T) {
 	}
 }
 
+// ensureUserPasswordScript runs against stub dscl, sysadminctl and sudo that
+// keep the user's password in a file, so each case checks the password the
+// user ends up with, not only which commands ran.
+func TestEnsureUserPasswordScript(t *testing.T) {
+	const operator = `fleet pass'w"0rd $HOME`
+	stubs := map[string]string{
+		"dscl": `#!/bin/sh
+echo "dscl $*" >>"$STUB_DIR/calls"
+case "$2" in
+  -authonly) [ "$4" = "$(cat "$STUB_DIR/password")" ] && exit 0; exit 10 ;;
+  -passwd) [ -n "${STUB_PASSWD_IGNORED:-}" ] || printf '%s' "$4" >"$STUB_DIR/password" ;;
+esac
+`,
+		"sysadminctl": `#!/bin/sh
+echo "2026-12-05 sysadminctl[1:1] Secure token is $STUB_TOKEN for user Tuist Runner Operator" >&2
+`,
+		"sudo": `#!/bin/sh
+[ "$1" = -n ] && shift
+exec "$@"
+`,
+	}
+	for _, shell := range loginShells(t) {
+		for _, tc := range []struct {
+			name, current, token, passwdIgnored string
+			wantErr                             bool
+			wantPassword                        string
+			wantReset                           bool
+		}{
+			{name: "matching password is left alone", current: operator, token: "ENABLED", wantPassword: operator},
+			{name: "throwaway password without a token is replaced", current: "throwaway", token: "DISABLED", wantPassword: operator, wantReset: true},
+			{name: "another password with a token is refused", current: "someone else's", token: "ENABLED", wantErr: true, wantPassword: "someone else's"},
+			{name: "a reset that does not take fails", current: "throwaway", token: "DISABLED", passwdIgnored: "1", wantErr: true, wantPassword: "throwaway", wantReset: true},
+		} {
+			t.Run(filepath.Base(shell)+"/"+tc.name, func(t *testing.T) {
+				dir := t.TempDir()
+				for name, body := range stubs {
+					if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(dir, "password"), []byte(tc.current), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.Command(shell, "-c", ensureUserPasswordScript("tuist"))
+				cmd.Stdin = strings.NewReader(operator + "\n")
+				cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_DIR="+dir, "STUB_TOKEN="+tc.token, "STUB_PASSWD_IGNORED="+tc.passwdIgnored)
+				out, err := cmd.CombinedOutput()
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("err = %v, want error %v\n%s", err, tc.wantErr, out)
+				}
+				got, _ := os.ReadFile(filepath.Join(dir, "password"))
+				if string(got) != tc.wantPassword {
+					t.Errorf("password = %q, want %q", got, tc.wantPassword)
+				}
+				calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
+				if reset := strings.Contains(string(calls), "dscl . -passwd /Users/tuist"); reset != tc.wantReset {
+					t.Errorf("reset = %v, want %v; calls:\n%s", reset, tc.wantReset, calls)
+				}
+			})
+		}
+	}
+}
+
+// The password has to be the operator's before kcpassword is written from it,
+// and Run may reset it only when the operator's switch says so.
+func TestRunSetsThePasswordBeforeAutoLoginOnlyWhenAsked(t *testing.T) {
+	file := parseBootstrapGo(t)
+	calls := orderedCalls(t, file, "Run")
+	sudo, ensure, autoLogin := indexOf(calls, "EnablePasswordlessSudo"), indexOf(calls, "ensureUserPassword"), indexOf(calls, "EnableAutoLogin")
+	if ensure < 0 || !(sudo < ensure && ensure < autoLogin) {
+		t.Fatalf("Run calls EnablePasswordlessSudo at %d, ensureUserPassword at %d, EnableAutoLogin at %d", sudo, ensure, autoLogin)
+	}
+	guarded := 0
+	ast.Inspect(findFunc(t, file, "Run"), func(n ast.Node) bool {
+		stmt, ok := n.(*ast.IfStmt)
+		if !ok {
+			return true
+		}
+		if sel, ok := stmt.Cond.(*ast.SelectorExpr); !ok || sel.Sel.Name != "ResetUserPassword" {
+			return true
+		}
+		ast.Inspect(stmt.Body, func(n ast.Node) bool {
+			if call, ok := n.(*ast.CallExpr); ok {
+				if ident, ok := call.Fun.(*ast.Ident); ok && ident.Name == "ensureUserPassword" {
+					guarded++
+				}
+			}
+			return true
+		})
+		return false
+	})
+	if total := strings.Count(strings.Join(calls, " ")+" ", "ensureUserPassword "); guarded != total {
+		t.Fatalf("Run calls ensureUserPassword %d times, %d of them under `if cfg.ResetUserPassword`", total, guarded)
+	}
+}
+
+func TestResetUserPasswordDoesNotAffectHostConfigHash(t *testing.T) {
+	cfg := Config{TailscaleTags: []string{"tag:tuist-macmini-staging"}}
+	reset := cfg.WithPerHost(PerHost{ResetUserPassword: true})
+	if !reset.ResetUserPassword {
+		t.Fatal("WithPerHost dropped ResetUserPassword")
+	}
+	if HostConfigHash(cfg) != HostConfigHash(reset) {
+		t.Fatal("ResetUserPassword moved the host-config hash")
+	}
+}
+
 func TestRenderVMEgressFirewallScript_PassesRackCacheGatewaysOn443(t *testing.T) {
 	script, err := renderVMEgressFirewallScript(Config{
 		VMKuraEgressCIDR:    "10.128.0.0/12",

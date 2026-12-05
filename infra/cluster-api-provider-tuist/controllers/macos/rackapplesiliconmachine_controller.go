@@ -174,6 +174,11 @@ type RackAppleSiliconMachineReconciler struct {
 	// person, with an event naming them.
 	Tailnet TailnetDevices
 
+	// APIReader reads the macos-bootstrap-overrides ConfigMap past the
+	// manager's cache, which does not watch ConfigMaps. Nil reads no
+	// overrides.
+	APIReader client.Reader
+
 	// osUpdateDial opens the SSH side of an in-place macOS update; nil dials the host.
 	osUpdateDial osUpdateDialFunc
 
@@ -419,6 +424,13 @@ func (r *RackAppleSiliconMachineReconciler) reconcileNormal(
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
 		perHost.TakeOver = gate.takeOver
+		reset, err := r.resetUserPassword(ctx)
+		if err != nil {
+			conditions.MarkFalse(machine, BootstrappedCondition, "BootstrapOverridesUnreadable",
+				clusterv1.ConditionSeverityWarning, "%v", err)
+			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		}
+		perHost.ResetUserPassword = reset
 
 		fingerprint, runErr := bootstrap.Run(ctx, r.hostConfig(machine, host, perHost))
 		// Persist whatever fingerprint Run captured even on the error path, so
@@ -956,6 +968,42 @@ func (r *RackAppleSiliconMachineReconciler) isHostsMachine(ctx context.Context, 
 type prepError struct {
 	reason string
 	err    error
+}
+
+// MacOSBootstrapOverridesConfigMap is an operator-owned ConfigMap in the
+// provider's namespace. The chart never renders it, so deploys leave it
+// alone, and it is read on every bootstrap, so a change needs no restart.
+// Its ResetUserPasswordKey ("true" or "false", absent is false) lets the
+// bootstrap set the fleet sudo password on a host whose service account has
+// another one and no secure token: the Macs the fleet MDM enrolls with a
+// throwaway password (ENROLLER_ACCOUNT_PASSWORD in infra/mdm). Set it with
+// `mise -C infra run k8s:mdm-account-password`, which keeps it and the
+// enroller's switch in the safe order.
+const (
+	MacOSBootstrapOverridesConfigMap = "macos-bootstrap-overrides"
+	ResetUserPasswordKey             = "resetUserPassword"
+)
+
+func (r *RackAppleSiliconMachineReconciler) resetUserPassword(ctx context.Context) (bool, error) {
+	if r.APIReader == nil {
+		return false, nil
+	}
+	cm := &corev1.ConfigMap{}
+	key := types.NamespacedName{Namespace: r.CredentialsManager.Namespace, Name: MacOSBootstrapOverridesConfigMap}
+	if err := r.APIReader.Get(ctx, key, cm); err != nil {
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read %s: %w", key, err)
+	}
+	switch v := cm.Data[ResetUserPasswordKey]; v {
+	case "", "false":
+		return false, nil
+	case "true":
+		return true, nil
+	default:
+		return false, fmt.Errorf("%s %s is %q; want true or false", key, ResetUserPasswordKey, v)
+	}
 }
 
 // perHostConfig assembles everything about one host that bootstrap needs.

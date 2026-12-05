@@ -1149,3 +1149,38 @@ func TestQuarantineRevokesTheNodeIdentityAndDropsTheStaleNode(t *testing.T) {
 		t.Error("the node identity survived quarantine; the quarantined host keeps working credentials")
 	}
 }
+
+// The password reset is off unless the operator's ConfigMap says "true", and
+// anything it cannot read as a switch stops the bootstrap instead of guessing.
+func TestResetUserPasswordReadsTheOperatorConfigMap(t *testing.T) {
+	overrides := func(ns, value string) *corev1.ConfigMap {
+		return &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: MacOSBootstrapOverridesConfigMap},
+			Data:       map[string]string{ResetUserPasswordKey: value},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		objs    []runtime.Object
+		want    bool
+		wantErr bool
+	}{
+		{name: "no ConfigMap"},
+		{name: "false", objs: []runtime.Object{overrides(testNamespace, "false")}},
+		{name: "true", objs: []runtime.Object{overrides(testNamespace, "true")}, want: true},
+		{name: "true in another namespace", objs: []runtime.Object{overrides("elsewhere", "true")}},
+		{name: "a typo", objs: []runtime.Object{overrides(testNamespace, "yes")}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRackReconciler(t, tc.objs...)
+			r.APIReader = r.Client
+			got, err := r.resetUserPassword(context.Background())
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("resetUserPassword = %v, %v; want %v, error %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+	if got, err := newRackReconciler(t, overrides(testNamespace, "true")).resetUserPassword(context.Background()); got || err != nil {
+		t.Fatalf("without an APIReader: %v, %v; want off", got, err)
+	}
+}
