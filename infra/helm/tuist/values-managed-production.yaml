@@ -763,7 +763,7 @@ clickhouse:
     # off -> serve -> use -> only. Back the same way. See "Encrypting
     # internal links" in README.md.
     tls:
-      mode: "off"
+      mode: "serve"
     # The chart's "26.3" floats: each node ran whatever patch it cached
     # (on 2026-12-05: replicas 26.3.33.24, Keepers 26.3.62.3). Pinned to
     # 26.3.77.6, the build staging and canary soaked in `use`; `use` needs
