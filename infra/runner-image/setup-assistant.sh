@@ -30,6 +30,9 @@ stop_setup_assistant() {
 
 # Stop any already-running assistant before replacing its cached skip list.
 # It writes preferences on exit, so do not race that write with provisioning.
+if pgrep -u "$runner_uid" -x 'Setup Assistant' >/dev/null; then
+  echo 'loginwindow already started Setup Assistant; stopping it'
+fi
 stop_setup_assistant
 
 # These VMs are unmanaged: macOS removes hand-written managed preferences
@@ -61,25 +64,21 @@ run_setup_assistant() {
   return "$status"
 }
 
-# A signal (exit status above 128) means something else ended our launch,
-# such as loginwindow's own; any other failure is real.
-status=0
-run_setup_assistant || status=$?
-if [ "$status" -gt 128 ]; then
-  echo "Setup Assistant launch ended by signal $((status - 128)); retrying once"
-  stop_setup_assistant
-  sleep 5
+# The launch is flaky on macOS 27 while loginwindow starts the session: one
+# build passed, one had `open` SIGTERMed, one got LaunchServices error -600.
+# Retry, then carry on: the post-reboot desktop check gates the image.
+for ((launch = 1; launch <= 3; launch++)); do
   status=0
   run_setup_assistant || status=$?
-fi
+  [ "$status" -eq 0 ] && break
+  echo "Setup Assistant launch $launch exited with status $status"
+  stop_setup_assistant
+  sleep 10
+done
 if [ "$status" -ne 0 ]; then
-  echo "Setup Assistant exited with status $status" >&2
-  exit "$status"
+  echo 'WARNING: Setup Assistant did not complete; the post-reboot check decides'
 fi
-if pgrep -u "$runner_uid" -x 'Setup Assistant' >/dev/null; then
-  echo 'Setup Assistant is still running' >&2
-  exit 1
-fi
+stop_setup_assistant
 
 # shutdown does not log out through loginwindow. Its saved session can still
 # name Setup Assistant after it exits, reopening onboarding on the next boot.
@@ -96,4 +95,4 @@ while IFS= read -r -d '' plist; do
   sudo -u "$(stat -f %Su "$plist")" defaults delete "${plist%.plist}" MiniBuddyLaunch
 done < <(find /Library/Preferences /Users/runner/Library/Preferences /private/var/root/Library/Preferences \
   -name '*.plist' -print0 2>/dev/null)
-echo 'PASS: Setup Assistant completed unattended'
+echo 'Setup Assistant provisioning finished'
