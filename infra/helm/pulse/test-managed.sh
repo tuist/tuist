@@ -306,7 +306,8 @@ done
 if helm template pulse "$chart" -n observability --set environment=management,storage.bucket=tuist-pulso-management > /dev/null 2>&1; then exit 1; fi
 # TLS: off renders none; serve and only mount the certificate and key, never
 # the CA key; only requires TLS and probes over HTTPS.
-if yq 'select(.metadata.name == "pulse-frontend-config")' "$tmp/rendered.yaml" | grep -q tls; then
+helm template pulse "$chart" -n observability --set tls.mode.staging=off > "$tmp/tls-off.yaml"
+if yq 'select(.metadata.name == "pulse-frontend-config")' "$tmp/tls-off.yaml" | grep -q tls; then
   echo "FAIL: TLS rendered while tls.mode is off" >&2
   exit 1
 fi
