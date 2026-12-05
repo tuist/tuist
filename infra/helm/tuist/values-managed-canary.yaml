@@ -365,7 +365,7 @@ clickhouse:
     # off -> serve -> use -> only. Back the same way. See "Encrypting
     # internal links" in README.md.
     tls:
-      mode: "off"
+      mode: "serve"
     # Canary carries no production-sized copy: its AX42-1s have a 2x512 GB
     # mirror each, so this is sized for the environment's own data. What
     # canary is for is the shape production will run, which staging does not
