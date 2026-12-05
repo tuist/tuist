@@ -43,15 +43,20 @@ import (
 //	           uncordons only nodes it cordoned
 //	           (sandboxEncryptionCordonedAnnotation), once verifying ends.
 //	           Its data-key init container clears the plaintext caches,
-//	           creates the volume and mounts it; the new Pod is Ready only
-//	           once that succeeded.
-//	verifying  the template installer Pod is deleted so it seeds the
-//	           encrypted volume; the node must reconnect with a ready
-//	           template.
+//	           creates the volume and mounts it. Once it has, the template
+//	           installer Pods started before are deleted so a new one seeds
+//	           the volume: the daemon exits without a template, so it is
+//	           Ready only after that.
+//	verifying  the node must reconnect with a ready template.
 //	done       the maintenance annotation is removed.
 //	failed     a step timed out or found something unexpected. Nothing else
-//	           moves until a person removes the phase annotation.
+//	           moves until a person resumes it: remove the phase annotation
+//	           on a node that is not labeled yet, or set a labeled one back
+//	           to encrypting (since now) and delete its sandboxd Pod.
 const (
+	// dataKeyContainer is sandboxd's init container that mounts the volume.
+	dataKeyContainer = "data-key"
+
 	sandboxEncryptionPhaseAnnotation  = "tuist.dev/sandbox-encryption-phase"
 	sandboxEncryptionSinceAnnotation  = "tuist.dev/sandbox-encryption-since"
 	sandboxEncryptionReasonAnnotation = "tuist.dev/sandbox-encryption-reason"
@@ -272,25 +277,35 @@ func (r *SandboxEncryptionRollout) advance(ctx context.Context, logger logr.Logg
 		return client.IgnoreNotFound(r.Client.Delete(ctx, daemon, client.Preconditions{UID: &daemon.UID}))
 	case phaseEncrypting:
 		// A daemon created before the label was set must not count.
+		if daemon != nil && !daemon.CreationTimestamp.Time.Before(since) {
+			// The daemon exits without a template, and the installer seeded
+			// the plaintext directory the volume now covers. So once the
+			// volume is mounted, restart the installers that started before
+			// it; the new one seeds the volume. Not earlier: the installer
+			// also starts on a plaintext directory that is not yet empty.
+			if mounted, ok := volumeMountedAt(daemon); ok {
+				templates, err := r.templatePods(ctx, node.Name)
+				if err != nil {
+					return err
+				}
+				for _, pod := range templates {
+					if pod.CreationTimestamp.Time.After(mounted) {
+						continue
+					}
+					logger.Info("restarting the template installer so it seeds the encrypted volume", "node", node.Name, "pod", pod.Name)
+					if err := client.IgnoreNotFound(r.Client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID})); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if daemon == nil || daemon.CreationTimestamp.Time.Before(since) || !podReady(daemon) {
 			if elapsed > r.StepTimeout {
 				return r.fail(ctx, logger, node, "sandbox daemon did not come back on the encrypted volume")
 			}
 			return nil
 		}
-		templates, err := r.templatePods(ctx, node.Name)
-		if err != nil {
-			return err
-		}
-		if err := r.setPhase(ctx, node, phaseVerifying, "", nil, nil, false); err != nil {
-			return err
-		}
-		for _, pod := range templates {
-			if err := client.IgnoreNotFound(r.Client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID})); err != nil {
-				return err
-			}
-		}
-		return nil
+		return r.setPhase(ctx, node, phaseVerifying, "", nil, nil, false)
 	case phaseVerifying:
 		drain, err := r.Server.EncryptionDrain(ctx, node.Name)
 		if err != nil {
@@ -415,6 +430,17 @@ func encryptionNodeHealthy(node *corev1.Node) bool {
 
 func hasSandboxMaintenance(node *corev1.Node) bool {
 	return node.Annotations[sandboxEncryptionMaintenance] == "true"
+}
+
+// volumeMountedAt reports when the daemon's data-key init container, which
+// creates or opens the encrypted volume and mounts it, finished successfully.
+func volumeMountedAt(pod *corev1.Pod) (time.Time, bool) {
+	for _, cs := range pod.Status.InitContainerStatuses {
+		if cs.Name == dataKeyContainer && cs.State.Terminated != nil && cs.State.Terminated.ExitCode == 0 {
+			return cs.State.Terminated.FinishedAt.Time, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func podReady(pod *corev1.Pod) bool {

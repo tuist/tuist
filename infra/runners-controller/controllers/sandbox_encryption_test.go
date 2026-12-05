@@ -129,9 +129,50 @@ func TestSandboxEncryptionRollout_EncryptsOneNodeAtATime(t *testing.T) {
 		t.Fatal("b's daemon Pod must stay")
 	}
 
-	// The DaemonSet recreates the Pod; once Ready on the volume, templates restart.
+	// The DaemonSet recreates the Pod. Its data-key init container is still
+	// clearing the plaintext directory: the installer must not restart yet,
+	// or it would seed that directory again.
 	now = now.Add(time.Minute)
-	if err := c.Create(ctx, daemonPod("sandboxd-a2", "a", now)); err != nil {
+	daemon := daemonPod("sandboxd-a2", "a", now)
+	daemon.Status.Conditions = nil
+	daemon.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: dataKeyContainer,
+		State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
+	if err := c.Create(ctx, daemon); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	step(t, r)
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "tuist-sandboxes", Name: "template-a"}, &p); err != nil {
+		t.Fatal("a's template Pod must stay until the volume is mounted")
+	}
+
+	// The volume is mounted, but the daemon exits without a template: the
+	// installer that seeded the plaintext directory restarts, and a new
+	// one started after the mount stays.
+	mounted := now
+	daemon.Status.InitContainerStatuses[0].State = corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{
+		ExitCode: 0, FinishedAt: metav1.NewTime(mounted)}}
+	if err := c.Status().Update(ctx, daemon); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	step(t, r)
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "tuist-sandboxes", Name: "template-a"}, &p); err == nil {
+		t.Fatal("a's template Pod should have been deleted once the volume was mounted, before the daemon is Ready")
+	}
+	if got := getNode(t, c, "a").Annotations[sandboxEncryptionPhaseAnnotation]; got != phaseEncrypting {
+		t.Fatalf("a must stay encrypting until its daemon is Ready, got %q", got)
+	}
+	if err := c.Create(ctx, readyPod("template-a2", "a", sandboxTemplateComponent, nil, now)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seeded: the daemon is Ready.
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "tuist-sandboxes", Name: "sandboxd-a2"}, daemon); err != nil {
+		t.Fatal(err)
+	}
+	daemon.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+	if err := c.Status().Update(ctx, daemon); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Minute)
@@ -139,11 +180,11 @@ func TestSandboxEncryptionRollout_EncryptsOneNodeAtATime(t *testing.T) {
 	if got := getNode(t, c, "a").Annotations[sandboxEncryptionPhaseAnnotation]; got != phaseVerifying {
 		t.Fatalf("a should be verifying, got %q", got)
 	}
-	if err := c.Get(ctx, types.NamespacedName{Namespace: "tuist-sandboxes", Name: "template-a"}, &p); err == nil {
-		t.Fatal("a's template Pod should have been deleted")
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "tuist-sandboxes", Name: "template-a2"}, &p); err != nil {
+		t.Fatal("the template Pod started after the mount must stay")
 	}
 	if !getNode(t, c, "a").Spec.Unschedulable {
-		t.Fatal("a must stay cordoned while its template reseeds")
+		t.Fatal("a must stay cordoned while verifying")
 	}
 
 	// Not done until the node reconnects with a ready template.
