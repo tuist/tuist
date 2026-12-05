@@ -673,6 +673,13 @@ subjects:
 #     annotation that pins a PDU or transfer switch card's new certificate. No
 #     create or delete: which power devices a rack has is the site
 #     definition's.
+#   * rackhostleases and racklinuxmachines patch: the annotations a person
+#     sets on them. On a lease (a host lent to this env), the
+#     tuist.dev/tailscale-version pin and the tuist.dev/power-cycle and
+#     tuist.dev/os-update site requests; on a rack Linux machine, the
+#     tuist.dev/tailscale-version pin. Both pins are their host's no-deploy
+#     Tailscale revert. Patch only: the lender writes a lease's spec, and the
+#     operator makes and deletes both.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -707,6 +714,9 @@ rules:
   - apiGroups: ["infrastructure.cluster.x-k8s.io"]
     resources: ["rackpdus", "rackatses"]
     verbs: ["get", "list", "watch", "update", "patch"]
+  - apiGroups: ["infrastructure.cluster.x-k8s.io"]
+    resources: ["rackhostleases", "racklinuxmachines"]
+    verbs: ["get", "list", "watch", "patch"]
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get", "list", "watch", "update", "patch", "delete"]
