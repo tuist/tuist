@@ -60,13 +60,13 @@ rm "$root/leftover"
 
 # Clearing caches never touches a jail or snapshot that holds a file, nor
 # anything it does not know.
-mkdir -p "$root/templates/default/sha-1" "$root/blobs" "$root/jail/firecracker/sbx1" "$root/snapshots"
+mkdir -p "$root/templates/default/sha-1" "$root/template-staging" "$root/blobs" "$root/jail/firecracker/sbx1" "$root/snapshots"
 touch "$root/templates/default/sha-1/rootfs.ext4" "$root/blobs/b" "$root/.unencrypted" "$root/jail/firecracker/sbx1/workspace.ext4"
 CLEAR_PLAINTEXT_CACHES=1 reject "$key" 100 'a jail holding a sandbox'
 [[ -f "$root/jail/firecracker/sbx1/workspace.ext4" && -f "$root/blobs/b" && ! -e "$root.img" ]]
 rm "$root/jail/firecracker/sbx1/workspace.ext4"; touch "$root/unknown"
 CLEAR_PLAINTEXT_CACHES=1 reject "$key" 100 'an unknown entry'
-[[ -f "$root/unknown" && ! -e "$root/templates" && ! -e "$root/jail" && ! -e "$root.img" ]]
+[[ -f "$root/unknown" && ! -e "$root/templates" && ! -e "$root/template-staging" && ! -e "$root/jail" && ! -e "$root.img" ]]
 rm "$root/unknown"; mkdir -p "$root/blobs"; touch "$root/blobs/b"
 reject "$key" 100 'caches without CLEAR_PLAINTEXT_CACHES'
 [[ -f "$root/blobs/b" ]]; rm -r "$root/blobs"
@@ -76,7 +76,10 @@ PROVISION_TEST_AVAILABLE=39000000000 reject "$key" 100 'less than the host floor
 [[ ! -e "$root.img" && ! -e "$root.img.new" ]]
 
 # Sparse: less free space than the cap is enough, as long as the host floor is.
-PROVISION_TEST_AVAILABLE=60000000000 run "$key" || { cat "$scratch/output"; exit 1; }
+# The installer's empty staging directory, on every node that ever installed a
+# template, is cleared rather than refused (rdtw5, 2026-12-04).
+mkdir -p "$root/template-staging"
+CLEAR_PLAINTEXT_CACHES=1 PROVISION_TEST_AVAILABLE=60000000000 run "$key" || { cat "$scratch/output"; exit 1; }
 [[ -f "$root.img" && ! -e "$root.img.new" && $(stat -c %a "$root.img") == 600 ]]
 [[ $(grep -c '^cryptsetup luksFormat ' "$scratch/calls") == 1 && $(grep -c '^mkfs.xfs ' "$scratch/calls") == 1 ]]
 grep -q '^cryptsetup luksFormat .*--cipher aes-xts-plain64 --key-size 512' "$scratch/calls"
