@@ -2299,7 +2299,7 @@ defmodule Tuist.RunnersTest do
     end
 
     # A custom volume an earlier `CI / build` job of acme/cli attached.
-    defp used_volume(account) do
+    defp used_volume(account, opts \\ []) do
       stub(KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
 
       volume =
@@ -2319,7 +2319,7 @@ defmodule Tuist.RunnersTest do
         workflow_job_id: workflow_job_id,
         workflow_run_id: 1,
         account_id: account.id,
-        fleet_name: "test",
+        fleet_name: Keyword.get(opts, :fleet, "test"),
         status: "completed",
         repository: "acme/cli",
         workflow_name: "CI",
@@ -2334,7 +2334,7 @@ defmodule Tuist.RunnersTest do
         workflow_run_id: 1,
         pod_name: "pod",
         pod_uid: "pod-#{workflow_job_id}",
-        node_name: "mac-01",
+        node_name: Keyword.get(opts, :node, "mac-01"),
         can_publish: true,
         inserted_at: DateTime.utc_now(:second)
       })
@@ -2364,6 +2364,35 @@ defmodule Tuist.RunnersTest do
       queue_job(account, 91_701, fleet, resources)
 
       assert %{preferred_nodes: ["mac-01"]} = Runners.scaling_signals_for_fleet(fleet)
+    end
+
+    test "places warm spares from recent served demand, but never alongside queued preferences" do
+      fleet = "macos-signal-recent-volumes"
+      account = account_fixture()
+      recent = used_volume(account, fleet: fleet)
+      queued_account = account_fixture()
+      queued_volume = used_volume(queued_account, node: "mac-02")
+      label = fn volume -> "tuist.dev/cache-volume-" <> String.slice(CacheVolumes.scope(volume), 0, 48) end
+
+      stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => "rack"}}} end)
+
+      stub(K8sClient, :list_nodes, fn "tuist.dev/fleet=rack" ->
+        {:ok,
+         %{
+           "items" => [
+             %{"metadata" => %{"name" => "mac-01", "labels" => %{label.(recent) => "true"}}},
+             %{"metadata" => %{"name" => "mac-02", "labels" => %{label.(queued_volume) => "true"}}}
+           ]
+         }}
+      end)
+
+      assert %{queued: 0, preferred_nodes: [], recent_preferred_nodes: ["mac-01"]} =
+               Runners.scaling_signals_for_fleet(fleet)
+
+      {:ok, resources} = Catalog.resources_for_fleet(fleet)
+      queue_job(queued_account, 91_703, fleet, resources)
+
+      assert %{preferred_nodes: ["mac-02"], recent_preferred_nodes: []} = Runners.scaling_signals_for_fleet(fleet)
     end
 
     test "prefers no Node for a Linux fleet, whose Pods are placed ahead of demand" do

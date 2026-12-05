@@ -826,8 +826,9 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 // it empty. The server lists one host per queued job, repeating a host once per
 // job its cache disk can fit, so the Pod for the i-th queued job takes the
 // i-th host and concurrent Pods never stack on a host that cannot hold all of
-// their volumes. Pods beyond the list, and Pods created without signals, keep
-// only the golden preference.
+// their volumes. Without queued candidates the server supplies an independent
+// recent-demand list for warm spares. Pods beyond either list, and Pods created
+// without signals, keep only the golden preference.
 func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *tuistv1.RunnerPool, pod *corev1.Pod, queuePosition int) {
 	if r.SignalsClient == nil || pool.Spec.OS == "linux" {
 		return
@@ -837,8 +838,12 @@ func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *
 		log.FromContext(ctx).V(1).Info("no scaling signals for cache volume placement", "pool", pool.Name, "error", err.Error())
 		return
 	}
-	if queuePosition < len(signals.PreferredNodes) {
-		podtemplate.PreferCacheVolumeNode(pod, signals.PreferredNodes[queuePosition])
+	preferred := signals.PreferredNodes
+	if len(preferred) == 0 && signals.Queued == 0 {
+		preferred = signals.RecentPreferredNodes
+	}
+	if queuePosition < len(preferred) {
+		podtemplate.PreferCacheVolumeNode(pod, preferred[queuePosition])
 	}
 }
 

@@ -679,6 +679,42 @@ defmodule Tuist.Runners.WorkflowJobsTest do
     end
   end
 
+  describe "recent_volume_candidates/3" do
+    test "bounds recent served identities, preserves recency and excludes unserved demand" do
+      account = account_fixture()
+      now = DateTime.utc_now()
+      since = DateTime.add(now, -24, :hour)
+
+      for {name, status, conclusion, fleet, enqueued_at} <- [
+            {"old", "completed", "success", "fleet-a", DateTime.add(since, -1, :second)},
+            {"boundary", "completed", "success", "fleet-a", since},
+            {"queued", "queued", nil, "fleet-a", now},
+            {"cancelled", "cancelled", "cancelled", "fleet-a", now},
+            {"skipped", "completed", "skipped", "fleet-a", now},
+            {"other-fleet", "completed", "success", "fleet-b", now},
+            {"build", "completed", "success", "fleet-a", DateTime.add(now, -60, :second)},
+            {"test", "completed", "failure", "fleet-a", DateTime.add(now, -30, :second)},
+            {"build", "running", nil, "fleet-a", now}
+          ] do
+        Repo.insert!(%WorkflowJob{
+          workflow_job_id: System.unique_integer([:positive]),
+          account_id: account.id,
+          fleet_name: fleet,
+          repository: "acme/cli",
+          workflow_name: "CI",
+          job_name: name,
+          status: status,
+          conclusion: conclusion,
+          enqueued_at: enqueued_at
+        })
+      end
+
+      assert Enum.map(WorkflowJobs.recent_volume_candidates("fleet-a", since, 5), & &1.job_name) == ["build", "test"]
+      assert Enum.map(WorkflowJobs.recent_volume_candidates("fleet-a", since, 1), & &1.job_name) == ["build"]
+      assert WorkflowJobs.recent_volume_candidates("missing-fleet", since, 5) == []
+    end
+  end
+
   describe "pick_queued_top_k/6" do
     test "returns queued candidates in (enqueued_at, workflow_job_id) order with the CH candidate shape" do
       account = account_fixture()

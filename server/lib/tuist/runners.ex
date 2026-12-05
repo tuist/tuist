@@ -719,6 +719,11 @@ defmodule Tuist.Runners do
       i-th Node for the i-th Pod it creates, so a job lands where its
       volumes already are without stacking jobs on a host that cannot
       hold their volumes together.
+    * `recent_preferred_nodes` — only when a macOS fleet has no queued
+      candidates, the same cache-room-aware preference for up to five distinct
+      job identities among its newest 100 served jobs in the last 24 hours.
+      History is cached for one minute per replica. This places warm spares
+      before the next job arrives, without competing with queued preferences.
 
   The controller composes these into a desired-replica value
   using its CRD-bound knobs (`minWarmPoolFloor`, `maxReplicas`)
@@ -729,6 +734,7 @@ defmodule Tuist.Runners do
     claimed = Map.get(Claims.counts_per_fleet(), fleet_name, 0)
     occupied = max(Map.get(RunnerSessions.occupied_counts_per_fleet(), fleet_name, 0), claimed)
     {queued, withheld} = dispatchable_queued_count(fleet_name)
+    {preferred, recent_preferred} = preferred_nodes(fleet_name)
 
     Map.merge(
       %{
@@ -742,7 +748,8 @@ defmodule Tuist.Runners do
         hours_with_jobs: LearnedWarmFloors.hours_with_jobs(fleet_name),
         cold_jobs: LearnedWarmFloors.cold_jobs(fleet_name),
         remote_execution_floor_slots: LearnedFloor.slots(),
-        preferred_nodes: preferred_nodes(fleet_name)
+        preferred_nodes: preferred,
+        recent_preferred_nodes: recent_preferred
       },
       macos_sandbox_warm_signals(fleet_name)
     )
@@ -779,14 +786,32 @@ defmodule Tuist.Runners do
     end
   end
 
-  # macOS Pods are placed before a job is assigned, so the queued jobs are the
-  # only hint of which volumes the next Pod will need.
+  # Keep speculative demand separate: it must never displace queued placement
+  # or spend cache room independently while queued placements spend it too.
   defp preferred_nodes(fleet_name) do
-    with true <- macos_fleet?(fleet_name),
-         {:ok, candidates} <- Jobs.pick_queued_top_k(fleet_name, [], [], @preferred_node_candidates) do
-      VolumeAffinities.preferred_nodes(fleet_name, candidates, @preferred_node_candidates)
+    if macos_fleet?(fleet_name) do
+      case Jobs.pick_queued_top_k(fleet_name, [], [], @preferred_node_candidates) do
+        {:ok, candidates} ->
+          {VolumeAffinities.preferred_nodes(fleet_name, candidates, @preferred_node_candidates), []}
+
+        {:error, :empty} ->
+          recent =
+            KeyValueStore.get_or_update(
+              [:runner_recent_volume_candidates, fleet_name],
+              [ttl: to_timeout(minute: 1)],
+              fn ->
+                since = DateTime.add(DateTime.utc_now(), -24, :hour)
+                WorkflowJobs.recent_volume_candidates(fleet_name, since, @preferred_node_candidates)
+              end
+            )
+
+          case recent do
+            [] -> {[], []}
+            _ -> {[], VolumeAffinities.preferred_nodes(fleet_name, recent, @preferred_node_candidates)}
+          end
+      end
     else
-      _ -> []
+      {[], []}
     end
   end
 

@@ -268,16 +268,17 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 		return nil
 	}
 
-	target, clearsAtOnce, ranking, err := r.pickReservationTarget(ctx, pool, fresh, pods, now, backed)
+	decision, err := r.pickReservationTarget(ctx, pool, fresh, pods, now, backed)
 	if err != nil {
 		return err
 	}
-	if target == nil {
+	if decision == nil {
 		// No host in the fleet could seat this shape even empty. That is
 		// a capacity or catalog problem, not something a drain can fix,
 		// and the pool's queue-age metric already carries the signal.
 		return nil
 	}
+	target, clearsAtOnce := decision.node, decision.clearsAtOnce
 	// Before reservationGrace, only a host that clears at once is worth
 	// taking. A host that would have to wait out a job keeps the full grace.
 	if !starved && !clearsAtOnce {
@@ -301,10 +302,11 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 		}
 	}
 
-	logger.Info("reserving node to fit a starved runner",
+	logger.Info("reserving node to fit a starved runner", append([]any{
 		"node", target.Name, "pool", pool.Name,
 		"pod", unplacedPodName(pods), "starvedFor", starvedFor.String(),
-		"clearsAtOnce", clearsAtOnce, "ranking", ranking)
+		"backed", backed, "clearsAtOnce", clearsAtOnce,
+	}, decision.logFields...)...)
 	return r.reserveNode(ctx, target, value, now)
 }
 
@@ -618,6 +620,12 @@ func shapeSeatableOnFleet(nodes []corev1.Node, shape podShape) bool {
 	return false
 }
 
+type reservationDecision struct {
+	node         *corev1.Node
+	clearsAtOnce bool
+	logFields    []any
+}
+
 // pickReservationTarget chooses the host to drain: one that could seat
 // this pool's shape if it were empty, is not already reserved, and is
 // otherwise healthy.
@@ -630,14 +638,14 @@ func shapeSeatableOnFleet(nodes []corev1.Node, shape podShape) bool {
 // image wins, so the starved job clones it instead of pulling it. Holding
 // the image never outranks convergence, since a customer job can run longer
 // than a pull. Then a host holding the cache volumes of the pool's queued
-// jobs wins (queuedJobVolumeHolders), so the job attaches them warm; a pull
+// jobs wins, then a holder predicted from recent demand for warm spares; a pull
 // costs more than a cold volume, so it ranks below the image. Then a host
 // holding no macOS sandbox session wins, since a
 // session resumes only on its own Mac and waits out the reservation. Remaining
 // ties break on name so a reservation does not
-// wander between reconciles. The second result reports whether the chosen
-// host clears at once: it holds no such Pods, or, on Linux, the shape fits
-// beside them once its idle Pods are retired.
+// wander between reconciles. The decision also records whether the chosen
+// host clears at once (or, on Linux, fits beside retained Pods after idle
+// runners retire), plus the alternatives for reservation-time logging.
 func (r *RunnerPoolReconciler) pickReservationTarget(
 	ctx context.Context,
 	pool *tuistv1.RunnerPool,
@@ -645,10 +653,10 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	pods []corev1.Pod,
 	now time.Time,
 	backed bool,
-) (*corev1.Node, bool, []string, error) {
+) (*reservationDecision, error) {
 	shape := podShape{cpuMilli: pool.Spec.PodCPUMilli, memoryMB: pool.Spec.PodMemoryMB}
 	if shape.cpuMilli <= 0 || shape.memoryMB <= 0 {
-		return nil, false, nil, nil
+		return nil, nil
 	}
 	// A warm spare must not take a sibling's warm runner of its own size or
 	// larger: that runner also needed a whole host, so retiring it only moves
@@ -658,7 +666,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	if !backed {
 		var pools tuistv1.RunnerPoolList
 		if err := r.List(ctx, &pools, client.InNamespace(pool.Namespace)); err != nil {
-			return nil, false, nil, fmt.Errorf("list runner pools for reservation target: %w", err)
+			return nil, fmt.Errorf("list runner pools for reservation target: %w", err)
 		}
 		for i := range pools.Items {
 			sibling := &pools.Items[i]
@@ -669,17 +677,17 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	}
 	daemons, err := r.reservationSandboxDaemons(ctx, pool)
 	if err != nil {
-		return nil, false, nil, err
+		return nil, err
 	}
 
 	siblings, err := r.fleetShapes(ctx, pool)
 	if err != nil {
-		return nil, false, nil, err
+		return nil, err
 	}
 
 	fleetPods, err := r.reservationPods(ctx, pool)
 	if err != nil {
-		return nil, false, nil, fmt.Errorf("list pods for reservation target: %w", err)
+		return nil, fmt.Errorf("list pods for reservation target: %w", err)
 	}
 
 	owned := map[string]int{}
@@ -744,15 +752,19 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	}
 
 	candidates := make([]*corev1.Node, 0, len(nodes))
-	excluded := map[string]int{}
+	excluded := make(map[string]string, len(nodes))
 	for i := range nodes {
 		node := &nodes[i]
-		if nodeFilterReason(node) != "" || isReserved(node) {
-			excluded["unavailable"]++
+		if reason := nodeFilterReason(node); reason != "" {
+			excluded[node.Name] = reason
+			continue
+		}
+		if isReserved(node) {
+			excluded[node.Name] = "reserved"
 			continue
 		}
 		if inReservationCooldown(node, now) {
-			excluded["cooldown"]++
+			excluded[node.Name] = "reservation_cooldown"
 			continue
 		}
 		// Sandbox daemons count at their floor: a reserved host's grant asks
@@ -768,7 +780,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		// The release below uses the same test, so a host it hands back is
 		// never the next one reserved.
 		if !fitsBeside(available, permanent[node.Name], need) {
-			excluded["noFit"]++
+			excluded[node.Name] = "permanent_occupants_or_shape"
 			continue
 		}
 		seats := nodeSeatsForShape(available, shape)
@@ -792,7 +804,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		// would have taken (2026-11-24/25: 26.5, 26.0.1 and 26.1.1 lost
 		// their only warm runner to 27.1 and 27.2 reservations every hour).
 		if seats >= maxSeatsOnNode(available, siblings) {
-			excluded["granular"]++
+			excluded[node.Name] = "no_granularity_gain"
 			continue
 		}
 		// Seats this reservation could actually end up with. A host
@@ -803,17 +815,13 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		// never clear and burn the fleet's one slot until the timeout.
 		seats -= ownPool[node.Name]
 		if seats < 1 {
-			excluded["ownPool"]++
+			excluded[node.Name] = "own_pool_seated"
 			continue
 		}
 		candidates = append(candidates, node)
 	}
-	if len(candidates) == 0 {
-		return nil, false, nil, nil
-	}
-
 	golden := podtemplate.GoldenNodeAffinityKey(pool.Spec.Image)
-	holders := r.queuedJobVolumeHolders(ctx, pool)
+	queued, recent, signalStatus := r.reservationVolumeHolders(ctx, pool)
 	sort.Slice(candidates, func(a, b int) bool {
 		clearsA, clearsB := clearsAtOnce(candidates[a]), clearsAtOnce(candidates[b])
 		if clearsA != clearsB {
@@ -832,7 +840,10 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		if warmA != warmB {
 			return warmA
 		}
-		if holdsA, holdsB := holders[candidates[a].Name], holders[candidates[b].Name]; holdsA != holdsB {
+		if holdsA, holdsB := queued[candidates[a].Name], queued[candidates[b].Name]; holdsA != holdsB {
+			return holdsA
+		}
+		if holdsA, holdsB := recent[candidates[a].Name], recent[candidates[b].Name]; holdsA != holdsB {
 			return holdsA
 		}
 		_, sessionsA := candidates[a].Labels[podtemplate.MacosSandboxSessionsLabel]
@@ -855,30 +866,55 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	if len(excluded) > 0 {
 		ranking = append(ranking, fmt.Sprintf("excluded %v", excluded))
 	}
-	return candidates[0], clearsAtOnce(candidates[0]), ranking, nil
+	// Keep this snapshot with the decision, not in per-reconcile log lines:
+	// production needs the alternatives at the instant a reservation is taken.
+	details := make([]map[string]any, 0, len(nodes))
+	for i := range nodes {
+		node := &nodes[i]
+		_, image := node.Labels[golden]
+		_, sessions := node.Labels[podtemplate.MacosSandboxSessionsLabel]
+		details = append(details, map[string]any{
+			"node": node.Name, "excluded": excluded[node.Name],
+			"clearsAtOnce": clearsAtOnce(node), "occupantsToWait": owned[node.Name],
+			"claimed": claimed[node.Name], "inFlight": inFlight[node.Name],
+			"protected": owned[node.Name] - claimed[node.Name] - inFlight[node.Name], "retirable": retirable[node.Name],
+			"sandboxExcessCPUMilli": sandboxExcessCPU[node.Name], "golden": image,
+			"queuedVolumeHolder": queued[node.Name], "recentVolumeHolder": recent[node.Name],
+			"sandboxSessions": sessions,
+		})
+	}
+	fields := []any{
+		"cacheSignals", signalStatus, "queuedVolumeHolders", queued,
+		"recentVolumeHolders", recent, "candidates", details, "ranking", ranking,
+	}
+	if len(candidates) == 0 {
+		log.FromContext(ctx).V(1).Info("no eligible reservation target", append([]any{"pool", pool.Name}, fields...)...)
+		return nil, nil
+	}
+	return &reservationDecision{node: candidates[0], clearsAtOnce: clearsAtOnce(candidates[0]), logFields: fields}, nil
 }
 
-// queuedJobVolumeHolders names the hosts holding the custom cache volumes of
-// the pool's queued jobs (the server's `preferred_nodes`). A macOS job starts
-// a volume empty on a host without a copy, and dispatch hands a queued job to
-// an idle runner on a holder only if one exists within its short wait. On a
-// full rack the reservation decides where the next runner comes up, so on
-// 2026-12-03 life360's test shards, queued after their build step saved
-// `tooling`, got runners on hosts without it and started cold while every
-// holder was busy. Linux pools and unknown signals rank no host above another.
-func (r *RunnerPoolReconciler) queuedJobVolumeHolders(ctx context.Context, pool *tuistv1.RunnerPool) map[string]bool {
+// reservationVolumeHolders keeps queued and speculative demand distinct.
+// Linux pools and unknown signals rank no host above another.
+func (r *RunnerPoolReconciler) reservationVolumeHolders(ctx context.Context, pool *tuistv1.RunnerPool) (map[string]bool, map[string]bool, string) {
 	if r.SignalsClient == nil || pool.Spec.OS == "linux" {
-		return nil
+		return nil, nil, "unavailable"
 	}
 	signals, err := r.SignalsClient.Signals(ctx, pool.Name)
 	if err != nil {
-		return nil
+		return nil, nil, "error"
 	}
 	holders := make(map[string]bool, len(signals.PreferredNodes))
 	for _, node := range signals.PreferredNodes {
 		holders[node] = true
 	}
-	return holders
+	recent := make(map[string]bool)
+	if signals.Queued == 0 && len(signals.PreferredNodes) == 0 {
+		for _, node := range signals.RecentPreferredNodes {
+			recent[node] = true
+		}
+	}
+	return holders, recent, "available"
 }
 
 func (r *RunnerPoolReconciler) reservationSandboxDaemons(ctx context.Context, pool *tuistv1.RunnerPool) ([]sandboxDaemon, error) {

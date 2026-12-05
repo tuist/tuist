@@ -44,6 +44,10 @@ type Signals struct {
 	// host that holds the custom cache volumes the job is predicted to attach
 	// and has cache disk room for them. A Node repeats once per job it fits.
 	PreferredNodes []string `json:"preferred_nodes,omitempty"`
+	// RecentPreferredNodes supplies bounded recent-demand placement for macOS
+	// warm spares only when there are no queued candidates. Older servers omit
+	// it, leaving the existing golden-only placement unchanged.
+	RecentPreferredNodes []string `json:"recent_preferred_nodes,omitempty"`
 }
 
 // CurrentOccupancy returns the server's complete capacity-held signal.

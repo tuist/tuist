@@ -115,6 +115,33 @@ func TestCreateRunnerAddsNoVolumePreferenceBeyondTheHostsWithRoom(t *testing.T) 
 	}
 }
 
+func TestCreateRunnerUsesRecentDemandOnlyWithoutQueuedPlacement(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		signals  scaling.Signals
+		position int
+		want     string
+	}{
+		{name: "warm spare", signals: scaling.Signals{RecentPreferredNodes: []string{"b03", "b09"}}, position: 1, want: "b09"},
+		{name: "recent room exhausted", signals: scaling.Signals{RecentPreferredNodes: []string{"b03"}}, position: 1},
+		{name: "queue wins", signals: scaling.Signals{Queued: 1, PreferredNodes: []string{"b03"}, RecentPreferredNodes: []string{"b09"}}, want: "b03"},
+		{name: "queued room exhausted", signals: scaling.Signals{Queued: 2, PreferredNodes: []string{"b03"}, RecentPreferredNodes: []string{"b09", "b07"}}, position: 1},
+		{name: "queued with no holder", signals: scaling.Signals{Queued: 1, RecentPreferredNodes: []string{"b09"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := newPool("macos-ber1-26-1-1", "ghcr.io/tuist/macos:26.1.1", 1)
+			r := macOSReconciler(t, pool, tc.signals)
+			name, err := r.createRunner(context.Background(), pool, tc.position)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(preferredNodes(createdPod(t, r, name)), ","); got != tc.want {
+				t.Fatalf("preferred nodes = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCreateRunnerKeepsTheGoldenPreferenceWithoutSignals(t *testing.T) {
 	scheme := mustScheme(t)
 	pool := newPool("macos-ber1-26-1-1", "ghcr.io/tuist/macos:26.1.1", 1)

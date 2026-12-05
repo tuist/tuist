@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -17,6 +18,8 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
@@ -485,6 +488,94 @@ func TestReservation_PrefersAHostHoldingTheQueuedJobsVolumes(t *testing.T) {
 	}
 	if isReserved(nodeByName(t, r, "m4-a")) {
 		t.Error("should not reserve the host where the job would start its volumes empty")
+	}
+}
+
+func TestReservation_WarmSpareCachePlacement(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		signals    scaling.Signals
+		goldenA    bool
+		busyB      bool
+		unhealthyB bool
+		want       string
+	}{
+		{name: "recent holder before a job arrives", signals: scaling.Signals{RecentPreferredNodes: []string{"m4-b"}}, want: "m4-b"},
+		{name: "queued beats recent", signals: scaling.Signals{Queued: 1, PreferredNodes: []string{"m4-a"}, RecentPreferredNodes: []string{"m4-b"}}, want: "m4-a"},
+		{name: "queued without a holder does not speculate", signals: scaling.Signals{Queued: 1, RecentPreferredNodes: []string{"m4-b"}}, want: "m4-a"},
+		{name: "golden beats recent", signals: scaling.Signals{RecentPreferredNodes: []string{"m4-b"}}, goldenA: true, want: "m4-a"},
+		{name: "convergence beats recent", signals: scaling.Signals{RecentPreferredNodes: []string{"m4-b"}}, busyB: true, want: "m4-a"},
+		{name: "health beats recent", signals: scaling.Signals{RecentPreferredNodes: []string{"m4-b"}}, unhealthyB: true, want: "m4-a"},
+		{name: "older server retains name order", want: "m4-a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := largePool()
+			pool.Spec.Image = "ghcr.io/tuist/runner:test"
+			a, b := m4Node("m4-a"), m4Node("m4-b")
+			if tc.goldenA {
+				a.Labels[podtemplate.GoldenNodeAffinityKey(pool.Spec.Image)] = "true"
+			}
+			if tc.unhealthyB {
+				b.Spec.Unschedulable = true
+			}
+			owner := ""
+			if tc.busyB {
+				owner = "acme"
+			}
+			starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+			r := reservationReconciler(pool, smallPool(), a, b, m4Node("m4-c"), starved,
+				placedPod("idle-a", "macos-26-6", a.Name, ""),
+				placedPod("runner-b", "macos-26-6", b.Name, owner),
+			)
+			tc.signals.Fleet = pool.Name
+			r.SignalsClient = signalsClientServing(t, tc.signals)
+			if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{a.Name, b.Name, "m4-c"} {
+				if got := isReserved(nodeByName(t, r, name)); got != (name == tc.want) {
+					t.Errorf("node %s reserved = %v, want reservation on %s", name, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestReservation_LogsThePlacementAlternatives(t *testing.T) {
+	pool := largePool()
+	starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+	cordoned := m4Node("m4-c")
+	cordoned.Spec.Unschedulable = true
+	r := reservationReconciler(pool, smallPool(), m4Node("m4-a"), m4Node("m4-b"), cordoned, starved)
+	r.SignalsClient = signalsClientServing(t, scaling.Signals{RecentPreferredNodes: []string{"m4-b", "m4-c"}})
+	var output bytes.Buffer
+	ctx := log.IntoContext(context.Background(), zap.New(zap.WriteTo(&output), zap.UseDevMode(false)))
+	if err := r.reconcileReservation(ctx, pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatal(err)
+	}
+	var decision struct {
+		Node         string           `json:"node"`
+		Backed       bool             `json:"backed"`
+		CacheSignals string           `json:"cacheSignals"`
+		Candidates   []map[string]any `json:"candidates"`
+		Recent       map[string]bool  `json:"recentVolumeHolders"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(output.Bytes()), &decision); err != nil {
+		t.Fatalf("decode reservation log: %v: %s", err, output.String())
+	}
+	if decision.Node != "m4-b" || decision.Backed || decision.CacheSignals != "available" || !decision.Recent["m4-c"] {
+		t.Fatalf("missing decision context: %+v", decision)
+	}
+	if len(decision.Candidates) != 3 {
+		t.Fatalf("missing alternatives: %+v", decision.Candidates)
+	}
+	for _, candidate := range decision.Candidates {
+		if candidate["node"] == "m4-b" && (candidate["recentVolumeHolder"] != true || candidate["clearsAtOnce"] != true || candidate["excluded"] != "") {
+			t.Errorf("missing selected holder ranking: %+v", candidate)
+		}
+		if candidate["node"] == "m4-c" && candidate["excluded"] == "" {
+			t.Errorf("missing reason holder was excluded: %+v", candidate)
+		}
 	}
 }
 

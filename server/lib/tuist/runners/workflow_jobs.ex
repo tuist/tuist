@@ -882,6 +882,31 @@ defmodule Tuist.Runners.WorkflowJobs do
   end
 
   @doc """
+  Up to `limit` distinct job identities recently served by this fleet, newest
+  first, for speculative warm-spare cache placement. Return at most 100 jobs
+  from the bounded lookback before deduplicating and taking the identity limit.
+  Queued, skipped and cancelled jobs are not evidence of served demand.
+  """
+  def recent_volume_candidates(fleet_name, %DateTime{} = since, limit) do
+    from(j in WorkflowJob,
+      where: j.fleet_name == ^fleet_name and j.enqueued_at > ^since,
+      where: j.status in ["claimed", "running", "completed"],
+      where: is_nil(j.conclusion) or j.conclusion not in ["skipped", "cancelled"],
+      order_by: [desc: j.enqueued_at, desc: j.workflow_job_id],
+      limit: 100,
+      select: %{
+        account_id: j.account_id,
+        repository: j.repository,
+        workflow_name: j.workflow_name,
+        job_name: j.job_name
+      }
+    )
+    |> Repo.all()
+    |> Enum.uniq()
+    |> Enum.take(limit)
+  end
+
+  @doc """
   Parks a `queued` job until `until`: dispatch, the autoscaler's queue counts
   and the queue gauges skip it until then. For a job whose runner credential
   cannot be minted until the customer acts (a repository owned by a personal
