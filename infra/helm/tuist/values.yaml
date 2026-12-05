@@ -4598,6 +4598,11 @@ clickhouse:
       # the Keeper dependency rather than to survive a failure. Canary and
       # production run three.
       replicas: 1
+      # The Keepers' image tag, when it must differ from `image.tag`: an
+      # upgrade sets it first, so the Keepers roll (one member at a time, the
+      # quorum held) before any replica restarts, then moves `image.tag` and
+      # clears it. Empty follows `image.tag`.
+      imageTag: ""
       clientPort: 9181
       raftPort: 9234
       storageSize: 10Gi

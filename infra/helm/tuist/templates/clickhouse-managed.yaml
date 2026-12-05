@@ -524,7 +524,9 @@ spec:
         fsGroup: 101
       containers:
         - name: keeper
-          image: "{{ $m.image.repository }}:{{ $m.image.tag }}"
+          {{- /* `keeper.imageTag` lets an upgrade roll the Keepers before the
+          replicas, one deploy each; empty follows `image.tag`. */}}
+          image: "{{ $m.image.repository }}:{{ $m.keeper.imageTag | default $m.image.tag }}"
           imagePullPolicy: {{ $m.image.pullPolicy }}
           command:
             - /bin/bash
