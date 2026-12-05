@@ -73,6 +73,11 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  # The trixie image (OpenSSL 3.5), so Erlang TLS offers x25519mlkem768.
+  # Revert without a deploy (the next deploy keeps it):
+  # scripts/server-debian-suite-switch.sh tuist-k8s-production tuist bookworm
+  image:
+    debianSuite: trixie
   cacheS3:
     bucket: tuist-cas-production
     xcodeCacheBucket: tuist-xcode-cache-production
