@@ -535,6 +535,13 @@ postgresql:
     # first, in its own deploy; false reverts it. See "Encrypting internal
     # links" in README.md.
     clientTLS: true
+    # The trixie operand (OpenSSL 3.5, glibc 2.41), the step before PostgreSQL
+    # 18 and ssl_groups; see "Operand Debian release and post-quantum TLS" in
+    # infra/cnpg/README.md. Keep the version on values.yaml's. Revert without
+    # a deploy (the next deploy keeps it):
+    # scripts/cnpg-operand-switch.sh tuist-k8s-canary tuist-canary 16.16-standard-bookworm
+    image:
+      tag: "16.16-standard-trixie"
     # Two standbys, as in production: with required `ANY 1` replication, a
     # single standby that stalls or restarts would hold every commit.
     instances: 3
