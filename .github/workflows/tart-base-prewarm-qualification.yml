@@ -1,0 +1,41 @@
+name: Tart Base Prewarm Qualification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [scratch/tart-base-prewarm-qualification]
+    paths:
+      - .github/scripts/tart-base-prewarm-qualification.py
+      - .github/workflows/tart-base-prewarm-qualification.yml
+
+permissions:
+  contents: read
+
+# Uses the same runner as bundle-pre, so it cannot overlap a build there.
+# It only reads the existing base; all Tart mutations use a temporary store.
+concurrency:
+  group: tart-base-prewarm-qualification
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    runs-on: [self-hosted, macos, bare-metal, macos-27, runner-image-builder-4]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Qualify base reuse, stacked clone, and GC
+        run: |
+          python3 .github/scripts/tart-base-prewarm-qualification.py \
+            --base ghcr.io/tuist/macos-tahoe-xcode:27-3-beta \
+            --runner ghcr.io/tuist/tuist-runner:macos-bundle-pre-stacked \
+            --output "$RUNNER_TEMP/tart-base-qualification-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Retain qualification evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tart-base-qualification
+          path: ${{ runner.temp }}/tart-base-qualification-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: warn
+          retention-days: 14
