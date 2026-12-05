@@ -48,7 +48,7 @@ kind: Certificate
 metadata:
   name: pulse-tls
 spec:
-  secretName: pulse-tls
+  secretName: pulse-frontend-cert
   commonName: pulse
   dnsNames:
     {{- range $svc := list "pulse" "pulse-frontend" }}

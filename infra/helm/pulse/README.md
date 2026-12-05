@@ -328,7 +328,7 @@ in Secret `pulse-tls-ca` (`ca.crt`), in its own deploy: the Alloy writers
 `sentryPulse` DSNs (server, registry, Kura), Symptoms, and Grafana's data
 sources through the PDC agents. The chart refuses `off` to `only` and back in
 one deploy. cert-manager issues the CA (`pulse-tls-ca`) and the frontends'
-certificate (`pulse-tls`, renewed a month before it expires and reloaded
+certificate (Certificate `pulse-tls`, Secret `pulse-frontend-cert`, renewed a month before it expires and reloaded
 without a restart), because Pulse's deployer cannot read Secrets back to keep
 a Helm-generated CA; both Secrets outlive a return to `off`. The frontends
 mount only the certificate and its key. Clients in other namespaces need the

@@ -325,9 +325,9 @@ for mode in serve only; do
     (one("Deployment"; "pulse-frontend").spec.template.spec.containers[0].envFrom ==
       [{configMapRef: {name: "pulse-frontend-tls"}}, {configMapRef: {name: "pulse-tls-override", optional: true}}]) and
     (one("Deployment"; "pulse-frontend").spec.template.spec |
-      ([.volumes[] | select(.name == "tls").secret.items[].key] == ["tls.crt", "tls.key"]) and
+      ([.volumes[] | select(.name == "tls").secret.items[].key] == ["tls.crt", "tls.key"]) and ([.volumes[] | select(.name == "tls").secret.secretName] == ["pulse-frontend-cert"]) and
       ((.containers[0].readinessProbe.httpGet.scheme // "HTTP") == (if $mode == "only" then "HTTPS" else "HTTP" end))) and
-    (one("Certificate"; "pulse-tls") | .spec.issuerRef.name == "pulse-ca" and (.spec.dnsNames | index("pulse.observability.svc.cluster.local"))) and
+    (one("Certificate"; "pulse-tls") | .spec.secretName == "pulse-frontend-cert" and .spec.issuerRef.name == "pulse-ca" and (.spec.dnsNames | index("pulse.observability.svc.cluster.local"))) and
     (one("Certificate"; "pulse-tls-ca").spec.isCA) and
     all(.[]; .kind != "Secret")
   ' | grep -qx true

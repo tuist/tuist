@@ -565,7 +565,7 @@ spec:
         {{- if ne (include "pulse.tlsMode" .) "off" }}
         - name: tls
           secret:
-            secretName: pulse-tls
+            secretName: pulse-frontend-cert
             # Never the CA key.
             items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]
             defaultMode: 0440
