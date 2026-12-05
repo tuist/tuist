@@ -33,6 +33,7 @@ defmodule Atlas.MCP.Proxy do
   # do Cloudflare's security events and traffic analytics of the edge.
   @server_tool_groups %{
     "cloudflare" => "observability",
+    "cloudflare-tokens" => "observability",
     "grafana" => "observability",
     "tuist" => "observability",
     "ovh-servers" => "observability",
@@ -92,6 +93,25 @@ defmodule Atlas.MCP.Proxy do
 
   def call_tool(_server_name, _tool_name, _arguments) do
     {:error, "Proxy tool calls require a string server name, string tool name, and map arguments."}
+  end
+
+  @doc """
+  Calls an upstream tool on behalf of an Atlas tool that writes the arguments
+  itself, such as `Atlas.Integrations.CloudflareTokens`, which sends fixed
+  requests through Cloudflare's `execute`. It skips the server's tool
+  allowlist, which only limits what agents may call directly, but still uses
+  the caller's own session and admits only callers allowed on the server.
+  """
+  def call_upstream_tool(server_name, conn, tool_name, arguments) when is_map(arguments) do
+    with {:ok, server} <- fetch_server(server_name),
+         true <- caller_allowed?(server, conn) || {:error, "MCP upstream #{server_name} is not available to you."} do
+      server
+      |> with_session(
+        conn,
+        &rpc_request(server, conn, &1, "tools/call", %{"name" => tool_name, "arguments" => arguments})
+      )
+      |> public_result()
+    end
   end
 
   def call_hoisted_tool(conn, hoisted_name, arguments) when is_binary(hoisted_name) and is_map(arguments) do
