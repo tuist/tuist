@@ -55,13 +55,12 @@ echo "Set $switches/$key=$suite"
 
 started="$(date +%s)"
 deployments=()
+# One roll at a time, so a node never carries the surge pods of all three.
 for component in server processor swift-registry-sync; do
   if k get deployment "$release-$component" >/dev/null 2>&1; then
     k set image "deployment/$release-$component" "$component=$image" >/dev/null
+    k rollout status "deployment/$release-$component" --timeout=20m
     deployments+=("$release-$component")
   fi
-done
-for deployment in "${deployments[@]}"; do
-  k rollout status "deployment/$deployment" --timeout=15m
 done
 echo "${deployments[*]} on $image after $(($(date +%s) - started))s"
