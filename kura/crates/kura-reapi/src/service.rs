@@ -7931,23 +7931,24 @@ mod tests {
         let service = ReapiService::new(local.state.clone());
 
         let old = crate::utils::now_ms() - 2 * SNAPSHOT_CASCADE_GRACE_MS;
-        let entry_bytes = |blob_hash: [u8; 32]| {
+        let blob7 = |blob_hash: [u8; 32]| reapi::Digest {
+            hash: hex::encode(blob_hash),
+            size_bytes: 7,
+        };
+        let entry_bytes = |blob: reapi::Digest| {
             reapi::ActionResult {
                 output_files: vec![reapi::OutputFile {
                     path: "out".into(),
-                    digest: Some(reapi::Digest {
-                        hash: hex::encode(blob_hash),
-                        size_bytes: 7,
-                    }),
+                    digest: Some(blob),
                     ..Default::default()
                 }],
                 ..Default::default()
             }
             .encode_to_vec()
         };
-        let write_entry = |action_hash: [u8; 32], blob_hash: [u8; 32]| {
+        let write_entry = |action_hash: [u8; 32], blob: reapi::Digest| {
             let store = local.state.store.clone();
-            let bytes = entry_bytes(blob_hash);
+            let bytes = entry_bytes(blob);
             async move {
                 let key = format!("action_cache/{}/10", hex::encode(action_hash));
                 store
@@ -8020,7 +8021,7 @@ mod tests {
         // A lookup without the module hint (Bazel) deletes the entry on its
         // first miss and pulls nothing: that client rebuilds and uploads.
         let bazel_action = [0x33u8; 32];
-        let bazel_key = write_entry(bazel_action, kept_blob).await;
+        let bazel_key = write_entry(bazel_action, blob7(kept_blob)).await;
         let status = service
             .get_action_result(lookup(bazel_action, false))
             .await
@@ -8037,7 +8038,7 @@ mod tests {
         );
 
         let backfilled_action = [0x44u8; 32];
-        let backfilled_key = write_entry(backfilled_action, kept_blob).await;
+        let backfilled_key = write_entry(backfilled_action, blob7(kept_blob)).await;
 
         let status = service
             .get_action_result(get(backfilled_action))
@@ -8061,9 +8062,138 @@ mod tests {
             .await
             .expect("the backfilled entry serves");
 
+        // Chunked outputs: us-east holds each blob as a recipe and its chunks.
+        // A new recipe reuses chunks first uploaded long ago, which the region
+        // link never resends, so this region can hold the recipe without a
+        // chunk, or hold neither. Both are pulled back from us-east.
+        async fn put_blob(state: &SharedState, key: &str, bytes: &[u8], version_ms: u64) {
+            let uploads = state.config.tmp_dir.join("uploads");
+            std::fs::create_dir_all(&uploads).expect("uploads dir should create");
+            let path = uploads.join(hex::encode(Sha256::digest(key.as_bytes())));
+            std::fs::write(&path, bytes).expect("blob should write");
+            state
+                .store
+                .apply_replicated_artifact_from_path(
+                    ArtifactProducer::Reapi,
+                    "ios",
+                    key,
+                    "application/octet-stream",
+                    &path,
+                    version_ms,
+                )
+                .await
+                .expect("blob should persist");
+        }
+        async fn put_recipe(state: &SharedState, key: &str, recipe: &[u8], version_ms: u64) {
+            state
+                .store
+                .apply_replicated_inline_artifact_from_bytes_with(
+                    crate::store::ApplyProvenance {
+                        origin_region: Some("us-east"),
+                        content_sha256: None,
+                        sync_feed_row: false,
+                    },
+                    ArtifactProducer::Reapi,
+                    "ios",
+                    key,
+                    "application/x-protobuf; message=tuist.kura.ChunkedBlobRecipe",
+                    recipe,
+                    version_ms,
+                    None,
+                    None,
+                )
+                .await
+                .expect("recipe should persist");
+        }
+        let digest_of = |bytes: &[u8]| reapi::Digest {
+            hash: hex::encode(Sha256::digest(bytes)),
+            size_bytes: bytes.len() as i64,
+        };
+        // A two-chunk blob: its digest, recipe, recipe key and chunk keys.
+        let chunked = |first: &[u8], second: &[u8]| {
+            let first_digest = digest_of(first);
+            let second_digest = digest_of(second);
+            let blob_digest = digest_of(&[first, second].concat());
+            let recipe = ChunkedBlobRecipe::new(
+                &blob_digest,
+                vec![first_digest.clone(), second_digest.clone()],
+                reapi::chunking_function::Value::FastCdc2020 as i32,
+            )
+            .expect("recipe should be valid")
+            .encode();
+            let recipe_key = recipe_key(&digest_key(&blob_digest).expect("blob key"));
+            let first_key = blob_key(&digest_key(&first_digest).expect("chunk key"));
+            let second_key = blob_key(&digest_key(&second_digest).expect("chunk key"));
+            (blob_digest, recipe, recipe_key, first_key, second_key)
+        };
+        let wait_until_present = |keys: Vec<String>, what: &'static str| async move {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !keys.iter().all(|key| exists(key)) {
+                assert!(
+                    Instant::now() < deadline,
+                    "{what} never arrived from us-east"
+                );
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+
+        // FastCDC's non-final chunks are at least 128 KiB.
+        let (first_bytes, third_bytes) = (vec![0xa1u8; 128 * 1024], vec![0xa3u8; 128 * 1024]);
+        let (first, second) = (first_bytes.as_slice(), b"second chunk".as_slice());
+        let (blob, recipe, recipe_key_a, first_key, second_key) = chunked(first, second);
+        for state in [&remote.state, &local.state] {
+            put_recipe(state, &recipe_key_a, &recipe, crate::utils::now_ms()).await;
+            put_blob(state, &first_key, first, old).await;
+        }
+        put_blob(&remote.state, &second_key, second, old).await;
+        assert!(!exists(&second_key), "this region lacks the second chunk");
+        let chunk_action = [0x66u8; 32];
+        let chunk_key = write_entry(chunk_action, blob).await;
+        let status = service
+            .get_action_result(get(chunk_action))
+            .await
+            .expect_err("the first lookup misses while the chunk is pulled");
+        assert_eq!(status.code(), tonic::Code::NotFound);
+        assert!(
+            exists(&chunk_key),
+            "the entry is kept while its chunk pull is pending"
+        );
+        wait_until_present(vec![second_key], "the missing chunk").await;
+        service
+            .get_action_result(get(chunk_action))
+            .await
+            .expect("the entry serves once its chunk is back");
+
+        let (first, second) = (third_bytes.as_slice(), b"fourth chunk".as_slice());
+        let (blob, recipe, recipe_key_b, first_key, second_key) = chunked(first, second);
+        put_recipe(
+            &remote.state,
+            &recipe_key_b,
+            &recipe,
+            crate::utils::now_ms(),
+        )
+        .await;
+        put_blob(&remote.state, &first_key, first, old).await;
+        put_blob(&remote.state, &second_key, second, old).await;
+        let recipe_action = [0x77u8; 32];
+        write_entry(recipe_action, blob).await;
+        service
+            .get_action_result(get(recipe_action))
+            .await
+            .expect_err("the first lookup misses while the recipe and chunks are pulled");
+        wait_until_present(
+            vec![recipe_key_b, first_key, second_key],
+            "the recipe and its chunks",
+        )
+        .await;
+        service
+            .get_action_result(get(recipe_action))
+            .await
+            .expect("the entry serves once its recipe and chunks are back");
+
         // No region holds this blob: the entry goes, as it did before on-demand backfill.
         let lost_action = [0x55u8; 32];
-        let lost_key = write_entry(lost_action, [0x22u8; 32]).await;
+        let lost_key = write_entry(lost_action, blob7([0x22u8; 32])).await;
         service
             .get_action_result(get(lost_action))
             .await
