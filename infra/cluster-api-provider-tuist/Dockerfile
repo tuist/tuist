@@ -16,6 +16,9 @@
 #     (the asset GitHub publishes on each Tart release), which the
 #     operator extracts onto each Mac mini under
 #     /usr/local/lib/tart/<version>.
+#   - a noble (Ubuntu 24.04) rebuild of Ubuntu 26.04's OpenSSH, which the
+#     operator installs on an OVH or Vultr host whose Machine is annotated
+#     tuist.dev/openssh=backport (controllers/linux/host_openssh.go).
 # One image, one URL pin in the chart, no separate release artifact.
 
 ARG ALPINE_VERSION=3.22
@@ -63,6 +66,19 @@ ARG TAILSCALE_NEXT_VERSION=1.106.4
 # TART_VERSION and TAILSCALE_VERSION: deliberate bump via the
 # Dockerfile.
 ARG NODE_EXPORTER_VERSION=1.8.2
+
+# OpenSSH for OVH and Vultr hosts: Ubuntu 26.04's own source package, rebuilt
+# for 24.04 (noble) unchanged except for its version, so config paths,
+# systemd units and socket activation stay Ubuntu's. Its sshd offers
+# mlkem768x25519-sha256, the post-quantum key exchange the operator's Go
+# SSH client offers (noble's OpenSSH 9.6 has only sntrup761, which Go lacks).
+# Pinned by the sha256 of each source file (taken from the signed .dsc).
+# Bump with Ubuntu 26.04's security updates (resolute-security), and keep
+# the ~24.04.1tuist<n> suffix: it marks a host as switched, and noble's own
+# versions sort below it.
+ARG OPENSSH_NOBLE_SOURCE=1:10.2p1-2ubuntu3.8
+ARG OPENSSH_NOBLE_REBUILD=~24.04.1tuist1
+ARG OPENSSH_NOBLE_SOURCE_SHA256S="5f83862e65677da1dcb509642feb14a55da88544283949a70d46eb1e2aef2d3d:openssh_10.2p1-2ubuntu3.8.dsc ccc42c0419937959263fa1dbd16dafc18c56b984c03562d2937ce56a60f798b2:openssh_10.2p1.orig.tar.gz 1ba81d3dc8061d6b128847030be6ce420230f81e74a9d7ababf7516a97073f51:openssh_10.2p1-2ubuntu3.8.debian.tar.xz"
 
 FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS manager-builder
 
@@ -262,6 +278,46 @@ RUN curl -fsSL \
     && mv node_exporter node_exporter-darwin-arm64
 
 
+# Always linux/amd64, like the hosts it is for. Build profiles drop the GNOME
+# askpass, the installer udebs and the test suite; the three packages a host
+# runs (openssh-client, openssh-server, openssh-sftp-server) are built as in
+# the archive.
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS openssh-noble-builder
+ARG OPENSSH_NOBLE_SOURCE
+ARG OPENSSH_NOBLE_REBUILD
+ARG OPENSSH_NOBLE_SOURCE_SHA256S
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      ca-certificates curl dpkg-dev debhelper dh-exec dh-runit libaudit-dev libedit-dev \
+      libfido2-dev libkrb5-dev libpam0g-dev libselinux1-dev libssl-dev libwrap0-dev \
+      pkgconf systemd-dev zlib1g-dev
+WORKDIR /build
+RUN set -eu; \
+    for pin in ${OPENSSH_NOBLE_SOURCE_SHA256S}; do \
+      sha="${pin%%:*}"; file="${pin#*:}"; \
+      curl -fsSL -o "${file}" "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/openssh/${OPENSSH_NOBLE_SOURCE}/${file}"; \
+      echo "${sha}  ${file}" | sha256sum -c -; \
+    done; \
+    dpkg-source --no-check -x openssh_*.dsc src; \
+    cd src; \
+    version="${OPENSSH_NOBLE_SOURCE}${OPENSSH_NOBLE_REBUILD}"; \
+    date="$(dpkg-parsechangelog -S Date)"; \
+    { printf 'openssh (%s) noble; urgency=medium\n\n' "${version}"; \
+      printf '  * Rebuild of Ubuntu 26.04 openssh %s for 24.04 (noble), for\n' "${OPENSSH_NOBLE_SOURCE}"; \
+      printf '    mlkem768x25519-sha256. No source changes.\n\n'; \
+      printf ' -- Tuist <infra@tuist.dev>  %s\n\n' "${date}"; \
+      cat debian/changelog; } > debian/changelog.new; \
+    mv debian/changelog.new debian/changelog; \
+    DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)" dpkg-buildpackage -us -uc -b \
+      -Ppkg.openssh.nognome,noudeb,nocheck; \
+    mkdir /out; \
+    for p in openssh-client openssh-server openssh-sftp-server; do \
+      cp "/build/${p}_${version#*:}_amd64.deb" /out/; \
+    done; \
+    echo "${version}" > /out/VERSION; \
+    test "$(dpkg-deb -f /out/openssh-server_*.deb Version)" = "${version}"
+
+
 FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS netboot-fetcher
 
 # iPXE on the firmware's network driver (snponly), which then fetches
@@ -296,6 +352,7 @@ COPY --from=tailscale-next-builder /out/tailscale-darwin-arm64.tar.gz /opt/tails
 COPY --from=node-exporter-fetcher /out/node_exporter-darwin-arm64 /opt/node-exporter/node_exporter-darwin-arm64
 COPY --from=log-shipper-builder /out/tuist-log-shipper-darwin-arm64 /opt/log-shipper/tuist-log-shipper-darwin-arm64
 COPY --from=host-sensors-builder /out/tuist-host-sensors-darwin-arm64 /opt/host-sensors/tuist-host-sensors-darwin-arm64
+COPY --from=openssh-noble-builder /out/ /opt/openssh-noble/
 
 # The release a fleet runs unless the chart sets CAPI_TART_VERSION.
 ARG TART_DEFAULT_VERSION

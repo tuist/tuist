@@ -393,6 +393,9 @@ func main() {
 		"The CAPI Cluster the RackLinuxHost controller makes each rack Linux host a Machine of. Empty makes none.")
 	flag.StringVar(&rackLinuxBootstrapSecretName, "rack-linux-bootstrap-secret-name", "",
 		"The Secret each rack Linux Machine names as its bootstrap data; the host joins itself, so it only has to exist.")
+	var openSSHNobleDir string
+	flag.StringVar(&openSSHNobleDir, "openssh-noble-dir", "/opt/openssh-noble",
+		"The noble OpenSSH backport the image carries (VERSION and three .deb files), installed on OVH and Vultr hosts whose Machine is annotated tuist.dev/openssh=backport.")
 	var rackNodeBinaryPath string
 	flag.StringVar(&rackNodeBinaryPath, "rack-node-binary", "/opt/rack-node/rack-node-linux-amd64",
 		"The rack-node binary (linux/amd64) the operator runs on a rack Linux host over SSH to join it.")
@@ -1098,6 +1101,14 @@ func main() {
 		rackMachines = &linux.RackMachines{ClusterName: rackLinuxClusterName, BootstrapSecret: rackLinuxBootstrapSecretName}
 	}
 	rackNodeBinary := readRackNodeBinary(rackNodeBinaryPath, rackLinuxFleetName)
+	openSSHBackport, err := linux.LoadOpenSSHBackport(openSSHNobleDir)
+	if err != nil {
+		// Not fatal: tuist.dev/openssh=backport is then ignored, and =stock still works.
+		setupLog.Error(err, "load the OpenSSH backport; hosts annotated tuist.dev/openssh=backport keep their OpenSSH", "dir", openSSHNobleDir)
+		openSSHBackport = nil
+	} else {
+		setupLog.Info("carrying an OpenSSH backport", "version", openSSHBackport.Version)
+	}
 	if err := (&linux.RackLinuxHostReconciler{
 		Client:             mgr.GetClient(),
 		APIReader:          mgr.GetAPIReader(),
@@ -1180,6 +1191,7 @@ func main() {
 			RunnerEgressConfigName:   ovhRunnerEgressConfig,
 			RunnerEgressNamespace:    secretsNamespace,
 			HostSSHCAPublicKey:       hostSSHCAPublicKey,
+			OpenSSHBackport:          openSSHBackport,
 			// Shared by the kubelet config re-push and the devmapper
 			// conversion (rolloutSlotsTaken).
 			KataBlockRootfsMaxConverting: linuxRolloutMaxDraining,
@@ -1234,6 +1246,7 @@ func main() {
 			DefaultRegion:            "scl",
 			PrivateNetworkConfigName: vultrPrivateNetworkConfig,
 			PrivateNetworkNamespace:  secretsNamespace,
+			OpenSSHBackport:          openSSHBackport,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup VultrMachineReconciler")
 			os.Exit(1)

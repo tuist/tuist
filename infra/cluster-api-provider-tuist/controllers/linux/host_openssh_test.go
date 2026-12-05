@@ -1,0 +1,223 @@
+package linux
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	infrav1 "github.com/tuist/tuist/infra/cluster-api-provider-tuist/api/v1alpha1"
+)
+
+const testOpenSSHVersion = "1:10.2p1-2ubuntu3.8~24.04.1tuist1"
+
+func writeOpenSSHBackport(t *testing.T, version string, packages ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "VERSION"), []byte(version+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range packages {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("deb "+name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestLoadOpenSSHBackport(t *testing.T) {
+	all := []string{
+		"openssh-client_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb",
+		"openssh-server_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb",
+		"openssh-sftp-server_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb",
+	}
+	backport, err := LoadOpenSSHBackport(writeOpenSSHBackport(t, testOpenSSHVersion, append(all, "openssh-tests_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb")...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backport.Version != testOpenSSHVersion {
+		t.Fatalf("version %q", backport.Version)
+	}
+	// The tarball holds the three packages and sums that match them, which
+	// the host checks before installing anything.
+	files := map[string][]byte{}
+	tr := tar.NewReader(bytes.NewReader(backport.tarball))
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		files[h.Name], _ = io.ReadAll(tr)
+	}
+	if len(files) != 4 {
+		t.Fatalf("tarball holds %d files, want the three packages and SHA256SUMS", len(files))
+	}
+	for _, name := range all {
+		sum := sha256.Sum256(files[name])
+		if !strings.Contains(string(files["SHA256SUMS"]), hex.EncodeToString(sum[:])+"  "+name+"\n") {
+			t.Errorf("SHA256SUMS lacks %s:\n%s", name, files["SHA256SUMS"])
+		}
+	}
+
+	for name, dir := range map[string]string{
+		"a missing package":  writeOpenSSHBackport(t, testOpenSSHVersion, all[:2]...),
+		"another version":    writeOpenSSHBackport(t, testOpenSSHVersion, all[0], all[1], "openssh-sftp-server_9.6p1-3ubuntu13.20_amd64.deb"),
+		"not a Tuist build":  writeOpenSSHBackport(t, "1:10.2p1-2ubuntu3.8", "openssh-client_10.2p1-2ubuntu3.8_amd64.deb", "openssh-server_10.2p1-2ubuntu3.8_amd64.deb", "openssh-sftp-server_10.2p1-2ubuntu3.8_amd64.deb"),
+		"no packages at all": t.TempDir(),
+	} {
+		if _, err := LoadOpenSSHBackport(dir); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+	}
+}
+
+// The rendered script must reach the host's bash intact: the packages and
+// the switch sit in heredocs inside the root heredoc, so a delimiter clash
+// would cut it short.
+func TestHostOpenSSHScriptParses(t *testing.T) {
+	backport, err := LoadOpenSSHBackport(writeOpenSSHBackport(t, testOpenSSHVersion,
+		"openssh-client_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb",
+		"openssh-server_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb",
+		"openssh-sftp-server_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{OpenSSHBackport, OpenSSHStock} {
+		script := renderHostOpenSSHScript(mode, backport)
+		// The outer script hands everything to `sudo bash -s` in one heredoc;
+		// check the root script it delivers, and the switch inside it.
+		_, root, ok := strings.Cut(script, "<<'TUIST_ROOT'\n")
+		if !ok || !strings.HasSuffix(root, "\nTUIST_ROOT\n") {
+			t.Fatalf("%s: no root heredoc", mode)
+		}
+		root = strings.TrimSuffix(root, "TUIST_ROOT\n")
+		for name, body := range map[string]string{"outer": script, "root": root, "switch": hostOpenSSHSwitch} {
+			if out, err := exec.Command("bash", "-n", "-c", body).CombinedOutput(); err != nil {
+				t.Errorf("%s %s script: %v\n%s", mode, name, err, out)
+			}
+		}
+		if strings.Count(root, "\nSWITCH\n") != 1 || !strings.Contains(root, hostOpenSSHSwitch) {
+			t.Errorf("%s: the switch is not delivered whole", mode)
+		}
+		if got := strings.Contains(root, "<<'PACKAGES'"); got != (mode == OpenSSHBackport) {
+			t.Errorf("%s: carries packages = %v", mode, got)
+		}
+		if !strings.Contains(root, "MODE='"+mode+"'\n") {
+			t.Errorf("%s: mode not set", mode)
+		}
+	}
+}
+
+func TestReconcileHostOpenSSH(t *testing.T) {
+	backport, err := LoadOpenSSHBackport(writeOpenSSHBackport(t, testOpenSSHVersion,
+		"openssh-client_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb",
+		"openssh-server_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb",
+		"openssh-sftp-server_10.2p1-2ubuntu3.8~24.04.1tuist1_amd64.deb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine := &infrav1.OVHDedicatedMachine{ObjectMeta: metav1.ObjectMeta{Name: "tuist-tuist-ovh-fleet-gzntw-s4ld7", Namespace: "tuist-staging"}}
+	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: machine.Name}}
+	c := fake.NewClientBuilder().WithScheme(releaseScheme(t)).WithObjects(node).Build()
+
+	var scripts []string
+	var result error
+	r := &OVHDedicatedMachineReconciler{Client: c, OpenSSHRunScript: func(_ context.Context, _ *infrav1.OVHDedicatedMachine, script string) error {
+		scripts = append(scripts, script)
+		return result
+	}}
+	reconcile := func(mode string, carried *OpenSSHBackportPackages) (ran bool, annotations map[string]string) {
+		t.Helper()
+		before := len(scripts)
+		machine.Annotations = map[string]string{}
+		if mode != "" {
+			machine.Annotations[OpenSSHAnnotation] = mode
+		}
+		r.OpenSSHBackport = carried
+		current := &corev1.Node{}
+		if err := c.Get(context.Background(), types.NamespacedName{Name: node.Name}, current); err != nil {
+			t.Fatal(err)
+		}
+		reconcileHostOpenSSH(context.Background(), r.Client, nil, machine, current, r.OpenSSHBackport, func(ctx context.Context, script string) error {
+			return r.OpenSSHRunScript(ctx, machine, script)
+		})
+		if err := c.Get(context.Background(), types.NamespacedName{Name: node.Name}, current); err != nil {
+			t.Fatal(err)
+		}
+		return len(scripts) > before, current.Annotations
+	}
+
+	// Dark: no annotation, an unknown one, or a backport the image does not
+	// carry never dials the host.
+	for _, tc := range []struct {
+		mode    string
+		carried *OpenSSHBackportPackages
+	}{{"", backport}, {"10.2", backport}, {OpenSSHBackport, nil}} {
+		if ran, _ := reconcile(tc.mode, tc.carried); ran {
+			t.Fatalf("mode %q (carried %v) dialled the host", tc.mode, tc.carried != nil)
+		}
+	}
+
+	result = errors.New("dial tcp: i/o timeout")
+	if ran, got := reconcile(OpenSSHBackport, backport); !ran || got[openSSHAppliedAnnotation] != "" || got[openSSHFailedAnnotation] != "" {
+		t.Fatalf("unreachable host: ran=%v annotations=%v", ran, got)
+	}
+	if ran, _ := reconcile(OpenSSHBackport, backport); !ran {
+		t.Fatal("an unreachable host must be retried on the next resync")
+	}
+
+	result = exitStatusError(openSSHRejectedStatus)
+	if ran, got := reconcile(OpenSSHBackport, backport); !ran || !strings.HasPrefix(got[openSSHFailedAnnotation], OpenSSHBackport+":") || got[openSSHAppliedAnnotation] != "" {
+		t.Fatalf("refused switch: ran=%v annotations=%v", ran, got)
+	}
+	if ran, _ := reconcile(OpenSSHBackport, backport); ran {
+		t.Fatal("a host that refused this switch must not be dialled again until it changes")
+	}
+
+	// The revert is a different switch, so it runs even on a host that
+	// refused the backport, and carries no packages.
+	result = nil
+	ran, got := reconcile(OpenSSHStock, backport)
+	if !ran || !strings.HasPrefix(got[openSSHAppliedAnnotation], OpenSSHStock+":") || got[openSSHFailedAnnotation] != "" {
+		t.Fatalf("stock: ran=%v annotations=%v", ran, got)
+	}
+	if strings.Contains(scripts[len(scripts)-1], "<<'PACKAGES'") {
+		t.Fatal("the stock switch carries the backport's packages")
+	}
+	if ran, _ := reconcile(OpenSSHStock, backport); ran {
+		t.Fatal("a converged host must not be dialled")
+	}
+
+	if ran, got = reconcile(OpenSSHBackport, backport); !ran || !strings.HasPrefix(got[openSSHAppliedAnnotation], OpenSSHBackport+":") {
+		t.Fatalf("backport after stock: ran=%v annotations=%v", ran, got)
+	}
+	if ran, _ := reconcile(OpenSSHBackport, backport); ran {
+		t.Fatal("a converged host must not be dialled")
+	}
+	// Removing the annotation leaves the host where it is.
+	if ran, got = reconcile("", backport); ran || !strings.HasPrefix(got[openSSHAppliedAnnotation], OpenSSHBackport+":") {
+		t.Fatalf("no annotation: ran=%v annotations=%v", ran, got)
+	}
+
+	// A failed rollback is stamped too: the host needs a person, not a
+	// retry every resync.
+	result = exitStatusError(openSSHRollbackFailed)
+	if ran, got = reconcile(OpenSSHStock, backport); !ran || !strings.HasPrefix(got[openSSHFailedAnnotation], OpenSSHStock+":") {
+		t.Fatalf("failed rollback: ran=%v annotations=%v", ran, got)
+	}
+}

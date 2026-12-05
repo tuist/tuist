@@ -2959,6 +2959,54 @@ nor the converge restarts sshd, because both run over the session sshd serves.
 A host whose `:22` is already dead cannot receive them. Recover it out of band
 with `systemctl reset-failed ssh.service ssh.socket && systemctl start ssh.socket`.
 
+## Host OpenSSH: post-quantum key exchange
+
+The operator's SSH client (`golang.org/x/crypto/ssh`) offers
+`mlkem768x25519-sha256` but not `sntrup761x25519-sha512`, and Ubuntu 24.04's
+OpenSSH 9.6 offers only the latter, so its connections to OVH and Vultr hosts
+(public addresses, off the tailnet) use classical `curve25519-sha256`. The
+image carries `/opt/openssh-noble`: Ubuntu 26.04's OpenSSH source package
+rebuilt for noble unchanged (Dockerfile `openssh-noble-builder`, pinned by
+source sha256; same config paths, units and socket activation as noble's).
+`reconcileHostOpenSSH` (`controllers/linux/host_openssh.go`) switches a host
+by its Machine's annotation, last on the OVH and Vultr Ready paths and never
+as a return path:
+
+```bash
+# On (one host), and the no-deploy revert to noble's own packages:
+kubectl -n <ns> annotate --overwrite ovhdedicatedmachine <name> tuist.dev/openssh=backport
+kubectl -n <ns> annotate --overwrite ovhdedicatedmachine <name> tuist.dev/openssh=stock
+# (vultrmachine for Vultr hosts). Removing the annotation leaves the host as it is.
+kubectl get node <name> -o jsonpath='{.metadata.annotations.tuist\.dev/openssh-applied}{"\n"}'
+```
+
+- No annotation, an unknown value, or `backport` on an image without the
+  packages never dials the host, so the code ships dark. Annotations live on
+  the Machine, which deploys do not reset.
+- The provider pipes the packages over its pinned SSH connection, and
+  `host_openssh.sh` runs as the transient oneshot unit `tuist-openssh-switch`,
+  so a dropped connection cannot stop it half way; the next reconcile finds
+  the result. It refuses (exit 3, nothing changed) unless ssh.service has
+  `KillMode=process` and the target sshd accepts the live config (`sshd -t`
+  from the unpacked package). It keeps the stock packages it replaces in
+  `/var/lib/tuist/openssh/stock`, so the revert does not need the archive.
+  `policy-rc.d` stops dpkg restarting sshd unchecked; after the install it
+  runs `sshd -t`, restarts ssh.service (sessions survive), and needs a local
+  connection to reach user authentication, with ML-KEM for the backport.
+  Any failure reinstalls the previous packages (exit 3); exit 5 means that
+  failed too. The Node's `tuist.dev/openssh-applied` or
+  `tuist.dev/openssh-failed` holds the mode and script hash; a failed switch
+  is not retried until it changes. Log on the host:
+  `/var/lib/tuist/openssh/switch.log`.
+- OpenSSH 9.8+ penalises source addresses that fail to authenticate
+  (`PerSourcePenalties`, on by default): 5 s per failed authentication and
+  1 s per connection dropped before it, and once an address has 15 s it is
+  refused until they lapse. Callers that share an address (cluster egress,
+  the kube-impersonator's orb tunnel) share the penalty.
+- Ubuntu 26.04's security updates are not picked up by `apt`: bump
+  `OPENSSH_NOBLE_SOURCE` and its sha256s with each `resolute-security`
+  release, which rolls every `backport` host on its next resync.
+
 ## Node memory governance
 
 `kubeletMemoryGovernanceBlock` in `controllers/linux/linux_cloudinit.go` carries
