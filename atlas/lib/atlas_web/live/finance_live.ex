@@ -359,7 +359,7 @@ defmodule AtlasWeb.FinanceLive do
               description={renewal_base_caption(@overview.projected_customer_count)}
               tooltip_description={
                 gettext(
-                  "Annual revenue expected if every customer in the renewal base renews on the same commercial terms."
+                  "Annual revenue expected if every customer in the renewal base renews on the same commercial terms, plus the last 30 days of Pro plan usage annualized."
                 )
               }
               legend_color="success"

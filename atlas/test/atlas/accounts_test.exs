@@ -13,6 +13,8 @@ defmodule Atlas.AccountsTest do
   alias Atlas.Licenses.Issuer
   alias Atlas.Licenses.License
   alias Atlas.Repo
+  alias Atlas.Stripe
+  alias Atlas.TestSupport.StripeClient
   alias Atlas.Users.User
 
   describe "get_account_by_name/1" do
@@ -256,6 +258,65 @@ defmodule Atlas.AccountsTest do
       assert Decimal.equal?(snapshot.monthly_revenue_eur, Decimal.new("3000.00"))
       assert Decimal.equal?(snapshot.estimated_arr_eur, Decimal.new("36000.00"))
       assert snapshot.renewal_base_count == 2
+    end
+
+    test "adds the last 30 days of Pro usage from customers without a contract" do
+      contracted =
+        insert_account!(%{
+          account_key: "account:contracted-usage",
+          name: "Contracted",
+          segment: :customer,
+          stripe_customer_id: "cus_contracted"
+        })
+
+      assert {:ok, _term} =
+               Accounts.create_term(contracted, %{
+                 payment: "yearly",
+                 start_date: ~D[2026-01-01],
+                 end_date: ~D[2026-12-31],
+                 total: Decimal.new("12000"),
+                 currency: "EUR"
+               })
+
+      invoice = fn customer_id, reason, total, currency ->
+        %Stripe.Invoice{
+          customer_id: customer_id,
+          billing_reason: reason,
+          amount_currency: currency,
+          total_excluding_tax: Decimal.new(total)
+        }
+      end
+
+      StripeClient.put_search_invoices(fn {query, opts} ->
+        assert query =~ ~s(status:"paid")
+
+        case opts[:page] do
+          nil ->
+            {:ok,
+             %{
+               invoices: [
+                 invoice.("cus_pro", "subscription_cycle", "200", "EUR"),
+                 invoice.("cus_contracted", "subscription_cycle", "1000", "EUR"),
+                 invoice.("cus_enterprise", "manual", "5000", "EUR")
+               ],
+               next_page: "page_2"
+             }}
+
+          "page_2" ->
+            {:ok, %{invoices: [invoice.("cus_other_pro", "subscription_update", "117.02", "USD")], next_page: nil}}
+        end
+      end)
+
+      snapshot = Accounts.revenue_snapshot()
+
+      # The test exchange-rate client prices every currency at 1.1702 per EUR.
+      assert Decimal.equal?(snapshot.usage_monthly_revenue_eur, Decimal.new("300.00"))
+      assert Decimal.equal?(snapshot.usage_arr_eur, Decimal.new("3600.00"))
+      assert snapshot.usage_customer_count == 2
+      assert Decimal.equal?(snapshot.contracted_arr_eur, Decimal.new("12000.00"))
+      assert Decimal.equal?(snapshot.monthly_revenue_eur, Decimal.new("1300.00"))
+      assert Decimal.equal?(snapshot.estimated_arr_eur, Decimal.new("15600.00"))
+      assert snapshot.renewal_base_count == 1
     end
   end
 
