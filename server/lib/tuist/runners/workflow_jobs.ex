@@ -916,8 +916,8 @@ defmodule Tuist.Runners.WorkflowJobs do
   @doc """
   Parks a `queued` job until `until`: dispatch, the autoscaler's queue counts
   and the queue gauges skip it until then. For a job whose runner credential
-  cannot be minted until the customer acts (a repository owned by a personal
-  GitHub account, an uninstalled App), which would otherwise be claimed, fail
+  cannot be minted until the customer acts (an uninstalled App, a missing
+  repository runner endpoint), which would otherwise be claimed, fail
   and re-queue on every retry, and keep its pool scaled for work no runner
   can take. A row that is no longer `queued` is left alone. Returns `:ok`
   when the row was parked, `:noop` otherwise.

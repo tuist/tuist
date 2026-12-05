@@ -263,6 +263,61 @@ defmodule Tuist.Runners.DispatchTest do
                Dispatch.handle_webhook(queued_payload(owner: account.name), 1)
     end
 
+    test "refuses a github.com job whose repository a personal account owns instead of queueing it" do
+      account = enabled_account()
+      installed_for(account)
+
+      stub(Client, :list_runner_pools, fn _ns ->
+        {:ok, [pool_cr(name: "macos-pool", label: "tuist-macos")]}
+      end)
+
+      handler_id = make_ref()
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          Tuist.Runners.Telemetry.event_name_dispatch_refused(),
+          fn _name, measurements, metadata, _ -> send(test_pid, {:refused, measurements, metadata}) end,
+          nil
+        )
+
+      # GitHub never lets the App register a runner for it, so a queued row
+      # would only claim runners that fail to mint until GitHub cancels it.
+      reject(&Jobs.enqueue_if_missing/1)
+
+      payload = put_in(queued_payload(owner: account.name)["repository"]["owner"], %{"type" => "User"})
+
+      assert {:ignored, :repository_not_org_owned} = Dispatch.handle_webhook(payload, 1)
+      assert_receive {:refused, %{count: 1}, %{provider: "github", reason: "repository_not_org_owned"}}
+    end
+
+    test "queues a github.com job whose repository an organization owns" do
+      account = enabled_account()
+      installed_for(account)
+
+      stub(Client, :list_runner_pools, fn _ns ->
+        {:ok, [pool_cr(name: "macos-pool", label: "tuist-macos")]}
+      end)
+
+      payload = put_in(queued_payload(owner: account.name)["repository"]["owner"], %{"type" => "Organization"})
+
+      assert {:ok, :queued} = Dispatch.handle_webhook(payload, 1)
+    end
+
+    test "leaves a GHES job whose repository a user owns to dispatch, whose App may be allowed to mint it" do
+      account = enabled_account()
+
+      stub(Client, :list_runner_pools, fn _ns ->
+        {:ok, [pool_cr(name: "macos-pool", label: "tuist-macos")]}
+      end)
+
+      payload = put_in(queued_payload(owner: account.name)["repository"]["owner"], %{"type" => "User"})
+
+      assert {:ok, :queued} = Dispatch.handle_webhook(payload, 1, account.id)
+    end
+
     test "returns {:ignored, :no_matching_pool} when none of the pools' dispatchLabels match" do
       account = enabled_account()
 

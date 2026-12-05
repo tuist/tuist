@@ -1265,12 +1265,11 @@ defmodule Tuist.RunnersTest do
       assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-2")
     end
 
-    # On 26 Nov a job from a personal account's repository, whose runner
-    # GitHub refuses with a 403, kept the macOS 26.5 pool without a ready runner
-    # for most of a day: every failed mint left its Pod stamped busy, the
-    # orphaned-stamp sweep deleted it, and the still-queued job kept the pool
-    # scaled to replace it.
-    test "parks a job whose GitHub App permission prevents minting, counts it as refused and leaves the Pod idle" do
+    # On 26 Nov a job whose runner could not be minted kept the macOS 26.5 pool
+    # without a ready runner for most of a day: every failed mint left its Pod
+    # stamped busy, the orphaned-stamp sweep deleted it, and the still-queued
+    # job kept the pool scaled to replace it.
+    test "parks a job whose account's GitHub App is not installed, counts it as refused and leaves the Pod idle" do
       failed_account = account_fixture()
       eligible_account = account_fixture()
       failed_candidate = candidate_with_label(failed_account, "tuist-default", workflow_job_id: 90_131)
@@ -1294,7 +1293,7 @@ defmodule Tuist.RunnersTest do
         failed_candidate,
         eligible_account,
         eligible_candidate,
-        {:error, {:repository_administration_permission_required, 403, %{"message" => "Forbidden"}}},
+        {:error, :not_installed},
         :account
       )
 
@@ -1320,6 +1319,46 @@ defmodule Tuist.RunnersTest do
       held_until = Repo.get!(WorkflowJob, 90_131).dispatch_held_until
       assert DateTime.diff(held_until, DateTime.utc_now(), :minute) >= 29
       assert Jobs.queued_count_by_fleet("fleet-a") == 0
+    end
+
+    # A repository a personal GitHub account owns can never get a runner: the
+    # App lacks `administration: write`. Parked, the job was retried every 30
+    # minutes until GitHub cancelled it a day later.
+    test "finishes a job whose repository is not owned by a GitHub organization as refused instead of parking it" do
+      failed_account = account_fixture()
+      eligible_account = account_fixture()
+      failed_candidate = candidate_with_label(failed_account, "tuist-default", workflow_job_id: 90_141)
+      eligible_candidate = candidate_with_label(eligible_account, "tuist-default", workflow_job_id: 90_142)
+      :ok = WorkflowJobs.upsert_queued(failed_candidate)
+
+      handler_id = make_ref()
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          Telemetry.event_name_dispatch_refused(),
+          fn _name, measurements, metadata, _ -> send(test_pid, {:refused, measurements, metadata}) end,
+          nil
+        )
+
+      stub_mint_failure_then_success(
+        failed_account,
+        failed_candidate,
+        eligible_account,
+        eligible_candidate,
+        {:error, {:repository_administration_permission_required, 403, %{"message" => "Forbidden"}}},
+        :account
+      )
+
+      assert {:ok, %{workflow_job_id: 90_142}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      assert_receive {:refused, %{count: 1}, %{provider: "github", reason: "repository_not_org_owned"}}
+      refute_received {:refused, _, %{reason: "account_mint_failed"}}
+
+      assert %WorkflowJob{status: "completed", conclusion: "refused", dispatch_held_until: nil} =
+               Repo.get!(WorkflowJob, 90_141)
     end
 
     test "does not claim a job for an account whose free allowance ran out after it was queued" do

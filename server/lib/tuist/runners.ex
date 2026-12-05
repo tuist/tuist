@@ -1098,6 +1098,25 @@ defmodule Tuist.Runners do
     end
   end
 
+  defp refuse_unmintable_job(candidate) do
+    case Jobs.complete(candidate.workflow_job_id, "refused", account_id: candidate.account_id) do
+      {:ok, _job} ->
+        Logger.warning("runners: refused a job whose repository is not owned by a GitHub organization",
+          account_id: candidate.account_id,
+          repo: Map.get(candidate, :repository),
+          workflow_job_id: candidate.workflow_job_id
+        )
+
+        Dispatch.report_refused(provider(candidate), :repository_not_org_owned)
+
+      {:error, reason} ->
+        Logger.warning("runners: could not refuse a job whose repository is not owned by a GitHub organization",
+          reason: inspect(reason),
+          workflow_job_id: candidate.workflow_job_id
+        )
+    end
+  end
+
   defp mint_hold_key(candidate, :account), do: [__MODULE__, :mint_hold, candidate.account_id]
 
   defp mint_hold_key(candidate, :repository),
@@ -1207,6 +1226,18 @@ defmodule Tuist.Runners do
     )
 
     {:error, reason}
+  end
+
+  # The job's repository is owned by a personal GitHub account, which GitHub
+  # never lets the Tuist App register a runner for. Parking it would only
+  # retry every 30 minutes until GitHub cancels the job a day later, each try
+  # claiming a runner, so the job is finished as `refused` right away. The
+  # account's other repositories are personal too, so its other queued jobs
+  # are skipped for this poll and held like an account-scoped failure.
+  defp handle_serve_claim({:error, {:github_mint_failed, :repository_not_org_owned}}, context) do
+    hold_mint(context.candidate, :account)
+    refuse_unmintable_job(context.candidate)
+    retry_claim_and_serve(context, :account)
   end
 
   defp handle_serve_claim({:error, {mint_failure, exclusion_scope}}, context)
@@ -1965,6 +1996,8 @@ defmodule Tuist.Runners do
         # 404s, i.e. for a personal account. It needs `administration: write`,
         # which the Tuist App does not request, so there is nothing for the
         # customer to accept: runners need an organization-owned repository.
+        # No retry can succeed, so dispatch refuses the job
+        # (`refuse_unmintable_job/1`) instead of parking it.
         Logger.error(
           "runners: GitHub refused a repository runner (403); the repository is not owned by a " <>
             "GitHub organization, which Tuist runners require",
@@ -1974,7 +2007,7 @@ defmodule Tuist.Runners do
           workflow_job_id: candidate.workflow_job_id
         )
 
-        {:error, {:github_mint_failed, :account}}
+        {:error, {:github_mint_failed, :repository_not_org_owned}}
 
       {:error, {:repository_jit_config_not_found, status, _body}} ->
         Logger.error("runners: GitHub repository runner endpoint returned not found",
