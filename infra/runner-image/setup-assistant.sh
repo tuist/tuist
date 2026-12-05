@@ -8,19 +8,29 @@ if [ "$(stat -f %Su /dev/console)" != runner ]; then
   exit 1
 fi
 
-# Stop any already-running assistant before replacing its cached skip list.
-# It writes preferences on exit, so do not race that write with provisioning.
-if pgrep -u "$runner_uid" -x 'Setup Assistant' >/dev/null; then
+# Let loginwindow finish starting the session first. While MiniBuddyLaunch is
+# set it launches Setup Assistant itself, and a launch racing ours SIGTERMed
+# `open` 1.5 s in (macOS 27, guest RPC ready 7 s earlier).
+for ((attempt = 0; attempt < 60; attempt++)); do
+  pgrep -u "$runner_uid" -x Finder >/dev/null && break
+  sleep 1
+done
+sleep 10
+
+stop_setup_assistant() {
+  pgrep -u "$runner_uid" -x 'Setup Assistant' >/dev/null || return 0
   pkill -u "$runner_uid" -x 'Setup Assistant'
   for ((attempt = 0; attempt < 20; attempt++)); do
-    pgrep -u "$runner_uid" -x 'Setup Assistant' >/dev/null || break
+    pgrep -u "$runner_uid" -x 'Setup Assistant' >/dev/null || return 0
     sleep 1
   done
-  if pgrep -u "$runner_uid" -x 'Setup Assistant' >/dev/null; then
-    echo 'Setup Assistant did not stop' >&2
-    exit 1
-  fi
-fi
+  echo 'Setup Assistant did not stop' >&2
+  exit 1
+}
+
+# Stop any already-running assistant before replacing its cached skip list.
+# It writes preferences on exit, so do not race that write with provisioning.
+stop_setup_assistant
 
 # These VMs are unmanaged: macOS removes hand-written managed preferences
 # at login. Restore the staged skip list for this one provisioning run, then
@@ -31,21 +41,41 @@ for directory in '/Library/Managed Preferences' '/Library/Managed Preferences/ru
     "$directory/com.apple.SetupAssistant.managed.plist"
 done
 
-launchctl asuser "$runner_uid" sudo -u runner -H open -W \
-  '/System/Library/CoreServices/Setup Assistant.app' \
-  --args -MiniBuddyYes -PostUserCreation &
-setup_pid=$!
-trap 'kill "$setup_pid" 2>/dev/null || true' EXIT
-for ((attempt = 0; attempt < 120; attempt++)); do
-  kill -0 "$setup_pid" 2>/dev/null || break
-  sleep 1
-done
-if kill -0 "$setup_pid" 2>/dev/null; then
-  echo 'Setup Assistant did not finish unattended within 120 seconds' >&2
-  exit 1
+run_setup_assistant() {
+  launchctl asuser "$runner_uid" sudo -u runner -H open -W \
+    '/System/Library/CoreServices/Setup Assistant.app' \
+    --args -MiniBuddyYes -PostUserCreation &
+  setup_pid=$!
+  trap 'kill "$setup_pid" 2>/dev/null || true' EXIT
+  for ((attempt = 0; attempt < 120; attempt++)); do
+    kill -0 "$setup_pid" 2>/dev/null || break
+    sleep 1
+  done
+  if kill -0 "$setup_pid" 2>/dev/null; then
+    echo 'Setup Assistant did not finish unattended within 120 seconds' >&2
+    exit 1
+  fi
+  local status=0
+  wait "$setup_pid" || status=$?
+  trap - EXIT
+  return "$status"
+}
+
+# A signal (exit status above 128) means something else ended our launch,
+# such as loginwindow's own; any other failure is real.
+status=0
+run_setup_assistant || status=$?
+if [ "$status" -gt 128 ]; then
+  echo "Setup Assistant launch ended by signal $((status - 128)); retrying once"
+  stop_setup_assistant
+  sleep 5
+  status=0
+  run_setup_assistant || status=$?
 fi
-wait "$setup_pid"
-trap - EXIT
+if [ "$status" -ne 0 ]; then
+  echo "Setup Assistant exited with status $status" >&2
+  exit "$status"
+fi
 if pgrep -u "$runner_uid" -x 'Setup Assistant' >/dev/null; then
   echo 'Setup Assistant is still running' >&2
   exit 1
