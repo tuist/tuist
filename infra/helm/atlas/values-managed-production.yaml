@@ -218,6 +218,14 @@ externalSecrets:
       remoteRef: "atlas-encryption-keys/password"
     ATLAS_LICENSE_SIGNING_PRIVATE_KEY:
       remoteRef: "atlas-license-signing-key/password"
+    # The ML-DSA-65 co-signing seed and the licenses it applies to. Keep the
+    # scope at `none` to issue Ed25519-only files; widening or reverting it is
+    # a 1Password edit, a forced sync and a restart, with no deploy. See
+    # server/docs/license-signatures.md.
+    ATLAS_LICENSE_MLDSA65_SIGNING_SEED:
+      remoteRef: "atlas-license-mldsa65-signing-key/password"
+    ATLAS_LICENSE_MLDSA65_SCOPE:
+      remoteRef: "atlas-license-mldsa65-scope/password"
     GOOGLE_CLIENT_ID:
       remoteRef: "atlas-google-oauth/username"
     GOOGLE_CLIENT_SECRET:
