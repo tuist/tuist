@@ -1,6 +1,8 @@
 package sandbox
 
 import (
+	"slices"
+
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
@@ -40,6 +42,12 @@ type Metrics struct {
 func NewMetrics(registry prometheus.Registerer) *Metrics {
 	fast := prometheus.ExponentialBuckets(0.05, 2, 12)
 	slow := prometheus.ExponentialBuckets(0.25, 2, 12)
+	// Pauses take 13 s at p50 and 25 to 45 s at p90, so slow's doubling
+	// left a p90 interpolated across 32 to 64 s: a few more pauses over
+	// 32 s read as a 30.8 to 44.6 s jump on 2026-12-05, with no pause
+	// slower in its logs. These keep slow's bounds and add the ones between.
+	pause := slices.Concat(slow, []float64{12, 20, 24, 40, 48, 96})
+	slices.Sort(pause)
 	m := &Metrics{
 		Phases: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "sandboxd_lifecycle_phase_seconds", Help: "Time spent in sandbox lifecycle phases.",
@@ -52,7 +60,7 @@ func NewMetrics(registry prometheus.Registerer) *Metrics {
 			Name: "sandboxd_resume_seconds", Help: "Time to resume a paused sandbox.", Buckets: fast,
 		}),
 		Pause: prometheus.NewHistogram(prometheus.HistogramOpts{
-			Name: "sandboxd_pause_seconds", Help: "Time to pause a sandbox (full snapshot to disk).", Buckets: slow,
+			Name: "sandboxd_pause_seconds", Help: "Time to pause a sandbox (full snapshot to disk).", Buckets: pause,
 		}),
 		TemplateBuild: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "sandboxd_template_build_seconds", Help: "Time to boot and snapshot a template shape.", Buckets: slow,
