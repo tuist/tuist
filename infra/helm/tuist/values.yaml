@@ -665,6 +665,17 @@ server:
     # instance, which the controller rolls behind its primary handoff; so does
     # the revert below, which moves Kura back with the other callers.
     kura: false
+    # Linux runner Pods' token-holding sidecars (poller, metrics sampler,
+    # interactive shell): in `use`, the runners controller hands them the TLS
+    # URL and mounts the CA into them, so the pool's dispatch token and the
+    # job credentials in dispatch responses stop crossing the pod network in
+    # clear. The job container keeps the plaintext report URL: its image may
+    # not be Tuist's and cannot trust the CA. From `serve` on, the CA is also
+    # published in the runners namespace and runner Pods may reach the TLS
+    # port. The controller rolls idle Pods onto the new URL, and back off it
+    # when the revert below moves the controller to plaintext. Sidecar images
+    # that predate TUIST_RUNNER_DISPATCH_TLS_URL keep polling in plaintext.
+    runnerDispatch: false
     # Reverting without a deploy: `mise run k8s:internal-tls-cap <env>
     # serve|off` moves the callers back to plaintext at runtime and creates
     # TUIST_INTERNAL_TLS_CAP in the operator-owned <release>-server-overrides

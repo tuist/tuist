@@ -8,7 +8,8 @@ set -euo pipefail
 # "Internal API"). It never needs a push, an image or a deploy:
 #
 #   serve  The runners controller, the Linux cache-volumes agent, sandboxd,
-#          remote execution and Kura (server.internalTLS.kura) call the
+#          remote execution, Kura (server.internalTLS.kura) and new Linux
+#          runner Pods (server.internalTLS.runnerDispatch) call the
 #          server's plaintext port again. The server keeps serving TLS, so
 #          callers that have not moved yet keep working.
 #   off    serve, then the server pods restart without the TLS listener.
@@ -113,6 +114,22 @@ for ds in "${daemonsets[@]}"; do
   bash "$ROOT/.github/scripts/sandboxd-upgrade.sh" "$sandboxes" "$ds"
   say "$sandboxes/$ds daemons restarted in place"
 done
+
+# Linux runner Pods' sidecars (server.internalTLS.runnerDispatch): the
+# controller, now on plaintext, rolls idle Pods built with the TLS URL. Before
+# the listener stops, wait until none is left. Pods running a job keep it:
+# their metrics and interactive shell stop reaching the server at `off` until
+# the job ends; the job itself reports over plaintext.
+tls_runners() { # <claimed: true|false>
+  k -n "$runners" get pods -l tuist.dev/runner=true -o json 2>/dev/null |
+    jq --argjson claimed "$1" '[.items[] | select(.metadata.deletionTimestamp == null
+      and ((.metadata.annotations // {})["tuist.dev/dispatch-tls-url"] // "" | startswith("https://"))
+      and (((.metadata.labels // {})["tuist.dev/runner-pool-owner"] // "") != "") == $claimed)] | length'
+}
+if [ "$cap" = off ]; then
+  for _ in $(seq 1 90); do [ "$(tls_runners false)" = 0 ] && break; sleep 10; done
+fi
+say "runner Pods on the TLS dispatch URL: $(tls_runners false) idle, $(tls_runners true) running a job"
 
 # The server: the annotation the step guards read, then the listener.
 k -n "$namespace" annotate deployment "$server" tuist.dev/internal-tls-mode="$cap" --overwrite >/dev/null

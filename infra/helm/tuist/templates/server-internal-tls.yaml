@@ -29,6 +29,9 @@ stringData:
 {{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
 {{- $namespaces = append $namespaces (include "tuist.runnerCacheVolumesNamespace" .) }}
 {{- end }}
+{{- if include "tuist.internalTLSRunnerDispatch" . }}
+{{- $namespaces = append $namespaces (.Values.runnersFleet.namespace | default "tuist-runners") }}
+{{- end }}
 {{- if include "tuist.internalTLSKura" . }}
 {{- $namespaces = append $namespaces .Values.kuraController.namespace }}
 {{- end }}

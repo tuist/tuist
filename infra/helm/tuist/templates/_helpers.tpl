@@ -850,6 +850,11 @@ Truthy when Kura's control plane takes part in internal TLS
 (server.internalTLS.kura): from `serve` on, Kura may reach the TLS port and
 the controller mounts the CA for instances the server moves to it.
 */}}
+{{/* server.internalTLS.runnerDispatch, from `serve` on (CA and network policy). */}}
+{{- define "tuist.internalTLSRunnerDispatch" -}}
+{{- if and .Values.server.internalTLS.runnerDispatch .Values.runnersFleet.enabled (ne (include "tuist.internalTLSMode" .) "off") -}}true{{- end -}}
+{{- end -}}
+
 {{- define "tuist.internalTLSKura" -}}
 {{- if and .Values.server.internalTLS.kura .Values.kuraController.enabled (ne (include "tuist.internalTLSMode" .) "off") -}}true{{- end -}}
 {{- end -}}

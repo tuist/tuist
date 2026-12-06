@@ -334,8 +334,17 @@ spec:
             {{- if $internalTLS }}
             # Trusts the internal API's CA for the scaling-signals and sessions
             # URLs (server.internalTLS). The Linux Pods' dispatch URL stays
-            # plaintext: their sidecars have no way to trust it yet.
+            # plaintext unless server.internalTLS.runnerDispatch is on.
             {{- include "tuist.internalCAEnv" . | nindent 12 }}
+            {{- if .Values.server.internalTLS.runnerDispatch }}
+            # Linux runner Pods' sidecars poll the TLS URL with this CA
+            # (server.internalTLS.runnerDispatch). After TUIST_SERVER_INTERNAL_URL,
+            # which internal-tls-cap.sh moves back to plaintext.
+            - name: TUIST_RUNNER_DISPATCH_TLS_URL
+              value: "$(TUIST_SERVER_INTERNAL_URL)/api/internal/runners/dispatch"
+            - name: TUIST_RUNNER_DISPATCH_CA_CONFIGMAP
+              value: {{ include "tuist.internalCAName" . | quote }}
+            {{- end }}
             {{- end }}
           {{- end }}
           {{- if $internalTLS }}

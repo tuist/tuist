@@ -398,6 +398,12 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.server.service.targetPort | default 8080 }}
+        {{- if include "tuist.internalTLSRunnerDispatch" . }}
+        # The internal API's TLS port (server.internalTLS.runnerDispatch):
+        # the same /api/internal/runners endpoints, served over TLS.
+        - protocol: TCP
+          port: {{ .Values.server.internalTLS.port }}
+        {{- end }}
 {{- if .Values.registryCache.enabled }}
 ---
 # Cache-egress policy: lets a runner Pod reach the in-cluster Docker
