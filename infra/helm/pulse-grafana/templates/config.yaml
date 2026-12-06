@@ -4,59 +4,13 @@ metadata:
   name: {{ .Release.Name }}
 data:
   datasources.yaml: |
-    apiVersion: 1
-    datasources:
-      - name: Pulse Staging Metrics
-        uid: pulse-staging-metrics
-        type: prometheus
-        access: proxy
-        url: {{ printf "%s/v1/prometheus" .Values.backend.url | quote }}
-        basicAuth: true
-        basicAuthUser: dashboard
-        isDefault: true
-        editable: false
-        jsonData:
-          httpMethod: POST
-          httpHeaderName1: x-pulse-db-name
-        secureJsonData:
-          basicAuthPassword: $PULSE_DASHBOARD_PASSWORD
-          httpHeaderValue1: public
-      - name: Pulse Staging SQL Logs Traces
-        uid: pulse-staging-sql
-        type: {{ .Values.plugin.id }}
-        access: proxy
-        url: {{ .Values.backend.url | quote }}
-        basicAuth: true
-        basicAuthUser: dashboard
-        editable: false
-        jsonData:
-          host: {{ .Values.backend.url | quote }}
-          defaultDatabase: public
-          queryTimeout: "30"
-          httpHeaderName1: x-pulse-db-name
-          logs:
-            defaultDatabase: public
-            defaultTable: opentelemetry_logs
-            timeColumn: timestamp
-            messageColumn: body
-            levelColumn: severity_text
-            traceIdColumn: trace_id
-            selectContextColumns: true
-            contextColumns: [trace_id, span_id, resource_attributes]
-          traces:
-            defaultDatabase: public
-            defaultTable: opentelemetry_traces
-            startTimeColumn: timestamp
-            traceIdColumn: trace_id
-            spanIdColumn: span_id
-            parentSpanIdColumn: parent_span_id
-            serviceNameColumn: service_name
-            operationNameColumn: span_name
-            durationColumn: duration_nano
-            durationUnit: nanoseconds
-        secureJsonData:
-          basicAuthPassword: $PULSE_DASHBOARD_PASSWORD
-          httpHeaderValue1: public
+    {{- include "pulse-grafana.datasources" (dict "root" . "tls" false) | nindent 4 }}
+  {{- if include "pulse-grafana.tlsCertificate" . }}
+  # The same sources over TLS. The init container provisions this one unless
+  # PULSE_TLS_OVERRIDE is "off" (README.md, "TLS to Pulse").
+  datasources-tls.yaml: |
+    {{- include "pulse-grafana.datasources" (dict "root" . "tls" true) | nindent 4 }}
+  {{- end }}
   dashboards.yaml: |
     apiVersion: 1
     providers:
