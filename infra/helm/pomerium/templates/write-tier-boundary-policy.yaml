@@ -283,6 +283,47 @@ spec:
         variables.allowed.join(', ') + '); a controller turns these into pods under a trusted identity.'
       reason: Forbidden
 ---
+{{- /*
+`tuist-fleet-unwedge` grants patch on RackHostLeases and RackLinuxMachines for
+the annotations a person sets on them: the tuist.dev/tailscale-version pin and
+a lease's tuist.dev/power-cycle and tuist.dev/os-update requests. RBAC cannot
+narrow a patch to metadata, and the rest of these objects is what the
+operators trust. A lease's spec.host names the address the borrower pushes its
+kubeconfig, node token and Tailscale auth key to, the host key it pins and the
+CIDRs its pf guard admits on :22; a rack Linux machine's spec.host names the
+host the operator installs and converges. The lender and the operator write
+those, so the tier may change only annotations here. Labels, finalizers and
+owner references stay as they are too: controllers find and clean up these
+objects by them.
+*/}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-write-tier-rack-annotations
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["infrastructure.cluster.x-k8s.io"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["rackhostleases", "racklinuxmachines"]
+  matchConditions:
+    - name: write-tier
+      expression: {{ printf "request.userInfo.groups.exists(g, g == '%s')" $group | quote }}
+  validations:
+    - expression: >-
+        object.?spec == oldObject.?spec &&
+        object.metadata.?labels.orValue({}) == oldObject.metadata.?labels.orValue({}) &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])
+      messageExpression: >-
+        'The write tier may only change annotations on ' + request.resource.resource + ' ' + request.name +
+        '; its spec, labels, finalizers and owners are written by the lender and the operator.'
+      reason: Forbidden
+---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
@@ -321,5 +362,15 @@ metadata:
     {{- include "pomerium.labels" . | nindent 4 }}
 spec:
   policyName: tuist-write-tier-controller-images
+  validationActions: {{ toJson $v.validationActions }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-write-tier-rack-annotations
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+spec:
+  policyName: tuist-write-tier-rack-annotations
   validationActions: {{ toJson $v.validationActions }}
 {{- end }}

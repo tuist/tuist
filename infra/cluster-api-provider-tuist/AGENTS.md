@@ -2543,7 +2543,11 @@ check `tailscale status` on it, then its pair. The annotation moves and reverts
 a node without a deploy, as on the Macs, and wins over the fleet value:
 `kubectl -n <ns> annotate --overwrite rlm <name> tuist.dev/tailscale-version=<release>`.
 The node agent applies it within its 30-second poll; apt installs the release
-in either direction.
+in either direction. The operator honours a pin only when it is the fleet
+release or is listed in `rackLinuxFleet.tailscale.allowedVersions`; any other
+pin is ignored with a `TailscaleVersionNotAllowed` event, because the write tier
+can set the annotation and an open pin would reach any published release. Add a
+release to that list (a deploy) before pinning it.
 
 Production's nodes ran these releases before any was pinned (read from the
 admin console on 2026-12-04). They are the revert targets for the first move:

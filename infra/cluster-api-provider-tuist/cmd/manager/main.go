@@ -360,6 +360,7 @@ func main() {
 		"Tailscale release every rack Linux node runs, such as 1.106.4, installed from pkgs.tailscale.com and held. "+
 			"A machine annotated tuist.dev/tailscale-version runs that release instead. Empty leaves each node's package as "+
 			"its install put it.")
+	rackLinuxTailscaleAllowedVersions := parseCommaList(envOrDefault("CAPI_RACK_LINUX_TAILSCALE_ALLOWED_VERSIONS", ""))
 	var rackLinuxInternetBootServerURL string
 	flag.StringVar(&rackLinuxInternetBootServerURL, "rack-linux-internet-boot-server-url", "",
 		"The boot server preinstalled rack hosts reach over the internet before their site has one. Set, the first edge of a site is published an install once its TPM is pinned.")
@@ -668,6 +669,12 @@ func main() {
 	if rackLinuxTailscaleVersion != "" && !linux.ValidTailscaleVersion(rackLinuxTailscaleVersion) {
 		setupLog.Error(fmt.Errorf("not a version"), "--rack-linux-tailscale-version is not a Tailscale release", "version", rackLinuxTailscaleVersion)
 		os.Exit(1)
+	}
+	for _, v := range rackLinuxTailscaleAllowedVersions {
+		if !linux.ValidTailscaleVersion(v) {
+			setupLog.Error(fmt.Errorf("not a version"), "CAPI_RACK_LINUX_TAILSCALE_ALLOWED_VERSIONS lists something that is not a Tailscale release", "version", v)
+			os.Exit(1)
+		}
 	}
 	tailscaleReleases, err := bootstrap.LoadTailscaleReleases(tailscaleReleasesDir)
 	if err != nil {
@@ -1166,22 +1173,23 @@ func main() {
 	}
 
 	if err := (&linux.RackLinuxMachineReconciler{
-		Client:                mgr.GetClient(),
-		APIReader:             mgr.GetAPIReader(),
-		Scheme:                mgr.GetScheme(),
-		Recorder:              mgr.GetEventRecorderFor("racklinuxmachine-controller"),
-		CredentialsManager:    credsManager,
-		FleetName:             rackLinuxFleetName,
-		APIServerURL:          apiServerURL,
-		KubernetesMinor:       "v1.34",
-		ControlPlaneVersion:   controlPlaneVersion(restConfig),
-		TailscaleVersion:      rackLinuxTailscaleVersion,
-		EgressNamespace:       egressNamespace,
-		EgressProxyGroup:      egressProxyGroup,
-		EgressProxyTags:       egressProxyTags,
-		AMTProducts:           rackLinuxAMTProducts,
-		EdgeNetdevBudgetSites: rackEdgeNetdevBudgetSites,
-		NodeBinary:            rackNodeBinary,
+		Client:                   mgr.GetClient(),
+		APIReader:                mgr.GetAPIReader(),
+		Scheme:                   mgr.GetScheme(),
+		Recorder:                 mgr.GetEventRecorderFor("racklinuxmachine-controller"),
+		CredentialsManager:       credsManager,
+		FleetName:                rackLinuxFleetName,
+		APIServerURL:             apiServerURL,
+		KubernetesMinor:          "v1.34",
+		ControlPlaneVersion:      controlPlaneVersion(restConfig),
+		TailscaleVersion:         rackLinuxTailscaleVersion,
+		AllowedTailscaleVersions: rackLinuxTailscaleAllowedVersions,
+		EgressNamespace:          egressNamespace,
+		EgressProxyGroup:         egressProxyGroup,
+		EgressProxyTags:          egressProxyTags,
+		AMTProducts:              rackLinuxAMTProducts,
+		EdgeNetdevBudgetSites:    rackEdgeNetdevBudgetSites,
+		NodeBinary:               rackNodeBinary,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RackLinuxMachineReconciler")
 		os.Exit(1)

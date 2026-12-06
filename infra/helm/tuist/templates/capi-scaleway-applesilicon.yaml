@@ -998,6 +998,10 @@ spec:
             - name: CAPI_RACK_LINUX_TAILSCALE_VERSION
               value: {{ . | quote }}
             {{- end }}
+            {{- with (dig "tailscale" "allowedVersions" list .Values.rackLinuxFleet) }}
+            - name: CAPI_RACK_LINUX_TAILSCALE_ALLOWED_VERSIONS
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- end }}
             {{- with (dig "tailscale" "version" "" .Values.macosFleet) }}
             # An env var rather than a flag, like CAPI_TART_VERSION: an operator

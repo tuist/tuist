@@ -196,8 +196,15 @@ for env in staging canary production; do
       "CREATE kurainstances", "UPDATE kurainstances"]) and
     (policy("tuist-write-tier-controller-images") | any(.spec.variables[];
       .name == "allowed" and (.expression | contains("ghcr.io/tuist/")))) and
+    # tuist-fleet-unwedge patches rack host leases and rack Linux machines for
+    # their annotations only: spec, labels, finalizers and owners stay frozen.
+    fences("tuist-write-tier-rack-annotations"; ["UPDATE rackhostleases", "UPDATE racklinuxmachines"]) and
+    (policy("tuist-write-tier-rack-annotations") | .spec.validations | length == 1 and
+      (.[0].expression | contains("object.?spec == oldObject.?spec") and contains(".?labels") and
+        contains(".?finalizers") and contains(".?ownerReferences"))) and
     bound("tuist-write-tier-pod-specs") and bound("tuist-write-tier-connect") and
-    bound("tuist-write-tier-volumes") and bound("tuist-write-tier-controller-images")
+    bound("tuist-write-tier-volumes") and bound("tuist-write-tier-controller-images") and
+    bound("tuist-write-tier-rack-annotations")
   ' "$work/$variant.json" >/dev/null || {
     echo "FAIL: $variant write-tier admission fence changed" >&2
     exit 1

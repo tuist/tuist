@@ -2341,6 +2341,9 @@ rackLinuxFleet:
     externalSecret:
       enabled: true
       item: TAILSCALE_RACK_NODES
+    # The releases the nodes ran before any pin (2026-12-04), the revert
+    # targets in infra/cluster-api-provider-tuist/AGENTS.md.
+    allowedVersions: ["1.104.5", "1.104.7"]
   amt:
     provisioningExternalSecret:
       enabled: true

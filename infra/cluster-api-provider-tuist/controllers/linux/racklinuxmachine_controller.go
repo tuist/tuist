@@ -96,8 +96,15 @@ type RackLinuxMachineReconciler struct {
 
 	// TailscaleVersion is the Tailscale release every rack node runs; empty
 	// leaves each node on the one its install put there. A machine annotated
-	// TailscaleVersionAnnotation runs that release instead.
+	// TailscaleVersionAnnotation runs that release instead, when it is the
+	// fleet's or one of AllowedTailscaleVersions.
 	TailscaleVersion string
+
+	// AllowedTailscaleVersions are the releases a TailscaleVersionAnnotation
+	// may pin besides the fleet's. The write tier can set the annotation, and
+	// the node agent installs a pin with --allow-downgrades, so an open pin
+	// would let it roll a node back to any release Tailscale ever published.
+	AllowedTailscaleVersions []string
 
 	EgressNamespace  string
 	EgressProxyGroup string
@@ -385,7 +392,8 @@ func ValidTailscaleVersion(v string) bool { return tailscaleVersionPattern.Match
 
 // tailscaleVersion is the Tailscale release a machine's node runs: its
 // annotation's, else the fleet's. A pin that is not a version is ignored with
-// a warning, since the API refuses a configuration that carries one.
+// a warning, since the API refuses a configuration that carries one, and so is
+// one the fleet does not allow.
 func (r *RackLinuxMachineReconciler) tailscaleVersion(machine *infrav1.RackLinuxMachine) string {
 	pinned := machine.Annotations[TailscaleVersionAnnotation]
 	if pinned == "" {
@@ -394,6 +402,11 @@ func (r *RackLinuxMachineReconciler) tailscaleVersion(machine *infrav1.RackLinux
 	if !ValidTailscaleVersion(pinned) {
 		r.Recorder.Eventf(machine, corev1.EventTypeWarning, "TailscaleVersionInvalid",
 			"%s=%q is not a Tailscale version; the node stays on the fleet's", TailscaleVersionAnnotation, pinned)
+		return r.TailscaleVersion
+	}
+	if pinned != r.TailscaleVersion && !slices.Contains(r.AllowedTailscaleVersions, pinned) {
+		r.Recorder.Eventf(machine, corev1.EventTypeWarning, "TailscaleVersionNotAllowed",
+			"%s=%q is not in rackLinuxFleet.tailscale.allowedVersions; the node stays on the fleet's", TailscaleVersionAnnotation, pinned)
 		return r.TailscaleVersion
 	}
 	return pinned

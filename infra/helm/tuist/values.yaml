@@ -2562,6 +2562,12 @@ rackLinuxFleet:
     # and the kubelet). Annotate one RackLinuxMachine
     # `tuist.dev/tailscale-version=<version>` to move it ahead of the rest.
     version: ""
+    # The other releases that annotation may pin, such as the previous
+    # release to roll back to. A pin outside this list (and not `version`) is
+    # ignored with a TailscaleVersionNotAllowed event: the write tier can set
+    # the annotation, and the node installs a pin with --allow-downgrades, so
+    # an open pin would reach any release ever published, known CVEs included.
+    allowedVersions: []
 
   #   edge:
   #     tailnetTags: [tag:tuist-rack-edge]   # its hosts' tags, unless a host sets its own
