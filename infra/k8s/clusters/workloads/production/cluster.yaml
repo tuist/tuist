@@ -166,9 +166,11 @@ spec:
         # anti-affinity), so keep this count above the server's maxReplicas.
         # A 1.5 CPU server request did not fit this pool during rollouts
         # (2026-12-03); add nodes before raising it.
+        # 11 nodes since 2026-12-06: with 10, the server rollout's surge pod
+        # found no node with a free CPU and anti-affinity room.
         - class: hcloud-worker
           name: md-0
-          replicas: 10
+          replicas: 11
           failureDomain: fsn1
           rollout:
             strategy:
