@@ -641,3 +641,15 @@
 "Retry sending message" = "Retry sending message";
 "Conversation" = "Conversation";
 "The message could not be prepared." = "The message could not be prepared.";
+"Preparing checkout…" = "Preparing checkout…";
+"Repository ready" = "Repository ready";
+"Checkout incomplete" = "Checkout incomplete";
+"Checkout outcome not confirmed" = "Checkout outcome not confirmed";
+"Checkout blocked" = "Checkout blocked";
+"The thread owner needs to connect GitHub before retrying." = "The thread owner needs to connect GitHub before retrying.";
+"The thread owner’s GitHub account needs read access before retrying." = "The thread owner’s GitHub account needs read access before retrying.";
+"Luft couldn’t verify GitHub access. Try again in a moment." = "Luft couldn’t verify GitHub access. Try again in a moment.";
+"The repository is linked. The next run will retry checkout." = "The repository is linked. The next run will retry checkout.";
+"See the tool result for more information." = "See the tool result for more information.";
+"Tool details" = "Tool details";
+"Show technical activity details" = "Show technical activity details";

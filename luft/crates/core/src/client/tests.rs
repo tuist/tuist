@@ -3416,6 +3416,54 @@ fn cards_get_the_height_of_their_size_class_and_unshowable_ones_fall_back_to_tex
 }
 
 #[test]
+fn checkout_activity_distinguishes_refusals_from_an_unavailable_permission_check() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let messages = [
+        ("running", "", json!({"state": "running"})),
+        (
+            "complete",
+            "Checked out tuist/tuist (main) at /workspace/repository on threads/example.",
+            json!({"state": "succeeded", "repository": "tuist/tuist", "branch": "main"}),
+        ),
+        (
+            "complete",
+            "Tool failed: The thread's owner has no linked GitHub identity.",
+            json!({"state": "missing_identity"}),
+        ),
+        (
+            "complete",
+            "Tool failed: GitHub reports that the thread's owner's linked GitHub account cannot read this repository.",
+            json!({"state": "access_denied"}),
+        ),
+        (
+            "complete",
+            "Tool failed: The thread owner's GitHub repository permission could not be verified.",
+            json!({"state": "access_unavailable"}),
+        ),
+        (
+            "complete",
+            "Tool failed: The owner hasn't linked GitHub or doesn't have access.",
+            json!({"state": "blocked"}),
+        ),
+        (
+            "complete",
+            "Cancelled: the run ended before this call finished.",
+            json!({"state": "unknown"}),
+        ),
+    ];
+    h.responses.push_back((200, server_thread(json!(messages.iter().map(|(status, content, _)| {
+        json!({"role": "tool", "toolName": "request_repository", "toolStatus": status, "content": content})
+    }).collect::<Vec<_>>()))));
+    let thread = call(&mut c, &mut h, "thread", json!({"id": SERVER_ID}));
+    for (index, (_, content, expected)) in messages.iter().enumerate() {
+        let result = &thread["data"]["messages"][index]["toolResult"];
+        assert_eq!(&result["checkout"], expected);
+        assert_eq!(result["raw"], *content);
+    }
+}
+
+#[test]
 fn tool_results_unwrap_text_without_replacing_raw_evidence() {
     let (mut c, mut h) = (MobileClient::new(), Fake::default());
     login(&mut c, &mut h, "https://one.test", 1, i64::MAX);

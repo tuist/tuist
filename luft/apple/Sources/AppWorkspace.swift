@@ -772,6 +772,22 @@ extension EnvironmentValues {
     }
 #endif
 
+struct ActivityDetailsSetting: View {
+    @AppStorage private var technicalDetails: Bool
+
+    static func key(_ profileID: String?) -> String {
+        "technical-activity-details/\(profileID ?? "signed-out")"
+    }
+
+    init(profileID: String) {
+        _technicalDetails = AppStorage(wrappedValue: false, Self.key(profileID))
+    }
+
+    var body: some View {
+        Toggle("Show technical activity details", isOn: $technicalDetails)
+    }
+}
+
 /// The shipping app's Profile page (`app/Sources/TuistProfile/ProfileView.swift`).
 /// Switching accounts and adding profiles live in the account menu: Profile's
 /// navigation bar on iOS and the sidebar footer on macOS.
@@ -851,6 +867,7 @@ struct ProfileView: View {
                     value: account.server.hasSuffix("/")
                         ? String(account.server.dropLast()) : account.server
                 )
+                ActivityDetailsSetting(profileID: account.id).id(account.id)
             }
 
             // Organization-owned servers have a separate destination in the navigation list.

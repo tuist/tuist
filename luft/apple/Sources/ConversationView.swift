@@ -66,6 +66,33 @@ struct AppToolResult: Decodable {
     let preview: String
     let raw: String
     let testCases: [TestCase]?
+    var checkout: CheckoutReceipt? = nil
+}
+
+struct CheckoutReceipt: Decodable {
+    let state: String
+    var repository: String?
+    var branch: String?
+
+    var title: LocalizedStringKey {
+        switch state {
+        case "running": "Preparing checkout…"
+        case "succeeded": "Repository ready"
+        case "attached": "Checkout incomplete"
+        case "unknown": "Checkout outcome not confirmed"
+        default: "Checkout blocked"
+        }
+    }
+
+    var detail: LocalizedStringKey {
+        switch state {
+        case "missing_identity": "The thread owner needs to connect GitHub before retrying."
+        case "access_denied": "The thread owner’s GitHub account needs read access before retrying."
+        case "access_unavailable": "Luft couldn’t verify GitHub access. Try again in a moment."
+        case "attached": "The repository is linked. The next run will retry checkout."
+        default: "See the tool result for more information."
+        }
+    }
 }
 
 struct AppBuild: Decodable {
@@ -568,10 +595,13 @@ struct ConversationView: View {
                                     }
                                 #endif
                             }
-                        case let .tools(tools): ToolActivity(tools: tools).id(tools[0].id)
+                        case let .tools(tools):
+                            ToolActivity(tools: tools, profileID: client.view.active_profile_id).id(tools[0].id)
                         }
                     }
-                    if thread?.working == true {
+                    if thread?.working == true && !messages.contains(where: {
+                        $0.toolResult?.checkout?.state == "running"
+                    }) {
                         HStack(spacing: 8) {
                             WorkingIndicator()
                             if let activity = thread?.activity {
@@ -1167,14 +1197,25 @@ private struct PromptIndex: View {
 
 /// Tool calls as expandable evidence: a summary that says whether they are
 /// still running, and each call's name, state and result on request.
-private struct ToolActivity: View {
+struct ToolActivity: View {
     let tools: [AppMessage]
+    var profileID: String? = nil
     @State private var expanded = false
 
     private var running: Bool { tools.contains { $0.toolStatus == "running" } }
 
     var body: some View {
-        if tools.count == 1 {
+        if tools.contains(where: { $0.toolResult?.checkout != nil }) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(tools) { tool in
+                    if let receipt = tool.toolResult?.checkout {
+                        CheckoutActivity(tool: tool, receipt: receipt, profileID: profileID)
+                    } else {
+                        ToolCallRow(tool: tool)
+                    }
+                }
+            }
+        } else if tools.count == 1 {
             ToolCallRow(tool: tools[0])
         } else {
             DisclosureGroup(isExpanded: $expanded) {
@@ -1196,12 +1237,63 @@ private struct ToolActivity: View {
     }
 }
 
+private struct CheckoutActivity: View {
+    let tool: AppMessage
+    let receipt: CheckoutReceipt
+    @AppStorage private var technicalDetails: Bool
+
+    init(tool: AppMessage, receipt: CheckoutReceipt, profileID: String?) {
+        self.tool = tool
+        self.receipt = receipt
+        _technicalDetails = AppStorage(wrappedValue: false, ActivityDetailsSetting.key(profileID))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if receipt.state == "running" {
+                    WorkingIndicator()
+                } else {
+                    Image(systemName: receipt.state == "succeeded" ? "checkmark" : "exclamationmark.circle")
+                        .frame(width: 26)
+                        .foregroundStyle(Noora.labelSecondary)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(receipt.title).font(.subheadline.weight(.semibold)).foregroundStyle(Noora.labelPrimary)
+                    if let repository = receipt.repository {
+                        Text(verbatim: technicalDetails ? [repository, receipt.branch, "/workspace/repository"]
+                            .compactMap { $0 }.joined(separator: " · ") : repository)
+                            .font(.footnote).foregroundStyle(Noora.labelSecondary)
+                    } else if receipt.state != "running" {
+                        Text(receipt.detail).font(.footnote).foregroundStyle(Noora.labelSecondary)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if receipt.state != "running" {
+                ToolCallRow(tool: tool, receiptDetails: true, expanded: technicalDetails)
+                    .padding(.leading, 34)
+                    .id(technicalDetails)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct ToolCallRow: View {
     let tool: AppMessage
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var expanded = false
     @State private var showAll = false
     @State private var showRaw = false
+    private let receiptDetails: Bool
+
+    init(tool: AppMessage, receiptDetails: Bool = false, expanded: Bool = false) {
+        self.tool = tool
+        self.receiptDetails = receiptDetails
+        _expanded = State(initialValue: expanded)
+    }
 
     private var running: Bool { tool.toolStatus == "running" }
 
@@ -1209,18 +1301,22 @@ struct ToolCallRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { expanded.toggle() } label: {
                 HStack(spacing: 8) {
-                    if !dynamicTypeSize.isAccessibilitySize {
+                    if !receiptDetails && !dynamicTypeSize.isAccessibilitySize {
                         ToolStatusIcon(running: running)
                     }
                     let layout = dynamicTypeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                         : AnyLayout(HStackLayout(spacing: 8))
                     layout {
-                        Text(verbatim: tool.toolName ?? String(localized: "Tool"))
-                            .font(.subheadline.weight(.medium)).foregroundStyle(Noora.labelPrimary)
-                        Text(running ? LocalizedStringKey("Running") : LocalizedStringKey("Done"))
-                            .font(.caption).foregroundStyle(Noora.labelSecondary)
-                            .fixedSize(horizontal: true, vertical: true)
+                        if receiptDetails {
+                            Text("Tool details").font(.footnote).foregroundStyle(Noora.labelSecondary)
+                        } else {
+                            Text(verbatim: tool.toolName ?? String(localized: "Tool"))
+                                .font(.subheadline.weight(.medium)).foregroundStyle(Noora.labelPrimary)
+                            Text(running ? LocalizedStringKey("Running") : LocalizedStringKey("Done"))
+                                .font(.caption).foregroundStyle(Noora.labelSecondary)
+                                .fixedSize(horizontal: true, vertical: true)
+                        }
                     }
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
