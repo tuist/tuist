@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Pulse client TLS (pulseTLS) fails closed: https only with the Pulse CA.
+"""Pulse client TLS fails closed: https only with the Pulse CA.
+
+Covers both charts that read the CA with the same lookup: this chart's
+pulseTLS (server, processor, registry sync, registry) and infra/helm/symptoms'
+pulse.tls (the evaluator).
 
 The render tests run anywhere. The lookup tests need a disposable K3s
 (TUIST_HELM_TEST_UPGRADE=1): they install a minimal CertificateRequest CRD and
@@ -16,6 +20,7 @@ import unittest
 from pathlib import Path
 
 CHART = Path(__file__).resolve().parent
+SYMPTOMS = CHART.parent / "symptoms"
 KUBECTL = os.environ.get("KUBECTL", "kubectl")
 NAMESPACE = "pulse-tls-test"
 CLIENTS = ["pulseTLS.server=true", "pulseTLS.registry=true", f"pulseTLS.namespace={NAMESPACE}"]
@@ -37,6 +42,19 @@ def render(overrides=(), server=False):
         command.append("--dry-run=server")
     documents = json.loads(run("yq", "ea", "-o=json", "[.]", "-", stdin=run(*command)))
     return [document for document in documents if document]
+
+
+def render_symptoms(tls, server=False):
+    command = ["helm", "template", "symptoms", str(SYMPTOMS), "-n", "symptoms-canary",
+               "-f", str(SYMPTOMS / "values-canary.yaml"), "-f", str(SYMPTOMS / "values-ci.yaml"),
+               "--set", f"pulse.tls={str(tls).lower()}", "--set", f"pulse.namespace={NAMESPACE}"]
+    if server:
+        command.append("--dry-run=server")
+    documents = json.loads(run("yq", "ea", "-o=json", "[.]", "-", stdin=run(*command)))
+    documents = [document for document in documents if document]
+    [deployment] = [d for d in documents if d["kind"] == "Deployment"]
+    env = [e["name"] for e in deployment["spec"]["template"]["spec"]["containers"][0]["env"]]
+    return pulse_ca(documents), sorted(name for name in env if "_TLS_" in name or "_CA_" in name)
 
 
 def pulse_ca(documents):
@@ -101,6 +119,11 @@ class RenderTests(unittest.TestCase):
                 for container, names in pulse_env(documents).items():
                     self.assertEqual(names, set(), container)
 
+    def test_symptoms_without_a_cluster_stays_on_plaintext(self):
+        for tls in (False, True):
+            with self.subTest(tls=tls):
+                self.assertEqual(render_symptoms(tls), ([], []))
+
 
 @unittest.skipUnless(os.environ.get("TUIST_HELM_TEST_UPGRADE") == "1",
                      "Set TUIST_HELM_TEST_UPGRADE=1 only on disposable K3s")
@@ -149,6 +172,7 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(pulse_ca(documents), [])
         for container, names in pulse_env(documents).items():
             self.assertEqual(names, set(), container)
+        self.assertEqual(render_symptoms("pulseTLS.server=true" in overrides, server=True), ([], []))
 
     def assert_tls(self, bundle):
         documents = render(CLIENTS, server=True)
@@ -159,6 +183,10 @@ class LookupTests(unittest.TestCase):
         for container, names in env.items():
             self.assertEqual(names, {"TUIST_PULSE_CA_CERT_PEM", "TUIST_PULSE_CA_SHA256",
                                      "TUIST_PULSE_TLS_OVERRIDE"}, container)
+        [configmap], env = render_symptoms(True, server=True)
+        self.assertEqual(configmap["data"]["ca.crt"].strip(), "\n".join(bundle))
+        self.assertEqual(env, ["SYMPTOMS_PULSE_CA_CERT_PEM", "SYMPTOMS_PULSE_CA_SHA256", "SYMPTOMS_PULSE_TLS_OVERRIDE"])
+        self.assertEqual(render_symptoms(False, server=True), ([], []))
 
     def test_fails_closed_without_a_usable_serving_ca(self):
         cases = {

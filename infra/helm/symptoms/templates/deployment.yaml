@@ -94,6 +94,24 @@ spec:
               value: {{ printf "%s/v1/prometheus" (trimSuffix "/" .Values.pulse.url) | quote }}
             - name: SYMPTOMS_PROMETHEUS_USER
               value: {{ .Values.pulse.username | quote }}
+            {{- if include "symptoms.pulseTLS" . }}
+            # TLS to Pulse (pulse.tls). The hash rolls the pod when the CA
+            # changes; `<fullname>-overrides`, which the chart never renders,
+            # holds the no-deploy revert (SYMPTOMS_PULSE_TLS_OVERRIDE=off).
+            - name: SYMPTOMS_PULSE_CA_CERT_PEM
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "symptoms.fullname" . }}-pulse-ca
+                  key: ca.crt
+            - name: SYMPTOMS_PULSE_CA_SHA256
+              value: {{ include "symptoms.pulseCABundle" . | sha256sum | trunc 16 | quote }}
+            - name: SYMPTOMS_PULSE_TLS_OVERRIDE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "symptoms.fullname" . }}-overrides
+                  key: SYMPTOMS_PULSE_TLS_OVERRIDE
+                  optional: true
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ include "symptoms.runtimeSecretName" . }}

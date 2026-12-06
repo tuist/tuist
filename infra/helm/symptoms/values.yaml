@@ -42,6 +42,13 @@ pulse:
   podLabels:
     app.kubernetes.io/instance: pulse
   port: 4000
+  # TLS to Pulse, off by default. When on, the evaluator uses https only if
+  # the chart finds the Pulse CA: it reads it with `lookup` from the
+  # cert-manager CertificateRequests in `namespace` and publishes it as
+  # ConfigMap `<fullname>-pulse-ca`. With no CA (`helm template`, CI, a Pulse
+  # that does not serve TLS yet) it stays on http and no ConfigMap renders.
+  # See README.md, "Pulse TLS".
+  tls: false
 
 # The Tuist server, for GET /api/internal/symptoms/state. The evaluator
 # authenticates with a projected ServiceAccount token for `stateToken.audience`,

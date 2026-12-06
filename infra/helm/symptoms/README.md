@@ -49,6 +49,8 @@ each workload cluster's `symptoms-<env>` namespace. Modelled on
 | `SYMPTOMS_PULSE_TOKEN` | `PULSE_SYMPTOMS_READER/password` (`pulse.tokenItem`/`tokenField`). Never `PULSE_TOKEN`, which is also the collectors' write password |
 | `SYMPTOMS_PROMETHEUS_URL` | `pulse.url` + `/v1/prometheus` (Pulse's Prometheus-compatible API, database `public`) |
 | `SYMPTOMS_PROMETHEUS_USER`, `SYMPTOMS_PROMETHEUS_TOKEN` | `pulse.username` and the same `PULSE_SYMPTOMS_READER/password` |
+| `SYMPTOMS_PULSE_CA_CERT_PEM`, `SYMPTOMS_PULSE_CA_SHA256` | `pulse.tls`, only when the Pulse CA was found (see "Pulse TLS") |
+| `SYMPTOMS_PULSE_TLS_OVERRIDE` | ConfigMap `<fullname>-overrides`, operator-owned, optional |
 
 IRM integration is deferred. The chart mounts no IRM credentials and paging stays disabled.
 
@@ -62,6 +64,21 @@ on the environment. A custom server release or `server.serviceAccount.name`
 requires matching `tuist.serviceAccount` here; changing namespaces requires
 matching `tuist.namespace`. Do not allow a namespace-wide group. The separate
 `tuist-symptoms-state` projection and server-side evaluator allowlist remain in use.
+
+## Pulse TLS
+
+`pulse.tls` (off by default) moves the evaluator's Pulse and Prometheus reads to `https://` on the same port once the environment's Pulse serves TLS (infra/helm/pulse `tls.mode` serve). It fails closed: the chart reads the Pulse CA with `lookup` from cert-manager's CertificateRequests in `pulse.namespace` (public certificates only), the same way as the tuist chart's `pulseTLS` (see its README, "Pulse (`pulseTLS`)", including rotation). Without the CA that signed Pulse's serving certificate, as in `helm template`, CI or before Pulse serves TLS, the evaluator stays on `http://` and ConfigMap `<fullname>-pulse-ca` is not rendered. `infra/helm/tuist/test-pulse-tls.py` covers both charts.
+
+The deploy reads CertificateRequests in `observability`. Today `symptoms-deployment.yml` deploys with the cluster-admin kubeconfig; once it moves to its GitHub OIDC identity, `infra/k8s/mgmt/ci-deployers.yaml` grants that read.
+
+Revert without a deploy (it survives later deploys; canary and production need an elevation):
+
+```sh
+kubectl -n symptoms-<env> create configmap symptoms-overrides --from-literal=SYMPTOMS_PULSE_TLS_OVERRIDE=off
+kubectl -n symptoms-<env> rollout restart deployment/symptoms
+```
+
+Delete the ConfigMap and restart to undo it. By deploy, `pulse.tls: false` reverts it.
 
 ## Before the first deploy
 
