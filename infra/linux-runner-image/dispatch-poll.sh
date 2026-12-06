@@ -53,6 +53,15 @@ set -uo pipefail
 
 : "${TUIST_RUNNER_DISPATCH_URL:?TUIST_RUNNER_DISPATCH_URL not set}"
 
+# The internal API's TLS URL and its CA (server.internalTLS.runnerDispatch),
+# for this script's own calls. TUIST_RUNNER_DISPATCH_URL stays plaintext: it
+# names the report URL handed to the job, whose image cannot trust the CA.
+DISPATCH_TARGET=${TUIST_RUNNER_DISPATCH_TLS_URL:-${TUIST_RUNNER_DISPATCH_URL}}
+DISPATCH_TLS=()
+if [ -n "${TUIST_RUNNER_DISPATCH_TLS_URL:-}" ] && [ -n "${TUIST_RUNNER_DISPATCH_CA_FILE:-}" ]; then
+  DISPATCH_TLS=(--cacert "${TUIST_RUNNER_DISPATCH_CA_FILE}")
+fi
+
 # When set (the split Pod shape), the minted JIT is written here and
 # this script never execs the runner — that's the sibling runner
 # container's job. Unset falls back to exec'ing the runner in place
@@ -147,7 +156,8 @@ while true; do
     --header "Authorization: Bearer ${SA_TOKEN}" \
     --header "Content-Type: application/json" \
     --data "${dispatch_body}" \
-    "${TUIST_RUNNER_DISPATCH_URL}" 2>/dev/null) || http="000"
+    "${DISPATCH_TLS[@]}" \
+    "${DISPATCH_TARGET}" 2>/dev/null) || http="000"
 
   case "${http}" in
     200)

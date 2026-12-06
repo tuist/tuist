@@ -160,6 +160,9 @@ func main() {
 		SessionsClient:      sessionsClient,
 		DispatchURL:         dispatchURL,
 		DispatchInternalURL: dispatchInternalURL,
+		// Env, not flags, so a chart that sets them never crashes an older binary.
+		DispatchTLSURL:      os.Getenv("TUIST_RUNNER_DISPATCH_TLS_URL"),
+		DispatchCAConfigMap: os.Getenv("TUIST_RUNNER_DISPATCH_CA_CONFIGMAP"),
 		DindImage:           dindImage,
 		SidecarImage:        sidecarImage,
 		// Env, not a flag, so a chart that sets it never crashes an older binary.

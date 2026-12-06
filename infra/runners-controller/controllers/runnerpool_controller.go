@@ -118,6 +118,12 @@ type RunnerPoolReconciler struct {
 	// will silently fail to reach the server in the hairpin case.
 	DispatchInternalURL string
 
+	// DispatchTLSURL and DispatchCAConfigMap, when both are set, move Linux
+	// runner Pods' token-holding sidecars to the internal API's TLS URL,
+	// trusting the CA in that ConfigMap (podtemplate.WithDispatchTLS).
+	DispatchTLSURL      string
+	DispatchCAConfigMap string
+
 	// DindImage is the OCI ref for the dockerd sidecar stamped on
 	// Linux runner Pods. The chart pins it; Renovate keeps it
 	// bumped. Empty means Linux pods skip the sidecar — fine for
@@ -439,7 +445,7 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		case isAlive(p):
 			alive++
 			staleImage := isStaleImage(p, pool)
-			staleRuntimeClassRevision := isStaleRuntimeClassRevision(p, pool) || isStaleCacheVolumes(p, pool) || isStaleExclusiveCPUs(p, pool) || isStaleAgentImage(p, pool)
+			staleRuntimeClassRevision := isStaleRuntimeClassRevision(p, pool) || isStaleCacheVolumes(p, pool) || isStaleExclusiveCPUs(p, pool) || isStaleAgentImage(p, pool) || r.isStaleDispatchTLS(p, pool)
 			switch {
 			case staleImage || staleRuntimeClassRevision:
 				staleAlive++
@@ -818,6 +824,7 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 	if err != nil {
 		return "", fmt.Errorf("build pod: %w", err)
 	}
+	podtemplate.WithDispatchTLS(pod, r.DispatchTLSURL, r.DispatchCAConfigMap)
 	r.preferCacheVolumeNode(ctx, pool, pod, queuePosition)
 	if r.MacosVMResource && pool.Spec.OS == "darwin" {
 		one := *resource.NewQuantity(1, resource.DecimalSI)
@@ -1299,6 +1306,22 @@ func isStaleImage(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
 		return false
 	}
 	return pod.Spec.Containers[0].Image != pool.Spec.Image
+}
+
+// isStaleDispatchTLS reports a Linux Pod whose sidecars poll another URL than
+// the one the controller hands out now (podtemplate.WithDispatchTLS): the
+// switch went on or off, or internal-tls-cap moved TUIST_SERVER_INTERNAL_URL.
+// The roll throttle then replaces idle ones, so none keeps polling a TLS
+// listener the server is about to stop. Busy Pods finish their job first.
+func (r *RunnerPoolReconciler) isStaleDispatchTLS(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
+	if pool.Spec.OS != "linux" {
+		return false
+	}
+	want := ""
+	if r.DispatchTLSURL != "" && r.DispatchCAConfigMap != "" {
+		want = r.DispatchTLSURL
+	}
+	return pod.Annotations[podtemplate.DispatchTLSAnnotation] != want
 }
 
 // isStaleAgentImage reports a Linux Pod built with another agent bundle than

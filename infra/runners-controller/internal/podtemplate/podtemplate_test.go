@@ -220,6 +220,65 @@ func TestBuild_LinuxTokenHoldersRunTheSidecarImage(t *testing.T) {
 	}
 }
 
+func TestWithDispatchTLS_MovesOnlyTheTokenHoldersToTLS(t *testing.T) {
+	const tlsURL = "https://server.tuist.svc.cluster.local/api/internal/runners/dispatch"
+	pod := build(t, basePool("linux"))
+	WithDispatchTLS(pod, tlsURL, "tuist-tuist-server-internal-ca")
+
+	for _, name := range []string{"poller", "metrics", "shell"} {
+		c := initContainerByName(t, pod, name)
+		if got := envValue(c.Env, "TUIST_RUNNER_DISPATCH_TLS_URL"); got != tlsURL {
+			t.Errorf("%s TLS URL = %q, want %q", name, got, tlsURL)
+		}
+		// The plaintext URL stays: it names the report URL the job receives.
+		if got := envValue(c.Env, "TUIST_RUNNER_DISPATCH_URL"); got != "http://internal-dispatch" {
+			t.Errorf("%s dispatch URL = %q, want the plaintext one", name, got)
+		}
+		if got := envValue(c.Env, "TUIST_RUNNER_DISPATCH_CA_FILE"); got != DispatchCAMountPath+"/ca.crt" {
+			t.Errorf("%s CA file = %q", name, got)
+		}
+		// curl would take an unhashed SSL_CERT_DIR as its only CA path.
+		if got, want := envValue(c.Env, "SSL_CERT_DIR"), map[bool]string{true: DispatchCAMountPath}[name == "shell"]; got != want {
+			t.Errorf("%s SSL_CERT_DIR = %q, want %q", name, got, want)
+		}
+		mounted := false
+		for _, m := range c.VolumeMounts {
+			mounted = mounted || (m.MountPath == DispatchCAMountPath && m.ReadOnly)
+		}
+		if !mounted {
+			t.Errorf("%s does not mount the CA read-only at %s", name, DispatchCAMountPath)
+		}
+	}
+	// The job's container never sees the TLS URL or the CA.
+	runner := pod.Spec.Containers[0]
+	if envValue(runner.Env, "TUIST_RUNNER_DISPATCH_TLS_URL") != "" || envValue(runner.Env, "TUIST_RUNNER_DISPATCH_CA_FILE") != "" {
+		t.Errorf("runner container got the dispatch TLS env: %v", runner.Env)
+	}
+	cas := 0
+	for _, v := range pod.Spec.Volumes {
+		if v.ConfigMap != nil && v.ConfigMap.Name == "tuist-tuist-server-internal-ca" {
+			cas++
+		}
+	}
+	if cas != 1 {
+		t.Errorf("CA ConfigMap volumes = %d, want 1", cas)
+	}
+
+	// macOS Pods have none of these sidecars, and an empty URL (the switch
+	// off) changes nothing.
+	mac := build(t, basePool("macos"))
+	before := len(mac.Spec.Volumes)
+	WithDispatchTLS(mac, tlsURL, "tuist-tuist-server-internal-ca")
+	if len(mac.Spec.Volumes) != before {
+		t.Errorf("macOS Pod got a CA volume")
+	}
+	off := build(t, basePool("linux"))
+	WithDispatchTLS(off, "", "tuist-tuist-server-internal-ca")
+	if envValue(initContainerByName(t, off, "poller").Env, "TUIST_RUNNER_DISPATCH_TLS_URL") != "" {
+		t.Errorf("empty TLS URL still moved the poller")
+	}
+}
+
 func TestBuild_LinuxAgentImageKeepsTuistBinariesOutOfTheJobImage(t *testing.T) {
 	const sidecar = "ghcr.io/tuist/tuist-linux-runner:test-sidecar"
 	const agent = "ghcr.io/tuist/tuist-linux-runner:test-agent"
