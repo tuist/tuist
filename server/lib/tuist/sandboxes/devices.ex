@@ -35,6 +35,8 @@ defmodule Tuist.Sandboxes.Devices do
   @buttons ~w(home lock side-button siri apple-pay)
   @max_side 1600
   @boot_wait_seconds 40
+  @background_boot_defer_seconds 120
+  @background_boot_wait_seconds 60
   @create_wait_seconds 60
 
   # With `TUIST_SESSION`, `sim` works in that session's own CoreSimulator
@@ -57,12 +59,25 @@ defmodule Tuist.Sandboxes.Devices do
   fi
   sim() { if [ -n "$set_dir" ]; then xcrun simctl --set "$set_dir" "$@"; else xcrun simctl "$@"; fi; }
   created="$HOME/.tuist/created-devices"
+  background_boot="$HOME/.tuist/background-boot"
+  # A device action in the default set needs the Mac's simulator, which
+  # `boot_in_background/2` may still be deferring or booting: it asks for it
+  # now and waits for that boot to end.
+  await_background_boot() {
+    [ -z "$set_dir" ] || return 0
+    local pid
+    pid="$(cat "$background_boot.pid" 2>/dev/null)" || return 0
+    kill -0 "$pid" 2>/dev/null || return 0
+    touch "$background_boot.now"
+    for _ in $(seq #{@background_boot_wait_seconds}); do kill -0 "$pid" 2>/dev/null || return 0; sleep 1; done
+  }
   """
 
   # simctl waits a long time for the screen of a device that is not booted
   # before it fails, so the capture checks first. A device matches by its
   # whole name or UDID: `iPhone 1` must not match `iPhone 17`.
   @require_booted """
+  await_background_boot
   booted="$(sim list devices booted | grep '(Booted)')"
   if [ "$TUIST_DEVICE" = booted ]; then [ -n "$booted" ] || exit #{@not_booted}
   else printf '%s\\n' "$booted" | grep -qF -e "    $TUIST_DEVICE (" -e "($TUIST_DEVICE)" || exit #{@not_booted}; fi
@@ -180,6 +195,7 @@ defmodule Tuist.Sandboxes.Devices do
   @resolve_udid """
   axe=/opt/axe/axe
   [ -x "$axe" ] || exit #{@input_unavailable}
+  await_background_boot
   if [ -n "$set_dir" ]; then
     "$axe" describe-ui --help 2>&1 | grep -q -- --device-set || exit #{@input_unavailable}
     export AXE_DEVICE_SET_PATH="$set_dir"
@@ -266,8 +282,40 @@ defmodule Tuist.Sandboxes.Devices do
   # override `launchctl disable` would: the device's `disabled.plist`, which
   # CoreSimulator keeps on the host and the device's launchd reads at boot.
   # It stays for the device's later boots.
+  # The boot itself waits until the session's first commands are done (a
+  # command started after this one ended and none has run for 3 seconds), a
+  # device action asks for it, or #{@background_boot_defer_seconds} seconds
+  # pass. Booting at once kept the guest saturated (load up to 85 on 8 vCPUs,
+  # `diskimagesiod` reading the runtime's image) from about 20 to 50 seconds
+  # after the create, exactly when the session syncs: a 10 KB sync took 19-31 s
+  # there against 1.3-2 s outside it (tuist/habits-ios, 2026-12-05). Command
+  # directories present when it starts, such as the setup command and those a
+  # snapshot carries, don't count.
+  @defer_background_boot_script """
+  mkdir -p "$HOME/.tuist" || exit 1
+  rm -f "$background_boot.now"
+  echo $$ > "$background_boot.pid"
+  trap 'rm -f "$background_boot.pid" "$background_boot.now"' EXIT
+  commands="$HOME/.cache/tuist/commands"
+  before="$(ls "$commands" 2>/dev/null)"
+  idle=0
+  for _ in $(seq #{@background_boot_defer_seconds}); do
+    [ -e "$background_boot.now" ] && break
+    ended=0; running=0
+    for c in "$commands"/*/; do
+      id="$(basename "$c")"
+      [ "$id" != "${TUIST_COMMAND_ID:-}" ] || continue
+      printf '%s\n' "$before" | grep -qxF "$id" && continue
+      if [ -e "$c/exit_code" ]; then ended=1; else running=1; fi
+    done
+    if [ "$ended" = 1 ] && [ "$running" = 0 ]; then idle=$((idle + 1)); [ "$idle" -lt 3 ] || break; else idle=0; fi
+    sleep 1
+  done
+  """
+
   @background_boot_script @prelude <>
                             @start_cache_proxy_script <>
+                            @defer_background_boot_script <>
                             """
                             available="$(xcrun simctl list devices available)"
                             TUIST_DEVICE="$(printf '%s\\n' "$available" | sed -nE 's/^ +(iPhone ([0-9]+) Pro) \\([0-9A-F-]{36}\\).*/\\2|\\1/p' | sort -t'|' -k1,1rn | head -1 | cut -d'|' -f2)"
@@ -349,10 +397,12 @@ defmodule Tuist.Sandboxes.Devices do
 
   @doc """
   Starts booting the image's newest Pro iPhone as a sandbox command and
-  answers at once, so a Mac a session builds on has a booted simulator by
-  the time its first build ends instead of booting one cold after it: a
-  first boot took 20–28 seconds until ready and the Mac stayed busy for
-  about a minute after (measured on Xcode 27.2, 2026-11).
+  answers at once, so a Mac a session builds on has a booted simulator
+  without the session asking for one: a first boot took 20–28 seconds until
+  ready and the Mac stayed busy for about a minute after (measured on Xcode
+  27.2, 2026-11). The boot waits for the session's first commands, such as
+  its sync, to end, so they don't run on a saturated guest; a device action
+  starts it at once and waits for it.
 
   Before that it starts the compilation cache proxy, signed in with the CI
   grant the Mac's snapshot was built with, bounded by the cache access of
@@ -386,14 +436,16 @@ defmodule Tuist.Sandboxes.Devices do
         opts[:session]
       )
 
-    with {:ok, app_id} <- run(sandbox, @launch_script, env, 120, opts[:device]),
+    with {:ok, app_id} <- run(sandbox, @launch_script, env, @background_boot_wait_seconds + 120, opts[:device]),
          do: {:ok, %{app_id: app_id, device: env["TUIST_DEVICE"]}}
   end
 
   @doc "Opens `url` (a web page or the app's deep link) on `device` (default: the booted one)."
   def open_url(%Sandbox{} = sandbox, url, device \\ nil, session \\ nil) do
     env = with_session(%{"TUIST_DEVICE" => device || "booted", "TUIST_URL" => url}, session)
-    with {:ok, _} <- run(sandbox, @open_url_script, env, 60, device), do: {:ok, %{url: url, device: env["TUIST_DEVICE"]}}
+
+    with {:ok, _} <- run(sandbox, @open_url_script, env, @background_boot_wait_seconds + 60, device),
+         do: {:ok, %{url: url, device: env["TUIST_DEVICE"]}}
   end
 
   @doc false
@@ -410,7 +462,7 @@ defmodule Tuist.Sandboxes.Devices do
   """
   def input(%Sandbox{} = sandbox, params) do
     with {:ok, env} <- input_env(params),
-         {:ok, udid} <- run(sandbox, @input_script, env, 60, params["device"]) do
+         {:ok, udid} <- run(sandbox, @input_script, env, @background_boot_wait_seconds + 60, params["device"]) do
       {:ok, %{input: params["input"], device: udid}}
     end
   end
@@ -423,7 +475,7 @@ defmodule Tuist.Sandboxes.Devices do
   def describe_ui(%Sandbox{} = sandbox, device \\ nil, session \\ nil) do
     env = with_session(%{"TUIST_DEVICE" => device || "booted"}, session)
 
-    with {:ok, stdout} <- run(sandbox, @describe_ui_script, env, 60, device),
+    with {:ok, stdout} <- run(sandbox, @describe_ui_script, env, @background_boot_wait_seconds + 60, device),
          [udid, json] <- String.split(stdout, "\n", parts: 2),
          {:ok, elements} <- decode_elements(json) do
       {:ok, %{device: udid, elements: elements}}
@@ -506,7 +558,7 @@ defmodule Tuist.Sandboxes.Devices do
     device = opts[:device]
     env = with_session(%{"TUIST_TARGET" => Atom.to_string(target), "TUIST_DEVICE" => device || "booted"}, opts[:session])
 
-    with {:ok, stdout} <- run(sandbox, @screenshot_script, env, 60, device),
+    with {:ok, stdout} <- run(sandbox, @screenshot_script, env, @background_boot_wait_seconds + 60, device),
          [size, data] <- String.split(stdout, "\n", parts: 2),
          [width, height] <- String.split(size),
          {width, ""} <- Integer.parse(width),

@@ -579,8 +579,11 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   runtime; one restored with the image's devices kept them and its runtimes
   (measured, 2026-11). `Query.run(:create)` starts booting the image's newest
   Pro iPhone on a prepared Mac as a sandbox command
-  (`Devices.boot_in_background/2`), so it is ready by the time the session's
-  first build ends instead of booting cold after it. It boots the image's
+  (`Devices.boot_in_background/2`), so the session never boots one cold. The
+  boot waits until the session's first commands end (3 s with none running),
+  a device action asks for it (those wait up to 60 s for it) or 120 s pass:
+  booting at create saturated the guest during the session's first sync
+  (19-31 s for 10 KB against 1.3-2 s, 2026-12-05). It boots the image's
   device itself, never a same-named clone: two devices of one name on one
   runtime fail every `name=` xcodebuild destination. It boots the device with
   PosterBoard disabled, whose per-boot wallpaper rendering slowed the

@@ -712,8 +712,9 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   # A repository's Mac is a session's build machine, which tests on a
-  # simulator next: it boots one while the session syncs and builds, after
-  # starting the compilation cache proxy as its creator. The create succeeds
+  # simulator next: it boots one once the session's first commands, such as
+  # its sync, are done, after starting the compilation cache proxy as its
+  # creator. The create succeeds
   # without it.
   defp boot_device_in_background(sandbox, created_by) do
     case Devices.boot_in_background(sandbox, created_by) do
