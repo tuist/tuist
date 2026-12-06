@@ -504,7 +504,8 @@ off-peak, no deploy running, the load-balancer alert silenced).
 2. Set `etcdEncryptionAtRest: identity-first` on that Cluster CR and merge.
    Wait until the KubeadmControlPlane reports every replica up to date and
    Ready. Nothing is encrypted yet; every member can now read secretbox.
-3. Set `secretbox-first` and merge. Wait for the same.
+3. Take a snapshot ("Backing up etcd" below), in the same slot. Then set
+   `secretbox-first` and merge. Wait for the same.
 4. Rewrite every Secret, so the ones written before step 3 are encrypted, and
    check etcd holds no plaintext Secret:
 
@@ -552,6 +553,116 @@ with the files this ClusterClass renders) moved three members one at a time
 through every step and back, wrote from members of both values at each mixed
 step, and read every Secret from every member; the rewrite and `verify` passed
 in both directions.
+
+## Backing up etcd
+
+The workload clusters' etcd has no scheduled backup (the management cluster's
+has, see `infra/k8s/mgmt/etcd-snapshot.yaml`). Take one by hand before a
+change that can make stored data unreadable, above all `secretbox-first` and
+its rewrite: if the key is lost there, the snapshot is the only copy of the
+Secrets that 1Password does not hold.
+
+A snapshot holds every Secret of the cluster, in the clear before
+`secretbox-first` and encrypted with the cluster's key after. Treat it like
+the key: it lives only in 1Password, next to the key, and never in a
+terminal, an orb or a repository.
+
+### Taking one
+
+A person, on their own machine with `kubectl`, `jq`, `op` and `gzip`, the
+workload cluster's admin kubeconfig as the current context and the management
+admin vault in 1Password. It took 13 seconds in the rehearsal and grows with
+the database; it adds no load beyond one snapshot read and puts two copies of
+the database on one control-plane node's disk while it runs.
+
+```bash
+f=~/<cluster>-etcd-$(date -u +%Y%m%dT%H%MZ).db
+mise run k8s:etcd-snapshot "$f"
+```
+
+The task runs one Pod on a control-plane node (deleted on exit, also on
+failure): it saves a snapshot from that node's etcd member, restores it into a
+new data directory, which checks the snapshot's integrity hash, starts a
+separate etcd on the restored data, and compares every key, value and revision
+with the live member at the snapshot's revision. Only then does it copy the
+file out, check its sha256 against the Pod's, and print `OK` with the
+revision, the sha256 and the key counts per resource. Values pass only through
+`sha256sum`; nothing prints them. It fails with `compacted already?` when the
+live member compacted past the snapshot's revision before the comparison (the
+API server compacts every five minutes): run it again.
+
+Store it and remove the local copy:
+
+```bash
+gzip -9 "$f"
+op document create "$f.gz" --vault tuist-k8s-mgmt-admin \
+  --title "<cluster> etcd $(date -u +%F) rev <revision> sha256 <first 12 of the sha256>"
+op document get "<that title>" --vault tuist-k8s-mgmt-admin | gunzip | shasum -a 256   # the sha256 printed above
+rm "$f.gz"
+```
+
+Keep it until `verify secretbox` passed on that cluster and two weeks went by,
+then delete the document. Secrets rotated in between are stale in it.
+
+### Restoring Secrets from it
+
+This is the recovery the snapshot is for: Secrets that cannot be read any more
+(the key is lost, or a rewrite stored something wrong). It puts the snapshot's
+values back into the live etcd, raw, under the same keys. Before
+`secretbox-first` they are plaintext, which every value of
+`etcdEncryptionAtRest` reads. It does not restore a whole cluster; that is a
+separate disaster recovery with Cluster API and is not covered here.
+
+What to expect first: an API server that finds a Secret it cannot decrypt
+fails to fill its Secrets cache, so `/readyz` fails on every member and every
+LIST of Secrets fails, while other requests are still served (GETs were in
+the rehearsal; `exec` into a member was not tried). With `controlPlaneLoadBalancerHealthCheck: https` that takes every
+member out of the load balancer, so set it to `tcp` first ("Load balancer
+health check").
+
+On the same machine, with the snapshot fetched from 1Password into a private
+directory and etcd's own tools (`brew install etcd`, or the release archive
+for the cluster's etcd version):
+
+```bash
+umask 077; cd "$(mktemp -d)"
+op document get "<title>" --vault tuist-k8s-mgmt-admin | gunzip > snapshot.db
+etcdutl snapshot restore snapshot.db --data-dir restored --name verify \
+  --initial-cluster verify=http://127.0.0.1:12380 --initial-advertise-peer-urls http://127.0.0.1:12380
+etcd --data-dir restored --name verify --listen-client-urls http://127.0.0.1:12379 \
+  --advertise-client-urls http://127.0.0.1:12379 --listen-peer-urls http://127.0.0.1:12380 \
+  --initial-advertise-peer-urls http://127.0.0.1:12380 --initial-cluster verify=http://127.0.0.1:12380 >etcd.log 2>&1 &
+
+snap=(etcdctl --endpoints=http://127.0.0.1:12379)
+pod="$(kubectl -n kube-system get pods -l component=etcd -o jsonpath='{.items[0].metadata.name}')"
+live=(kubectl -n kube-system exec -i "$pod" -- etcdctl --endpoints=https://127.0.0.1:2379
+  --cacert=/etc/kubernetes/pki/etcd/ca.crt --cert=/etc/kubernetes/pki/etcd/healthcheck-client.crt
+  --key=/etc/kubernetes/pki/etcd/healthcheck-client.key)
+
+# Put every Secret of the snapshot back. Values go through pipes only.
+"${snap[@]}" get /registry/secrets/ --prefix --keys-only -w json | jq -r '.kvs[].key | @base64d' |
+  while read -r key; do
+    "${snap[@]}" get "$key" -w json | jq -r '.kvs[0].value' | base64 -d | "${live[@]}" put "$key" >/dev/null
+  done
+```
+
+Secrets created after the snapshot cannot come back, and while one is
+unreadable `/readyz` keeps failing. `mise run k8s:etcd-encryption verify
+identity` lists the ones still encrypted; with the key lost, delete each in
+etcd (`"${live[@]}" del <key>`). ESO-synced ones come back on the next sync;
+the rest are lost, as "Encryption at rest" says about losing the key. Once `/readyz` passes,
+`mise run k8s:etcd-encryption rewrite` and `verify` for the current step.
+Stop the local etcd and delete the directory.
+
+Rehearsed in an orb: the task against a TLS etcd 3.6.8 member in k3s with
+the etcd and Cilium images staging runs (restore and content match under
+concurrent writes; a failing save leaves no file); and the recovery against a
+Kubernetes 1.36.6 API server and etcd 3.6.6, from a snapshot at
+`identity-first` through `secretbox-first`, rewrite and a lost key, back to
+`/readyz` and `verify secretbox` under a new key with every restored Secret's
+data unchanged, a binary value included. The put-back there ran on etcd
+directly, not through `kubectl exec` into a member of a cluster whose API
+servers are not ready.
 
 ## PKI algorithm
 
