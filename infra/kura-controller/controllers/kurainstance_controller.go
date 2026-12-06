@@ -106,6 +106,8 @@ const (
 	minPrimaryPodAge = 10 * time.Minute
 
 	sharedSecretsName                           = "kura-shared-secrets"
+	overridesConfigMapName                      = "kura-overrides"
+	overridesHashAnnotation                     = "kura.tuist.dev/overrides-hash"
 	otlpTracesEndpointEnvVar                    = "KURA_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 	environmentEnvVar                           = "KURA_OTEL_DEPLOYMENT_ENVIRONMENT"
 	snapshotCacheMaxBytesEnvVar                 = "KURA_SNAPSHOT_CACHE_MAX_BYTES"
@@ -3617,6 +3619,10 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 	if err != nil {
 		return err
 	}
+	overrides, err := r.overridesEnv(ctx, instance.Namespace)
+	if err != nil {
+		return err
+	}
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, sts, func() error {
 		existingVolumeClaimTemplates := sts.Spec.VolumeClaimTemplates
 		tolerations := nodeLocalTolerations(instance, sts)
@@ -3644,6 +3650,7 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		}
 		previousTemplate := sts.Spec.Template.DeepCopy()
 		sts.Spec.Template = podTemplate(instance, r.OTLPTracesEndpoint, r.Environment, sharedSecretsResourceVersion, binPackCeiling, gatewayGRPC, fastProbes)
+		applyOverrides(&sts.Spec.Template, overrides)
 		setKuraDiskReservation(&sts.Spec.Template.Spec, instance, disk)
 		sts.Spec.Template.Spec.SchedulerName = schedulerName
 		sts.Spec.Template.Spec.Tolerations = tolerations
@@ -4766,6 +4773,58 @@ func (r *KuraInstanceReconciler) sharedSecretsResourceVersion(ctx context.Contex
 		return "", err
 	}
 	return secret.ResourceVersion, nil
+}
+
+// overrideKeys are the only kura-overrides keys a Kura pod receives. The
+// ConfigMap is writable by anyone with ConfigMap write in the namespace, so an
+// open envFrom would let that write shadow kura-shared-secrets (signing and
+// grant keys, DSNs). Add a key here only if overriding it cannot widen access.
+var overrideKeys = map[string]bool{
+	"KURA_SENTRY_PULSE_TLS_OVERRIDE": true,
+}
+
+// overridesEnv returns the allow-listed keys of the operator-owned
+// kura-overrides ConfigMap in namespace, sorted by name; nil when there is no
+// ConfigMap or it holds none of them. Every other key is ignored.
+func (r *KuraInstanceReconciler) overridesEnv(ctx context.Context, namespace string) ([]corev1.EnvVar, error) {
+	configMap := &corev1.ConfigMap{}
+	if err := r.Get(ctx, types.NamespacedName{Name: overridesConfigMapName, Namespace: namespace}, configMap); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var env []corev1.EnvVar
+	for key, value := range configMap.Data {
+		if overrideKeys[key] {
+			env = append(env, corev1.EnvVar{Name: key, Value: value})
+		}
+	}
+	sort.Slice(env, func(i, j int) bool { return env[i].Name < env[j].Name })
+	return env, nil
+}
+
+// applyOverrides lets an operator set allow-listed Kura environment variables
+// without a deploy, from the kura-overrides ConfigMap, which nothing renders
+// and which the write tier can edit (unlike kura-shared-secrets). The values
+// are copied into env, which beats the Secret's envFrom, and their hash is a
+// template annotation, so a change to them rolls every instance in the
+// namespace. Without allow-listed keys the template is left as it was, so
+// neither shipping this controller nor writing other keys rolls a pod.
+func applyOverrides(template *corev1.PodTemplateSpec, overrides []corev1.EnvVar) {
+	if len(overrides) == 0 {
+		return
+	}
+	container := &template.Spec.Containers[0]
+	hash := sha256.New()
+	for _, variable := range overrides {
+		container.Env = append(container.Env, variable)
+		fmt.Fprintf(hash, "%s=%s\n", variable.Name, variable.Value)
+	}
+	if template.Annotations == nil {
+		template.Annotations = map[string]string{}
+	}
+	template.Annotations[overridesHashAnnotation] = fmt.Sprintf("%x", hash.Sum(nil))[:16]
 }
 
 type rolloutState struct {
@@ -5974,6 +6033,13 @@ func (r *KuraInstanceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 			handler.EnqueueRequestsFromMapFunc(r.kuraInstancesForSharedSecret),
 			builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
 				return object.GetName() == sharedSecretsName
+			})),
+		).
+		Watches(
+			&corev1.ConfigMap{},
+			handler.EnqueueRequestsFromMapFunc(r.kuraInstancesForSharedSecret),
+			builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
+				return object.GetName() == overridesConfigMapName
 			})),
 		).
 		Watches(
