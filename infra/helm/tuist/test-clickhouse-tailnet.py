@@ -4,6 +4,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -22,12 +23,12 @@ def run(*command):
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
 
-def render(environment="canary", overrides=()):
+def render(environment="canary", overrides=(), chart=CHART):
     values = (["values-self-hosted-ci.yaml"] if environment is None else
               ["values-managed-common.yaml", f"values-managed-{environment}.yaml"])
-    command = ["helm", "template", "tailnet-validation", str(CHART)]
+    command = ["helm", "template", "tailnet-validation", str(chart)]
     for value in (*values, "values-ci.yaml"):
-        command.extend(["-f", str(CHART / value)])
+        command.extend(["-f", str(chart / value)])
     for override in overrides:
         command.extend(["--set", override])
     return run(*command)
@@ -140,6 +141,31 @@ class ClickHouseTailnetTests(unittest.TestCase):
         self.assertIn("mountPath: /etc/clickhouse-keeper/keeper.d/tuist-zz-tls-revert.xml\n              subPath: keeper.xml", serve)
         for kind_name in ("name: tailnet-validation-tuist-clickhouse-tls-revert\n  labels", "name: tailnet-validation-tuist-server-overrides\n  labels"):
             self.assertNotIn(kind_name, use)
+
+    def test_keeper_image_tag_rolls_only_the_keepers(self):
+        # The replicas' config checksum hashes the managed values. A Keeper-only
+        # pin that reached it restarted the replicas in the same deploy as the
+        # Keepers, which a pin exists to avoid. Generated passwords are fixed
+        # so two renders differ only where the values do.
+        with tempfile.TemporaryDirectory() as directory:
+            chart = Path(directory) / "tuist"
+            shutil.copytree(CHART, chart)
+            for template in (chart / "templates").glob("*"):
+                if template.is_file():
+                    template.write_text(re.sub(r"randAlphaNum \d+", '"fixed"', template.read_text()))
+            for environment in ("staging", "production"):
+                with self.subTest(environment=environment):
+                    # What restarts a pod: its checksums and its images.
+                    def rollout(overrides=()):
+                        output = render(environment, overrides, chart)
+                        return re.findall(r"^ *(?:checksum/[\w-]+|image):.*$", output, re.M)
+
+                    before = rollout()
+                    after = rollout(["clickhouse.managed.keeper.imageTag=99.9.9.9"])
+                    changed = [(a, b) for a, b in zip(before, after) if a != b]
+                    self.assertEqual(len(before), len(after))
+                    self.assertEqual(len(changed), 1, changed)
+                    self.assertIn("clickhouse/clickhouse-server:99.9.9.9", changed[0][1])
 
     def test_disabled_tailnet_and_self_hosted_defaults_have_no_tailnet_service(self):
         self.assertFalse(tailnet_service(render(overrides=["clickhouse.managed.tailscale.enabled=false"])))

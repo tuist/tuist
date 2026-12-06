@@ -658,7 +658,12 @@ spec:
         # reason `replicas` is omitted. A replica added later is therefore in
         # its peers' `default` cluster only from their next restart, while it
         # sees all of them from its first start.
-        checksum/config: {{ printf "%s|%s|%s|%s|%s|%s" (omit $m "replicas" "persistence" "tls" | toYaml) $password (include "tuist.clickhouseManagedUsersXml" (dict "password" $password "backup" $m.backup)) $interserverPassword (include "tuist.clickhouseManagedClusterXml" (dict "name" $chName "namespace" .Release.Namespace "replicas" 0 "securePort" (ternary $m.tls.nativePort 0 (eq (include "tuist.clickhouseTLSUsed" .) "true")))) (include "tuist.clickhouseManagedConfigFiles" .) | sha256sum | trunc 32 }}
+        #
+        # `keeper.imageTag` is hashed as empty: it rolls only the Keepers, and
+        # an upgrade sets it precisely so the replicas do not restart with
+        # them. Hashing it as empty, not omitting it, keeps the checksum that
+        # running replicas already carry.
+        checksum/config: {{ printf "%s|%s|%s|%s|%s|%s" (merge (dict "keeper" (set (deepCopy $m.keeper) "imageTag" "")) (omit $m "replicas" "persistence" "tls" "keeper") | toYaml) $password (include "tuist.clickhouseManagedUsersXml" (dict "password" $password "backup" $m.backup)) $interserverPassword (include "tuist.clickhouseManagedClusterXml" (dict "name" $chName "namespace" .Release.Namespace "replicas" 0 "securePort" (ternary $m.tls.nativePort 0 (eq (include "tuist.clickhouseTLSUsed" .) "true")))) (include "tuist.clickhouseManagedConfigFiles" .) | sha256sum | trunc 32 }}
     spec:
       nodeSelector:
         node.cluster.x-k8s.io/pool: {{ $m.nodePool }}
