@@ -3331,32 +3331,20 @@ defmodule Tuist.Tests do
     base_query =
       case state_filter_mode do
         :joined ->
-          from(test_case in TestCase,
-            hints: ["FINAL"],
-            left_join: test_case_state in subquery(test_case_states_subquery(project_id)),
-            as: :test_case_state,
-            on: test_case.id == test_case_state.test_case_id,
-            where: test_case.project_id == ^project_id
-          )
-
-        :preloaded ->
-          from(test_case in TestCase,
-            hints: ["FINAL"],
-            where: test_case.project_id == ^project_id
-          )
-      end
-
-    base_query =
-      case state_filter_mode do
-        :joined ->
-          Enum.reduce(control_plane_filters, base_query, &apply_joined_control_plane_filter/2)
-
-        :preloaded ->
-          apply_preloaded_control_plane_filters(
+          Enum.reduce(
             control_plane_filters,
-            base_query,
-            resolved_states
+            from(test_case in TestCase,
+              hints: ["FINAL"],
+              left_join: test_case_state in subquery(test_case_states_subquery(project_id)),
+              as: :test_case_state,
+              on: test_case.id == test_case_state.test_case_id,
+              where: test_case.project_id == ^project_id
+            ),
+            &apply_joined_control_plane_filter/2
           )
+
+        :preloaded ->
+          preloaded_base_query(project_id, control_plane_filters, resolved_states)
       end
 
     base_query =
@@ -3388,7 +3376,9 @@ defmodule Tuist.Tests do
     # The duration join is added after the count: the count only needs the
     # filtered `test_cases` rows, and the aggregate scan behind the join would
     # be pure overhead there.
-    total_count = test_cases_count(base_query, flop, query_settings)
+    count_page = fn query, query_opts ->
+      run_test_cases_page(query, flop, query_opts, fn -> test_cases_count(base_query, flop, query_settings) end)
+    end
 
     # Ordering by a duration statistic has to rank every candidate row, so
     # those requests keep the join. Every other request selects the page from
@@ -3409,11 +3399,7 @@ defmodule Tuist.Tests do
           base_query
           |> select_resolved_test_case_state()
           |> select_durations(project_id, joined_duration_fields, is_ci)
-          |> Tuist.ClickHouseFlop.run(flop,
-            for: TestCase,
-            count: total_count,
-            query_opts: [settings: query_settings]
-          )
+          |> count_page.(settings: query_settings)
 
         {select_page_durations(test_cases, project_id, page_duration_fields, is_ci), meta}
 
@@ -3421,11 +3407,7 @@ defmodule Tuist.Tests do
         {test_cases, meta} =
           base_query
           |> select_durations(project_id, joined_duration_fields, is_ci)
-          |> Tuist.ClickHouseFlop.run(flop,
-            for: TestCase,
-            count: total_count,
-            query_opts: [settings: page_query_settings(joined_duration_fields)]
-          )
+          |> count_page.(settings: page_query_settings(joined_duration_fields))
 
         test_cases = select_page_durations(test_cases, project_id, page_duration_fields, is_ci)
 
@@ -3441,6 +3423,26 @@ defmodule Tuist.Tests do
         {test_cases, meta}
     end
   end
+
+  # A page shorter than the page size is the last one, so the rows before it
+  # and on it are the total and the count query can be skipped. Most API
+  # callers fetch a single short page, such as the CLI's quarantined tests.
+  defp run_test_cases_page(query, flop, query_opts, count_fun) do
+    test_cases = Tuist.ClickHouseFlop.all(query, flop, for: TestCase, query_opts: query_opts)
+    total_count = short_page_total_count(flop, test_cases) || count_fun.()
+
+    {test_cases, Tuist.ClickHouseFlop.meta(query, flop, for: TestCase, count: total_count)}
+  end
+
+  defp short_page_total_count(%Flop{first: nil, last: nil} = flop, test_cases) do
+    limit = flop.page_size || flop.limit
+    offset = if flop.page, do: (flop.page - 1) * flop.page_size, else: flop.offset || 0
+    count = length(test_cases)
+
+    if is_integer(limit) and count < limit and (count > 0 or offset == 0), do: offset + count
+  end
+
+  defp short_page_total_count(_flop, _test_cases), do: nil
 
   defp page_query_settings([]), do: []
   defp page_query_settings(_joined_duration_fields), do: @duration_join_settings
@@ -3656,7 +3658,7 @@ defmodule Tuist.Tests do
   # dashboard's option filter, `:==` / `:in` from the API's `state` and
   # `quarantined` params. Anything else matches nothing rather than silently
   # degrading to equality, which would invert the meaning of a negated filter.
-  defp apply_preloaded_control_plane_filters(filters, query, resolved_states) do
+  defp preloaded_base_query(project_id, filters, resolved_states) do
     case control_plane_filter_matchers(filters) do
       {:ok, matchers} ->
         matcher = fn state -> Enum.all?(matchers, & &1.(state)) end
@@ -3671,10 +3673,10 @@ defmodule Tuist.Tests do
             end
           end)
 
-        apply_resolved_state_ids(query, default_matches?, matching_ids, non_matching_ids)
+        resolved_state_ids_query(project_id, default_matches?, matching_ids, non_matching_ids)
 
       :error ->
-        where(query, false)
+        where(final_test_cases_query(project_id), false)
     end
   end
 
@@ -3721,28 +3723,50 @@ defmodule Tuist.Tests do
     end
   end
 
-  defp apply_resolved_state_ids(query, true, _matching_ids, []), do: query
+  defp final_test_cases_query(project_id) do
+    from(test_case in TestCase, hints: ["FINAL"], where: test_case.project_id == ^project_id)
+  end
 
-  defp apply_resolved_state_ids(query, true, _matching_ids, non_matching_ids) do
+  defp resolved_state_ids_query(project_id, true, _matching_ids, []), do: final_test_cases_query(project_id)
+
+  defp resolved_state_ids_query(project_id, true, _matching_ids, non_matching_ids) do
     condition =
       non_matching_ids
       |> Enum.chunk_every(@uuid_lookup_batch_size)
       |> Enum.map(fn ids -> dynamic([test_case], test_case.id not in ^ids) end)
       |> Enum.reduce(fn condition, acc -> dynamic(^acc and ^condition) end)
 
-    where(query, ^condition)
+    where(final_test_cases_query(project_id), ^condition)
   end
 
-  defp apply_resolved_state_ids(query, false, [], _non_matching_ids), do: where(query, false)
+  defp resolved_state_ids_query(project_id, false, [], _non_matching_ids),
+    do: where(final_test_cases_query(project_id), false)
 
-  defp apply_resolved_state_ids(query, false, matching_ids, _non_matching_ids) do
+  # A list of ids hits a granule in nearly every part of the project, so the
+  # `idx_id` bloom filter cannot narrow the scan, and `FINAL` then merges every
+  # column of the project's whole range to keep a handful of rows. Instead,
+  # find each id's latest version from the narrow `(id, inserted_at)` columns
+  # and read the other columns only for those rows. `FINAL` keeps the same
+  # version, so filters and ordering applied on top see the same rows.
+  defp resolved_state_ids_query(project_id, false, matching_ids, _non_matching_ids) do
     condition =
       matching_ids
       |> Enum.chunk_every(@uuid_lookup_batch_size)
       |> Enum.map(fn ids -> dynamic([test_case], test_case.id in ^ids) end)
       |> Enum.reduce(fn condition, acc -> dynamic(^acc or ^condition) end)
 
-    where(query, ^condition)
+    latest_versions =
+      from(test_case in TestCase,
+        where: test_case.project_id == ^project_id,
+        where: ^condition,
+        group_by: test_case.id,
+        select: %{id: test_case.id, latest_inserted_at: max(test_case.inserted_at)}
+      )
+
+    from(test_case in TestCase,
+      where: test_case.project_id == ^project_id,
+      where: fragment("(?, ?) IN ?", test_case.id, test_case.inserted_at, subquery(latest_versions))
+    )
   end
 
   defp apply_joined_control_plane_filter(filter, query) do
