@@ -126,9 +126,9 @@ defmodule TuistEx.Analytics.TestSelectionTest do
     git!(dir, ["rev-parse", "HEAD"])
   end
 
-  # A server answering the baseline request with `baseline` (a response or a
-  # function of the request body) and the runs request with `run`, telling
-  # the test what it was asked.
+  # A server without the files endpoints, answering the baseline request with
+  # `baseline` (a response or a function of the request body) and the runs
+  # request with `run`, telling the test what it was asked.
   defp server(baseline, run) do
     test_pid = self()
 
@@ -136,6 +136,7 @@ defmodule TuistEx.Analytics.TestSelectionTest do
       send(test_pid, {:request, suffix, body})
 
       case suffix do
+        "/tests/git-history/files/missing" -> {:error, {:http, 404, %{}}}
         "/tests/selective-testing/coverage/baseline" when is_function(baseline) -> baseline.(body)
         "/tests/selective-testing/coverage/baseline" -> baseline
         "/tests/selective-testing/coverage/runs" -> run
@@ -145,7 +146,16 @@ defmodule TuistEx.Analytics.TestSelectionTest do
 
   defp decide(context, request, environment \\ %{}, options \\ []) do
     head = context[:head] || git!(context.repo, ["rev-parse", "HEAD"])
-    environment = Map.merge(%{"GIT_COMMIT" => head, "GIT_BRANCH" => "feature"}, environment)
+
+    environment =
+      Map.merge(
+        %{
+          "GIT_COMMIT" => head,
+          "GIT_BRANCH" => "feature",
+          "GIT_REMOTE_URL" => "https://github.com/tuist/shop"
+        },
+        environment
+      )
 
     TestSelection.decide(
       context.index,
@@ -165,6 +175,12 @@ defmodule TuistEx.Analytics.TestSelectionTest do
     after
       0 -> []
     end
+  end
+
+  # What a server without the files endpoints was asked, after them.
+  defp legacy_requests do
+    assert [{"missing", _} | rest] = requests()
+    rest
   end
 
   describe "decide/2" do
@@ -228,7 +244,7 @@ defmodule TuistEx.Analytics.TestSelectionTest do
       assert [{"runs", %{resolve_baseline: true}}] = requests()
     end
 
-    test "sends its own diff from the baseline the server resolved when the server can't diff the stored files",
+    test "runs everything when the server can't diff the stored files, sending no diff",
          context do
       write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def total, do: 3\nend\n")
       head = commit!(context.repo, "change")
@@ -237,57 +253,61 @@ defmodule TuistEx.Analytics.TestSelectionTest do
       request = fn :post, suffix, body, _options ->
         send(test_pid, {:request, suffix, body})
 
-        case {suffix, body} do
-          {"/tests/git-history/files/missing", _} ->
+        case suffix do
+          "/tests/git-history/files/missing" ->
             {:ok, %{"missing" => []}}
 
-          {"/tests/selective-testing/coverage/runs", %{resolve_baseline: true}} ->
-            {:error,
-             {:http, 409, %{"reason" => "diff_required", "baseline_sha" => context.baseline}}}
-
-          {"/tests/selective-testing/coverage/runs", _} ->
-            {:ok, %{"id" => "run-1", "outcome" => "selected", "skipped_tests" => []}}
+          "/tests/selective-testing/coverage/runs" ->
+            {:ok, %{"id" => "run-1", "outcome" => "fallback", "reason" => "diff_unavailable"}}
         end
       end
 
-      assert {:selected, %{run_id: "run-1"}} =
-               decide(Map.put(context, :head, head), request, %{
-                 "GIT_REMOTE_URL" => "https://github.com/tuist/shop"
-               })
+      assert {:fallback, %{run_id: "run-1", reason: "diff_unavailable", files_stored: ^head}} =
+               decide(Map.put(context, :head, head), request)
 
-      assert [{"missing", _}, {"runs", %{resolve_baseline: true}}, {"runs", run}] = requests()
-      assert run.baseline_sha == context.baseline
-      assert [%{path: "app/lib/cart.ex"}] = run.changed_files
-      refute Map.has_key?(run, :resolve_baseline)
+      assert [{"missing", _}, {"runs", run}] = requests()
+      assert %{resolve_baseline: true} = run
+      refute Map.has_key?(run, :fallback_reason)
+      refute Map.has_key?(run, :changed_files)
     end
 
-    test "diffs itself while the server is still writing the checkout's files", context do
+    test "says why the checkout's files weren't stored, and lets the server fall back", context do
       write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def total, do: 4\nend\n")
       head = commit!(context.repo, "change")
       test_pid = self()
 
-      request = fn :post, suffix, body, _options ->
-        send(test_pid, {:request, suffix, body})
+      request = fn files ->
+        fn :post, suffix, body, _options ->
+          send(test_pid, {:request, suffix, body})
 
-        case suffix do
-          "/tests/git-history/files/missing" ->
-            {:ok, %{"missing" => [], "pending" => [head]}}
+          case suffix do
+            "/tests/git-history/files/missing" ->
+              files
 
-          "/tests/selective-testing/coverage/baseline" ->
-            {:ok, %{"baseline_sha" => context.baseline}}
-
-          "/tests/selective-testing/coverage/runs" ->
-            {:ok, %{"id" => "run-1", "outcome" => "selected", "skipped_tests" => []}}
+            "/tests/selective-testing/coverage/runs" ->
+              {:ok, %{"id" => "run", "outcome" => "fallback", "reason" => body.fallback_reason}}
+          end
         end
       end
 
-      assert {:selected, details} =
-               decide(Map.put(context, :head, head), request, %{
-                 "GIT_REMOTE_URL" => "https://github.com/tuist/shop"
-               })
+      for {reason, environment, files} <- [
+            # Still being written.
+            {"commit_files_pending", %{}, {:ok, %{"missing" => [], "pending" => [head]}}},
+            # The upload failed.
+            {"commit_files_unavailable", %{}, {:error, {:http, 500, %{}}}},
+            # No remote URL to name the repository by: nothing is uploaded.
+            {"commit_files_unavailable", %{"GIT_REMOTE_URL" => nil}, nil}
+          ] do
+        assert {:fallback, %{reason: ^reason} = details} =
+                 decide(Map.put(context, :head, head), request.(files), environment)
 
-      refute Map.has_key?(details, :files_stored)
-      assert [{"missing", _}, {"baseline", _}, {"runs", %{baseline_sha: _}}] = requests()
+        refute Map.has_key?(details, :files_stored)
+
+        assert [{"runs", run}] = Enum.reject(requests(), &match?({"missing", _}, &1))
+        assert %{resolve_baseline: true} = run
+        assert run.fallback_reason == reason
+        refute Map.has_key?(run, :changed_files)
+      end
     end
 
     test "sends a dirty checkout's own changes to a server that resolves the baseline", context do
@@ -389,7 +409,7 @@ defmodule TuistEx.Analytics.TestSelectionTest do
                %{module: "CartTest", suite: "add/2", name: "adds an item"}
              ]
 
-      assert [{"baseline", baseline}, {"runs", body}] = requests()
+      assert [{"baseline", baseline}, {"runs", body}] = legacy_requests()
 
       assert baseline == %{
                build_system: "mix",
@@ -440,7 +460,7 @@ defmodule TuistEx.Analytics.TestSelectionTest do
                  server({:ok, %{"baseline_sha" => context.baseline, "diff_cached" => true}}, run)
                )
 
-      assert [{"baseline", _}, {"runs", body}] = requests()
+      assert [{"baseline", _}, {"runs", body}] = legacy_requests()
       assert body.baseline_sha == context.baseline
       refute Map.has_key?(body, :changed_files)
 
@@ -452,7 +472,7 @@ defmodule TuistEx.Analytics.TestSelectionTest do
         server({:ok, %{"baseline_sha" => context.baseline, "diff_cached" => true}}, run)
       )
 
-      assert [{"baseline", _}, {"runs", body}] = requests()
+      assert [{"baseline", _}, {"runs", body}] = legacy_requests()
       assert body.dirty == true
       assert [%{path: "app/lib/cart.ex", status: "M", dirty: true}] = body.changed_files
     end
@@ -467,7 +487,7 @@ defmodule TuistEx.Analytics.TestSelectionTest do
         server({:ok, %{"baseline_sha" => context.baseline, "diff_cached" => true}}, run)
       )
 
-      assert [{"baseline", _}, {"runs", body}] = requests()
+      assert [{"baseline", _}, {"runs", body}] = legacy_requests()
       assert body.dirty == false
       refute Map.has_key?(body, :changed_files)
     end
@@ -485,7 +505,7 @@ defmodule TuistEx.Analytics.TestSelectionTest do
                  )
                )
 
-      assert [{"baseline", _}, {"runs", body}] = requests()
+      assert [{"baseline", _}, {"runs", body}] = legacy_requests()
       assert body.fallback_reason == "no_baseline"
       refute Map.has_key?(body, :baseline_sha)
       refute Map.has_key?(body, :changed_files)
@@ -506,7 +526,7 @@ defmodule TuistEx.Analytics.TestSelectionTest do
       assert {:fallback, %{reason: "history_unknown"}} =
                decide(context, server(unknown, fallback))
 
-      assert [{"baseline", first_ask}, {"baseline", retry}, {"runs", body}] = requests()
+      assert [{"baseline", first_ask}, {"baseline", retry}, {"runs", body}] = legacy_requests()
       refute Map.has_key?(first_ask, :ancestor_shas)
       ancestors = context.repo |> git!(["rev-list", "HEAD"]) |> String.split("\n") |> tl()
       assert retry.ancestor_shas == ancestors
@@ -526,7 +546,7 @@ defmodule TuistEx.Analytics.TestSelectionTest do
                  server({:ok, %{"baseline_sha" => missing, "diff_cached" => false}}, fallback)
                )
 
-      assert [{"baseline", _}, {"runs", body}] = requests()
+      assert [{"baseline", _}, {"runs", body}] = legacy_requests()
       assert body.fallback_reason == "history_unavailable"
       refute Map.has_key?(body, :baseline_sha)
     end
@@ -573,14 +593,14 @@ defmodule TuistEx.Analytics.TestSelectionTest do
                  )
                )
 
-      assert [{"baseline", _}] = requests()
+      assert [{"baseline", _}] = legacy_requests()
     end
 
     test "a request that fails is a failure, without an impact run", context do
       assert {:failed, {:http, 500, _}} =
                decide(context, server({:error, {:http, 500, %{}}}, nil))
 
-      assert [{"baseline", _}] = requests()
+      assert [{"baseline", _}] = legacy_requests()
 
       assert {:failed, :closed} =
                decide(

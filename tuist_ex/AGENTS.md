@@ -196,9 +196,13 @@ base that changes the fewest paths, or `git ls-tree -r -z` without one, PUT to
 the signed URL, then `files`), falling back to the batched JSON listing of a
 clean checkout only when the server answers 404. Coverage-based selection
 uploads them before deciding and lets the server resolve the baseline and diff
-(`resolve_baseline`) when they're stored (not `pending`, which the server is still
-writing); otherwise, or when the server answers 409 `diff_required` with the baseline
-it resolved, it sends its own diff (asking for the baseline only when it has none). Git's standard error is discarded and nothing here ever fails a run.
+(`resolve_baseline`). When this run's files aren't
+stored (`pending`, which the server is still writing, a failed upload, or no remote
+URL) it still lets the server decide, sending why as `fallback_reason`
+(`commit_files_pending`, `commit_files_unavailable`); a server that then can't diff
+the stored files records a fallback with that reason, or `diff_unavailable`, and
+every test runs. Only against a server whose files endpoints answer 404 does it
+ask for the baseline and send its own diff. Git's standard error is discarded and nothing here ever fails a run.
 Server ingestion and
 dashboard presentation belong in `server/`.
 

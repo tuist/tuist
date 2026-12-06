@@ -77,9 +77,11 @@ defmodule TuistEx.Analytics.TestSelection do
   # A server that stores the checkout's files (they're uploaded first, once
   # per commit, as a diff from a commit it knows) resolves the baseline and
   # diffs it itself: one request, and no diff from the client but a dirty
-  # checkout's own changes. Otherwise, against an older server or when the
-  # files couldn't be stored yet, the client asks for the baseline and sends
-  # its diff, as before.
+  # checkout's own changes. When this run's files couldn't be stored (still
+  # being written, the upload failed, no remote URL), the request says why,
+  # and a server that then can't diff records a fallback with that reason:
+  # every test runs. Only an older server, without the files endpoints, gets
+  # the baseline request and the client's own diff.
   defp do_decide(index, root, checkout, options) do
     environment = options[:environment]
     limits = limits(environment)
@@ -93,6 +95,16 @@ defmodule TuistEx.Analytics.TestSelection do
 
       :legacy ->
         client_diffed(index, root, checkout, context, limits, options)
+
+      reason ->
+        server_resolved(
+          index,
+          root,
+          checkout,
+          context,
+          limits,
+          Keyword.put(options, :fallback_reason, reason)
+        )
     end
   end
 
@@ -123,7 +135,7 @@ defmodule TuistEx.Analytics.TestSelection do
     access = if Env.ci?(environment), do: limits.remote_access, else: :none
 
     with url when url not in [nil, ""] <- Env.without_credentials(remote),
-         status when status in [:known, :written] <-
+         :stored <-
            GitHistory.upload_files(
              root,
              checkout.sha,
@@ -132,12 +144,30 @@ defmodule TuistEx.Analytics.TestSelection do
              parent_shas: checkout.parent_shas,
              limits: %{limits | remote_access: access},
              request: Keyword.get(options, :request, &HTTP.project_request/4)
-           ) do
+           )
+           |> stored() do
       :stored
     else
-      _ -> :legacy
+      :unsupported ->
+        :legacy
+
+      :queued ->
+        "commit_files_pending"
+
+      other ->
+        problem = if other in [nil, ""], do: "the remote URL is unknown", else: inspect(other)
+
+        Report.debug(
+          "tuist analytics: coverage-based test selection could not store the commit's files: " <>
+            problem
+        )
+
+        "commit_files_unavailable"
     end
   end
+
+  defp stored(status) when status in [:known, :written], do: :stored
+  defp stored(status), do: status
 
   defp server_resolved(index, root, checkout, context, limits, options) do
     # A dirty checkout falls back on the server; only its own changes, which
@@ -157,36 +187,26 @@ defmodule TuistEx.Analytics.TestSelection do
 
     index
     |> run_body(root, checkout, context, options)
-    |> Map.merge(%{resolve_baseline: true, dirty: not is_nil(dirty), changed_files: dirty})
+    |> Map.merge(%{
+      resolve_baseline: true,
+      dirty: not is_nil(dirty),
+      changed_files: dirty,
+      # Why the checkout's files weren't stored: what a server that can't
+      # diff the stored files records.
+      fallback_reason: options[:fallback_reason]
+    })
     |> Map.reject(fn {_key, value} -> value in [nil, []] end)
     |> create_run(options)
-    |> case do
-      # The server couldn't diff the stored files (the baseline's aren't
-      # stored, say): the diff from the baseline it resolved, as an older
-      # server would get it.
-      {:diff_required, baseline} ->
-        client_diffed(
-          index,
-          root,
-          checkout,
-          context,
-          limits,
-          options,
-          {:baseline, baseline, false}
-        )
-
-      outcome ->
-        outcome
-    end
   end
 
-  # `known` is a baseline the server already resolved, which spares asking.
-  defp client_diffed(index, root, checkout, context, limits, options, known \\ nil) do
+  # Against a server without the files endpoints: the baseline request,
+  # then the client's own diff from it.
+  defp client_diffed(index, root, checkout, context, limits, options) do
     environment = options[:environment]
     refs = deepening_refs(environment)
 
     {baseline, ancestors, refs} =
-      case known || resolve_baseline(checkout, [], context, options) do
+      case resolve_baseline(checkout, [], context, options) do
         {:unavailable, "history_unknown"} ->
           Git.deepen_once(root, refs, limits)
           ancestors = Git.ancestor_shas(root, @ancestor_limit)
@@ -355,10 +375,6 @@ defmodule TuistEx.Analytics.TestSelection do
                do: entry(module, entry)
              )
          }}
-
-      {:error, {:http, 409, %{"reason" => "diff_required", "baseline_sha" => baseline}}}
-      when is_binary(baseline) ->
-        {:diff_required, baseline}
 
       # An outcome this client doesn't know runs everything, as a fallback.
       # The tracked files the checkout changed, which the server doesn't
