@@ -333,12 +333,20 @@ defmodule TuistEx.Analytics.TestSelectionTest do
       assert output(fallback) =~
                "not applied: dirty_checkout (app/lib/cart.ex), so every test runs."
 
-      assert [
-               {"missing", _},
-               {"runs", %{dirty: true, resolve_baseline: true, changed_files: files}}
-             ] = requests()
+      assert [{"missing", _}, {"runs", %{dirty: true, resolve_baseline: true} = body}] =
+               requests()
 
-      assert [%{path: "app/lib/cart.ex", status: "M", dirty: true}] = files
+      # No diff: every uncommitted file, with HEAD's blob, which the server
+      # lays over the committed diff and keeps so the run can be a baseline.
+      refute Map.has_key?(body, :changed_files)
+      assert %{uncommitted_files: [uncommitted]} = body
+
+      assert uncommitted == %{
+               path: "app/lib/cart.ex",
+               status: "M",
+               blob: git!(context.repo, ["hash-object", "app/lib/cart.ex"]),
+               head_blob: git!(context.repo, ["rev-parse", "HEAD:app/lib/cart.ex"])
+             }
     end
 
     test "asks for the baseline and sends its diff to a server that can't store the checkout's files",
@@ -509,6 +517,22 @@ defmodule TuistEx.Analytics.TestSelectionTest do
       assert body.fallback_reason == "no_baseline"
       refute Map.has_key?(body, :baseline_sha)
       refute Map.has_key?(body, :changed_files)
+      refute Map.has_key?(body, :uncommitted_files)
+
+      # A dirty checkout says so without a baseline too, so its run can be the first one.
+      write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def wip, do: 0\nend\n")
+
+      decide(
+        context,
+        server(
+          {:ok, %{"baseline_sha" => nil, "reason" => "no_baseline", "diff_cached" => false}},
+          fallback
+        )
+      )
+
+      assert [{"baseline", _}, {"runs", body}] = legacy_requests()
+      assert body.dirty == true
+      assert [%{path: "app/lib/cart.ex", status: "M"}] = body.uncommitted_files
     end
 
     test "asks again with the checkout's ancestors when the server's history doesn't reach it",

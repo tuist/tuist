@@ -776,6 +776,35 @@ defmodule TuistEx.Git do
   end
 
   @doc """
+  Every tracked file the working tree (or the index) changed against HEAD, in
+  path order, as `%{path, status, blob, head_blob}`: `blob` the working tree's
+  (nil when deleted) and `head_blob` HEAD's (nil when added). Unlike
+  `changed_files/4` it keeps a change whatever the baseline holds, so the
+  server can lay a dirty baseline's files over later diffs. Untracked files
+  are left out, as `dirty?/1` leaves them out. `:error` when Git fails.
+  """
+  def uncommitted_files(dir) do
+    with {:ok, output} <-
+           capture(dir, ~w(diff --raw -z --no-renames --no-abbrev --ignore-submodules=dirty HEAD)) do
+      changes = parse_raw_diff(output)
+
+      hashed =
+        hash_objects(
+          dir,
+          for(%{status: status, dst: nil, path: path} <- changes, status != "D", do: path)
+        )
+
+      {:ok,
+       changes
+       |> Enum.map(fn change ->
+         blob = if change.status != "D", do: change.dst || Map.get(hashed, change.path)
+         %{path: change.path, status: change.status, blob: blob, head_blob: change.src}
+       end)
+       |> Enum.sort_by(& &1.path)}
+    end
+  end
+
+  @doc """
   The entries of `git diff --raw -z --no-renames --no-abbrev`:
   `:<src mode> <dst mode> <src> <dst> <status>`, then the path, NUL-separated.
   An all-zero blob is none.

@@ -90,7 +90,7 @@ defmodule TuistEx.Analytics.TestSelection do
     case upload_checkout(root, checkout, limits, options) do
       :stored ->
         index
-        |> server_resolved(root, checkout, context, limits, options)
+        |> server_resolved(root, checkout, context, options)
         |> files_stored(checkout.sha)
 
       :legacy ->
@@ -102,7 +102,6 @@ defmodule TuistEx.Analytics.TestSelection do
           root,
           checkout,
           context,
-          limits,
           Keyword.put(options, :fallback_reason, reason)
         )
     end
@@ -169,28 +168,14 @@ defmodule TuistEx.Analytics.TestSelection do
   defp stored(status) when status in [:known, :written], do: :stored
   defp stored(status), do: status
 
-  defp server_resolved(index, root, checkout, context, limits, options) do
-    # A dirty checkout falls back on the server; only its own changes, which
-    # the run keeps, are sent.
-    dirty =
-      if Git.dirty?(root) do
-        case Git.changed_files(root, "HEAD", [], limits) do
-          {:ok, %{files: files}} ->
-            for file <- files,
-                file.dirty,
-                do: %{path: file.path, status: file.status, blob: file.blob, dirty: true}
-
-          _ ->
-            []
-        end
-      end
-
+  defp server_resolved(index, root, checkout, context, options) do
+    # No diff: the server takes the committed one from the stored files and
+    # lays a dirty checkout's `uncommitted_files` (`run_body/5`) over it.
     index
     |> run_body(root, checkout, context, options)
     |> Map.merge(%{
       resolve_baseline: true,
-      dirty: not is_nil(dirty),
-      changed_files: dirty,
+      dirty: Git.dirty?(root),
       # Why the checkout's files weren't stored: what a server that can't
       # diff the stored files records.
       fallback_reason: options[:fallback_reason]
@@ -263,7 +248,29 @@ defmodule TuistEx.Analytics.TestSelection do
       mix: context
     }
 
+    body = Map.merge(body, uncommitted(root))
     if body.head_sha == checkout.sha, do: body, else: Map.put(body, :commit_sha, checkout.sha)
+  end
+
+  # A dirty checkout says so on every run, fallbacks included, with every file
+  # it changed against HEAD and HEAD's blob of each, so the run can be a
+  # baseline later checkouts are compared with.
+  defp uncommitted(root) do
+    with true <- Git.dirty?(root),
+         {:ok, [_ | _] = files} <- Git.uncommitted_files(root) do
+      %{
+        dirty: true,
+        uncommitted_files:
+          Enum.map(
+            files,
+            &(&1
+              |> Map.take([:path, :status, :blob, :head_blob])
+              |> Map.reject(fn {_k, v} -> is_nil(v) end))
+          )
+      }
+    else
+      _ -> %{}
+    end
   end
 
   defp context(options) do
@@ -378,14 +385,19 @@ defmodule TuistEx.Analytics.TestSelection do
 
       # An outcome this client doesn't know runs everything, as a fallback.
       # The tracked files the checkout changed, which the server doesn't
-      # echo back, are kept so a `dirty_checkout` names what made it dirty.
+      # echo back, are kept so a `dirty_checkout` (an older server's) names
+      # what made it dirty.
       {:ok, %{"id" => id} = run} when is_binary(id) ->
         {:fallback,
          %{
            run_id: id,
            reason: run["reason"],
            matched_path: run["matched_path"],
-           dirty_paths: for(%{dirty: true, path: path} <- body[:changed_files] || [], do: path)
+           dirty_paths:
+             Enum.uniq(
+               for(%{dirty: true, path: path} <- body[:changed_files] || [], do: path) ++
+                 for(%{path: path} <- body[:uncommitted_files] || [], do: path)
+             )
          }}
 
       {:ok, other} ->
