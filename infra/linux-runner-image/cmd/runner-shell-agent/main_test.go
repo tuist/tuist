@@ -51,3 +51,16 @@ func TestPromptHostSanitizesConfiguredValue(t *testing.T) {
 		t.Fatalf("promptHost() = %q, want runnerrm-rf", got)
 	}
 }
+
+func TestDiscoveryURLPrefersTheDispatchTLSURL(t *testing.T) {
+	t.Setenv("TUIST_RUNNER_SHELL_DISCOVERY_URL", "")
+	t.Setenv("TUIST_RUNNER_DISPATCH_URL", "http://server:80/api/internal/runners/dispatch")
+	t.Setenv("TUIST_RUNNER_DISPATCH_TLS_URL", "https://server/api/internal/runners/dispatch")
+	if got, _ := discoveryURL(); got != "https://server/api/internal/runners/interactive/shell/sessions" {
+		t.Fatalf("with a TLS URL: %q", got)
+	}
+	t.Setenv("TUIST_RUNNER_DISPATCH_TLS_URL", "")
+	if got, _ := discoveryURL(); got != "http://server:80/api/internal/runners/interactive/shell/sessions" {
+		t.Fatalf("without a TLS URL: %q", got)
+	}
+}
