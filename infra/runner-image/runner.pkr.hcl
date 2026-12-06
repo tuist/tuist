@@ -838,12 +838,12 @@ build {
       "echo 'admin' | sudo -S install -m 0755 /tmp/logd-watchdog.sh /opt/tuist/logd-watchdog.sh",
       "echo 'admin' | sudo -S install -m 0755 /tmp/runner-shell-agent /opt/tuist/runner-shell-agent",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tart-guest-agent /opt/tuist/tart-guest-agent",
-      "echo 'admin' | sudo -S install -m 0755 /tmp/guest-rpc-exec.sh /opt/tuist/guest-rpc-exec.sh",
-      # Start RPC as runner at system boot, without waiting for desktop login.
-      # Clipboard/display integration still belongs to the GUI session.
-      "echo 'admin' | sudo -S install -m 0644 -o root -g wheel /tmp/dev.tuist.guest-rpc-agent.plist /Library/LaunchDaemons/dev.tuist.guest-rpc-agent.plist",
       "echo 'admin' | sudo -S /usr/libexec/PlistBuddy -c 'Set :ProgramArguments:0 /opt/tuist/tart-guest-agent' /Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist",
-      "echo 'admin' | sudo -S /usr/libexec/PlistBuddy -c 'Set :ProgramArguments:1 --run-vdagent' /Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist",
+      # Start RPC as runner at system boot, without waiting for desktop login.
+      # Clipboard/display integration still belongs to the GUI session. macOS 27
+      # guests accept RPC from the daemon but never finish a command, so they
+      # keep the base's GUI LaunchAgent RPC (see AGENTS.md).
+      "if [ \"$(sw_vers -productVersion | cut -d. -f1)\" -lt 27 ]; then echo 'admin' | sudo -S install -m 0755 /tmp/guest-rpc-exec.sh /opt/tuist/guest-rpc-exec.sh && echo 'admin' | sudo -S install -m 0644 -o root -g wheel /tmp/dev.tuist.guest-rpc-agent.plist /Library/LaunchDaemons/dev.tuist.guest-rpc-agent.plist && echo 'admin' | sudo -S /usr/libexec/PlistBuddy -c 'Set :ProgramArguments:1 --run-vdagent' /Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist; fi",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tuist-cache-volume /usr/local/bin/tuist-cache-volume",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tuist-runner-cache /usr/local/bin/tuist-runner-cache",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tuist-gitlab-runner /opt/tuist/tuist-gitlab-runner",
@@ -1021,7 +1021,8 @@ build {
           assert result.stdout.strip() == 'runner', result.stdout
           break
       print(f'Guest RPC ready after {time.monotonic() - started:.2f}s', flush=True)
-      subprocess.run(command + ['/usr/bin/python3', '-c', pathlib.Path(os.environ['TUIST_GUEST_EXEC_TEST']).read_text()], check=True, timeout=60)
+      if subprocess.run(command + ['/bin/test', '-x', '/opt/tuist/guest-rpc-exec.sh'], timeout=30).returncode == 0:
+          subprocess.run(command + ['/usr/bin/python3', '-c', pathlib.Path(os.environ['TUIST_GUEST_EXEC_TEST']).read_text()], check=True, timeout=60)
       subprocess.run(command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && test -s "$shot"'], check=True, timeout=30)
       PY
       SCRIPT
