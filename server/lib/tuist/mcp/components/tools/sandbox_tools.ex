@@ -406,7 +406,8 @@ defmodule Tuist.MCP.Components.Tools.ListSandboxDevices do
   use Tuist.MCP.Tool,
     name: "list_sandbox_devices",
     title: "List Sandbox Devices",
-    read_only_hint: true,
+    # Not read-only: listing resumes a paused sandbox.
+    read_only_hint: false,
     destructive_hint: false,
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:devices)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:devices))
@@ -498,6 +499,8 @@ defmodule Tuist.MCP.Components.Tools.OpenSandboxURL do
     title: "Open URL on Sandbox Device",
     read_only_hint: false,
     destructive_hint: false,
+    # The browser loads any web page, a system Tuist doesn't control.
+    open_world_hint: true,
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:open_url)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:open_url))
 
@@ -532,7 +535,8 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxDeviceUI do
   use Tuist.MCP.Tool,
     name: "get_sandbox_device_ui",
     title: "Get Sandbox Device UI",
-    read_only_hint: true,
+    # Not read-only: reading the UI resumes a paused sandbox.
+    read_only_hint: false,
     destructive_hint: false,
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:device_ui)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:device_ui))
@@ -550,7 +554,8 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxScreenshot do
   use Tuist.MCP.Tool,
     name: "get_sandbox_screenshot",
     title: "Get Sandbox Screenshot",
-    read_only_hint: true,
+    # Not read-only: capturing resumes a paused sandbox.
+    read_only_hint: false,
     destructive_hint: false,
     schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:screenshot)),
     output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:screenshot))
