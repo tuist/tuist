@@ -26,7 +26,9 @@ config :tuist, :pulse,
   account_id:
     if(System.get_env("TUIST_PULSE_ACCOUNT_ID"), do: String.to_integer(System.fetch_env!("TUIST_PULSE_ACCOUNT_ID"))),
   base_url: System.get_env("TUIST_PULSE_URL"),
-  token: System.get_env("TUIST_PULSE_TOKEN")
+  token: System.get_env("TUIST_PULSE_TOKEN"),
+  # The Pulse CA while TLS to Pulse is on (TuistCommon.PulseTLS), else nil.
+  cacerts: TuistCommon.PulseTLS.cacerts(System.get_env())
 
 # The symptoms evaluator, whose symptom log the server mirrors and which reads
 # human state back. Leave unset outside the Tuist deployment.
@@ -685,7 +687,10 @@ if Tuist.Environment.error_tracking_enabled?() do
   end
 
   if pulse_dsn = Tuist.Environment.sentry_pulse_dsn(secrets) do
-    config :tuist_common, sentry_pulse_dsn: pulse_dsn
+    {pulse_dsn, transport_opts} =
+      TuistCommon.PulseTLS.endpoint(pulse_dsn, TuistCommon.PulseTLS.cacerts(System.get_env()))
+
+    config :tuist_common, sentry_pulse_dsn: pulse_dsn, sentry_pulse_transport_opts: transport_opts
   end
 end
 
