@@ -916,6 +916,8 @@ struct ProfileView: View {
 struct AppPreferencesSections: View {
     let client: AppClient
     let updater: PreviewUpdater
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
     var body: some View {
         Section {
@@ -927,10 +929,8 @@ struct AppPreferencesSections: View {
             NotificationsSection(client: client)
         }
         Section {
-            LabeledContent(
-                "App version",
-                value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-            )
+            // Previews share one version; the build number tells them apart.
+            LabeledContent("App version", value: "\(Self.version) (\(Self.build))")
             PreviewUpdateRow(updater: updater)
         }
     }
