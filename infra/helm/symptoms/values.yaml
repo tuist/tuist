@@ -110,7 +110,11 @@ postgresql:
   # Two instances so a node drain can evict the primary (see the comment on
   # postgresql.instances in ../tuist-ops/values.yaml).
   instances: 2
-  storageSize: 20Gi
+  # Sized for retention: Symptoms keeps 35 days of stream windows, root
+  # scores and version counts (Symptoms.Calibrate.retention/1). Staging writes
+  # about 0.45 GB a day, about 16 GB at 35 days, which leaves 20Gi too little
+  # room for WAL and index builds. Production overrides this.
+  storageSize: 40Gi
   storageClass: ""
   database: symptoms
   owner: symptoms
