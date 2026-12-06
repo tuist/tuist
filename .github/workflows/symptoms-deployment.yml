@@ -275,6 +275,28 @@ jobs:
           fi
           echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
           echo "Deploying image tag $IMAGE_TAG to $NAMESPACE"
+      - name: Recover an interrupted Helm release
+        # A run cancelled during `helm upgrade` leaves the release pending, and
+        # every later deploy then fails with "another operation is in
+        # progress" (production, 2026-12-06). Drop only the pending revision's
+        # record so the last deployed revision is current again; the upgrade
+        # below owns the rollout. `helm rollback` would re-apply the old
+        # manifest, which CNPG refuses after a volume was grown.
+        run: |
+          set -euo pipefail
+          status="$(helm status "$HELM_RELEASE_NAME" -n "$NAMESPACE" 2>/dev/null | awk '/^STATUS:/ { print $2 }' || true)"
+          case "$status" in
+            pending-install|pending-upgrade|pending-rollback)
+              helm history "$HELM_RELEASE_NAME" -n "$NAMESPACE" --max 20
+              revision="$(helm status "$HELM_RELEASE_NAME" -n "$NAMESPACE" -o json | jq -r .version)"
+              echo "Release $HELM_RELEASE_NAME revision $revision is $status; deleting its record."
+              kubectl -n "$NAMESPACE" delete secret "sh.helm.release.v1.$HELM_RELEASE_NAME.v$revision"
+              helm status "$HELM_RELEASE_NAME" -n "$NAMESPACE" | awk '/^(STATUS|REVISION):/'
+              ;;
+            *)
+              echo "Release $HELM_RELEASE_NAME status is ${status:-not-installed}; no recovery needed."
+              ;;
+          esac
       - name: helm upgrade --install
         run: |
           helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \

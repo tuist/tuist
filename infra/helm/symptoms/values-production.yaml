@@ -21,6 +21,9 @@ service:
     hostname: symptoms-production
 
 postgresql:
+  # 20Gi filled on 2026-12-04 and stopped the primary ("no free disk space
+  # for WALs"). CNPG grows the volumes in place (resizeInUseVolumes).
+  storageSize: 40Gi
   backup:
     destinationPath: s3://tuist-prod-pg-backups/symptoms
 
