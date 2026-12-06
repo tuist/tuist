@@ -464,6 +464,7 @@ chart value or 1Password field.
 | `SYMPTOMS_STATE_URL`, `SYMPTOMS_STATE_TOKEN_PATH` | The Tuist server (state read-back) |
 | `SYMPTOMS_PULSE_URL`, `SYMPTOMS_PULSE_USER`, `SYMPTOMS_PULSE_TOKEN` | Pulse reads (default user `symptoms`, read-only). The evaluator never writes to Pulse |
 | `SYMPTOMS_PROMETHEUS_URL`, `SYMPTOMS_PROMETHEUS_USER`, `SYMPTOMS_PROMETHEUS_TOKEN` | Pulse's Prometheus-compatible API (`/v1/prometheus`, database `public`), using the same read-only identity for metrics and probes |
+| `SYMPTOMS_PULSE_CA_CERT_PEM`, `SYMPTOMS_PULSE_TLS_OVERRIDE` | TLS to Pulse: with the CA, both Pulse URLs move from `http://` to `https://` and verify Pulse against it only; `off` keeps plaintext |
 
 `KubernetesEvents` uses the in-cluster ServiceAccount. Sources are listed in
 `config :symptoms, :sources` (none in test).
