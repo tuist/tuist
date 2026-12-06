@@ -78,6 +78,7 @@ spec:
           env:
             - name: TUIST_MODE
               value: swift_registry_sync
+            {{- with include "tuist.pulseTLSEnv" (dict "root" . "client" "server") }}{{ . | nindent 12 }}{{ end }}
             {{- if ne .Values.postgresql.mode "cnpg" }}
             {{- if .Values.swiftRegistrySync.managedSecrets }}
             # Managed non-CNPG installs compose DATABASE_URL from the

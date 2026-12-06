@@ -4885,6 +4885,20 @@ observability:
 # every Kura pod through the controller's Secret watch (needs cluster write):
 #   kubectl -n kura patch secret kura-shared-secrets --type=json \
 #     -p '[{"op":"remove","path":"/data/KURA_SENTRY_PULSE_DSN"}]'
+# TLS from this release's Pulse clients to the in-cluster Pulse
+# (infra/helm/pulse `tls.mode`), one switch per client, off by default.
+# `server` covers the web, processor and registry sync pods (TUIST_PULSE_URL
+# and their Sentry copy); `registry` covers the registry's Sentry copy. A
+# client switched on uses https only when the chart finds the Pulse CA: it
+# reads it, with `lookup`, from the cert-manager CertificateRequests in
+# `namespace` and publishes it as ConfigMap `<release>-pulse-ca`. With no CA
+# (`helm template`, CI, a Pulse that does not serve TLS yet) the client stays
+# on http and no ConfigMap is rendered. See README.md, "Pulse TLS".
+pulseTLS:
+  namespace: observability
+  server: false
+  registry: false
+
 sentryPulse:
   user: sentry
   item: PULSE_SENTRY_WRITER

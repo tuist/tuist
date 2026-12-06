@@ -1,0 +1,16 @@
+{{- /*
+The Pulse CA for this release's Pulse clients (pulseTLS in values.yaml), only
+while one of them is switched on and the CA was found (tuist.pulseCABundle):
+it is never rendered empty. Public certificates only.
+*/}}
+{{- if or (include "tuist.pulseTLS" (dict "root" . "client" "server")) (include "tuist.pulseTLS" (dict "root" . "client" "registry")) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "pulse-ca") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+data:
+  ca.crt: |
+    {{- include "tuist.pulseCABundle" . | nindent 4 }}
+{{- end }}

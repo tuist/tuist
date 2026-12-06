@@ -416,6 +416,23 @@ Each step also reverts at runtime, without a deploy, through objects the chart n
 
 To undo a revert, delete what it created (the NetworkPolicies, the revert ConfigMaps, `tuist-tuist-xcresult-processor-clickhouse-tls`, or the shared override key with `kubectl patch ... --type json -p '[{"op":"remove","path":"/data/TUIST_CLICKHOUSE_TLS_OVERRIDE"}]'`) and restart the same workloads. By deploy, the previous mode reverts each step as before: `only` to `use`, `use` to `serve`, `serve` to `off`.
 
+### Pulse (`pulseTLS`)
+
+The in-cluster Pulse serves TLS beside plaintext on its port 4000 once its release runs `tls.mode` serve (infra/helm/pulse). Each Pulse client in this chart has its own switch, off by default: `pulseTLS.server` covers the web, processor and registry sync pods (`TUIST_PULSE_URL` and their Sentry copy), and `pulseTLS.registry` covers the registry's Sentry copy. A client that is on moves its `http://` Pulse URL and DSN to `https://` (`TuistCommon.PulseTLS`) and verifies Pulse against the Pulse CA, and nothing else.
+
+The chart fails closed. It reads the CA with `lookup` from cert-manager's CertificateRequests in `pulseTLS.namespace`, which hold only public certificates, because no deployer may read the pulse release's Secrets. It needs the CA that signed the certificate Pulse serves now (`status.ca` of the newest Ready request of Certificate `pulse-tls`). When it finds it, it publishes the CA as ConfigMap `<release>-pulse-ca` and passes it to the client as `TUIST_PULSE_CA_CERT_PEM`, with a hash that rolls the pods when the CA changes. When it doesn't (`helm template`, CI, a first install, or a Pulse that doesn't serve TLS yet), the client stays on `http://` and no ConfigMap is rendered. `test-pulse-tls.py` covers both cases; its lookup tests need a disposable K3s (`TUIST_HELM_TEST_UPGRADE=1`).
+
+Rotation: the copy refreshes only when this release deploys, so the CA is long-lived. `pulse-tls-ca` lasts ten years with cert-manager's default renewal at two thirds of its life (staging's renews on 2033-08-03). When it renews, Pulse keeps serving its current certificate, signed by the old CA, until `pulse-tls` renews (yearly). In between, the bundle holds both the serving CA and the renewed one (`status.certificate` of the newest `pulse-tls-ca` request), so any deploy in that window trusts both. Deploy every client at least once between the CA's renewal and `pulse-tls`'s next renewal; routine deploys do.
+
+Per environment, staging first, each its own deploy, after the environment's Pulse serves TLS: turn one switch on, check the client, then the next. The revert needs no deploy and survives later ones. Set `TUIST_PULSE_TLS_OVERRIDE=off` in the operator-owned `<release>-server-overrides` ConfigMap, then restart the clients (canary and production need an elevation):
+
+```sh
+kubectl -n <namespace> patch configmap tuist-tuist-server-overrides --type merge -p '{"data":{"TUIST_PULSE_TLS_OVERRIDE":"off"}}'
+kubectl -n <namespace> rollout restart deployment/tuist-tuist-server deployment/tuist-tuist-processor deployment/tuist-tuist-swift-registry-sync deployment/tuist-tuist-registry
+```
+
+Remove the key and restart the same Deployments to undo it. By deploy, turning the switch off reverts it.
+
 ### Post-quantum key exchange (Debian trixie images)
 
 Erlang's TLS and PostgreSQL offer `X25519MLKEM768` only on OpenSSL 3.5, which the Debian trixie images ship. The overlays move an environment forward (`server.image.debianSuite: trixie`, and `postgresql.cnpg.image.tag: <version>-standard-trixie`), one deploy per environment, staging first. Every deploy builds the server in both suites, so either build of the running commit exists.

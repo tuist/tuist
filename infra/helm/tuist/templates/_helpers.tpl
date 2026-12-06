@@ -2619,6 +2619,81 @@ than routing nothing.
 {{- end -}}
 
 {{/*
+The CA bundle this release's Pulse clients verify Pulse against (pulseTLS in
+values.yaml), or "" when there is none. Read from cert-manager's
+CertificateRequests in pulseTLS.namespace, which hold only public
+certificates, because no deployer may read the pulse release's Secrets:
+
+- the CA that signed the certificate Pulse serves now (`status.ca` of the
+  newest Ready request of Certificate `pulse-tls`). Without it the bundle is
+  empty, so a client never gets https with nothing to verify against;
+- the CA Certificate `pulse-tls-ca` holds now (`status.certificate` of its
+  newest Ready request), when it differs: after the CA renews, Pulse keeps
+  serving a certificate from the old CA until `pulse-tls` renews, so a
+  client deployed in between trusts both.
+*/}}
+{{- define "tuist.pulseCABundle" -}}
+{{- $requests := lookup "cert-manager.io/v1" "CertificateRequest" .Values.pulseTLS.namespace "" -}}
+{{- $newest := dict -}}
+{{- range $request := ($requests.items | default list) -}}
+{{- $annotations := $request.metadata.annotations | default dict -}}
+{{- $certificate := get $annotations "cert-manager.io/certificate-name" -}}
+{{- $revision := get $annotations "cert-manager.io/certificate-revision" | default "0" | atoi -}}
+{{- $ready := false -}}
+{{- range (($request.status | default dict).conditions | default list) -}}
+{{- if and (eq .type "Ready") (eq .status "True") }}{{ $ready = true }}{{ end -}}
+{{- end -}}
+{{- if and $ready (has $certificate (list "pulse-tls" "pulse-tls-ca")) (gt $revision (get (get $newest $certificate | default dict) "revision" | default -1 | int)) -}}
+{{- $_ := set $newest $certificate (dict "revision" $revision "status" $request.status) -}}
+{{- end -}}
+{{- end -}}
+{{- $bundle := list -}}
+{{- with get $newest "pulse-tls" -}}
+{{- $serving := .status.ca | default "" | b64dec | trim -}}
+{{- if hasPrefix "-----BEGIN CERTIFICATE-----" $serving -}}
+{{- $bundle = append $bundle $serving -}}
+{{- with get $newest "pulse-tls-ca" -}}
+{{- $current := .status.certificate | default "" | b64dec | trim -}}
+{{- if and (hasPrefix "-----BEGIN CERTIFICATE-----" $current) (ne $current $serving) -}}
+{{- $bundle = append $bundle $current -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- join "\n" $bundle -}}
+{{- end -}}
+
+{{/* "true" when Pulse client `.client` (pulseTLS) is switched on and the CA was found. */}}
+{{- define "tuist.pulseTLS" -}}
+{{- if and (get .root.Values.pulseTLS .client) (include "tuist.pulseCABundle" .root) }}true{{ end -}}
+{{- end -}}
+
+{{/*
+Env for Pulse client `.client` when it uses TLS (tuist.pulseTLS): the CA as
+PEM content from ConfigMap `<release>-pulse-ca`, its hash, so a new CA rolls
+the pods, and TUIST_PULSE_TLS_OVERRIDE from the operator-owned
+`<release>-server-overrides`, whose `off` sends a restarted client back to
+http without a deploy (Tuist.Environment.pulse_tls/0).
+*/}}
+{{- define "tuist.pulseTLSEnv" -}}
+{{- if include "tuist.pulseTLS" . }}
+- name: TUIST_PULSE_CA_CERT_PEM
+  valueFrom:
+    configMapKeyRef:
+      name: {{ include "tuist.componentName" (dict "root" .root "component" "pulse-ca") }}
+      key: ca.crt
+- name: TUIST_PULSE_CA_SHA256
+  value: {{ include "tuist.pulseCABundle" .root | sha256sum | trunc 16 | quote }}
+- name: TUIST_PULSE_TLS_OVERRIDE
+  valueFrom:
+    configMapKeyRef:
+      name: {{ include "tuist.componentName" (dict "root" .root "component" "server-overrides") }}
+      key: TUIST_PULSE_TLS_OVERRIDE
+      optional: true
+{{- end }}
+{{- end -}}
+
+{{/*
 The ExternalSecret template expression for a service's Pulse Sentry DSN (see
 sentryPulse in values.yaml). Pass the service name and the ExternalSecret data
 key holding the Pulse user's password.

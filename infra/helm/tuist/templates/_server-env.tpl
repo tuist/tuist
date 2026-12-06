@@ -66,6 +66,7 @@ environment.
             {{- include "tuist.clickhouseUrlEnv" . | nindent 12 }}
             {{- include "tuist.secretKeyBaseEnv" . | nindent 12 }}
             {{- end }}
+            {{- with include "tuist.pulseTLSEnv" (dict "root" . "client" "server") }}{{ . | nindent 12 }}{{ end }}
             - name: TUIST_APP_URL
               value: {{ .Values.server.appUrl | quote }}
             - name: TUIST_LOG_LEVEL

@@ -114,6 +114,7 @@ spec:
             # server/config/runtime.exs.
             - name: TUIST_MODE
               value: processor
+            {{- with include "tuist.pulseTLSEnv" (dict "root" . "client" "server") }}{{ . | nindent 12 }}{{ end }}
             - name: TUIST_PROCESS_BUILD_QUEUE_CONCURRENCY
               value: {{ .Values.processor.queueConcurrency | quote }}
             - name: TUIST_PROCESS_BAZEL_TESTS_QUEUE_CONCURRENCY

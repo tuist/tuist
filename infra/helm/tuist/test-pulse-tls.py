@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Pulse client TLS (pulseTLS) fails closed: https only with the Pulse CA.
+
+The render tests run anywhere. The lookup tests need a disposable K3s
+(TUIST_HELM_TEST_UPGRADE=1): they install a minimal CertificateRequest CRD and
+render with `--dry-run=server`, so the chart's `lookup` sees the requests.
+"""
+
+import base64
+import json
+import os
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+CHART = Path(__file__).resolve().parent
+KUBECTL = os.environ.get("KUBECTL", "kubectl")
+NAMESPACE = "pulse-tls-test"
+CLIENTS = ["pulseTLS.server=true", "pulseTLS.registry=true", f"pulseTLS.namespace={NAMESPACE}"]
+# The containers that talk to Pulse: web, processor, registry sync, registry.
+CONTAINERS = ["server", "processor", "swift-registry-sync", "registry"]
+
+
+def run(*command, stdin=None):
+    return subprocess.run(command, check=True, capture_output=True, text=True, input=stdin).stdout
+
+
+def render(overrides=(), server=False):
+    command = ["helm", "template", "tuist", str(CHART), "-n", "tuist"]
+    for value in ("values-managed-common.yaml", "values-managed-canary.yaml", "values-ci.yaml"):
+        command.extend(["-f", str(CHART / value)])
+    for override in overrides:
+        command.extend(["--set", override])
+    if server:
+        command.append("--dry-run=server")
+    documents = json.loads(run("yq", "ea", "-o=json", "[.]", "-", stdin=run(*command)))
+    return [document for document in documents if document]
+
+
+def pulse_ca(documents):
+    return [d for d in documents if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-pulse-ca")]
+
+
+def pulse_env(documents):
+    """Container name -> its TUIST_PULSE_* env names, for the Pulse clients."""
+    found = {}
+    for document in documents:
+        spec = document.get("spec", {}).get("template", {}).get("spec", {})
+        for container in spec.get("containers", []):
+            if container["name"] in CONTAINERS:
+                names = [e["name"] for e in container.get("env", []) if e["name"].startswith("TUIST_PULSE_")]
+                found.setdefault(container["name"], set()).update(names)
+    return found
+
+
+def certificate(name):
+    key = subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout"],
+                         check=True, capture_output=True).stdout
+    with tempfile.NamedTemporaryFile() as file:
+        file.write(key)
+        file.flush()
+        return run("openssl", "req", "-x509", "-new", "-key", file.name, "-subj", f"/CN={name}",
+                   "-days", "1").strip()
+
+
+def request(name, certificate_name, revision, ready=True, ca=None, cert=None):
+    status = {"conditions": [{"type": "Ready", "status": "True" if ready else "False"}]}
+    if ca is not None:
+        status["ca"] = base64.b64encode(ca.encode()).decode()
+    if cert is not None:
+        status["certificate"] = base64.b64encode(cert.encode()).decode()
+    return {"apiVersion": "cert-manager.io/v1", "kind": "CertificateRequest",
+            "metadata": {"name": name, "namespace": NAMESPACE, "annotations": {
+                "cert-manager.io/certificate-name": certificate_name,
+                "cert-manager.io/certificate-revision": str(revision)}},
+            "spec": {}, "status": status}
+
+
+CRD = {
+    "apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
+    "metadata": {"name": "certificaterequests.cert-manager.io"},
+    "spec": {"group": "cert-manager.io", "scope": "Namespaced",
+             "names": {"plural": "certificaterequests", "singular": "certificaterequest",
+                       "kind": "CertificateRequest", "listKind": "CertificateRequestList"},
+             # No status subresource, so a test can create a request with its status.
+             "versions": [{"name": "v1", "served": True, "storage": True, "schema": {
+                 "openAPIV3Schema": {"type": "object", "x-kubernetes-preserve-unknown-fields": True}}}]},
+}
+
+
+class RenderTests(unittest.TestCase):
+    def test_no_cluster_means_no_ca_and_plaintext(self):
+        # helm template, CI and first installs: lookup finds nothing.
+        for overrides in ((), CLIENTS):
+            with self.subTest(overrides=overrides):
+                documents = render(overrides)
+                self.assertEqual(pulse_ca(documents), [])
+                self.assertEqual(set(pulse_env(documents)), set(CONTAINERS))
+                for container, names in pulse_env(documents).items():
+                    self.assertEqual(names, set(), container)
+
+
+@unittest.skipUnless(os.environ.get("TUIST_HELM_TEST_UPGRADE") == "1",
+                     "Set TUIST_HELM_TEST_UPGRADE=1 only on disposable K3s")
+class LookupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        nodes = json.loads(run(KUBECTL, "get", "nodes", "-o", "json"))["items"]
+        servers = json.loads(run(KUBECTL, "version", "-o", "json"))["serverVersion"]["gitVersion"]
+        if nodes:
+            assert all("k3s" in node["status"]["nodeInfo"]["kubeletVersion"] for node in nodes)
+        else:
+            assert "k3s" in servers, "Lookup tests require disposable K3s"
+        run(KUBECTL, "apply", "-f", "-", stdin=json.dumps(CRD))
+        run(KUBECTL, "wait", "--for=condition=Established", "crd/certificaterequests.cert-manager.io")
+        run(KUBECTL, "create", "namespace", NAMESPACE)
+        # --dry-run=server maps every rendered kind; stub the chart's CRDs.
+        for _ in range(10):
+            result = subprocess.run(["helm", "template", "tuist", str(CHART), "-n", "tuist", "--dry-run=server",
+                                     *[a for v in ("values-managed-common.yaml", "values-managed-canary.yaml",
+                                                   "values-ci.yaml") for a in ("-f", str(CHART / v))]],
+                                    capture_output=True, text=True)
+            missing = set(re.findall(r'no matches for kind "(\w+)" in version "([^"/]+)/(\w+)"', result.stderr))
+            if not missing:
+                break
+            for kind, group, version in missing:
+                stub = json.loads(json.dumps(CRD))
+                plural = kind.lower() + "s"
+                stub["metadata"]["name"] = f"{plural}.{group}"
+                stub["spec"].update(group=group, names={"plural": plural, "kind": kind})
+                stub["spec"]["versions"][0]["name"] = version
+                run(KUBECTL, "apply", "-f", "-", stdin=json.dumps(stub))
+                run(KUBECTL, "wait", "--for=condition=Established", f"crd/{plural}.{group}")
+        cls.old, cls.new = certificate("pulse-old-ca"), certificate("pulse-new-ca")
+
+    @classmethod
+    def tearDownClass(cls):
+        run(KUBECTL, "delete", "namespace", NAMESPACE, "--wait=false")
+
+    def given(self, *requests):
+        run(KUBECTL, "-n", NAMESPACE, "delete", "certificaterequests", "--all")
+        for item in requests:
+            run(KUBECTL, "create", "-f", "-", stdin=json.dumps(item))
+
+    def assert_plaintext(self, overrides=CLIENTS):
+        documents = render(overrides, server=True)
+        self.assertEqual(pulse_ca(documents), [])
+        for container, names in pulse_env(documents).items():
+            self.assertEqual(names, set(), container)
+
+    def assert_tls(self, bundle):
+        documents = render(CLIENTS, server=True)
+        [configmap] = pulse_ca(documents)
+        self.assertEqual(configmap["data"]["ca.crt"].strip(), "\n".join(bundle))
+        env = pulse_env(documents)
+        self.assertEqual(set(env), set(CONTAINERS))
+        for container, names in env.items():
+            self.assertEqual(names, {"TUIST_PULSE_CA_CERT_PEM", "TUIST_PULSE_CA_SHA256",
+                                     "TUIST_PULSE_TLS_OVERRIDE"}, container)
+
+    def test_fails_closed_without_a_usable_serving_ca(self):
+        cases = {
+            "no requests": [],
+            "serving request not ready": [request("pulse-tls-1", "pulse-tls", 1, ready=False, ca=self.old)],
+            "serving request without a CA": [request("pulse-tls-1", "pulse-tls", 1, ca="")],
+            "serving request with a non-PEM CA": [request("pulse-tls-1", "pulse-tls", 1, ca="not a certificate")],
+            # The CA alone is not what Pulse serves with.
+            "only the CA's request": [request("pulse-tls-ca-1", "pulse-tls-ca", 1, cert=self.old)],
+            "another certificate's request": [request("other-1", "other", 1, ca=self.old)],
+        }
+        for name, requests in cases.items():
+            with self.subTest(name):
+                self.given(*requests)
+                self.assert_plaintext()
+
+    def test_switch_off_renders_nothing_even_with_a_ca(self):
+        self.given(request("pulse-tls-1", "pulse-tls", 1, ca=self.old))
+        self.assert_plaintext(overrides=[f"pulseTLS.namespace={NAMESPACE}"])
+
+    def test_serving_ca_reaches_every_client(self):
+        self.given(request("pulse-tls-ca-1", "pulse-tls-ca", 1, cert=self.old),
+                   request("pulse-tls-1", "pulse-tls", 1, ca=self.old))
+        self.assert_tls([self.old])
+
+    def test_renewed_ca_is_trusted_beside_the_serving_one(self):
+        # The CA renewed; Pulse still serves a certificate from the old one.
+        self.given(request("pulse-tls-ca-1", "pulse-tls-ca", 1, cert=self.old),
+                   request("pulse-tls-ca-2", "pulse-tls-ca", 2, cert=self.new),
+                   request("pulse-tls-1", "pulse-tls", 1, ca=self.old))
+        self.assert_tls([self.old, self.new])
+
+    def test_newest_serving_request_wins(self):
+        # pulse-tls renewed from the new CA, and the old request is still kept.
+        self.given(request("pulse-tls-ca-2", "pulse-tls-ca", 2, cert=self.new),
+                   request("pulse-tls-1", "pulse-tls", 1, ca=self.old),
+                   request("pulse-tls-2", "pulse-tls", 2, ca=self.new))
+        self.assert_tls([self.new])
+
+
+if __name__ == "__main__":
+    unittest.main()
