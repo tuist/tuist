@@ -559,31 +559,39 @@ defmodule TuistEx.Git do
           env: Enum.map(@hardened_env, fn {key, value} -> {~c"#{key}", ~c"#{value}"} end)
         ])
 
-      os_pid = port |> Port.info(:os_pid) |> elem(1)
-      await_port(port, os_pid, deadline, [])
+      await_port(port, deadline, [])
     end
   end
 
-  defp await_port(port, os_pid, deadline, output) do
+  defp await_port(port, deadline, output) do
     remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
     receive do
-      {^port, {:data, data}} -> await_port(port, os_pid, deadline, [output, data])
+      {^port, {:data, data}} -> await_port(port, deadline, [output, data])
       {^port, {:exit_status, 0}} -> {:succeeded, IO.iodata_to_binary(output)}
       {^port, {:exit_status, _}} -> :failed
     after
       remaining ->
-        System.cmd("kill", ["-TERM", to_string(os_pid)], stderr_to_stdout: true)
-
-        receive do
-          {^port, {:exit_status, _}} -> :ok
-        after
-          1000 ->
-            System.cmd("kill", ["-KILL", to_string(os_pid)], stderr_to_stdout: true)
-            Port.close(port)
-        end
-
+        stop(port)
         :timed_out
+    end
+  end
+
+  # The pid is read only now, while git is still running: right after
+  # `Port.open/2`, a git that already exited has closed its port and has none.
+  # One that exits from here on leaves the port without a pid too, and its
+  # exit status in the mailbox: nothing is left to stop.
+  defp stop(port) do
+    with {:os_pid, os_pid} <- Port.info(port, :os_pid) do
+      System.cmd("kill", ["-TERM", to_string(os_pid)], stderr_to_stdout: true)
+
+      receive do
+        {^port, {:exit_status, _}} -> :ok
+      after
+        1000 ->
+          System.cmd("kill", ["-KILL", to_string(os_pid)], stderr_to_stdout: true)
+          Port.close(port)
+      end
     end
   end
 
