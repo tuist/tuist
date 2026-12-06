@@ -40,11 +40,15 @@ for environment in staging canary production; do
     grep -q "Destination: pulse-$signal" "$tmp/rendered.yaml"
   done
   check_metrics "$scheme + \"://$host"
-  # The switch ships dark: every environment renders plaintext until its
-  # overlay sets pulseClient.scheme. Every collector that writes to Pulse
-  # declares the switch once and verifies against the CA it names.
-  jq -e '[.[] | select(.kind == "ConfigMap" and .metadata.name == "k8s-monitoring-pulse-client") | .data] ==
-    [{"scheme": "http", "ca-secret": "pulse-dashboard-auth"}]' "$tmp/rendered.json" > /dev/null
+  # Each environment renders plaintext until its overlay sets
+  # pulseClient.scheme; https names the Pulse CA. Every collector that writes
+  # to Pulse declares the switch once and verifies against the CA it names.
+  expected='{"scheme": "http", "ca-secret": "pulse-dashboard-auth"}'
+  if [[ $(yq '.pulseClient.scheme // "http"' "$chart/values-$environment.yaml") == https ]]; then
+    expected='{"scheme": "https", "ca-secret": "pulse-tls-ca"}'
+  fi
+  jq -e --argjson expected "$expected" '[.[] | select(.kind == "ConfigMap" and .metadata.name == "k8s-monitoring-pulse-client") | .data] ==
+    [$expected]' "$tmp/rendered.json" > /dev/null
   for name in alloy-metrics alloy-control-plane alloy-logs alloy-singleton alloy-receiver; do
     config "$name" > "$tmp/collector.alloy"
     [[ $(grep -c '^ *remote.kubernetes.configmap "pulse_client" {$' "$tmp/collector.alloy") == 1 ]]
