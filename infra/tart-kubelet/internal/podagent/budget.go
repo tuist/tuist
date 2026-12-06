@@ -192,14 +192,19 @@ type budgetPlan struct {
 // beyond the budget, which the host lets go instead of following. A golden a
 // Pod here references is never over budget, nor is its cached image.
 func (c *Collector) applyBudget(e *expectedSet, vms []tart.VM, now time.Time) {
-	if e.budget == nil {
-		return
-	}
 	held := map[string]struct{}{}
 	for _, vm := range vms {
 		if vm.Source == "local" && isGoldenVMName(vm.Name) {
 			held[vm.Name] = struct{}{}
 		}
+	}
+	if e.bases != nil {
+		for _, base := range e.bases.images(c.Fleet, held, now) {
+			e.addImage(base, c.Images)
+		}
+	}
+	if e.budget == nil {
+		return
 	}
 	e.kept = map[string]struct{}{}
 	e.overBudget = map[string]struct{}{}

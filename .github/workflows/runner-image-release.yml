@@ -34,6 +34,8 @@ on:
       - .github/workflows/runner-image-release.yml
       - .github/scripts/runner-image-staging-gate*
       - .github/scripts/runner-image-announce*
+      - .github/scripts/runner-image-base-announce*
+      - .github/workflows/runner-image-base-announce.yml
       - .github/scripts/runner-image-release-plan*
       - .github/scripts/runner-image-line-probes-plan*
       - .github/scripts/runner-image-candidates*
@@ -107,6 +109,7 @@ jobs:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - run: bash .github/scripts/runner-image-staging-gate.test.sh
       - run: bash .github/scripts/runner-image-announce.test.sh
+      - run: bash .github/scripts/runner-image-base-announce.test.sh
       - run: bash .github/scripts/runner-image-release-plan.test.sh
       - run: bash .github/scripts/runner-image-line-probes-plan.test.sh
       - run: bash .github/scripts/runner-image-candidates.test.sh
@@ -433,6 +436,14 @@ jobs:
             .github/scripts/ghcr-mount-base.sh "$(.github/scripts/runner-image-base.sh "$profile")" \
               tuist/tuist-runner "base-${profile//./-}"
           done
+
+  announce-bases:
+    name: Prewarm published bases on runner hosts
+    needs: tag-bases
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/runner-image-base-announce.yml
 
   carry:
     name: Re-tag unchanged runner images

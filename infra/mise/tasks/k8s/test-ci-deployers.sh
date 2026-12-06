@@ -88,6 +88,7 @@ crd() { # crd <plural> <group> <Kind>
   crd clusters postgresql.cnpg.io Cluster
   crd objectstores barmancloud.cnpg.io ObjectStore
   crd ciliumnetworkpolicies cilium.io CiliumNetworkPolicy
+  crd runnerpools tuist.dev RunnerPool
 } | kc admin apply -f - >/dev/null
 for _ in $(seq 60); do kc admin get secretstores.external-secrets.io -A >/dev/null 2>&1 && kc admin get ciliumnetworkpolicies.cilium.io -A >/dev/null 2>&1 && break; sleep 0.5; done
 kc admin apply -f - >/dev/null <<'EOF'
@@ -157,6 +158,21 @@ declare -A scoped=(
   [noora-storybook-deployment]=noora [typesense-deployment]=typesense [mdm-deployment]=mdm
   [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft)
 for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment; do ci_identity "$wf"; done
+ci_identity runner-image-base-announce
+
+# Base publication is independent of runner-release readiness. Its OIDC
+# identity may announce immutable bases, never mark runners ready or launch
+# workloads. Test actual API authorization rather than just the YAML shape.
+wf=runner-image-base-announce
+check "base announcer: read RunnerPools" yes "$(can "$wf" list runnerpools.tuist.dev -A)"
+check "base announcer: create base ConfigMap" yes "$(can "$wf" create configmaps -n tuist-staging)"
+check "base announcer: patch its base announcement" yes "$(can "$wf" patch configmap/tuist-upcoming-runner-bases -n tuist-staging)"
+check "base announcer: cannot edit runner readiness" no "$(can "$wf" patch configmap/tuist-upcoming-runner-images -n tuist-staging)"
+check "base announcer: cannot change RunnerPools" no "$(can "$wf" patch runnerpools.tuist.dev -n tuist-staging)"
+check "base announcer: cannot create Pods" no "$(can "$wf" create pods -n tuist-staging)"
+check "base announcer: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-staging)"
+check "base announcer: cannot mint tokens" no "$(can "$wf" create serviceaccounts --subresource=token -n tuist-staging)"
+check "base announcer: cannot write RBAC" no "$(can "$wf" create rolebindings.rbac.authorization.k8s.io -n tuist-staging)"
 
 # --- Bound roles are explicit ------------------------------------------------------
 # This API server runs no aggregation controller, so an aggregated role would

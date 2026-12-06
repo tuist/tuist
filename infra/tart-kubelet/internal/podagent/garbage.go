@@ -569,6 +569,9 @@ type expectedSet struct {
 	kept           map[string]struct{}
 	overBudget     map[string]struct{}
 	overBudgetRefs map[string]struct{}
+	// bases keeps announced standalone OCI records only for eligible lines.
+	// No golden is created or advertised for these Layer 1 images.
+	bases *basePrewarmPlan
 }
 
 // superseded reports whether golden is for an image no pool of the fleet
@@ -643,6 +646,16 @@ func (c *Collector) expectedSet(ctx context.Context) (*expectedSet, error) {
 			if budgeted {
 				out.budget = &budgetPlan{pools: pools, upcoming: upcoming, budget: budget}
 			}
+			bases, err := listImageAnnouncements(ctx, c.K8s, c.RunnerNamespace, upcomingBasesLabel)
+			if err != nil {
+				// Do not collect a prewarmed base because its announcement
+				// temporarily could not be read.
+				return nil, err
+			}
+			if !budgeted {
+				budget = -1
+			}
+			out.bases = &basePrewarmPlan{pools: pools, upcoming: upcoming, bases: bases, budget: budget}
 		}
 		for _, pool := range pools {
 			if !pool.runsOn(c.Fleet) {

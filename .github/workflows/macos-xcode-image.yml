@@ -446,6 +446,14 @@ jobs:
             .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner "$tag"
           done
 
+  announce-base:
+    name: Prewarm published bases on runner hosts
+    needs: tag-base
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/runner-image-base-announce.yml
+
   roll-runner-images:
     name: Roll runner images onto the new base
     needs: build

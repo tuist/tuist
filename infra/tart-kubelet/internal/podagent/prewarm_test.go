@@ -49,6 +49,7 @@ type poolLister struct {
 	upcomingErr error
 	// budgets is the data of the golden budgets ConfigMap, keyed by fleet.
 	budgets map[string]string
+	bases   map[string]string
 	// pods are the Pods on this host.
 	pods []corev1.Pod
 }
@@ -63,6 +64,12 @@ func (l *poolLister) List(_ context.Context, list client.ObjectList, opts ...cli
 	}
 	if cms, ok := list.(*corev1.ConfigMapList); ok {
 		selector := (&client.ListOptions{}).ApplyOptions(opts).LabelSelector
+		if selector != nil && selector.Matches(labels.Set{upcomingBasesLabel: "true"}) {
+			if l.bases != nil {
+				cms.Items = append(cms.Items, corev1.ConfigMap{Data: l.bases})
+			}
+			return nil
+		}
 		if selector != nil && selector.Matches(labels.Set{goldenBudgetsLabel: "true"}) {
 			if l.budgets != nil {
 				cms.Items = append(cms.Items, corev1.ConfigMap{Data: l.budgets})
@@ -88,6 +95,8 @@ func (l *poolLister) List(_ context.Context, list client.ObjectList, opts ...cli
 
 type recordingGoldens struct {
 	pulled []string
+	bases  []string
+	cached map[string]bool
 	err    map[string]error
 	// held names the goldens on disk, and awaiting whether a Pod waits on
 	// a pull.
@@ -113,6 +122,22 @@ func (g *recordingGoldens) ensureGolden(ctx context.Context, image string) (stri
 
 func (g *recordingGoldens) heldGoldens(context.Context) (map[string]struct{}, error) {
 	return g.held, nil
+}
+
+func (g *recordingGoldens) prewarmBase(ctx context.Context, image string) error {
+	g.bases = append(g.bases, image)
+	g.background = append(g.background, tart.IsInBackground(ctx))
+	return g.err[image]
+}
+
+func (g *recordingGoldens) uncachedBases(_ context.Context, bases []string) ([]string, error) {
+	var missing []string
+	for _, base := range bases {
+		if !g.cached[base] {
+			missing = append(missing, base)
+		}
+	}
+	return missing, nil
 }
 
 func (g *recordingGoldens) podsAwaitGolden() bool { return g.awaiting }

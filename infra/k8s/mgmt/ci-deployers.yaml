@@ -563,6 +563,7 @@ roleRef:
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-release.yml"}
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:linux-runner-image-release.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-base-announce.yml"}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -591,6 +592,34 @@ roleRef:
   name: tuist-ci-runner-image-announcer
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-release.yml"}
+---
+# Base publication can start host prewarming before runner overlays exist. It
+# cannot edit release readiness, pools, Pods, or Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-runner-base-announcer
+  namespace: __NAMESPACE__
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["tuist-upcoming-runner-bases"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-runner-base-announcer
+  namespace: __NAMESPACE__
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tuist-ci-runner-base-announcer
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-base-announce.yml"}
 ---
 # Linux image staging (.github/scripts/linux-runner-image-prepare.sh) runs
 # pre-pull DaemonSets in their own namespace, watches their pods, and deletes

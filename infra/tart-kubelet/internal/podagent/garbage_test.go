@@ -592,6 +592,51 @@ func TestRunOnceReapsImagesNoPoolRuns(t *testing.T) {
 		}
 	})
 
+	t.Run("prewarmed bases follow budget, supersession, mirrors and disk pressure", func(t *testing.T) {
+		base, old, other := repo+"@sha256:base", repo+"@sha256:oldbase", repo+"@sha256:otherbase"
+		mirror, err := ParseImageMirror("ghcr.io=http://rack-cache:5000")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mirrored := "rack-cache:5000/tuist/tuist-runner@sha256:base"
+		for _, tc := range []struct {
+			name     string
+			budget   string
+			next     string
+			pressure bool
+			want     []string
+		}{
+			{"retains only selected base records before overlays publish", "1", base, false, []string{old, other}},
+			{"zero budget", "0", base, false, []string{base, mirrored, old, other}},
+			{"superseded base is released", "1", old, false, []string{base, mirrored, other}},
+			{"disk pressure overrides speculative retention", "1", base, true, []string{base, mirrored, old, other}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				pools := &poolLister{pools: []unstructured.Unstructured{
+					bundlePool("warm", running, "bundle-26", "stacked", 1, 1),
+					bundlePool("cold", current, "bundle-27", "stacked", 0, 0),
+				}}
+				bases := &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{Name: "bases", Labels: map[string]string{upcomingBasesLabel: "true"}},
+					Data:       map[string]string{"bundle-26.stacked": tc.next, "bundle-27.stacked": other},
+				}
+				budget := &corev1.ConfigMap{
+					ObjectMeta: metav1.ObjectMeta{Name: "budget", Labels: map[string]string{goldenBudgetsLabel: "true"}},
+					Data:       map[string]string{fleet: tc.budget},
+				}
+				c, read := newCollector(t, []entry{{base, "OCI"}, {mirrored, "OCI"}, {old, "OCI"}, {other, "OCI"}}, pools, fleet, bases, budget)
+				c.Images = &ImageSources{Mirrors: []ImageMirror{mirror}}
+				if tc.pressure {
+					c.HostDisk = func() (hostdisk.Stats, error) { return diskAt(10), nil }
+				}
+				c.RunOnce(context.Background())
+				if got := read(t); !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("deleted %v, want %v", got, tc.want)
+				}
+			})
+		}
+	})
+
 	t.Run("reaps the golden and OCI entry of a catalog image beyond the golden budget", func(t *testing.T) {
 		pools := &poolLister{pools: []unstructured.Unstructured{
 			catalogPool("macos-27-0", current, "27.0", "stacked", 0, 0),

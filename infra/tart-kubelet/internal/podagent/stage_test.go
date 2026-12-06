@@ -2,6 +2,9 @@ package podagent
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -11,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
 )
 
 const (
@@ -38,6 +42,121 @@ func heldGoldensOf(images ...string) map[string]struct{} {
 
 func stagingPrewarmer(pools *poolLister, goldens *recordingGoldens) *Prewarmer {
 	return &Prewarmer{K8s: pools, Goldens: goldens, Fleet: rackFleet, Disk: plentyOfDisk}
+}
+
+func TestStagePrewarmsStandaloneBasesBeforeTheirRunnerPublishes(t *testing.T) {
+	const base = "ghcr.io/tuist/tuist-runner@sha256:base26"
+	const other = "ghcr.io/tuist/tuist-runner@sha256:base27"
+	for _, tc := range []struct {
+		name        string
+		budget      string
+		held        []string
+		want        []string
+		wantGoldens int
+	}{
+		{"budget selects the warm line even without a held golden", "1", nil, []string{base}, 1},
+		{"zero budget", "0", []string{img266, img270}, nil, 0},
+		{"without a budget only served lines", "", []string{img270}, []string{other}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pools := &poolLister{
+				pools: []unstructured.Unstructured{
+					bundlePool("warm", img266, "bundle-26", "stacked", 1, 1),
+					bundlePool("warm-12vcpu", img266, "bundle-26", "stacked", 0, 0),
+					bundlePool("other", img270, "bundle-27", "stacked", 0, 0),
+					catalogPool("standalone", img261, "26.1", "standalone", 0, 0),
+				},
+				bases: map[string]string{"bundle-26.stacked": base, "bundle-27.stacked": other, "26.1.standalone": base},
+			}
+			if tc.budget != "" {
+				pools.budgets = map[string]string{rackFleet: tc.budget}
+			}
+			goldens := &recordingGoldens{held: heldGoldensOf(tc.held...)}
+			p := stagingPrewarmer(pools, goldens)
+			p.stage(context.Background())
+			if !reflect.DeepEqual(goldens.bases, tc.want) || len(goldens.pulled) != tc.wantGoldens {
+				t.Fatalf("prewarmed bases %v, want %v (goldens %v)", goldens.bases, tc.want, goldens.pulled)
+			}
+			// A cached base is not pulled again on the next staging pass.
+			goldens.cached = map[string]bool{base: true, other: true}
+			goldens.bases = nil
+			p.stage(context.Background())
+			if len(goldens.bases) != 0 {
+				t.Fatalf("re-pulled cached bases %v", goldens.bases)
+			}
+		})
+	}
+}
+
+func TestStageBasePrewarmKeepsColdDiskAndJobSafeguards(t *testing.T) {
+	const base = "ghcr.io/tuist/tuist-runner@sha256:base26"
+	pool := bundlePool("warm", img266, "bundle-26", "stacked", 1, 1)
+	labels := pool.GetLabels()
+	labels[goldenPullGiBLabel] = "220"
+	pool.SetLabels(labels)
+	for _, tc := range []struct {
+		name     string
+		free     float64
+		busy     bool
+		awaiting bool
+		want     bool
+	}{
+		{"full base does not fit though an overlay would", 25, false, false, false},
+		{"full base fits", 30, false, false, true},
+		{"a Pod is waiting", 30, false, true, false},
+		{"a job is running", 30, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pools := &poolLister{pools: []unstructured.Unstructured{pool}, bases: map[string]string{"bundle-26.stacked": base}}
+			if tc.busy {
+				pools.pods = []corev1.Pod{runnerPodOnHost("job", map[string]string{runnerPoolOwnerLabel: "tuist"}, nil)}
+			}
+			goldens := &recordingGoldens{held: heldGoldensOf(img266), awaiting: tc.awaiting}
+			p := stagingPrewarmer(pools, goldens)
+			p.Disk = func() (hostdisk.Stats, error) { return diskAt(tc.free), nil }
+			p.stage(context.Background())
+			if got := len(goldens.bases) == 1; got != tc.want {
+				t.Fatalf("prewarmed %v, want pull=%v", goldens.bases, tc.want)
+			}
+			if tc.want && !reflect.DeepEqual(goldens.background, []bool{true}) {
+				t.Fatal("base pull did not run in the background")
+			}
+		})
+	}
+}
+
+func TestStageBaseNoSpaceDoesNotReclaimServingImages(t *testing.T) {
+	dir := t.TempDir()
+	golden := goldenVMName(img266)
+	marker := filepath.Join(dir, golden)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "tart")
+	body := fmt.Sprintf(`#!/bin/sh
+case "$1" in
+  list) printf '%%s' '[{"Name":%q,"Source":"local"},{"Name":%q,"Source":"OCI"}]' ;;
+  pull) echo 'No space left on device' >&2; exit 1 ;;
+  delete) rm -f %q/"$2" ;;
+esac
+`, golden, img266, dir)
+	if err := os.WriteFile(bin, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pools := &poolLister{
+		pools: []unstructured.Unstructured{bundlePool("warm", img266, "bundle-26", "stacked", 1, 1)},
+		bases: map[string]string{"bundle-26.stacked": "ghcr.io/tuist/tuist-runner@sha256:base26"},
+	}
+	cli := &tart.Client{Binary: bin}
+	r := &Reconciler{Tart: cli, GC: &Collector{
+		K8s: pools, Tart: cli, Fleet: rackFleet, HostDisk: plentyOfDisk,
+		IsRunning: func(context.Context, string) (bool, error) { return false, nil },
+	}}
+	p := &Prewarmer{K8s: pools, Goldens: r, Fleet: rackFleet, Disk: plentyOfDisk}
+	p.stage(context.Background())
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("speculative base prewarm reclaimed the serving golden: %v", err)
+	}
 }
 
 // On 2026-10-21 ber1-runner-b04 and b08 pulled a new runner image from
