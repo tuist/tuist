@@ -694,6 +694,123 @@ have no CA-signed serving certificate, so `--kubelet-certificate-authority` or
 dropping metrics-server's `--kubelet-insecure-tls` would break logs, exec and
 metrics on those nodes.
 
+## Upgrading caph
+
+Nothing in this repository installs or pins caph: the management cluster runs
+whatever `clusterctl` installed (`ghcr.io/syself/caph:v1.1.0` on 2026-12-06).
+One caph serves every workload cluster, so an upgrade has no staging-first
+rollout: it is one change for staging, canary, production and atlas at once.
+Give it its own slot.
+
+### v1.1.0 → v1.1.14
+
+What changes, from the two tags' sources and release assets:
+
+- **CRDs:** the eleven caph CRDs stay `v1beta1` only, with the same contract
+  (clusterctl `v1beta1`). The schema only grows: the load balancer
+  `healthCheck` object and `enableProxyProtocol`, bare-metal hardware details,
+  remediation `cooldown` and `onExhaustion`, and v1beta2 status conditions.
+  The new CEL rules and enums sit on those new fields only. The one new default
+  (`protocol: tcp`) is inside `healthCheck`, which no cluster sets.
+- **Everything else in the release:** identical. RBAC, webhook configurations,
+  the Deployment and the manager's flags do not change, so the upgrade is the
+  new CRDs plus the new image, and going back to the old image restores
+  v1.1.0's behaviour completely.
+- **Behaviour:** 122 commits, mostly bare-metal provisioning and remediation
+  (power-cycling over `power_long`, reboot types read from Robot on every
+  Preparing, a `Retire` remediation option, fatal instead of permanent errors
+  on reboot timeouts), HCloudMachines reconciled when Hetzner Secrets change,
+  orphaned HCloudMachines finished deleting, and the load balancer's
+  proxy-protocol and health-check gates. `enableProxyProtocol` defaults to
+  false and `healthCheck` is unset, so no load balancer service changes.
+- **Rolls:** none expected. Rolls come from template changes, and the upgrade
+  changes no template. The first control-plane roll after it is the first one
+  under the new caph, so rehearse it on staging first (see "Resizing the
+  control plane").
+
+Rehearsed against a real API server (k3s) with the v1.1.0 CRDs and our
+objects (the HetznerClusterTemplate and HCloudMachineTemplate from the
+ClusterClass, both bare-metal machine templates, and a HetznerCluster,
+HCloudMachine and HetznerBareMetalHost shaped like staging's, with status).
+Applying the v1.1.14 CRDs left all seven objects byte-identical, kept
+`storedVersions: [v1beta1]`, and every object took an unchanged spec and
+status write back under the new schema (what both a v1.1.14 and a rolled-back
+v1.1.0 controller do). The v1.1.14 schema took an `https` health check and the
+revert to `tcp`; the v1.1.0 schema drops the field with only a warning. The
+controller swap itself was not rehearsed: the orb cannot run Service
+networking, so caph, CAPI and cert-manager cannot run there.
+
+### Upgrading, with the management cluster's admin kubeconfig
+
+1. Preconditions: no control-plane roll on any cluster, no
+   HetznerBareMetalHost provisioning or remediating, no Cluster pinned
+   mid-change. Check:
+
+   ```bash
+   kubectl get providers.clusterctl.cluster.x-k8s.io -A                   # infrastructure-hetzner v1.1.0 in caph-system
+   kubectl -n org-tuist get kcp,md                                        # upToDate == replicas everywhere
+   kubectl -n org-tuist get hetznerbaremetalhosts -o custom-columns=N:.metadata.name,STATE:.spec.status.provisioningState,ERR:.spec.status.errorType
+   ```
+
+2. Snapshot, to compare after:
+
+   ```bash
+   kubectl -n org-tuist get machines --no-headers -o custom-columns=N:.metadata.name,UID:.metadata.uid,PHASE:.status.phase | sort > /tmp/caph-machines-before.txt
+   kubectl -n org-tuist get hetznercluster -o custom-columns='HC:.metadata.name,LB:.status.controlPlaneLoadBalancer.id,READY:.status.conditions[?(@.type=="LoadBalancerReady")].status'
+   ```
+
+   Note each API load balancer's service and health check in the Hetzner
+   Console.
+
+3. CRDs first, while v1.1.0 keeps running:
+
+   ```bash
+   curl -fsSL -o /tmp/caph-v1.1.14.yaml \
+     https://github.com/syself/cluster-api-provider-hetzner/releases/download/v1.1.14/infrastructure-components.yaml
+   shasum -a 256 /tmp/caph-v1.1.14.yaml   # f865668b493b89cc8e6dcfcc929a4d0db78342c5de355fabfbc22da5101edc81
+   yq 'select(.kind == "CustomResourceDefinition")' /tmp/caph-v1.1.14.yaml \
+     | kubectl apply --server-side --force-conflicts --field-manager=clusterctl -f -
+   kubectl wait --for=condition=Established crd -l cluster.x-k8s.io/provider=infrastructure-hetzner
+   ```
+
+   Wait five minutes: caph v1.1.0's logs show no new errors, the Machine list
+   is unchanged, every `LoadBalancerReady` is still True. Stop here and
+   leave the CRDs if not; they are a superset v1.1.0 runs against.
+
+4. Then the controller, so clusterctl's inventory records v1.1.14:
+
+   ```bash
+   clusterctl upgrade apply --infrastructure caph-system/hetzner:v1.1.14 --wait-providers
+   kubectl -n caph-system rollout status deploy/caph-controller-manager
+   # clusterctl resets caph to one replica; take the repo's fields back, as mgmt-cluster-apply.yml does:
+   kubectl apply --server-side --field-manager=mgmt-cluster-apply --force-conflicts -f infra/k8s/mgmt/controller-replicas.yaml
+   kubectl apply -f infra/k8s/mgmt/controller-pdbs.yaml
+   ```
+
+   caph's webhooks fail closed, so while one replica restarts, writes to caph
+   objects (the topology controller's included) are refused for a few
+   seconds and retried.
+
+5. Watch for 30 minutes: caph's logs, every HetznerCluster's
+   `LoadBalancerReady` True, the Console showing each load balancer's service
+   and check unchanged, and
+   `diff /tmp/caph-machines-before.txt <(kubectl -n org-tuist get machines --no-headers -o custom-columns=N:.metadata.name,UID:.metadata.uid,PHASE:.status.phase | sort)`
+   empty.
+
+### Going back
+
+```bash
+kubectl -n caph-system set image deploy/caph-controller-manager manager=ghcr.io/syself/caph:v1.1.0
+kubectl -n caph-system rollout status deploy/caph-controller-manager
+```
+
+Leave the v1.1.14 CRDs: they only add fields, and clusterctl has no
+downgrade. This is only safe while no HetznerCluster sets `healthCheck` or
+`enableProxyProtocol`, because v1.1.0 ignores both; once a cluster uses
+`controlPlaneLoadBalancerHealthCheck: https`, go back to `tcp` first.
+clusterctl's inventory then still says v1.1.14; record that, and the next
+`clusterctl upgrade` corrects it.
+
 ## Adapting from caph upstream
 
 `clusterclass-tuist.yaml` was originally forked from caph's
