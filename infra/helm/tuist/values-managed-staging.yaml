@@ -1379,6 +1379,11 @@ ampOrbProvider:
 # Atlas, to compare the two (sentryPulse in values.yaml). Needs
 # PULSE_SENTRY_WRITER/password in this vault and staging in the Pulse chart's
 # sentryWriter.environments.
+# TLS to staging's Pulse, which serves it (infra/helm/pulse tls.mode serve).
+# See "Pulse (`pulseTLS`)" in README.md for the no-deploy revert.
+pulseTLS:
+  server: true
+
 sentryPulse:
   services:
     server: true
