@@ -199,7 +199,8 @@ func (r *AutoscalerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		return ctrl.Result{RequeueAfter: r.pollInterval()}, nil
 	}
 
-	knobs := policyKnobs(pool)
+	now := r.now()
+	knobs := policyKnobs(pool, now)
 	desired, fleet := r.desiredForPool(ctx, pool, *signals, knobs, logger)
 	if err := r.publishSandboxAllocations(ctx, pool, fleet); err != nil {
 		// CI scaling continues. A failed publication cannot renew the server's
@@ -214,7 +215,6 @@ func (r *AutoscalerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	}
 
 	current := pool.Spec.Replicas
-	now := r.now()
 	r.stampDemand(ctx, pool, *signals, now, logger)
 
 	// A sandbox carve-out's growth waiting for room on a node outranks the
@@ -287,14 +287,24 @@ func (r *AutoscalerReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	return requeue, nil
 }
 
-// policyKnobs reads a pool's autoscaling knobs from its spec.
-func policyKnobs(pool *tuistv1.RunnerPool) scaling.PolicyKnobs {
+// policyKnobs reads a pool's autoscaling knobs from its spec, and from its
+// status.lastDemandAt and the time whether it holds its learned spare.
+func policyKnobs(pool *tuistv1.RunnerPool, now time.Time) scaling.PolicyKnobs {
+	a := pool.Spec.Autoscaling
+	hold := false
+	if last := pool.Status.LastDemandAt; a.LearnedSpareHoldMinutes > 0 && last != nil {
+		hold = now.Sub(last.Time) < time.Duration(a.LearnedSpareHoldMinutes)*time.Minute
+	}
+	if hour := int32(now.UTC().Hour()); hour >= a.LearnedSpareFromHourUTC && hour < a.LearnedSpareUntilHourUTC {
+		hold = true
+	}
 	return scaling.PolicyKnobs{
-		MinWarmPoolFloor:        pool.Spec.Autoscaling.MinWarmPoolFloorOrDefault(),
-		MaxLearnedWarmPoolFloor: pool.Spec.Autoscaling.MaxLearnedWarmPoolFloor,
-		MinLearnedWarmPoolFloor: pool.Spec.Autoscaling.MinLearnedWarmPoolFloor,
-		MaxReplicas:             pool.Spec.Autoscaling.MaxReplicas,
-		IgnoreRecentPeak:        !pool.Spec.Autoscaling.HoldRecentPeakOrDefault(),
+		MinWarmPoolFloor:        a.MinWarmPoolFloorOrDefault(),
+		MaxLearnedWarmPoolFloor: a.MaxLearnedWarmPoolFloor,
+		MinLearnedWarmPoolFloor: a.MinLearnedWarmPoolFloor,
+		MaxReplicas:             a.MaxReplicas,
+		IgnoreRecentPeak:        !a.HoldRecentPeakOrDefault(),
+		HoldLearnedSpare:        hold,
 	}
 }
 
@@ -867,7 +877,7 @@ func (r *AutoscalerReconciler) gatherFleetDemands(
 				return nil, nil, nil, fmt.Errorf("signals for sibling %q: %w", p.Name, err)
 			}
 			sig = *fetched
-			k = policyKnobs(p)
+			k = policyKnobs(p, r.now())
 		}
 
 		cost, err := r.perPodCost(ctx, p)
@@ -922,7 +932,7 @@ func (r *AutoscalerReconciler) gatherFleetDemands(
 			Floor:            scaling.WarmFloor(sig, k),
 			MinWarmPoolFloor: k.MinWarmPoolFloor,
 			Active:           sig.CurrentOccupancy()+sig.Queued > 0,
-			InUse:            sig.InUse(),
+			InUse:            sig.InUse() || k.HoldLearnedSpare,
 			ColdJobs:         sig.ColdJobs,
 			HoursWithJobs:    sig.HoursWithJobs,
 			LastDemandAt:     lastDemandAt,

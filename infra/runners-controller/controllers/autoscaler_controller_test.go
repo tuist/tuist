@@ -1515,3 +1515,38 @@ func TestAutoscaler_StampsLastDemandAt(t *testing.T) {
 		t.Fatalf("LastDemandAt = %v, want %v", got, now)
 	}
 }
+
+// A pool holds its learned spare for learnedSpareHoldMinutes after its last
+// work and inside its daily UTC window, and not one minute past either.
+func TestPolicyKnobs_HoldLearnedSpare(t *testing.T) {
+	day := time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC)
+	at := func(h, m int) time.Time { return day.Add(time.Duration(h)*time.Hour + time.Duration(m)*time.Minute) }
+	tests := []struct {
+		name        string
+		autoscaling tuistv1.RunnerPoolAutoscaling
+		lastDemand  time.Time
+		now         time.Time
+		want        bool
+	}{
+		{"inside the hold", tuistv1.RunnerPoolAutoscaling{LearnedSpareHoldMinutes: 240}, at(17, 12), at(21, 11), true},
+		{"past the hold", tuistv1.RunnerPoolAutoscaling{LearnedSpareHoldMinutes: 240}, at(17, 12), at(21, 12), false},
+		{"no hold configured", tuistv1.RunnerPoolAutoscaling{}, at(20, 0), at(20, 1), false},
+		{"no recorded demand", tuistv1.RunnerPoolAutoscaling{LearnedSpareHoldMinutes: 240}, time.Time{}, at(20, 0), false},
+		{"before the window", tuistv1.RunnerPoolAutoscaling{LearnedSpareFromHourUTC: 8, LearnedSpareUntilHourUTC: 13}, time.Time{}, at(7, 59), false},
+		{"window start", tuistv1.RunnerPoolAutoscaling{LearnedSpareFromHourUTC: 8, LearnedSpareUntilHourUTC: 13}, time.Time{}, at(8, 0), true},
+		{"window end is exclusive", tuistv1.RunnerPoolAutoscaling{LearnedSpareFromHourUTC: 8, LearnedSpareUntilHourUTC: 13}, time.Time{}, at(13, 0), false},
+		{"window in another zone", tuistv1.RunnerPoolAutoscaling{LearnedSpareFromHourUTC: 8, LearnedSpareUntilHourUTC: 13}, time.Time{}, at(12, 30).In(time.FixedZone("CET", 3600)), true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := newAutoscalerPool("pool", 0, &tc.autoscaling)
+			if !tc.lastDemand.IsZero() {
+				ts := metav1.NewTime(tc.lastDemand)
+				pool.Status.LastDemandAt = &ts
+			}
+			if got := policyKnobs(pool, tc.now).HoldLearnedSpare; got != tc.want {
+				t.Errorf("HoldLearnedSpare = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

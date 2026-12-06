@@ -161,6 +161,12 @@ func TestDesiredReplicas(t *testing.T) {
 			want:    1,
 		},
 		{
+			name:    "HoldLearnedSpare keeps the whole learned burst on a quiet pool",
+			signals: Signals{LearnedWarmFloor: 5},
+			knobs:   PolicyKnobs{MinWarmPoolFloor: 2, MaxLearnedWarmPoolFloor: 5, MaxReplicas: 10, HoldLearnedSpare: true},
+			want:    5,
+		},
+		{
 			name:    "minLearnedWarmPoolFloor keeps nothing when the server learned nothing",
 			signals: Signals{P95ConcurrentLastHour: 1},
 			knobs:   PolicyKnobs{MaxLearnedWarmPoolFloor: 6, MinLearnedWarmPoolFloor: 6, MaxReplicas: 26, IgnoreRecentPeak: true},

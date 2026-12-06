@@ -2938,10 +2938,21 @@ runnersFleetLinux:
       # Two protected warm runners hold two hosts whole for this shape (see
       # 16vcpu-32gb above); its peak was 6 over the 14 days to 2026-12-01.
       # The learned floor above them yields to sandboxes.
+      #
+      # The learned floor normally holds only an hour after a job, and the
+      # bursts come one to four hours apart: on 2026-12-05 the 20:12 burst,
+      # 180 minutes after the previous job, found 2 warm runners and its last
+      # jobs waited 42 and 135 s. Holding it 4 hours after the last job, and
+      # every day from 08:00 to 13:00 UTC for the day's first burst (08:21 to
+      # 12:24 from 2026-11-30 to 12-05), would have warmed 27 of the 28 bursts
+      # from 2026-11-29 to 12-05.
       autoscaling:
         minWarmPoolFloor: 2
         protectFloorFromSandboxes: true
         maxLearnedWarmPoolFloor: 5
+        learnedSpareHoldMinutes: 240
+        learnedSpareFromHourUTC: 8
+        learnedSpareUntilHourUTC: 13
 
 # In-cluster Valkey backs the auth rate limiter (Hammer.Redis). The
 # chart wires TUIST_REDIS_URL to the embedded Service; without it the

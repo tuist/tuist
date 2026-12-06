@@ -933,6 +933,15 @@ spec:
     {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
     minLearnedWarmPoolFloor: {{ . }}
     {{- end }}
+    {{- with dig "learnedSpareHoldMinutes" 0 $autoscaling }}
+    learnedSpareHoldMinutes: {{ . }}
+    {{- end }}
+    {{- with dig "learnedSpareFromHourUTC" 0 $autoscaling }}
+    learnedSpareFromHourUTC: {{ . }}
+    {{- end }}
+    {{- with dig "learnedSpareUntilHourUTC" 0 $autoscaling }}
+    learnedSpareUntilHourUTC: {{ . }}
+    {{- end }}
     {{- if dig "protectFloorFromSandboxes" false $autoscaling }}
     protectFloorFromSandboxes: true
     {{- end }}
