@@ -214,7 +214,7 @@ defmodule TuistWeb.TestSelection.Components do
   @doc "Where a build system's projects configure their tracked files."
   def tracked_files_config("xcode"), do: "Tuist.swift"
   def tracked_files_config("mix"), do: "mix.exs"
-  def tracked_files_config("gradle"), do: "build.gradle.kts"
+  def tracked_files_config("gradle"), do: "settings.gradle.kts"
   def tracked_files_config("cargo"), do: "Cargo.toml"
   def tracked_files_config("bazel"), do: "tuist.toml"
   def tracked_files_config(_build_system), do: dgettext("dashboard_tests", "your project's Tuist configuration")
