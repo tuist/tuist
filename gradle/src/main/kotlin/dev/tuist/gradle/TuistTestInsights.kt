@@ -422,6 +422,8 @@ abstract class TuistTestInsightsService :
         val coverageTestTasks: MapProperty<String, String>
         /** Each module's directory relative to the root project's. */
         val coverageModuleDirectories: MapProperty<String, String>
+        /** The project's coverage paths, relative to the root project (`CoveragePaths.of`). */
+        val coveragePaths: ListProperty<String>
         val excludedTaskNames: ListProperty<String>
         val shardPlanId: Property<String>
         val shardIndex: Property<Int>
@@ -829,7 +831,8 @@ abstract class TuistTestInsightsService :
                     sharded = (shardIndex ?: parameters.shardIndex.orNull) != null,
                     selectionSkips = selectionSkips
                 ).build()
-                MeasuredCoverage(result, dirty)
+                val paths = CoveragePaths.repositoryRelative(parameters.coveragePaths.getOrElse(emptyList()), rootDirectory)
+                MeasuredCoverage(result.copy(coverage = CoveragePaths.within(result.coverage, paths)), dirty)
             }
         } catch (e: Exception) {
             logger.warn("Tuist: The run's coverage could not be measured: ${e.message}")
@@ -931,6 +934,7 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             buildServiceProvider?.let { parameters.buildInsights.set(it) }
             parameters.coverageEnabled.set(config.coverageEnabled && config.stressRepetition == null)
             parameters.coverageModuleDirectories.set(config.moduleDirectories)
+            parameters.coveragePaths.set(CoveragePaths.of(project.gradle, config))
             parameters.excludedTaskNames.set(project.gradle.startParameter.excludedTaskNames.toList())
             config.shard?.let { parameters.shardPlanId.set(it.shardPlanId.toString()) }
             config.shardIndex?.let { parameters.shardIndex.set(it) }

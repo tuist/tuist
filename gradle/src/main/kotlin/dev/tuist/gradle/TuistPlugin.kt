@@ -80,6 +80,8 @@ data class TuistGradleConfig(
     val moduleDirectories: Map<String, String> = emptyMap(),
     /** The tracked-file patterns `selectiveTesting { trackedFiles }` declares, relative to the root project. */
     val trackedFiles: List<String> = emptyList(),
+    /** The coverage paths `coverage { paths }` declares, relative to the root project, without what [CoveragePaths] adds. */
+    val coveragePaths: List<String> = emptyList(),
     val snapshots: Snapshots? = null
 ) {
     data class Network(val proxy: Boolean)
@@ -139,6 +141,7 @@ data class TuistGradleConfig(
                     coverageEnabled &&
                     !SelectiveTestingSettings.disabledByEnvironment(System.getenv(SelectiveTestingSettings.ENVIRONMENT_VARIABLE)),
                 trackedFiles = extension.selectiveTesting.trackedFiles.toList(),
+                coveragePaths = extension.coverage.paths.toList(),
                 moduleDirectories = projectDescriptors(settings.rootProject).associate { descriptor ->
                     val module = if (descriptor.path == ":") settings.rootProject.name else descriptor.path
                     module to descriptor.projectDir.relativeTo(settings.rootProject.projectDir).invariantSeparatorsPath
@@ -272,6 +275,7 @@ abstract class TuistPlugin @Inject constructor(
                 parameters.modules.set(modules)
                 parameters.moduleTestDirectories.set(testDirectories.mapValues { it.value.joinToString("\n") })
                 parameters.trackedFiles.set(config.trackedFiles)
+                parameters.coveragePaths.set(CoveragePaths.of(settings.gradle, config))
             }.get()
             testTasks.forEach { skips.apply(it, testModuleName(it.project)) }
         }

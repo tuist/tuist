@@ -208,6 +208,7 @@ defmodule TuistWeb.TestSelection.Components do
   def coverage_paths_docs_url("xcode"), do: tracked_files_docs_url("generated-xcode-project", "#monorepos")
   def coverage_paths_docs_url("mix"), do: tracked_files_docs_url("elixir", "#monorepos")
   def coverage_paths_docs_url("cargo"), do: tracked_files_docs_url("rust", "#monorepos")
+  def coverage_paths_docs_url("gradle"), do: tracked_files_docs_url("gradle", "#monorepos")
   def coverage_paths_docs_url(_build_system), do: nil
 
   @doc "Where a build system's projects configure their tracked files."

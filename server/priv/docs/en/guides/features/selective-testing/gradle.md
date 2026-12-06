@@ -61,6 +61,33 @@ tuist {
 >
 > - **Tuist's defaults** match at any depth of the repository: build scripts (`*.gradle`, `*.gradle.kts`), `gradle.properties`, version catalogs, `gradle.lockfile`, the Gradle wrapper's properties, `buildSrc/**`, `build-logic/**` and toolchain pins (`.java-version`, `.sdkmanrc`, `.tool-versions`, `mise.toml`). `**/gradle.properties` matches the file in your build, in any directory above it and in every other project in the repository.
 > - **Your patterns**, exclusions included, are relative to your root project's directory. With the root project at `android/`, `app/src/test/resources/**` tracks `android/app/src/test/resources/**`, and `!**/*.md` stops tracking Markdown files under `android/` only.
+>
+> So an exclusion can't stop another project's files from matching a default. Use [coverage paths](#monorepos) for that.
+
+### Monorepos {#monorepos}
+
+The default tracked files match at any depth, so in a repository that holds other projects, a change to another project's `gradle.properties` or `mise.toml` runs every one of your tests. Name the files that belong to your build with <.localized_link href="/guides/features/test-code-coverage/gradle#coverage-paths">coverage paths</.localized_link>:
+
+```kotlin
+tuist {
+    coverage {
+        enabled = true
+        paths.addAll(listOf("**", "../shared/**"))
+    }
+    selectiveTesting {
+        strategy = "coverage"
+    }
+}
+```
+
+Tuist applies them in two steps:
+
+1. **Paths first.** The changed files outside your paths are dropped: they select no test and never run every test.
+2. **Tracked files on what's left.** Tracked-file patterns, Tuist's defaults included, are matched against the changed files that remain.
+
+`paths` doesn't turn any default off; it decides which files the defaults see. For a root project in `android/` with `paths` set to `**`, a change to `server/mise.toml` is dropped in the first step, while a change to `android/gradle.properties` still matches the default `**/gradle.properties` and runs every test. To stop tracking one of your own files, add a `!` pattern to [`trackedFiles`](#tracked-files).
+
+The directories of your included builds and of projects outside your root project's directory, when they're inside the repository, are added to your paths for you. A test that runs code outside your paths isn't selected when that code changes, so list the shared code your tests run. Without `paths`, the whole repository counts.
 
 ## How it works {#how-it-works}
 
