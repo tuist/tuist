@@ -85,6 +85,7 @@ crd() { # crd <plural> <group> <Kind>
   crd secretstores external-secrets.io SecretStore
   crd pushsecrets external-secrets.io PushSecret
   crd certificates cert-manager.io Certificate
+  crd certificaterequests cert-manager.io CertificateRequest
   crd clusters postgresql.cnpg.io Cluster
   crd objectstores barmancloud.cnpg.io ObjectStore
   crd ciliumnetworkpolicies cilium.io CiliumNetworkPolicy
@@ -159,6 +160,15 @@ declare -A scoped=(
   [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft)
 for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment; do ci_identity "$wf"; done
 ci_identity runner-image-base-announce
+ci_identity symptoms-deployment
+
+# Symptoms reads only the Pulse CA's CertificateRequests in observability.
+wf=symptoms-deployment
+check "symptoms: list CertificateRequests in observability" yes "$(can "$wf" list certificaterequests.cert-manager.io -n observability)"
+check "symptoms: cannot change CertificateRequests" no "$(can "$wf" create certificaterequests.cert-manager.io -n observability)"
+check "symptoms: cannot read Secrets in observability" no "$(can "$wf" get secrets -n observability)"
+check "symptoms: cannot read Certificates in observability" no "$(can "$wf" get certificates.cert-manager.io -n observability)"
+check "symptoms: no CertificateRequests elsewhere" no "$(can "$wf" list certificaterequests.cert-manager.io -n tuist-staging)"
 
 # Base publication is independent of runner-release readiness. Its OIDC
 # identity may announce immutable bases, never mark runners ready or launch

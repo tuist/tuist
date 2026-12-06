@@ -188,6 +188,33 @@ roleRef:
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pulse-deployment.yml"}
 ---
+# Symptoms' chart reads the Pulse CA, a public certificate, from
+# cert-manager's CertificateRequests in `observability` (`pulse.tls`, see
+# infra/helm/symptoms/README.md). Read only, and only that kind: the
+# namespace also holds k8s-monitoring's Secrets. Bound ahead of the
+# workflow's move to its OIDC identity; until then it binds nothing in use.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-pulse-ca-reader
+  namespace: observability
+rules:
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificaterequests"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-symptoms-pulse-ca
+  namespace: observability
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tuist-ci-pulse-ca-reader
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:symptoms-deployment.yml"}
+---
 # Pulse's capacity check reads the general pool's nodes and every pod's
 # requests (.github/scripts/openobserve-capacity.mjs); its preflight checks
 # the StorageClass and waits for the onepassword ClusterSecretStore.
