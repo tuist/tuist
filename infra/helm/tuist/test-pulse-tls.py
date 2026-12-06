@@ -2,7 +2,7 @@
 """Pulse client TLS fails closed: https only with the Pulse CA.
 
 Covers both charts that read the CA with the same lookup: this chart's
-pulseTLS (server, processor, registry sync, registry) and infra/helm/symptoms'
+pulseTLS (server, processor, registry sync, registry, Kura's Sentry copy) and infra/helm/symptoms'
 pulse.tls (the evaluator).
 
 The render tests run anywhere. The lookup tests need a disposable K3s
@@ -23,7 +23,8 @@ CHART = Path(__file__).resolve().parent
 SYMPTOMS = CHART.parent / "symptoms"
 KUBECTL = os.environ.get("KUBECTL", "kubectl")
 NAMESPACE = "pulse-tls-test"
-CLIENTS = ["pulseTLS.server=true", "pulseTLS.registry=true", f"pulseTLS.namespace={NAMESPACE}"]
+CLIENTS = ["pulseTLS.server=true", "pulseTLS.registry=true", "pulseTLS.kura=true",
+           f"pulseTLS.namespace={NAMESPACE}"]
 # The containers that talk to Pulse: web, processor, registry sync, registry.
 CONTAINERS = ["server", "processor", "swift-registry-sync", "registry"]
 
@@ -59,6 +60,13 @@ def render_symptoms(tls, server=False):
 
 def pulse_ca(documents):
     return [d for d in documents if d["kind"] == "ConfigMap" and d["metadata"]["name"].endswith("-pulse-ca")]
+
+
+def kura_ca(documents):
+    """The CA Kura's Sentry copy gets in kura-shared-secrets, or None."""
+    [secret] = [d for d in documents if d["kind"] == "ExternalSecret"
+                and d["metadata"]["name"] == "kura-sentry-pulse-secrets"]
+    return secret["spec"]["target"]["template"]["data"].get("KURA_SENTRY_PULSE_CA_CERT_PEM")
 
 
 def pulse_env(documents):
@@ -115,6 +123,7 @@ class RenderTests(unittest.TestCase):
             with self.subTest(overrides=overrides):
                 documents = render(overrides)
                 self.assertEqual(pulse_ca(documents), [])
+                self.assertIsNone(kura_ca(documents))
                 self.assertEqual(set(pulse_env(documents)), set(CONTAINERS))
                 for container, names in pulse_env(documents).items():
                     self.assertEqual(names, set(), container)
@@ -170,6 +179,7 @@ class LookupTests(unittest.TestCase):
     def assert_plaintext(self, overrides=CLIENTS):
         documents = render(overrides, server=True)
         self.assertEqual(pulse_ca(documents), [])
+        self.assertIsNone(kura_ca(documents))
         for container, names in pulse_env(documents).items():
             self.assertEqual(names, set(), container)
         self.assertEqual(render_symptoms("pulseTLS.server=true" in overrides, server=True), ([], []))
@@ -178,6 +188,7 @@ class LookupTests(unittest.TestCase):
         documents = render(CLIENTS, server=True)
         [configmap] = pulse_ca(documents)
         self.assertEqual(configmap["data"]["ca.crt"].strip(), "\n".join(bundle))
+        self.assertEqual(kura_ca(documents), "\n".join(bundle))
         env = pulse_env(documents)
         self.assertEqual(set(env), set(CONTAINERS))
         for container, names in env.items():
@@ -206,6 +217,13 @@ class LookupTests(unittest.TestCase):
     def test_switch_off_renders_nothing_even_with_a_ca(self):
         self.given(request("pulse-tls-1", "pulse-tls", 1, ca=self.old))
         self.assert_plaintext(overrides=[f"pulseTLS.namespace={NAMESPACE}"])
+
+    def test_kura_needs_its_sentry_copy_and_its_own_switch(self):
+        self.given(request("pulse-tls-1", "pulse-tls", 1, ca=self.old))
+        documents = render(["pulseTLS.server=true", f"pulseTLS.namespace={NAMESPACE}"], server=True)
+        self.assertIsNone(kura_ca(documents))
+        documents = render([*CLIENTS, "sentryPulse.services.kura=false"], server=True)
+        self.assertEqual([d for d in documents if d["metadata"]["name"] == "kura-sentry-pulse-secrets"], [])
 
     def test_serving_ca_reaches_every_client(self):
         self.given(request("pulse-tls-ca-1", "pulse-tls-ca", 1, cert=self.old),

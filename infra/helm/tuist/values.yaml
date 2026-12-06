@@ -4898,6 +4898,10 @@ pulseTLS:
   namespace: observability
   server: false
   registry: false
+  # Kura's Sentry copy (KURA_SENTRY_PULSE_CA_CERT_PEM in kura-shared-secrets).
+  # Needs sentryPulse.services.kura; a Kura release that does not read it
+  # stays on http. Switching it off does not remove the key (README.md).
+  kura: false
 
 sentryPulse:
   user: sentry

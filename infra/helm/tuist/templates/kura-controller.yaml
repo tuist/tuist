@@ -644,6 +644,13 @@ spec:
       engineVersion: v2
       data:
         KURA_SENTRY_PULSE_DSN: {{ include "tuist.sentryPulseDsn" (dict "root" . "service" "kura" "key" "sentry_pulse_password") | quote }}
+        {{- if include "tuist.pulseTLS" (dict "root" . "client" "kura") }}
+        # The Pulse CA (pulseTLS.kura): Kura moves the DSN to https and
+        # verifies Pulse against it only. A changed CA changes the Secret,
+        # which rolls the Kura pods. Undo without a deploy: see "Pulse
+        # (`pulseTLS`)" in README.md.
+        KURA_SENTRY_PULSE_CA_CERT_PEM: {{ include "tuist.pulseCABundle" . | quote }}
+        {{- end }}
   data:
     - secretKey: sentry_pulse_password
       remoteRef:

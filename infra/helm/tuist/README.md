@@ -418,7 +418,7 @@ To undo a revert, delete what it created (the NetworkPolicies, the revert Config
 
 ### Pulse (`pulseTLS`)
 
-The in-cluster Pulse serves TLS beside plaintext on its port 4000 once its release runs `tls.mode` serve (infra/helm/pulse). Each Pulse client in this chart has its own switch, off by default: `pulseTLS.server` covers the web, processor and registry sync pods (`TUIST_PULSE_URL` and their Sentry copy), and `pulseTLS.registry` covers the registry's Sentry copy. A client that is on moves its `http://` Pulse URL and DSN to `https://` (`TuistCommon.PulseTLS`) and verifies Pulse against the Pulse CA, and nothing else.
+The in-cluster Pulse serves TLS beside plaintext on its port 4000 once its release runs `tls.mode` serve (infra/helm/pulse). Each Pulse client in this chart has its own switch, off by default: `pulseTLS.server` covers the web, processor and registry sync pods (`TUIST_PULSE_URL` and their Sentry copy), `pulseTLS.registry` covers the registry's Sentry copy, and `pulseTLS.kura` covers Kura's Sentry copy (`KURA_SENTRY_PULSE_CA_CERT_PEM`, added to the `kura-sentry-pulse-secrets` ExternalSecret, so it also needs `sentryPulse.services.kura`). A client that is on moves its `http://` Pulse URL and DSN to `https://` (`TuistCommon.PulseTLS`) and verifies Pulse against the Pulse CA, and nothing else.
 
 The chart fails closed. It reads the CA with `lookup` from cert-manager's CertificateRequests in `pulseTLS.namespace`, which hold only public certificates, because no deployer may read the pulse release's Secrets. It needs the CA that signed the certificate Pulse serves now (`status.ca` of the newest Ready request of Certificate `pulse-tls`). When it finds it, it publishes the CA as ConfigMap `<release>-pulse-ca` and passes it to the client as `TUIST_PULSE_CA_CERT_PEM`, with a hash that rolls the pods when the CA changes. When it doesn't (`helm template`, CI, a first install, or a Pulse that doesn't serve TLS yet), the client stays on `http://` and no ConfigMap is rendered. `test-pulse-tls.py` covers both cases; its lookup tests need a disposable K3s (`TUIST_HELM_TEST_UPGRADE=1`).
 
@@ -432,6 +432,14 @@ kubectl -n <namespace> rollout restart deployment/tuist-tuist-server deployment/
 ```
 
 Remove the key and restart the same Deployments to undo it. By deploy, turning the switch off reverts it.
+
+Kura reads its override from the operator-owned `kura-overrides` ConfigMap, which nothing renders and the write tier can edit. The Kura controller copies only allow-listed keys from it (`KURA_SENTRY_PULSE_TLS_OVERRIDE`; other keys are ignored, so it cannot shadow `kura-shared-secrets`) and rolls every Kura instance in the namespace when one of them changes. It needs a controller that includes the `kura-overrides` support. The revert is one command (`kura` namespace; canary and production need an elevation):
+
+```sh
+kubectl -n kura create configmap kura-overrides --from-literal=KURA_SENTRY_PULSE_TLS_OVERRIDE=off
+```
+
+If the ConfigMap already exists, `kubectl -n kura patch configmap kura-overrides --type merge -p '{"data":{"KURA_SENTRY_PULSE_TLS_OVERRIDE":"off"}}'` instead. Delete the ConfigMap (or remove the key) to undo it; either rolls every instance again. Time to effect is one fleet roll: about 40 s for canary's 10 instances (2026-12-05), and up to about 40 minutes for production's 219 (its 2026-12-05 roll moved 406 of 438 pods between 18:19 and 18:58 UTC). Losing the Pulse copy in between is the only failure mode; Kura's primary DSN and the cache path are unaffected. The ExternalSecret merges into that Secret and does not delete keys, so turning `pulseTLS.kura` off by deploy leaves `KURA_SENTRY_PULSE_CA_CERT_PEM` behind; keep the override set, or remove that key too.
 
 ### Post-quantum key exchange (Debian trixie images)
 
