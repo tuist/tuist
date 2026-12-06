@@ -15,8 +15,29 @@ k8s-monitoring:
     # `destinations` empty, so every feature sends to all compatible
     # destinations. Traces are unsampled. Basic auth uses the write-only
     # `tuist` user from the pulse release's pulse-dashboard-auth Secret.
+    # How every Pulse writer below connects, read at runtime from the
+    # k8s-monitoring-pulse-client ConfigMap (templates/pulse-client.yaml,
+    # `pulseClient.scheme`): the scheme, and the Secret holding the CA that
+    # https verifies Pulse against. Pulse serves both on port 4000. Each
+    # collector that writes to Pulse includes this destination (`collectors`
+    # below, and the service-graph collector of pulse-traces).
+    pulse-client:
+      type: custom
+      config: &pulseClient |
+        remote.kubernetes.configmap "pulse_client" {
+          name = "k8s-monitoring-pulse-client"
+          namespace = "observability"
+        }
+        remote.kubernetes.secret "pulse_tls_ca" {
+          name = remote.kubernetes.configmap.pulse_client.data["ca-secret"]
+          namespace = "observability"
+        }
+
     pulse-metrics:
       type: prometheus
+      urlFrom: 'coalesce(remote.kubernetes.configmap.pulse_client.data["scheme-override"], remote.kubernetes.configmap.pulse_client.data["scheme"]) + "://pulse.observability.svc.cluster.local:4000/v1/prometheus/write"'
+      tls:
+        caFrom: 'convert.nonsensitive(coalesce(remote.kubernetes.secret.pulse_tls_ca.data["ca.crt"], ""))'
       extraLabels:
         env: canary
 
@@ -35,7 +56,7 @@ k8s-monitoring:
             max_segment_age = "1h"
           }
           endpoint {
-            url = "http://pulse.observability.svc.cluster.local:4000/v1/loki/api/v1/push"
+            url = coalesce(remote.kubernetes.configmap.pulse_client.data["scheme-override"], remote.kubernetes.configmap.pulse_client.data["scheme"]) + "://pulse.observability.svc.cluster.local:4000/v1/loki/api/v1/push"
             headers = {
               "X-Pulse-DB-Name" = "public",
               "X-Pulse-Pipeline-Name" = "loki_otlp",
@@ -44,6 +65,9 @@ k8s-monitoring:
             basic_auth {
               username = convert.nonsensitive(remote.kubernetes.secret.pulse_logs.data["ingest-username"])
               password = remote.kubernetes.secret.pulse_logs.data["ingest-password"]
+            }
+            tls_config {
+              ca_pem = convert.nonsensitive(coalesce(remote.kubernetes.secret.pulse_tls_ca.data["ca.crt"], ""))
             }
           }
           external_labels = {
@@ -60,7 +84,9 @@ k8s-monitoring:
     pulse-traces:
       type: otlp
       # otlphttp appends /v1/traces: /v1/otlp/v1/traces.
-      url: http://pulse.observability.svc.cluster.local:4000/v1/otlp
+      urlFrom: 'coalesce(remote.kubernetes.configmap.pulse_client.data["scheme-override"], remote.kubernetes.configmap.pulse_client.data["scheme"]) + "://pulse.observability.svc.cluster.local:4000/v1/otlp"'
+      tls:
+        caFrom: 'convert.nonsensitive(coalesce(remote.kubernetes.secret.pulse_tls_ca.data["ca.crt"], ""))'
       protocol: http
       metrics:
         enabled: false
@@ -91,6 +117,7 @@ k8s-monitoring:
               grpc:
                 maxReceivedMessageSize: 20MB
           collector:
+            extraConfig: *pulseClient
             controller:
               replicas: 1
               nodeSelector:
@@ -126,7 +153,19 @@ k8s-monitoring:
     alloy-control-plane:
       includeDestinations:
         - pulse-metrics
+        - pulse-client
+    alloy-metrics:
+      includeDestinations:
+        - pulse-client
+    alloy-singleton:
+      includeDestinations:
+        - pulse-client
+    alloy-logs:
+      includeDestinations:
+        - pulse-client
     alloy-receiver:
+      includeDestinations:
+        - pulse-client
       service:
         annotations:
           tailscale.com/expose: "true"

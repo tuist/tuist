@@ -134,6 +134,26 @@ Install the `pulse` release with `dashboard=true` before these collectors reach 
 
 The base `pulse-metrics` destination in `values.yaml` carries the relabel/drop policy, including Kura instance normalization. The workload and management overlays add their env label.
 
+### Pulse TLS
+
+The workload collectors reach Pulse over `http` or `https` on the same port, as `pulseClient.scheme` in the environment's overlay says (default `http`). The chart renders it into ConfigMap `k8s-monitoring-pulse-client`, which the overlays' `pulse-client` destination reads at runtime in every collector that writes to Pulse, the service-graph collector included. Every Pulse writer builds its URL from it and, on `https`, verifies Pulse against `ca.crt` in Secret `pulse-tls-ca`, the CA the `pulse` release issues. Alloy picks up a change in about a minute without a restart. Alloy (v1.15, Go 1.25) sends an X25519MLKEM768 key share first, and Pulse's rustls on aws-lc-rs prefers it, so the writers get hybrid post-quantum key exchange. Management stays on `http`.
+
+Per environment, staging first, then canary, then production, each its own deploy:
+
+1. The `pulse` release serves TLS beside plaintext (`tls.mode.<env>: serve`, see [its README](../pulse/README.md#tls-tlsmode)).
+2. Set `pulseClient.scheme: https` in `values-<env>.yaml`. `pulse-readiness.sh` refuses this until Certificate `pulse-tls-ca` is Ready, because Alloy fails its whole config load on a missing Secret.
+3. Once every other Pulse client is on TLS too, the `pulse` release moves to `only`.
+
+To fall back to plaintext without a deploy, add a `scheme-override` key, which the chart never renders. Helm keeps it across later deploys, so it holds until removed (`observability` write; canary and production need an elevation):
+
+```sh
+kubectl -n observability patch configmap k8s-monitoring-pulse-client --type merge -p '{"data":{"scheme-override":"http"}}'
+# Undo, before the next step forward:
+kubectl -n observability patch configmap k8s-monitoring-pulse-client --type json -p '[{"op":"remove","path":"/data/scheme-override"}]'
+```
+
+This only helps while Pulse still accepts plaintext (`serve`); from `only`, revert Pulse first. Setting `scheme: http` again reverts by deploy.
+
 Separate in-memory Loki queues alone do **not** isolate failures: once the
 backend's queue fills, Alloy backpressures shared log sources and the Faro
 receiver, stalling other log delivery and making the server's browser telemetry

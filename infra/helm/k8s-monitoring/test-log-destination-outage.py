@@ -64,10 +64,12 @@ with tempfile.TemporaryDirectory(prefix="log-destination-outage-") as temporary:
     # Execute the entire receiver graph, including the OTLP-to-Loki adapter.
     # Extracting only Faro and the writers misses invalid destination exports.
     # Replace external credentials and discovery, not the component wiring.
-    config = re.sub(r'remote\.kubernetes\.secret "[^"]+" \{\n.*?\n\}', "", config, flags=re.S)
+    config = re.sub(r'remote\.kubernetes\.(secret|configmap) "[^"]+" \{\n.*?\n\}', "", config, flags=re.S)
     config = re.sub(
         r'remote\.kubernetes\.secret\.\w+\.data\["([^"]+)"\]',
-        lambda match: '""' if match[1] in ["ca", "cert", "key"] else '"fixture"', config)
+        lambda match: '""' if match[1] in ["ca", "ca.crt", "cert", "key"] else '"fixture"', config)
+    # The pulse-client switch: plaintext, as every environment ships.
+    config = re.sub(r'remote\.kubernetes\.configmap\.\w+\.data\["[^"]+"\]', '"http"', config)
     config = re.sub(
         r'kubernetes \{\s*service = "[^"]+"\s*\}',
         'static { hostnames = ["127.0.0.1:14317"] }', config)
@@ -80,7 +82,9 @@ with tempfile.TemporaryDirectory(prefix="log-destination-outage-") as temporary:
                             "otelcol.processor.batch.k8s_fixture.input")
     backend = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Backend)
     threading.Thread(target=backend.serve_forever, daemon=True).start()
-    config = re.sub(r'url = "[^"]+"', f'url = "http://127.0.0.1:{backend.server_port}/pulse"', config)
+    config = re.sub(r'url = (?:"[^"]+"|coalesce\(.*\) \+ "[^"]+")',
+                    f'url = "http://127.0.0.1:{backend.server_port}/pulse"', config)
+    config = re.sub(r'endpoint = coalesce\(.*\) \+ "[^"]+"', 'endpoint = "http://pulse/"', config)
     ingest, admin, otlp = unused_port(), unused_port(), unused_port()
     config = re.sub(
         r'endpoint = "([^"]+)"',
