@@ -5,6 +5,11 @@
 #     -n observability --create-namespace \
 #     -f infra/helm/k8s-monitoring/values-staging.yaml
 
+# Pulse serves TLS here (infra/helm/pulse tls.mode serve); see README.md,
+# "Pulse TLS".
+pulseClient:
+  scheme: https
+
 k8s-monitoring:
   cluster:
     name: tuist-staging
