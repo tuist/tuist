@@ -405,3 +405,20 @@
     color: var(--noora-icon-destructive-label);
   }
 }
+
+/* A run's Full or Partial badge and, for a checkout with uncommitted
+   changes, an Uncommitted badge beside it. */
+#coverage-detail [data-part="coverage-run-kind"] {
+  display: flex;
+  align-items: center;
+  gap: var(--noora-spacing-3);
+
+  /* Each badge is a table cell with its own padding: keep only the outer edges. */
+  & > :not(:first-child) {
+    padding-inline-start: 0;
+  }
+
+  & > :not(:last-child) {
+    padding-inline-end: 0;
+  }
+}

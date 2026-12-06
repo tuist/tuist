@@ -52,6 +52,14 @@ defmodule Tuist.TestImpactAnalysis.Run do
       default: [],
       load_in_query: false
 
+    # For each of `dirty_files`, the checked-out commit's blob of the path
+    # (empty when the working tree added it or the client didn't say).
+    field :dirty_head_blobs, Ch, type: "Array(String)", default: [], load_in_query: false
+
+    # The baseline came from a dirty checkout, so the run's diff was laid over
+    # its uncommitted files and stored under the run (`Runs.diff_sha/1`).
+    field :baseline_dirty, :boolean, default: false
+
     field :requested_count, Ch, type: "UInt32", default: 0
     field :skipped_count, Ch, type: "UInt32", default: 0
     field :selected_count, Ch, type: "UInt32", default: 0
@@ -84,6 +92,8 @@ defmodule Tuist.TestImpactAnalysis.Run do
       :rules_version,
       :rule_trace,
       :dirty_files,
+      :dirty_head_blobs,
+      :baseline_dirty,
       :requested_count,
       :skipped_count,
       :selected_count

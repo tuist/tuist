@@ -139,6 +139,87 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
     assert selected(project, "c3", "z") == ["testAdd()"]
   end
 
+  # A run from a dirty checkout records evidence under its working tree's
+  # blobs, so a later checkout with the same uncommitted content (or that
+  # content committed) skips what it passed.
+  # A run at c2 whose checkout had `math_blob` for Sources/Math.swift; a
+  # current client sends its whole uncommitted list (`uncommitted_files`), an
+  # older one only the changed files.
+  defp dirty_run(project, account, math_blob, opts \\ []) do
+    math = %{path: "Sources/Math.swift", status: "M", blob: math_blob}
+
+    request =
+      if Keyword.get(opts, :older_client, false),
+        do: %{},
+        else: %{uncommitted_files: [Map.put(math, :head_blob, "b")]}
+
+    {:ok, %{run: impact_run}} =
+      Runs.create(
+        project,
+        Map.merge(
+          %{
+            build_system: "xcode",
+            head_sha: "c2",
+            baseline_sha: "c2",
+            git_branch: "feature",
+            dirty: true,
+            modules: [%{name: "AppTests", skipped: false}],
+            changed_files: [Map.merge(math, %{affected_modules: ["AppTests"], dirty: true})],
+            xcode: %{scheme: "App"}
+          },
+          request
+        )
+      )
+
+    CoverageFixtures.run_with_coverage(
+      project,
+      account,
+      [
+        CoverageFixtures.file("Sources/Math.swift", [1], git_blob_id: math_blob),
+        CoverageFixtures.file("Sources/Sub.swift", [1])
+      ],
+      %{
+        git_commit_sha: "c2",
+        git_dirty: true,
+        test_impact_run_id: impact_run.id,
+        test_modules: [
+          %{
+            name: "AppTests",
+            status: "success",
+            duration: 1,
+            test_cases: [%{name: "testAdd()", test_suite_name: "MathTests", status: "success", duration: 50}]
+          }
+        ],
+        coverage_evidence: %{
+          paths: @sources,
+          scopes: [
+            %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[1, 1]]}
+          ]
+        }
+      }
+    )
+  end
+
+  test "skips a test a dirty checkout's run passed over the same working-tree blobs", %{
+    project: project,
+    account: account
+  } do
+    dirty_run(project, account, "w")
+
+    assert selected(project, "c3", "w") == []
+    # Another commit, since a commit's diff from the baseline is stored once.
+    assert selected(project, "c4", "z") == ["testAdd()"]
+  end
+
+  test "an older client's dirty run, whose tracked files aren't known, confirms nothing", %{
+    project: project,
+    account: account
+  } do
+    dirty_run(project, account, "w", older_client: true)
+
+    assert selected(project, "c3", "w") == ["testAdd()"]
+  end
+
   test "a newer failure over the same files selects the test, and one pass recovers it",
        %{project: project, account: account} do
     listing(account, "c3", "a", "lock-1")

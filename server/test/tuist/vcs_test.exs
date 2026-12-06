@@ -470,7 +470,7 @@ defmodule Tuist.VCSTest do
                """)
     end
 
-    test "says why an incomplete commit's figure is a lower bound", %{account: account, project: project, post: post} do
+    test "counts a scheme only a checkout with uncommitted changes ran", %{account: account, project: project, post: post} do
       run = %{
         git_commit_sha: "head",
         git_ref: "refs/pull/7/merge",
@@ -491,8 +491,9 @@ defmodule Tuist.VCSTest do
 
       Commits.signal_complete(project, "head")
 
-      assert post.("head") =~
-               "is incomplete: **50.0%** is a lower bound, since some schemes only ran on a checkout with uncommitted changes, whose coverage doesn't count, so it isn't compared with the base."
+      comment = post.("head")
+      assert comment =~ "**75.0%**"
+      refute comment =~ "is incomplete"
     end
   end
 

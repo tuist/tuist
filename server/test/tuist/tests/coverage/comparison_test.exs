@@ -162,10 +162,10 @@ defmodule Tuist.Tests.Coverage.ComparisonTest do
     assert %{status: :in_progress, head: %{coverage: 50.0}} = comparison = Comparison.compare(project, "p")
     refute Map.has_key?(comparison, :base)
 
-    # A scheme only a dirty CI run measured leaves the figure a lower bound.
+    # A scheme only a dirty CI run measured counts like any other.
     measure(project, account, "p", [file("Sources/Other.swift", [1], "Other")], %{scheme: "Other", git_dirty: true})
     Commits.signal_complete(project, "p")
-    assert %{status: :incomplete} = Comparison.compare(project, "p")
+    assert %{status: :complete, head: %{coverage: 66.7}} = Comparison.compare(project, "p")
   end
 
   test "a pull request commit folded complete queues its comment, once per pending job", %{

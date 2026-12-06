@@ -519,12 +519,12 @@ defmodule TuistWeb.CoverageDetailLive do
 
   # The runs behind the subject, newest first and read a page at a time from
   # a cursor, so a long period costs a page: a commit's, or those that named
-  # the branch in the period. Runs from a dirty checkout are listed, marked
-  # as discarded, so a scheme missing from a figure has its run to show.
+  # the branch in the period. A run whose checkout had uncommitted changes
+  # is labelled so.
   defp assign_runs(%{assigns: %{selected_project: project, subject: subject}} = socket, query) do
     search = String.trim(query["runs-search"] || "")
     period = if subject.kind == :commit, do: [], else: period_opts(socket)
-    schemes = Commits.run_schemes(project.id, run_scope(subject), period ++ [dirty: true])
+    schemes = Commits.run_schemes(project.id, run_scope(subject), period)
     available_filters = run_filters(project, schemes)
     filters = Filter.Operations.decode_filters_from_query(query, available_filters)
 
@@ -534,7 +534,7 @@ defmodule TuistWeb.CoverageDetailLive do
         run_scope(subject),
         period ++
           run_filter_opts(filters) ++
-          [search: search, after: query["after"], before: query["before"], page_size: @page_size, dirty: true]
+          [search: search, after: query["after"], before: query["before"], page_size: @page_size]
       )
 
     socket

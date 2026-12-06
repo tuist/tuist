@@ -441,7 +441,7 @@ defmodule TuistWeb.API.TestsController do
            git_dirty: %Schema{
              type: :boolean,
              description:
-               "Whether the checkout had uncommitted changes. A dirty run measured code that is not the commit's, so its coverage stays with the run and never joins the commit's."
+               "Whether the checkout had uncommitted changes. The run's coverage and evidence count like any other run's, for the files' contents it ran (their working-tree blobs)."
            },
            execution_mode: %Schema{
              type: :string,

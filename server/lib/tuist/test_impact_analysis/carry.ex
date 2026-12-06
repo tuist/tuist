@@ -20,6 +20,7 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   that counts.
   """
   alias Tuist.IngestRepo
+  alias Tuist.TestImpactAnalysis.Checkout
   alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TestEvidence
@@ -306,6 +307,10 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   end
 
   defp test_unit(context, test, confirmation) do
+    # A confirmation sits at a checkout key (`Checkout.key/3`): its commit,
+    # plus the digest of a dirty checkout's uncommitted tracked files.
+    {confirmation_sha, _digest} = Checkout.split(confirmation.commit_sha)
+
     %{
       kind: :test,
       key: test.test_case_id,
@@ -315,8 +320,8 @@ defmodule Tuist.TestImpactAnalysis.Carry do
       filesets: [confirmation.fileset_id],
       run_id: confirmation.test_run_id,
       source: %{
-        sha: confirmation.commit_sha,
-        depth: Enum.find_value(context.baseline, &(&1.git_commit_sha == confirmation.commit_sha && &1.depth)),
+        sha: confirmation_sha,
+        depth: Enum.find_value(context.baseline, &(&1.git_commit_sha == confirmation_sha && &1.depth)),
         ran_at: confirmation.recorded_at,
         run_id: confirmation.test_run_id
       }

@@ -254,47 +254,47 @@ defmodule TuistWeb.Coverage.Components do
 
   @doc """
   Whether a run measured every test (Full) or selective testing left some or
-  all of them out (Partial), or, for a run from a dirty checkout, that its
-  coverage was discarded;
-  nil for no run.
+  all of them out (Partial), nil for no run, and, for a run whose checkout
+  had uncommitted changes, an Uncommitted label beside it.
   """
   def run_kind_cell(assigns) do
     ~H"""
-    <.tooltip_badge_cell
-      :if={@dirty}
-      id={@id}
-      label={dgettext("dashboard_tests", "Discarded")}
-      color="warning"
-      description={
-        dgettext(
-          "dashboard_tests",
-          "The run came from a checkout with uncommitted changes, so it measured code that isn't the commit's and its coverage was discarded."
-        )
-      }
-    />
-    <.tooltip_badge_cell
-      :if={not @dirty and not is_nil(@partial)}
-      id={@id}
-      label={
-        if @partial,
-          do: dgettext("dashboard_tests", "Partial"),
-          else: dgettext("dashboard_tests", "Full")
-      }
-      color="neutral"
-      description={
-        if @partial,
-          do:
-            dgettext(
-              "dashboard_tests",
-              "Selective testing, or a filter, left some or all of the run's tests out, so it measured part of the scheme or none of it. Its coverage is only what it ran; the commit's figure carries what it skipped from earlier runs."
-            ),
-          else:
-            dgettext(
-              "dashboard_tests",
-              "Every test of the run's scheme ran, so it measured the scheme in full."
-            )
-      }
-    />
+    <div :if={not is_nil(@partial)} data-part="coverage-run-kind">
+      <.tooltip_badge_cell
+        id={@id}
+        label={
+          if @partial,
+            do: dgettext("dashboard_tests", "Partial"),
+            else: dgettext("dashboard_tests", "Full")
+        }
+        color="neutral"
+        description={
+          if @partial,
+            do:
+              dgettext(
+                "dashboard_tests",
+                "Selective testing, or a filter, left some or all of the run's tests out, so it measured part of the scheme or none of it. Its coverage is only what it ran; the commit's figure carries what it skipped from earlier runs."
+              ),
+            else:
+              dgettext(
+                "dashboard_tests",
+                "Every test of the run's scheme ran, so it measured the scheme in full."
+              )
+        }
+      />
+      <.tooltip_badge_cell
+        :if={@dirty}
+        id={"#{@id}-uncommitted"}
+        label={dgettext("dashboard_tests", "Uncommitted")}
+        color="information"
+        description={
+          dgettext(
+            "dashboard_tests",
+            "The run's checkout had uncommitted changes. Its coverage counts like any other run's, for the files' contents it ran."
+          )
+        }
+      />
+    </div>
     <.text_cell :if={is_nil(@partial)} label="—" />
     """
   end

@@ -38,9 +38,10 @@ defmodule Tuist.Tests.Coverage.GapReasons do
   - `overlapped`: an ancestor run recorded the test only as overlapping
     another test of its process (Swift Testing running in parallel), so
     nothing could be attributed to it.
-  - `dirty_run_excluded`: a scheme's coverage only came from CI runs on a
-    dirty checkout, or the commit's only from dirty runs, local or CI, which
-    measured code that is not the commit's and never count.
+  - `dirty_run_excluded`: no longer recorded. It meant a scheme's coverage
+    only came from runs on a checkout with uncommitted changes, which didn't
+    count then; they count like any other run now. Kept for the figures
+    published before.
   - `target_without_history`: selective testing skipped a test target the
     commit's baseline did not execute, so which tests it holds is unknown. A target a passed
     baseline run built under the same hash without recording a test holds

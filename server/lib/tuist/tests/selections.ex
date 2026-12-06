@@ -24,6 +24,7 @@ defmodule Tuist.Tests.Selections do
   alias Tuist.Shards.ShardPlanModule
   alias Tuist.Shards.ShardPlanTestSuite
   alias Tuist.TestImpactAnalysis.Run
+  alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.CoverageRun
@@ -350,28 +351,36 @@ defmodule Tuist.Tests.Selections do
   end
 
   @doc """
-  The diff an impact run used, or `nil` when it had no baseline, ran from a
-  dirty checkout (whose uncommitted changes are returned instead, when its
-  client marked them) or its diff expired.
+  The diff an impact run used, or `nil` when it had no baseline or its diff
+  expired. A dirty checkout's diff, or one from a dirty baseline, is its own
+  (`Runs.diff_sha/1`), and the
+  files it changed in the working tree, which the run keeps, are marked
+  `dirty: true`; a dirty run that fell back before dirty checkouts selected
+  stored no diff, so its uncommitted changes alone are returned.
   """
   def get_diff(%Run{baseline_sha: baseline}) when baseline in [nil, ""], do: nil
-  # A dirty checkout's diff isn't the commit's, so only its uncommitted
-  # changes are kept, with the run, when its client marked them.
-  def get_diff(%Run{dirty: true, project_id: project_id, id: id}) do
-    case Storage.dirty_files(project_id, id) do
-      [] ->
-        nil
 
-      files ->
+  def get_diff(%Run{dirty: true, project_id: project_id, id: id, baseline_sha: baseline_sha} = run) do
+    uncommitted = Storage.dirty_files(project_id, id)
+    paths = MapSet.new(uncommitted, & &1.path)
+
+    case Storage.get_diff(project_id, Runs.diff_sha(run), baseline_sha) do
+      {:ok, diff} ->
+        %{diff | changed_files: Enum.map(diff.changed_files, &Map.put(&1, :dirty, MapSet.member?(paths, &1.path)))}
+
+      {:error, :not_found} when uncommitted != [] ->
         %{
-          changed_files: Enum.map(files, &Map.merge(&1, %{affected_modules: nil, dirty: true})),
-          changed_files_count: length(files)
+          changed_files: Enum.map(uncommitted, &Map.merge(&1, %{affected_modules: nil, dirty: true})),
+          changed_files_count: length(uncommitted)
         }
+
+      {:error, :not_found} ->
+        nil
     end
   end
 
-  def get_diff(%Run{project_id: project_id, commit_sha: commit_sha, baseline_sha: baseline_sha}) do
-    case Storage.get_diff(project_id, commit_sha, baseline_sha) do
+  def get_diff(%Run{project_id: project_id, baseline_sha: baseline_sha} = run) do
+    case Storage.get_diff(project_id, Runs.diff_sha(run), baseline_sha) do
       {:ok, diff} -> diff
       {:error, :not_found} -> nil
     end

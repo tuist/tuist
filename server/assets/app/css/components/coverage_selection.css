@@ -27,6 +27,22 @@
     & .noora-pagination-group {
       margin-top: var(--noora-spacing-7);
     }
+
+    /* A change's status and, for an uncommitted one, a second badge beside it. */
+    & [data-part="selection-file-change"] {
+      display: flex;
+      align-items: center;
+      gap: var(--noora-spacing-3);
+
+      /* Each badge is a table cell with its own padding: keep only the outer edges. */
+      & > :not(:first-child) {
+        padding-inline-start: 0;
+      }
+
+      & > :not(:last-child) {
+        padding-inline-end: 0;
+      }
+    }
   }
 
   & [data-part="section-header"] {

@@ -25,7 +25,7 @@ defmodule TuistWeb.TestSelection.RunTab do
   use TuistWeb, :html
   use Noora
 
-  import TuistWeb.Coverage.Components, only: [coverage_empty: 1, short_sha: 1, parent_dir: 1]
+  import TuistWeb.Coverage.Components, only: [coverage_empty: 1, short_sha: 1, parent_dir: 1, tooltip_badge_cell: 1]
   import TuistWeb.TestSelection.Components
 
   alias Tuist.Accounts
@@ -531,7 +531,7 @@ defmodule TuistWeb.TestSelection.RunTab do
         </div>
 
         <.alert
-          :if={@diff && @selection_run.dirty}
+          :if={@diff && @selection_run.dirty && @selection_run.reason == "dirty_checkout"}
           id="selection-files-dirty"
           type="secondary"
           status="information"
@@ -562,10 +562,24 @@ defmodule TuistWeb.TestSelection.RunTab do
               />
             </:col>
             <:col :let={file} label={dgettext("dashboard_tests", "Change")}>
-              <.status_badge_cell
-                status={file_status(file.status)}
-                label={file_status_label(file.status)}
-              />
+              <div data-part="selection-file-change">
+                <.status_badge_cell
+                  status={file_status(file.status)}
+                  label={file_status_label(file.status)}
+                />
+                <.tooltip_badge_cell
+                  :if={Map.get(file, :dirty) == true}
+                  id={"selection-file-uncommitted-#{:erlang.phash2(file.path)}"}
+                  label={dgettext("dashboard_tests", "Uncommitted")}
+                  color="information"
+                  description={
+                    dgettext(
+                      "dashboard_tests",
+                      "The run's checkout had this change without committing it. It was compared by its working-tree contents, as a committed change is."
+                    )
+                  }
+                />
+              </div>
             </:col>
             <:col :let={file} label={dgettext("dashboard_tests", "Tracked")}>
               <.badge_cell

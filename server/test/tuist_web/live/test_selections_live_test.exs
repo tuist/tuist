@@ -582,6 +582,10 @@ defmodule TuistWeb.TestSelectionsLiveTest do
 
       assert has_element?(lv, "#selection-files-table", "SearchCache.swift")
       refute has_element?(lv, "#selection-files-table", "SearchViewModel.swift")
+
+      assert lv |> element("#selection-files-table [data-part='selection-file-change']") |> render() =~
+               "working-tree contents"
+
       assert has_element?(lv, "#selection-files-dirty", "Only the checkout's uncommitted changes are listed")
       assert has_element?(lv, "[data-part='coverage-selection'] a", "Changed files (1)")
 

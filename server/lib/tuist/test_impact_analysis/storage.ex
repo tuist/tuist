@@ -14,7 +14,6 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   alias Tuist.TestImpactAnalysis.Diff
   alias Tuist.TestImpactAnalysis.Run
 
-  @changed_files_limit 5_000
   @build_context_value_limit 1_024
   @param_bytes Application.compile_env(:tuist, [__MODULE__, :param_bytes], 100_000)
 
@@ -159,14 +158,25 @@ defmodule Tuist.TestImpactAnalysis.Storage do
       |> Map.update(:rule_trace, [], fn trace ->
         Enum.map(trace, &{&1.rule, &1.selected, &1.skipped, &1.verdict})
       end)
-      |> Map.update(:dirty_files, [], fn files ->
-        files |> Enum.take(@changed_files_limit) |> Enum.map(&{&1.path, &1.status, Map.get(&1, :blob) || ""})
+      |> then(fn attrs ->
+        files = Map.get(attrs, :dirty_files, [])
+
+        Map.merge(attrs, %{
+          dirty_files: Enum.map(files, &{&1.path, &1.status, Map.get(&1, :blob) || ""}),
+          # Only a client's complete list (`uncommitted_files`) keeps head
+          # blobs: their presence is what lets the run be a baseline.
+          dirty_head_blobs:
+            if(files != [] and Enum.all?(files, &Map.get(&1, :complete)),
+              do: Enum.map(files, &(Map.get(&1, :head_blob) || "")),
+              else: []
+            )
+        })
       end)
 
     with {:ok, run} <- attrs |> Run.create_changeset() |> Ecto.Changeset.apply_action(:insert) do
       {:ok, _} = IngestRepo.insert(run)
       # Like a run read back, which doesn't load the files.
-      {:ok, run |> with_rule_trace_maps() |> Map.put(:dirty_files, [])}
+      {:ok, run |> with_rule_trace_maps() |> Map.merge(%{dirty_files: [], dirty_head_blobs: []})}
     end
   end
 
@@ -185,6 +195,38 @@ defmodule Tuist.TestImpactAnalysis.Storage do
 
     Enum.map(IngestRepo.with_retry(fn -> IngestRepo.one(query) end) || [], fn {path, status, blob} ->
       %{path: path, status: status, blob: blob}
+    end)
+  end
+
+  @doc """
+  The checkouts of the project's impact runs `ids` that were dirty, by id:
+  `%{files, tracked_files, paths, complete}`, `files` each `%{path, status, blob,
+  head_blob}`, `tracked_files` and `paths` the tracked-file patterns and coverage paths the run sent, and `complete` whether the
+  client sent its whole uncommitted list (`uncommitted_files`), which a dirty
+  baseline needs. Runs that weren't dirty are left
+  out.
+  """
+  def checkouts(_project_id, []), do: %{}
+
+  def checkouts(project_id, ids) do
+    query =
+      from(r in Run,
+        where: r.project_id == ^project_id and r.id in ^ids and r.dirty,
+        select: {r.id, r.dirty_files, r.dirty_head_blobs, r.tracked_files, r.paths}
+      )
+
+    query
+    |> then(&IngestRepo.with_retry(fn -> IngestRepo.all(&1) end))
+    |> Map.new(fn {id, files, heads, tracked_files, paths} ->
+      complete = files != [] and length(heads) == length(files)
+      heads = if complete, do: heads, else: List.duplicate("", length(files))
+
+      files =
+        files
+        |> Enum.zip(heads)
+        |> Enum.map(fn {{path, status, blob}, head} -> %{path: path, status: status, blob: blob, head_blob: head} end)
+
+      {id, %{files: files, tracked_files: tracked_files, paths: paths, complete: complete}}
     end)
   end
 

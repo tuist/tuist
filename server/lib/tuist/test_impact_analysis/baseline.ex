@@ -17,6 +17,8 @@ defmodule Tuist.TestImpactAnalysis.Baseline do
     field :platform, :string, default: ""
     field :git_branch, :string, default: ""
     field :test_run_ids, {:array, Ecto.UUID}, default: []
+    # Runs from a dirty checkout: the impact run that recorded its uncommitted files.
+    field :dirty_impact_run_id, Ecto.UUID
     field :ran_at, :utc_datetime_usec
     field :expires_at, :utc_datetime_usec
 

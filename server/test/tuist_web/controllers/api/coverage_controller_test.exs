@@ -89,24 +89,25 @@ defmodule TuistWeb.API.CoverageControllerTest do
       assert %{complete: true, completeness: "signal"} = Commits.summary(project.id, "q")
     end
 
-    test "completes a commit only dirty runs measured, whose figure stays a lower bound and says why", %{
+    test "completes a commit only dirty runs measured, counting them like any run", %{
       conn: conn,
       prefix: prefix,
       user: user,
       project: project
     } do
-      CoverageFixtures.run_with_coverage(project, user.account, [CoverageFixtures.file("Sources/A.swift", [1])], %{
-        git_commit_sha: "d",
-        git_dirty: true,
-        is_ci: false
-      })
+      run =
+        CoverageFixtures.run_with_coverage(project, user.account, [CoverageFixtures.file("Sources/A.swift", [1])], %{
+          git_commit_sha: "d",
+          git_dirty: true,
+          is_ci: false
+        })
 
       completed = conn |> post("#{prefix}/commits/d/complete") |> json_response(:ok)
 
       assert_schema(completed, "CommitCoverage", Spec.spec())
 
       assert {completed["coverage"], completed["complete"], completed["test_run_ids"], completed["reported"]} ==
-               {0.0, true, [], %{completed["reported"] | "kind" => "partial", "gap_reasons" => ["dirty_run_excluded"]}}
+               {100.0, true, [run.id], %{completed["reported"] | "kind" => "measured", "gap_reasons" => []}}
     end
 
     test "also completes the commit's snapshots", %{conn: conn, prefix: prefix, project: project} do
@@ -330,10 +331,10 @@ defmodule TuistWeb.API.CoverageControllerTest do
 
       assert_schema(page, "CoverageRuns", Spec.spec())
 
-      assert page["runs"] |> Enum.map(&{&1["scheme"], &1["status"], &1["coverage"]}) |> Enum.sort() == [
-               {"Acceptance", "partial", 0.0},
-               {"App", "full", 25.0},
-               {"Other", "discarded", 100.0}
+      assert page["runs"] |> Enum.map(&{&1["scheme"], &1["status"], &1["coverage"], &1["git_dirty"]}) |> Enum.sort() == [
+               {"Acceptance", "partial", 0.0, false},
+               {"App", "full", 25.0, false},
+               {"Other", "full", 100.0, true}
              ]
 
       assert %{"runs" => [%{"scheme" => "App", "git_commit_sha" => "b", "coverage" => 25.0}]} =

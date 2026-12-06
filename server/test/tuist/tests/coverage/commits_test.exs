@@ -33,7 +33,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
   defp file(path, counts, opts \\ []), do: CoverageFixtures.file(path, counts, opts)
 
-  test "unsigned clean runs cannot conceal a scheme measured only by dirty CI runs", %{project: project, account: account} do
+  test "unsigned network-trusted runs change nothing about a commit's figure", %{project: project, account: account} do
     CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
 
     CoverageFixtures.run_with_coverage(project, account, [file("Sources/B.swift", [1, 1])], %{
@@ -42,7 +42,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     })
 
     before = Commits.recompute(project, "abc123")
-    assert :dirty_run_excluded in Commits.gap_reasons(before)
+    assert {before.schemes, Commits.gap_reasons(before)} == {["App", "DirtyOnly"], []}
 
     CoverageFixtures.run_with_coverage(project, account, [], %{
       scheme: "DirtyOnly",
@@ -145,7 +145,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     assert [%{scheme: "AppTests"}] = Commits.runs(project.id, "abc123")
   end
 
-  test "leaves runs from a dirty checkout out, and republishes one version above the latest", %{
+  test "counts runs from a dirty checkout like clean ones, and republishes one version above the latest", %{
     project: project,
     account: account
   } do
@@ -154,13 +154,12 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
     dirty = CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 1])], %{git_dirty: true})
     assert {:ok, _job} = Commits.enqueue_recompute(dirty)
-    assert Commits.recompute(project, "abc123").covered_lines == 1
-    assert Commits.run_ids(project.id, "abc123") != [dirty.id]
+    assert Commits.recompute(project, "abc123").covered_lines == 2
+    assert dirty.id in Commits.run_ids(project.id, "abc123")
 
     second = Commits.summary(project.id, "abc123")
     assert second.version > first.version
     assert second.inserted_at == first.inserted_at
-    # A clean run measured the dirty run's scheme, so the figure is whole.
     refute Commits.incomplete?(second)
 
     assert Commits.recompute(project, "nothing-measured") == nil
@@ -200,10 +199,9 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     acceptance = unmeasured.(%{scheme: "Acceptance", coverage_enabled: true, ran_at: at.(3)})
     snapshots = unmeasured.(%{scheme: "Snapshots", coverage_enabled: true, ran_at: at.(2)})
     # Only `coverage_enabled` tells a skipped run from one with coverage off: a run with it
-    # off, one that didn't say, and a dirty run that measured nothing aren't listed.
+    # off and one that didn't say aren't listed.
     unmeasured.(%{scheme: "Deploy", coverage_enabled: false, ran_at: at.(1)})
     unmeasured.(%{scheme: "Unsaid", ran_at: at.(1)})
-    unmeasured.(%{scheme: "Local", git_dirty: true, coverage_enabled: true, ran_at: at.(1)})
 
     list = fn scope, opts ->
       project.id
@@ -217,7 +215,6 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     partial_row = {partial.id, true, 2}
     full_row = {full.id, false, 2}
 
-    assert list.(commit, dirty: true) == skipped ++ [partial_row, full_row]
     assert list.(commit, []) == skipped ++ [partial_row, full_row]
     assert list.({:branch, "main"}, since: at.(10)) == skipped ++ [partial_row, full_row]
     # A run that skipped every test is partial, as one that skipped some is.
@@ -227,7 +224,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     assert list.(commit, kind: {:!=, :partial}) == [full_row]
     assert list.(commit, search: "accept") == [{acceptance.id, true, 0}]
     assert list.(commit, scheme: {:!=, "Snapshots"}) == [{acceptance.id, true, 0}, partial_row, full_row]
-    assert Commits.run_schemes(project.id, commit, dirty: true) == ["Acceptance", "App", "Kit", "Snapshots"]
+    assert Commits.run_schemes(project.id, commit) == ["Acceptance", "App", "Kit", "Snapshots"]
 
     assert %{scheme: "Acceptance", git_commit_sha: "abc123", covered_lines: 0, executable_lines: 0, git_dirty: false} =
              project.id |> Commits.run_cursor_page(commit, search: "accept") |> Map.fetch!(:runs) |> hd()
@@ -247,10 +244,8 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     assert Enum.map(back.runs, & &1.test_run_id) == [snapshots.id, acceptance.id, partial.id]
   end
 
-  test "a scheme only runs from a dirty checkout measured leaves the figure a lower bound, and its runs are listed on request",
+  test "a scheme only runs from a dirty checkout measured counts, and its runs are listed as dirty",
        %{project: project, account: account} do
-    # Alone, a dirty CI run counts for nothing: the figure is a lower bound of nothing,
-    # labelled with where the run ran, out of every comparison.
     dirty =
       CoverageFixtures.run_with_coverage(project, account, [file("Sources/B.swift", [1, 1])], %{
         scheme: "AppTests",
@@ -263,55 +258,26 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     summary = Commits.summary(project.id, "abc123")
 
     assert {summary.reported_kind, Commits.gap_reasons(summary), summary.schemes, summary.test_run_ids} ==
-             {"partial", [:dirty_run_excluded], [], []}
+             {"measured", [], ["AppTests"], [dirty.id]}
 
-    assert {summary.executable_lines, summary.reported_executable_lines} == {0, 0}
+    assert {summary.covered_lines, summary.executable_lines} == {2, 2}
     assert {summary.git_branch, summary.pull_request_number} == {"feature", 9}
-    assert Commits.status(Commits.signal_complete(project, "abc123")) == :incomplete
-    assert Commits.by_shas(project.id, ["abc123"]) == %{}
-    assert Map.has_key?(Commits.by_shas(project.id, ["abc123"], listed: true), "abc123")
+    assert Map.has_key?(Commits.by_shas(project.id, ["abc123"]), "abc123")
 
     clean = CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
 
-    summary = Commits.summary(project.id, "abc123")
-    assert {summary.schemes, summary.covered_lines, summary.executable_lines} == {["App"], 1, 2}
-    assert {summary.reported_kind, Commits.gap_reasons(summary)} == {"partial", [:dirty_run_excluded]}
-    assert Commits.status(summary) == :incomplete
-
-    assert Enum.map(Commits.run_cursor_page(project.id, {:commit, "abc123"}).runs, &{&1.test_run_id, &1.git_dirty}) ==
-             [{clean.id, false}]
+    summary = Commits.signal_complete(project, "abc123")
+    assert {summary.schemes, summary.covered_lines, summary.executable_lines} == {["App", "AppTests"], 3, 4}
+    assert {Commits.status(summary), Commits.gap_reasons(summary)} == {:complete, []}
 
     assert project.id
-           |> Commits.run_cursor_page({:commit, "abc123"}, dirty: true)
+           |> Commits.run_cursor_page({:commit, "abc123"})
            |> Map.fetch!(:runs)
            |> Enum.map(&{&1.test_run_id, &1.git_dirty})
            |> Enum.sort() == Enum.sort([{clean.id, false}, {dirty.id, true}])
-
-    # A clean run of the scheme makes the figure whole again.
-    CoverageFixtures.run_with_coverage(project, account, [file("Sources/B.swift", [1, 1])], %{scheme: "AppTests"})
-    summary = Commits.summary(project.id, "abc123")
-    assert {summary.schemes, Commits.gap_reasons(summary)} == {["App", "AppTests"], []}
-    assert Commits.status(summary) == :complete
   end
 
-  test "a dirty run landing after the commit's clean runs still leaves the figure a lower bound", %{
-    project: project,
-    account: account
-  } do
-    CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
-    refute Commits.incomplete?(Commits.signal_complete(project, "abc123"))
-
-    CoverageFixtures.run_with_coverage(project, account, [file("Sources/B.swift", [1, 1])], %{
-      scheme: "AppTests",
-      git_dirty: true
-    })
-
-    summary = Commits.summary(project.id, "abc123")
-    assert {summary.schemes, Commits.gap_reasons(summary)} == {["App"], [:dirty_run_excluded]}
-    assert Commits.status(summary) == :incomplete
-  end
-
-  test "a local dirty run publishes a commit nothing else measured, but never turns one incomplete", %{
+  test "a local dirty run measures a commit like any run, and later dirty runs join its union", %{
     project: project,
     account: account
   } do
@@ -329,25 +295,18 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     assert {:ok, _job} = Commits.enqueue_recompute(local)
     summary = Commits.summary(project.id, "abc123")
 
-    assert {summary.reported_kind, Commits.gap_reasons(summary), summary.executable_lines} ==
-             {"partial", [:dirty_run_excluded], 0}
+    assert {summary.reported_kind, Commits.gap_reasons(summary), summary.covered_lines, summary.executable_lines} ==
+             {"measured", [], 1, 2}
 
     # Placed on its ref like any commit, so the branch's commits list it.
     {ref_id, position} = GitHistory.position(repository_id, "abc123")
     assert {summary.repository_id, summary.ref_id, summary.position} == {repository_id, ref_id, position}
 
-    CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
-
     assert {:complete, []} ==
              then(Commits.signal_complete(project, "abc123"), &{Commits.status(&1), Commits.gap_reasons(&1)})
 
-    # A later dirty run of a scheme a clean run measured changes nothing.
     CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 1])], %{git_dirty: true})
-    summary = Commits.summary(project.id, "abc123")
-    assert {Commits.status(summary), Commits.gap_reasons(summary), summary.covered_lines} == {:complete, [], 1}
 
-    # Nor does a local dirty run of a scheme no clean run measured, such as
-    # one a developer is adding.
     CoverageFixtures.run_with_coverage(project, account, [file("Sources/B.swift", [1])], %{
       scheme: "LocalScheme",
       is_ci: false,
@@ -355,7 +314,9 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     })
 
     summary = Commits.summary(project.id, "abc123")
-    assert {Commits.status(summary), Commits.gap_reasons(summary), summary.schemes} == {:complete, [], ["App"]}
+
+    assert {Commits.status(summary), summary.covered_lines, summary.schemes} ==
+             {:complete, 3, ["App", "LocalScheme"]}
   end
 
   test "signals completion and keeps it across recomputes", %{project: project, account: account} do

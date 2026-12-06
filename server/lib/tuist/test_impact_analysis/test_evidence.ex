@@ -46,6 +46,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   alias Tuist.IngestRepo
   alias Tuist.Projects.Project
   alias Tuist.Repo
+  alias Tuist.TestImpactAnalysis.Checkout
+  alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.Coverage
@@ -88,11 +90,14 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
 
   @doc """
   Records the evidence of a commit's runs: maps with `test_run_id`,
-  `git_commit_sha`, `scheme`, `platform`, `ran_at`, filtered by the caller to
-  clean, instrumented, processed runs whose evidence is whole.
+  `git_commit_sha`, `scheme`, `platform`, `ran_at` and, for a dirty run,
+  `checkout_key` (`Checkout.key/3`), filtered by the caller to
+  instrumented, processed runs whose evidence is whole
+  (`Tuist.TestImpactAnalysis.Fold`): versions are keyed by the blobs the run
+  executed, its working tree's when the checkout had uncommitted changes.
   """
   def record(%Project{} = project, runs) do
-    for run <- runs, Map.get(run, :git_dirty) != true, do: record_run(project, run)
+    for run <- runs, do: record_run(project, run)
 
     :ok
   end
@@ -106,7 +111,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       run_ids: [run.test_run_id],
       run_id: run.test_run_id,
       scope: scope(run.scheme, run.platform),
-      commit_sha: run.git_commit_sha,
+      commit_sha: Map.get(run, :checkout_key) || run.git_commit_sha,
       recorded_at: DateTime.to_naive(ran_at),
       epoch: epoch,
       sets_expire_at:
@@ -623,7 +628,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
               AND (test_case_id, fileset_id, state_digest) IN (SELECT test_case_id, fileset_id, state_digest FROM matched)
             GROUP BY test_case_id, commit_sha
           )
-          ORDER BY commit_sha = {baseline_sha:String} DESC, at DESC
+          ORDER BY splitByChar('~', commit_sha)[1] = {baseline_sha:String} DESC, at DESC
           LIMIT {commits:UInt32} BY test_case_id
           """,
           Map.merge(ids_params, %{
@@ -632,7 +637,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
             modules: request.requested_modules,
             versions: @versions_per_test,
             commits: @commits_per_test,
-            commit_sha: request.commit_sha,
+            commit_sha: Map.get(request, :diff_sha, request.commit_sha),
             baseline_sha: baseline.commit_sha,
             base_run_ids: baseline.test_run_ids,
             all: ids == :all,
@@ -646,9 +651,19 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       )
     end
 
-    check = fn shas ->
+    # A confirmation sits at a checkout key (`Checkout.key/3`): it counts
+    # when its uncommitted tracked files are the baseline's and its commit's
+    # tracked files are too.
+    digest = Map.get(request, :baseline_tracked_digest, "")
+
+    check = fn keys ->
+      split = Map.new(keys, &{&1, Checkout.split(&1)})
+      shas = for {_key, {sha, ^digest}} <- split, uniq: true, do: sha
       valid = valid_commits(project, request, baseline, shas)
-      Map.new(shas, &{&1, if(MapSet.member?(valid, &1), do: :ok, else: :tracked_file_changed)})
+
+      Map.new(split, fn {key, {sha, key_digest}} ->
+        {key, if(key_digest == digest and MapSet.member?(valid, sha), do: :ok, else: :tracked_file_changed)}
+      end)
     end
 
     {confirmations, _refused} = confirmed(read, check, :all, @validated_commits)
@@ -847,7 +862,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   @doc """
   The blobs of `paths` in the checkout an impact run decided (`commit_sha`,
   `baseline_sha`, `baseline_run_ids`): its baseline runs' blobs with its
-  stored diff applied, as the decision compared them. A path neither holds,
+  stored diff applied (`Runs.diff_sha/1`, a dirty checkout's own), as the
+  decision compared them. A path neither holds,
   or one the diff deletes, is left out.
   """
   def checkout_blobs(_project_id, _run, []), do: %{}
@@ -878,7 +894,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     |> Storage.query!(
       Map.merge(paths_params, %{
         project_id: project_id,
-        commit_sha: run.commit_sha,
+        commit_sha: Runs.diff_sha(run),
         baseline_sha: run.baseline_sha,
         base_run_ids: run.baseline_run_ids
       }),

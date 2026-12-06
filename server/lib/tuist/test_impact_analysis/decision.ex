@@ -53,9 +53,10 @@ defmodule Tuist.TestImpactAnalysis.Decision do
   Decides the tests the `baseline`'s runs (`Tuist.TestImpactAnalysis.Baseline`)
   executed in `request.requested_modules` against `changed_files`
   (`%{path, status, blob, affected_modules}`, the diff from the baseline's
-  commit, stored for the request's commit). `request` has the checked-out
-  `commit_sha`, `scheme`, `platform`, `requested_modules` and
-  `tracked_files`. Returns each test's `%{test_case_id, module_name,
+  commit, stored for the request's commit, or under `diff_sha` when given:
+  a dirty checkout's, `Tuist.TestImpactAnalysis.Runs.diff_sha/1`). `request`
+  has the checked-out `commit_sha`, `scheme`, `platform`, `requested_modules`
+  and `tracked_files`. Returns each test's `%{test_case_id, module_name,
   suite_name, name, decision, reason, matched_path}` by test case id.
   """
   def decide(_project, %{requested_modules: []}, _baseline, _changed_files), do: %{}
@@ -137,7 +138,7 @@ defmodule Tuist.TestImpactAnalysis.Decision do
       project_id: project_id,
       run_ids: baseline.test_run_ids,
       modules: request.requested_modules,
-      commit_sha: request.commit_sha,
+      commit_sha: Map.get(request, :diff_sha, request.commit_sha),
       baseline_sha: baseline.commit_sha,
       scope: TestEvidence.scope(baseline.scheme, baseline.platform)
     })

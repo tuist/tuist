@@ -131,7 +131,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
             ]
           }
         },
-        Map.new(Keyword.take(opts, [:ran_at, :status]))
+        Map.new(Keyword.take(opts, [:ran_at, :status, :git_dirty, :test_impact_run_id]))
       )
     )
   end
@@ -1323,6 +1323,46 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     assert %{kind: "reported", covered_lines: 5, skipped_tests_count: 1, carried_tests_count: 1} =
              Reported.compute(project, "head")
+  end
+
+  # A CI job that regenerates Package.resolved, a tracked file, before every
+  # run: its dirty runs carry between each other while the regenerated file
+  # is alike.
+  test "carries between dirty checkouts whose uncommitted tracked files are alike, and not otherwise", %{
+    project: project,
+    account: account
+  } do
+    track_default_files()
+    repository_id = CoverageFixtures.repository_id(account)
+    listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
+    GitHistory.record_listing(repository_id, "base", listing, files_count: 1)
+    GitHistory.record_listing(repository_id, "head", listing, files_count: 1)
+
+    impact_run = fn sha, lock ->
+      {:ok, %{run: run}} =
+        Runs.create(project, %{
+          build_system: "xcode",
+          head_sha: sha,
+          git_branch: "main",
+          fallback_reason: "no_baseline",
+          dirty: true,
+          uncommitted_files: [%{path: "Package.resolved", status: "M", blob: lock, head_blob: "one"}],
+          modules: [%{name: "AppTests", skipped: false}],
+          xcode: %{scheme: "App"}
+        })
+
+      run.id
+    end
+
+    base_run(project, account, git_dirty: true, test_impact_run_id: impact_run.("base", "ci"))
+    head_run(project, account, head_files(), %{git_dirty: true, test_impact_run_id: impact_run.("head", "ci")})
+
+    assert %{kind: "reported", carried_tests_count: 1} = Reported.compute(project, "head")
+
+    head_run(project, account, head_files(), %{git_dirty: true, test_impact_run_id: impact_run.("head", "other")})
+
+    assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
+    assert reasons(reported) == [:tracked_file_changed]
   end
 
   test "carries from the scheme's nearest baseline, although another scheme left that commit partial", %{

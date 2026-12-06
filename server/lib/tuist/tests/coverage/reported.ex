@@ -61,6 +61,7 @@ defmodule Tuist.Tests.Coverage.Reported do
   alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.TestImpactAnalysis.Baselines
   alias Tuist.TestImpactAnalysis.Carry
+  alias Tuist.TestImpactAnalysis.Checkout
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TestEvidence
   alias Tuist.TestImpactAnalysis.TrackedFiles
@@ -128,7 +129,16 @@ defmodule Tuist.Tests.Coverage.Reported do
       # runs sent from its checkout.
       {patterns, paths} = Storage.tracked_files(project.id, impact_run_ids(runs ++ clean))
       tracked = TrackedFiles.matcher(project, patterns, paths)
-      context = %{project: project, repository_id: repository_id, sha: sha, tracked: tracked, scope_runs: runs ++ clean}
+
+      context = %{
+        project: project,
+        repository_id: repository_id,
+        sha: sha,
+        tracked: tracked,
+        tracked_digest: tracked_digest(project, runs ++ clean, tracked),
+        scope_runs: runs ++ clean
+      }
+
       skipping = skipping(context, {runs, hits, skips, clean})
       skipping = %{skipping | gaps: skipping.gaps ++ uninstrumented(project.id, runs)}
 
@@ -163,7 +173,7 @@ defmodule Tuist.Tests.Coverage.Reported do
     end
   end
 
-  # The commit's runs from a clean checkout, whether or not they measured
+  # The commit's runs, whether or not they measured
   # anything. A commit every scheme was skipped whole on has only these: no
   # coverage to fold, but proof that the test job ran, which is what separates
   # it from a pipeline that died before reaching the tests and must not have a
@@ -171,7 +181,7 @@ defmodule Tuist.Tests.Coverage.Reported do
   defp unmeasured_runs(project_id, sha) do
     ClickHouseRepo.all(
       from(t in Test.query(),
-        where: t.project_id == ^project_id and t.git_commit_sha == ^sha and t.git_dirty == false,
+        where: t.project_id == ^project_id and t.git_commit_sha == ^sha,
         group_by: t.id,
         having: ^Commits.clean_run_condition(),
         select: %{
@@ -180,7 +190,8 @@ defmodule Tuist.Tests.Coverage.Reported do
           build_system: fragment("any(?)", t.build_system),
           git_repository_id: fragment("argMax(?, ?)", t.git_repository_id, t.inserted_at),
           skip_test_identifiers: fragment("argMax(?, ?)", t.skip_test_identifiers, t.inserted_at),
-          test_impact_run_id: fragment("toString(argMax(?, ?))", t.test_impact_run_id, t.inserted_at)
+          test_impact_run_id: fragment("toString(argMax(?, ?))", t.test_impact_run_id, t.inserted_at),
+          git_dirty: fragment("argMax(?, ?)", t.git_dirty, t.inserted_at)
         }
       ),
       settings: [select_sequential_consistency: 1]
@@ -196,6 +207,7 @@ defmodule Tuist.Tests.Coverage.Reported do
       repository_id: repository_id,
       sha: sha,
       tracked: skipping.tracked,
+      tracked_digest: skipping.tracked_digest,
       observed: observed,
       blobs: run_blobs(project.id, run_ids),
       excluded: ExcludedPaths.compile(excluded),
@@ -268,13 +280,14 @@ defmodule Tuist.Tests.Coverage.Reported do
   # an ancestor from before a change this commit undoes would still qualify,
   # which is not worth carrying for. A merge whose tracked files match one
   # parent's can still carry from that side. Without the listings, each
-  # source is checked as usual.
+  # source is checked as usual. Committed files only: the runs' uncommitted
+  # tracked files are compared with each confirmation's (`validity/2`).
   defp carriable?(%{repository_id: repository_id}) when repository_id in [nil, 0], do: true
 
   defp carriable?(context) do
     case GitHistory.parents(context.repository_id, context.sha) do
       [] -> true
-      parents -> not Enum.all?(parents, &(validity(context, &1) == :tracked_file_changed))
+      parents -> not Enum.all?(parents, &(commit_validity(context, &1) == :tracked_file_changed))
     end
   end
 
@@ -707,6 +720,34 @@ defmodule Tuist.Tests.Coverage.Reported do
   # nothing carry can name.
   defp impact_skipped(%{project: project}, run_id), do: Carry.skipped_tests(project.id, run_id) || []
 
+  # The uncommitted tracked files the commit's runs had, as the digest their
+  # confirmations sit at (`Checkout.tracked_digest/2`): "" when every run was
+  # clean or none of their uncommitted files is tracked. Runs that disagree,
+  # or a dirty run whose client didn't send its whole uncommitted list, match
+  # no confirmation but a clean one's, so nothing carries across them.
+  defp tracked_digest(project, runs, tracked) do
+    dirty = Enum.filter(runs, &(Map.get(&1, :git_dirty) == true))
+
+    if dirty == [] do
+      ""
+    else
+      checkouts = Storage.checkouts(project.id, impact_run_ids(dirty))
+
+      digests =
+        Enum.map(dirty, fn run ->
+          case Map.get(checkouts, Map.get(run, :test_impact_run_id)) do
+            %{complete: true, files: files} -> Checkout.tracked_digest(files, tracked)
+            _ -> "unknown"
+          end
+        end)
+
+      case Enum.uniq(digests) do
+        [digest] when digest != "unknown" -> digest
+        _ -> "mixed"
+      end
+    end
+  end
+
   # The runs' impact runs. The tests they skipped in the modules they decided
   # are left out by the client without naming them, so only the impact run
   # says which.
@@ -1137,9 +1178,16 @@ defmodule Tuist.Tests.Coverage.Reported do
   # files go (`Tuist.TestImpactAnalysis.TrackedFiles`, the defaults and the
   # patterns the project configured at the commit): none of them differs
   # between the two.
-  defp validity(%{tracked: %{include_pattern: nil}}, _sha), do: :ok
+  # A confirmation at a checkout key whose uncommitted tracked files aren't
+  # the commit's runs' (`tracked_digest/2`) ran with other tracked files.
+  defp validity(context, key) do
+    {sha, digest} = Checkout.split(key)
+    if digest == context.tracked_digest, do: commit_validity(context, sha), else: :tracked_file_changed
+  end
 
-  defp validity(%{repository_id: repository_id, tracked: tracked} = context, sha) do
+  defp commit_validity(%{tracked: %{include_pattern: nil}}, _sha), do: :ok
+
+  defp commit_validity(%{repository_id: repository_id, tracked: tracked} = context, sha) do
     case GitHistory.changed_files(repository_id, sha, context.sha, match: tracked.include_pattern) do
       :unknown ->
         :listing_missing
