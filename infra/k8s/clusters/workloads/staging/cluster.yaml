@@ -70,7 +70,7 @@ spec:
       # same way back. Never remove this entry; see "Encryption at rest" in
       # infra/k8s/clusters/README.md.
       - name: etcdEncryptionAtRest
-        value: "off"
+        value: secretbox-first
       # Insert InternalIP ahead of Hostname so the apiserver can reach the
       # cross-cloud kura kubelets (Dedibox/Elastic Metal): they report no
       # ExternalIP and an unresolvable Hostname, so the default order lands on
