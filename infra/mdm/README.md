@@ -384,6 +384,36 @@ become the default, and `svc-account-password-hash-b64`, the `fleet`
 mode, `ENROLLER_ACCOUNT_PASSWORD_PROVIDERS` and the provider switch can
 go (the reset always on).
 
+### Device identity lifetime
+
+scepserver signs each Mac's RSA-2048 MDM identity for
+`SCEP_CERT_VALID` days. The chart renders `scep.certValidityDays` into
+`mdm-scep-defaults`; the optional `mdm-scep-overrides`, which no chart
+renders, wins over it and survives deploys. NanoMDM checks the identity
+against the CA at the current time, so a Mac whose identity has expired
+stops checking in. The MDM only sends commands at enrollment, so that
+costs nothing until it has to reach Macs for longer; then the enroller
+first needs to renew by sending the enrollment profile again.
+
+Shorten new identities to about a year, without a deploy:
+
+```bash
+kubectl -n mdm create configmap mdm-scep-overrides --from-literal=SCEP_CERT_VALID=397
+kubectl -n mdm rollout restart deployment/mdm-scep
+```
+
+Revert:
+
+```bash
+kubectl -n mdm delete configmap mdm-scep-overrides
+kubectl -n mdm rollout restart deployment/mdm-scep
+```
+
+The restart takes a few seconds without SCEP (the Deployment uses
+`Recreate`). Enrolled Macs keep the NotAfter they got; a DFU-restored
+Mac gets the value in force when it re-enrolls. A value that isn't an
+integer stops scepserver at start, so check the pod after the restart.
+
 ### 5. Bootstrap package (build + sign)
 
 Requires a **Developer ID Installer** identity (paid Apple Developer
