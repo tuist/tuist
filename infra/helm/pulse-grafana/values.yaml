@@ -22,4 +22,4 @@ resources:
 # render plaintext), both sources use https on the same port, verified
 # against `ca.crt` of that Certificate's Secret only. See "TLS to Pulse" in
 # README.md for the no-deploy revert.
-pulseTLS: false
+pulseTLS: true
