@@ -81,9 +81,9 @@ jobs:
 
       - name: Translate and open PR
         id: translate
-        uses: tuist/l10n@0.1.20
+        uses: tuist/l10n@0.1.21
         with:
-          version: 0.1.20
+          version: 0.1.21
           jobs: '2'
           api-url: ${{ env.L10N_API_URL }}
           api-key: ${{ !inputs.verified_model && secrets.L10N_ATLAS_API_KEY || '' }}
