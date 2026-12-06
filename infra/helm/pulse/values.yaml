@@ -35,7 +35,7 @@ dashboard:
 tls:
   mode:
     staging: "serve"
-    canary: "off"
+    canary: "serve"
     production: "off"
   # Skips the one-step check, for an environment no client reaches yet.
   allowModeJump: false
