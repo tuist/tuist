@@ -386,6 +386,39 @@ set -o pipefail
 xcodebuild test -scheme App | xcbeautify --renderer github-actions
 ```
 
+## Fastlane {#fastlane}
+
+If your CI uses [Fastlane scan](https://docs.fastlane.tools/actions/scan/), set `xcodebuild_command` so scan invokes `tuist xcodebuild` instead of `xcodebuild`. Generate the project first and use the workspace and scheme created for your app:
+
+```ruby
+lane :test do
+  scan(
+    workspace: "App.xcworkspace",
+    scheme: "App",
+    xcodebuild_command: "tuist xcodebuild",
+    code_coverage: true,
+    result_bundle: true
+  )
+end
+```
+
+Adjust `workspace`, `scheme`, and the other scan options to match your project. `tuist xcodebuild` forwards the test and result-bundle flags to `xcodebuild`, while adding Tuist's formatting and run reporting.
+
+## External test reports {#external-test-reports}
+
+Use `--result-bundle-path` when you need the `.xcresult` bundle for another tool. For example, [xcresultparser](https://github.com/a7ex/xcresultparser) can convert it to JUnit or Cobertura:
+
+```bash
+tuist test --result-bundle-path tests.xcresult
+xcresultparser -o junit tests.xcresult > results.junit
+xcresultparser -o cobertura tests.xcresult > coverage.xml
+```
+
+Install and pin `xcresultparser` in your CI environment with your usual package manager or [Mise](https://mise.jdx.dev/). Upload `results.junit`, `coverage.xml`, and `tests.xcresult` as CI artifacts if your test-reporting or coverage service consumes them.
+
+> [!NOTE]
+> Coverage from a selective-testing run includes only the tests that were executed in that run. Use `tuist test --no-selective-testing` when you need coverage from the complete test suite, or combine coverage across runs according to your CI provider's supported workflow.
+
 ## Run report {#run-report}
 
 When Tuist uploads a run, the dashboard URLs for it are printed to the logs. To get them without scraping the logs — for example to post the test report link to Slack when a job fails, or to feed a run into your own tooling — pass `--run-report-path` (or set `TUIST_RUN_REPORT_PATH`) to `tuist test`, `tuist xcodebuild test`, or `tuist xcodebuild build`. Tuist writes a JSON report to that path once the run has been uploaded:
