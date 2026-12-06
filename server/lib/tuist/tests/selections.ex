@@ -33,7 +33,7 @@ defmodule Tuist.Tests.Selections do
 
   @selected_reasons ~w(test_file_changed failed_last_run no_evidence impacted undecided)
   @skipped_reasons ~w(unaffected module_skipped)
-  @fallback_reasons ~w(no_baseline baseline_too_old no_baseline_evidence history_unavailable tracked_file_changed dirty_checkout diff_too_large diff_unavailable history_unknown)
+  @fallback_reasons ~w(no_baseline baseline_too_old no_baseline_evidence history_unavailable tracked_file_changed dirty_checkout diff_too_large diff_unavailable commit_files_pending commit_files_unavailable history_unknown)
 
   @doc "Why an impact run selects a test (its decision's `reason`), in the rules' order."
   def selected_reasons, do: @selected_reasons

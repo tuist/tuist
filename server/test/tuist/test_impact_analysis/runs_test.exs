@@ -522,10 +522,33 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert length(files) == 5_001
     end
 
-    test "asks for the client's diff from the baseline, recording nothing, while the checkout's files aren't stored",
+    test "falls back with the client's reason, counting the baseline's tests, while the checkout's files aren't stored",
          %{project: project} do
-      assert Runs.create(project, resolving()) == {:diff_required, "c1"}
+      assert {:ok, %{run: run, skipped_tests: nil}} = Runs.create(project, resolving())
+
+      assert {run.outcome, run.reason, run.baseline_sha} == {"fallback", "diff_unavailable", "c1"}
+      assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 5, 0}
+
+      assert {:ok, %{run: run}} =
+               Runs.create(
+                 project,
+                 resolving(%{fallback_reason: "commit_files_pending"})
+               )
+
+      assert {run.outcome, run.reason, run.baseline_sha} == {"fallback", "commit_files_pending", "c1"}
       assert Storage.get_diff(project.id, "c2", "c1") == {:error, :not_found}
+    end
+
+    test "selects despite the client's reason once the checkout's files are stored", %{
+      project: project,
+      repository_id: repository_id
+    } do
+      upload_c2(repository_id, [%{path: "Sources/Math.swift", status: "M", git_blob_id: "new", mode: 0o100644}])
+
+      assert {:ok, %{run: run}} =
+               Runs.create(project, resolving(%{fallback_reason: "commit_files_pending"}))
+
+      assert {run.outcome, run.reason} == {"selected", ""}
     end
 
     test "falls back on a dirty checkout, keeping the changes the client marked dirty", %{project: project} do

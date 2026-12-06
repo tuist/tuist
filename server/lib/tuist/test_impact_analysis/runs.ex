@@ -57,21 +57,16 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   @doc """
   Decides and records an impact run for the runs request's `params` (the
   `CreateTestImpactRunParams` fields, atom keys). Returns `{:ok, %{run:,
-  skipped_tests:}}`, `skipped_tests` being nil on a fallback, or, when the
+  skipped_tests:}}`, `skipped_tests` being nil on a fallback. When the
   server was to diff the stored files (`resolve_baseline`) and can't, either
-  commit's files not being stored, `{:diff_required, baseline_sha}`: nothing
-  is recorded and the client sends its own diff from that baseline.
+  commit's files not being stored, it records a fallback with the reason the
+  client gave for its files (`fallback_reason`) or `diff_unavailable`.
   """
   def create(%Project{} = project, params) do
     commit_sha = Map.get(params, :commit_sha) || params.head_sha
     params = server_diff(project, params, commit_sha)
     {decided, skipped} = split_modules(params)
-
-    if decided != [] and Map.get(params, :server_diff) == :unavailable do
-      {:diff_required, params.baseline_sha}
-    else
-      create_run(project, params, commit_sha, decided, skipped)
-    end
+    create_run(project, params, commit_sha, decided, skipped)
   end
 
   defp create_run(project, params, commit_sha, decided, skipped) do
@@ -320,9 +315,10 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   end
 
   # The client sends the diff only when the baseline request said it isn't
-  # stored.
-  defp changed_files(_project, %{server_diff: :unavailable}, _commit_sha, _baseline_sha),
-    do: {:diff_fallback, :diff_unavailable}
+  # stored. A server diff that couldn't be taken records why the client's
+  # files weren't stored, when it says so.
+  defp changed_files(_project, %{server_diff: :unavailable} = params, _commit_sha, _baseline_sha),
+    do: {:diff_fallback, Map.get(params, :fallback_reason) || :diff_unavailable}
 
   defp changed_files(project, params, commit_sha, baseline_sha) do
     case Map.get(params, :changed_files) do

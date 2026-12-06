@@ -122,6 +122,8 @@ defmodule TuistWeb.TestSelection.Components do
   def fallback_label("dirty_checkout"), do: dgettext("dashboard_tests", "Uncommitted changes")
   def fallback_label("diff_too_large"), do: dgettext("dashboard_tests", "Diff too large")
   def fallback_label("diff_unavailable"), do: dgettext("dashboard_tests", "Diff unavailable")
+  def fallback_label("commit_files_pending"), do: dgettext("dashboard_tests", "Commit files pending")
+  def fallback_label("commit_files_unavailable"), do: dgettext("dashboard_tests", "Commit files not uploaded")
   def fallback_label("history_unknown"), do: dgettext("dashboard_tests", "Commit unknown")
   def fallback_label(reason), do: reason
 
@@ -163,7 +165,25 @@ defmodule TuistWeb.TestSelection.Components do
     do: dgettext("dashboard_tests", "More than 5,000 files changed since the baseline.")
 
   def fallback_description("diff_unavailable"),
-    do: dgettext("dashboard_tests", "The changed files since the baseline couldn't be read.")
+    do:
+      dgettext(
+        "dashboard_tests",
+        "The changed files since the baseline couldn't be read: Tuist has neither the diff nor the files of both commits, usually because the baseline's files were never uploaded or have expired."
+      )
+
+  def fallback_description("commit_files_pending"),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Tuist was still storing the checked-out commit's files, so it couldn't diff them against the baseline."
+      )
+
+  def fallback_description("commit_files_unavailable"),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "The checked-out commit's files couldn't be uploaded to Tuist, so it couldn't diff them against the baseline: the upload failed, or the repository's remote URL is unknown."
+      )
 
   def fallback_description("history_unknown"),
     do:

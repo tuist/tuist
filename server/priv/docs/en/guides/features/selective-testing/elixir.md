@@ -113,7 +113,7 @@ Tuist: coverage-based test selection: 12 of 340 tests selected, 328 skipped
 - Quarantined tests keep being skipped as before.
 - Umbrella roots aren't selected: run selection inside each application.
 
-Sometimes coverage isn't applied, and the output says why: every test runs. That happens without a recent baseline or when one of your [tracked files](#tracked-files) changed:
+Sometimes coverage isn't applied, and the output says why: every test runs. That happens without a recent baseline, when one of your [tracked files](#tracked-files) changed, or when Tuist doesn't have the files of the checked-out commit or the baseline to compare them (`commit_files_pending`, `commit_files_unavailable`, `diff_unavailable`):
 
 ```text
 Tuist: coverage-based test selection not applied: tracked_file_changed (mix.lock), so every test runs.

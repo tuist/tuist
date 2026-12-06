@@ -213,12 +213,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
            resolve_baseline: %Schema{
              type: :boolean,
              description:
-               "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff."
+               "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, the run falls back, with `fallback_reason` or `diff_unavailable`."
            },
            fallback_reason: %Schema{
              type: :string,
              description:
-               "The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules."
+               "The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules. With `resolve_baseline`, why the client couldn't store the checked-out commit's files (`commit_files_pending` while they're being written, `commit_files_unavailable` when the upload failed or there's no remote URL): the reason recorded when the server finds a baseline but can't diff the stored files."
            },
            changed_files: %Schema{
              type: :array,
@@ -307,18 +307,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
        }},
     responses: %{
       ok: {"The impact run", "application/json", Run},
-      conflict:
-        {"With `resolve_baseline`, the server can't diff the stored files: send the diff from `baseline_sha`",
-         "application/json",
-         %Schema{
-           title: "TestImpactDiffRequired",
-           type: :object,
-           properties: %{
-             reason: %Schema{type: :string, description: "`diff_required`."},
-             baseline_sha: %Schema{type: :string, description: "The baseline to diff the checkout against."}
-           },
-           required: [:reason, :baseline_sha]
-         }},
       unauthorized: {"You need to be authenticated", "application/json", Error},
       forbidden: {"The authenticated subject is not authorized to perform this action", "application/json", Error},
       too_many_requests: Responses.authorization_throttled(),
@@ -329,13 +317,8 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
 
   def create_run(%{assigns: %{selected_project: selected_project}} = conn, _params) do
     if FeatureFlags.test_impact_analysis_enabled?(selected_project.account, selected_project) do
-      case Runs.create(selected_project, conn.body_params) do
-        {:ok, %{run: run, skipped_tests: skipped_tests}} ->
-          json(conn, run_response(run, skipped_tests))
-
-        {:diff_required, baseline_sha} ->
-          conn |> put_status(:conflict) |> json(%{reason: "diff_required", baseline_sha: baseline_sha})
-      end
+      {:ok, %{run: run, skipped_tests: skipped_tests}} = Runs.create(selected_project, conn.body_params)
+      json(conn, run_response(run, skipped_tests))
     else
       conn
       |> put_status(:not_found)
