@@ -802,6 +802,16 @@ build {
   }
 
   provisioner "file" {
+    source      = "${path.root}/guest-rpc-agent.plist"
+    destination = "/tmp/dev.tuist.guest-rpc-agent.plist"
+  }
+
+  provisioner "file" {
+    source      = "${path.root}/guest-rpc-exec.sh"
+    destination = "/tmp/guest-rpc-exec.sh"
+  }
+
+  provisioner "file" {
     source      = "${path.root}/runner-shell-agent-supervisor.sh"
     destination = "/tmp/runner-shell-agent-supervisor.sh"
   }
@@ -828,9 +838,12 @@ build {
       "echo 'admin' | sudo -S install -m 0755 /tmp/logd-watchdog.sh /opt/tuist/logd-watchdog.sh",
       "echo 'admin' | sudo -S install -m 0755 /tmp/runner-shell-agent /opt/tuist/runner-shell-agent",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tart-guest-agent /opt/tuist/tart-guest-agent",
-      # Load the patched agent at the existing image-build reboots below. Keep
-      # the base's GUI session, arguments and environment; only replace its binary.
+      "echo 'admin' | sudo -S install -m 0755 /tmp/guest-rpc-exec.sh /opt/tuist/guest-rpc-exec.sh",
+      # Start RPC as runner at system boot, without waiting for desktop login.
+      # Clipboard/display integration still belongs to the GUI session.
+      "echo 'admin' | sudo -S install -m 0644 -o root -g wheel /tmp/dev.tuist.guest-rpc-agent.plist /Library/LaunchDaemons/dev.tuist.guest-rpc-agent.plist",
       "echo 'admin' | sudo -S /usr/libexec/PlistBuddy -c 'Set :ProgramArguments:0 /opt/tuist/tart-guest-agent' /Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist",
+      "echo 'admin' | sudo -S /usr/libexec/PlistBuddy -c 'Set :ProgramArguments:1 --run-vdagent' /Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tuist-cache-volume /usr/local/bin/tuist-cache-volume",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tuist-runner-cache /usr/local/bin/tuist-runner-cache",
       "echo 'admin' | sudo -S install -m 0755 /tmp/tuist-gitlab-runner /opt/tuist/tuist-gitlab-runner",
@@ -850,7 +863,7 @@ build {
       # agent-config.yml dispatch-poll writes.
       "echo 'admin' | sudo -S mkdir -p /opt/tuist/bitrise-hooks",
       "echo 'admin' | sudo -S install -m 0755 /tmp/bitrise-hooks/build-start /opt/tuist/bitrise-hooks/build-start",
-      "rm -rf /tmp/inject-env.sh /tmp/dispatch-poll.sh /tmp/metrics-poll.sh /tmp/logd-watchdog.sh /tmp/tuist-runner-cache /tmp/runner-shell-agent /tmp/tart-guest-agent /tmp/runner-shell-agent-supervisor.sh /tmp/tuist-cas-proxy /tmp/dev.tuist.runner-shell-agent.plist /tmp/dev.tuist.logd-watchdog.plist /tmp/buildkite-hooks /tmp/bitrise-hooks"
+      "rm -rf /tmp/inject-env.sh /tmp/dispatch-poll.sh /tmp/metrics-poll.sh /tmp/logd-watchdog.sh /tmp/tuist-runner-cache /tmp/runner-shell-agent /tmp/tart-guest-agent /tmp/guest-rpc-exec.sh /tmp/runner-shell-agent-supervisor.sh /tmp/tuist-cas-proxy /tmp/dev.tuist.runner-shell-agent.plist /tmp/dev.tuist.guest-rpc-agent.plist /tmp/dev.tuist.logd-watchdog.plist /tmp/buildkite-hooks /tmp/bitrise-hooks"
     ]
   }
 
@@ -980,11 +993,14 @@ build {
 
   # Exercise RPC identity and privacy grants, not just a running process.
   provisioner "shell-local" {
-    environment_vars = ["TUIST_GUEST_VM=${var.output_image}"]
+    environment_vars = [
+      "TUIST_GUEST_VM=${var.output_image}",
+      "TUIST_GUEST_EXEC_TEST=${abspath(path.root)}/guest-rpc-exec_test.py"
+    ]
     inline = [
       <<-SCRIPT
       python3 - <<'PY'
-      import os, subprocess, time
+      import os, pathlib, subprocess, time
       subprocess.run(['tart', '--version'], check=True, timeout=10)
       command = ['tart', 'exec', os.environ['TUIST_GUEST_VM']]
       # The first desktop login can start RPC 40 s after kernel boot, well
@@ -1005,6 +1021,7 @@ build {
           assert result.stdout.strip() == 'runner', result.stdout
           break
       print(f'Guest RPC ready after {time.monotonic() - started:.2f}s', flush=True)
+      subprocess.run(command + ['/usr/bin/python3', '-c', pathlib.Path(os.environ['TUIST_GUEST_EXEC_TEST']).read_text()], check=True, timeout=60)
       subprocess.run(command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && test -s "$shot"'], check=True, timeout=30)
       PY
       SCRIPT
