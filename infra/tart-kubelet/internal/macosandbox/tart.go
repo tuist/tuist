@@ -480,11 +480,13 @@ func (t *TartRuntime) pingGuest(ctx context.Context, r *Record) ([]string, error
 // its state.
 var errGuestBusy = errors.New("sandbox has active guest work")
 
-func (t *TartRuntime) Pause(ctx context.Context, r *Record) error {
-	if busy, err := t.Busy(ctx, r); err != nil {
-		return err
-	} else if busy {
-		return errGuestBusy
+func (t *TartRuntime) Pause(ctx context.Context, r *Record, force bool) error {
+	if !force {
+		if busy, err := t.Busy(ctx, r); err != nil {
+			return err
+		} else if busy {
+			return errGuestBusy
+		}
 	}
 	t.syncGuest(ctx, r)
 	_, err := t.control(ctx, r, "pause")

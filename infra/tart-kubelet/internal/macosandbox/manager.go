@@ -37,7 +37,8 @@ type Runtime interface {
 	Claim(context.Context, *Record) error
 	Busy(context.Context, *Record) (bool, error)
 	Resume(context.Context, *Record) error
-	Pause(context.Context, *Record) error
+	// Pause with force skips the guest's busy check.
+	Pause(ctx context.Context, r *Record, force bool) error
 	Save(context.Context, *Record) error
 	// Shutdown resumes a resident paused VM, shuts its guest down cleanly
 	// and waits for its process to exit, leaving no checkpoint.
@@ -548,6 +549,19 @@ func (m *Manager) resume(ctx context.Context, r *Record) error {
 	return m.finish(r, err)
 }
 func (m *Manager) Pause(ctx context.Context, id string) error {
+	return m.pause(ctx, id, false)
+}
+
+// ForcePause pauses a sandbox whose guest still reports work, as the server
+// does once a sandbox is past its lifetime or run-time cap and its commands
+// are cancelled. The guest's processes are frozen with the VM, not killed, so
+// a resume continues them. A stale guest exec marker refused every pause of a
+// production sandbox for five days (2026-12-01). Work the host itself still
+// tracks (a worker, an exec in flight) keeps refusing: it ends on its own.
+func (m *Manager) ForcePause(ctx context.Context, id string) error {
+	return m.pause(ctx, id, true)
+}
+func (m *Manager) pause(ctx context.Context, id string, force bool) error {
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
 	r, err := m.get(id)
@@ -566,7 +580,7 @@ func (m *Manager) Pause(ctx context.Context, id string) error {
 	if err = m.begin(r, "pause"); err != nil {
 		return err
 	}
-	err = m.Runtime.Pause(ctx, r)
+	err = m.Runtime.Pause(ctx, r, force)
 	if err == nil {
 		r.State = "paused"
 		r.Resident = true

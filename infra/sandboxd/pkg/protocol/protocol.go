@@ -432,6 +432,10 @@ type SandboxArgs struct {
 type PauseArgs struct {
 	SandboxID string `json:"sandbox_id"`
 	SyncDisks bool   `json:"sync_disks,omitempty"`
+	// Force, on macOS hosts, pauses even while the guest reports work, for a
+	// sandbox past its lifetime whose commands the server cancelled. Hosts
+	// that predate it ignore it and keep refusing.
+	Force bool `json:"force,omitempty"`
 }
 
 // SaveDisksArgs asks for a paused sandbox's disks to be saved. Shutdown, on

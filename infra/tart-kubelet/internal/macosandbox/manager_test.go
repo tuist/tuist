@@ -88,8 +88,8 @@ func (f *fakeRuntime) Resume(_ context.Context, r *Record) error {
 	f.states[r.SandboxID] = "running"
 	return nil
 }
-func (f *fakeRuntime) Pause(_ context.Context, r *Record) error {
-	if f.busy {
+func (f *fakeRuntime) Pause(_ context.Context, r *Record, force bool) error {
+	if f.busy && !force {
 		return errGuestBusy
 	}
 	r.DisksSynced = !f.unflushed
@@ -502,6 +502,36 @@ func TestBusyGuestStaysRunningThroughIdleEvictionAndPause(t *testing.T) {
 	}
 	if s := m.Snapshot()[0]; s.State != "paused" || s.Resident || c.held[a.SandboxID] {
 		t.Fatalf("eviction after the guest went idle: %+v", s)
+	}
+}
+
+// A guest that keeps reporting work (a leaked exec marker) must not hold its
+// sandbox past its lifetime: a forced pause skips the guest's busy check and
+// the idle eviction then frees the VM's slot.
+func TestForcePauseOverridesABusyGuestButNotHostTrackedWork(t *testing.T) {
+	m, r, c, a := harness(t)
+	m.Grace = time.Nanosecond
+	ctx := context.Background()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	r.busy = true
+	if err := m.Pause(ctx, a.SandboxID); !errors.Is(err, errGuestBusy) {
+		t.Fatalf("plain pause of a busy guest: %v", err)
+	}
+	m.active[a.SandboxID]++
+	if err := m.ForcePause(ctx, a.SandboxID); err == nil {
+		t.Fatal("forced pause ran over an exec the host still tracks")
+	}
+	m.active[a.SandboxID]--
+	if err := m.ForcePause(ctx, a.SandboxID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := m.Snapshot()[0]; s.State != "paused" || s.Resident || c.held[a.SandboxID] {
+		t.Fatalf("forced pause did not free the slot: %+v", s)
 	}
 }
 

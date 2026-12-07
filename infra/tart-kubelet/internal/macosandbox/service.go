@@ -705,6 +705,7 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 		PartURLs   []string                `json:"part_urls"`
 		Bytes      int64                   `json:"bytes"`
 		Shutdown   bool                    `json:"shutdown"`
+		Force      bool                    `json:"force"`
 	}
 	if err := json.Unmarshal(cmd.Args, &args); err != nil {
 		return protocol.ErrorResult(cmd.ID, errors.New("invalid command"))
@@ -734,7 +735,11 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 		err = m.Resume(ctx, args.SandboxID)
 		data = protocol.ResumeResult{RestoreMs: time.Since(started).Milliseconds()}
 	case protocol.OpPause:
-		err = m.Pause(ctx, args.SandboxID)
+		if args.Force {
+			err = m.ForcePause(ctx, args.SandboxID)
+		} else {
+			err = m.Pause(ctx, args.SandboxID)
+		}
 		data = map[string]any{"resident": true, "snapshot_ms": time.Since(started).Milliseconds(), "disks_synced": m.disksSynced(args.SandboxID)}
 	case protocol.OpSaveDisks:
 		var snapshot protocol.DiskSnapshotInfo

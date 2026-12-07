@@ -192,6 +192,50 @@ func TestStartReusesOnlyARunningWorkerWithTheSameID(t *testing.T) {
 		t.Fatalf("next turn did not start a worker: %+v", s)
 	}
 }
+
+// A bridge that dies mid-exec leaves its marker; busy must not report it
+// forever, while a live bridge's marker and a fresh legacy one still count.
+func TestBusyIgnoresMarkersOfDeadBridges(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := os.MkdirAll(root(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, content string, age time.Duration) string {
+		path := root() + "/" + name
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	dead := exec.Command("/usr/bin/true")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	stale := write("exec-dead", strconv.Itoa(dead.Process.Pid), 0)
+	legacyOld := write("exec-legacy-old", "", 2*time.Hour)
+	if busy, err := busy(); err != nil || busy {
+		t.Fatalf("dead bridge's markers kept the sandbox busy: busy=%v err=%v", busy, err)
+	}
+	for _, path := range []string{stale, legacyOld} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("stale marker %s not removed", path)
+		}
+	}
+
+	legacy := write("exec-legacy", "", time.Minute)
+	if busy, _ := busy(); !busy {
+		t.Fatal("a fresh marker from an older bridge must count")
+	}
+	os.Remove(legacy)
+	write("exec-live", strconv.Itoa(os.Getpid()), 0)
+	if busy, _ := busy(); !busy {
+		t.Fatal("a live bridge's marker must count")
+	}
+}
 func TestRejectsMalformedEnvironmentBeforeSpawn(t *testing.T) {
 	if _, err := command(request{Cmd: []string{"/usr/bin/true"}, Env: map[string]string{"BAD=KEY": "secret"}}); err == nil {
 		t.Fatal("invalid environment accepted")
