@@ -2173,21 +2173,13 @@ rebuilt replica that never came back). The pooled median stays.
   sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
   > 1e6
 )
-and on (cluster, kura_instance) (
-  (
-    sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="ok"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
-    or on (cluster, kura_instance) (0 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+")))
-  )
-  / sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
-  < 0.01
+unless on (cluster, kura_instance) (
+  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="ok"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
+  >= 0.01 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
 )
-and on (cluster, kura_instance) (
-  (
-    sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_writes_total_total{cluster="tuist-production", result="ok"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
-    or on (cluster, kura_instance) (0 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+")))
-  )
-  / sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
-  < 0.01
+unless on (cluster, kura_instance) (
+  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_writes_total_total{cluster="tuist-production", result="ok"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
+  >= 0.01 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
 )
 ```
 
@@ -2197,8 +2189,11 @@ and on (cluster, kura_instance) (
 - Severity: warning
 - Production Pulse only (`cg3i1jh2k1v5sb`). Folder `Alerts`, group `Cache`. No
   contact point on the rule: the policy tree sends it to `#notifications`, and
-  it never pages. **No Data: Normal**, **Error: Normal**: a failed
-  evaluation of an informational rule should not notify.
+  it never pages. **No Data: Normal**, **Error: Keep last state**: a failed
+  evaluation of an informational rule should not notify, but Error: Normal
+  restarted the 6h pending period on every brief Pulse failure (a datanode
+  out of scan memory or OOM-killed), so from 2026-12-04 the rule never
+  reached Firing while the loop it watches kept running.
 - Summary: `Kura instance {{ $labels.kura_instance }} answered {{ $values.A.Value | humanize }} reads with not_found in 24h and almost none from writes`
 - **Live** as
   [`Kura - instance probe loop`](https://tuist.grafana.net/alerting/grafana/kura-probe-loop/view)
@@ -2223,6 +2218,12 @@ cache.
 lookups land on one replica while its writes can land on the other, and a
 loop can also split across replicas. Grouping by the pod name without its
 ordinal sees both.
+
+**Written with `unless`, not ratios.** "Under 1% of reads" is "not
+`ok >= 0.01 * total`", so each gate removes the instances that clear it. An
+instance without an `ok` or write series has nothing to remove it, which
+keeps the no-hits case without the `or 0 * not_found` fallback the ratio form
+needed, and the query scans five 24h selectors instead of seven.
 
 **The write ratio tolerates the looping client's own CI.** That client's CI
 kept publishing while the loop ran, up to 28 writes per 10,000 reads on
