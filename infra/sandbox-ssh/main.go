@@ -56,10 +56,7 @@ const unavailable = "!unavailable"
 type gateway struct {
 	controlURL, tokenFile, appURL string
 	client                        *http.Client
-	keepalive                     time.Duration
-	// offered remembers the last key a connection offered that no profile
-	// holds, to tell the member which key to add.
-	offered sync.Map
+	keepalive, linkPoll           time.Duration
 }
 
 // controlError is a refusal the control endpoint explained.
@@ -94,7 +91,7 @@ type connection struct {
 
 func main() {
 	g := &gateway{controlURL: os.Getenv("CONTROL_URL"), tokenFile: os.Getenv("SERVICE_ACCOUNT_TOKEN_FILE"), appURL: strings.TrimRight(os.Getenv("APP_URL"), "/"),
-		client: &http.Client{Timeout: 2 * time.Minute}, keepalive: keepaliveInterval}
+		client: &http.Client{Timeout: 2 * time.Minute}, keepalive: keepaliveInterval, linkPoll: 2 * time.Second}
 	if _, err := url.Parse(g.controlURL); err != nil || g.controlURL == "" || g.tokenFile == "" {
 		log.Fatal("CONTROL_URL and SERVICE_ACCOUNT_TOKEN_FILE are required")
 	}
@@ -121,34 +118,61 @@ func main() {
 func (g *gateway) serverConfig(hostKey ssh.Signer) *ssh.ServerConfig {
 	config := &ssh.ServerConfig{
 		ServerVersion: "SSH-2.0-Tuist",
-		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
-			line := keyLine(key)
-			var who struct {
-				Handle string `json:"handle"`
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			perms, unknown := g.authenticate(key)
+			if unknown == "" {
+				return perms, nil
 			}
-			if err := g.control(context.Background(), "authenticate", line, nil, &who); err != nil {
-				var refusal *controlError
-				if errors.As(err, &refusal) && refusal.Status == http.StatusUnauthorized {
-					g.offered.Store(meta.RemoteAddr().String(), ssh.FingerprintSHA256(key))
-				} else {
-					log.Printf("authenticate: %v", err)
-					g.offered.Store(meta.RemoteAddr().String(), unavailable)
-				}
-				return nil, errors.New("unknown key")
-			}
-			return &ssh.Permissions{Extensions: map[string]string{"public_key": line, "handle": who.Handle}}, nil
+			// A key no profile holds may still start the link flow, but only
+			// once the client signs with it: the partial success below takes
+			// effect after the signature checks out, so nobody can ask to add
+			// someone else's public key. Later keys still get their turn.
+			return nil, &ssh.PartialSuccessError{Next: g.afterUnknownKey(unknown)}
 		},
-		// Only after every key was refused: let the client in to say which
-		// key to add instead of a bare \"Permission denied\".
-		KeyboardInteractiveCallback: func(meta ssh.ConnMetadata, _ ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
-			fingerprint, _ := g.offered.LoadAndDelete(meta.RemoteAddr().String())
-			text, _ := fingerprint.(string)
-			return &ssh.Permissions{Extensions: map[string]string{"unknown_key": text}}, nil
+		// No key at all: say how to make one known.
+		KeyboardInteractiveCallback: func(ssh.ConnMetadata, ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			return &ssh.Permissions{Extensions: map[string]string{"unknown_key": ""}}, nil
 		},
 		MaxAuthTries: 10,
 	}
 	config.AddHostKey(hostKey)
 	return config
+}
+
+// authenticate asks Phoenix who holds key. It returns the session's
+// permissions, or why it cannot sign in: the key's line when no profile
+// holds it, `unavailable` when Phoenix could not say.
+func (g *gateway) authenticate(key ssh.PublicKey) (*ssh.Permissions, string) {
+	line := keyLine(key)
+	var who struct {
+		Handle string `json:"handle"`
+	}
+	if err := g.control(context.Background(), "authenticate", line, nil, &who); err != nil {
+		var refusal *controlError
+		if errors.As(err, &refusal) && refusal.Status == http.StatusUnauthorized {
+			return nil, line
+		}
+		log.Printf("authenticate: %v", err)
+		return nil, unavailable
+	}
+	return &ssh.Permissions{Extensions: map[string]string{"public_key": line, "handle": who.Handle}}, ""
+}
+
+// afterUnknownKey is the rest of the sign-in once the client proved it holds
+// an unknown key: any known key it offers next signs in as usual; otherwise
+// keyboard-interactive lets it in only to add the proven key.
+func (g *gateway) afterUnknownKey(unknown string) ssh.ServerAuthCallbacks {
+	return ssh.ServerAuthCallbacks{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if perms, reason := g.authenticate(key); reason == "" {
+				return perms, nil
+			}
+			return nil, errors.New("unknown key")
+		},
+		KeyboardInteractiveCallback: func(ssh.ConnMetadata, ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			return &ssh.Permissions{Extensions: map[string]string{"unknown_key": unknown}}, nil
+		},
+	}
 }
 
 func (g *gateway) serve(listener net.Listener, hostKey ssh.Signer) error {
@@ -159,7 +183,6 @@ func (g *gateway) serve(listener net.Listener, hostKey ssh.Signer) error {
 			return err
 		}
 		go func() {
-			defer g.offered.Delete(raw.RemoteAddr().String())
 			_ = raw.SetDeadline(time.Now().Add(30 * time.Second))
 			conn, channels, requests, err := ssh.NewServerConn(raw, config)
 			if err != nil {
@@ -284,25 +307,35 @@ func (g *gateway) session(conn *ssh.ServerConn, channel ssh.Channel, reqs <-chan
 		once.Do(func() { close(started) })
 	}()
 	<-started
-	code := g.run(conn, channel, req)
+	code := g.run(conn, &inputChannel{Channel: channel}, req)
 	_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(code)}))
 }
 
 func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) int {
 	out := &lineWriter{w: channel, crlf: req.pty}
-	if fingerprint, unknown := conn.Permissions.Extensions["unknown_key"]; unknown {
-		if fingerprint == unavailable {
+	if unknown, ok := conn.Permissions.Extensions["unknown_key"]; ok {
+		switch unknown {
+		case unavailable:
 			fmt.Fprintf(out, "Tuist could not check your SSH key right now. Try again in a moment.\n")
 			return 1
+		case "":
+			fmt.Fprintf(out, "Your SSH client offered no key. Create one with ssh-keygen -t ed25519, then run ssh %s again.\n", hostName)
+			return 1
 		}
-		fmt.Fprintf(out, "Welcome to Tuist sandboxes.\n\n")
-		if fingerprint != "" {
-			fmt.Fprintf(out, "Your SSH key %s is not on a Tuist profile yet.\n", fingerprint)
-		} else {
-			fmt.Fprintf(out, "Your SSH client offered no key this server knows.\n")
+		fmt.Fprintf(out, "Welcome to Tuist sandboxes. This SSH key is not on a Tuist profile yet.\n")
+		if !g.waitForLink(conn, channel, req, out, unknown) {
+			return 1
 		}
-		fmt.Fprintf(out, "Add your public key (such as ~/.ssh/id_ed25519.pub) in Settings > Authentication > SSH keys:\n  %s\nthen run ssh again.\n", g.appURL)
-		return 1
+		parsed, _, _, _, err := ssh.ParseAuthorizedKey([]byte(unknown))
+		if err != nil {
+			return 1
+		}
+		perms, reason := g.authenticate(parsed)
+		if reason != "" {
+			fmt.Fprintf(out, "Tuist could not check your SSH key right now. Run ssh %s again.\n", hostName)
+			return 1
+		}
+		conn.Permissions.Extensions = perms.Extensions
 	}
 	key := conn.Permissions.Extensions["public_key"]
 	ctx, cancel := context.WithCancel(context.Background())
@@ -338,6 +371,120 @@ func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) i
 		return g.attach(ctx, key, created.ID, channel, req, out)
 	}
 	return g.lobby(ctx, conn, key, channel, req, out)
+}
+
+// waitForLink starts a request for the unknown key the session signed in
+// with, shows its link and waits until a member adds the key on that page.
+// Typing Ctrl-C or closing the session gives up.
+func (g *gateway) waitForLink(conn *ssh.ServerConn, channel ssh.Channel, req *request, out io.Writer, key string) bool {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var link struct {
+		Status      string    `json:"status"`
+		Code        string    `json:"code"`
+		URL         string    `json:"url"`
+		Fingerprint string    `json:"fingerprint"`
+		ExpiresAt   time.Time `json:"expires_at"`
+	}
+	if err := g.control(ctx, "link_start", key, map[string]string{"client_ip": remoteIP(conn)}, &link); err != nil {
+		fmt.Fprintf(out, "Could not start adding the key: %v\n", err)
+		return false
+	}
+	if link.Status == "added" {
+		return true
+	}
+	fmt.Fprintf(out, "\nTo add %s to your profile, open this link and sign in:\n\n  %s\n\nCheck the page shows the code %s. Waiting (Ctrl-C to cancel)...\n", link.Fingerprint, link.URL, link.Code)
+
+	// A closed connection, or Ctrl-C or Ctrl-D on a terminal, stop the
+	// wait. Without a terminal, stdin may be a file or already closed.
+	go func() {
+		_ = conn.Wait()
+		cancel()
+	}()
+	var typed <-chan readResult
+	in, watchInput := channel.(*inputChannel)
+	watchInput = watchInput && req.pty
+	if watchInput {
+		typed = in.readAhead()
+	}
+	ticker := time.NewTicker(g.linkPoll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			fmt.Fprintf(out, "Cancelled.\n")
+			return false
+		case got := <-typed:
+			in.inflight = nil
+			if got.err != nil || bytes.ContainsAny(got.data, "\x03\x04") {
+				fmt.Fprintf(out, "Cancelled.\n")
+				return false
+			}
+			// Anything else typed while waiting is dropped.
+			typed = in.readAhead()
+		case <-ticker.C:
+			var state struct {
+				Status string `json:"status"`
+			}
+			if err := g.control(ctx, "link_status", key, map[string]string{"code": link.Code}, &state); err != nil {
+				continue // Phoenix restarts; the request stays.
+			}
+			switch state.Status {
+			case "added":
+				fmt.Fprintf(out, "Key added.\n\n")
+				return true
+			case "expired":
+				fmt.Fprintf(out, "The link expired. Run ssh %s again for a new one.\n", hostName)
+				return false
+			}
+		}
+	}
+}
+
+// inputChannel lets the gateway watch a session's input without losing it:
+// a read started by readAhead and still pending when the gateway hands the
+// channel on is answered to the next Read.
+type inputChannel struct {
+	ssh.Channel
+	inflight chan readResult
+}
+
+type readResult struct {
+	data []byte
+	err  error
+}
+
+func (c *inputChannel) readAhead() <-chan readResult {
+	c.inflight = make(chan readResult, 1)
+	go func(result chan<- readResult) {
+		buf := make([]byte, 256)
+		n, err := c.Channel.Read(buf)
+		result <- readResult{buf[:n], err}
+	}(c.inflight)
+	return c.inflight
+}
+
+func (c *inputChannel) Read(p []byte) (int, error) {
+	if c.inflight != nil {
+		got := <-c.inflight
+		c.inflight = nil
+		// Typing that arrived while waiting was meant for what came next.
+		n := copy(p, got.data)
+		if n < len(got.data) {
+			c.inflight = make(chan readResult, 1)
+			c.inflight <- readResult{got.data[n:], got.err}
+			return n, nil
+		}
+		return n, got.err
+	}
+	return c.Channel.Read(p)
+}
+
+func remoteIP(conn *ssh.ServerConn) string {
+	if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+		return addr.IP.String()
+	}
+	return ""
 }
 
 func ask(t *term.Terminal, prompt string) (string, error) {
@@ -502,18 +649,105 @@ func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key st
 		}
 		fmt.Fprintf(out, "%s (sandboxes in: %s)\n", who.Handle, strings.Join(who.Accounts, ", "))
 		return 0
+	case "ssh-key":
+		return g.sshKeyCommand(key, rest[1:], asJSON, channel, req, out)
 	case "help":
 		fmt.Fprintf(out, "Commands:\n"+
 			"  ls [--json]                          your sandboxes in every account\n"+
 			"  new [--account <handle>] [--macos]   create a sandbox\n"+
 			"  ssh <id>                             open a shell in one (interactive only)\n"+
 			"  whoami                               who your key signs you in as\n"+
+			"  ssh-key ls [--json]                  the SSH keys on your profile\n"+
+			"  ssh-key add [<public key>]           add a key (or pipe it in)\n"+
+			"  ssh-key rm <fingerprint or name>     remove a key\n"+
 			"\nOr connect directly:\n"+
 			"  ssh <id prefix>@%[1]s          that sandbox, resumed if paused\n"+
 			"  ssh <account>@%[1]s            the account's newest sandbox\n", hostName)
 		return 0
 	}
 	fmt.Fprintf(out, "Unknown command %q. Type help.\n", rest[0])
+	return 1
+}
+
+func (g *gateway) sshKeyCommand(key string, args []string, asJSON bool, channel ssh.Channel, req *request, out io.Writer) int {
+	ctx := context.Background()
+	sub := "ls"
+	if len(args) > 0 {
+		sub, args = args[0], args[1:]
+	}
+	switch sub {
+	case "ls", "list":
+		var listed struct {
+			Keys []struct {
+				Name        string  `json:"name"`
+				Fingerprint string  `json:"fingerprint"`
+				Type        string  `json:"type"`
+				AddedAt     string  `json:"added_at"`
+				LastUsedAt  *string `json:"last_used_at"`
+				Current     bool    `json:"current"`
+			} `json:"keys"`
+		}
+		if err := g.control(ctx, "keys", key, nil, &listed); err != nil {
+			fmt.Fprintf(out, "%v\n", err)
+			return 1
+		}
+		if asJSON {
+			_ = json.NewEncoder(out).Encode(listed.Keys)
+			return 0
+		}
+		for _, k := range listed.Keys {
+			marker := " "
+			if k.Current {
+				marker = "*"
+			}
+			fmt.Fprintf(out, "%s %-24s %-12s %s\n", marker, k.Name, k.Type, k.Fingerprint)
+		}
+		fmt.Fprintf(out, "\n* the key this session signed in with\n")
+		return 0
+	case "add":
+		line := strings.Join(args, " ")
+		if line == "" && !req.pty && req.command != "" {
+			// `ssh tuist.run ssh-key add < key.pub`
+			data, _ := io.ReadAll(io.LimitReader(channel, 16<<10))
+			line = strings.TrimSpace(string(data))
+		}
+		if line == "" {
+			fmt.Fprintf(out, "usage: ssh-key add <public key>, or: ssh %s ssh-key add < ~/.ssh/id_ed25519.pub\n", hostName)
+			return 1
+		}
+		// Added at once: the new key takes the sign-in of the key this
+		// session signed in with, so it reaches no more than that key.
+		var added struct {
+			Name        string `json:"name"`
+			Fingerprint string `json:"fingerprint"`
+		}
+		if err := g.control(ctx, "add_key", key, map[string]string{"new_public_key": line}, &added); err != nil {
+			fmt.Fprintf(out, "%v\n", err)
+			return 1
+		}
+		if asJSON {
+			_ = json.NewEncoder(out).Encode(added)
+			return 0
+		}
+		fmt.Fprintf(out, "Added %s (%s).\n", added.Name, added.Fingerprint)
+		return 0
+	case "rm", "remove":
+		if len(args) != 1 {
+			fmt.Fprintf(out, "usage: ssh-key rm <fingerprint or name>\n")
+			return 1
+		}
+		var removed struct {
+			Name        string `json:"name"`
+			Fingerprint string `json:"fingerprint"`
+		}
+		if err := g.control(ctx, "remove_key", key, map[string]string{"key": args[0]}, &removed); err != nil {
+			fmt.Fprintf(out, "%v\n", err)
+			return 1
+		}
+		fmt.Fprintf(out, "Removed %s (%s).\n", removed.Name, removed.Fingerprint)
+		return 0
+	}
+	fmt.Fprintf(out, "usage: ssh-key ls | add [<public key>] | rm <fingerprint or name>\n")
 	return 1
 }
 

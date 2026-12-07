@@ -1,16 +1,24 @@
 # ssh tuist.run
 
 An SSH server that lets members reach their sandboxes with plain `ssh` and
-the public keys on their Tuist profile (Settings > Authentication > SSH
-keys), without the Tuist CLI.
+the public keys on their Tuist profile, without the Tuist CLI.
 
 ```
-ssh tuist.run                 # lobby: ls, new, ssh <id>, whoami (add --json)
+ssh tuist.run                 # lobby: ls, new, ssh <id>, whoami, ssh-key (add --json)
 ssh tuist.run ls --json       # one lobby command, then exit
 ssh <account>@tuist.run       # the account's newest running, else paused, sandbox
 ssh <id prefix>@tuist.run     # that sandbox (at least 4 hex characters)
 ssh abcd@tuist.run make test  # a command instead of a shell; its exit code is ssh's
+ssh tuist.run ssh-key add < ~/.ssh/other.pub   # added at once
+ssh tuist.run ssh-key rm <fingerprint or name>
 ```
+
+The first `ssh tuist.run` with a key no profile holds prints a one-time link
+(`https://tuist.dev/auth/ssh/<code>`) and waits up to ten minutes. The member
+opens it, signs in with a session that meets their organizations' SSO and
+two-factor rules, checks the code, fingerprint and connecting address, and
+confirms; the same SSH session then continues into the lobby. Keys can also
+be added and removed under Settings > Authentication > SSH keys.
 
 OpenSSH always sends a username, the local one by default, so a user that is
 neither an account the member reaches nor an id prefix opens the lobby.
@@ -28,8 +36,17 @@ sandboxes enabled for the account, `:sandboxes_write`, and
 `Ports.authorize/2` inside it. Open sessions recheck every two minutes, which
 also keeps the sandbox from the idle pause, and close on a refusal.
 
-A key no profile holds gets in through keyboard-interactive only to be told
-its fingerprint and where to add it; it reaches nothing else.
+A key no profile holds is answered with partial success, which x/crypto
+grants only after the client's signature verifies, so only the holder of the
+private key reaches the link flow (keyboard-interactive then completes the
+handshake). Its session can only start a link (`link_start`, rate limited per
+address) and poll it (`link_status`); it reaches nothing until a signed-in
+member adds the key. Only the SHA-256 hash of the link code is stored.
+
+`ssh-key add` from the lobby adds the key at once (as exe.dev does): the new key takes the sign-in record of the key the session signed in
+with, so every connection checks it against the organizations' SSO and
+two-factor rules exactly as that key, and the member gets the usual "SSH key
+added" email. It outlives the key that added it until the member removes it.
 
 ## Where sessions go
 

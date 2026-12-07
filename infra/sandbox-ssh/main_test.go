@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,6 +44,17 @@ type fakeControl struct {
 	calls      chan map[string]string
 	keepalive  int
 	authStatus int
+	// approve makes link_status add the polled key, as a member confirming
+	// the link page would.
+	approve bool
+	mu      sync.Mutex
+	added   map[string]bool
+}
+
+func (f *fakeControl) knows(key string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return key == f.known || f.added[key]
 }
 
 func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -58,7 +71,25 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(f.authStatus)
 		return
 	}
-	if body["public_key"] != f.known {
+	switch body["operation"] {
+	case "link_start":
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "pending", "code": "BCDF-GHJK", "url": "https://tuist.dev/auth/ssh/BCDFGHJK", "fingerprint": "SHA256:new"})
+		return
+	case "link_status":
+		status := "pending"
+		if f.approve {
+			f.mu.Lock()
+			if f.added == nil {
+				f.added = map[string]bool{}
+			}
+			f.added[body["public_key"]] = true
+			f.mu.Unlock()
+			status = "added"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": status})
+		return
+	}
+	if !f.knows(body["public_key"]) {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
@@ -69,6 +100,9 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"authenticate": map[string]any{"handle": "marek", "accounts": []string{"marek", "tuist"}},
 		"list":         map[string]any{"sandboxes": []sandbox{linux}},
 		"resolve":      map[string]any{"result": "sandbox", "sandbox": linux},
+		"keys":         map[string]any{"keys": []map[string]any{{"name": "laptop", "fingerprint": "SHA256:abc", "type": "ssh-ed25519", "current": true}}},
+		"add_key":      map[string]string{"name": "desk", "fingerprint": "SHA256:new"},
+		"remove_key":   map[string]string{"name": "laptop", "fingerprint": "SHA256:abc"},
 		"connect":      connection{Kind: "pty", RelayHost: host, RelayPort: portNumber, Ticket: "ticket-1", Sandbox: linux},
 	}
 	switch body["operation"] {
@@ -153,7 +187,7 @@ func startGateway(t *testing.T, control http.Handler, keepalive time.Duration) s
 	if err := os.WriteFile(tokenFile, []byte("sa-token\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	g := &gateway{controlURL: server.URL, tokenFile: tokenFile, appURL: "https://tuist.dev", client: server.Client(), keepalive: keepalive}
+	g := &gateway{controlURL: server.URL, tokenFile: tokenFile, appURL: "https://tuist.dev", client: server.Client(), keepalive: keepalive, linkPoll: 20 * time.Millisecond}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -199,13 +233,101 @@ func run(t *testing.T, client *ssh.Client, command, stdin string) (string, int) 
 	return string(out), 0
 }
 
-func TestUnknownKeyIsToldWhichKeyToAdd(t *testing.T) {
+func TestUnknownKeyWaitsForTheLinkThenContinues(t *testing.T) {
 	member, stranger := newSigner(t), newSigner(t)
-	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute)
+	calls := make(chan map[string]string, 32)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), approve: true, calls: calls}, time.Minute)
 
-	out, code := run(t, dial(t, addr, "", stranger), "ls", "")
-	if code != 1 || !strings.Contains(out, ssh.FingerprintSHA256(stranger.PublicKey())) || !strings.Contains(out, "Settings > Authentication > SSH keys") {
+	out, code := run(t, dial(t, addr, "", stranger), "ls --json", "")
+	if code != 0 || !strings.Contains(out, "https://tuist.dev/auth/ssh/BCDFGHJK") || !strings.Contains(out, "Key added.") || !strings.Contains(out, `"account":"marek"`) {
 		t.Fatalf("code %d, output %q", code, out)
+	}
+	for len(calls) > 0 {
+		if call := <-calls; call["operation"] == "link_start" && (call["public_key"] != keyLine(stranger.PublicKey()) || call["client_ip"] != "127.0.0.1") {
+			t.Fatalf("link_start without the key or address: %v", call)
+		}
+	}
+}
+
+func TestCtrlCCancelsTheLinkWait(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey())}
+	addr := startGateway(t, control, time.Minute)
+
+	conn := dial(t, addr, "", stranger)
+	session, err := conn.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.RequestPty("xterm", 24, 80, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	stdin, _ := session.StdinPipe()
+	var out strings.Builder
+	session.Stdout = &out
+	if err := session.Start("ls"); err != nil {
+		t.Fatal(err)
+	}
+	// Ctrl-C while the link is pending cancels.
+	time.Sleep(100 * time.Millisecond)
+	_, _ = stdin.Write([]byte{3})
+	if err := session.Wait(); err == nil || !strings.Contains(out.String(), "Cancelled.") {
+		t.Fatalf("err %v, output %q", err, out.String())
+	}
+}
+
+func TestClientWithoutThePrivateKeyCannotStartALink(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	calls := make(chan map[string]string, 32)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls}, time.Minute)
+
+	// Offers the stranger's public key but signs with another key.
+	forged := &forgedSigner{public: stranger.PublicKey(), signer: newSigner(t)}
+	_, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "x", Auth: []ssh.AuthMethod{ssh.PublicKeys(forged)}, HostKeyCallback: ssh.InsecureIgnoreHostKey()})
+	if err == nil {
+		t.Fatal("signed in without the private key")
+	}
+	for len(calls) > 0 {
+		if call := <-calls; call["operation"] == "link_start" {
+			t.Fatalf("started a link: %v", call)
+		}
+	}
+}
+
+type forgedSigner struct {
+	public ssh.PublicKey
+	signer ssh.Signer
+}
+
+func (f *forgedSigner) PublicKey() ssh.PublicKey { return f.public }
+func (f *forgedSigner) Sign(r io.Reader, data []byte) (*ssh.Signature, error) {
+	return f.signer.Sign(r, data)
+}
+
+func TestLobbySSHKeyCommands(t *testing.T) {
+	member, laptop := newSigner(t), newSigner(t)
+	calls := make(chan map[string]string, 32)
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), calls: calls}, time.Minute)
+	conn := dial(t, addr, "", member)
+
+	if out, code := run(t, conn, "ssh-key ls", ""); code != 0 || !strings.Contains(out, "* laptop") {
+		t.Fatalf("ls: code %d, output %q", code, out)
+	}
+	if out, code := run(t, conn, "ssh-key add", keyLine(laptop.PublicKey())+"\n"); code != 0 || !strings.Contains(out, "Added desk (SHA256:new).") {
+		t.Fatalf("add: code %d, output %q", code, out)
+	}
+	if out, code := run(t, conn, "ssh-key rm SHA256:abc", ""); code != 0 || !strings.Contains(out, "Removed laptop (SHA256:abc).") {
+		t.Fatalf("rm: code %d, output %q", code, out)
+	}
+	for len(calls) > 0 {
+		call := <-calls
+		if call["operation"] == "add_key" && (call["public_key"] != keyLine(member.PublicKey()) || call["new_public_key"] != keyLine(laptop.PublicKey())) {
+			t.Fatalf("add_key: %v", call)
+		}
+		// Adding from the lobby needs no browser link.
+		if call["operation"] == "link_start" || call["operation"] == "link_status" {
+			t.Fatalf("added through a link: %v", call)
+		}
 	}
 }
 
