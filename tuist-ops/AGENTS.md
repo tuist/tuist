@@ -26,8 +26,9 @@ secrets, and CNPG database, independent of the customer server.
   throwaway Ed25519 key for one macOS or OVH Linux host after a person approved Atlas'
   `request_host_ssh`, in every env including staging. Same Atlas trust and
   tailnet-role check as elevations; each approval issues once. The
-  certificate's principal is `diag@<machine>`, its KeyID names approver,
-  thread and approval, and it carries `source-address
+  certificate's principal is `diag@<machine>`, or `ops@<machine>` for the
+  `operator` tier (`host_ssh_grants.tier`), its KeyID names approver,
+  thread, approval and tier, and it carries `source-address
   100.64.0.0/10,192.168.0.0/16` (the tailnet, where macOS tunnels arrive,
   and the pod network, where the tunnel to an OVH Linux host's InternalIP
   arrives) and only `permit-pty`; keep all of those. The CA private key
