@@ -101,15 +101,6 @@ func (t *TartRuntime) options(r *Record) tart.RunOptions {
 	}
 	return tart.RunOptions{Suspendable: true, DetachedLogs: true, SharedDirs: shares}
 }
-
-// sandboxDisplay is every new VM's display: 2560x1600 pixels at a Retina-like
-// density, so the guest offers HiDPI modes (1280x800 points at 2x). Tart's
-// default is 1024x768 at 72 ppi, which remote desktops stretch and blur. A
-// size in points would take the density from the host's main screen, so it
-// would differ between headless hosts. Set once at clone: a checkpoint
-// resumes only with the display it was saved with.
-const sandboxDisplay = "2560x1600px@220"
-
 func (t *TartRuntime) Create(ctx context.Context, r *Record) error {
 	if r.FromArchive != nil {
 		return t.restore(ctx, r)
@@ -173,9 +164,6 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 	}
 	lap("clone")
 	if err := c.Set(ctx, r.VMName(), r.VCPUs, r.MemoryMB); err != nil {
-		return err
-	}
-	if err := c.SetDisplay(ctx, r.VMName(), sandboxDisplay); err != nil {
 		return err
 	}
 	if err := t.checkDisk(ctx, r); err != nil {

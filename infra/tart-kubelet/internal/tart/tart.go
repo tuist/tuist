@@ -294,16 +294,6 @@ func (c *Client) ResizeDisk(ctx context.Context, name string, sizeGB int) error 
 	return err
 }
 
-// SetDisplay sets a stopped VM's display (`tart set --display`), such as
-// "2560x1600px@220". The @PPI suffix needs the macOS sandbox runtime's Tart
-// (macosandbox/runtime/tart.patch backports it); upstream 2.41.1 rejects it.
-func (c *Client) SetDisplay(ctx context.Context, name, display string) error {
-	ctx, cancel := context.WithTimeout(ctx, setTimeout)
-	defer cancel()
-	_, err := c.run(ctx, c.Binary, "set", name, "--display", display)
-	return err
-}
-
 // RegenerateIdentity gives a freshly-cloned macOS VM its own device identity.
 // `tart clone` copies the source VM's ECID (VZMacMachineIdentifier) verbatim,
 // so every clone off one golden base presents the SAME serial + IOPlatformUUID
