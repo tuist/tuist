@@ -34,9 +34,6 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
 
   The run is inserted as given rather than through `Storage.create_run/1`,
   which stamps it with the current time: callers place runs in periods.
-  `stores` says where: PostgreSQL, with the decision read back from
-  ClickHouse's copy, and ClickHouse by default; `[:clickhouse]` for a run a
-  server on the previous release wrote.
   """
   def run_fixture(attrs \\ []) do
     project_id = Keyword.fetch!(attrs, :project_id)
@@ -108,47 +105,34 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
         skipped_modules: skipped_modules
       })
 
-    {:ok, _} = IngestRepo.insert(run)
-
-    store(run, decided?, selected, skipped, Keyword.get(attrs, :stores, [:postgres, :clickhouse]))
+    decision = if decided?, do: store_decided(run, selected, skipped), else: %{}
+    Repo.insert!(Storage.record(run, decision))
 
     {:ok, run} = Storage.get_run(project_id, id)
     run
   end
 
-  # The run's decision in ClickHouse, then its PostgreSQL row when `stores`
-  # has it, with the decision read back from ClickHouse.
-  defp store(run, decided?, selected, skipped, stores) do
-    if decided?, do: store_decided(run.project_id, run.id, selected, skipped, hd(run.baseline_run_ids))
-    if :postgres in stores, do: insert_record(run, decided?)
-  end
-
-  defp insert_record(run, decided?) do
-    decision =
-      case decided? && Decision.stored(run.project_id, run.id) do
-        %{tests: tests} -> Decision.encode(Map.new(tests, &{&1.test_case_id, &1}))
-        _ -> %{}
-      end
-
-    Repo.insert!(Storage.record(run, decision))
-  end
-
-  # The decided tests' names, the evidence of those with `:files` (as the
-  # baseline run `test_run_id` recorded it) and the stored decision.
-  defp store_decided(project_id, run_id, selected, skipped, test_run_id) do
-    names_fixture(project_id, selected ++ skipped)
+  # The decided tests' names and the evidence of those with `:files` (as the
+  # baseline run recorded it), then the decision: the selected tests over
+  # the universe the baseline runs' tests make. A selected count above what
+  # was stored, or a selected test outside the universe, stands for a
+  # decision that can't be read, and stores none.
+  defp store_decided(run, selected, skipped) do
+    names_fixture(run.project_id, selected ++ skipped)
 
     for test <- selected ++ skipped, files = Map.get(test, :files), files != nil do
-      evidence_fixture(project_id: project_id, test: test, files: files, test_run_id: test_run_id)
+      evidence_fixture(project_id: run.project_id, test: test, files: files, test_run_id: hd(run.baseline_run_ids))
     end
 
-    Decision.store(
-      project_id,
-      run_id,
-      Map.new(selected, fn test ->
-        {test.test_case_id, Map.merge(test, %{decision: :selected, matched_path: Map.get(test, :matched_path, "")})}
-      end)
-    )
+    universe = Decision.universe_ids(run.project_id, run.baseline_run_ids, run.requested_modules)
+    stored = Map.new(selected, &{&1.test_case_id, {&1.reason, Map.get(&1, :matched_path) || ""}})
+
+    with true <- run.selected_count == map_size(stored),
+         {:ok, decision} <- Decision.encode_stored(stored, universe) do
+      decision
+    else
+      _ -> %{}
+    end
   end
 
   # The baseline's runs of `scheme` at `baseline_sha`, or a new baseline run

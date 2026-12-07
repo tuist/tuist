@@ -6,11 +6,10 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   are one PostgreSQL row (`Tuist.TestImpactAnalysis.RunRecord`): the client
   asks for a shard plan pointing to the run a few hundred milliseconds after
   creating it, and its shards and the fold read it again later, so it's
-  read back where a committed write is visible to every reader. ClickHouse
-  keeps a copy (`test_impact_runs`, and the decision's tests in
-  `test_impact_run_selected`) for the selections pages and servers on the
-  previous release; a run PostgreSQL doesn't hold, which a server on the
-  previous release wrote, is read from there.
+  read back where a committed write is visible to every reader. The runs
+  written to ClickHouse before (`test_impact_runs`, `test_impact_run_selected`)
+  were copied over once (`Tuist.TestImpactAnalysis.RunsBackfill`); nothing
+  reads or writes those tables any more.
 
   Diffs stay in ClickHouse (`test_impact_diffs`), for the Changed files tab
   and the commit's file changes: nothing decides from a diff read back.
@@ -23,8 +22,6 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   alias Tuist.TestImpactAnalysis.Diff
   alias Tuist.TestImpactAnalysis.Run
   alias Tuist.TestImpactAnalysis.RunRecord
-
-  require Logger
 
   @build_context_value_limit 1_024
   @param_bytes Application.compile_env(:tuist, [__MODULE__, :param_bytes], 100_000)
@@ -177,10 +174,9 @@ defmodule Tuist.TestImpactAnalysis.Storage do
 
   @doc """
   Records an impact run in PostgreSQL, with its decision when `attrs` has
-  one (`Decision.encode/1`), and copies it to ClickHouse. `rule_trace`
-  entries are maps with `rule`, `selected`, `skipped` and `verdict`;
-  `build_context` keeps only the keys the server knows, each value capped in
-  length.
+  one (`Decision.encode/1`). `rule_trace` entries are maps with `rule`,
+  `selected`, `skipped` and `verdict`; `build_context` keeps only the keys
+  the server knows, each value capped in length.
   """
   def create_run(attrs) do
     attrs =
@@ -207,30 +203,17 @@ defmodule Tuist.TestImpactAnalysis.Storage do
       end)
 
     with {:ok, run} <- attrs |> Run.create_changeset() |> Ecto.Changeset.apply_action(:insert) do
-      {:ok, _} = run |> record(Map.take(attrs, [:decision, :universe_count, :universe_digest])) |> Repo.insert()
-      copy(run.id, fn -> IngestRepo.insert(run) end)
+      decision = Map.take(attrs, [:decision, :universe_count, :universe_digest])
+      {:ok, _} = run |> record(decision) |> Repo.insert()
       # Like a run read back, which doesn't load the files.
-      {:ok, run |> with_rule_trace_maps() |> Map.merge(%{dirty_files: [], dirty_head_blobs: [], stored_in: :postgres})}
+      {:ok, run |> with_rule_trace_maps() |> Map.merge(decision) |> Map.merge(%{dirty_files: [], dirty_head_blobs: []})}
     end
   end
 
   @doc """
-  Copies what `fun` writes of the impact run `id` to ClickHouse. Nothing
-  decides from the copy, so a failed write is logged rather than failing
-  the runs request.
-  """
-  def copy(id, fun) do
-    fun.()
-    :ok
-  rescue
-    error ->
-      Logger.warning("Copying impact run #{id} to ClickHouse failed: #{Exception.message(error)}")
-      :error
-  end
-
-  @doc """
-  The PostgreSQL row (`RunRecord`) of `run`, as `create_run/1` built it,
-  with `decision`'s fields (`Decision.encode/1`).
+  The PostgreSQL row (`RunRecord`) of `run`, a `Run` with its uncommitted
+  files and rule trace as tuples, as `create_run/1` builds it, with
+  `decision`'s fields (`Decision.encode/1`).
   """
   def record(%Run{} = run, decision) do
     {paths, statuses, blobs} =
@@ -257,9 +240,11 @@ defmodule Tuist.TestImpactAnalysis.Storage do
     )
   end
 
-  # A run PostgreSQL holds, as ClickHouse's are read: rule trace entries as
-  # maps, without its uncommitted files (`dirty_files/2`, `checkouts/2`).
-  defp to_run(%RunRecord{} = record) do
+  @doc """
+  A run PostgreSQL holds as a `Run`: rule trace entries as maps, without its
+  uncommitted files (`dirty_files/2`, `checkouts/2`).
+  """
+  def to_run(%RunRecord{} = record) do
     struct(
       Run,
       record
@@ -272,101 +257,56 @@ defmodule Tuist.TestImpactAnalysis.Storage do
             %{rule: trace["rule"], selected: trace["selected"], skipped: trace["skipped"], verdict: trace["verdict"]}
           end),
         dirty_files: [],
-        dirty_head_blobs: [],
-        stored_in: :postgres
+        dirty_head_blobs: []
       })
     )
   end
 
-  # `{id, value}` for each of the project's runs among `ids`: `postgres`
-  # reads those PostgreSQL holds from a query over their rows, then
-  # `clickhouse` those it doesn't from ClickHouse, given their ids. Only a
-  # run a server on the previous release wrote is in ClickHouse alone.
-  defp read_runs(project_id, ids, postgres, clickhouse) do
+  # The project's runs among `ids`, ids that aren't UUIDs left out.
+  defp runs_query(project_id, ids) do
     ids = for id <- ids, {:ok, id} <- [Ecto.UUID.cast(id)], uniq: true, do: id
-    found = postgres.(from(r in RunRecord, where: r.project_id == ^project_id and r.id in ^ids))
-
-    case ids -- Enum.map(found, &elem(&1, 0)) do
-      [] -> found
-      left -> found ++ IngestRepo.with_retry(fn -> clickhouse.(left) end)
-    end
+    from(r in RunRecord, where: r.project_id == ^project_id and r.id in ^ids)
   end
 
   @doc """
-  The uncommitted changes a run from a dirty checkout stored (`Run.dirty_files`),
-  as `%{path, status, blob}` maps: empty for any other run, for a client that
-  didn't mark them, and once they expired.
+  The uncommitted changes a run from a dirty checkout stored, as
+  `%{path, status, blob}` maps: empty for any other run, for a client that
+  didn't mark them, and once they expired (`prune/1`).
   """
   def dirty_files(project_id, id) do
     project_id
-    |> read_runs(
-      [id],
-      &(&1 |> select([r], {r.id, [r.dirty_paths, r.dirty_statuses, r.dirty_blobs]}) |> Repo.all()),
-      fn ids ->
-        from(r in Run, where: r.project_id == ^project_id and r.id in ^ids, select: {r.id, r.dirty_files}, limit: 1)
-        |> IngestRepo.all()
-        |> Enum.map(fn {id, files} -> {id, Enum.map(0..2, fn field -> Enum.map(files, &elem(&1, field)) end)} end)
-      end
-    )
-    |> Enum.flat_map(fn {_id, columns} -> Enum.zip_with(columns, & &1) end)
-    |> Enum.map(fn [path, status, blob] -> %{path: path, status: status, blob: blob} end)
+    |> runs_query([id])
+    |> select([r], [r.dirty_paths, r.dirty_statuses, r.dirty_blobs])
+    |> Repo.all()
+    |> Enum.flat_map(&Enum.zip_with(&1, fn [path, status, blob] -> %{path: path, status: status, blob: blob} end))
   end
 
   @doc """
-  The checkouts of the project's impact runs `ids` that were dirty, by id:
-  `%{files, tracked_files, paths, complete}`, `files` each `%{path, status, blob,
-  head_blob}`, `tracked_files` and `paths` the tracked-file patterns and coverage paths the run sent, and `complete` whether the
-  client sent its whole uncommitted list (`uncommitted_files`), which a dirty
-  baseline needs. Runs that weren't dirty are left
-  out.
+  The checkouts of the project's dirty impact runs among `ids`, by run id:
+  `files` the uncommitted files as `%{path, status, blob, head_blob}`,
+  `tracked_files` and `paths` the tracked-file patterns and coverage paths
+  the run sent, and `complete` whether the client sent its whole
+  uncommitted list (`uncommitted_files`), which a dirty baseline needs.
+  Runs that weren't dirty are left out.
   """
   def checkouts(_project_id, []), do: %{}
 
   def checkouts(project_id, ids) do
     project_id
-    |> read_runs(
-      ids,
-      fn query ->
-        query
-        |> select([r], %{
-          id: r.id,
-          dirty: r.dirty,
-          paths: r.dirty_paths,
-          statuses: r.dirty_statuses,
-          blobs: r.dirty_blobs,
-          heads: r.dirty_head_blobs,
-          tracked_files: r.tracked_files,
-          scope: r.paths
-        })
-        |> Repo.all()
-        |> Enum.map(fn
-          %{dirty: true} = run ->
-            {run.id, {Enum.zip([run.paths, run.statuses, run.blobs]), run.heads, run.tracked_files, run.scope}}
-
-          run ->
-            {run.id, nil}
-        end)
-      end,
-      fn ids ->
-        IngestRepo.all(
-          from(r in Run,
-            where: r.project_id == ^project_id and r.id in ^ids and r.dirty,
-            select: {r.id, {r.dirty_files, r.dirty_head_blobs, r.tracked_files, r.paths}}
-          )
-        )
-      end
-    )
-    |> Enum.reject(&is_nil(elem(&1, 1)))
-    |> Map.new(fn {id, {files, heads, tracked_files, paths}} ->
-      complete = files != [] and length(heads) == length(files)
-      heads = if complete, do: heads, else: List.duplicate("", length(files))
+    |> runs_query(ids)
+    |> where([r], r.dirty)
+    |> select([r], {r.id, r.dirty_paths, r.dirty_statuses, r.dirty_blobs, r.dirty_head_blobs, r.tracked_files, r.paths})
+    |> Repo.all()
+    |> Map.new(fn {id, paths, statuses, blobs, heads, tracked_files, scope} ->
+      complete = paths != [] and length(heads) == length(paths)
+      heads = if complete, do: heads, else: List.duplicate("", length(paths))
 
       files =
-        files
-        |> Enum.zip(heads)
-        |> Enum.map(fn {{path, status, blob}, head} -> %{path: path, status: status, blob: blob, head_blob: head} end)
+        Enum.zip_with([paths, statuses, blobs, heads], fn [path, status, blob, head] ->
+          %{path: path, status: status, blob: blob, head_blob: head}
+        end)
 
-      {id, %{files: files, tracked_files: tracked_files, paths: paths, complete: complete}}
+      {id, %{files: files, tracked_files: tracked_files, paths: scope, complete: complete}}
     end)
   end
 
@@ -384,48 +324,24 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   def get_runs(_project_id, []), do: %{}
 
   def get_runs(project_id, ids) do
-    project_id
-    |> read_runs(
-      ids,
-      &(&1 |> Repo.all() |> Enum.map(fn record -> {record.id, to_run(record)} end)),
-      fn ids ->
-        from(r in Run, where: r.project_id == ^project_id and r.id in ^ids)
-        |> IngestRepo.all()
-        |> Enum.map(&{&1.id, with_rule_trace_maps(&1)})
-      end
-    )
-    |> Map.new()
+    project_id |> runs_query(ids) |> Repo.all() |> Map.new(&{&1.id, to_run(&1)})
   end
 
   @doc """
   The tracked-file patterns and coverage paths the project configured at a
   commit, as the newest of its runs' impact runs `ids` sent them from that
-  checkout, as `{tracked_files, paths}`; empty when there are none.
+  build system.
   """
   def tracked_files(_project_id, []), do: {[], []}
 
   def tracked_files(project_id, ids) do
     project_id
-    |> read_runs(
-      ids,
-      fn query ->
-        query
-        |> select([r], {r.id, {r.inserted_at, r.tracked_files, r.paths}})
-        |> Repo.all()
-        |> Enum.map(fn {id, {at, tracked_files, paths}} -> {id, {DateTime.to_naive(at), tracked_files, paths}} end)
-      end,
-      fn ids ->
-        IngestRepo.all(
-          from(r in Run,
-            where: r.project_id == ^project_id and r.id in ^ids,
-            select: {r.id, {r.inserted_at, r.tracked_files, r.paths}}
-          )
-        )
-      end
-    )
-    |> Enum.map(&elem(&1, 1))
-    |> Enum.max_by(&elem(&1, 0), NaiveDateTime, fn -> {nil, [], []} end)
-    |> Tuple.delete_at(0)
+    |> runs_query(ids)
+    |> order_by([r], desc: r.inserted_at)
+    |> limit(1)
+    |> select([r], {r.tracked_files, r.paths})
+    |> Repo.one()
+    |> Kernel.||({[], []})
   end
 
   @doc """
@@ -439,33 +355,14 @@ defmodule Tuist.TestImpactAnalysis.Storage do
 
   def skips(project_id, ids) do
     project_id
-    |> read_runs(
-      ids,
-      fn query ->
-        query
-        |> select([r], {r.id, {r.skipped_count, r.skipped_modules}})
-        |> Repo.all()
-        |> Enum.map(fn {id, {skipped, modules}} -> {id, skip_kind(skipped, skipped > Enum.sum(Map.values(modules)))} end)
-      end,
-      fn ids ->
-        from(r in Run,
-          where: r.project_id == ^project_id and r.id in ^ids,
-          group_by: r.id,
-          select:
-            {r.id,
-             {max(r.skipped_count), fragment("max(?) > max(arraySum(mapValues(?)))", r.skipped_count, r.skipped_modules)}}
-        )
-        |> IngestRepo.all()
-        |> Enum.map(fn {id, {skipped, tests?}} -> {id, skip_kind(skipped, tests? in [true, 1])} end)
-      end
-    )
-    |> Enum.reject(&is_nil(elem(&1, 1)))
-    |> Map.new()
+    |> runs_query(ids)
+    |> where([r], r.skipped_count > 0)
+    |> select([r], {r.id, r.skipped_count, r.skipped_modules})
+    |> Repo.all()
+    |> Map.new(fn {id, skipped, modules} ->
+      {id, if(skipped > Enum.sum(Map.values(modules)), do: :tests, else: :modules)}
+    end)
   end
-
-  defp skip_kind(0, _tests?), do: nil
-  defp skip_kind(_skipped, true), do: :tests
-  defp skip_kind(_skipped, false), do: :modules
 
   @doc """
   Drops the impact runs past the runs' retention and, past the files'

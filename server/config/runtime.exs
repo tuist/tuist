@@ -906,6 +906,8 @@ base_queues = [
   # before them never claim a job they have no worker for.
   coverage_totals: 10,
   coverage_pins_backfill: 1,
+  # Copies the impact runs only ClickHouse holds into PostgreSQL, once.
+  test_impact_backfill: 1,
   sandbox_archives: 2,
   sandbox_snapshot_copies: 1
 ]

@@ -24,23 +24,20 @@ defmodule Tuist.TestImpactAnalysis.Decision do
   module's skip list names its tests rather than the module and a test the
   file adds runs.
 
-  Only the selected tests are stored, on the PostgreSQL run (`encode/1`) and
-  in ClickHouse's copy (`store/3`, `test_impact_run_selected`): the skipped
-  ones are the baseline runs' other tests in the requested modules, read
-  back by `stored/2`.
+  Only the selected tests are stored, on the PostgreSQL run (`encode/1`):
+  the skipped ones are the baseline runs' other tests in the requested
+  modules, read back by `stored/2`.
   """
   import Bitwise
 
   alias Tuist.IngestRepo
   alias Tuist.Projects.Project
-  alias Tuist.TestImpactAnalysis.Run
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TestEvidence
   alias Tuist.TestImpactAnalysis.TrackedFiles
 
   @settings [select_sequential_consistency: 1, max_threads: 4]
   @zero_uuid "00000000-0000-0000-0000-000000000000"
-  @insert_chunk_size 10_000
 
   @doc """
   The first changed file, in path order, that is one of the project's
@@ -203,22 +200,43 @@ defmodule Tuist.TestImpactAnalysis.Decision do
   whether the universe it reads again is the one decided.
   """
   def encode(decisions) do
-    ids = decisions |> Map.keys() |> Enum.sort()
-    positions = ids |> Enum.with_index() |> Map.new()
-
-    groups =
+    {:ok, encoded} =
       decisions
       |> Map.values()
       |> Enum.filter(&stored?/1)
-      |> Enum.group_by(&{to_string(&1.reason), &1.matched_path || ""}, &Map.fetch!(positions, &1.test_case_id))
-      |> Enum.sort()
-      |> Enum.map(fn {{reason, path}, positions} -> {reason, path, varints(Enum.sort(positions))} end)
+      |> Map.new(&{&1.test_case_id, {to_string(&1.reason), &1.matched_path || ""}})
+      |> encode_stored(Map.keys(decisions))
 
-    %{
-      decision: :erlang.term_to_binary(groups, compressed: 6),
-      universe_count: length(ids),
-      universe_digest: universe_digest(ids)
-    }
+    encoded
+  end
+
+  @doc """
+  `encode/1` for a decision already reduced to its stored tests,
+  `%{test_case_id => {reason, matched_path}}`, over the universe
+  `universe_ids`: `:error` when a stored test isn't in the universe.
+  """
+  def encode_stored(stored, universe_ids) do
+    ids = Enum.sort(universe_ids)
+    positions = ids |> Enum.with_index() |> Map.new()
+
+    if Enum.all?(Map.keys(stored), &Map.has_key?(positions, &1)) do
+      groups =
+        stored
+        |> Enum.group_by(fn {_id, {reason, path}} -> {to_string(reason), path || ""} end, fn {id, _} ->
+          Map.fetch!(positions, id)
+        end)
+        |> Enum.sort()
+        |> Enum.map(fn {{reason, path}, positions} -> {reason, path, varints(Enum.sort(positions))} end)
+
+      {:ok,
+       %{
+         decision: :erlang.term_to_binary(groups, compressed: 6),
+         universe_count: length(ids),
+         universe_digest: universe_digest(ids)
+       }}
+    else
+      :error
+    end
   end
 
   @doc """
@@ -246,6 +264,19 @@ defmodule Tuist.TestImpactAnalysis.Decision do
 
   def decode(_run, _ids), do: :error
 
+  @doc """
+  The stored decision's groups as `{reason, matched_path, positions}`, the
+  positions among the run's universe sorted by test case id, read from the
+  decision alone: for a reader that numbers the universe itself (in
+  ClickHouse) once `decode/2` confirmed it's the run's. Empty without a
+  decision.
+  """
+  def groups(%{decision: decision}) when is_binary(decision) do
+    for {reason, path, positions} <- :erlang.binary_to_term(decision, [:safe]), do: {reason, path, positions(positions)}
+  end
+
+  def groups(_run), do: []
+
   defp stored?(test), do: test.decision == :selected or test.matched_path not in [nil, ""]
 
   defp universe_digest(ids), do: :sha256 |> :crypto.hash(ids) |> binary_part(0, 16)
@@ -272,46 +303,6 @@ defmodule Tuist.TestImpactAnalysis.Decision do
   defp positions(<<0::1, bits::7, rest::binary>>, previous, value, shift, positions) do
     position = previous + 1 + (value ||| bits <<< shift)
     positions(rest, position, 0, 0, [position | positions])
-  end
-
-  @doc """
-  Copies the decision's selected tests for the impact run `run_id`, and the
-  skipped ones with a matched path (`mark_added/2`), which keep it, to
-  ClickHouse (`test_impact_run_selected`), for the selections pages and
-  servers on the previous release. Best effort (`Storage.copy/2`).
-  """
-  def store(project_id, run_id, decisions) do
-    Storage.copy(run_id, fn -> store_copy(project_id, run_id, decisions) end)
-  end
-
-  defp store_copy(project_id, run_id, decisions) do
-    inserted_at = NaiveDateTime.utc_now()
-
-    decisions
-    |> Map.values()
-    |> Enum.filter(&stored?/1)
-    |> Enum.chunk_every(@insert_chunk_size)
-    |> Enum.each(fn tests ->
-      IngestRepo.query!(
-        """
-        INSERT INTO test_impact_run_selected
-          (project_id, test_impact_run_id, test_case_id, module_name, suite_name, reason, matched_path, inserted_at)
-        SELECT {project_id:Int64}, {run_id:UUID}, toUUID(t.1), t.2, t.3, t.4, t.5, {inserted_at:DateTime64(6)}
-        FROM (SELECT arrayJoin({tests:Array(Tuple(String, String, String, String, String))}) AS t)
-        """,
-        %{
-          project_id: project_id,
-          run_id: run_id,
-          inserted_at: inserted_at,
-          tests:
-            Enum.map(
-              tests,
-              &{&1.test_case_id, &1.module_name, &1.suite_name, to_string(&1.reason), &1.matched_path || ""}
-            )
-        },
-        settings: [insert_quorum: "auto", insert_quorum_timeout: 10_000]
-      )
-    end)
   end
 
   @doc """
@@ -364,10 +355,9 @@ defmodule Tuist.TestImpactAnalysis.Decision do
     end
   end
 
-  # The run's stored tests and its universe, or nil when the decision isn't
-  # whole: a PostgreSQL run's when the universe is no longer the one decided
-  # (`decode/2`), a ClickHouse copy's when its storing failed midway.
-  defp selected(%Run{stored_in: :postgres} = run, params) do
+  # The run's stored tests and its universe, or nil when the universe is no
+  # longer the one decided (`decode/2`).
+  defp selected(run, params) do
     universe = universe!(params)
 
     case decode(run, Enum.map(universe, &hd/1)) do
@@ -376,21 +366,43 @@ defmodule Tuist.TestImpactAnalysis.Decision do
     end
   end
 
-  defp selected(run, params) do
-    selected =
-      """
-      SELECT toString(test_case_id), reason, matched_path FROM test_impact_run_selected FINAL
-      WHERE project_id = {project_id:Int64} AND test_impact_run_id = {run_id:UUID}
-      """
-      |> query!(params)
-      |> Map.new(fn [id, reason, path] -> {id, {String.to_existing_atom(reason), if(path != "", do: path)}} end)
-
-    if Enum.count(selected, fn {_id, {reason, _path}} -> reason != :unaffected end) == run.selected_count,
-      do: {selected, universe!(params)}
-  end
-
   defp universe!(params),
     do: query!("WITH #{universe_sql()} SELECT toString(test_case_id), m, s, n FROM universe", params)
+
+  @doc """
+  The test case ids of the universe a decision over the runs `run_ids` and
+  `modules` numbered (`encode/1`): what `decode/2` checks a stored decision
+  against.
+  """
+  def universe_ids(_project_id, [], _modules), do: []
+  def universe_ids(_project_id, _run_ids, []), do: []
+
+  def universe_ids(project_id, run_ids, modules) do
+    "WITH #{universe_sql()} SELECT toString(test_case_id) FROM universe"
+    |> query!(%{project_id: project_id, run_ids: run_ids, modules: modules})
+    |> Enum.map(&hd/1)
+  end
+
+  @doc """
+  The groups the run `run` (with its `decision`, `baseline_run_ids` and
+  `requested_modules`) stored (`groups/1`), or `:error` when it stored no
+  decision or its universe changed since. ClickHouse checks the universe by
+  its size and digest, so its ids never leave it.
+  """
+  def stored_groups(%{decision: decision, universe_count: count, universe_digest: digest} = run)
+      when is_binary(decision) and run.baseline_run_ids != [] and run.requested_modules != [] do
+    # Hex: the driver doesn't return raw bytes intact.
+    hex = Base.encode16(digest || "")
+
+    "WITH #{universe_sql()} SELECT count(), hex(substring(SHA256(arrayStringConcat(arraySort(groupArray(toString(test_case_id))))), 1, 16)) FROM universe"
+    |> query!(%{project_id: run.project_id, run_ids: run.baseline_run_ids, modules: run.requested_modules})
+    |> case do
+      [[^count, ^hex]] -> groups(run)
+      _ -> :error
+    end
+  end
+
+  def stored_groups(_run), do: :error
 
   @doc "How many tests the `baseline`'s runs executed in each of `modules`, as `%{module => count}`, 0 for one they didn't."
   def module_counts(_project_id, _baseline, []), do: %{}

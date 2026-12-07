@@ -36,14 +36,10 @@ defmodule Tuist.Shards do
   @max_parallelism_factor 16.0
   @concurrency_shard_runs 50
   @nested_jvm_class_regex ~r/^(?<class>[\p{L}_][\p{L}\p{N}_.]*)\$[\p{L}\p{N}_$]+$/u
-  # How long a plan waits for its impact run to be readable before answering
-  # with a retryable error: the runs request wrote it moments ago.
-  @selection_waits_ms [250, 500, 1_000, 2_000]
-
   # The created plan, or `{:error, :selection_unavailable}` when its impact run
   # can't be read yet (`plan_inputs/3`), which the client should retry.
   def create_shard_plan(%Project{} = project, params, opts \\ []) do
-    case plan_inputs(project, params, Keyword.get(opts, :selection_waits, @selection_waits_ms)) do
+    case plan_inputs(project, params) do
       {:error, :selection_unavailable} = error -> error
       inputs -> create_shard_plan(project, params, inputs, opts)
     end
@@ -159,18 +155,19 @@ defmodule Tuist.Shards do
   # selected tests, priced by those tests' durations, at suite granularity. An
   # impact run that fell back plans as without one.
   #
-  # An impact run that can't be read (`Runs.shard_units/2`) is waited for, as
-  # the runs request stored it moments before, and then fails the plan with a
-  # retryable error: planning without it would run every test and store the
-  # plan without its run, so its shards' coverage would read as a full run.
+  # An impact run that can't be read (`Runs.shard_units/2`) fails the plan
+  # with a retryable error: planning without it would run every test and
+  # store the plan without its run, so its shards' coverage would read as a
+  # full run. The runs request stored it in PostgreSQL before answering, so
+  # there is no replica to wait for.
   #
   # A build system whose plans distribute a selection by module (Mix) sends
   # only the modules with something to run, so its plan balances them as
   # without one and keeps the run, and each shard reads the run's skip list.
   # It keeps a fallback too, whose shards read the run without a skip list.
-  defp plan_inputs(project, params, waits) do
+  defp plan_inputs(project, params) do
     with run_id when is_binary(run_id) <- Map.get(params, :test_impact_run_id),
-         {:ok, selection} <- selection(project.id, run_id, waits) do
+         {:ok, selection} <- TestImpactAnalysis.Runs.shard_units(project.id, run_id) do
       case selection do
         %{granularity: "module"} ->
           project |> default_plan_inputs(params) |> put_elem(4, run_id)
@@ -182,17 +179,6 @@ defmodule Tuist.Shards do
     else
       {:error, :unavailable} -> {:error, :selection_unavailable}
       _ -> default_plan_inputs(project, params)
-    end
-  end
-
-  defp selection(project_id, run_id, waits) do
-    case {TestImpactAnalysis.Runs.shard_units(project_id, run_id), waits} do
-      {{:error, :unavailable}, [wait | waits]} ->
-        Process.sleep(wait)
-        selection(project_id, run_id, waits)
-
-      {result, _waits} ->
-        result
     end
   end
 

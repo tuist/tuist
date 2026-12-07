@@ -100,7 +100,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
         end
 
       {:selected, baseline, decisions, skipped_modules} ->
-        record_selection(project, Map.put(attrs, :skipped_modules, skipped_modules), baseline, decisions)
+        record_selection(Map.put(attrs, :skipped_modules, skipped_modules), baseline, decisions)
     end
   end
 
@@ -533,11 +533,8 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     end
   end
 
-  defp record_selection(project, attrs, baseline, decisions) do
+  defp record_selection(attrs, baseline, decisions) do
     decisions = with_names(decisions)
-    # ClickHouse's copy goes first, so a server on the previous release never
-    # reads the copied run without its decision.
-    Decision.store(project.id, attrs.id, decisions)
 
     module_skipped = total(attrs.skipped_modules)
     {selected, skipped} = decisions |> Map.values() |> Enum.split_with(&(&1.decision == :selected))
@@ -699,9 +696,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   durations}}`, or `{:error, :not_selected}` when the run stored no decision
   (a fallback, or nothing left to select). `{:error, :unavailable}` when the
   run, or the decision of a run that selected tests, can't be read: the id
-  names no run of the project, the run's baseline tests expired, or a run
-  only ClickHouse holds (a server on the previous release wrote it) isn't on
-  the replica read yet. A build system
+  names no run of the project, or the run's baseline tests expired. A build system
   whose plans distribute a selection by module
   (`BuildSystem.shard_granularity/1`) gets `{:ok, %{run_id, granularity:
   "module"}}` for any run that exists, whatever its outcome: its
@@ -722,7 +717,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   end
 
   # `Decision.stored/2` is nil for a run without a decision, and for one
-  # whose decision rows aren't all readable yet.
+  # whose universe changed since.
   defp suite_units(project_id, %{id: run_id} = run) do
     decided? = match?(%{outcome: "selected", baseline_run_ids: [_ | _], requested_modules: [_ | _]}, run)
 

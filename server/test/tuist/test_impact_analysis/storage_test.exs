@@ -119,9 +119,7 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
       assert %{outcome: _, head_sha: _, commit_sha: _} = errors_on(changeset)
     end
 
-    test "reads runs from PostgreSQL, and from ClickHouse those only a previous release wrote there", %{
-      project: project
-    } do
+    test "reads a run's checkout, skips and tracked files", %{project: project} do
       {:ok, dirty} =
         Storage.create_run(%{
           project_id: project.id,
@@ -136,36 +134,31 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
           skipped_count: 3
         })
 
-      # A replica that hasn't caught up with the copy changes nothing.
-      IngestRepo.query!("DELETE FROM test_impact_runs WHERE id = {id:UUID}", %{"id" => dirty.id})
-
-      legacy =
+      newer =
         TestSelectionFixtures.run_fixture(
           project_id: project.id,
           outcome: "fallback",
           tracked_files: ["Podfile.lock"],
           skipped_count: 5,
-          inserted_at: NaiveDateTime.add(NaiveDateTime.utc_now(), 60),
-          stores: [:clickhouse]
+          inserted_at: NaiveDateTime.add(NaiveDateTime.utc_now(), 60)
         )
 
-      assert {:ok, %{stored_in: :postgres, dirty: true}} = Storage.get_run(project.id, dirty.id)
-      assert {:ok, %{stored_in: :clickhouse}} = Storage.get_run(project.id, legacy.id)
+      assert {:ok, %{dirty: true}} = Storage.get_run(project.id, dirty.id)
       assert Storage.dirty_files(project.id, dirty.id) == [%{path: "App/Cart.swift", status: "M", blob: "b2"}]
 
       dirty_id = dirty.id
 
       assert %{^dirty_id => %{complete: true, files: [%{path: "App/Cart.swift", head_blob: "b1"}]}} =
-               checkouts = Storage.checkouts(project.id, [dirty.id, legacy.id])
+               checkouts = Storage.checkouts(project.id, [dirty.id, newer.id])
 
       assert map_size(checkouts) == 1
 
-      assert Storage.skips(project.id, [dirty.id, legacy.id]) == %{dirty.id => :modules, legacy.id => :tests}
-      # The newest of both stores' runs.
-      assert Storage.tracked_files(project.id, [dirty.id, legacy.id]) == {["Podfile.lock"], []}
+      assert Storage.skips(project.id, [dirty.id, newer.id]) == %{dirty.id => :modules, newer.id => :tests}
+      # The newest run's.
+      assert Storage.tracked_files(project.id, [dirty.id, newer.id]) == {["Podfile.lock"], []}
 
-      assert project.id |> Storage.get_runs([dirty.id, legacy.id]) |> Map.keys() |> Enum.sort() ==
-               Enum.sort([dirty.id, legacy.id])
+      assert project.id |> Storage.get_runs([dirty.id, newer.id]) |> Map.keys() |> Enum.sort() ==
+               Enum.sort([dirty.id, newer.id])
     end
 
     test "prune drops runs past their retention and clears dirty files past theirs", %{project: project} do
@@ -194,11 +187,10 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
 
       assert Storage.prune(%{files: 31, runs: 365}) == 1
 
-      # ClickHouse's copy expires by its own time-to-live.
       refute Repo.get(RunRecord, expired.id)
       assert [_] = Storage.dirty_files(project.id, recent.id)
       assert Storage.dirty_files(project.id, older.id) == []
-      assert {:ok, %{stored_in: :postgres}} = Storage.get_run(project.id, older.id)
+      assert {:ok, _} = Storage.get_run(project.id, older.id)
     end
 
     test "scopes reads to the project", %{project: project} do

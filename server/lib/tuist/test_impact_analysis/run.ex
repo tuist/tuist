@@ -11,8 +11,9 @@ defmodule Tuist.TestImpactAnalysis.Run do
   skipped because its hash matched to its number of tests in the baseline,
   and those tests count as requested and skipped. Shard plans and test runs
   point to it; it knows nothing about either. PostgreSQL holds it with its
-  decision (`Tuist.TestImpactAnalysis.RunRecord`), and this ClickHouse entity
-  is the copy the selections pages read.
+  decision (`Tuist.TestImpactAnalysis.RunRecord`), read as this struct. The
+  ClickHouse table it names holds the runs written before, which nothing
+  reads any more.
   """
   use Ecto.Schema
 
@@ -66,13 +67,14 @@ defmodule Tuist.TestImpactAnalysis.Run do
     field :skipped_count, Ch, type: "UInt32", default: 0
     field :selected_count, Ch, type: "UInt32", default: 0
 
-    # Where the run was read from: PostgreSQL holds runs with their decision
-    # (`Tuist.TestImpactAnalysis.RunRecord`), ClickHouse only those servers
-    # on the previous release wrote.
-    field :stored_in, :any, virtual: true, default: :clickhouse
+    # The decision (`Tuist.TestImpactAnalysis.Decision.encode/1`), from the
+    # PostgreSQL row (`Tuist.TestImpactAnalysis.RunRecord`).
     field :universe_count, :integer, virtual: true, default: 0
     field :universe_digest, :binary, virtual: true
     field :decision, :binary, virtual: true
+    # The groups the decision stored (`Decision.stored_groups/1`): nil until
+    # read, `:error` when it stored none or its universe changed.
+    field :selected_tests, :any, virtual: true
   end
 
   def create_changeset(run \\ %__MODULE__{}, attrs) do
