@@ -790,6 +790,9 @@ clusterIssuer:
   enabled: true
   name: letsencrypt-cloudflare
   server: https://acme-v02.api.letsencrypt.org/directory
+  # Zones outside the DNS token's reach whose _acme-challenge record is a
+  # manual CNAME into tuist.dev, e.g. ports.staging.tuist.run.
+  delegatedChallengeZones: []
 
 # Key type of the cluster's Let's Encrypt certificates (every Certificate
 # whose issuer name starts with `letsencrypt`). Empty leaves them on
