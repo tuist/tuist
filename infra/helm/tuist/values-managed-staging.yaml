@@ -8,16 +8,17 @@
 #     -f infra/helm/tuist/values-managed-staging.yaml \
 #     --set server.image.tag=$GIT_SHA
 
-# Prepared only: no gateway, DNS, certificate or URLs until explicitly enabled.
-# See infra/sandbox-ports/README.md for the staged activation and rollback.
+# Gateway and HTTPS ingress on; advertise stays off until the gateway checks
+# pass, so Phoenix grants no exposures yet. See infra/sandbox-ports/README.md
+# for the staged activation and rollback.
 sandboxPorts:
-  enabled: false
+  enabled: true
   advertise: false
   domain: ports.staging.tuist.run
   nodeSelector:
     node.cluster.x-k8s.io/pool: general
   ingress:
-    enabled: false
+    enabled: true
     certificateIssuer: letsencrypt-cloudflare
 
 dataNetworkPolicy:

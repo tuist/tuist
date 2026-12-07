@@ -48,12 +48,16 @@ class SandboxPortsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return documents(result.stdout)
 
-    def test_no_environment_is_enabled_by_preparation(self):
-        for environment in ("self-hosted", "staging", "canary", "production"):
+    def test_only_staging_runs_the_gateway_and_no_environment_advertises(self):
+        for environment in ("self-hosted", "canary", "production"):
             with self.subTest(environment=environment):
                 docs = self.render(environment)
                 self.assertFalse(any("sandbox-ports" in doc["metadata"]["name"] for doc in docs))
                 self.assertNotIn("TUIST_SANDBOX_PORTS_", json.dumps(docs))
+        docs = self.render("staging")
+        resource(docs, "Deployment", "tuist-tuist-sandbox-ports")
+        resource(docs, "Ingress", "tuist-tuist-sandbox-ports")
+        self.assertNotIn("TUIST_SANDBOX_PORTS_DOMAIN", json.dumps(docs))
         for environment in ("staging", "canary", "production"):
             with self.subTest(dns=environment):
                 docs = self.render(environment, platform=True)
@@ -61,7 +65,7 @@ class SandboxPortsTests(unittest.TestCase):
 
     def test_private_gateway_identity_network_and_image(self):
         docs = self.render(settings=(
-            "sandboxPorts.enabled=true", "server.image.tag=sha-test123",
+            "sandboxPorts.enabled=true", "sandboxPorts.ingress.enabled=false", "server.image.tag=sha-test123",
             "global.nodeSelector.disk=ssd", "global.nodeSelector.node\\.cluster\\.x-k8s\\.io/pool=other",
         ))
         gateway = resource(docs, "Deployment", "tuist-tuist-sandbox-ports")["spec"]
@@ -121,8 +125,9 @@ class SandboxPortsTests(unittest.TestCase):
                 self.assertEqual("TUIST_SANDBOX_PORTS_DOMAIN" in json.dumps(docs), advertise)
 
     def test_incomplete_activation_fails_closed(self):
-        self.render(settings=("sandboxPorts.advertise=true",), failure="requires the gateway and its HTTPS ingress")
-        self.render(settings=("sandboxPorts.enabled=true", "sandboxPorts.advertise=true"),
+        self.render(settings=("sandboxPorts.enabled=false", "sandboxPorts.ingress.enabled=false", "sandboxPorts.advertise=true"),
+                    failure="requires the gateway and its HTTPS ingress")
+        self.render(settings=("sandboxPorts.enabled=true", "sandboxPorts.ingress.enabled=false", "sandboxPorts.advertise=true"),
                     failure="requires the gateway and its HTTPS ingress")
         self.render(settings=("sandboxPorts.enabled=true", "sandboxPorts.domain="), failure="sandboxPorts.domain is required")
         self.render(settings=("sandboxPorts.enabled=true", "server.enabled=false"), failure="requires server.enabled")
