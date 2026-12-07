@@ -1013,6 +1013,15 @@ defmodule TuistWeb.Router do
       patch "/", AccountController, :update_account
       delete "/", AccountController, :delete_account
 
+      scope "/images" do
+        get "/", ImagesController, :index
+        # Reject credentials without recording them in request parameter logs.
+        post "/", ImagesController, :create, log: false
+        get "/:image_id", ImagesController, :show
+        post "/:image_id/build", ImagesController, :build, log: false
+        delete "/:image_id", ImagesController, :delete
+      end
+
       scope "/pulse" do
         get "/errors/issues/:fingerprint", PulseController, :error_issue
         get "/:signal/analytics", PulseController, :analytics

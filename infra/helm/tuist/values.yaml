@@ -3053,6 +3053,13 @@ macosFleet:
 # the runners namespace (templates/runners-namespace.yaml); a
 # default-deny NetworkPolicy + GitHub-only egress limits a
 # compromised runner's reachability into the cluster.
+# Isolated, temporary OCI-to-disk conversions. Requires Kata and Cilium.
+accountImages:
+  enabled: false
+  # Digest of sandbox-image's imagebuild target, never a guest/template image.
+  # Empty disables new admissions while keeping cleanup permissions and policies.
+  builderImage: ""
+
 # Firecracker microVM sandboxes for coding-agent sessions (Claude Managed
 # Agents self-hosted environments). A privileged `sandboxd` DaemonSet on the
 # selected bare-metal pools creates one persistent VM per agent session from a

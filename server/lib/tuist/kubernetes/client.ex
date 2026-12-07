@@ -705,6 +705,14 @@ defmodule Tuist.Kubernetes.Client do
     {:ok, "/apis/apps/v1/namespaces/#{namespace}/deployments/#{name}"}
   end
 
+  defp manifest_path(%{
+         "apiVersion" => "batch/v1",
+         "kind" => "Job",
+         "metadata" => %{"namespace" => namespace, "name" => name}
+       }) do
+    {:ok, "/apis/batch/v1/namespaces/#{namespace}/jobs/#{name}"}
+  end
+
   defp manifest_path(%{"kind" => kind}), do: {:error, "unsupported Kubernetes manifest kind #{kind}"}
   defp manifest_path(_), do: {:error, "unsupported Kubernetes manifest"}
 

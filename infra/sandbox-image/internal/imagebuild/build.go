@@ -8,6 +8,7 @@ package imagebuild
 import (
 	"archive/tar"
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,8 +23,9 @@ import (
 
 // Limits bound what an image may make the builder hold or write.
 type Limits struct {
-	ContentBytes int64 // regular file bytes in the flattened image
-	Entries      int   // paths in the flattened image
+	ContentBytes  int64 // regular file bytes in the flattened image
+	Entries       int   // paths in the flattened image
+	ExpandedBytes int64 // total layer bytes per pass, including discarded content
 }
 
 // GuestFile is a Tuist-owned file added to every template, such as sbx-init.
@@ -34,20 +36,21 @@ type GuestFile struct {
 }
 
 type Options struct {
-	Layout           string // OCI image layout directory
-	OutDir           string // receives rootfs.ext4 and metadata.json
-	TemplateName     string
-	Kernel           string // recorded in metadata.json, e.g. 6.1.155
+	Layout       string // OCI image layout directory
+	OutDir       string // receives rootfs.ext4 and metadata.json
+	TemplateName string
+	Kernel       string // recorded in metadata.json, e.g. 6.1.155
 	// RootfsSource names what the rootfs is built from apart from the
 	// guest binaries the tools drive shadows (the publisher passes the last
 	// commit that changed it). Recorded in metadata.json when set.
-	RootfsSource string
+	RootfsSource     string
 	GuestFiles       []GuestFile
 	EmbeddedExecutor bool
 	Mkfs             string // mkfs.ext4 built with libarchive (e2fsprogs 1.47.1+)
 	Limits           Limits
 	Now              time.Time
 	Log              io.Writer
+	Context          context.Context
 }
 
 type Metadata struct {
@@ -65,6 +68,9 @@ type Metadata struct {
 var templateName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 
 func Build(opts Options) (*Metadata, error) {
+	if opts.Context == nil {
+		opts.Context = context.Background()
+	}
 	if !templateName.MatchString(opts.TemplateName) {
 		return nil, fmt.Errorf("invalid template name %q", opts.TemplateName)
 	}
@@ -102,7 +108,7 @@ func Build(opts Options) (*Metadata, error) {
 	if err != nil {
 		return nil, err
 	}
-	mkfs := exec.Command(opts.Mkfs, "-q", "-F", "-L", "rootfs", "-d", tarPath,
+	mkfs := exec.CommandContext(opts.Context, opts.Mkfs, "-q", "-F", "-L", "rootfs", "-d", tarPath,
 		"-E", "lazy_itable_init=0,lazy_journal_init=0", rootfs)
 	// libarchive converts every name and link target to the current locale;
 	// in the C locale a non-ASCII one (the default template has some) fails.
@@ -132,6 +138,9 @@ func prepare(opts Options) (*image, *tree, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	img.ctx = opts.Context
+	img.maxExpanded = opts.Limits.ExpandedBytes
+	img.remainingExpanded = img.maxExpanded
 	t := &tree{entries: map[string]*entry{}}
 	for i := range img.layers {
 		lr, err := img.openLayer(i)
@@ -194,6 +203,7 @@ func prepare(opts Options) (*image, *tree, error) {
 // the builder holds in memory, then layer content streamed in layer order, and
 // last the further paths of hard-linked content, after the path they link to.
 func (t *tree) writeTar(img *image, path string) (err error) {
+	img.remainingExpanded = img.maxExpanded
 	f, err := os.Create(path)
 	if err != nil {
 		return err

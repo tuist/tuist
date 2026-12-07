@@ -1,0 +1,266 @@
+defmodule Tuist.Images.Builds do
+  @moduledoc """
+  Durable, bounded conversion of an account's public OCI image. Kubernetes owns
+  execution; Oban observes one stable Job name after retries or replica failure.
+  Converted artifacts expire after seven days and are not runtime-ready images.
+  No network operation runs under an account or image database lock.
+  """
+  use Oban.Worker, queue: :default, max_attempts: 20
+
+  import Ecto.Query
+
+  alias Ecto.Changeset
+  alias Tuist.Accounts.Account
+  alias Tuist.Environment
+  alias Tuist.Images
+  alias Tuist.Images.CleanupBuildWorker
+  alias Tuist.Images.Image
+  alias Tuist.Kubernetes.Client
+  alias Tuist.Repo
+  alias Tuist.Storage
+
+  @namespace "tuist-image-builds"
+  @deadline_seconds 30 * 60
+
+  def request(%Account{} = account, id) do
+    with {:ok, _} <- Images.get(account, id),
+         builder when is_binary(builder) <- Environment.account_image_builder(),
+         true <- Regex.match?(~r/\Aghcr\.io\/tuist\/sandbox-image@sha256:[0-9a-f]{64}\z/, builder) do
+      Repo.transaction(fn ->
+        Repo.one!(from a in Account, where: a.id == ^account.id, lock: "FOR UPDATE")
+
+        case Repo.get_by(Image, id: id, account_id: account.id) do
+          nil -> Repo.rollback(:not_found)
+          %Image{state: "registered"} = image -> enqueue(image, account, builder)
+          image -> image
+        end
+      end)
+    else
+      {:error, :not_found} = error -> error
+      _ -> {:error, :builds_disabled}
+    end
+  end
+
+  defp enqueue(image, account, builder) do
+    if Repo.exists?(from i in Image, where: i.account_id == ^account.id and i.state in ["queued", "building"]) do
+      Repo.rollback(:build_in_progress)
+    end
+
+    image =
+      image
+      |> Changeset.change(state: "queued", build_id: Ecto.UUID.generate(), build_requested_at: DateTime.utc_now(:second))
+      |> Repo.update!()
+
+    %{image_id: image.id, build_id: image.build_id, builder: builder}
+    |> new()
+    |> Oban.insert!()
+
+    account |> CleanupBuildWorker.for_build(image) |> Oban.insert!()
+    image
+  end
+
+  def object_key(account_id, image_id, build_id), do: "account-images/#{account_id}/#{image_id}/#{build_id}.tar.gz"
+  def job_name(build_id), do: "image-#{build_id}"
+  def job_path(build_id), do: "/apis/batch/v1/namespaces/#{@namespace}/jobs/#{job_name(build_id)}"
+  def secret_path(build_id), do: "/api/v1/namespaces/#{@namespace}/secrets/#{job_name(build_id)}"
+
+  @impl Oban.Worker
+  def perform(%Oban.Job{args: %{"image_id" => id, "build_id" => build_id, "builder" => builder}}) do
+    case Repo.get(Image, id) do
+      %Image{build_id: ^build_id, state: state} = image when state in ["queued", "building"] ->
+        if DateTime.diff(DateTime.utc_now(), image.build_requested_at) >= @deadline_seconds do
+          finish(image, %{state: "failed", build_error: "build_deadline_exceeded"})
+        else
+          advance(image, builder)
+        end
+
+      _ ->
+        cleanup_runtime(build_id)
+    end
+  rescue
+    # External errors can contain signed URLs. Keep them out of Oban's errors;
+    # the persisted deadline bounds retries even through a prolonged outage.
+    _ -> {:snooze, 15}
+  end
+
+  defp advance(image, builder) do
+    case Client.get(job_path(image.build_id), timeout: 5_000) do
+      {:error, :not_found} when image.state == "queued" -> start_job(image, builder)
+      {:error, :not_found} -> finish(image, %{state: "failed", build_error: "build_job_lost"})
+      {:ok, job} -> observe(image, job)
+      _ -> {:snooze, 15}
+    end
+  end
+
+  defp start_job(image, builder) do
+    account = Repo.get!(Account, image.account_id)
+    key = object_key(account.id, image.id, image.build_id)
+    url = Storage.generate_upload_url(key, account, expires_in: @deadline_seconds)
+
+    secret = %{
+      "apiVersion" => "v1",
+      "kind" => "Secret",
+      "type" => "Opaque",
+      "metadata" => %{"name" => job_name(image.build_id), "namespace" => @namespace},
+      "data" => %{"url" => Base.encode64(url)}
+    }
+
+    with {:ok, _} <- Client.apply(secret),
+         {:ok, _} <- Client.apply(manifest(image, builder)) do
+      Repo.update_all(
+        from(i in Image, where: i.id == ^image.id and i.build_id == ^image.build_id and i.state == "queued"),
+        set: [state: "building", updated_at: DateTime.utc_now(:second)]
+      )
+
+      {:snooze, 15}
+    else
+      _ -> {:snooze, 15}
+    end
+  end
+
+  defp observe(image, job) do
+    conditions = get_in(job, ["status", "conditions"]) || []
+
+    cond do
+      Enum.any?(conditions, &(&1["type"] == "Failed" and &1["status"] == "True")) ->
+        finish(image, %{state: "failed", build_error: "conversion_failed"})
+
+      Enum.any?(conditions, &(&1["type"] == "Complete" and &1["status"] == "True")) ->
+        complete(image, job)
+
+      true ->
+        {:snooze, 15}
+    end
+  end
+
+  defp complete(image, job) do
+    with {:ok, %{"items" => pods}} <- Client.list_pods(@namespace, "job-name=#{job_name(image.build_id)}"),
+         [pod] <- Enum.filter(pods, &owned_by?(&1, job)),
+         [%{"name" => "builder", "state" => %{"terminated" => %{"exitCode" => 0, "message" => message}}}] <-
+           get_in(pod, ["status", "containerStatuses"]),
+         true <- byte_size(message) <= 4096,
+         {:ok, result} <- JSON.decode(message),
+         true <- valid_result?(result),
+         account = Repo.get!(Account, image.account_id),
+         key = object_key(account.id, image.id, image.build_id),
+         {:ok, size} <- Storage.get_object_size(key, account),
+         true <- size == result["bytes"] do
+      artifact = Map.put(result, "key", key)
+      finish(image, %{state: "converted", artifact: artifact})
+    else
+      # A completed upload can take time to become readable in object storage.
+      _ -> {:snooze, 15}
+    end
+  end
+
+  defp owned_by?(pod, job) do
+    uid = get_in(job, ["metadata", "uid"])
+    is_binary(uid) and Enum.any?(get_in(pod, ["metadata", "ownerReferences"]) || [], &(&1["uid"] == uid))
+  end
+
+  defp valid_result?(%{"sha256" => sha, "bytes" => bytes, "rootfs_bytes" => rootfs, "image_digest" => digest}) do
+    hex?(sha, ~r/\A[0-9a-f]{64}\z/) and hex?(digest, ~r/\Asha256:[0-9a-f]{64}\z/) and
+      bounded?(bytes, 4 * 1024 * 1024 * 1024) and bounded?(rootfs, 12 * 1024 * 1024 * 1024)
+  end
+
+  defp valid_result?(_), do: false
+
+  defp hex?(value, pattern), do: is_binary(value) and Regex.match?(pattern, value)
+  defp bounded?(value, max), do: is_integer(value) and value > 0 and value <= max
+
+  defp finish(image, attrs) do
+    Repo.update_all(
+      from(i in Image, where: i.id == ^image.id and i.build_id == ^image.build_id and i.state in ["queued", "building"]),
+      set: Map.to_list(Map.put(attrs, :updated_at, DateTime.utc_now(:second)))
+    )
+
+    cleanup_runtime(image.build_id)
+  end
+
+  def cleanup_runtime(build_id) do
+    with result when result in [:ok, {:error, :not_found}] <-
+           Client.delete(job_path(build_id) <> "?propagationPolicy=Background"),
+         result when result in [:ok, {:error, :not_found}] <- Client.delete(secret_path(build_id)) do
+      :ok
+    else
+      _ -> {:snooze, 30}
+    end
+  end
+
+  def manifest(image, builder) do
+    %{
+      "apiVersion" => "batch/v1",
+      "kind" => "Job",
+      "metadata" => %{"name" => job_name(image.build_id), "namespace" => @namespace},
+      "spec" => %{
+        "backoffLimit" => 0,
+        "activeDeadlineSeconds" => 1200,
+        "ttlSecondsAfterFinished" => 3600,
+        "template" => %{
+          "metadata" => %{"labels" => %{"app.kubernetes.io/component" => "account-image-builder"}},
+          "spec" => %{
+            "restartPolicy" => "Never",
+            "runtimeClassName" => "kata-qemu",
+            "automountServiceAccountToken" => false,
+            "enableServiceLinks" => false,
+            "nodeSelector" => %{"kubernetes.io/arch" => "amd64", "kubernetes.io/os" => "linux"},
+            "tolerations" => [
+              %{
+                "key" => "tuist.dev/runner-tier",
+                "operator" => "Equal",
+                "value" => "bare-metal",
+                "effect" => "NoSchedule"
+              }
+            ],
+            "securityContext" => %{
+              "runAsNonRoot" => true,
+              "runAsUser" => 65_532,
+              "runAsGroup" => 65_532,
+              "fsGroup" => 65_532,
+              "seccompProfile" => %{"type" => "RuntimeDefault"}
+            },
+            "containers" => [
+              %{
+                "name" => "builder",
+                "image" => builder,
+                "args" => [
+                  "-source",
+                  image.source,
+                  "-template",
+                  "image-#{image.id}",
+                  "-kernel",
+                  "6.1.155",
+                  "-out",
+                  "/work/out",
+                  "-upload-url-file",
+                  "/upload/url",
+                  "-result-file",
+                  "/dev/termination-log"
+                ],
+                "env" => [%{"name" => "TMPDIR", "value" => "/work"}],
+                "terminationMessagePolicy" => "File",
+                "resources" => %{
+                  "requests" => %{"cpu" => "2", "memory" => "4Gi", "ephemeral-storage" => "32Gi"},
+                  "limits" => %{"cpu" => "2", "memory" => "4Gi", "ephemeral-storage" => "32Gi"}
+                },
+                "securityContext" => %{
+                  "allowPrivilegeEscalation" => false,
+                  "readOnlyRootFilesystem" => true,
+                  "capabilities" => %{"drop" => ["ALL"]}
+                },
+                "volumeMounts" => [
+                  %{"name" => "work", "mountPath" => "/work"},
+                  %{"name" => "upload", "mountPath" => "/upload", "readOnly" => true}
+                ]
+              }
+            ],
+            "volumes" => [
+              %{"name" => "work", "emptyDir" => %{"sizeLimit" => "32Gi"}},
+              %{"name" => "upload", "secret" => %{"secretName" => job_name(image.build_id), "defaultMode" => 288}}
+            ]
+          }
+        }
+      }
+    }
+  end
+end

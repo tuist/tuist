@@ -5,18 +5,36 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
 
 	"github.com/tuist/tuist/infra/sandbox-image/internal/imagebuild"
 )
 
 func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "sbx-imagebuild:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	var opts imagebuild.Options
-	var guestBin, templatePrepare string
+	var guestBin, templatePrepare, source, uploadURLFile, resultFile string
 	var maxContentGiB int64
+	var timeout time.Duration
+	flag.StringVar(&source, "source", "", "anonymous docker.io/ghcr.io source pinned by SHA-256 (instead of -layout)")
+	flag.StringVar(&uploadURLFile, "upload-url-file", "", "file containing one presigned artifact PUT URL")
+	flag.StringVar(&resultFile, "result-file", "", "write completed artifact metadata here after uploading")
+	flag.DurationVar(&timeout, "timeout", 0, "whole build deadline (source builds default to and cannot exceed 20m)")
 	flag.StringVar(&opts.Layout, "layout", "", "OCI image layout directory holding one linux/amd64 image")
 	flag.StringVar(&opts.OutDir, "out", "", "directory for rootfs.ext4 and metadata.json")
 	flag.StringVar(&opts.TemplateName, "template", "default", "template name recorded in metadata.json")
@@ -29,9 +47,43 @@ func main() {
 	flag.Int64Var(&maxContentGiB, "max-content-gib", 64, "largest flattened image accepted, in GiB of file content")
 	flag.IntVar(&opts.Limits.Entries, "max-entries", 4_000_000, "most paths a flattened image may hold")
 	flag.Parse()
-	if opts.Layout == "" || opts.OutDir == "" || opts.Kernel == "" || guestBin == "" || templatePrepare == "" {
+	if (uploadURLFile == "") != (resultFile == "") {
+		return fmt.Errorf("upload-url-file and result-file must be supplied together")
+	}
+	if (opts.Layout == "") == (source == "") || opts.OutDir == "" || opts.Kernel == "" || guestBin == "" || templatePrepare == "" || timeout < 0 || maxContentGiB <= 0 || maxContentGiB > 64 {
 		flag.Usage()
-		os.Exit(2)
+		return fmt.Errorf("invalid build options")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	if source != "" && (timeout == 0 || timeout > 20*time.Minute) {
+		timeout = 20 * time.Minute
+	}
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	opts.Context = ctx
+	if source != "" {
+		work, err := os.MkdirTemp("", "imagebuild-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(work)
+		opts.Layout = filepath.Join(work, "layout")
+		if err := imagebuild.Pull(ctx, source, opts.Layout, 4<<30); err != nil {
+			return err
+		}
+		opts.RootfsSource = source
+		// Customer builds have tighter bounds than trusted release builds.
+		if maxContentGiB > 8 {
+			maxContentGiB = 8
+		}
+		if opts.Limits.Entries > 1_000_000 {
+			opts.Limits.Entries = 1_000_000
+		}
+		opts.Limits.ExpandedBytes = 12 << 30
 	}
 	opts.Limits.ContentBytes = maxContentGiB << 30
 	opts.Log = os.Stderr
@@ -44,8 +96,22 @@ func main() {
 	}
 	meta, err := imagebuild.Build(opts)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "sbx-imagebuild:", err)
-		os.Exit(1)
+		return err
+	}
+	if uploadURLFile != "" {
+		url, err := os.ReadFile(uploadURLFile)
+		if err != nil {
+			return fmt.Errorf("cannot read upload URL")
+		}
+		result, err := imagebuild.Publish(ctx, opts.OutDir, strings.TrimSpace(string(url)), meta)
+		if err != nil {
+			return err
+		}
+		encoded, _ := json.Marshal(result)
+		if err := os.WriteFile(resultFile, encoded, 0o600); err != nil {
+			return err
+		}
 	}
 	fmt.Printf("built template %s from %s\n", meta.Name, meta.ImageDigest)
+	return nil
 }

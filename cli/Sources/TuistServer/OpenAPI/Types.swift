@@ -70,6 +70,16 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/post(createSandbox)`.
     func createSandbox(_ input: Operations.createSandbox.Input) async throws -> Operations.createSandbox.Output
+    /// Get an account image source registration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/get(getAccountImage)`.
+    func getAccountImage(_ input: Operations.getAccountImage.Input) async throws -> Operations.getAccountImage.Output
+    /// Delete an account image source registration.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/images/{image_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/delete(deleteAccountImage)`.
+    func deleteAccountImage(_ input: Operations.deleteAccountImage.Input) async throws -> Operations.deleteAccountImage.Output
     /// Get cache endpoints.
     ///
     /// Deprecated for new clients. Hosted clients derive stable cache URLs locally. Self-hosted clients use GET /api/cache/endpoint to discover their main cache URL. This route retains legacy endpoint selection and provisioning behavior.
@@ -269,6 +279,20 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/previews`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/previews/get(listPreviews)`.
     func listPreviews(_ input: Operations.listPreviews.Input) async throws -> Operations.listPreviews.Output
+    /// List account image source registrations.
+    ///
+    /// Account administrators only. At most 20 registrations per account.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)`.
+    func listAccountImages(_ input: Operations.listAccountImages.Input) async throws -> Operations.listAccountImages.Output
+    /// Register a digest-pinned OCI image source.
+    ///
+    /// Account administrators only. Saves an immutable source for a future image build; does not start a build. Only fully qualified docker.io and ghcr.io references with a lowercase SHA-256 digest are accepted. Use docker.io/library/ubuntu@sha256:… for an official Docker Hub image. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/images`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)`.
+    func registerAccountImage(_ input: Operations.registerAccountImage.Input) async throws -> Operations.registerAccountImage.Output
     /// Get a sandbox.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}`.
@@ -762,6 +786,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/test-cases/runs/{test_case_run_id}/attachments`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/test-cases/runs/{test_case_run_id}/attachments/get(listTestCaseRunAttachments)`.
     func listTestCaseRunAttachments(_ input: Operations.listTestCaseRunAttachments.Input) async throws -> Operations.listTestCaseRunAttachments.Output
+    /// Convert an account image source.
+    ///
+    /// Queues one isolated anonymous pull and conversion. Replays return the same build; only one build per registration and one active build per account are allowed. Converted artifacts expire after seven days and cannot yet be selected by a runtime. Builds must be enabled by the deployment.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/images/{image_id}/build`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)`.
+    func buildAccountImage(_ input: Operations.buildAccountImage.Input) async throws -> Operations.buildAccountImage.Output
     /// List the remote actions of a Bazel invocation.
     ///
     /// Actions Tuist remote execution ran for the invocation, as the execution gateway recorded them, kept for 90 days. Records are best effort: a missing action does not prove it did not run remotely.
@@ -1088,7 +1119,7 @@ public protocol APIProtocol: Sendable {
     func listProjectMixCompiledModuleHistory(_ input: Operations.listProjectMixCompiledModuleHistory.Input) async throws -> Operations.listProjectMixCompiledModuleHistory.Output
     /// List the files that changed since a test run's selection baseline.
     ///
-    /// The files coverage-based selection compared against its baseline, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back. Empty when the run had no baseline, ran from a dirty checkout whose client didn't mark its uncommitted changes, or its diff expired. For a dirty checkout, only its uncommitted changes are listed.
+    /// The files coverage-based selection compared against its baseline, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back, and whether it was an uncommitted change of a dirty checkout. Empty when the run had no baseline or its diff expired.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files/get(listTestRunSelectiveTestingChangedFiles)`.
@@ -1114,7 +1145,7 @@ public protocol APIProtocol: Sendable {
     func uploadCommitListing(_ input: Operations.uploadCommitListing.Input) async throws -> Operations.uploadCommitListing.Output
     /// List the test runs with code coverage behind a commit or a branch.
     ///
-    /// One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's.
+    /// One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Each run says whether its checkout had uncommitted changes (`git_dirty`); such runs count like any other.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/runs`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/runs/get(listCoverageRuns)`.
@@ -2036,6 +2067,32 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Get an account image source registration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/get(getAccountImage)`.
+    public func getAccountImage(
+        path: Operations.getAccountImage.Input.Path,
+        headers: Operations.getAccountImage.Input.Headers = .init()
+    ) async throws -> Operations.getAccountImage.Output {
+        try await getAccountImage(Operations.getAccountImage.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Delete an account image source registration.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/images/{image_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/delete(deleteAccountImage)`.
+    public func deleteAccountImage(
+        path: Operations.deleteAccountImage.Input.Path,
+        headers: Operations.deleteAccountImage.Input.Headers = .init()
+    ) async throws -> Operations.deleteAccountImage.Output {
+        try await deleteAccountImage(Operations.deleteAccountImage.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Get cache endpoints.
     ///
     /// Deprecated for new clients. Hosted clients derive stable cache URLs locally. Self-hosted clients use GET /api/cache/endpoint to discover their main cache URL. This route retains legacy endpoint selection and provisioning behavior.
@@ -2501,6 +2558,38 @@ extension APIProtocol {
             path: path,
             query: query,
             headers: headers
+        ))
+    }
+    /// List account image source registrations.
+    ///
+    /// Account administrators only. At most 20 registrations per account.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)`.
+    public func listAccountImages(
+        path: Operations.listAccountImages.Input.Path,
+        headers: Operations.listAccountImages.Input.Headers = .init()
+    ) async throws -> Operations.listAccountImages.Output {
+        try await listAccountImages(Operations.listAccountImages.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Register a digest-pinned OCI image source.
+    ///
+    /// Account administrators only. Saves an immutable source for a future image build; does not start a build. Only fully qualified docker.io and ghcr.io references with a lowercase SHA-256 digest are accepted. Use docker.io/library/ubuntu@sha256:… for an official Docker Hub image. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/images`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)`.
+    public func registerAccountImage(
+        path: Operations.registerAccountImage.Input.Path,
+        headers: Operations.registerAccountImage.Input.Headers = .init(),
+        body: Operations.registerAccountImage.Input.Body? = nil
+    ) async throws -> Operations.registerAccountImage.Output {
+        try await registerAccountImage(Operations.registerAccountImage.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Get a sandbox.
@@ -3720,6 +3809,21 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Convert an account image source.
+    ///
+    /// Queues one isolated anonymous pull and conversion. Replays return the same build; only one build per registration and one active build per account are allowed. Converted artifacts expire after seven days and cannot yet be selected by a runtime. Builds must be enabled by the deployment.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/images/{image_id}/build`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)`.
+    public func buildAccountImage(
+        path: Operations.buildAccountImage.Input.Path,
+        headers: Operations.buildAccountImage.Input.Headers = .init()
+    ) async throws -> Operations.buildAccountImage.Output {
+        try await buildAccountImage(Operations.buildAccountImage.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// List the remote actions of a Bazel invocation.
     ///
     /// Actions Tuist remote execution ran for the invocation, as the execution gateway recorded them, kept for 90 days. Records are best effort: a missing action does not prove it did not run remotely.
@@ -4506,7 +4610,7 @@ extension APIProtocol {
     }
     /// List the files that changed since a test run's selection baseline.
     ///
-    /// The files coverage-based selection compared against its baseline, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back. Empty when the run had no baseline, ran from a dirty checkout whose client didn't mark its uncommitted changes, or its diff expired. For a dirty checkout, only its uncommitted changes are listed.
+    /// The files coverage-based selection compared against its baseline, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back, and whether it was an uncommitted change of a dirty checkout. Empty when the run had no baseline or its diff expired.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files/get(listTestRunSelectiveTestingChangedFiles)`.
@@ -4570,7 +4674,7 @@ extension APIProtocol {
     }
     /// List the test runs with code coverage behind a commit or a branch.
     ///
-    /// One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's.
+    /// One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Each run says whether its checkout had uncommitted changes (`git_dirty`); such runs count like any other.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/runs`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/runs/get(listCoverageRuns)`.
@@ -6920,7 +7024,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TestParams/shard_attempt`.
             public var shard_attempt: Swift.Int?
-            /// Whether the checkout had uncommitted changes. A dirty run measured code that is not the commit's, so its coverage stays with the run and never joins the commit's.
+            /// Whether the checkout had uncommitted changes. The run's coverage and evidence count like any other run's, for the files' contents it ran (their working-tree blobs).
             ///
             /// - Remark: Generated from `#/components/schemas/TestParams/git_dirty`.
             public var git_dirty: Swift.Bool?
@@ -7615,7 +7719,7 @@ public enum Components {
             ///   - only_test_identifiers: The tests the caller asked this run to be limited to, as `Module/Suite` or `Module/Suite/testCase`. Filters Tuist itself applies, for a shard or for quarantine, are not included, since those are already known from the shard plan and the project's quarantine state.
             ///   - coverage_evidence: Which files each test of the run executed, as the run's test processes recorded it (TestCoverageAttribution, or `mix tuist.test`): what test selection plans over. Paths are repository-relative, listed once; scopes refer to them by index. Instead of `paths` and `scopes`, a client may upload the scopes (see `createCoverageUpload`) and send `storage_key`.
             ///   - shard_attempt: Monotonic execution attempt for this shard. Increase when rerunning it; retries of the same upload keep it unchanged. Defaults to zero.
-            ///   - git_dirty: Whether the checkout had uncommitted changes. A dirty run measured code that is not the commit's, so its coverage stays with the run and never joins the commit's.
+            ///   - git_dirty: Whether the checkout had uncommitted changes. The run's coverage and evidence count like any other run's, for the files' contents it ran (their working-tree blobs).
             ///   - otp_version: Optional Mix client runtime metadata.
             ///   - history_source: Whether the client collected the run's Git history (merge base, commit graph) or could not (`none`).
             ///   - coverage:
@@ -8394,11 +8498,15 @@ public enum Components {
                 public var executable_lines: Swift.Int
                 /// - Remark: Generated from `#/components/schemas/CoverageRuns/runsPayload/git_commit_sha`.
                 public var git_commit_sha: Swift.String
+                /// Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's.
+                ///
+                /// - Remark: Generated from `#/components/schemas/CoverageRuns/runsPayload/git_dirty`.
+                public var git_dirty: Swift.Bool?
                 /// - Remark: Generated from `#/components/schemas/CoverageRuns/runsPayload/ran_at`.
                 public var ran_at: Foundation.Date?
                 /// - Remark: Generated from `#/components/schemas/CoverageRuns/runsPayload/scheme`.
                 public var scheme: Swift.String
-                /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+                /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. More values can be added.
                 ///
                 /// - Remark: Generated from `#/components/schemas/CoverageRuns/runsPayload/status`.
                 public var status: Swift.String
@@ -8411,15 +8519,17 @@ public enum Components {
                 ///   - covered_lines:
                 ///   - executable_lines:
                 ///   - git_commit_sha:
+                ///   - git_dirty: Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's.
                 ///   - ran_at:
                 ///   - scheme:
-                ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+                ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. More values can be added.
                 ///   - test_run_id:
                 public init(
                     coverage: Swift.Double,
                     covered_lines: Swift.Int,
                     executable_lines: Swift.Int,
                     git_commit_sha: Swift.String,
+                    git_dirty: Swift.Bool? = nil,
                     ran_at: Foundation.Date? = nil,
                     scheme: Swift.String,
                     status: Swift.String,
@@ -8429,6 +8539,7 @@ public enum Components {
                     self.covered_lines = covered_lines
                     self.executable_lines = executable_lines
                     self.git_commit_sha = git_commit_sha
+                    self.git_dirty = git_dirty
                     self.ran_at = ran_at
                     self.scheme = scheme
                     self.status = status
@@ -8439,6 +8550,7 @@ public enum Components {
                     case covered_lines
                     case executable_lines
                     case git_commit_sha
+                    case git_dirty
                     case ran_at
                     case scheme
                     case status
@@ -10852,11 +10964,15 @@ public enum Components {
             public var executable_lines: Swift.Int
             /// - Remark: Generated from `#/components/schemas/CoverageRunRow/git_commit_sha`.
             public var git_commit_sha: Swift.String
+            /// Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CoverageRunRow/git_dirty`.
+            public var git_dirty: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/CoverageRunRow/ran_at`.
             public var ran_at: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/CoverageRunRow/scheme`.
             public var scheme: Swift.String
-            /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+            /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. More values can be added.
             ///
             /// - Remark: Generated from `#/components/schemas/CoverageRunRow/status`.
             public var status: Swift.String
@@ -10869,15 +10985,17 @@ public enum Components {
             ///   - covered_lines:
             ///   - executable_lines:
             ///   - git_commit_sha:
+            ///   - git_dirty: Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's.
             ///   - ran_at:
             ///   - scheme:
-            ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+            ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. More values can be added.
             ///   - test_run_id:
             public init(
                 coverage: Swift.Double,
                 covered_lines: Swift.Int,
                 executable_lines: Swift.Int,
                 git_commit_sha: Swift.String,
+                git_dirty: Swift.Bool? = nil,
                 ran_at: Foundation.Date? = nil,
                 scheme: Swift.String,
                 status: Swift.String,
@@ -10887,6 +11005,7 @@ public enum Components {
                 self.covered_lines = covered_lines
                 self.executable_lines = executable_lines
                 self.git_commit_sha = git_commit_sha
+                self.git_dirty = git_dirty
                 self.ran_at = ran_at
                 self.scheme = scheme
                 self.status = status
@@ -10897,6 +11016,7 @@ public enum Components {
                 case covered_lines
                 case executable_lines
                 case git_commit_sha
+                case git_dirty
                 case ran_at
                 case scheme
                 case status
@@ -12921,33 +13041,6 @@ public enum Components {
                 ])
             }
         }
-        /// - Remark: Generated from `#/components/schemas/TestImpactDiffRequired`.
-        public struct TestImpactDiffRequired: Codable, Hashable, Sendable {
-            /// The baseline to diff the checkout against.
-            ///
-            /// - Remark: Generated from `#/components/schemas/TestImpactDiffRequired/baseline_sha`.
-            public var baseline_sha: Swift.String
-            /// `diff_required`.
-            ///
-            /// - Remark: Generated from `#/components/schemas/TestImpactDiffRequired/reason`.
-            public var reason: Swift.String
-            /// Creates a new `TestImpactDiffRequired`.
-            ///
-            /// - Parameters:
-            ///   - baseline_sha: The baseline to diff the checkout against.
-            ///   - reason: `diff_required`.
-            public init(
-                baseline_sha: Swift.String,
-                reason: Swift.String
-            ) {
-                self.baseline_sha = baseline_sha
-                self.reason = reason
-            }
-            public enum CodingKeys: String, CodingKey {
-                case baseline_sha
-                case reason
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/BazelBuildStepDetail`.
         public struct BazelBuildStepDetail: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/BazelBuildStepDetail/category`.
@@ -13214,7 +13307,7 @@ public enum Components {
             public var enabled: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/TestRunCoverage/executable_lines`.
             public var executable_lines: Swift.Int?
-            /// Whether the run ran from a dirty checkout, whose coverage never joins its commit's.
+            /// Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's.
             ///
             /// - Remark: Generated from `#/components/schemas/TestRunCoverage/git_dirty`.
             public var git_dirty: Swift.Bool
@@ -13233,7 +13326,7 @@ public enum Components {
             ///   - covered_lines:
             ///   - enabled: Whether the run was set up to collect coverage; null for clients that didn't say.
             ///   - executable_lines:
-            ///   - git_dirty: Whether the run ran from a dirty checkout, whose coverage never joins its commit's.
+            ///   - git_dirty: Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's.
             ///   - measured: Whether the run reported any coverage.
             ///   - partial: Whether the run skipped tests on purpose.
             public init(
@@ -13821,7 +13914,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateShardPlanParams/skipped_test_suites`.
             public var skipped_test_suites: [Swift.String]?
-            /// The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests.
+            /// The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateShardPlanParams/test_impact_run_id`.
             public var test_impact_run_id: Swift.String?
@@ -13845,7 +13938,7 @@ public enum Components {
             ///   - shard_min: Minimum number of shards.
             ///   - shard_total: Exact number of shards. With suite granularity, the final shard is the catch-all.
             ///   - skipped_test_suites: Test suite names the built products take out of the run, as `Module/Suite`. They are excluded from the plan, including when a module's suites would otherwise be resolved from run history.
-            ///   - test_impact_run_id: The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests.
+            ///   - test_impact_run_id: The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
             ///   - test_suites: Test suite names (for suite-level granularity).
             public init(
                 build_run_id: Swift.String? = nil,
@@ -14780,6 +14873,75 @@ public enum Components {
         @frozen public enum BuildFileType: String, Codable, Hashable, Sendable, CaseIterable {
             case swift = "swift"
             case c = "c"
+        }
+        /// - Remark: Generated from `#/components/schemas/AccountImage`.
+        public struct AccountImage: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AccountImage/build_error`.
+            public var build_error: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AccountImage/build_id`.
+            public var build_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/AccountImage/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AccountImage/inserted_at`.
+            public var inserted_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/AccountImage/name`.
+            public var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AccountImage/source`.
+            public var source: Swift.String
+            /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/state`.
+            public var state: Swift.String
+            /// Requested build platform, currently linux/amd64.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/target_platform`.
+            public var target_platform: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AccountImage/updated_at`.
+            public var updated_at: Foundation.Date
+            /// Creates a new `AccountImage`.
+            ///
+            /// - Parameters:
+            ///   - build_error:
+            ///   - build_id:
+            ///   - id:
+            ///   - inserted_at:
+            ///   - name:
+            ///   - source:
+            ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+            ///   - target_platform: Requested build platform, currently linux/amd64.
+            ///   - updated_at:
+            public init(
+                build_error: Swift.String? = nil,
+                build_id: Swift.String? = nil,
+                id: Swift.String,
+                inserted_at: Foundation.Date,
+                name: Swift.String,
+                source: Swift.String,
+                state: Swift.String,
+                target_platform: Swift.String,
+                updated_at: Foundation.Date
+            ) {
+                self.build_error = build_error
+                self.build_id = build_id
+                self.id = id
+                self.inserted_at = inserted_at
+                self.name = name
+                self.source = source
+                self.state = state
+                self.target_platform = target_platform
+                self.updated_at = updated_at
+            }
+            public enum CodingKeys: String, CodingKey {
+                case build_error
+                case build_id
+                case id
+                case inserted_at
+                case name
+                case source
+                case state
+                case target_platform
+                case updated_at
+            }
         }
         /// Which of the reported test cases have not run in CI on the project's default branch in the trailing ninety days, how many times each should be rerun, the guard that fired if one did, and the parameters the pass runs under.
         ///
@@ -16503,6 +16665,10 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/SelectiveTestingChangedFiles/changed_filesPayload/tracked`.
                 public var tracked: Swift.Bool
+                /// Whether the change was uncommitted: the run's checkout had it in its working tree, matched by its working-tree blob like a committed change.
+                ///
+                /// - Remark: Generated from `#/components/schemas/SelectiveTestingChangedFiles/changed_filesPayload/uncommitted`.
+                public var uncommitted: Swift.Bool?
                 /// Creates a new `changed_filesPayloadPayload`.
                 ///
                 /// - Parameters:
@@ -16511,18 +16677,21 @@ public enum Components {
                 ///   - selected_tests_count: How many tests the file selected.
                 ///   - status: The change, as `git diff --raw` reports it.
                 ///   - tracked: Whether it's a tracked file, such as a dependency pin or build setting, whose change makes selection fall back.
+                ///   - uncommitted: Whether the change was uncommitted: the run's checkout had it in its working tree, matched by its working-tree blob like a committed change.
                 public init(
                     matched_pattern: Swift.String? = nil,
                     path: Swift.String,
                     selected_tests_count: Swift.Int,
                     status: Swift.String,
-                    tracked: Swift.Bool
+                    tracked: Swift.Bool,
+                    uncommitted: Swift.Bool? = nil
                 ) {
                     self.matched_pattern = matched_pattern
                     self.path = path
                     self.selected_tests_count = selected_tests_count
                     self.status = status
                     self.tracked = tracked
+                    self.uncommitted = uncommitted
                 }
                 public enum CodingKeys: String, CodingKey {
                     case matched_pattern
@@ -16530,6 +16699,7 @@ public enum Components {
                     case selected_tests_count
                     case status
                     case tracked
+                    case uncommitted
                 }
             }
             /// - Remark: Generated from `#/components/schemas/SelectiveTestingChangedFiles/changed_files`.
@@ -31746,11 +31916,11 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/BranchCoverage/reported/gap_files_count`.
                 public var gap_files_count: Swift.Int
-                /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+                /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
                 ///
                 /// - Remark: Generated from `#/components/schemas/BranchCoverage/reported/gap_reasons`.
                 public var gap_reasons: [Swift.String]?
-                /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                 ///
                 /// - Remark: Generated from `#/components/schemas/BranchCoverage/reported/kind`.
                 @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
@@ -31759,7 +31929,7 @@ public enum Components {
                     case partial = "partial"
                     case observed = "observed"
                 }
-                /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                 ///
                 /// - Remark: Generated from `#/components/schemas/BranchCoverage/reported/kind`.
                 public var kind: Components.Schemas.BranchCoverage.reportedPayload.kindPayload
@@ -31776,8 +31946,8 @@ public enum Components {
                 ///   - covered_lines:
                 ///   - executable_lines:
                 ///   - gap_files_count: Files an ancestor measured that the commit's runs did not compile and whose coverage could not be carried.
-                ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
-                ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+                ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                 ///   - skipped_tests_count: The candidate tests no run of the commit executed.
                 public init(
                     carried_from: [Swift.String],
@@ -32401,6 +32571,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SelectiveTestingChangedFile/tracked`.
             public var tracked: Swift.Bool
+            /// Whether the change was uncommitted: the run's checkout had it in its working tree, matched by its working-tree blob like a committed change.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SelectiveTestingChangedFile/uncommitted`.
+            public var uncommitted: Swift.Bool?
             /// Creates a new `SelectiveTestingChangedFile`.
             ///
             /// - Parameters:
@@ -32409,18 +32583,21 @@ public enum Components {
             ///   - selected_tests_count: How many tests the file selected.
             ///   - status: The change, as `git diff --raw` reports it.
             ///   - tracked: Whether it's a tracked file, such as a dependency pin or build setting, whose change makes selection fall back.
+            ///   - uncommitted: Whether the change was uncommitted: the run's checkout had it in its working tree, matched by its working-tree blob like a committed change.
             public init(
                 matched_pattern: Swift.String? = nil,
                 path: Swift.String,
                 selected_tests_count: Swift.Int,
                 status: Swift.String,
-                tracked: Swift.Bool
+                tracked: Swift.Bool,
+                uncommitted: Swift.Bool? = nil
             ) {
                 self.matched_pattern = matched_pattern
                 self.path = path
                 self.selected_tests_count = selected_tests_count
                 self.status = status
                 self.tracked = tracked
+                self.uncommitted = uncommitted
             }
             public enum CodingKeys: String, CodingKey {
                 case matched_pattern
@@ -32428,6 +32605,7 @@ public enum Components {
                 case selected_tests_count
                 case status
                 case tracked
+                case uncommitted
             }
         }
         /// - Remark: Generated from `#/components/schemas/Invitation`.
@@ -33297,7 +33475,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TestImpactRun/outcome`.
             public var outcome: Swift.String
-            /// Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `tracked_file_changed`, or `dirty_checkout`.
+            /// Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `commit_files_pending`, `commit_files_unavailable`, `tracked_file_changed`, or, on runs recorded before dirty checkouts were selected, `dirty_checkout`.
             ///
             /// - Remark: Generated from `#/components/schemas/TestImpactRun/reason`.
             public var reason: Swift.String?
@@ -33314,7 +33492,7 @@ public enum Components {
             ///   - matched_pattern: On `tracked_file_changed`, the tracked-file pattern `matched_path` matched: one of the build system's defaults or one of the request's `tracked_files`.
             ///   - matched_pattern_default: Sent with `matched_pattern`: whether it's one of the build system's defaults rather than one of the request's `tracked_files`. A default can be opted out of with a `!` pattern.
             ///   - outcome: `selected` or `fallback`. On `fallback` the client runs default selective testing: the tests in the modules hashing left. A plain string so new outcomes don't break older clients, which treat an unknown outcome as `fallback`.
-            ///   - reason: Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `tracked_file_changed`, or `dirty_checkout`.
+            ///   - reason: Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `commit_files_pending`, `commit_files_unavailable`, `tracked_file_changed`, or, on runs recorded before dirty checkouts were selected, `dirty_checkout`.
             ///   - skipped_tests: The tests not to run, present when the outcome is `selected`. Sharded runs ignore it and read each shard's list from the shard instead. A test the server doesn't know, such as one added in this change, is never on it and runs.
             public init(
                 counts: Components.Schemas.TestImpactRun.countsPayload? = nil,
@@ -34115,11 +34293,11 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/CommitCoverage/reported/gap_files_count`.
                 public var gap_files_count: Swift.Int
-                /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+                /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
                 ///
                 /// - Remark: Generated from `#/components/schemas/CommitCoverage/reported/gap_reasons`.
                 public var gap_reasons: [Swift.String]?
-                /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                 ///
                 /// - Remark: Generated from `#/components/schemas/CommitCoverage/reported/kind`.
                 @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
@@ -34128,7 +34306,7 @@ public enum Components {
                     case partial = "partial"
                     case observed = "observed"
                 }
-                /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                 ///
                 /// - Remark: Generated from `#/components/schemas/CommitCoverage/reported/kind`.
                 public var kind: Components.Schemas.CommitCoverage.reportedPayload.kindPayload
@@ -34145,8 +34323,8 @@ public enum Components {
                 ///   - covered_lines:
                 ///   - executable_lines:
                 ///   - gap_files_count: Files an ancestor measured that the commit's runs did not compile and whose coverage could not be carried.
-                ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
-                ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+                ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                 ///   - skipped_tests_count: The candidate tests no run of the commit executed.
                 public init(
                     carried_from: [Swift.String],
@@ -35565,11 +35743,11 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CoverageReported/gap_files_count`.
             public var gap_files_count: Swift.Int
-            /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+            /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
             ///
             /// - Remark: Generated from `#/components/schemas/CoverageReported/gap_reasons`.
             public var gap_reasons: [Swift.String]?
-            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
             ///
             /// - Remark: Generated from `#/components/schemas/CoverageReported/kind`.
             @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
@@ -35578,7 +35756,7 @@ public enum Components {
                 case partial = "partial"
                 case observed = "observed"
             }
-            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
             ///
             /// - Remark: Generated from `#/components/schemas/CoverageReported/kind`.
             public var kind: Components.Schemas.CoverageReported.kindPayload
@@ -35595,8 +35773,8 @@ public enum Components {
             ///   - covered_lines:
             ///   - executable_lines:
             ///   - gap_files_count: Files an ancestor measured that the commit's runs did not compile and whose coverage could not be carried.
-            ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
-            ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+            ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+            ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
             ///   - skipped_tests_count: The candidate tests no run of the commit executed.
             public init(
                 carried_from: [Swift.String],
@@ -40740,7 +40918,7 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/changed_filesPayload/blob`.
                 public var blob: Swift.String?
-                /// Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell.
+                /// Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them, marked as uncommitted. Absent from older clients, which don't tell.
                 ///
                 /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/changed_filesPayload/dirty`.
                 public var dirty: Swift.Bool?
@@ -40757,7 +40935,7 @@ public enum Components {
                 /// - Parameters:
                 ///   - affected_modules: The test modules the file is test code of, from the client's project graph; empty when it's none's. A module that gained a file (status `A`) is never skipped whole, so a test the file adds runs. Selection doesn't otherwise read it: a changed file no coverage evidence includes selects nothing unless it's a tracked file.
                 ///   - blob: The file's blob in the checkout. Required except for deleted files.
-                ///   - dirty: Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell.
+                ///   - dirty: Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them, marked as uncommitted. Absent from older clients, which don't tell.
                 ///   - path: The repository-relative path.
                 ///   - status: The change, as `git diff --raw` reports it.
                 public init(
@@ -40808,11 +40986,11 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/coverage_policy`.
             public var coverage_policy: Components.Schemas.CreateTestImpactRunParams.coverage_policyPayload?
-            /// Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run.
+            /// Whether the checkout had uncommitted changes. Selection applies as on a clean checkout: evidence is matched by blob, so the `changed_files` marked `dirty`, with their working-tree blobs, are decided like committed ones, tracked files included. The diff is kept with the run rather than as the commit's, and so are the files marked `dirty`.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/dirty`.
             public var dirty: Swift.Bool?
-            /// The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules.
+            /// The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules. With `resolve_baseline`, why the client couldn't store the checked-out commit's files (`commit_files_pending` while they're being written, `commit_files_unavailable` when the upload failed or there's no remote URL): the reason recorded when the server finds a baseline but can't diff the stored files.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/fallback_reason`.
             public var fallback_reason: Swift.String?
@@ -40927,7 +41105,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/platform`.
             public var platform: Swift.String?
-            /// Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff.
+            /// Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`: a dirty checkout sends its `uncommitted_files`, which the server lays over that diff (a client without them sends its uncommitted changes as `changed_files` marked `dirty`). When either commit's files aren't stored, the run falls back, with `fallback_reason` or `diff_unavailable`.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/resolve_baseline`.
             public var resolve_baseline: Swift.Bool?
@@ -40939,6 +41117,57 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/tracked_files`.
             public var tracked_files: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/uncommitted_filesPayload`.
+            public struct uncommitted_filesPayloadPayload: Codable, Hashable, Sendable {
+                /// The working tree's blob, empty or absent when deleted.
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/uncommitted_filesPayload/blob`.
+                public var blob: Swift.String?
+                /// The checked-out commit's blob of the path, empty or absent when the working tree added it.
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/uncommitted_filesPayload/head_blob`.
+                public var head_blob: Swift.String?
+                /// The repository-relative path.
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/uncommitted_filesPayload/path`.
+                public var path: Swift.String
+                /// The change against the checked-out commit (`A`, `M`, `D`, `T`).
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/uncommitted_filesPayload/status`.
+                public var status: Swift.String
+                /// Creates a new `uncommitted_filesPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - blob: The working tree's blob, empty or absent when deleted.
+                ///   - head_blob: The checked-out commit's blob of the path, empty or absent when the working tree added it.
+                ///   - path: The repository-relative path.
+                ///   - status: The change against the checked-out commit (`A`, `M`, `D`, `T`).
+                public init(
+                    blob: Swift.String? = nil,
+                    head_blob: Swift.String? = nil,
+                    path: Swift.String,
+                    status: Swift.String
+                ) {
+                    self.blob = blob
+                    self.head_blob = head_blob
+                    self.path = path
+                    self.status = status
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case blob
+                    case head_blob
+                    case path
+                    case status
+                }
+            }
+            /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/uncommitted_files`.
+            public typealias uncommitted_filesPayload = [Components.Schemas.CreateTestImpactRunParams.uncommitted_filesPayloadPayload]
+            /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/uncommitted_files`.
+            public var uncommitted_files: Components.Schemas.CreateTestImpactRunParams.uncommitted_filesPayload?
             /// Xcode only: the scope the invocation tests.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/xcode`.
@@ -40990,8 +41219,8 @@ public enum Components {
             ///   - changed_files_count: Sent with `changed_files`: the total number of changed files, larger than the list when it was capped.
             ///   - commit_sha: The checked-out commit the diff ran against, such as the synthetic merge commit. Defaults to `head_sha`. Keys the diff.
             ///   - coverage_policy: Defaults to strict. Recorded on the impact run's build context. It no longer changes the decision: a changed file no coverage evidence includes selects nothing unless it's a tracked file, whatever the policy.
-            ///   - dirty: Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run.
-            ///   - fallback_reason: The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules.
+            ///   - dirty: Whether the checkout had uncommitted changes. Selection applies as on a clean checkout: evidence is matched by blob, so the `changed_files` marked `dirty`, with their working-tree blobs, are decided like committed ones, tracked files included. The diff is kept with the run rather than as the commit's, and so are the files marked `dirty`.
+            ///   - fallback_reason: The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules. With `resolve_baseline`, why the client couldn't store the checked-out commit's files (`commit_files_pending` while they're being written, `commit_files_unavailable` when the upload failed or there's no remote URL): the reason recorded when the server finds a baseline but can't diff the stored files.
             ///   - git_branch: The git branch, shown on the overview.
             ///   - gradle: Gradle only: the scope the invocation tests.
             ///   - head_sha: The pull request head, or the checked-out commit outside pull requests. Used for display and branch history.
@@ -41000,9 +41229,10 @@ public enum Components {
             ///   - parent_shas: The parents of the checked-out commit, as sent to the baseline request, so the server can resolve the same baseline again.
             ///   - paths: The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run.
             ///   - platform: The platform the tests run on. Absent where the build system has none.
-            ///   - resolve_baseline: Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff.
+            ///   - resolve_baseline: Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`: a dirty checkout sends its `uncommitted_files`, which the server lays over that diff (a client without them sends its uncommitted changes as `changed_files` marked `dirty`). When either commit's files aren't stored, the run falls back, with `fallback_reason` or `diff_unavailable`.
             ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
             ///   - tracked_files: Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run.
+            ///   - uncommitted_files: Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
             ///   - xcode: Xcode only: the scope the invocation tests.
             public init(
                 ancestor_shas: [Swift.String]? = nil,
@@ -41025,6 +41255,7 @@ public enum Components {
                 resolve_baseline: Swift.Bool? = nil,
                 scope: Swift.String? = nil,
                 tracked_files: [Swift.String]? = nil,
+                uncommitted_files: Components.Schemas.CreateTestImpactRunParams.uncommitted_filesPayload? = nil,
                 xcode: Components.Schemas.CreateTestImpactRunParams.xcodePayload? = nil
             ) {
                 self.ancestor_shas = ancestor_shas
@@ -41047,6 +41278,7 @@ public enum Components {
                 self.resolve_baseline = resolve_baseline
                 self.scope = scope
                 self.tracked_files = tracked_files
+                self.uncommitted_files = uncommitted_files
                 self.xcode = xcode
             }
             public enum CodingKeys: String, CodingKey {
@@ -41070,6 +41302,7 @@ public enum Components {
                 case resolve_baseline
                 case scope
                 case tracked_files
+                case uncommitted_files
                 case xcode
             }
         }
@@ -48854,6 +49087,754 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Get an account image source registration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images/{image_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/get(getAccountImage)`.
+    public enum getAccountImage {
+        public static let id: Swift.String = "getAccountImage"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/path/image_id`.
+                public var image_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - image_id:
+                public init(
+                    account_handle: Swift.String,
+                    image_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.image_id = image_id
+                }
+            }
+            public var path: Operations.getAccountImage.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getAccountImage.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getAccountImage.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getAccountImage.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getAccountImage.Input.Path,
+                headers: Operations.getAccountImage.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/build_error`.
+                        public var build_error: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/build_id`.
+                        public var build_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/source`.
+                        public var source: Swift.String
+                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/state`.
+                        public var state: Swift.String
+                        /// Requested build platform, currently linux/amd64.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/target_platform`.
+                        public var target_platform: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - build_error:
+                        ///   - build_id:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - name:
+                        ///   - source:
+                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        ///   - target_platform: Requested build platform, currently linux/amd64.
+                        ///   - updated_at:
+                        public init(
+                            build_error: Swift.String? = nil,
+                            build_id: Swift.String? = nil,
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            name: Swift.String,
+                            source: Swift.String,
+                            state: Swift.String,
+                            target_platform: Swift.String,
+                            updated_at: Foundation.Date
+                        ) {
+                            self.build_error = build_error
+                            self.build_id = build_id
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.name = name
+                            self.source = source
+                            self.state = state
+                            self.target_platform = target_platform
+                            self.updated_at = updated_at
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case build_error
+                            case build_id
+                            case id
+                            case inserted_at
+                            case name
+                            case source
+                            case state
+                            case target_platform
+                            case updated_at
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/application\/json`.
+                    case json(Operations.getAccountImage.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getAccountImage.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImage.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getAccountImage.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Image registration
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/get(getAccountImage)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getAccountImage.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getAccountImage.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImage.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getAccountImage.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/get(getAccountImage)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getAccountImage.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getAccountImage.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImage.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getAccountImage.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Image not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/get(getAccountImage)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getAccountImage.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getAccountImage.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getAccountImage.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getAccountImage.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getAccountImage.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getAccountImage.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/get(getAccountImage)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getAccountImage.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getAccountImage.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Delete an account image source registration.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/images/{image_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/delete(deleteAccountImage)`.
+    public enum deleteAccountImage {
+        public static let id: Swift.String = "deleteAccountImage"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/path/image_id`.
+                public var image_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - image_id:
+                public init(
+                    account_handle: Swift.String,
+                    image_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.image_id = image_id
+                }
+            }
+            public var path: Operations.deleteAccountImage.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteAccountImage.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteAccountImage.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.deleteAccountImage.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.deleteAccountImage.Input.Path,
+                headers: Operations.deleteAccountImage.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct NoContent: Sendable, Hashable {
+                /// Creates a new `NoContent`.
+                public init() {}
+            }
+            /// Image registration deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/delete(deleteAccountImage)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            case noContent(Operations.deleteAccountImage.Output.NoContent)
+            /// Image registration deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/delete(deleteAccountImage)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            public static var noContent: Self {
+                .noContent(.init())
+            }
+            /// The associated value of the enum case if `self` is `.noContent`.
+            ///
+            /// - Throws: An error if `self` is not `.noContent`.
+            /// - SeeAlso: `.noContent`.
+            public var noContent: Operations.deleteAccountImage.Output.NoContent {
+                get throws {
+                    switch self {
+                    case let .noContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "noContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteAccountImage.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteAccountImage.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/delete(deleteAccountImage)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.deleteAccountImage.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.deleteAccountImage.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteAccountImage.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteAccountImage.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Image not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/delete(deleteAccountImage)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.deleteAccountImage.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.deleteAccountImage.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/409/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteAccountImage.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteAccountImage.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// Build is still active
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/delete(deleteAccountImage)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.deleteAccountImage.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.deleteAccountImage.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.deleteAccountImage.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteAccountImage.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.deleteAccountImage.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.deleteAccountImage.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/delete(deleteAccountImage)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.deleteAccountImage.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.deleteAccountImage.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }
@@ -57619,7 +58600,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/shard_attempt`.
                     public var shard_attempt: Swift.Int?
-                    /// Whether the checkout had uncommitted changes. A dirty run measured code that is not the commit's, so its coverage stays with the run and never joins the commit's.
+                    /// Whether the checkout had uncommitted changes. The run's coverage and evidence count like any other run's, for the files' contents it ran (their working-tree blobs).
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/git_dirty`.
                     public var git_dirty: Swift.Bool?
@@ -58314,7 +59295,7 @@ public enum Operations {
                     ///   - only_test_identifiers: The tests the caller asked this run to be limited to, as `Module/Suite` or `Module/Suite/testCase`. Filters Tuist itself applies, for a shard or for quarantine, are not included, since those are already known from the shard plan and the project's quarantine state.
                     ///   - coverage_evidence: Which files each test of the run executed, as the run's test processes recorded it (TestCoverageAttribution, or `mix tuist.test`): what test selection plans over. Paths are repository-relative, listed once; scopes refer to them by index. Instead of `paths` and `scopes`, a client may upload the scopes (see `createCoverageUpload`) and send `storage_key`.
                     ///   - shard_attempt: Monotonic execution attempt for this shard. Increase when rerunning it; retries of the same upload keep it unchanged. Defaults to zero.
-                    ///   - git_dirty: Whether the checkout had uncommitted changes. A dirty run measured code that is not the commit's, so its coverage stays with the run and never joins the commit's.
+                    ///   - git_dirty: Whether the checkout had uncommitted changes. The run's coverage and evidence count like any other run's, for the files' contents it ran (their working-tree blobs).
                     ///   - otp_version: Optional Mix client runtime metadata.
                     ///   - history_source: Whether the client collected the run's Git history (merge base, commit graph) or could not (`none`).
                     ///   - coverage:
@@ -64764,6 +65745,853 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.tooManyRequests`.
             /// - SeeAlso: `.tooManyRequests`.
             public var tooManyRequests: Operations.listPreviews.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List account image source registrations.
+    ///
+    /// Account administrators only. At most 20 registrations per account.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/images`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)`.
+    public enum listAccountImages {
+        public static let id: Swift.String = "listAccountImages"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listAccountImages.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAccountImages.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAccountImages.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listAccountImages.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.listAccountImages.Input.Path,
+                headers: Operations.listAccountImages.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload`.
+                        public struct imagesPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/build_error`.
+                            public var build_error: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/build_id`.
+                            public var build_id: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/id`.
+                            public var id: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/inserted_at`.
+                            public var inserted_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/name`.
+                            public var name: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/source`.
+                            public var source: Swift.String
+                            /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/state`.
+                            public var state: Swift.String
+                            /// Requested build platform, currently linux/amd64.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/target_platform`.
+                            public var target_platform: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// Creates a new `imagesPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - build_error:
+                            ///   - build_id:
+                            ///   - id:
+                            ///   - inserted_at:
+                            ///   - name:
+                            ///   - source:
+                            ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                            ///   - target_platform: Requested build platform, currently linux/amd64.
+                            ///   - updated_at:
+                            public init(
+                                build_error: Swift.String? = nil,
+                                build_id: Swift.String? = nil,
+                                id: Swift.String,
+                                inserted_at: Foundation.Date,
+                                name: Swift.String,
+                                source: Swift.String,
+                                state: Swift.String,
+                                target_platform: Swift.String,
+                                updated_at: Foundation.Date
+                            ) {
+                                self.build_error = build_error
+                                self.build_id = build_id
+                                self.id = id
+                                self.inserted_at = inserted_at
+                                self.name = name
+                                self.source = source
+                                self.state = state
+                                self.target_platform = target_platform
+                                self.updated_at = updated_at
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case build_error
+                                case build_id
+                                case id
+                                case inserted_at
+                                case name
+                                case source
+                                case state
+                                case target_platform
+                                case updated_at
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/images`.
+                        public typealias imagesPayload = [Operations.listAccountImages.Output.Ok.Body.jsonPayload.imagesPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/images`.
+                        public var images: Operations.listAccountImages.Output.Ok.Body.jsonPayload.imagesPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - images:
+                        public init(images: Operations.listAccountImages.Output.Ok.Body.jsonPayload.imagesPayload) {
+                            self.images = images
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case images
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/application\/json`.
+                    case json(Operations.listAccountImages.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listAccountImages.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImages.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAccountImages.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Image registrations
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listAccountImages.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listAccountImages.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImages.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listAccountImages.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listAccountImages.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listAccountImages.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listAccountImages.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listAccountImages.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listAccountImages.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listAccountImages.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/get(listAccountImages)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listAccountImages.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listAccountImages.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Register a digest-pinned OCI image source.
+    ///
+    /// Account administrators only. Saves an immutable source for a future image build; does not start a build. Only fully qualified docker.io and ghcr.io references with a lowercase SHA-256 digest are accepted. Use docker.io/library/ubuntu@sha256:… for an official Docker Hub image. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/images`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)`.
+    public enum registerAccountImage {
+        public static let id: Swift.String = "registerAccountImage"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.registerAccountImage.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.registerAccountImage.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.registerAccountImage.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.registerAccountImage.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/json/name`.
+                    public var name: Swift.String
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/json/source`.
+                    public var source: Swift.String
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/json/target_platform`.
+                    @frozen public enum target_platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case linux_sol_amd64 = "linux/amd64"
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/json/target_platform`.
+                    public var target_platform: Operations.registerAccountImage.Input.Body.jsonPayload.target_platformPayload?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - name:
+                    ///   - source:
+                    ///   - target_platform:
+                    public init(
+                        name: Swift.String,
+                        source: Swift.String,
+                        target_platform: Operations.registerAccountImage.Input.Body.jsonPayload.target_platformPayload? = nil
+                    ) {
+                        self.name = name
+                        self.source = source
+                        self.target_platform = target_platform
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case name
+                        case source
+                        case target_platform
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.name = try container.decode(
+                            Swift.String.self,
+                            forKey: .name
+                        )
+                        self.source = try container.decode(
+                            Swift.String.self,
+                            forKey: .source
+                        )
+                        self.target_platform = try container.decodeIfPresent(
+                            Operations.registerAccountImage.Input.Body.jsonPayload.target_platformPayload.self,
+                            forKey: .target_platform
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "name",
+                            "source",
+                            "target_platform"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/requestBody/content/application\/json`.
+                case json(Operations.registerAccountImage.Input.Body.jsonPayload)
+            }
+            public var body: Operations.registerAccountImage.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.registerAccountImage.Input.Path,
+                headers: Operations.registerAccountImage.Input.Headers = .init(),
+                body: Operations.registerAccountImage.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/build_error`.
+                        public var build_error: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/build_id`.
+                        public var build_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/source`.
+                        public var source: Swift.String
+                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/state`.
+                        public var state: Swift.String
+                        /// Requested build platform, currently linux/amd64.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/target_platform`.
+                        public var target_platform: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - build_error:
+                        ///   - build_id:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - name:
+                        ///   - source:
+                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        ///   - target_platform: Requested build platform, currently linux/amd64.
+                        ///   - updated_at:
+                        public init(
+                            build_error: Swift.String? = nil,
+                            build_id: Swift.String? = nil,
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            name: Swift.String,
+                            source: Swift.String,
+                            state: Swift.String,
+                            target_platform: Swift.String,
+                            updated_at: Foundation.Date
+                        ) {
+                            self.build_error = build_error
+                            self.build_id = build_id
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.name = name
+                            self.source = source
+                            self.state = state
+                            self.target_platform = target_platform
+                            self.updated_at = updated_at
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case build_error
+                            case build_id
+                            case id
+                            case inserted_at
+                            case name
+                            case source
+                            case state
+                            case target_platform
+                            case updated_at
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/application\/json`.
+                    case json(Operations.registerAccountImage.Output.Created.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.registerAccountImage.Output.Created.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.registerAccountImage.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.registerAccountImage.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Image registration (also returned on replay)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.registerAccountImage.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            public var created: Operations.registerAccountImage.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.registerAccountImage.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.registerAccountImage.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Malformed fields
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.registerAccountImage.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.registerAccountImage.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.registerAccountImage.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.registerAccountImage.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.registerAccountImage.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.registerAccountImage.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.registerAccountImage.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.registerAccountImage.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid source, name conflict or image limit reached
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.registerAccountImage.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.registerAccountImage.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.registerAccountImage.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.registerAccountImage.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.registerAccountImage.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.registerAccountImage.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/post(registerAccountImage)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.registerAccountImage.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.registerAccountImage.Output.TooManyRequests {
                 get throws {
                     switch self {
                     case let .tooManyRequests(response):
@@ -108122,6 +109950,501 @@ public enum Operations {
             }
         }
     }
+    /// Convert an account image source.
+    ///
+    /// Queues one isolated anonymous pull and conversion. Replays return the same build; only one build per registration and one active build per account are allowed. Converted artifacts expire after seven days and cannot yet be selected by a runtime. Builds must be enabled by the deployment.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/images/{image_id}/build`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)`.
+    public enum buildAccountImage {
+        public static let id: Swift.String = "buildAccountImage"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/path/image_id`.
+                public var image_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - image_id:
+                public init(
+                    account_handle: Swift.String,
+                    image_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.image_id = image_id
+                }
+            }
+            public var path: Operations.buildAccountImage.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.buildAccountImage.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.buildAccountImage.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.buildAccountImage.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.buildAccountImage.Input.Path,
+                headers: Operations.buildAccountImage.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Accepted: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/build_error`.
+                        public var build_error: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/build_id`.
+                        public var build_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/name`.
+                        public var name: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/source`.
+                        public var source: Swift.String
+                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/state`.
+                        public var state: Swift.String
+                        /// Requested build platform, currently linux/amd64.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/target_platform`.
+                        public var target_platform: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - build_error:
+                        ///   - build_id:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - name:
+                        ///   - source:
+                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        ///   - target_platform: Requested build platform, currently linux/amd64.
+                        ///   - updated_at:
+                        public init(
+                            build_error: Swift.String? = nil,
+                            build_id: Swift.String? = nil,
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            name: Swift.String,
+                            source: Swift.String,
+                            state: Swift.String,
+                            target_platform: Swift.String,
+                            updated_at: Foundation.Date
+                        ) {
+                            self.build_error = build_error
+                            self.build_id = build_id
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.name = name
+                            self.source = source
+                            self.state = state
+                            self.target_platform = target_platform
+                            self.updated_at = updated_at
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case build_error
+                            case build_id
+                            case id
+                            case inserted_at
+                            case name
+                            case source
+                            case state
+                            case target_platform
+                            case updated_at
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/application\/json`.
+                    case json(Operations.buildAccountImage.Output.Accepted.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.buildAccountImage.Output.Accepted.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.buildAccountImage.Output.Accepted.Body
+                /// Creates a new `Accepted`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.buildAccountImage.Output.Accepted.Body) {
+                    self.body = body
+                }
+            }
+            /// Current image build
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)/responses/202`.
+            ///
+            /// HTTP response code: `202 accepted`.
+            case accepted(Operations.buildAccountImage.Output.Accepted)
+            /// The associated value of the enum case if `self` is `.accepted`.
+            ///
+            /// - Throws: An error if `self` is not `.accepted`.
+            /// - SeeAlso: `.accepted`.
+            public var accepted: Operations.buildAccountImage.Output.Accepted {
+                get throws {
+                    switch self {
+                    case let .accepted(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "accepted",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.buildAccountImage.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.buildAccountImage.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.buildAccountImage.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.buildAccountImage.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.buildAccountImage.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.buildAccountImage.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Image not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.buildAccountImage.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.buildAccountImage.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/409/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.buildAccountImage.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.buildAccountImage.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// An account build is already active
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.buildAccountImage.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.buildAccountImage.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.buildAccountImage.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.buildAccountImage.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.buildAccountImage.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.buildAccountImage.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// You've made too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.buildAccountImage.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.buildAccountImage.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/503/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.buildAccountImage.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.buildAccountImage.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// Image builds are disabled
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/build/post(buildAccountImage)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.buildAccountImage.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.buildAccountImage.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// List the remote actions of a Bazel invocation.
     ///
     /// Actions Tuist remote execution ran for the invocation, as the execution gateway recorded them, kept for 90 days. Records are best effort: a missing action does not prove it did not run remotely.
@@ -133329,11 +135652,11 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/complete/POST/responses/200/content/json/reported/gap_files_count`.
                             public var gap_files_count: Swift.Int
-                            /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+                            /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/complete/POST/responses/200/content/json/reported/gap_reasons`.
                             public var gap_reasons: [Swift.String]?
-                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/complete/POST/responses/200/content/json/reported/kind`.
                             @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
@@ -133342,7 +135665,7 @@ public enum Operations {
                                 case partial = "partial"
                                 case observed = "observed"
                             }
-                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/complete/POST/responses/200/content/json/reported/kind`.
                             public var kind: Operations.completeCommitCoverage.Output.Ok.Body.jsonPayload.reportedPayload.kindPayload
@@ -133359,8 +135682,8 @@ public enum Operations {
                             ///   - covered_lines:
                             ///   - executable_lines:
                             ///   - gap_files_count: Files an ancestor measured that the commit's runs did not compile and whose coverage could not be carried.
-                            ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
-                            ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                            ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+                            ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                             ///   - skipped_tests_count: The candidate tests no run of the commit executed.
                             public init(
                                 carried_from: [Swift.String],
@@ -134755,7 +137078,7 @@ public enum Operations {
                             public var enabled: Swift.Bool?
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/GET/responses/200/content/json/coverage/executable_lines`.
                             public var executable_lines: Swift.Int?
-                            /// Whether the run ran from a dirty checkout, whose coverage never joins its commit's.
+                            /// Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/GET/responses/200/content/json/coverage/git_dirty`.
                             public var git_dirty: Swift.Bool
@@ -134774,7 +137097,7 @@ public enum Operations {
                             ///   - covered_lines:
                             ///   - enabled: Whether the run was set up to collect coverage; null for clients that didn't say.
                             ///   - executable_lines:
-                            ///   - git_dirty: Whether the run ran from a dirty checkout, whose coverage never joins its commit's.
+                            ///   - git_dirty: Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's.
                             ///   - measured: Whether the run reported any coverage.
                             ///   - partial: Whether the run skipped tests on purpose.
                             public init(
@@ -136278,7 +138601,7 @@ public enum Operations {
     }
     /// List the files that changed since a test run's selection baseline.
     ///
-    /// The files coverage-based selection compared against its baseline, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back. Empty when the run had no baseline, ran from a dirty checkout whose client didn't mark its uncommitted changes, or its diff expired. For a dirty checkout, only its uncommitted changes are listed.
+    /// The files coverage-based selection compared against its baseline, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back, and whether it was an uncommitted change of a dirty checkout. Empty when the run had no baseline or its diff expired.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files/get(listTestRunSelectiveTestingChangedFiles)`.
@@ -136403,6 +138726,10 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files/GET/responses/200/content/json/changed_filesPayload/tracked`.
                             public var tracked: Swift.Bool
+                            /// Whether the change was uncommitted: the run's checkout had it in its working tree, matched by its working-tree blob like a committed change.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files/GET/responses/200/content/json/changed_filesPayload/uncommitted`.
+                            public var uncommitted: Swift.Bool?
                             /// Creates a new `changed_filesPayloadPayload`.
                             ///
                             /// - Parameters:
@@ -136411,18 +138738,21 @@ public enum Operations {
                             ///   - selected_tests_count: How many tests the file selected.
                             ///   - status: The change, as `git diff --raw` reports it.
                             ///   - tracked: Whether it's a tracked file, such as a dependency pin or build setting, whose change makes selection fall back.
+                            ///   - uncommitted: Whether the change was uncommitted: the run's checkout had it in its working tree, matched by its working-tree blob like a committed change.
                             public init(
                                 matched_pattern: Swift.String? = nil,
                                 path: Swift.String,
                                 selected_tests_count: Swift.Int,
                                 status: Swift.String,
-                                tracked: Swift.Bool
+                                tracked: Swift.Bool,
+                                uncommitted: Swift.Bool? = nil
                             ) {
                                 self.matched_pattern = matched_pattern
                                 self.path = path
                                 self.selected_tests_count = selected_tests_count
                                 self.status = status
                                 self.tracked = tracked
+                                self.uncommitted = uncommitted
                             }
                             public enum CodingKeys: String, CodingKey {
                                 case matched_pattern
@@ -136430,6 +138760,7 @@ public enum Operations {
                                 case selected_tests_count
                                 case status
                                 case tracked
+                                case uncommitted
                             }
                         }
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files/GET/responses/200/content/json/changed_files`.
@@ -137979,7 +140310,7 @@ public enum Operations {
     }
     /// List the test runs with code coverage behind a commit or a branch.
     ///
-    /// One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's.
+    /// One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Each run says whether its checkout had uncommitted changes (`git_dirty`); such runs count like any other.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/runs`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/runs/get(listCoverageRuns)`.
@@ -138155,11 +140486,15 @@ public enum Operations {
                             public var executable_lines: Swift.Int
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/runs/GET/responses/200/content/json/runsPayload/git_commit_sha`.
                             public var git_commit_sha: Swift.String
+                            /// Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/runs/GET/responses/200/content/json/runsPayload/git_dirty`.
+                            public var git_dirty: Swift.Bool?
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/runs/GET/responses/200/content/json/runsPayload/ran_at`.
                             public var ran_at: Foundation.Date?
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/runs/GET/responses/200/content/json/runsPayload/scheme`.
                             public var scheme: Swift.String
-                            /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+                            /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. More values can be added.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/runs/GET/responses/200/content/json/runsPayload/status`.
                             public var status: Swift.String
@@ -138172,15 +140507,17 @@ public enum Operations {
                             ///   - covered_lines:
                             ///   - executable_lines:
                             ///   - git_commit_sha:
+                            ///   - git_dirty: Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's.
                             ///   - ran_at:
                             ///   - scheme:
-                            ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+                            ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. More values can be added.
                             ///   - test_run_id:
                             public init(
                                 coverage: Swift.Double,
                                 covered_lines: Swift.Int,
                                 executable_lines: Swift.Int,
                                 git_commit_sha: Swift.String,
+                                git_dirty: Swift.Bool? = nil,
                                 ran_at: Foundation.Date? = nil,
                                 scheme: Swift.String,
                                 status: Swift.String,
@@ -138190,6 +140527,7 @@ public enum Operations {
                                 self.covered_lines = covered_lines
                                 self.executable_lines = executable_lines
                                 self.git_commit_sha = git_commit_sha
+                                self.git_dirty = git_dirty
                                 self.ran_at = ran_at
                                 self.scheme = scheme
                                 self.status = status
@@ -138200,6 +140538,7 @@ public enum Operations {
                                 case covered_lines
                                 case executable_lines
                                 case git_commit_sha
+                                case git_dirty
                                 case ran_at
                                 case scheme
                                 case status
@@ -146236,7 +148575,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/shards/POST/requestBody/json/skipped_test_suites`.
                     public var skipped_test_suites: [Swift.String]?
-                    /// The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests.
+                    /// The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/shards/POST/requestBody/json/test_impact_run_id`.
                     public var test_impact_run_id: Swift.String?
@@ -146260,7 +148599,7 @@ public enum Operations {
                     ///   - shard_min: Minimum number of shards.
                     ///   - shard_total: Exact number of shards. With suite granularity, the final shard is the catch-all.
                     ///   - skipped_test_suites: Test suite names the built products take out of the run, as `Module/Suite`. They are excluded from the plan, including when a module's suites would otherwise be resolved from run history.
-                    ///   - test_impact_run_id: The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests.
+                    ///   - test_impact_run_id: The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it.
                     ///   - test_suites: Test suite names (for suite-level granularity).
                     public init(
                         build_run_id: Swift.String? = nil,
@@ -146665,6 +149004,57 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct ServiceUnavailable: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/shards/POST/responses/503/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/shards/POST/responses/503/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createShardPlan.Output.ServiceUnavailable.Body
+                /// Creates a new `ServiceUnavailable`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createShardPlan.Output.ServiceUnavailable.Body) {
+                    self.body = body
+                }
+            }
+            /// The impact run `test_impact_run_id` names can't be read yet; retry after `Retry-After` seconds
+            ///
+            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/shards/post(createShardPlan)/responses/503`.
+            ///
+            /// HTTP response code: `503 serviceUnavailable`.
+            case serviceUnavailable(Operations.createShardPlan.Output.ServiceUnavailable)
+            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
+            ///
+            /// - Throws: An error if `self` is not `.serviceUnavailable`.
+            /// - SeeAlso: `.serviceUnavailable`.
+            public var serviceUnavailable: Operations.createShardPlan.Output.ServiceUnavailable {
+                get throws {
+                    switch self {
+                    case let .serviceUnavailable(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "serviceUnavailable",
                             response: self
                         )
                     }
@@ -153545,7 +155935,7 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/changed_filesPayload/blob`.
                         public var blob: Swift.String?
-                        /// Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell.
+                        /// Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them, marked as uncommitted. Absent from older clients, which don't tell.
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/changed_filesPayload/dirty`.
                         public var dirty: Swift.Bool?
@@ -153562,7 +155952,7 @@ public enum Operations {
                         /// - Parameters:
                         ///   - affected_modules: The test modules the file is test code of, from the client's project graph; empty when it's none's. A module that gained a file (status `A`) is never skipped whole, so a test the file adds runs. Selection doesn't otherwise read it: a changed file no coverage evidence includes selects nothing unless it's a tracked file.
                         ///   - blob: The file's blob in the checkout. Required except for deleted files.
-                        ///   - dirty: Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell.
+                        ///   - dirty: Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them, marked as uncommitted. Absent from older clients, which don't tell.
                         ///   - path: The repository-relative path.
                         ///   - status: The change, as `git diff --raw` reports it.
                         public init(
@@ -153613,11 +156003,11 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/coverage_policy`.
                     public var coverage_policy: Operations.createTestImpactRun.Input.Body.jsonPayload.coverage_policyPayload?
-                    /// Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run.
+                    /// Whether the checkout had uncommitted changes. Selection applies as on a clean checkout: evidence is matched by blob, so the `changed_files` marked `dirty`, with their working-tree blobs, are decided like committed ones, tracked files included. The diff is kept with the run rather than as the commit's, and so are the files marked `dirty`.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/dirty`.
                     public var dirty: Swift.Bool?
-                    /// The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules.
+                    /// The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules. With `resolve_baseline`, why the client couldn't store the checked-out commit's files (`commit_files_pending` while they're being written, `commit_files_unavailable` when the upload failed or there's no remote URL): the reason recorded when the server finds a baseline but can't diff the stored files.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/fallback_reason`.
                     public var fallback_reason: Swift.String?
@@ -153732,7 +156122,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/platform`.
                     public var platform: Swift.String?
-                    /// Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff.
+                    /// Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`: a dirty checkout sends its `uncommitted_files`, which the server lays over that diff (a client without them sends its uncommitted changes as `changed_files` marked `dirty`). When either commit's files aren't stored, the run falls back, with `fallback_reason` or `diff_unavailable`.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/resolve_baseline`.
                     public var resolve_baseline: Swift.Bool?
@@ -153744,6 +156134,57 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/tracked_files`.
                     public var tracked_files: [Swift.String]?
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/uncommitted_filesPayload`.
+                    public struct uncommitted_filesPayloadPayload: Codable, Hashable, Sendable {
+                        /// The working tree's blob, empty or absent when deleted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/uncommitted_filesPayload/blob`.
+                        public var blob: Swift.String?
+                        /// The checked-out commit's blob of the path, empty or absent when the working tree added it.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/uncommitted_filesPayload/head_blob`.
+                        public var head_blob: Swift.String?
+                        /// The repository-relative path.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/uncommitted_filesPayload/path`.
+                        public var path: Swift.String
+                        /// The change against the checked-out commit (`A`, `M`, `D`, `T`).
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/uncommitted_filesPayload/status`.
+                        public var status: Swift.String
+                        /// Creates a new `uncommitted_filesPayloadPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - blob: The working tree's blob, empty or absent when deleted.
+                        ///   - head_blob: The checked-out commit's blob of the path, empty or absent when the working tree added it.
+                        ///   - path: The repository-relative path.
+                        ///   - status: The change against the checked-out commit (`A`, `M`, `D`, `T`).
+                        public init(
+                            blob: Swift.String? = nil,
+                            head_blob: Swift.String? = nil,
+                            path: Swift.String,
+                            status: Swift.String
+                        ) {
+                            self.blob = blob
+                            self.head_blob = head_blob
+                            self.path = path
+                            self.status = status
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case blob
+                            case head_blob
+                            case path
+                            case status
+                        }
+                    }
+                    /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/uncommitted_files`.
+                    public typealias uncommitted_filesPayload = [Operations.createTestImpactRun.Input.Body.jsonPayload.uncommitted_filesPayloadPayload]
+                    /// Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/uncommitted_files`.
+                    public var uncommitted_files: Operations.createTestImpactRun.Input.Body.jsonPayload.uncommitted_filesPayload?
                     /// Xcode only: the scope the invocation tests.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/xcode`.
@@ -153795,8 +156236,8 @@ public enum Operations {
                     ///   - changed_files_count: Sent with `changed_files`: the total number of changed files, larger than the list when it was capped.
                     ///   - commit_sha: The checked-out commit the diff ran against, such as the synthetic merge commit. Defaults to `head_sha`. Keys the diff.
                     ///   - coverage_policy: Defaults to strict. Recorded on the impact run's build context. It no longer changes the decision: a changed file no coverage evidence includes selects nothing unless it's a tracked file, whatever the policy.
-                    ///   - dirty: Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run.
-                    ///   - fallback_reason: The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules.
+                    ///   - dirty: Whether the checkout had uncommitted changes. Selection applies as on a clean checkout: evidence is matched by blob, so the `changed_files` marked `dirty`, with their working-tree blobs, are decided like committed ones, tracked files included. The diff is kept with the run rather than as the commit's, and so are the files marked `dirty`.
+                    ///   - fallback_reason: The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules. With `resolve_baseline`, why the client couldn't store the checked-out commit's files (`commit_files_pending` while they're being written, `commit_files_unavailable` when the upload failed or there's no remote URL): the reason recorded when the server finds a baseline but can't diff the stored files.
                     ///   - git_branch: The git branch, shown on the overview.
                     ///   - gradle: Gradle only: the scope the invocation tests.
                     ///   - head_sha: The pull request head, or the checked-out commit outside pull requests. Used for display and branch history.
@@ -153805,9 +156246,10 @@ public enum Operations {
                     ///   - parent_shas: The parents of the checked-out commit, as sent to the baseline request, so the server can resolve the same baseline again.
                     ///   - paths: The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run.
                     ///   - platform: The platform the tests run on. Absent where the build system has none.
-                    ///   - resolve_baseline: Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff.
+                    ///   - resolve_baseline: Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`: a dirty checkout sends its `uncommitted_files`, which the server lays over that diff (a client without them sends its uncommitted changes as `changed_files` marked `dirty`). When either commit's files aren't stored, the run falls back, with `fallback_reason` or `diff_unavailable`.
                     ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
                     ///   - tracked_files: Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run.
+                    ///   - uncommitted_files: Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.
                     ///   - xcode: Xcode only: the scope the invocation tests.
                     public init(
                         ancestor_shas: [Swift.String]? = nil,
@@ -153830,6 +156272,7 @@ public enum Operations {
                         resolve_baseline: Swift.Bool? = nil,
                         scope: Swift.String? = nil,
                         tracked_files: [Swift.String]? = nil,
+                        uncommitted_files: Operations.createTestImpactRun.Input.Body.jsonPayload.uncommitted_filesPayload? = nil,
                         xcode: Operations.createTestImpactRun.Input.Body.jsonPayload.xcodePayload? = nil
                     ) {
                         self.ancestor_shas = ancestor_shas
@@ -153852,6 +156295,7 @@ public enum Operations {
                         self.resolve_baseline = resolve_baseline
                         self.scope = scope
                         self.tracked_files = tracked_files
+                        self.uncommitted_files = uncommitted_files
                         self.xcode = xcode
                     }
                     public enum CodingKeys: String, CodingKey {
@@ -153875,6 +156319,7 @@ public enum Operations {
                         case resolve_baseline
                         case scope
                         case tracked_files
+                        case uncommitted_files
                         case xcode
                     }
                 }
@@ -154149,84 +156594,6 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/responses/409/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// The baseline to diff the checkout against.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/responses/409/content/json/baseline_sha`.
-                        public var baseline_sha: Swift.String
-                        /// `diff_required`.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/responses/409/content/json/reason`.
-                        public var reason: Swift.String
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - baseline_sha: The baseline to diff the checkout against.
-                        ///   - reason: `diff_required`.
-                        public init(
-                            baseline_sha: Swift.String,
-                            reason: Swift.String
-                        ) {
-                            self.baseline_sha = baseline_sha
-                            self.reason = reason
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case baseline_sha
-                            case reason
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/responses/409/content/application\/json`.
-                    case json(Operations.createTestImpactRun.Output.Conflict.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.createTestImpactRun.Output.Conflict.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createTestImpactRun.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createTestImpactRun.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// With `resolve_baseline`, the server can't diff the stored files: send the diff from `baseline_sha`
-            ///
-            /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/post(createTestImpactRun)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.createTestImpactRun.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.createTestImpactRun.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
                             response: self
                         )
                     }
@@ -170423,11 +172790,11 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/GET/responses/200/content/json/reported/gap_files_count`.
                             public var gap_files_count: Swift.Int
-                            /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+                            /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/GET/responses/200/content/json/reported/gap_reasons`.
                             public var gap_reasons: [Swift.String]?
-                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/GET/responses/200/content/json/reported/kind`.
                             @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
@@ -170436,7 +172803,7 @@ public enum Operations {
                                 case partial = "partial"
                                 case observed = "observed"
                             }
-                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/GET/responses/200/content/json/reported/kind`.
                             public var kind: Operations.getBranchCoverage.Output.Ok.Body.jsonPayload.reportedPayload.kindPayload
@@ -170453,8 +172820,8 @@ public enum Operations {
                             ///   - covered_lines:
                             ///   - executable_lines:
                             ///   - gap_files_count: Files an ancestor measured that the commit's runs did not compile and whose coverage could not be carried.
-                            ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
-                            ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                            ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+                            ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                             ///   - skipped_tests_count: The candidate tests no run of the commit executed.
                             public init(
                                 carried_from: [Swift.String],
@@ -192412,11 +194779,11 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/GET/responses/200/content/json/reported/gap_files_count`.
                             public var gap_files_count: Swift.Int
-                            /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+                            /// Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/GET/responses/200/content/json/reported/gap_reasons`.
                             public var gap_reasons: [Swift.String]?
-                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/GET/responses/200/content/json/reported/kind`.
                             @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
@@ -192425,7 +194792,7 @@ public enum Operations {
                                 case partial = "partial"
                                 case observed = "observed"
                             }
-                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                            /// `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/GET/responses/200/content/json/reported/kind`.
                             public var kind: Operations.getCommitCoverage.Output.Ok.Body.jsonPayload.reportedPayload.kindPayload
@@ -192442,8 +194809,8 @@ public enum Operations {
                             ///   - covered_lines:
                             ///   - executable_lines:
                             ///   - gap_files_count: Files an ancestor measured that the commit's runs did not compile and whose coverage could not be carried.
-                            ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
-                            ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
+                            ///   - gap_reasons: Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap.
+                            ///   - kind: `measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown.
                             ///   - skipped_tests_count: The candidate tests no run of the commit executed.
                             public init(
                                 carried_from: [Swift.String],

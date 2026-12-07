@@ -384,7 +384,7 @@ RUN mkdir -p /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/run /rootfs/tmp /rootf
 # Build with --target imagebuild; scripts/imagebuild-parity.sh compares its
 # output with the rootfs stage's.
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS imagebuild
-RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs libarchive13t64 \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates e2fsprogs libarchive13t64 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=builder /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /out/sbx-imagebuild /opt/sbx/
 COPY --chmod=0755 scripts/template-prepare.sh /opt/sbx/template-prepare.sh

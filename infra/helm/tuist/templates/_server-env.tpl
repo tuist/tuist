@@ -73,6 +73,10 @@ environment.
               value: {{ .Values.server.logLevel | quote }}
             - name: TUIST_HOSTED
               value: {{ .Values.server.hosted | ternary "1" "0" | quote }}
+            {{- if and .Values.accountImages.enabled .Values.accountImages.builderImage }}
+            - name: TUIST_ACCOUNT_IMAGE_BUILDER
+              value: {{ .Values.accountImages.builderImage | quote }}
+            {{- end }}
             {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
             {{- if .Values.server.atlasSupportIngest.enabled }}
             - name: TUIST_ATLAS_SUPPORT_INGEST_TOKEN_PATH

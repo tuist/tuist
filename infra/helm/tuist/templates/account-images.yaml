@@ -1,0 +1,107 @@
+{{- if .Values.accountImages.enabled }}
+{{- if and .Values.accountImages.builderImage (not (regexMatch "^ghcr\\.io/tuist/sandbox-image@sha256:[0-9a-f]{64}$" .Values.accountImages.builderImage)) }}
+{{- fail "accountImages.builderImage must pin the trusted imagebuild image by SHA-256 digest" }}
+{{- end }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tuist-image-builds
+  annotations:
+    helm.sh/resource-policy: keep
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: account-image-builder
+  namespace: tuist-image-builds
+rules:
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, create, patch, delete]
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create, patch, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: account-image-builder
+  namespace: tuist-image-builds
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "tuist.componentServiceAccountName" (dict "root" . "component" "server") }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: account-image-builder
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: account-image-builder
+  namespace: tuist-image-builds
+spec:
+  hard:
+    pods: "4"
+    requests.cpu: "8"
+    requests.memory: 16Gi
+    requests.ephemeral-storage: 128Gi
+    count/jobs.batch: "100"
+    count/secrets: "100"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: account-image-builder
+  namespace: tuist-image-builds
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # The builder also checks the resolved address before each HTTPS dial.
+    # No API server, node, metadata, private object-store or cluster access.
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 0.0.0.0/8
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 224.0.0.0/4
+              - 240.0.0.0/4
+      ports:
+        - {protocol: TCP, port: 443}
+---
+# Public node addresses are not covered by RFC1918 exclusions. Cilium's deny
+# identities cover them even if a registry redirects to one of those addresses.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: account-image-builder-host-fence
+  namespace: tuist-image-builds
+spec:
+  endpointSelector: {}
+  egressDeny:
+    - toEntities: [host, remote-node, kube-apiserver]
+{{- end }}

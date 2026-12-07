@@ -2682,6 +2682,9 @@ defmodule Tuist.Environment do
     System.get_env("TUIST_RUNNERS_NAMESPACE", "tuist-runners")
   end
 
+  # Unset until the isolated builder and its namespace policies are deployed.
+  def account_image_builder, do: System.get_env("TUIST_ACCOUNT_IMAGE_BUILDER")
+
   @doc """
   Kubernetes namespace the sandboxd DaemonSet runs in. The node
   WebSocket endpoint only accepts ServiceAccount tokens reviewed

@@ -227,6 +227,19 @@ installer image. `sandbox-orbs-validation.yml`'s `imagebuild` input runs it for 
 `default` and `ci` templates on a GitHub-hosted KVM runner and boots the result
 with `validate-firecracker.sh` and `validate-ci-template.sh`.
 
+Account images use `-source` instead of `-layout`: an anonymous pull of a
+docker.io or ghcr.io reference pinned by SHA-256 (fixed token endpoints, no
+Docker credentials, public addresses only, every blob checked, exactly one
+linux/amd64 manifest), with tighter limits (4 GiB encoded, 8 GiB content,
+12 GiB expanded layers including discarded content, 1M paths, 20 minutes).
+`-upload-url-file` and `-result-file` go together: the rootfs and metadata are
+tarred, gzipped and PUT to one presigned HTTPS URL without following
+redirects, and the result file gets the archive's SHA-256 and sizes.
+`sandbox-image.yml` publishes the `imagebuild` target as `<tag>-imagebuild`;
+the server (`Tuist.Images.Builds`) runs it as a non-root Kata Job in
+`tuist-image-builds` only when `accountImages.builderImage` pins it by
+digest. A converted artifact is not boot-qualified and no runtime selects it.
+
 Releases use the builder. `sandbox-image.yml` runs `scripts/imagebuild.sh`
 (OCI layout of the guest, then sbx-imagebuild) for both templates and builds
 the final stage with `TEMPLATE_SOURCE=imagebuild-template` and that output as
