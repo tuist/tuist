@@ -1043,6 +1043,13 @@ sandboxes:
     # Amp Orb archives go to the in-rack shard-storage release.
     archiveStoreEgress: true
 
+# Account images: the no-exec OCI-to-ext4 builder (a non-root Kata Job) and
+# sandboxd installing converted images as `img-<sha256>` templates, qualified
+# end to end on staging (2026-12-07). Same builder digest as staging.
+accountImages:
+  enabled: true
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:baf7b5069d86307f9cffc67152ac2ae78d894a7f42beb8ae6dd5aec56a18a61d
+
 # Kata Containers + QEMU runtime for the Linux runner microVM pool.
 kataContainers:
   enabled: true
