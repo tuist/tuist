@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import TuistEnvironment
 import TuistNooraExtension
 import TuistServer
 
@@ -14,6 +15,9 @@ public struct SimulatorCommand: AsyncParsableCommand {
             Each simulator runs on one of the account's Macs, which up to 6 of its simulators share, and sees only its \
             own device. Install an app from a Preview (`tuist share` of a build for `-sdk iphonesimulator`) or from a \
             local .app with `install`, or pass --preview to `create`. A simulator unused for 15 minutes is deleted.
+
+            Commands take the simulator's ID first; set TUIST_SIMULATOR_ID to leave it out, as in \
+            `tuist simulator tap --label Login`. An ID on the command line wins.
             """,
             subcommands: [
                 SimulatorCreateCommand.self,
@@ -34,14 +38,44 @@ public struct SimulatorCommand: AsyncParsableCommand {
     }
 }
 
-/// The simulator a command acts on.
+/// The simulator a command acts on: its argument, else `TUIST_SIMULATOR_ID`.
+///
+/// The ID is optional and comes first, so a command's other positional argument (`type`'s text,
+/// `open-url`'s URL) lands in it when the ID is left out. `resolve(_:)` hands such a value back:
+/// a lone value that is not a UUID is the other argument.
 struct SimulatorID: ParsableArguments {
-    @Argument(help: "Simulator UUID, as `tuist simulator create` and `list` print it.")
-    var simulatorID: String
+    static let environmentVariable = "TUIST_SIMULATOR_ID"
 
-    func validate() throws {
-        guard UUID(uuidString: simulatorID) != nil else { throw ValidationError("Simulator ID must be a UUID.") }
+    @Argument(help: "Simulator UUID, as `tuist simulator create` and `list` print it. Defaults to $TUIST_SIMULATOR_ID.")
+    var simulatorID: String?
+
+    /// For commands with no other positional argument.
+    mutating func resolve() throws {
+        _ = try resolve(nil)
     }
+
+    /// Settles the ID and returns the command's other positional argument, given as parsed.
+    mutating func resolve(_ other: String?) throws -> String? {
+        var other = other
+        if other == nil, let value = simulatorID, UUID(uuidString: value) == nil {
+            other = value
+            simulatorID = nil
+        }
+        if let simulatorID {
+            guard UUID(uuidString: simulatorID) != nil else { throw ValidationError("Simulator ID must be a UUID.") }
+            return other
+        }
+        guard let fallback = Environment.current.variables[Self.environmentVariable].flatMap({ $0.isEmpty ? nil : $0 })
+        else { throw ValidationError("Pass a simulator ID or set \(Self.environmentVariable).") }
+        guard UUID(uuidString: fallback) != nil else {
+            throw ValidationError("\(Self.environmentVariable) must be a simulator UUID, as `tuist simulator create` prints it.")
+        }
+        simulatorID = fallback
+        return other
+    }
+
+    /// The resolved ID; commands call `resolve` in `validate()`, which runs before `run()`.
+    var id: String { simulatorID ?? "" }
 }
 
 public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
@@ -92,10 +126,14 @@ public struct SimulatorDeleteCommand: AsyncParsableCommand, NooraReadyCommand {
     @OptionGroup var simulator: SimulatorID
     @OptionGroup var options: SandboxOptions
 
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
     public var jsonThroughNoora: Bool { true }
 
     public func run() async throws {
-        try await SandboxCommandService().deleteSimulator(options: options.values, simulatorID: simulator.simulatorID)
+        try await SandboxCommandService().deleteSimulator(options: options.values, simulatorID: simulator.id)
     }
 }
 
@@ -125,14 +163,16 @@ public struct SimulatorInstallCommand: AsyncParsableCommand, NooraReadyCommand {
 
     public var jsonThroughNoora: Bool { true }
 
-    public func validate() throws {
+    public mutating func validate() throws {
+        // With --preview there is no app, so a lone non-UUID value is a misplaced app path, not the ID.
+        app = try simulator.resolve(app)
         guard (app == nil) != (preview == nil) else { throw ValidationError("Pass either an app path or --preview.") }
     }
 
     public func run() async throws {
         try await SandboxCommandService().installSimulatorApp(
             options: options.values,
-            simulatorID: simulator.simulatorID,
+            simulatorID: simulator.id,
             previewID: preview,
             localPath: app,
             launch: launch
@@ -154,12 +194,16 @@ public struct SimulatorLaunchCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(name: .long, help: "The app's bundle identifier, as `install` prints it.")
     var appID: String
 
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
     public var jsonThroughNoora: Bool { true }
 
     public func run() async throws {
         try await SandboxCommandService().launchSimulatorApp(
             options: options.values,
-            simulatorID: simulator.simulatorID,
+            simulatorID: simulator.id,
             appID: appID
         )
     }
@@ -175,13 +219,18 @@ public struct SimulatorOpenURLCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @OptionGroup var simulator: SimulatorID
     @Argument(help: "The URL to open.")
-    var url: String
+    var url: String?
     @OptionGroup var options: SandboxOptions
 
     public var jsonThroughNoora: Bool { true }
 
+    public mutating func validate() throws {
+        url = try simulator.resolve(url)
+        guard url != nil else { throw ValidationError("Missing expected argument '<url>'") }
+    }
+
     public func run() async throws {
-        try await SandboxCommandService().openSimulatorURL(options: options.values, simulatorID: simulator.simulatorID, url: url)
+        try await SandboxCommandService().openSimulatorURL(options: options.values, simulatorID: simulator.id, url: url ?? "")
     }
 }
 
@@ -197,10 +246,14 @@ public struct SimulatorDescribeUICommand: AsyncParsableCommand, NooraReadyComman
     @OptionGroup var simulator: SimulatorID
     @OptionGroup var options: SandboxOptions
 
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
     public var jsonThroughNoora: Bool { true }
 
     public func run() async throws {
-        try await SandboxCommandService().describeSimulatorUI(options: options.values, simulatorID: simulator.simulatorID)
+        try await SandboxCommandService().describeSimulatorUI(options: options.values, simulatorID: simulator.id)
     }
 }
 
@@ -219,12 +272,16 @@ public struct SimulatorScreenshotCommand: AsyncParsableCommand, NooraReadyComman
     @Option(name: [.customShort("o"), .long], help: "Where to write the image on this machine, replacing what is there.")
     var out: String
 
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
     public var jsonThroughNoora: Bool { true }
 
     public func run() async throws {
         try await SandboxCommandService().simulatorScreenshot(
             options: options.values,
-            simulatorID: simulator.simulatorID,
+            simulatorID: simulator.id,
             localPath: out
         )
     }
@@ -248,7 +305,8 @@ public struct SimulatorTapCommand: AsyncParsableCommand, NooraReadyCommand {
 
     public var jsonThroughNoora: Bool { true }
 
-    public func validate() throws {
+    public mutating func validate() throws {
+        try simulator.resolve()
         let point = x != nil || y != nil
         if point, x == nil || y == nil { throw ValidationError("Pass both --x and --y.") }
         guard [point, elementID != nil, label != nil].filter({ $0 }).count == 1 else {
@@ -260,7 +318,7 @@ public struct SimulatorTapCommand: AsyncParsableCommand, NooraReadyCommand {
         let target = label.map { "\"\($0)\"" } ?? elementID ?? "(\(x ?? 0), \(y ?? 0))"
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
-            simulatorID: simulator.simulatorID,
+            simulatorID: simulator.id,
             input: .init(id: elementID, input: .tap, label: label, x: x, y: y),
             done: "Tapped \(target)."
         )
@@ -283,12 +341,16 @@ public struct SimulatorSwipeCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(help: "Where the swipe ends, in points from the left.") var endX: Double
     @Option(help: "Where the swipe ends, in points from the top.") var endY: Double
 
+    public mutating func validate() throws {
+        try simulator.resolve()
+    }
+
     public var jsonThroughNoora: Bool { true }
 
     public func run() async throws {
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
-            simulatorID: simulator.simulatorID,
+            simulatorID: simulator.id,
             input: .init(end_x: endX, end_y: endY, input: .swipe, x: x, y: y),
             done: "Swiped from (\(x), \(y)) to (\(endX), \(endY))."
         )
@@ -304,15 +366,21 @@ public struct SimulatorTypeCommand: AsyncParsableCommand, NooraReadyCommand {
     )
 
     @OptionGroup var simulator: SimulatorID
-    @Argument(help: "The text to type.") var text: String
+    @Argument(help: "The text to type. Text that is itself a UUID needs the simulator ID before it.") var text: String?
     @OptionGroup var options: SandboxOptions
 
     public var jsonThroughNoora: Bool { true }
 
+    public mutating func validate() throws {
+        text = try simulator.resolve(text)
+        guard text != nil else { throw ValidationError("Missing expected argument '<text>'") }
+    }
+
     public func run() async throws {
+        let text = text ?? ""
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
-            simulatorID: simulator.simulatorID,
+            simulatorID: simulator.id,
             input: .init(input: ._type, text: text),
             done: "Typed \(text.count) characters."
         )
@@ -328,21 +396,26 @@ public struct SimulatorKeyCommand: AsyncParsableCommand, NooraReadyCommand {
     )
 
     @OptionGroup var simulator: SimulatorID
-    @Argument(help: "The HID usage code, 0-255.") var code: Int
+    // A string, because a lone code first lands in the optional simulator ID before `validate()` moves it.
+    @Argument(help: "The HID usage code, 0-255.") var code: String?
     @OptionGroup var options: SandboxOptions
 
     public var jsonThroughNoora: Bool { true }
 
-    public func validate() throws {
-        guard (0 ... 255).contains(code) else { throw ValidationError("The key code must be between 0 and 255.") }
+    private var keyCode: Int { code.flatMap { Int($0) } ?? -1 }
+
+    public mutating func validate() throws {
+        code = try simulator.resolve(code)
+        guard code != nil else { throw ValidationError("Missing expected argument '<code>'") }
+        guard (0 ... 255).contains(keyCode) else { throw ValidationError("The key code must be between 0 and 255.") }
     }
 
     public func run() async throws {
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
-            simulatorID: simulator.simulatorID,
-            input: .init(input: .key, key: code),
-            done: "Pressed key \(code)."
+            simulatorID: simulator.id,
+            input: .init(input: .key, key: keyCode),
+            done: "Pressed key \(keyCode)."
         )
     }
 }
@@ -362,15 +435,26 @@ public struct SimulatorButtonCommand: AsyncParsableCommand, NooraReadyCommand {
     }
 
     @OptionGroup var simulator: SimulatorID
-    @Argument(help: "home, lock, side-button, siri or apple-pay.") var button: Button
+    // A string, because a lone button first lands in the optional simulator ID before `validate()` moves it.
+    @Argument(help: "home, lock, side-button, siri or apple-pay.") var name: String?
     @OptionGroup var options: SandboxOptions
 
     public var jsonThroughNoora: Bool { true }
 
+    private var button: Button { name.flatMap(Button.init(rawValue:)) ?? .home }
+
+    public mutating func validate() throws {
+        name = try simulator.resolve(name)
+        guard let name else { throw ValidationError("Missing expected argument '<name>'") }
+        guard Button(rawValue: name) != nil else {
+            throw ValidationError("The button must be one of \(Button.allCases.map(\.rawValue).joined(separator: ", ")).")
+        }
+    }
+
     public func run() async throws {
         try await SandboxCommandService().sendSimulatorInput(
             options: options.values,
-            simulatorID: simulator.simulatorID,
+            simulatorID: simulator.id,
             input: .init(button: ServerSimulatorButton(rawValue: button.rawValue), input: .button),
             done: "Pressed \(button.rawValue)."
         )

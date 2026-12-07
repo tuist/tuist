@@ -22,7 +22,9 @@ extension SandboxCommandService {
         let simulator = try await step("Booting a \(device) simulator...", done: "Simulator booted", options: options) {
             try await simulatorsService.createSimulator(accountHandle: accountHandle, serverURL: serverURL, device: device)
         }
-        guard let previewID else { return try output(simulator, options: options, human: Self.simulatorLine) }
+        guard let previewID else {
+            return try output(simulator, options: options) { "\(Self.simulatorLine($0))\n\(Self.exportHint($0))" }
+        }
         let installed = try await step("Installing the Preview...", done: "App launched", options: options) {
             try await simulatorsService.installSimulatorApp(
                 accountHandle: accountHandle,
@@ -34,7 +36,7 @@ extension SandboxCommandService {
             )
         }
         try output(SimulatorWithApp(simulator: simulator, appID: installed.app_id), options: options) {
-            "\(Self.simulatorLine($0.simulator))\nLaunched \($0.appID)."
+            "\(Self.simulatorLine($0.simulator))\nLaunched \($0.appID).\n\(Self.exportHint($0.simulator))"
         }
     }
 
@@ -183,6 +185,10 @@ extension SandboxCommandService {
             url: url
         )
         try output(SimulatorURLOpened(id: simulatorID, url: url), options: options) { "Opened \($0.url)." }
+    }
+
+    private static func exportHint(_ simulator: ServerSimulator) -> String {
+        "Run `export \(SimulatorID.environmentVariable)=\(simulator.id)` to leave the ID out of later commands."
     }
 
     private static func simulatorLine(_ simulator: ServerSimulator) -> String {

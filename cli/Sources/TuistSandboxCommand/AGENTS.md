@@ -43,6 +43,12 @@
   simulator only from the caller's side: `install --preview` or a local .app
   (packed as a gzipped tar like `cp`) or .zip, uploaded through
   `.../simulators/:id/uploads`, never a path on the Mac.
+  The simulator ID is an optional first positional (`SimulatorID`) that falls
+  back to `TUIST_SIMULATOR_ID`. A command's other positional (`install`'s app,
+  `open-url`, `type`, `key`, `button`) is optional too and settled in
+  `validate()` with `other = try simulator.resolve(other)`: a lone value that
+  is not a UUID is that argument. So keep those arguments `String?` and parse
+  them in `validate()`; a typed one would never receive a lone value.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
   its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`
