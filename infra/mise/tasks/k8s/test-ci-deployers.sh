@@ -158,7 +158,7 @@ declare -A scoped=(
   [pulse-deployment]=observability [pulse-metric-split]=observability [slack-deployment]=slack
   [noora-storybook-deployment]=noora [typesense-deployment]=typesense [mdm-deployment]=mdm
   [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft)
-for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment; do ci_identity "$wf"; done
+for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment ci-deployers-apply; do ci_identity "$wf"; done
 ci_identity runner-image-base-announce
 ci_identity symptoms-deployment
 
@@ -239,6 +239,7 @@ for wf in "${!scoped[@]}"; do
   check "$wf: read pod logs in $ns" yes "$(can "$wf" get pods --subresource=log -n "$ns")"
 done
 check "server-deployment: cluster-admin" yes "$(can server-deployment '*' '*')"
+check "ci-deployers-apply: cluster-admin" yes "$(can ci-deployers-apply '*' '*')"
 
 # --- Secrets: readable only where the namespace holds nothing else -------------------
 # observability also holds k8s-monitoring's Secrets (its Helm release state);

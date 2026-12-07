@@ -1,0 +1,163 @@
+# Applies the CI deployer RBAC (infra/k8s/mgmt/ci-deployers*.yaml) to the
+# workload clusters, so changing what a workflow may do on a cluster takes a
+# reviewed commit on main plus a person approving the apply, not a person
+# running kubectl. See infra/k8s/ci-deployers.md.
+#
+# `plan` writes each cluster's `kubectl diff` to the run summary. `apply` then
+# waits in the `ci-deployers-<env>` environment: required reviewers, main
+# only, admins cannot bypass. Those settings are the control; nothing in this
+# repository is, since the commit being applied could change this file. GitHub creates a missing environment on first use
+# with no protection rules, so every job is skipped until the repository
+# variable CI_DEPLOYERS_APPLY_ENABLED is `true`, which is set only after the
+# three environments exist with those rules.
+#
+# Credentials: environments listed in the repository variable
+# CI_DEPLOYERS_OIDC_ENVIRONMENTS (space-separated, such as `staging canary`)
+# sign in with the job's GitHub OIDC token, valid for minutes; the rest read
+# the cluster-admin kubeconfig from 1Password. List an environment only after
+# (1) a 1Password run has applied the `ci-deployers-apply.yml` binding there
+# and (2) its Cluster CR's githubActionsOIDCEnvironments includes both
+# server-k8s-<env> (plan) and ci-deployers-<env> (apply). Removing it from
+# the variable is the rollback.
+name: CI deployers apply
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - infra/k8s/mgmt/ci-deployers*.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan (${{ matrix.environment }})
+    if: vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    # GitHub-hosted on purpose: this job holds cluster-admin, and our runner
+    # fleet also runs customer jobs, whose host could ask for its OIDC token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [staging, canary, production]
+    # Changes nothing, but `kubectl diff` authorizes its dry-run writes like
+    # real ones, so this job holds the same cluster-admin as apply, as the
+    # other deploy workflows do: unreviewed, but only from main.
+    environment: server-k8s-${{ matrix.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      USE_OIDC: ${{ contains(format(' {0} ', vars.CI_DEPLOYERS_OIDC_ENVIRONMENTS), format(' {0} ', matrix.environment)) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: ./.github/actions/kube-oidc
+        if: env.USE_OIDC == 'true'
+        with:
+          cluster: tuist-${{ matrix.environment }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        if: env.USE_OIDC != 'true'
+        with:
+          version: 2.31.1
+      - name: Load kubeconfig from 1Password
+        if: env.USE_OIDC != 'true'
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          mkdir -p "$(dirname "$KUBECONFIG")"
+          op document get "kubeconfig: tuist-${{ matrix.environment }}" \
+            --vault "tuist-k8s-${{ matrix.environment }}" --output "$KUBECONFIG"
+          chmod 600 "$KUBECONFIG"
+      - name: Diff against the cluster
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+        run: |
+          set -euo pipefail
+          .github/scripts/ci-deployers-manifest.sh "$ENVIRONMENT" > "$RUNNER_TEMP/manifest.yaml"
+          status=0
+          kubectl diff -f "$RUNNER_TEMP/manifest.yaml" > "$RUNNER_TEMP/diff" || status=$?
+          # kubectl diff exits 1 when there are differences, >1 on error.
+          [ "$status" -le 1 ] || exit "$status"
+          {
+            echo "### CI deployers: $ENVIRONMENT"
+            if [ -s "$RUNNER_TEMP/diff" ]; then
+              echo '```diff'; cat "$RUNNER_TEMP/diff"; echo '```'
+            else
+              echo "No changes."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  apply:
+    name: Apply (${{ matrix.environment }})
+    needs: plan
+    if: vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    # GitHub-hosted on purpose: this job holds cluster-admin, and our runner
+    # fleet also runs customer jobs, whose host could ask for its OIDC token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        environment: [staging, canary, production]
+    environment: ci-deployers-${{ matrix.environment }}
+    concurrency:
+      group: ci-deployers-apply-${{ matrix.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      USE_OIDC: ${{ contains(format(' {0} ', vars.CI_DEPLOYERS_OIDC_ENVIRONMENTS), format(' {0} ', matrix.environment)) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: ./.github/actions/kube-oidc
+        if: env.USE_OIDC == 'true'
+        with:
+          cluster: tuist-${{ matrix.environment }}
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+        if: env.USE_OIDC != 'true'
+        with:
+          version: 2.31.1
+      - name: Load kubeconfig from 1Password
+        if: env.USE_OIDC != 'true'
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          mkdir -p "$(dirname "$KUBECONFIG")"
+          op document get "kubeconfig: tuist-${{ matrix.environment }}" \
+            --vault "tuist-k8s-${{ matrix.environment }}" --output "$KUBECONFIG"
+          chmod 600 "$KUBECONFIG"
+      - name: Apply
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+        run: |
+          set -euo pipefail
+          # A run approved late must not roll back RBAC a newer commit changed.
+          git fetch --quiet --depth=1 origin main
+          if ! git diff --quiet FETCH_HEAD -- 'infra/k8s/mgmt/ci-deployers*.yaml'; then
+            echo "::error::main changed the CI deployer RBAC after this commit; approve the newer run instead."
+            exit 1
+          fi
+          .github/scripts/ci-deployers-manifest.sh "$ENVIRONMENT" | kubectl apply -f -

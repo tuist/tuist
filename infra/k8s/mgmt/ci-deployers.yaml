@@ -25,8 +25,9 @@
 # cluster-admin. The other workflows are scoped to their namespaces below
 # and, for production-only releases, in ci-deployers-production.yaml.
 #
-# Applied by a person per environment, substituting __NAMESPACE__ with the
-# server namespace (tuist-staging, tuist-canary, tuist):
+# Applied on main by .github/workflows/ci-deployers-apply.yml once a reviewer
+# approves each environment, substituting __NAMESPACE__ with the server
+# namespace (tuist-staging, tuist-canary, tuist). By hand, as break-glass:
 #
 #   sed 's/__NAMESPACE__/tuist-staging/g' infra/k8s/mgmt/ci-deployers.yaml \
 #     | kubectl apply -f -
@@ -65,6 +66,8 @@ subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:remote-execution-deployment.yml"}
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:openobserve-instance-deployment.yml"}
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:cnpg-restore-drill.yml"}
+  # Applies this file; creating RBAC needs bind/escalate, so cluster-admin.
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:ci-deployers-apply.yml"}
 ---
 # What the namespace-scoped app charts render (Slack, Noora, Typesense, MDM,
 # tuist-ops, Luft, Pulse) and what Helm needs to install them. Bound per
