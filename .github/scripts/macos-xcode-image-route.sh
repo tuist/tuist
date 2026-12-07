@@ -89,11 +89,11 @@ if [ -n "$builder" ]; then
   free_floor_gb=$((80 + 40 * $(wc -w <<< "$XCODE_VERSION")))
   populate_cache=true
   # reclaim-tart-disk never evicts the first image, the one this build clones:
-  # ours by digest, as stacked builds cache them, and a Cirrus base by the tag
+  # ours by digest, as stacked builds cache them, and a macOS base by the tag
   # it is pulled by.
   case "${BASE_IMAGE:-}" in
     ghcr.io/tuist/*) clone_source="$(cached_name "$BASE_IMAGE")" ;;
-    "") clone_source="ghcr.io/cirruslabs/$([ "${MACOS_VERSION:-26}" = 27 ] && echo macos-golden-gate-base || echo macos-tahoe-base):latest" ;;
+    "") clone_source="$([ "${MACOS_VERSION:-26}" = 27 ] && echo ghcr.io/tuist/macos-golden-gate-base || echo ghcr.io/cirruslabs/macos-tahoe-base):latest" ;;
     *) clone_source="$BASE_IMAGE" ;;
   esac
   keep+=("${clone_source:-$BASE_IMAGE}")
