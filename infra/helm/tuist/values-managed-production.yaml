@@ -2682,6 +2682,10 @@ runnersController:
   features:
     dindImage: true
     registryMirror: true
+  # All 28 production macOS Nodes advertise tuist.dev/macos-vm: 2, and canary
+  # ran with this through runners acceptance (2026-12-07), so darwin runners
+  # request a slot and the scheduler stops binding one into a sandbox's seat.
+  macosVMResource: true
 
 # Linux runner fleet on Hetzner Robot AX162-R hosts (FSN1).
 #
