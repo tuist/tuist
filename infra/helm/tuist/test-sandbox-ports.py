@@ -48,7 +48,7 @@ class SandboxPortsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return documents(result.stdout)
 
-    def test_only_staging_runs_the_gateway_and_no_environment_advertises(self):
+    def test_only_staging_runs_and_advertises_the_gateway(self):
         for environment in ("self-hosted", "canary", "production"):
             with self.subTest(environment=environment):
                 docs = self.render(environment)
@@ -57,7 +57,9 @@ class SandboxPortsTests(unittest.TestCase):
         docs = self.render("staging")
         resource(docs, "Deployment", "tuist-tuist-sandbox-ports")
         resource(docs, "Ingress", "tuist-tuist-sandbox-ports")
-        self.assertNotIn("TUIST_SANDBOX_PORTS_DOMAIN", json.dumps(docs))
+        server = resource(docs, "Deployment", "tuist-tuist-server")["spec"]["template"]["spec"]["containers"][0]
+        env = {item["name"]: item.get("value") for item in server["env"]}
+        self.assertEqual(env["TUIST_SANDBOX_PORTS_DOMAIN"], "ports.staging.tuist.run")
         for environment in ("staging", "canary", "production"):
             with self.subTest(dns=environment):
                 docs = self.render(environment, platform=True)
@@ -65,7 +67,8 @@ class SandboxPortsTests(unittest.TestCase):
 
     def test_private_gateway_identity_network_and_image(self):
         docs = self.render(settings=(
-            "sandboxPorts.enabled=true", "sandboxPorts.ingress.enabled=false", "server.image.tag=sha-test123",
+            "sandboxPorts.enabled=true", "sandboxPorts.ingress.enabled=false", "sandboxPorts.advertise=false",
+            "server.image.tag=sha-test123",
             "global.nodeSelector.disk=ssd", "global.nodeSelector.node\\.cluster\\.x-k8s\\.io/pool=other",
         ))
         gateway = resource(docs, "Deployment", "tuist-tuist-sandbox-ports")["spec"]

@@ -8,12 +8,12 @@
 #     -f infra/helm/tuist/values-managed-staging.yaml \
 #     --set server.image.tag=$GIT_SHA
 
-# Gateway and HTTPS ingress on; advertise stays off until the gateway checks
-# pass, so Phoenix grants no exposures yet. See infra/sandbox-ports/README.md
-# for the staged activation and rollback.
+# Gateway, HTTPS ingress and advertise on: Phoenix grants exposures and
+# browser sign-ins for ports.staging.tuist.run. See
+# infra/sandbox-ports/README.md for the staged activation and rollback.
 sandboxPorts:
   enabled: true
-  advertise: false
+  advertise: true
   domain: ports.staging.tuist.run
   nodeSelector:
     node.cluster.x-k8s.io/pool: general
