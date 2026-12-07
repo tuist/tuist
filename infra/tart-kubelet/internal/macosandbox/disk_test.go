@@ -455,6 +455,31 @@ func TestEnsureImagePullsAnOverlayOverAStackedSiblingAboveTheOverlayFloor(t *tes
 	}
 }
 
+// A host without the disk room to pull an archive's earlier image refuses
+// the restore for room, in the words the server matches to pass it to the
+// next host and to say why when every host refuses
+// (`@archived_image_refusal` in Tuist.Sandboxes).
+func TestPrepareRestoreRefusesForRoomWhenTheArchivedImageDoesNotFit(t *testing.T) {
+	const gib = uint64(1024 * 1024 * 1024)
+	size := filesystemSize
+	t.Cleanup(func() { filesystemSize = size })
+	filesystemSize = func(string) (uint64, uint64, error) { return 2000 * gib, 320 * gib, nil }
+
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "tart")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\n[ \"$1\" = list ] && echo '[]' && exit 0\nexit 1\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	repo := "ghcr.io/tuist/tuist-runner@sha256:"
+	current, archived := repo+strings.Repeat("1", 64), repo+strings.Repeat("2", 64)
+	r := &TartRuntime{Client: &tart.Client{Binary: binary, HomeDir: filepath.Join(dir, "store")}, CIStore: filepath.Join(dir, "ci"), Templates: NewTemplates(map[string]string{"macos-bundle-26-xcode-26-1-1": current})}
+
+	err := r.PrepareRestore(context.Background(), "macos-bundle-26-xcode-26-1-1", archived)
+	if want := "macOS sandbox capacity unavailable: no room to pull the archived image " + archived; err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+}
+
 // The collector deletes only cached images nothing on the host clones: it
 // keeps configured and prepared templates and the images of sandboxes, warm
 // VMs and disk snapshots, never deletes a local VM, marks what it keeps as

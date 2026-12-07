@@ -203,7 +203,17 @@ func (t *TartRuntime) PrepareRestore(ctx context.Context, template, tag string) 
 	if err != nil || image == current {
 		return nil
 	}
-	if err := ensureImage(ctx, t.Client, t.CIStore, image, current); err != nil {
+	// No room to pull it refuses for room before the create records
+	// anything, so the server passes the restore to the next host
+	// (`host_refused?`) and says so when every host refuses. Since the move
+	// into Xcode bundles an archived image can have a base this host does not
+	// hold, 60 to 170 GB to pull. cloneArchived keeps its error: it runs after
+	// the create is journaled.
+	err = ensureImage(ctx, t.Client, t.CIStore, image, current)
+	if errors.Is(err, ErrCapacity) {
+		return fmt.Errorf("%w: no room to pull the archived image %s", ErrCapacity, image)
+	}
+	if err != nil {
 		return fmt.Errorf("preparing archived image %s: %w", image, err)
 	}
 	return nil

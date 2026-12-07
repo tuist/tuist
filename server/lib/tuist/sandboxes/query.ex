@@ -495,6 +495,14 @@ defmodule Tuist.Sandboxes.Query do
   defp describe({:host_busy, :not_connected}),
     do: {:service_unavailable, "host_not_connected", "The Mac this sandbox runs on is not connected."}
 
+  # An archive made on an earlier image restores only once a Mac pulls that
+  # image, which can be a whole image of 60 to 170 GB when the base changed
+  # since (the move into Xcode bundles, 2026-12-02).
+  defp describe({:host_busy, :archived_image_room}),
+    do:
+      {:service_unavailable, "archived_image_no_room",
+       "The sandbox is archived on an earlier macOS image, which a Mac has to download before the sandbox can resume, and no Mac has the disk room for it right now. The sandbox and its files stay archived. Try again later; this is not fixed by retrying in a loop."}
+
   defp describe({:host_busy, :replaced}),
     do:
       {:service_unavailable, "host_replaced",

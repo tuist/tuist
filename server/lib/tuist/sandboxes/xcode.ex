@@ -87,6 +87,18 @@ defmodule Tuist.Sandboxes.Xcode do
   def bundle_template_for(_account, template), do: template
 
   @doc """
+  The template a host restores an archive of `template` under. An Xcode's own
+  `macos-xcode-*` template that a served bundle now holds is no longer on any
+  host, so its archives restore under that bundle's template of the Xcode, as
+  its creates boot (`bundle_template_for/2`). The host only checks that the
+  archive's image is in the template's repository and clones that image by
+  digest, so the archived disks boot unchanged. Production stranded every
+  archived `macos-xcode-*` sandbox this way when its Xcodes moved into
+  bundles on 2026-12-02.
+  """
+  def restore_template(template), do: bundle_template_for(nil, template)
+
+  @doc """
   The macOS releases the served Xcodes run on, as
   `[%{os_version:, xcode_versions:}]`, the release of the default Xcode
   first. Empty when this server serves only the `macos` template.

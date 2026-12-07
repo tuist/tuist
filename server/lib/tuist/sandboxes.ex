@@ -68,6 +68,9 @@ defmodule Tuist.Sandboxes do
   @restore_room_poll_ms to_timeout(second: 10)
   @restore_room_reserve_ms to_timeout(minute: 1)
   @macos_restore_timeout to_timeout(minute: 31)
+  # How a Mac refuses a restore whose archived image it has no disk room to
+  # pull (`TartRuntime.PrepareRestore` in tart-kubelet's macosandbox).
+  @archived_image_refusal "macOS sandbox capacity unavailable: no room to pull the archived image"
   # How often a restore whose node connection dropped asks the node about it.
   @restore_poll_ms 2_000
   # How long a node whose connection dropped gets to reconnect. A
@@ -1098,7 +1101,8 @@ defmodule Tuist.Sandboxes do
   # the host's template moved on, and downloads the disk delta before it
   # boots, within the host's own 30 minutes.
   defp place_and_create(%Sandbox{platform: :darwin} = sandbox, args, {:archive, source}, _prefer) do
-    args = Map.merge(args, %{from_archive: source, template_tag: sandbox.template_tag})
+    sandbox = %{sandbox | template: Xcode.restore_template(sandbox.template)}
+    args = Map.merge(args, %{template: sandbox.template, from_archive: source, template_tag: sandbox.template_tag})
     create_on_macos_host(sandbox, args, &place_macos_restore/2, @macos_restore_timeout, [])
   end
 
@@ -1254,7 +1258,10 @@ defmodule Tuist.Sandboxes do
               reason: inspect(reason)
             )
 
-            sandbox |> release_node() |> create_on_macos_host(args, place, timeout, [node_name | refused])
+            sandbox
+            |> release_node()
+            |> create_on_macos_host(args, place, timeout, [node_name | refused])
+            |> after_host_refusal(reason)
           else
             error
           end
@@ -1449,6 +1456,14 @@ defmodule Tuist.Sandboxes do
   defp host_refused?("macOS sandbox capacity unavailable: " <> detail), do: not String.contains?(detail, "\n")
   defp host_refused?(_reason), do: false
 
+  # A restore every Mac turned down, one of them because pulling the image
+  # the archive was made on would leave too little disk, says so rather than
+  # that every host is busy: a whole earlier image is 60 to 170 GB.
+  defp after_host_refusal({:error, :no_capacity}, @archived_image_refusal <> _detail),
+    do: {:error, {:host_busy, :archived_image_room}}
+
+  defp after_host_refusal(result, _reason), do: result
+
   defp create_after_failed_clone(
          sandbox,
          args,
@@ -1642,6 +1657,7 @@ defmodule Tuist.Sandboxes do
   # `archive` is the sandbox itself, or the disk snapshot it is created from.
   defp place_macos_restore(sandbox, refused, archive \\ nil) do
     subject = archive || sandbox
+    subject = %{subject | template: Xcode.restore_template(subject.template)}
     site = Archives.restore_site(subject)
 
     restores = fn node ->
@@ -1681,6 +1697,9 @@ defmodule Tuist.Sandboxes do
   defp count_refusal(%Sandbox{platform: platform}, operation, :no_capacity) do
     :telemetry.execute([:tuist, :sandboxes, :refused], %{count: 1}, %{platform: platform, operation: operation})
   end
+
+  defp count_refusal(sandbox, operation, {:host_busy, :archived_image_room}),
+    do: count_refusal(sandbox, operation, :no_capacity)
 
   defp count_refusal(_sandbox, _operation, _reason), do: :ok
 
@@ -3611,6 +3630,10 @@ defmodule Tuist.Sandboxes do
   defp error_message(reason) when is_binary(reason), do: reason
   defp error_message(:no_node), do: "no node with the template ready is connected"
   defp error_message(:no_capacity), do: "no node has memory or disk left for the sandbox"
+
+  defp error_message({:host_busy, :archived_image_room}),
+    do: "no Mac has the disk room to pull the image the archive was made on"
+
   defp error_message(:locked), do: "another operation on the sandbox is in progress"
   defp error_message(:not_connected), do: "node is not connected"
   defp error_message(:node_disconnected), do: "node disconnected during the operation"

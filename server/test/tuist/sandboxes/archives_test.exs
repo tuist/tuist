@@ -1963,6 +1963,62 @@ defmodule Tuist.Sandboxes.ArchivesTest do
                Sandboxes.resume(session)
     end
 
+    # On 2026-12-02 production moved every Xcode into bundles, and Macs
+    # stopped offering `macos-xcode-*` templates: every archived session of
+    # one was refused by every host as if the fleet were full.
+    test "an archived session of an Xcode a bundle now holds restores under the bundle's template of it",
+         %{account: account} do
+      stub(Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
+
+      stub(Environment, :macos_sandbox_bundles, fn ->
+        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.1.1", "26.6"]}]
+      end)
+
+      bundled = mac("mac-c", tag: "image:bundle-26")
+      bundled = %{bundled | templates: Enum.map(bundled.templates, &%{&1 | name: "macos-bundle-26-xcode-26-1-1"})}
+      connect([bundled])
+
+      session =
+        evicted(account, mac("mac-a"),
+          template: "macos-xcode-26-1-1",
+          state: :archived,
+          node_name: nil,
+          archive_key: "k",
+          archive_bytes: 1,
+          archive_sha256: "s",
+          archived_at: hours_ago(1)
+        )
+
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+      stub(Storage, :delete_object, fn _key, _account -> :ok end)
+
+      # The archived image can have a base the Mac lacks, 60 to 170 GB: a Mac
+      # without the room for it refuses, and the caller hears why, not that
+      # every host is busy. The session stays archived.
+      expect(Nodes, :call, fn "mac-c", "create", _args, _opts ->
+        {:error,
+         "macOS sandbox capacity unavailable: no room to pull the archived image ghcr.io/tuist/tuist-runner@sha256:aa"}
+      end)
+
+      assert {:error, {:host_busy, :archived_image_room}} = Sandboxes.resume(session)
+
+      assert %Sandbox{state: :archived, node_name: nil, error_message: "no Mac has the disk room" <> _} =
+               Repo.reload!(session)
+
+      expect(Nodes, :call, fn "mac-c",
+                              "create",
+                              %{
+                                template: "macos-bundle-26-xcode-26-1-1",
+                                template_tag: "image:26.1",
+                                xcode_version: "26.1.1"
+                              },
+                              _opts ->
+        {:ok, %{"template_tag" => "image:26.1"}}
+      end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "mac-c"}} = Sandboxes.resume(session)
+    end
+
     test "an archived session a Mac refuses restores on the next one, trying Macs without a warm VM first",
          %{account: account} do
       warm = mac("mac-w")
