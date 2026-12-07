@@ -157,9 +157,13 @@ defmodule Tuist.Sandboxes.Ports do
 
   def validate(_id, _token), do: {:error, :unauthorized}
 
-  defp session_policy(_session, %{organization_id: nil}), do: :ok
+  @doc """
+  Whether the sign-in `session` (a `UserToken`) meets the current SSO and
+  two-factor policy of `account`'s organization. Personal accounts have none.
+  """
+  def session_policy(_session, %{organization_id: nil}), do: :ok
 
-  defp session_policy(session, %{organization_id: id}) do
+  def session_policy(session, %{organization_id: id}) do
     with {:ok, organization} <- Accounts.get_organization_by_id(id),
          true <- not organization.sso_enforced or UserToken.satisfies_sso?(session, organization),
          true <- not Organization.mfa_required?(organization) or UserToken.satisfies_mfa?(session, organization) do

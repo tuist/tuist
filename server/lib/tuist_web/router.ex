@@ -1640,6 +1640,7 @@ defmodule TuistWeb.Router do
     post "/kura/volume-keys", KuraVolumeKeysController, :create
     post "/sandboxes/node-key", SandboxNodeKeysController, :create
     post "/sandboxes/ports", SandboxPortsController, :create, log: false
+    post "/sandboxes/ssh", SandboxSSHController, :create, log: false
   end
 
   scope "/sandbox-ports", TuistWeb do

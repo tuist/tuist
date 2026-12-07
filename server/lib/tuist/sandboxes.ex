@@ -2497,6 +2497,42 @@ defmodule Tuist.Sandboxes do
   def open_reverse_port(%Sandbox{platform: :darwin}, _port, _connection, _opts), do: {:error, :invalid_port}
   def open_reverse_port(%Sandbox{}, _port, _connection, _opts), do: {:error, :ports_unsupported}
 
+  @doc """
+  Admits one interactive terminal in a Linux sandbox, resuming it first, for
+  `ssh tuist.run`. The node's sandboxd accepts it on its direct endpoint
+  (`DIRECT_EXEC_ADDR`) from a caller that presents the ticket whose SHA-256
+  the `open_pty` command carries, within a minute, and runs a login shell
+  (or the command the caller names there) on a guest terminal. The server
+  dials only the endpoint the node advertised in its `hello`, never one an
+  answer names. macOS sandboxes reach their own `sshd` through
+  `open_port/3` instead.
+  """
+  def open_pty(%Sandbox{platform: :linux} = sandbox) do
+    ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    expires_at = DateTime.add(now(), @port_ticket_ttl_seconds, :second)
+
+    args = %{
+      sandbox_id: sandbox.id,
+      ticket_sha256: :sha256 |> :crypto.hash(ticket) |> Base.encode16(case: :lower),
+      expires_at_ms: DateTime.to_unix(expires_at, :millisecond)
+    }
+
+    with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- ensure_exec_capacity(sandbox),
+         {:ok, _pid, %{direct_exec_endpoint: "http://" <> endpoint}} <- Nodes.lookup(node_name),
+         %URI{host: host, port: port} when is_binary(host) and is_integer(port) <- URI.parse("http://" <> endpoint),
+         {:ok, _answer} <- node_call(running, "open_pty", args, []) do
+      record_activity(running)
+      {:ok, %{relay_host: host, relay_port: port, ticket: ticket, expires_at: expires_at}}
+    else
+      {:ok, %Sandbox{}} -> {:error, :no_node}
+      {:error, "unknown op" <> _} -> {:error, :pty_unsupported}
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :pty_unsupported}
+    end
+  end
+
+  def open_pty(%Sandbox{}), do: {:error, :pty_unsupported}
+
   defp admit_port(sandbox, op, args, opts \\ []) do
     ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
     expires_at = DateTime.add(now(), @port_ticket_ttl_seconds, :second)
@@ -2954,6 +2990,13 @@ defmodule Tuist.Sandboxes do
   end
 
   defp schedule_idle_pause(%Sandbox{}, _after_work), do: :ok
+
+  @doc """
+  Marks a running sandbox active, as an exec does, so a session that runs
+  no command through the server, such as an `ssh tuist.run` terminal, does
+  not leave it to the idle pause.
+  """
+  def keep_active(%Sandbox{} = sandbox), do: record_activity(sandbox)
 
   defp record_activity(%Sandbox{id: id}) do
     timestamp = now()

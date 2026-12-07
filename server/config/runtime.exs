@@ -42,7 +42,9 @@ config :tuist, :symptoms,
 # the Tuist app. The gateway also enforces this against the public suffix list.
 config :tuist,
   sandbox_ports_domain: System.get_env("TUIST_SANDBOX_PORTS_DOMAIN"),
-  sandbox_ports_service_account_username: System.get_env("TUIST_SANDBOX_PORTS_SERVICE_ACCOUNT_USERNAME")
+  sandbox_ports_service_account_username: System.get_env("TUIST_SANDBOX_PORTS_SERVICE_ACCOUNT_USERNAME"),
+  # The `ssh tuist.run` gateway (`infra/sandbox-ssh`); unset refuses it.
+  sandbox_ssh_service_account_username: System.get_env("TUIST_SANDBOX_SSH_SERVICE_ACCOUNT_USERNAME")
 
 # Explicit account-to-issuer trust, separate from account CI workload identities.
 if raw = System.get_env("TUIST_ATLAS_ENVIRONMENT_TRUST") do
