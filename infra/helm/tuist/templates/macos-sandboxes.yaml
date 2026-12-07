@@ -10,8 +10,12 @@
 {{- $rackImage = $image }}
 {{- /* The rack boots the image its CI pools run: on a stacked rack that is the
 stacked build, which every release rebuilds, while the standalone build is
-carried between releases and can predate the guest's sandbox boot guard. */}}
-{{- if and .Values.rackFleet.enabled (dig "stackedImages" false (.Values.rackFleet.runners | default dict)) }}
+carried between releases and can predate the guest's sandbox boot guard. The
+pools run it whenever the rack's runners do, also in an env that borrows the
+hosts (`tuist.rackCatalogPools`), and so do sandboxes: a stacked clone writes
+only its overlay on the encrypted store and reads the base from Tart's cache. */}}
+{{- $rackRunners := .Values.rackFleet.runners | default dict }}
+{{- if and (dig "enabled" false $rackRunners) (dig "stackedImages" false $rackRunners) }}
 {{- with include "tuist.macosRunnerStackedImage" (dict "root" . "xcodeVersion" $defaultKey) }}
 {{- $rackImage = . }}
 {{- end }}
@@ -25,7 +29,8 @@ The rack serves every `tuist.macosSandboxXcodeVersions` entry, from the images
 its CI pools run; the rented fleet only the default.
 */}}
 {{- $xcodeVersions := include "tuist.macosSandboxXcodeVersions" . | fromJsonArray }}
-{{- $stackedRack := and (not .Values.sandboxes.macos.image) .Values.rackFleet.enabled (dig "stackedImages" false (.Values.rackFleet.runners | default dict)) }}
+{{- $rackRunners := .Values.rackFleet.runners | default dict }}
+{{- $stackedRack := and (not .Values.sandboxes.macos.image) (dig "enabled" false $rackRunners) (dig "stackedImages" false $rackRunners) }}
 {{- $templateName := .Values.sandboxes.macos.templateName }}
 {{- $runnersTemplates := list (dict "template" $templateName "image" $image) }}
 {{- $rackTemplates := list (dict "template" $templateName "image" $rackImage) }}

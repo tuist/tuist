@@ -2168,7 +2168,7 @@ the golden budget, which has to hold them all.
 {{- if $macos.image -}}
 {{- fail "sandboxes.macos.bundles needs the catalog images: leave sandboxes.macos.image empty" -}}
 {{- end -}}
-{{- if not (and $.Values.rackFleet.enabled (dig "stackedImages" false ($.Values.rackFleet.runners | default dict))) -}}
+{{- if not (and (dig "enabled" false ($.Values.rackFleet.runners | default dict)) (dig "stackedImages" false ($.Values.rackFleet.runners | default dict))) -}}
 {{- fail "sandboxes.macos.bundles needs a rack running stacked images (rackFleet.runners.stackedImages)" -}}
 {{- end -}}
 {{- range $rendered -}}
