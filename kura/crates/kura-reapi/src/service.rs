@@ -2119,6 +2119,7 @@ impl ActionCache for ReapiService {
                         tracing::info!(
                             namespace_id,
                             key,
+                            region = %self.state.config.region,
                             reason = "no_entry",
                             "module lookup missed"
                         );
@@ -2209,6 +2210,7 @@ impl ActionCache for ReapiService {
                 tracing::info!(
                     namespace_id,
                     key,
+                    region = %self.state.config.region,
                     reason = "output_evicted",
                     missing,
                     backfill,
@@ -9266,7 +9268,7 @@ mod tests {
                 .finish(),
         );
 
-        let context = test_context(|_| {}).await;
+        let context = test_context(|config| config.region = "ber1-runners".into()).await;
         let service = ReapiService::new(context.state.clone());
         let lookup = |action_hash: [u8; 32], module: bool| {
             let mut request = Request::new(reapi::GetActionResultRequest {
@@ -9355,6 +9357,10 @@ mod tests {
             Some(("output_evicted".to_owned(), "ios".to_owned()))
         );
         assert_eq!(reason_for(quiet_action), None, "{logged}");
+        assert_eq!(misses.len(), 2, "{logged}");
+        for line in &misses {
+            assert_eq!(line["region"], "ber1-runners", "{line}");
+        }
         let evicted_line = misses
             .iter()
             .find(|line| line["key"] == evicted_key.as_str())
