@@ -771,7 +771,7 @@ func goldenNodeLabel(vmName string) (string, bool) {
 // restarts and GC evictions without any shared in-memory state to keep
 // consistent.
 func GoldenNodeLabels(ctx context.Context, t *tart.Client) (map[string]string, error) {
-	vms, err := t.List(ctx)
+	vms, err := t.ListLocal(ctx)
 	if err != nil {
 		return nil, err
 	}

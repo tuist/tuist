@@ -428,7 +428,7 @@ func (p *Prewarmer) stageImages(pools []runnerPoolSpec, upcoming upcomingImages,
 
 // heldGoldens names the golden bases on this host's disk.
 func (r *Reconciler) heldGoldens(ctx context.Context) (map[string]struct{}, error) {
-	vms, err := r.Tart.List(ctx)
+	vms, err := r.Tart.ListLocal(ctx)
 	if err != nil {
 		return nil, err
 	}

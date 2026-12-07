@@ -176,7 +176,7 @@ func (t *TartRuntime) admitDisk(ctx context.Context, c *tart.Client, memoryMB in
 	if err != nil {
 		return err
 	}
-	vms, err := c.List(ctx)
+	vms, err := c.ListLocal(ctx)
 	if err != nil {
 		return err
 	}

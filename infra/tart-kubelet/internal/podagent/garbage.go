@@ -329,7 +329,7 @@ func (c *Collector) reclaimGoldensUnderDiskPressure(ctx context.Context, expecte
 	// loop just deleted unreferenced goldens + OCI entries, so a stale list
 	// would count already-deleted goldens toward `total` (their re-delete
 	// fails without advancing `reaped`) and could delete the last real base.
-	vms, err := c.Tart.List(ctx)
+	vms, err := c.Tart.ListLocal(ctx)
 	if err != nil {
 		logger.Error(err, "re-list tart entries for golden disk-pressure reclaim")
 		return

@@ -882,7 +882,7 @@ const hostDiskPressureFreePercent = 10.0
 // — one bad guest shouldn't blind the others. A List error propagates so
 // the maintainer keeps the previous condition instead of flapping.
 func diskPressureFromGuests(ctx context.Context, tartClient *tart.Client, threshold int) (bool, string, error) {
-	vms, err := tartClient.List(ctx)
+	vms, err := tartClient.ListLocal(ctx)
 	if err != nil {
 		return false, "", err
 	}
@@ -946,7 +946,7 @@ func recoverState(
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	vms, err := tartClient.List(ctx)
+	vms, err := tartClient.ListLocal(ctx)
 	if err != nil {
 		return err
 	}

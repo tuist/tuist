@@ -420,7 +420,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		if err = m.Load(ctx); err != nil {
 			return err
 		}
-		vms, err := c.List(ctx)
+		vms, err := c.ListLocal(ctx)
 		if err != nil {
 			return err
 		}

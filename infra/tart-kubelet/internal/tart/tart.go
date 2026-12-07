@@ -803,9 +803,22 @@ func (c *Client) Get(ctx context.Context, name string) (*VM, error) {
 
 // List returns every VM Tart knows about on this host.
 func (c *Client) List(ctx context.Context) ([]VM, error) {
+	return c.list(ctx, "list", "--format", "json")
+}
+
+// ListLocal is List without the OCI cache. Prefer it on paths that run often:
+// listing a cached plain-ASIF image (the macOS 27 Xcode bases) runs `diskutil
+// image info` on it, and on macOS 27 every such call leaks a few APFS
+// containers of kernel wired memory, which took the image builders to 94%
+// wired and broke their VMs.
+func (c *Client) ListLocal(ctx context.Context) ([]VM, error) {
+	return c.list(ctx, "list", "--source", "local", "--format", "json")
+}
+
+func (c *Client) list(ctx context.Context, args ...string) ([]VM, error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	out, err := c.run(ctx, c.Binary, "list", "--format", "json")
+	out, err := c.run(ctx, c.Binary, args...)
 	if err != nil {
 		return nil, err
 	}
