@@ -118,8 +118,12 @@ done < <(find /Library/Preferences /Users/runner/Library/Preferences /private/va
 # them through runner's BTM agent; with it disabled the daemon logs that the
 # connection failed and posts nothing, while login items still load. Turning
 # the sender off in notification settings did not stop them (macOS 27).
-launchctl disable "gui/$runner_uid/com.apple.backgroundtaskmanagement.agent"
-launchctl bootout "gui/$runner_uid/com.apple.backgroundtaskmanagement.agent" 2>/dev/null || true
+# From the build's SSH session the gui domain refuses the disable (125:
+# Domain does not support specified action); enter runner's session first.
+btm_agent="gui/$runner_uid/com.apple.backgroundtaskmanagement.agent"
+launchctl asuser "$runner_uid" launchctl disable "$btm_agent" ||
+  echo 'WARNING: could not disable the background-item notification agent; the post-reboot check decides'
+launchctl asuser "$runner_uid" launchctl bootout "$btm_agent" 2>/dev/null || true
 
 # Drop the notices already posted, with usernoted stopped so it cannot keep
 # them in memory and write them back.
