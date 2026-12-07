@@ -548,6 +548,14 @@ revision, the sha256 and the key counts per resource. Values pass only through
 live member compacted past the snapshot's revision before the comparison (the
 API server compacts every five minutes): run it again.
 
+The Pod runs on the node's network to reach the live member, so the restored
+etcd listens only on unix sockets in the Pod's emptyDir: a TCP port there
+would let any host-network process on the node read it without the client
+certificate the live member requires. `Mgmt Cluster Tests` runs
+`infra/mise/tasks/k8s/test-etcd-snapshot.sh` on every change to the task: it
+runs the task unchanged against a local etcd and checks both the copy and
+that nothing on the node's network can read the restored etcd.
+
 Store it and remove the local copy:
 
 ```bash

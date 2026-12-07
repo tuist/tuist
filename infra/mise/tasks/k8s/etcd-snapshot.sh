@@ -10,7 +10,13 @@
 #   save      etcdctl snapshot save from the node's etcd member
 #   restore   etcdutl snapshot restore into a new data directory, which also
 #             checks the snapshot's own integrity hash
-#   restored  an etcd serving that directory on 127.0.0.1:12379, no peers
+#   restored  an etcd serving that directory, no peers, on unix sockets in
+#             the Pod's emptyDir rather than TCP: the Pod needs hostNetwork
+#             to reach the live member on the node's 127.0.0.1:2379, and a
+#             TCP port would let any host-network process on the node read
+#             the restored copy without the client certificate the live
+#             member requires
+#             (infra/mise/tasks/k8s/test-etcd-snapshot.sh checks both)
 #   hold      the Cilium agent image the node already runs, for sha256sum
 #             and cat (the etcd image has no shell)
 # Then the restored etcd and the live member must return the same keys,
@@ -37,7 +43,9 @@ tool_image="${TUIST_SNAPSHOT_TOOL_IMAGE:-$(kubectl -n "$ns" get daemonset cilium
 pod="etcd-snapshot-$(date -u +%Y%m%d%H%M%S)"
 pki=/etc/kubernetes/pki/etcd
 live=(etcdctl --endpoints=https://127.0.0.1:2379 --cacert="$pki/ca.crt" --cert="$pki/healthcheck-client.crt" --key="$pki/healthcheck-client.key")
-restored=(etcdctl --endpoints=http://127.0.0.1:12379)
+# etcd takes unix URLs only as host:port, a socket file of that name in its
+# working directory (/backup in the restored container, so also for exec).
+restored=(etcdctl --endpoints=unix://localhost:12379)
 
 cleanup() { kubectl -n "$ns" delete pod "$pod" --ignore-not-found --wait=false >/dev/null || true; }
 trap cleanup EXIT
@@ -70,14 +78,15 @@ spec:
       volumeMounts: [{name: certs, mountPath: $pki, readOnly: true}, {name: backup, mountPath: /backup}]
     - name: restore
       image: $etcd_image
-      command: [etcdutl, snapshot, restore, /backup/snapshot.db, --data-dir=/backup/restored, --name=verify, --initial-cluster=verify=http://127.0.0.1:12380, --initial-advertise-peer-urls=http://127.0.0.1:12380]
+      command: [etcdutl, snapshot, restore, /backup/snapshot.db, --data-dir=/backup/restored, --name=verify, --initial-cluster=verify=unix://localhost:12380, --initial-advertise-peer-urls=unix://localhost:12380]
       volumeMounts: [{name: backup, mountPath: /backup}]
   containers:
     - name: restored
       image: $etcd_image
-      command: [etcd, --data-dir=/backup/restored, --name=verify, --listen-client-urls=http://127.0.0.1:12379, --advertise-client-urls=http://127.0.0.1:12379, --listen-peer-urls=http://127.0.0.1:12380, --initial-advertise-peer-urls=http://127.0.0.1:12380, --initial-cluster=verify=http://127.0.0.1:12380]
+      workingDir: /backup
+      command: [etcd, --data-dir=/backup/restored, --name=verify, --listen-client-urls=unix://localhost:12379, --advertise-client-urls=unix://localhost:12379, --listen-peer-urls=unix://localhost:12380, --initial-advertise-peer-urls=unix://localhost:12380, --initial-cluster=verify=unix://localhost:12380]
       readinessProbe:
-        exec: {command: [etcdctl, --endpoints=http://127.0.0.1:12379, endpoint, health]}
+        exec: {command: [etcdctl, --endpoints=unix://localhost:12379, endpoint, health]}
         periodSeconds: 2
       volumeMounts: [{name: backup, mountPath: /backup}]
     - name: hold
