@@ -166,17 +166,13 @@ runs:
         tar -czf "$workdir/release.tar.gz" -C "$RELEASE_DIR" .
         tarball_digest="sha256:$(shasum -a 256 "$workdir/release.tar.gz" | awk '{ print $1 }')"
         release_ref="${RELEASE_REPOSITORY}:sha-${REVISION:0:12}"
-        push_ref="$release_ref"
-        if [ -n "$INPUTS_KEY" ]; then
-          push_ref="${release_ref},inputs-${INPUTS_KEY}"
-        fi
         echo "$REGISTRY_TOKEN" | oras login ghcr.io --username "$REGISTRY_USERNAME" --password-stdin
         cd "$workdir"
         # GHCR occasionally resets the connection mid-upload. Pushing the same
         # tarball to the same tag again is safe, so retry before failing the
         # whole production cascade.
         for attempt in 1 2 3; do
-          if push_output="$(oras push "$push_ref" \
+          if push_output="$(oras push "$release_ref" \
             --artifact-type application/vnd.tuist.xcresult-processor-release.v1 \
             --annotation "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --annotation "org.opencontainers.image.revision=${REVISION}" \
@@ -192,6 +188,11 @@ runs:
           sleep "$delay"
         done
         release_digest="$(jq -r '.digest' <<<"$push_output")"
+        # A separate tag: given `sha-...,inputs-...`, `oras push` tagged only
+        # the inputs tag, and manual redeploys resolve the commit's tag.
+        if [ -n "$INPUTS_KEY" ]; then
+          oras tag "${release_ref}" "inputs-${INPUTS_KEY}"
+        fi
         {
           echo "release_ref=$release_ref"
           echo "release_digest=$release_digest"
