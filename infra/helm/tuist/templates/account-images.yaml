@@ -1,5 +1,5 @@
 {{- if .Values.accountImages.enabled }}
-{{- if and .Values.accountImages.builderImage (not (regexMatch "^ghcr\\.io/tuist/sandbox-image@sha256:[0-9a-f]{64}$" .Values.accountImages.builderImage)) }}
+{{- if and .Values.accountImages.builderImage (not (regexMatch "^ghcr\\.io/tuist/tuist-sandbox-template@sha256:[0-9a-f]{64}$" .Values.accountImages.builderImage)) }}
 {{- fail "accountImages.builderImage must pin the trusted imagebuild image by SHA-256 digest" }}
 {{- end }}
 apiVersion: v1

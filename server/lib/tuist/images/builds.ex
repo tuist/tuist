@@ -25,7 +25,7 @@ defmodule Tuist.Images.Builds do
   def request(%Account{} = account, id) do
     with {:ok, _} <- Images.get(account, id),
          builder when is_binary(builder) <- Environment.account_image_builder(),
-         true <- Regex.match?(~r/\Aghcr\.io\/tuist\/sandbox-image@sha256:[0-9a-f]{64}\z/, builder) do
+         true <- Regex.match?(~r/\Aghcr\.io\/tuist\/tuist-sandbox-template@sha256:[0-9a-f]{64}\z/, builder) do
       Repo.transaction(fn ->
         Repo.one!(from a in Account, where: a.id == ^account.id, lock: "FOR UPDATE")
 

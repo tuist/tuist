@@ -12,7 +12,7 @@ defmodule Tuist.Images.BuildsTest do
   alias Tuist.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
-  @builder "ghcr.io/tuist/sandbox-image@sha256:#{String.duplicate("b", 64)}"
+  @builder "ghcr.io/tuist/tuist-sandbox-template@sha256:#{String.duplicate("b", 64)}"
   @source "docker.io/library/ubuntu@sha256:#{String.duplicate("a", 64)}"
 
   setup do

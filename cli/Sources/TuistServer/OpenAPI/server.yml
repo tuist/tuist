@@ -378,7 +378,7 @@ components:
           x-struct:
           x-validate:
         git_dirty:
-          description: "Whether the checkout had uncommitted changes. The run's coverage and evidence count like any other run's, for the files' contents it ran (their working-tree blobs)."
+          description: "Whether the checkout had uncommitted changes. A dirty run measured code that is not the commit's, so its coverage stays with the run and never joins the commit's."
           type: boolean
           x-struct:
           x-validate:
@@ -1124,12 +1124,12 @@ components:
           x-validate:
       required:
         - page
-        - total_pages
-        - page_size
         - total_count
-        - end_at
+        - page_size
+        - total_pages
         - has_next_page
         - has_previous_page
+        - end_at
       title: PulsePagination
       type: object
       x-struct:
@@ -1298,11 +1298,6 @@ components:
                 type: string
                 x-struct:
                 x-validate:
-              git_dirty:
-                description: "Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's."
-                type: boolean
-                x-struct:
-                x-validate:
               ran_at:
                 format: date-time
                 nullable: true
@@ -1314,7 +1309,7 @@ components:
                 x-struct:
                 x-validate:
               status:
-                description: '`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. More values can be added.'
+                description: "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
                 type: string
                 x-struct:
                 x-validate:
@@ -3043,11 +3038,6 @@ components:
           type: string
           x-struct:
           x-validate:
-        git_dirty:
-          description: "Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's."
-          type: boolean
-          x-struct:
-          x-validate:
         ran_at:
           format: date-time
           nullable: true
@@ -3059,7 +3049,7 @@ components:
           x-struct:
           x-validate:
         status:
-          description: '`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. More values can be added.'
+          description: "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
           type: string
           x-struct:
           x-validate:
@@ -4470,6 +4460,25 @@ components:
       type: object
       x-struct:
       x-validate:
+    TestImpactDiffRequired:
+      properties:
+        baseline_sha:
+          description: The baseline to diff the checkout against.
+          type: string
+          x-struct:
+          x-validate:
+        reason:
+          description: '`diff_required`.'
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - reason
+        - baseline_sha
+      title: TestImpactDiffRequired
+      type: object
+      x-struct:
+      x-validate:
     BazelBuildStepDetail:
       properties:
         category:
@@ -4692,7 +4701,7 @@ components:
           x-struct:
           x-validate:
         git_dirty:
-          description: "Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's."
+          description: Whether the run ran from a dirty checkout, whose coverage never joins its commit's.
           type: boolean
           x-struct:
           x-validate:
@@ -5127,7 +5136,7 @@ components:
           x-struct:
           x-validate:
         test_impact_run_id:
-          description: "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it."
+          description: "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests."
           format: uuid
           type: string
           x-struct:
@@ -5793,64 +5802,6 @@ components:
         - c
       title: BuildFileType
       type: string
-      x-struct:
-      x-validate:
-    AccountImage:
-      properties:
-        build_error:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        build_id:
-          format: uuid
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        id:
-          format: uuid
-          type: string
-          x-struct:
-          x-validate:
-        inserted_at:
-          format: date-time
-          type: string
-          x-struct:
-          x-validate:
-        name:
-          type: string
-          x-struct:
-          x-validate:
-        source:
-          type: string
-          x-struct:
-          x-validate:
-        state:
-          description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
-          type: string
-          x-struct:
-          x-validate:
-        target_platform:
-          description: Requested build platform, currently linux/amd64.
-          type: string
-          x-struct:
-          x-validate:
-        updated_at:
-          format: date-time
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - id
-        - name
-        - source
-        - target_platform
-        - state
-        - inserted_at
-        - updated_at
-      title: AccountImage
-      type: object
       x-struct:
       x-validate:
     StressPlan:
@@ -6892,11 +6843,6 @@ components:
                 type: boolean
                 x-struct:
                 x-validate:
-              uncommitted:
-                description: "Whether the change was uncommitted: the run's checkout had it in its working tree, matched by its working-tree blob like a committed change."
-                type: boolean
-                x-struct:
-                x-validate:
             required:
               - path
               - status
@@ -7362,8 +7308,8 @@ components:
         - id
         - unit
         - value
-        - points
         - previous_value
+        - points
       title: PulseWidget
       type: object
       x-struct:
@@ -7681,12 +7627,12 @@ components:
               x-validate:
           required:
             - page
-            - total_pages
-            - page_size
             - total_count
-            - end_at
+            - page_size
+            - total_pages
             - has_next_page
             - has_previous_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -8419,15 +8365,15 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - queue_ms
-              - execution_ms
-              - execution_path
               - mnemonic
-              - status_code
-              - cached_result
+              - queue_ms
               - queued_at
               - input_fetch_ms
+              - execution_ms
               - output_upload_ms
+              - execution_path
+              - cached_result
+              - status_code
             title: BazelRemoteAction
             type: object
             x-struct:
@@ -10834,15 +10780,15 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - queue_ms
-        - execution_ms
-        - execution_path
         - mnemonic
-        - status_code
-        - cached_result
+        - queue_ms
         - queued_at
         - input_fetch_ms
+        - execution_ms
         - output_upload_ms
+        - execution_path
+        - cached_result
+        - status_code
       title: BazelRemoteAction
       type: object
       x-struct:
@@ -11991,8 +11937,8 @@ components:
         - release
         - environment
         - account_handle
-        - trace_id
         - event_id
+        - trace_id
       title: PulseErrorEvent
       type: object
       x-struct:
@@ -15163,8 +15109,8 @@ components:
               - release
               - environment
               - account_handle
-              - trace_id
               - event_id
+              - trace_id
             title: PulseErrorEvent
             type: object
             x-struct:
@@ -15352,12 +15298,12 @@ components:
               x-validate:
           required:
             - page
-            - total_pages
-            - page_size
             - total_count
-            - end_at
+            - page_size
+            - total_pages
             - has_next_page
             - has_previous_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -16817,7 +16763,7 @@ components:
               x-struct:
               x-validate:
             gap_reasons:
-              description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
+              description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
               items:
                 type: string
                 x-struct:
@@ -16826,7 +16772,7 @@ components:
               x-struct:
               x-validate:
             kind:
-              description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
+              description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
               enum:
                 - measured
                 - reported
@@ -17313,11 +17259,6 @@ components:
           type: boolean
           x-struct:
           x-validate:
-        uncommitted:
-          description: "Whether the change was uncommitted: the run's checkout had it in its working tree, matched by its working-tree blob like a committed change."
-          type: boolean
-          x-struct:
-          x-validate:
       required:
         - path
         - status
@@ -17752,8 +17693,8 @@ components:
               - id
               - unit
               - value
-              - points
               - previous_value
+              - points
             title: PulseWidget
             type: object
             x-struct:
@@ -17845,7 +17786,7 @@ components:
           x-struct:
           x-validate:
         reason:
-          description: "Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `commit_files_pending`, `commit_files_unavailable`, `tracked_file_changed`, or, on runs recorded before dirty checkouts were selected, `dirty_checkout`."
+          description: "Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `tracked_file_changed`, or `dirty_checkout`."
           type: string
           x-struct:
           x-validate:
@@ -18410,7 +18351,7 @@ components:
               x-struct:
               x-validate:
             gap_reasons:
-              description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
+              description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
               items:
                 type: string
                 x-struct:
@@ -18419,7 +18360,7 @@ components:
               x-struct:
               x-validate:
             kind:
-              description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
+              description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
               enum:
                 - measured
                 - reported
@@ -19404,45 +19345,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - cached_result
-        - errors
-        - working_directory
-        - arguments
-        - stdout_truncated
-        - timestamps
-        - queued_at
-        - status_code
-        - output_count
-        - execution_ms
-        - input_fetch_ms
-        - execution_path
-        - environment
-        - platform
-        - sandbox_id
-        - stderr
-        - timeout_ms
-        - output_paths
-        - status_message
-        - exit_code
-        - arguments_truncated
-        - output_upload_ms
-        - target
-        - stdout
-        - tool_name
-        - memory_gb
-        - mnemonic
         - invocation_id
-        - id
-        - action_digest
-        - configuration_id
-        - worker
-        - stderr_truncated
-        - tool_version
-        - stderr_size_bytes
+        - output_upload_ms
         - queue_ms
-        - stdout_size_bytes
-        - duration_ms
+        - errors
+        - input_fetch_ms
+        - configuration_id
+        - cached_result
+        - queued_at
+        - worker
+        - working_directory
+        - environment
+        - action_digest
+        - arguments
+        - platform
+        - output_count
+        - timeout_ms
+        - tool_version
+        - stderr
+        - mnemonic
+        - stdout_truncated
+        - output_paths
+        - tool_name
+        - sandbox_id
+        - exit_code
+        - target
+        - timestamps
+        - stdout
+        - stderr_truncated
+        - stderr_size_bytes
         - do_not_cache
+        - id
+        - execution_ms
+        - status_message
+        - stdout_size_bytes
+        - status_code
+        - duration_ms
+        - memory_gb
+        - execution_path
+        - arguments_truncated
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -19483,7 +19424,7 @@ components:
           x-struct:
           x-validate:
         gap_reasons:
-          description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
+          description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
           items:
             type: string
             x-struct:
@@ -19492,7 +19433,7 @@ components:
           x-struct:
           x-validate:
         kind:
-          description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
+          description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
           enum:
             - measured
             - reported
@@ -23071,7 +23012,7 @@ components:
                 x-struct:
                 x-validate:
               dirty:
-                description: "Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them, marked as uncommitted. Absent from older clients, which don't tell."
+                description: "Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell."
                 type: boolean
                 x-struct:
                 x-validate:
@@ -23114,12 +23055,12 @@ components:
           x-validate:
         dirty:
           default: false
-          description: "Whether the checkout had uncommitted changes. Selection applies as on a clean checkout: evidence is matched by blob, so the `changed_files` marked `dirty`, with their working-tree blobs, are decided like committed ones, tracked files included. The diff is kept with the run rather than as the commit's, and so are the files marked `dirty`."
+          description: "Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run."
           type: boolean
           x-struct:
           x-validate:
         fallback_reason:
-          description: "The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules. With `resolve_baseline`, why the client couldn't store the checked-out commit's files (`commit_files_pending` while they're being written, `commit_files_unavailable` when the upload failed or there's no remote URL): the reason recorded when the server finds a baseline but can't diff the stored files."
+          description: "The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules."
           type: string
           x-struct:
           x-validate:
@@ -23206,7 +23147,7 @@ components:
           x-struct:
           x-validate:
         resolve_baseline:
-          description: "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`: a dirty checkout sends its `uncommitted_files`, which the server lays over that diff (a client without them sends its uncommitted changes as `changed_files` marked `dirty`). When either commit's files aren't stored, the run falls back, with `fallback_reason` or `diff_unavailable`."
+          description: "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff."
           type: boolean
           x-struct:
           x-validate:
@@ -23221,39 +23162,6 @@ components:
           description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
           items:
             type: string
-            x-struct:
-            x-validate:
-          type: array
-          x-struct:
-          x-validate:
-        uncommitted_files:
-          description: 'Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.'
-          items:
-            properties:
-              blob:
-                description: The working tree's blob, empty or absent when deleted.
-                type: string
-                x-struct:
-                x-validate:
-              head_blob:
-                description: The checked-out commit's blob of the path, empty or absent when the working tree added it.
-                type: string
-                x-struct:
-                x-validate:
-              path:
-                description: The repository-relative path.
-                type: string
-                x-struct:
-                x-validate:
-              status:
-                description: The change against the checked-out commit (`A`, `M`, `D`, `T`).
-                type: string
-                x-struct:
-                x-validate:
-            required:
-              - path
-              - status
-            type: object
             x-struct:
             x-validate:
           type: array
@@ -26676,191 +26584,6 @@ paths:
       summary: Create a sandbox.
       tags:
         - Sandboxes
-  /api/accounts/{account_handle}/images/{image_id}:
-    delete:
-      callbacks: {}
-      operationId: deleteAccountImage
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: ''
-          in: path
-          name: image_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '204':
-          description: Image registration deleted
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Image not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Build is still active
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You've made too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: Delete an account image source registration.
-      tags:
-        - Images
-    get:
-      callbacks: {}
-      operationId: getAccountImage
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: ''
-          in: path
-          name: image_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  build_error:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  build_id:
-                    format: uuid
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  id:
-                    format: uuid
-                    type: string
-                    x-struct:
-                    x-validate:
-                  inserted_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  name:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  source:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  state:
-                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  target_platform:
-                    description: Requested build platform, currently linux/amd64.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - id
-                  - name
-                  - source
-                  - target_platform
-                  - state
-                  - inserted_at
-                  - updated_at
-                title: AccountImage
-                type: object
-                x-struct:
-                x-validate:
-          description: Image registration
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Image not found
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You've made too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: Get an account image source registration.
-      tags:
-        - Images
   /api/cache/endpoints:
     get:
       callbacks: {}
@@ -29591,7 +29314,7 @@ paths:
                   x-struct:
                   x-validate:
                 git_dirty:
-                  description: "Whether the checkout had uncommitted changes. The run's coverage and evidence count like any other run's, for the files' contents it ran (their working-tree blobs)."
+                  description: "Whether the checkout had uncommitted changes. A dirty run measured code that is not the commit's, so its coverage stays with the run and never joins the commit's."
                   type: boolean
                   x-struct:
                   x-validate:
@@ -32208,273 +31931,6 @@ paths:
       summary: List previews.
       tags:
         - Previews
-  /api/accounts/{account_handle}/images:
-    get:
-      callbacks: {}
-      description: Account administrators only. At most 20 registrations per account.
-      operationId: listAccountImages
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  images:
-                    items:
-                      properties:
-                        build_error:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        build_id:
-                          format: uuid
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        id:
-                          format: uuid
-                          type: string
-                          x-struct:
-                          x-validate:
-                        inserted_at:
-                          format: date-time
-                          type: string
-                          x-struct:
-                          x-validate:
-                        name:
-                          type: string
-                          x-struct:
-                          x-validate:
-                        source:
-                          type: string
-                          x-struct:
-                          x-validate:
-                        state:
-                          description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
-                          type: string
-                          x-struct:
-                          x-validate:
-                        target_platform:
-                          description: Requested build platform, currently linux/amd64.
-                          type: string
-                          x-struct:
-                          x-validate:
-                        updated_at:
-                          format: date-time
-                          type: string
-                          x-struct:
-                          x-validate:
-                      required:
-                        - id
-                        - name
-                        - source
-                        - target_platform
-                        - state
-                        - inserted_at
-                        - updated_at
-                      title: AccountImage
-                      type: object
-                      x-struct:
-                      x-validate:
-                    type: array
-                    x-struct:
-                    x-validate:
-                required:
-                  - images
-                type: object
-                x-struct:
-                x-validate:
-          description: Image registrations
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Forbidden
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You've made too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: List account image source registrations.
-      tags:
-        - Images
-    post:
-      callbacks: {}
-      description: Account administrators only. Saves an immutable source for a future image build; does not start a build. Only fully qualified docker.io and ghcr.io references with a lowercase SHA-256 digest are accepted. Use docker.io/library/ubuntu@sha256:… for an official Docker Hub image. Sources must be anonymously pullable; registration does not verify access or compatibility. Repeating the same name and source returns the same registration. A name cannot be repointed to a different source.
-      operationId: registerAccountImage
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              additionalProperties: false
-              properties:
-                name:
-                  maxLength: 32
-                  type: string
-                  x-struct:
-                  x-validate:
-                source:
-                  maxLength: 512
-                  type: string
-                  x-struct:
-                  x-validate:
-                target_platform:
-                  default: linux/amd64
-                  enum:
-                    - linux/amd64
-                  type: string
-                  x-struct:
-                  x-validate:
-              required:
-                - name
-                - source
-              type: object
-              x-struct:
-              x-validate:
-        description: Image source
-        required: false
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                properties:
-                  build_error:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  build_id:
-                    format: uuid
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  id:
-                    format: uuid
-                    type: string
-                    x-struct:
-                    x-validate:
-                  inserted_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  name:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  source:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  state:
-                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  target_platform:
-                    description: Requested build platform, currently linux/amd64.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - id
-                  - name
-                  - source
-                  - target_platform
-                  - state
-                  - inserted_at
-                  - updated_at
-                title: AccountImage
-                type: object
-                x-struct:
-                x-validate:
-          description: Image registration (also returned on replay)
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Malformed fields
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Forbidden
-        '422':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Invalid source, name conflict or image limit reached
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You've made too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: Register a digest-pinned OCI image source.
-      tags:
-        - Images
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}:
     delete:
       callbacks: {}
@@ -34459,8 +33915,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - points
                         - previous_value
+                        - points
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -43022,8 +42478,8 @@ paths:
                         - release
                         - environment
                         - account_handle
-                        - trace_id
                         - event_id
+                        - trace_id
                       title: PulseErrorEvent
                       type: object
                       x-struct:
@@ -43211,12 +42667,12 @@ paths:
                         x-validate:
                     required:
                       - page
-                      - total_pages
-                      - page_size
                       - total_count
-                      - end_at
+                      - page_size
+                      - total_pages
                       - has_next_page
                       - has_previous_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -45797,45 +45253,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - cached_result
-                  - errors
-                  - working_directory
-                  - arguments
-                  - stdout_truncated
-                  - timestamps
-                  - queued_at
-                  - status_code
-                  - output_count
-                  - execution_ms
-                  - input_fetch_ms
-                  - execution_path
-                  - environment
-                  - platform
-                  - sandbox_id
-                  - stderr
-                  - timeout_ms
-                  - output_paths
-                  - status_message
-                  - exit_code
-                  - arguments_truncated
-                  - output_upload_ms
-                  - target
-                  - stdout
-                  - tool_name
-                  - memory_gb
-                  - mnemonic
                   - invocation_id
-                  - id
-                  - action_digest
-                  - configuration_id
-                  - worker
-                  - stderr_truncated
-                  - tool_version
-                  - stderr_size_bytes
+                  - output_upload_ms
                   - queue_ms
-                  - stdout_size_bytes
-                  - duration_ms
+                  - errors
+                  - input_fetch_ms
+                  - configuration_id
+                  - cached_result
+                  - queued_at
+                  - worker
+                  - working_directory
+                  - environment
+                  - action_digest
+                  - arguments
+                  - platform
+                  - output_count
+                  - timeout_ms
+                  - tool_version
+                  - stderr
+                  - mnemonic
+                  - stdout_truncated
+                  - output_paths
+                  - tool_name
+                  - sandbox_id
+                  - exit_code
+                  - target
+                  - timestamps
+                  - stdout
+                  - stderr_truncated
+                  - stderr_size_bytes
                   - do_not_cache
+                  - id
+                  - execution_ms
+                  - status_message
+                  - stdout_size_bytes
+                  - status_code
+                  - duration_ms
+                  - memory_gb
+                  - execution_path
+                  - arguments_truncated
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -47420,139 +46876,6 @@ paths:
       summary: List attachments for a test case run.
       tags:
         - Tests
-  /api/accounts/{account_handle}/images/{image_id}/build:
-    post:
-      callbacks: {}
-      description: Queues one isolated anonymous pull and conversion. Replays return the same build; only one build per registration and one active build per account are allowed. Converted artifacts expire after seven days and cannot yet be selected by a runtime. Builds must be enabled by the deployment.
-      operationId: buildAccountImage
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: ''
-          in: path
-          name: image_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '202':
-          content:
-            application/json:
-              schema:
-                properties:
-                  build_error:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  build_id:
-                    format: uuid
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  id:
-                    format: uuid
-                    type: string
-                    x-struct:
-                    x-validate:
-                  inserted_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  name:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  source:
-                    type: string
-                    x-struct:
-                    x-validate:
-                  state:
-                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  target_platform:
-                    description: Requested build platform, currently linux/amd64.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - id
-                  - name
-                  - source
-                  - target_platform
-                  - state
-                  - inserted_at
-                  - updated_at
-                title: AccountImage
-                type: object
-                x-struct:
-                x-validate:
-          description: Current image build
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Image not found
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: An account build is already active
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You've made too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Image builds are disabled
-      summary: Convert an account image source.
-      tags:
-        - Images
   /api/projects/{account_handle}/{project_handle}/bazel/invocations/{invocation_id}/remote-actions:
     get:
       callbacks: {}
@@ -47747,15 +47070,15 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - queue_ms
-                        - execution_ms
-                        - execution_path
                         - mnemonic
-                        - status_code
-                        - cached_result
+                        - queue_ms
                         - queued_at
                         - input_fetch_ms
+                        - execution_ms
                         - output_upload_ms
+                        - execution_path
+                        - cached_result
+                        - status_code
                       title: BazelRemoteAction
                       type: object
                       x-struct:
@@ -53116,12 +52439,12 @@ paths:
                         x-validate:
                     required:
                       - page
-                      - total_pages
-                      - page_size
                       - total_count
-                      - end_at
+                      - page_size
+                      - total_pages
                       - has_next_page
                       - has_previous_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -56839,7 +56162,7 @@ paths:
                         x-struct:
                         x-validate:
                       gap_reasons:
-                        description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
+                        description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
                         items:
                           type: string
                           x-struct:
@@ -56848,7 +56171,7 @@ paths:
                         x-struct:
                         x-validate:
                       kind:
-                        description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
+                        description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
                         enum:
                           - measured
                           - reported
@@ -57440,7 +56763,7 @@ paths:
                         x-struct:
                         x-validate:
                       git_dirty:
-                        description: "Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's."
+                        description: Whether the run ran from a dirty checkout, whose coverage never joins its commit's.
                         type: boolean
                         x-struct:
                         x-validate:
@@ -58071,7 +57394,7 @@ paths:
   /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files:
     get:
       callbacks: {}
-      description: The files coverage-based selection compared against its baseline, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back, and whether it was an uncommitted change of a dirty checkout. Empty when the run had no baseline or its diff expired.
+      description: "The files coverage-based selection compared against its baseline, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back. Empty when the run had no baseline, ran from a dirty checkout whose client didn't mark its uncommitted changes, or its diff expired. For a dirty checkout, only its uncommitted changes are listed."
       operationId: listTestRunSelectiveTestingChangedFiles
       parameters:
         - description: The handle of the account.
@@ -58164,11 +57487,6 @@ paths:
                           x-validate:
                         tracked:
                           description: Whether it's a tracked file, such as a dependency pin or build setting, whose change makes selection fall back.
-                          type: boolean
-                          x-struct:
-                          x-validate:
-                        uncommitted:
-                          description: "Whether the change was uncommitted: the run's checkout had it in its working tree, matched by its working-tree blob like a committed change."
                           type: boolean
                           x-struct:
                           x-validate:
@@ -58553,7 +57871,7 @@ paths:
   /api/projects/{account_handle}/{project_handle}/tests/coverage/runs:
     get:
       callbacks: {}
-      description: One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Each run says whether its checkout had uncommitted changes (`git_dirty`); such runs count like any other.
+      description: "One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's."
       operationId: listCoverageRuns
       parameters:
         - description: The handle of the account.
@@ -58685,11 +58003,6 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
-                        git_dirty:
-                          description: "Whether the run's checkout had uncommitted changes. Its coverage counts toward its commit like any other run's."
-                          type: boolean
-                          x-struct:
-                          x-validate:
                         ran_at:
                           format: date-time
                           nullable: true
@@ -58701,7 +58014,7 @@ paths:
                           x-struct:
                           x-validate:
                         status:
-                          description: '`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. More values can be added.'
+                          description: "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
                           type: string
                           x-struct:
                           x-validate:
@@ -61612,7 +60925,7 @@ paths:
                   x-struct:
                   x-validate:
                 test_impact_run_id:
-                  description: "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it."
+                  description: "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests."
                   format: uuid
                   type: string
                   x-struct:
@@ -61686,12 +60999,6 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: The impact run `test_impact_run_id` names can't be read yet; retry after `Retry-After` seconds
       summary: Create a shard plan.
       tags:
         - Shards
@@ -64393,7 +63700,7 @@ paths:
                         x-struct:
                         x-validate:
                       dirty:
-                        description: "Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them, marked as uncommitted. Absent from older clients, which don't tell."
+                        description: "Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell."
                         type: boolean
                         x-struct:
                         x-validate:
@@ -64436,12 +63743,12 @@ paths:
                   x-validate:
                 dirty:
                   default: false
-                  description: "Whether the checkout had uncommitted changes. Selection applies as on a clean checkout: evidence is matched by blob, so the `changed_files` marked `dirty`, with their working-tree blobs, are decided like committed ones, tracked files included. The diff is kept with the run rather than as the commit's, and so are the files marked `dirty`."
+                  description: "Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run."
                   type: boolean
                   x-struct:
                   x-validate:
                 fallback_reason:
-                  description: "The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules. With `resolve_baseline`, why the client couldn't store the checked-out commit's files (`commit_files_pending` while they're being written, `commit_files_unavailable` when the upload failed or there's no remote URL): the reason recorded when the server finds a baseline but can't diff the stored files."
+                  description: "The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules."
                   type: string
                   x-struct:
                   x-validate:
@@ -64528,7 +63835,7 @@ paths:
                   x-struct:
                   x-validate:
                 resolve_baseline:
-                  description: "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`: a dirty checkout sends its `uncommitted_files`, which the server lays over that diff (a client without them sends its uncommitted changes as `changed_files` marked `dirty`). When either commit's files aren't stored, the run falls back, with `fallback_reason` or `diff_unavailable`."
+                  description: "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff."
                   type: boolean
                   x-struct:
                   x-validate:
@@ -64543,39 +63850,6 @@ paths:
                   description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
                   items:
                     type: string
-                    x-struct:
-                    x-validate:
-                  type: array
-                  x-struct:
-                  x-validate:
-                uncommitted_files:
-                  description: 'Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.'
-                  items:
-                    properties:
-                      blob:
-                        description: The working tree's blob, empty or absent when deleted.
-                        type: string
-                        x-struct:
-                        x-validate:
-                      head_blob:
-                        description: The checked-out commit's blob of the path, empty or absent when the working tree added it.
-                        type: string
-                        x-struct:
-                        x-validate:
-                      path:
-                        description: The repository-relative path.
-                        type: string
-                        x-struct:
-                        x-validate:
-                      status:
-                        description: The change against the checked-out commit (`A`, `M`, `D`, `T`).
-                        type: string
-                        x-struct:
-                        x-validate:
-                    required:
-                      - path
-                      - status
-                    type: object
                     x-struct:
                     x-validate:
                   type: array
@@ -64643,6 +63917,29 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: "The project doesn't exist or test impact analysis isn't enabled for it"
+        '409':
+          content:
+            application/json:
+              schema:
+                properties:
+                  baseline_sha:
+                    description: The baseline to diff the checkout against.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  reason:
+                    description: '`diff_required`.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - reason
+                  - baseline_sha
+                title: TestImpactDiffRequired
+                type: object
+                x-struct:
+                x-validate:
+          description: "With `resolve_baseline`, the server can't diff the stored files: send the diff from `baseline_sha`"
         '429':
           content:
             application/json:
@@ -70184,7 +69481,7 @@ paths:
                         x-struct:
                         x-validate:
                       gap_reasons:
-                        description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
+                        description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
                         items:
                           type: string
                           x-struct:
@@ -70193,7 +69490,7 @@ paths:
                         x-struct:
                         x-validate:
                       kind:
-                        description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
+                        description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
                         enum:
                           - measured
                           - reported
@@ -78207,7 +77504,7 @@ paths:
                         x-struct:
                         x-validate:
                       gap_reasons:
-                        description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded` appears only on figures published before runs from a checkout with uncommitted changes counted. Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
+                        description: "Why the figure is a lower bound, empty when it is whole. `dirty_run_excluded`: runs from a checkout with uncommitted changes measured code that isn't the commit's and were left out, either for a scheme only such CI runs measured or for every scheme when only such runs, local or CI, gathered coverage (so nothing is measured). Other values name why skipped tests' coverage couldn't be carried; new values may be added, so treat unknown ones as a generic gap."
                         items:
                           type: string
                           x-struct:
@@ -78216,7 +77513,7 @@ paths:
                         x-struct:
                         x-validate:
                       kind:
-                        description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried or a selective run's skipped tests could not be listed. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
+                        description: "`measured`: the runs skipped nothing. `reported`: every skipped test was carried, so this is what a full run would measure. `partial`: the figure is a lower bound: some skipped tests or files could not be carried, a selective run's skipped tests could not be listed, or a scheme's coverage only came from runs on a dirty checkout, which don't count. `observed`: the runs listed no candidate tests, so what they skipped is unknown."
                         enum:
                           - measured
                           - reported
