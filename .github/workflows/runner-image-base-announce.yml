@@ -2,10 +2,12 @@ name: Announce Runner Image Bases
 
 on:
   workflow_call:
+    secrets:
+      OP_SERVICE_ACCOUNT_TOKEN:
+        required: true
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   announce:
@@ -34,9 +36,21 @@ jobs:
           install_args: "--locked kubectl jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
-      - uses: ./.github/actions/kube-oidc
+      # Canary and production do not trust GitHub OIDC yet, so this loads
+      # the same kubeconfig as runner-image-release.yml's announce job. Its
+      # scoped RBAC in infra/k8s/mgmt/ci-deployers.yaml takes over once
+      # those clusters trust OIDC and this step moves to kube-oidc.
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
-          cluster: tuist-${{ matrix.environment }}
+          version: 2.31.1
+      - name: Load kubeconfig from 1Password
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+        run: |
+          mkdir -p "$(dirname "$KUBECONFIG")"
+          op document get "kubeconfig: tuist-${{ matrix.environment }}" \
+            --vault "tuist-k8s-${{ matrix.environment }}" --output "$KUBECONFIG"
+          chmod 600 "$KUBECONFIG"
       - name: Announce published bases without waiting for runner overlays
         run: |
           set -euo pipefail
