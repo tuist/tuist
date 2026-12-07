@@ -92,7 +92,23 @@ rm -f '/Users/runner/Library/Group Containers/group.com.apple.loginwindow.persis
 while IFS= read -r -d '' plist; do
   plutil -extract MiniBuddyLaunch raw "$plist" >/dev/null 2>&1 || continue
   echo "Clearing MiniBuddyLaunch in $plist"
-  sudo -u "$(stat -f %Su "$plist")" defaults delete "${plist%.plist}" MiniBuddyLaunch
+  owner=$(stat -f %Su "$plist")
+  # defaults cannot address a ByHost file by path ("Domain not found");
+  # use -currentHost for those, and edit the file directly as a fallback.
+  case "$plist" in
+    */ByHost/*)
+      domain=$(basename "$plist" .plist)
+      sudo -u "$owner" -H defaults -currentHost delete "${domain%.*}" MiniBuddyLaunch 2>/dev/null ||
+        /usr/libexec/PlistBuddy -c 'Delete :MiniBuddyLaunch' "$plist" || true
+      ;;
+    *)
+      sudo -u "$owner" -H defaults delete "${plist%.plist}" MiniBuddyLaunch 2>/dev/null ||
+        /usr/libexec/PlistBuddy -c 'Delete :MiniBuddyLaunch' "$plist" || true
+      ;;
+  esac
+  if plutil -extract MiniBuddyLaunch raw "$plist" >/dev/null 2>&1; then
+    echo "WARNING: MiniBuddyLaunch is still set in $plist; the post-reboot check decides"
+  fi
 done < <(find /Library/Preferences /Users/runner/Library/Preferences /private/var/root/Library/Preferences \
   -name '*.plist' -print0 2>/dev/null)
 echo 'Setup Assistant provisioning finished'
