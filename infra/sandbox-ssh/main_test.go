@@ -190,7 +190,7 @@ func fakePTY(t *testing.T, hold bool) string {
 	return listener.Addr().String()
 }
 
-func startGateway(t *testing.T, control http.Handler, keepalive time.Duration) string {
+func startGateway(t *testing.T, control http.Handler, keepalive time.Duration, options ...func(*gateway)) string {
 	t.Helper()
 	server := httptest.NewServer(control)
 	t.Cleanup(server.Close)
@@ -199,6 +199,9 @@ func startGateway(t *testing.T, control http.Handler, keepalive time.Duration) s
 		t.Fatal(err)
 	}
 	g := &gateway{controlURL: server.URL, tokenFile: tokenFile, appURL: "https://tuist.dev", client: server.Client(), keepalive: keepalive, linkPoll: 20 * time.Millisecond}
+	for _, option := range options {
+		option(g)
+	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -530,5 +533,49 @@ func TestMacOSSandboxRunsThroughTheGuestSSHD(t *testing.T) {
 	out, code := run(t, dial(t, addr, "abcd", member), "exit 3", "")
 	if code != 3 || !strings.Contains(out, `guest ran "exit 3" as admin`) {
 		t.Fatalf("code %d, output %q", code, out)
+	}
+}
+
+func TestProxyHeaderGivesTheClientAddress(t *testing.T) {
+	member, stranger := newSigner(t), newSigner(t)
+	v2 := append(append([]byte{}, proxyV2Signature...), 0x21, 0x11, 0, 12, 198, 51, 100, 9, 10, 0, 0, 1, 0xC8, 0x18, 0, 22)
+	for name, header := range map[string][]byte{
+		"v1": []byte("PROXY TCP4 203.0.113.7 10.0.0.1 51000 22\r\n"),
+		"v2": v2,
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls := make(chan map[string]string, 32)
+			addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey()), approve: true, calls: calls}, time.Minute,
+				func(g *gateway) { g.proxyProtocol = true })
+			raw, err := net.Dial("tcp", addr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := raw.Write(header); err != nil {
+				t.Fatal(err)
+			}
+			conn, chans, reqs, err := ssh.NewClientConn(raw, addr, &ssh.ClientConfig{
+				User: "", Auth: []ssh.AuthMethod{ssh.PublicKeys(stranger), ssh.KeyboardInteractive(func(string, string, []string, []bool) ([]string, error) { return nil, nil })},
+				HostKeyCallback: ssh.InsecureIgnoreHostKey(), //nolint:gosec
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, code := run(t, ssh.NewClient(conn, chans, reqs), "whoami", ""); code != 0 {
+				t.Fatalf("code %d", code)
+			}
+			want := map[string]string{"v1": "203.0.113.7", "v2": "198.51.100.9"}[name]
+			for len(calls) > 0 {
+				if call := <-calls; call["operation"] == "link_start" && call["client_ip"] != want {
+					t.Fatalf("link_start from %q, want %q", call["client_ip"], want)
+				}
+			}
+		})
+	}
+
+	// Without the header the load balancer always sends, no session starts.
+	addr := startGateway(t, &fakeControl{known: keyLine(member.PublicKey())}, time.Minute, func(g *gateway) { g.proxyProtocol = true })
+	if _, err := ssh.Dial("tcp", addr, &ssh.ClientConfig{User: "x", Auth: []ssh.AuthMethod{ssh.PublicKeys(member)}, HostKeyCallback: ssh.InsecureIgnoreHostKey(), Timeout: 5 * time.Second}); err == nil { //nolint:gosec
+		t.Fatal("a connection without a PROXY header got in")
 	}
 }

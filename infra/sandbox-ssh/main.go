@@ -57,6 +57,8 @@ type gateway struct {
 	controlURL, tokenFile, appURL string
 	client                        *http.Client
 	keepalive, linkPoll           time.Duration
+	// proxyProtocol: connections start with a PROXY header (PROXY_PROTOCOL=true).
+	proxyProtocol bool
 }
 
 // controlError is a refusal the control endpoint explained.
@@ -91,7 +93,8 @@ type connection struct {
 
 func main() {
 	g := &gateway{controlURL: os.Getenv("CONTROL_URL"), tokenFile: os.Getenv("SERVICE_ACCOUNT_TOKEN_FILE"), appURL: strings.TrimRight(os.Getenv("APP_URL"), "/"),
-		client: &http.Client{Timeout: 2 * time.Minute}, keepalive: keepaliveInterval, linkPoll: 2 * time.Second}
+		client: &http.Client{Timeout: 2 * time.Minute}, keepalive: keepaliveInterval, linkPoll: 2 * time.Second,
+		proxyProtocol: os.Getenv("PROXY_PROTOCOL") == "true"}
 	if _, err := url.Parse(g.controlURL); err != nil || g.controlURL == "" || g.tokenFile == "" {
 		log.Fatal("CONTROL_URL and SERVICE_ACCOUNT_TOKEN_FILE are required")
 	}
@@ -184,6 +187,16 @@ func (g *gateway) serve(listener net.Listener, hostKey ssh.Signer) error {
 		}
 		go func() {
 			_ = raw.SetDeadline(time.Now().Add(30 * time.Second))
+			if g.proxyProtocol {
+				// Behind a TCP load balancer the client's address comes in
+				// a PROXY header; the link rate limit and page need it.
+				wrapped, err := readProxyHeader(raw)
+				if err != nil {
+					raw.Close()
+					return
+				}
+				raw = wrapped
+			}
 			conn, channels, requests, err := ssh.NewServerConn(raw, config)
 			if err != nil {
 				raw.Close()
@@ -205,6 +218,78 @@ func (g *gateway) serve(listener net.Listener, hostKey ssh.Signer) error {
 			}
 		}()
 	}
+}
+
+// proxiedConn is a connection whose client address came in a PROXY header.
+type proxiedConn struct {
+	net.Conn
+	r      *bufio.Reader
+	remote net.Addr
+}
+
+func (c *proxiedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+func (c *proxiedConn) RemoteAddr() net.Addr       { return c.remote }
+
+var proxyV2Signature = []byte("\r\n\r\n\x00\r\nQUIT\n")
+
+// readProxyHeader reads a PROXY protocol v1 or v2 header (HAProxy's spec)
+// and returns the connection with the client's address. A header that is
+// missing or malformed is an error: the load balancer always sends one.
+func readProxyHeader(conn net.Conn) (net.Conn, error) {
+	r := bufio.NewReader(conn)
+	head, err := r.Peek(12)
+	if err != nil {
+		return nil, err
+	}
+	wrapped := &proxiedConn{Conn: conn, r: r, remote: conn.RemoteAddr()}
+	if bytes.Equal(head, proxyV2Signature) {
+		var fixed [16]byte
+		if _, err := io.ReadFull(r, fixed[:]); err != nil {
+			return nil, err
+		}
+		body := make([]byte, binary.BigEndian.Uint16(fixed[14:16]))
+		if _, err := io.ReadFull(r, body); err != nil {
+			return nil, err
+		}
+		if fixed[12]>>4 != 2 {
+			return nil, errors.New("unsupported PROXY version")
+		}
+		if fixed[12]&0xf == 0 { // LOCAL: the balancer's own health check.
+			return wrapped, nil
+		}
+		switch fixed[13] >> 4 {
+		case 1:
+			if len(body) < 12 {
+				return nil, errors.New("short PROXY v2 address")
+			}
+			wrapped.remote = &net.TCPAddr{IP: net.IP(body[0:4]), Port: int(binary.BigEndian.Uint16(body[8:10]))}
+		case 2:
+			if len(body) < 36 {
+				return nil, errors.New("short PROXY v2 address")
+			}
+			wrapped.remote = &net.TCPAddr{IP: net.IP(body[0:16]), Port: int(binary.BigEndian.Uint16(body[32:34]))}
+		}
+		return wrapped, nil
+	}
+	// v1: "PROXY TCP4 <src> <dst> <srcport> <dstport>\r\n", at most 107 bytes.
+	line, err := r.ReadSlice('\n')
+	if err != nil || len(line) > 107 || !bytes.HasPrefix(line, []byte("PROXY ")) {
+		return nil, errors.New("missing PROXY header")
+	}
+	fields := strings.Fields(string(line))
+	if len(fields) >= 2 && fields[1] == "UNKNOWN" {
+		return wrapped, nil
+	}
+	if len(fields) != 6 {
+		return nil, errors.New("malformed PROXY header")
+	}
+	ip := net.ParseIP(fields[2])
+	port, err := strconv.Atoi(fields[4])
+	if ip == nil || err != nil {
+		return nil, errors.New("malformed PROXY header")
+	}
+	wrapped.remote = &net.TCPAddr{IP: ip, Port: port}
+	return wrapped, nil
 }
 
 // keyLine is the key as an authorized_keys line without a comment.

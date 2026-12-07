@@ -50,6 +50,18 @@ sandboxSsh:
   # A Secret with `ssh_host_ed25519_key`, the OpenSSH private host key all
   # replicas share. Rotating it makes every client warn, so keep it stable.
   hostKeySecretName: ""
+  # Managed installs sync that Secret from 1Password: an item whose field
+  # holds the OpenSSH private key (`ssh-keygen -t ed25519 -N ''`).
+  hostKeyExternalSecret:
+    enabled: false
+    item: SANDBOX_SSH_HOST_KEY
+    field: private-key
+    refreshInterval: 1h
+    storeRef: {name: onepassword, kind: ClusterSecretStore}
+  # The load balancer prepends a PROXY protocol header with the client's
+  # address (the link rate limit and confirmation page use it). Turn on with
+  # the balancer's own PROXY protocol setting, never alone.
+  proxyProtocol: false
   # sandboxd's direct endpoint on Linux sandbox nodes, opened for the gateway.
   ptyPort: 7071
   nodeSelector: {}

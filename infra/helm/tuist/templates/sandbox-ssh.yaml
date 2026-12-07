@@ -63,6 +63,7 @@ spec:
               value: {{ printf "http://%s.%s.svc.cluster.local:%v/_internal/sandboxes/ssh" $server .Release.Namespace .Values.server.service.port | quote }}
             - {name: SERVICE_ACCOUNT_TOKEN_FILE, value: /var/run/secrets/sandbox-ssh/token}
             - {name: HOST_KEY_FILE, value: /etc/sandbox-ssh/ssh_host_ed25519_key}
+            - {name: PROXY_PROTOCOL, value: {{ $ssh.proxyProtocol | toString | quote }}}
           readinessProbe:
             tcpSocket: {port: ssh}
           livenessProbe:
@@ -88,6 +89,31 @@ spec:
             secretName: {{ $hostKey }}
             defaultMode: 0440
             items: [{key: ssh_host_ed25519_key, path: ssh_host_ed25519_key}]
+{{- with $ssh.hostKeyExternalSecret }}
+{{- if .enabled }}
+---
+# The host key lives in 1Password so it survives a cluster rebuild; clients
+# warn on every connection after it changes.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $hostKey }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  refreshInterval: {{ .refreshInterval | default "1h" }}
+  secretStoreRef:
+    name: {{ .storeRef.name | default "onepassword" }}
+    kind: {{ .storeRef.kind | default "ClusterSecretStore" }}
+  target:
+    name: {{ $hostKey }}
+    creationPolicy: Owner
+  data:
+    - secretKey: ssh_host_ed25519_key
+      remoteRef:
+        key: "{{ required "sandboxSsh.hostKeyExternalSecret.item is required" .item }}/{{ .field | default "private-key" }}"
+{{- end }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service

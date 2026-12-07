@@ -66,13 +66,23 @@ added" email. It outlives the key that added it until the member removes it.
 ## Deploying
 
 Values are under `sandboxSsh` in the Tuist chart (off by default). It needs
-`host` (what help text names), and `hostKeySecretName`: a Secret whose
+`host` (what help text and the settings page name; the server shows SSH keys
+in settings only where it is set) and `hostKeySecretName`: a Secret whose
 `ssh_host_ed25519_key` holds the OpenSSH private host key every replica
-shares (`ssh-keygen -t ed25519 -N '' -f ssh_host_ed25519_key`). Rotating it
-makes every client warn about a changed host key. Enabling it also opens
-sandboxd's direct endpoint on Linux sandbox nodes to the gateway alone. Point
-the host's DNS at the LoadBalancer Service, DNS only (Cloudflare's proxy does
-not carry SSH).
+shares. Managed installs sync it from 1Password with
+`hostKeyExternalSecret` (item `SANDBOX_SSH_HOST_KEY`, field `private-key`,
+the output of `ssh-keygen -t ed25519 -N '' -f ssh_host_ed25519_key`).
+Rotating it makes every client warn about a changed host key. Enabling it
+also opens sandboxd's direct endpoint on Linux sandbox nodes to the gateway
+alone.
+
+A Hetzner TCP load balancer hides the client's address, which the link rate
+limit and confirmation page use, so managed installs turn on the balancer's
+PROXY protocol and `proxyProtocol` together: the gateway then refuses a
+connection without the header. The Service publishes an origin name under
+`tuist.dev` through external-dns (staging: `ssh-origin-staging.tuist.dev`),
+and the `tuist.run` name is a hand-made DNS-only CNAME to it in Cloudflare,
+as `*.ports.<env>.tuist.run` is (Cloudflare's proxy does not carry SSH).
 
 ## Testing
 
