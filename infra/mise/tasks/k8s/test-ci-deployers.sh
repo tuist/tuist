@@ -73,7 +73,7 @@ can() { local who="$1"; shift; kc "$who" auth can-i "$@" 2>/dev/null; } # can <i
 admits() { if kc "$1" create --dry-run=server -f "$2" >"$work/out" 2>&1; then echo yes; else echo no; fi; }
 
 # --- Fixture: the cluster the manifests land on --------------------------------
-for ns in onepassword platform tuist-sandboxes kube-sensitive; do kc admin create namespace "$ns" >/dev/null; done
+for ns in onepassword platform tuist-sandboxes tuist-runners kube-sensitive; do kc admin create namespace "$ns" >/dev/null; done
 # Schemaless stand-ins for the CRDs the checks name. Without one, `auth can-i`
 # answers "no" for an unknown type, so a deny check would pass vacuously.
 crd() { # crd <plural> <group> <Kind>
@@ -160,6 +160,7 @@ declare -A scoped=(
   [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft)
 for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment ci-deployers-apply; do ci_identity "$wf"; done
 ci_identity runner-image-base-announce
+ci_identity runner-image-release
 ci_identity symptoms-deployment
 
 # Symptoms reads only the Pulse CA's CertificateRequests in observability.
@@ -174,15 +175,29 @@ check "symptoms: no CertificateRequests elsewhere" no "$(can "$wf" list certific
 # identity may announce immutable bases, never mark runners ready or launch
 # workloads. Test actual API authorization rather than just the YAML shape.
 wf=runner-image-base-announce
+# The announcements live next to the RunnerPools, in tuist-runners.
 check "base announcer: read RunnerPools" yes "$(can "$wf" list runnerpools.tuist.dev -A)"
-check "base announcer: create base ConfigMap" yes "$(can "$wf" create configmaps -n tuist-staging)"
-check "base announcer: patch its base announcement" yes "$(can "$wf" patch configmap/tuist-upcoming-runner-bases -n tuist-staging)"
-check "base announcer: cannot edit runner readiness" no "$(can "$wf" patch configmap/tuist-upcoming-runner-images -n tuist-staging)"
-check "base announcer: cannot change RunnerPools" no "$(can "$wf" patch runnerpools.tuist.dev -n tuist-staging)"
-check "base announcer: cannot create Pods" no "$(can "$wf" create pods -n tuist-staging)"
-check "base announcer: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-staging)"
-check "base announcer: cannot mint tokens" no "$(can "$wf" create serviceaccounts --subresource=token -n tuist-staging)"
-check "base announcer: cannot write RBAC" no "$(can "$wf" create rolebindings.rbac.authorization.k8s.io -n tuist-staging)"
+check "base announcer: create base ConfigMap" yes "$(can "$wf" create configmaps -n tuist-runners)"
+check "base announcer: patch its base announcement" yes "$(can "$wf" patch configmap/tuist-upcoming-runner-bases -n tuist-runners)"
+check "base announcer: cannot edit runner readiness" no "$(can "$wf" patch configmap/tuist-upcoming-runner-images -n tuist-runners)"
+check "base announcer: cannot change RunnerPools" no "$(can "$wf" patch runnerpools.tuist.dev -n tuist-runners)"
+check "base announcer: cannot create Pods" no "$(can "$wf" create pods -n tuist-runners)"
+check "base announcer: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-runners)"
+check "base announcer: cannot mint tokens" no "$(can "$wf" create serviceaccounts --subresource=token -n tuist-runners)"
+check "base announcer: cannot write RBAC" no "$(can "$wf" create rolebindings.rbac.authorization.k8s.io -n tuist-runners)"
+
+# The release announces upcoming images and runs the staging gate, which
+# lists the announcement and golden-budget ConfigMaps in tuist-runners.
+wf=runner-image-release
+check "runner announcer: read RunnerPools and nodes" yesyes "$(can "$wf" list runnerpools.tuist.dev -A)$(can "$wf" list nodes)"
+check "runner announcer: list ConfigMaps in tuist-runners" yes "$(can "$wf" list configmaps -n tuist-runners)"
+check "runner announcer: create its announcement" yes "$(can "$wf" create configmaps -n tuist-runners)"
+check "runner announcer: patch its announcement" yes "$(can "$wf" patch configmap/tuist-upcoming-runner-images -n tuist-runners)"
+check "runner announcer: cannot edit base announcements" no "$(can "$wf" patch configmap/tuist-upcoming-runner-bases -n tuist-runners)"
+check "runner announcer: no ConfigMaps in the server namespace" no "$(can "$wf" list configmaps -n tuist-staging)"
+check "runner announcer: cannot list ConfigMaps cluster-wide" no "$(can "$wf" list configmaps -A)"
+check "runner announcer: cannot read Secrets" no "$(can "$wf" get secrets -n tuist-runners)"
+check "runner announcer: cannot change RunnerPools" no "$(can "$wf" patch runnerpools.tuist.dev -n tuist-runners)"
 
 # --- Bound roles are explicit ------------------------------------------------------
 # This API server runs no aggregation controller, so an aggregated role would

@@ -67,8 +67,19 @@ now="${NOW:-$(date -u +%s)}"
 
 pools="$(kubectl --request-timeout=30s get runnerpools.tuist.dev --all-namespaces -l tuist.dev/runner-image-variant -o json)"
 nodes="$(kubectl --request-timeout=30s get nodes -o json)"
-announcements="$(kubectl --request-timeout=30s get configmaps --all-namespaces -l tuist.dev/upcoming-runner-images=true -o json)"
-budgets="$(kubectl --request-timeout=30s get configmaps --all-namespaces -l tuist.dev/runner-golden-budgets=true -o json)"
+# The announcement and budget ConfigMaps live next to the RunnerPools, so
+# they are listed only in the pools' namespaces: runner-image-release.yml's
+# OIDC identity may list ConfigMaps there and nowhere else.
+pool_namespaces="$(kubectl --request-timeout=30s get runnerpools.tuist.dev --all-namespaces -o json |
+  jq -r '[.items[].metadata.namespace] | unique[]')"
+configmaps_labeled() { # configmaps_labeled <label selector>
+  local ns
+  for ns in $pool_namespaces; do
+    kubectl --request-timeout=30s --namespace "$ns" get configmaps -l "$1" -o json || exit 1
+  done | jq -cs '{items: map(.items[])}'
+}
+announcements="$(configmaps_labeled tuist.dev/upcoming-runner-images=true)"
+budgets="$(configmaps_labeled tuist.dev/runner-golden-budgets=true)"
 
 golden_label() {
   local sum

@@ -569,7 +569,8 @@ spec:
   validationActions: ["Deny"]
 ---
 # Runner image releases read the fleet and announce upcoming images in a
-# ConfigMap next to the RunnerPools.
+# ConfigMap next to the RunnerPools, which live in tuist-runners on every
+# cluster (runnersFleet.namespace), not the server's namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -599,7 +600,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: tuist-ci-runner-image-announcer
-  namespace: __NAMESPACE__
+  namespace: tuist-runners
 rules:
   # Server-side apply creates the ConfigMap the first time; create cannot be
   # limited by name.
@@ -610,12 +611,18 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["tuist-upcoming-runner-images"]
     verbs: ["get", "patch", "update"]
+  # The staging gate (runner-image-staging-gate.sh) lists the announcement
+  # and golden-budget ConfigMaps by label. tuist-runners holds only the runner
+  # catalog's ConfigMaps and no Secrets.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: tuist-ci-runner-image-announcer
-  namespace: __NAMESPACE__
+  namespace: tuist-runners
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -629,7 +636,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: tuist-ci-runner-base-announcer
-  namespace: __NAMESPACE__
+  namespace: tuist-runners
 rules:
   - apiGroups: [""]
     resources: ["configmaps"]
@@ -643,7 +650,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: tuist-ci-runner-base-announcer
-  namespace: __NAMESPACE__
+  namespace: tuist-runners
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
