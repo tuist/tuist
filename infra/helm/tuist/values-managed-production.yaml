@@ -2576,6 +2576,10 @@ sandboxes:
   # for those guests. Full snapshots would make every pause of a 16 GiB
   # bursting guest write all of it.
   diffSnapshots: true
+  # Resumes serve memory through userfaultfd: anonymous guest memory, so
+  # balloon discards add no mappings (the 2026-12-02 `discard_range: mmap
+  # failed` crashes). Soaked on staging (2026-12-04) and canary (2026-12-07).
+  uffdResumes: true
   # New sandboxes run the guest binaries from the template's read-only tools
   # drive instead of its rootfs (custom images, step 2), after canary built
   # its default and ci shape snapshots with it.
