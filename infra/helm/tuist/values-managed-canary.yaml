@@ -1037,6 +1037,10 @@ runnersController:
   features:
     dindImage: true
     registryMirror: true
+  # Every canary macOS Node advertises tuist.dev/macos-vm: 2 (checked
+  # 2026-12-05), so darwin runners can request a slot. Production follows
+  # once canary's runners acceptance passes with it.
+  macosVMResource: true
 
 # Linux runner fleet on a single bare-metal AX42-U host (FSN1).
 # Canary mirrors staging's substrate exactly so the deploy pipeline
