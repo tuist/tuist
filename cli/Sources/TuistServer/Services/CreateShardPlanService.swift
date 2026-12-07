@@ -29,13 +29,14 @@ public enum CreateShardPlanServiceError: LocalizedError, Equatable {
     case notFound(String)
     case unauthorized(String)
     case badRequest(String)
+    case serviceUnavailable(String)
 
     public var errorDescription: String? {
         switch self {
         case let .unknownError(statusCode):
             return "Failed to create shard plan due to an unknown server response of \(statusCode)."
         case let .forbidden(message), let .notFound(message), let .unauthorized(message),
-             let .badRequest(message):
+             let .badRequest(message), let .serviceUnavailable(message):
             return message
         }
     }
@@ -123,6 +124,12 @@ public struct CreateShardPlanService: CreateShardPlanServicing {
             switch badRequestResponse.body {
             case let .json(error):
                 throw CreateShardPlanServiceError.badRequest(error.message)
+            }
+        // The impact run `testImpactRunId` names can't be read yet.
+        case let .serviceUnavailable(serviceUnavailable):
+            switch serviceUnavailable.body {
+            case let .json(error):
+                throw CreateShardPlanServiceError.serviceUnavailable(error.message)
             }
         case let .tooManyRequests(tooManyRequests):
             throw AuthorizationThrottledError(
