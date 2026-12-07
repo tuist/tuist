@@ -940,11 +940,13 @@ ovhFleets:
 # tart-kubelet. The Mac mini joins the cluster as a real Node.
 macosFleet:
   # Every Mac host this env runs, including the alder rack hosts production
-  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.5 is 2.41.1
   # with USB disk hot-plug (infra/tart-build), which block cache volumes
-  # need; tart-kubelet uses it only on macOS 27 hosts.
+  # need; tart-kubelet uses it only on macOS 27 hosts. It also sizes ASIF
+  # disks without `diskutil image info`, which leaks kernel wired memory on
+  # macOS 27.
   tart:
-    version: "2.41.1-tuist.3"
+    version: "2.41.1-tuist.5"
   # The cluster's own tag, for a proxy the Tailscale operator runs for one
   # Service (values.yaml).
   tailscaleEgress:

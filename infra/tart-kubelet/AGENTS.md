@@ -563,6 +563,13 @@ What tart-kubelet relies on, checked from 2.32.1 to 2.41.1:
   guests' `AVAudioPlayer.prepareToPlay()` blocked about 270 s in
   `_TellServerAboutStreamUsage` (a customer job, 2026-11-26). Sandboxes never had the
   bridge, because `--suspendable` drops it.
+- `list` sizes every entry it prints, and upstream sizes a plain-ASIF disk
+  (the macOS 27 Golden Gate Xcode bases and their non-stacked clones) with
+  `diskutil image info`. On macOS 27 each such call leaves APFS containers in
+  the kernel that are never freed, so a host listing a cached Golden Gate base
+  every few seconds wired most of its memory. Paths that run often use
+  `ListLocal` (`list --source local`, in every release); 2.41.1-tuist.5 reads
+  ASIF sizes with DiskImageKit instead (`infra/tart-build`).
 - `pull --insecure` and image references naming a `host:port` registry, which
   the rack's image cache needs, behave the same.
 
