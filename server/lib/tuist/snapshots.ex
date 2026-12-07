@@ -649,41 +649,57 @@ defmodule Tuist.Snapshots do
   queues the comparison.
   """
   def complete_build(project, %Build{state: "uploading"} = build) do
-    hashes =
-      Repo.all(
-        from(i in Image,
-          where: i.build_id == ^build.id and not is_nil(i.content_hash),
-          distinct: true,
-          select: i.content_hash
+    {hashes_us, hashes} =
+      :timer.tc(fn ->
+        Repo.all(
+          from(i in Image,
+            where: i.build_id == ^build.id and not is_nil(i.content_hash),
+            distinct: true,
+            select: i.content_hash
+          )
         )
-      )
-
-    missing =
-      (hashes -- stored_hashes(project, hashes, build.id))
-      # A HEAD each; a 5,000-image baseline is gated on these, and the
-      # storage pools hold hundreds of connections.
-      |> Task.async_stream(&{&1, RackStorage.exists?(project, blob_key(project, &1))},
-        max_concurrency: 64,
-        timeout: 30_000
-      )
-      |> Enum.flat_map(fn
-        {:ok, {_hash, true}} -> []
-        {:ok, {hash, false}} -> [hash]
       end)
 
-    if missing == [] do
-      with {:ok, build} <-
-             Repo.transaction(fn ->
-               {:ok, build} = build |> Build.state_changeset(%{state: "processing"}) |> Repo.update()
-               {:ok, _job} = %{build_id: build.id} |> ProcessBuildWorker.new() |> Oban.insert()
-               build
-             end) do
-        refresh_commit(project, build.git_commit_sha)
-        {:ok, build}
-      end
-    else
-      {:error, {:missing_images, missing}}
-    end
+    {stored_us, stored} = :timer.tc(fn -> MapSet.new(stored_hashes(project, hashes, build.id)) end)
+    unstored = Enum.reject(hashes, &MapSet.member?(stored, &1))
+
+    {checks_us, missing} =
+      :timer.tc(fn ->
+        unstored
+        |> Task.async_stream(&{&1, RackStorage.exists?(project, blob_key(project, &1))},
+          max_concurrency: 20,
+          timeout: 30_000
+        )
+        |> Enum.flat_map(fn
+          {:ok, {_hash, true}} -> []
+          {:ok, {hash, false}} -> [hash]
+        end)
+      end)
+
+    {queue_us, result} =
+      :timer.tc(fn ->
+        if missing == [] do
+          Repo.transaction(fn ->
+            {:ok, build} = build |> Build.state_changeset(%{state: "processing"}) |> Repo.update()
+            {:ok, _job} = %{build_id: build.id} |> ProcessBuildWorker.new() |> Oban.insert()
+            build
+          end)
+        else
+          {:error, {:missing_images, missing}}
+        end
+      end)
+
+    {commit_us, _commit} =
+      :timer.tc(fn -> if match?({:ok, _}, result), do: refresh_commit(project, build.git_commit_sha) end)
+
+    Logger.info(
+      "Snapshot build #{build.id} completed in #{div(hashes_us + stored_us + checks_us + queue_us + commit_us, 1000)} ms: " <>
+        "#{length(hashes)} images, #{length(unstored)} checked in storage; " <>
+        "hashes #{div(hashes_us, 1000)} ms, stored #{div(stored_us, 1000)} ms, " <>
+        "checks #{div(checks_us, 1000)} ms, queue #{div(queue_us, 1000)} ms, commit #{div(commit_us, 1000)} ms"
+    )
+
+    result
   end
 
   def complete_build(_project, %Build{} = build), do: {:ok, build}
