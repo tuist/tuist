@@ -49,11 +49,17 @@ class SandboxPortsTests(unittest.TestCase):
         return documents(result.stdout)
 
     def test_only_staging_and_canary_run_and_advertise_the_gateway(self):
-        for environment in ("self-hosted", "production"):
-            with self.subTest(environment=environment):
-                docs = self.render(environment)
-                self.assertFalse(any("sandbox-ports" in doc["metadata"]["name"] for doc in docs))
-                self.assertNotIn("TUIST_SANDBOX_PORTS_", json.dumps(docs))
+        with self.subTest(environment="self-hosted"):
+            docs = self.render("self-hosted")
+            self.assertFalse(any("sandbox-ports" in doc["metadata"]["name"] for doc in docs))
+            self.assertNotIn("TUIST_SANDBOX_PORTS_", json.dumps(docs))
+        with self.subTest(environment="production"):
+            # Production runs the private gateway only: no public ingress, certificate or advertised domain.
+            docs = self.render("production")
+            resource(docs, "Deployment", "tuist-tuist-sandbox-ports")
+            self.assertFalse(any(doc["kind"] in ("Ingress", "Certificate") and "sandbox-ports" in doc["metadata"]["name"]
+                                 for doc in docs))
+            self.assertNotIn("TUIST_SANDBOX_PORTS_DOMAIN", json.dumps(docs))
         for environment, domain in (("staging", "ports.staging.tuist.run"), ("canary", "ports.canary.tuist.run")):
             with self.subTest(environment=environment):
                 docs = self.render(environment)
