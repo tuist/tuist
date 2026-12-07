@@ -95,6 +95,15 @@ spec:
       # load-balanced endpoint until their local endpoint is available.
       - name: disableControlPlaneKubeletLocalMode
         value: true
+      # CI deployers authenticate with GitHub OIDC (infra/k8s/ci-deployers.md),
+      # only from main. Rolls the control plane when set or changed. The CI
+      # deployer RBAC is already applied here (ci-deployers-apply.yml).
+      - name: githubActionsOIDCAudience
+        value: tuist-k8s-production
+      - name: githubActionsOIDCEnvironments
+        value: [server-k8s-production]
+      - name: githubActionsOIDCRequireMain
+        value: true
     workers:
       machineDeployments:
         # ClickHouse's own pool: bare metal, tainted so nothing else lands on
