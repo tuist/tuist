@@ -6,8 +6,8 @@
 #     -f infra/helm/tuist/values-managed-production.yaml \
 #     --set server.image.tag=$GIT_SHA
 
-# Sandbox HTTPS ports for production: the private gateway runs; ingress and
-# advertise stay off. Activate in order (enabled, then ingress, then
+# Sandbox HTTPS ports for production: the gateway and its HTTPS ingress run;
+# advertise stays off. Activate in order (enabled, then ingress, then
 # advertise), one approved commit each; see infra/sandbox-ports/README.md.
 sandboxPorts:
   enabled: true
@@ -16,7 +16,7 @@ sandboxPorts:
   nodeSelector:
     node.cluster.x-k8s.io/pool: general
   ingress:
-    enabled: false
+    enabled: true
     certificateIssuer: letsencrypt-cloudflare
     originHostname: ports-origin.tuist.dev
 
