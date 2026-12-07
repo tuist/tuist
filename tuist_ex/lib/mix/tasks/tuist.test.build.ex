@@ -166,15 +166,14 @@ defmodule Mix.Tasks.Tuist.Test.Build do
   defp select(units, options, false), do: {Map.keys(units), options}
 
   defp select(units, options, true) do
+    # The commit's history goes up first, as in `mix tuist.test`: the shards
+    # upload it only once they report, long after this selection.
+    history = Mix.Tasks.Tuist.Test.selection_history(Keyword.put(options, :coverage, true))
+    decide_options = Mix.Tasks.Tuist.Test.selection_options(options, history)
     index = TestSelection.index(TestSelection.test_files())
 
     outcome =
-      case Isolated.run(
-             fn ->
-               TestSelection.decide(index, Keyword.take(options, [:url, :project, :scheme]))
-             end,
-             600_000
-           ) do
+      case Isolated.run(fn -> TestSelection.decide(index, decide_options) end, 600_000) do
         {:error, reason} -> {:failed, reason}
         outcome -> outcome
       end

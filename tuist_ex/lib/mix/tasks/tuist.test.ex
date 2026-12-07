@@ -436,17 +436,9 @@ defmodule Mix.Tasks.Tuist.Test do
   # left out.
   defp select_tests(options) do
     if is_nil(options[:shard_index]) and selects?(options) and filter_installed?() do
-      network_publishing? = network_publishing?(options)
-
-      history =
-        options |> collect_history(network_publishing?) |> sync_history(network_publishing?)
-
+      history = selection_history(options)
       index = TestSelection.index(TestSelection.test_files())
-
-      decide_options =
-        options
-        |> Keyword.take([:url, :project, :scheme])
-        |> Keyword.put(:files_stored, history && Map.get(history, :files_stored))
+      decide_options = selection_options(options, history)
 
       outcome =
         case Isolated.run(
@@ -462,6 +454,24 @@ defmodule Mix.Tasks.Tuist.Test do
     else
       options
     end
+  end
+
+  @doc false
+  # The run's Git history, uploaded before selection, here and in
+  # `mix tuist.test.build`'s plan: a commit the server's graph lacks has no
+  # place for the files selection uploads as a diff, so the server can't
+  # read them (`commit_files_pending`), nor walk from it to a baseline
+  # (`history_unknown`).
+  def selection_history(options) do
+    network_publishing? = network_publishing?(options)
+    options |> collect_history(network_publishing?) |> sync_history(network_publishing?)
+  end
+
+  @doc false
+  def selection_options(options, history) do
+    options
+    |> Keyword.take([:url, :project, :scheme])
+    |> Keyword.put(:files_stored, history && Map.get(history, :files_stored))
   end
 
   # Selection already stored the commit's files: the report skips them.
