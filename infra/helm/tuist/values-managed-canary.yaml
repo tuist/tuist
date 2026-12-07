@@ -93,7 +93,9 @@ server:
   # off -> serve -> use. Back the same way. See "Encrypting internal links"
   # in README.md.
   internalTLS:
-    mode: "off"
+    mode: "serve"
+    # Callers stay on plaintext. Revert without a deploy:
+    # `mise run k8s:internal-tls-cap canary off`.
 
   kuraCapacityAdmission:
     enabled: true
