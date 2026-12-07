@@ -2115,6 +2115,14 @@ impl ActionCache for ReapiService {
             Ok(result) => result,
             Err(status) => {
                 if status.code() == tonic::Code::NotFound {
+                    if module_lookup && !presence_lookup {
+                        tracing::info!(
+                            namespace_id,
+                            key,
+                            reason = "no_entry",
+                            "module lookup missed"
+                        );
+                    }
                     self.record_reapi_cache_event(
                         request.metadata(),
                         namespace_id,
@@ -2169,28 +2177,43 @@ impl ActionCache for ReapiService {
             // freshly replicated entry's blobs may still be in flight), so
             // the next publish recreates it instead of every reader paying
             // this lookup again.
+            let mut backfill = "not_attempted";
             if let Ok(Some(manifest)) =
                 self.state
                     .store
                     .manifest_for_key(ArtifactProducer::Reapi, namespace_id, &key)
-                && self
+            {
+                if self
                     .on_demand_backfill
                     .on_missing_blob(&self.state, &manifest, module_lookup)
-                    == on_demand_backfill::MissingBlob::Delete
-                && crate::utils::now_ms().saturating_sub(manifest.version_ms)
+                    == on_demand_backfill::MissingBlob::Pending
+                {
+                    backfill = "pending";
+                } else if crate::utils::now_ms().saturating_sub(manifest.version_ms)
                     > SNAPSHOT_CASCADE_GRACE_MS
-            {
-                match self.state.store.delete_artifact_metadata(&[manifest]) {
-                    Ok(()) => tracing::info!(
-                        namespace_id,
-                        key,
-                        missing,
-                        "deleted an action-cache entry whose output blob was evicted"
-                    ),
-                    Err(error) => {
-                        tracing::warn!("dead action-cache entry delete failed: {error}")
+                {
+                    match self.state.store.delete_artifact_metadata(&[manifest]) {
+                        Ok(()) => tracing::info!(
+                            namespace_id,
+                            key,
+                            missing,
+                            "deleted an action-cache entry whose output blob was evicted"
+                        ),
+                        Err(error) => {
+                            tracing::warn!("dead action-cache entry delete failed: {error}")
+                        }
                     }
                 }
+            }
+            if module_lookup && !presence_lookup {
+                tracing::info!(
+                    namespace_id,
+                    key,
+                    reason = "output_evicted",
+                    missing,
+                    backfill,
+                    "module lookup missed"
+                );
             }
             self.record_reapi_cache_event(
                 request.metadata(),
@@ -9214,6 +9237,135 @@ mod tests {
                 "a blob reported present from an Old segment is queued for copy-forward"
             );
         }
+    }
+
+    // A module lookup that misses says why, keyed by the action, so a module
+    // that keeps missing in one region can be traced to a missing entry or to
+    // an entry whose output was evicted. Other lookups stay quiet.
+    #[tokio::test]
+    async fn a_missed_module_lookup_logs_its_key_and_reason() {
+        #[derive(Clone, Default)]
+        struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let capture = Capture::default();
+        let writer = capture.clone();
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .json()
+                .flatten_event(true)
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
+
+        let context = test_context(|_| {}).await;
+        let service = ReapiService::new(context.state.clone());
+        let lookup = |action_hash: [u8; 32], module: bool| {
+            let mut request = Request::new(reapi::GetActionResultRequest {
+                instance_name: "ios".into(),
+                action_digest: Some(reapi::Digest {
+                    hash: hex::encode(action_hash),
+                    size_bytes: 10,
+                }),
+                ..Default::default()
+            });
+            if module {
+                request
+                    .metadata_mut()
+                    .insert("x-tuist-artifact-kind", "module".parse().unwrap());
+            }
+            request
+        };
+
+        // An entry whose output blob this node never stored.
+        let evicted_action = [0x52u8; 32];
+        let evicted_key = action_cache_key(&format!("{}/10", hex::encode(evicted_action)));
+        let entry = reapi::ActionResult {
+            output_files: vec![reapi::OutputFile {
+                path: "out".into(),
+                digest: Some(reapi::Digest {
+                    hash: hex::encode([0x53u8; 32]),
+                    size_bytes: 7,
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+        .encode_to_vec();
+        context
+            .state
+            .store
+            .apply_replicated_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                &evicted_key,
+                "application/octet-stream",
+                &entry,
+                1,
+            )
+            .await
+            .expect("entry should be stored");
+
+        let absent_action = [0x51u8; 32];
+        let quiet_action = [0x54u8; 32];
+        for (action, module) in [
+            (absent_action, true),
+            (evicted_action, true),
+            (quiet_action, false),
+        ] {
+            let status = service
+                .get_action_result(lookup(action, module))
+                .await
+                .expect_err("the lookup should miss");
+            assert_eq!(status.code(), tonic::Code::NotFound);
+        }
+
+        let logged = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        let misses: Vec<serde_json::Value> = logged
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|line| line["message"] == "module lookup missed")
+            .collect();
+        let reason_for = |action: [u8; 32]| {
+            let key = action_cache_key(&format!("{}/10", hex::encode(action)));
+            misses
+                .iter()
+                .find(|line| line["key"] == key.as_str())
+                .map(|line| {
+                    (
+                        line["reason"].as_str().unwrap_or_default().to_owned(),
+                        line["namespace_id"].as_str().unwrap_or_default().to_owned(),
+                    )
+                })
+        };
+        assert_eq!(
+            reason_for(absent_action),
+            Some(("no_entry".to_owned(), "ios".to_owned()))
+        );
+        assert_eq!(
+            reason_for(evicted_action),
+            Some(("output_evicted".to_owned(), "ios".to_owned()))
+        );
+        assert_eq!(reason_for(quiet_action), None, "{logged}");
+        let evicted_line = misses
+            .iter()
+            .find(|line| line["key"] == evicted_key.as_str())
+            .unwrap();
+        assert_eq!(evicted_line["backfill"], "not_attempted");
+        assert!(
+            evicted_line["missing"]
+                .as_str()
+                .is_some_and(|missing| missing.contains(&hex::encode([0x53u8; 32]))),
+            "{evicted_line}"
+        );
     }
 
     #[tokio::test]
