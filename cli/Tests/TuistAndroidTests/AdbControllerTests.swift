@@ -4,11 +4,13 @@
     import Foundation
     import Mockable
     import Path
+    import TestCoverageAttribution
     import Testing
     import TuistAndroid
     import TuistEnvironment
     import TuistProcess
 
+    @Suite(.coverageAttribution)
     struct AdbControllerTests {
         private let commandRunner = MockCommandRunning()
         private let device = AndroidDevice(id: "emulator-5554", name: "Pixel", type: .emulator)

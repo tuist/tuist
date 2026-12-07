@@ -1,7 +1,9 @@
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistUserInputReader
 
+@Suite(.coverageAttribution)
 struct UserInputReaderTests {
     @Test func readIntValidInput() {
         // Given

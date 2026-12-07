@@ -62,9 +62,27 @@ func acceptanceTestsEnvironmentVariables() -> [String: EnvironmentVariable] {
     ]
 }
 
+/// Unit test targets whose Swift Testing suites carry `.coverageAttribution`, so each test records
+/// its own coverage evidence for test selection. Attribution needs tests that don't overlap in one
+/// process, so these targets run serially. They're Swift-Testing-heavy and quick enough to serialize;
+/// the slowest targets (TuistGeneratorTests, TuistKitTests, SwifterPMCoreTests) stay parallel.
+let serialCoverageAttributionTestTargets: Set<String> = [
+    "TuistAndroidTests", "TuistAuthCommandTests", "TuistAutomationTests", "TuistBuildCommandTests",
+    "TuistCASAnalyticsTests", "TuistCacheCommandTests", "TuistCITests", "TuistConfigLoaderTests",
+    "TuistCoverageCommandTests", "TuistDependenciesTests", "TuistHARTests", "TuistHasherTests",
+    "TuistInitCommandTests", "TuistJobSummaryTests", "TuistLoggingTests", "TuistMachineMetricsTests",
+    "TuistOIDCTests", "TuistPluginTests", "TuistSnapshotsCommandTests", "TuistTestCommandTests",
+    "TuistTestSupportTests", "TuistUserInputReaderTests", "TuistXcodeBuildProductsTests",
+    "TuistXcodeProjectOrWorkspacePathLocatorTests", "XcodeGraphMapperTests", "XcodeGraphTests",
+    "XcodeMetadataTests",
+]
+
 func tuistTestUnitTargets() -> [TestableTarget] {
     var unitTestTargets: [TestableTarget] = Module.allCases.flatMap(\.unitTestTargets).map {
-        .testableTarget(target: .target($0.name), parallelization: .enabled)
+        .testableTarget(
+            target: .target($0.name),
+            parallelization: serialCoverageAttributionTestTargets.contains($0.name) ? .disabled : .enabled
+        )
     }
     if Module.includeEE() {
         unitTestTargets.append(.testableTarget(target: .target("TuistCacheEETests"), parallelization: .enabled))

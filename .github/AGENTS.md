@@ -466,9 +466,9 @@ from `tuist-project-tests.yml` (`tuist/tuist Tests`), which runs every macOS `tu
 CLI and the app (cli.yml and app.yml keep builds, lint and the Linux suite). On
 a pull request the unit, app and acceptance tests run selectively: hashing
 skips whole targets, then `Tuist.swift`'s `.coverage()` strategy asks the server
-which XCTest tests of the targets left to run (Swift Testing and the
-acceptance targets, which don't link TestCoverageAttribution, always run when
-their target does; see `server/docs/coverage-test-selection.md`), and
+which XCTest tests of the targets left to run (Swift Testing tests outside
+`.coverageAttribution` suites and the acceptance targets, which don't link
+TestCoverageAttribution, always run when their target does; see `server/docs/coverage-test-selection.md`), and
 `coverage-complete` runs `tuist coverage complete` once all three finished,
 whatever their result (not on drafts or forks). On a push to main the
 `cache` job warms the binary cache first, uploading the compilation-cache plugin's `cas.log`
@@ -486,8 +486,9 @@ the same hash (main's full runs
 for every selective run and a pull request's own runs for its later pushes),
 or else one by one from the latest run whose executed files
 match, and so it does for tests skipped by identifier (`--skip-test-targets`,
-`-skip-testing`). Acceptance and Swift Testing tests have no per-test evidence,
-so when skipped they stay gaps (`not_linked` or `no_evidence`).
+`-skip-testing`). Swift Testing suites marked `.coverageAttribution` in the
+serial targets of `Project.swift` record evidence too; acceptance and other Swift
+Testing tests have none, so when skipped they stay gaps (`not_linked` or `no_evidence`).
 Quarantined tests are outside the figure either way. On main a run in progress
 finishes and only the newest push waits behind it, so pushes in between are never
 run and their changes land in the next run's diff; a new push to a

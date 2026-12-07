@@ -15,8 +15,10 @@ import TuistUserInputReader
     import TuistTesting
 #endif
 
+import TestCoverageAttribution
 @testable import TuistAuthCommand
 
+@Suite(.coverageAttribution)
 struct LoginCommandServiceTests {
     private let serverURL = URL(string: "https://test.tuist.dev")!
     private let serverSessionController: MockServerSessionControlling

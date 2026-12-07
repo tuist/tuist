@@ -5,9 +5,11 @@ import TuistCore
 import TuistSupport
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistAutomation
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct SkipUnitTestsProjectMapperTests {
     private var subject: SkipUnitTestsProjectMapper!
 

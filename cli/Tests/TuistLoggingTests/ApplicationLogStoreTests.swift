@@ -5,8 +5,10 @@
     import Path
     import Testing
 
+    import TestCoverageAttribution
     @testable import TuistLogging
 
+    @Suite(.coverageAttribution)
     struct ApplicationLogStoreTests {
         @Test(.inTemporaryDirectory)
         @MainActor

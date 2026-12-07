@@ -7,8 +7,10 @@ import TuistEnvironment
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistXcodeProjectOrWorkspacePathLocator
 
+@Suite(.coverageAttribution)
 struct XcodeProjectOrWorkspacePathLocatorTests {
     private let fileSystem = FileSystem()
     private let subject: XcodeProjectOrWorkspacePathLocator

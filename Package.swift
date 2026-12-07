@@ -384,6 +384,7 @@ var tuistConfigLoaderTestDependencies: [Target.Dependency] = [
     pathDependency,
     fileSystemDependency,
     .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
+    .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
     mockableDependency,
 ]
 var tuistShareCommandDependencies: [Target.Dependency] = [
@@ -1147,6 +1148,7 @@ var targets: [Target] = [
             pathDependency,
             fileSystemDependency,
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistTestSupportTests"
     ),
@@ -1256,6 +1258,7 @@ var targets: [Target] = [
             "TuistLogging",
             fileSystemDependency,
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistLoggingTests"
     ),
@@ -1263,6 +1266,7 @@ var targets: [Target] = [
         name: "TuistUserInputReaderTests",
         dependencies: [
             "TuistUserInputReader",
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistUserInputReaderTests"
     ),
@@ -1279,6 +1283,7 @@ var targets: [Target] = [
             fileSystemDependency,
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistAuthCommandTests"
     ),
@@ -1349,6 +1354,7 @@ var targets: [Target] = [
             "TuistEnvironmentTesting",
             "TuistNooraTesting",
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistBuildCommandTests"
     ),
@@ -1360,6 +1366,7 @@ var targets: [Target] = [
             "TuistEnvironmentTesting",
             "TuistNooraTesting",
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistTestCommandTests"
     ),
@@ -1409,6 +1416,7 @@ var targets: [Target] = [
             "TuistServer",
             pathDependency,
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistSnapshotsCommandTests"
     ),
@@ -1428,6 +1436,7 @@ var targets: [Target] = [
             "TuistTesting",
             argumentParserDependency,
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistCoverageCommandTests"
     ),
@@ -1448,6 +1457,7 @@ var targets: [Target] = [
             processDependency,
             mockableDependency,
             .product(name: "Noora", package: "tuist.Noora"),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistInitCommandTests"
     ),
@@ -1461,6 +1471,7 @@ var targets: [Target] = [
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
             processDependency,
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistAndroidTests"
     ),

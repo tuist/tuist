@@ -6,8 +6,10 @@ import TuistCore
 import TuistEnvironment
 import TuistEnvironmentTesting
 
+import TestCoverageAttribution
 @testable import TuistJobSummary
 
+@Suite(.coverageAttribution)
 struct RunReportServiceTests {
     private let fileSystem = FileSystem()
     private let subject = RunReportService()

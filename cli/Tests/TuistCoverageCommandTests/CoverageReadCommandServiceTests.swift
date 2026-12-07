@@ -9,8 +9,10 @@ import TuistNooraTesting
 import TuistServer
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistCoverageCommand
 
+@Suite(.coverageAttribution)
 struct CoverageReadCommandServiceTests {
     private let coverageService = MockCoverageServicing()
     private let serverEnvironmentService = MockServerEnvironmentServicing()

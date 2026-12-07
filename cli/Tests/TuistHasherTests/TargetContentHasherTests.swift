@@ -8,8 +8,10 @@ import TuistCore
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistHasher
 
+@Suite(.coverageAttribution)
 struct TargetContentHasherTests {
     private var contentHasher: MockContentHashing!
     private var coreDataModelsContentHasher: MockCoreDataModelsContentHashing!
