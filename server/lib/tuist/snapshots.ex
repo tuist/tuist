@@ -660,6 +660,7 @@ defmodule Tuist.Snapshots do
 
     missing =
       (hashes -- stored_hashes(project, hashes, build.id))
+      |> reject_in_rack(project)
       |> Task.async_stream(&{&1, RackStorage.exists?(project, blob_key(project, &1))},
         max_concurrency: 20,
         timeout: 30_000
@@ -685,6 +686,24 @@ defmodule Tuist.Snapshots do
   end
 
   def complete_build(_project, %Build{} = build), do: {:ok, build}
+
+  # A rack Mac's images land in the rack store: for a large upload, one
+  # listing of the project's rack images answers them all instead of a
+  # request per image. A listing page holds 1,000 keys, so a few hundred
+  # images are checked faster one by one. What the listing doesn't hold, or
+  # every image when it fails, is still checked one by one in every store.
+  defp reject_in_rack(hashes, _project) when length(hashes) < 500, do: hashes
+
+  defp reject_in_rack(hashes, project) do
+    case RackStorage.write_target(project) do
+      nil ->
+        hashes
+
+      target ->
+        in_rack = RackStorage.keys(target, blobs_prefix(project))
+        Enum.reject(hashes, &MapSet.member?(in_rack, blob_key(project, &1)))
+    end
+  end
 
   @doc """
   The build's review status: `processing`, `failed`, `baseline` (a build on
