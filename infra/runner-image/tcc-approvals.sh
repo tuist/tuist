@@ -96,10 +96,18 @@ check() {
 }
 
 screen_capture() {
-  local client as_runner=()
+  local client attempt as_runner=()
   for client in ${FINDER_CLIENTS}; do
-    /usr/bin/sqlite3 -cmd '.timeout 10000' "${SYSTEM_DB}" \
-      "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified) VALUES ('kTCCServiceScreenCapture', '${client}', 1, 2, 4, 1, NULL, 0, 'UNUSED', NULL, 0, CAST(strftime('%s','now') AS INTEGER));" || return 1
+    # The system tccd can hold the database while the build provisions;
+    # sqlite3 then fails with "in prepare, database is locked (5)" despite
+    # .timeout (seen in a release build), so retry the write.
+    for attempt in 1 2 3 4 5 6; do
+      /usr/bin/sqlite3 -cmd '.timeout 10000' "${SYSTEM_DB}" \
+        "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, indirect_object_identifier_type, indirect_object_identifier, indirect_object_code_identity, flags, last_modified) VALUES ('kTCCServiceScreenCapture', '${client}', 1, 2, 4, 1, NULL, 0, 'UNUSED', NULL, 0, CAST(strftime('%s','now') AS INTEGER));" && break
+      [ "${attempt}" -lt 6 ] || return 1
+      echo "tcc-approvals: system TCC database busy; retrying (${attempt}/6)" >&2
+      sleep 5
+    done
   done
   # replayd's container appears with its first capture; making it ourselves
   # would skip containermanagerd. replayd rewrites the file from memory, so
