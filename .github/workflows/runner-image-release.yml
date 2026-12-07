@@ -780,11 +780,14 @@ jobs:
     # (RUNNER_IMAGE_CANDIDATE_SOAK_SECONDS in runner-image-candidates.sh, 30
     # minutes) promotes them. Unrelated merges can leave hours between deploys,
     # so once the dispatched run's production deploy finished, this dispatches
-    # another. The cascade takes over 30 minutes to reach production, so that
-    # deploy judges the candidates past their soak. A candidate still soaking
-    # or held stays one: this only adds a deploy.
+    # another. That deploy recorded the candidates' start at the latest, and a
+    # dispatch of an already built commit reaches production in about 20
+    # minutes (21 on 2026-12-07), less than the soak, so this waits 15 more
+    # before dispatching: the promoting deploy then judges them past their
+    # soak. A candidate still soaking or held stays one: this only adds a
+    # deploy.
     runs-on: tuist-linux
-    timeout-minutes: 180
+    timeout-minutes: 200
     permissions:
       actions: write
     steps:
@@ -808,7 +811,8 @@ jobs:
                 .status == "completed"
                 or any(.jobs[]; (.name | endswith("Deploy to tuist")) and .status == "completed")' \
                 | grep -qx true; then
-              echo "Run $run_id finished its production deploy."
+              echo "Run $run_id finished its production deploy; waiting 15 minutes for the candidates' soak."
+              sleep 900
               exit 0
             fi
             sleep 60

@@ -776,8 +776,8 @@ covered only by the production schedule.
   `tuist-runner-image-candidates` ConfigMap records each candidate's start;
   annotating it `tuist.dev/runner-image-candidates-hold=true` holds every
   promotion, and a release that skips staging promotes at once. The release
-  workflow's `promote` job dispatches that deploy once its first one reached
-  production, so a release promotes in about an hour without waiting for a
+  workflow's `promote` job dispatches that deploy 15 minutes after its first
+  one reached production, so a release promotes in about an hour without waiting for a
   merge. A rollback
   of the line's own image soaks like any release unless it skips staging.
 - Linux runner images release from `linux-runner-image-release.yml`, outside the
