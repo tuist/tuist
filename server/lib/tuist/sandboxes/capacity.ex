@@ -126,6 +126,9 @@ defmodule Tuist.Sandboxes.Capacity do
   # queued: it must still acknowledge within the queue's five seconds.
   @grow_wait_ms 15_000
   @admission_grow_wait_ms 2_500
+  # How many growths a placement asks for when a concurrent placement keeps
+  # reserving the one that landed (`place_by_growing/4`).
+  @growth_attempts 3
   # How long a resume waits out a growth the kubelet deferred while the
   # grant still offers the memory, before its sandbox is moved off.
   @resume_deferral_wait_ms 60_000
@@ -1325,9 +1328,10 @@ defmodule Tuist.Sandboxes.Capacity do
   eviction line cannot take its whole ceiling (`filesystem_room?/2`), the
   grant's outcome when the runners controller does not allow the memory (`:ci_reclaim`, `:allocation_limit`, `:expired`,
   `:missing_grant`, `:replaced_pod`), `:cpu` when it cannot hold the sandbox's CPU guarantee (`cpu_room?/2`), `:ceiling` when the carve-out cannot
-  grow that far, `:growth_failed` when the grant allowed a growth that did
-  not land (the kubelet deferred it), and `:room` when the node has room
-  by now.
+  grow that far, `:growth_failed` when the memory does not fit yet but the
+  grant and the ceiling allow a growth (the placement may not have tried this
+  node: it grows one node at a time, and a growth can also be deferred or
+  taken by a concurrent placement), and `:room` when the node has room by now.
   """
   def refusal_reasons(%Sandbox{template: template} = sandbox, node_names) when is_list(node_names) do
     ready = Map.new(ready_nodes(template), &{&1.name, &1})
@@ -1446,12 +1450,30 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
+  # Placements racing for one node can see the same growth land:
+  # `ask_for_growth/2` sizes a growth on the rows already reserved there, so a
+  # placement that asks while another's growth is landing asks for the limit
+  # the other one already asked for. The first to reserve takes it, and the
+  # other grows again, now counting that reservation, within the same wait.
+  # Giving up instead sent a disk snapshot spawn off all its snapshot's nodes
+  # while a sibling spawn took the growth (production, 2026-12-07).
   defp place_by_growing(ranked, charge, reserve, prefer) do
-    with {:ok, grown} <- grow_somewhere(ranked, charge, wait_ms(:grow_wait_ms), :reported, prefer: prefer),
+    deadline = System.monotonic_time(:millisecond) + wait_ms(:grow_wait_ms)
+    place_by_growing(ranked, charge, reserve, prefer, deadline, @growth_attempts)
+  end
+
+  defp place_by_growing(ranked, charge, reserve, prefer, deadline, attempts) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    with {:ok, grown} <- grow_somewhere(ranked, charge, remaining, :reported, prefer: prefer),
          :ok <- reserve.(grown) do
       {:ok, grown.name, :grown}
     else
-      _no_room -> {:error, :no_capacity}
+      :no_capacity when attempts > 1 and remaining > 0 ->
+        place_by_growing(ranked, charge, reserve, prefer, deadline, attempts - 1)
+
+      _no_room ->
+        {:error, :no_capacity}
     end
   end
 

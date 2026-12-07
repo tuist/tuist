@@ -838,6 +838,32 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Capacity.memory_limit_bytes(node_info(node)) == 9 * @gib
     end
 
+    test "grows again when a concurrent placement reserves the growth that landed", %{template: template} do
+      node = connect_elastic(template, %{elastic: %{memory_ceiling_bytes: 32 * @gib}})
+      resident(template, node)
+      test_pid = self()
+
+      # The first growth (9 GiB) lands just as a sibling placement, which had
+      # asked for the same limit, reserves it.
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn "tuist-sandboxes", "sandboxd-" <> ^node, bytes ->
+        if bytes == 9 * @gib do
+          sandbox_fixture(template: template, state: :creating, node_name: node, memory_mb: 4096)
+        end
+
+        send(test_pid, {:resized, bytes})
+        :ok = Nodes.update(node, %{capacity: %{memory_bytes: bytes, cpus: 16}})
+        {:ok, %{}}
+      end)
+
+      sandbox = new_sandbox(template)
+
+      assert {:ok, ^node} = Capacity.place(sandbox)
+      assert %Sandbox{node_name: ^node} = Repo.reload!(sandbox)
+      assert_received {:resized, 9_663_676_416}
+      # Three 4160 MiB guests plus the 512 MiB reserve need 12.7 GiB.
+      assert_received {:resized, 13_958_643_712}
+    end
+
     test "grows a preferred node's carve-out over a freer node's", %{template: template} do
       free = connect_elastic(template)
       holder = connect_elastic(template)
