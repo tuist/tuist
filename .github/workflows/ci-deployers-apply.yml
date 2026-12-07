@@ -60,7 +60,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked kubectl"
+          install_args: "--locked kubectl jq yq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - uses: ./.github/actions/kube-oidc
@@ -85,13 +85,27 @@ jobs:
           ENVIRONMENT: ${{ matrix.environment }}
         run: |
           set -euo pipefail
-          .github/scripts/ci-deployers-manifest.sh "$ENVIRONMENT" > "$RUNNER_TEMP/manifest.yaml"
+          # One JSON object per line, with `kind: List` files flattened.
+          .github/scripts/ci-deployers-manifest.sh "$ENVIRONMENT" |
+            yq ea -o=json -I=0 '[.] | map(select(. != null)) | map((select(.kind == "List") | .items[]), select(.kind != "List")) | .[]' \
+            > "$RUNNER_TEMP/objects.jsonl"
+          # kubectl diff cannot dry-run an object in a namespace the same
+          # manifest creates, so those are listed as new instead of diffed.
+          existing="$(kubectl get namespaces -o json | jq -c '[.items[].metadata.name]')"
+          jq -c --argjson ns "$existing" 'select(.metadata.namespace == null or (.metadata.namespace | IN($ns[])))' \
+            "$RUNNER_TEMP/objects.jsonl" | jq -s '{apiVersion: "v1", kind: "List", items: .}' > "$RUNNER_TEMP/diffable.json"
+          jq -r --argjson ns "$existing" 'select(.metadata.namespace != null and (.metadata.namespace | IN($ns[]) | not))
+            | "+ \(.kind) \(.metadata.namespace)/\(.metadata.name)"' "$RUNNER_TEMP/objects.jsonl" > "$RUNNER_TEMP/new"
           status=0
-          kubectl diff -f "$RUNNER_TEMP/manifest.yaml" > "$RUNNER_TEMP/diff" || status=$?
+          kubectl diff -f "$RUNNER_TEMP/diffable.json" > "$RUNNER_TEMP/diff" || status=$?
           # kubectl diff exits 1 when there are differences, >1 on error.
           [ "$status" -le 1 ] || exit "$status"
           {
             echo "### CI deployers: $ENVIRONMENT"
+            if [ -s "$RUNNER_TEMP/new" ]; then
+              echo "Created in namespaces this apply creates (not diffed):"
+              echo '```'; cat "$RUNNER_TEMP/new"; echo '```'
+            fi
             if [ -s "$RUNNER_TEMP/diff" ]; then
               echo '```diff'; cat "$RUNNER_TEMP/diff"; echo '```'
             else
