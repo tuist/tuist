@@ -177,6 +177,34 @@ OTLP export under `job="rustfs-larch"`, for example
 `histogram_quantile(0.5, sum by (le) (rate(rustfs_s3_put_object_duration_ms_bucket{job="rustfs-larch"}[1h])))`
 and `rate(rustfs_http_server_response_body_bytes_total{job="rustfs-larch"}[5m])`.
 
+#### Sharded snapshots quota
+
+The classic quota serializes every upload's commit on one bucket-wide ledger,
+which caps 300 KB snapshot images at roughly 140 MB/s however many run at
+once. `snapshots.shardedQuota` keeps the snapshots bucket on RustFS's sharded
+protocol (v2) instead, which reached about 350 MB/s in an isolated test on
+larch-store-a. It needs `ghcr.io/tuist/rustfs` (`infra/rustfs-image`):
+stock 1.0.6 falsely rejects concurrent first uploads under v2.
+
+With it set, the setup CronJob stops running `mc quota set` on that bucket
+and runs `files/set_quota.py`, which writes the quota only when the limit
+changed, since every quota write starts a new ledger. RustFS reports a
+bucket's limit but not its protocol, so switching an existing bucket is a
+one-time step: once the store pod runs the patched image, start one Job from
+the CronJob with `FORCE=1` on the `snapshots-quota` container:
+
+```bash
+kubectl -n rustfs-larch create job rustfs-larch-snapshots-v2 \
+  --from=cronjob/rustfs-larch-setup --dry-run=client -o json |
+  jq '.spec.template.spec.containers[0].env += [{"name":"FORCE","value":"1"}]' |
+  kubectl apply -f -
+```
+
+The first uploads after the switch may get 503 SlowDown while the new ledger
+starts, as after any quota change. To roll back, unset `shardedQuota` and
+deploy: the setup CronJob's next `mc quota set` puts the bucket back on the
+classic protocol. Only then return the store to upstream's image.
+
 ### Single-member OVH performance variant
 
 `values-staging-ovh.yaml` installs a second release, `rustfs-ovh`, as one

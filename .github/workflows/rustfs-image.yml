@@ -1,0 +1,95 @@
+name: RustFS Image
+
+# Builds upstream RustFS at the tag pinned in infra/rustfs-image/source.env with
+# our patches, runs the patched quota tests, and keeps upstream's image around
+# the binary. Pull requests only build. Pushes to main and manual dispatches on
+# main publish the immutable `<tag>-tuist.<n>` tag to ghcr.io/tuist/rustfs.
+# See infra/rustfs-image/README.md.
+
+on:
+  pull_request:
+    paths:
+      - infra/rustfs-image/**
+      - "!infra/rustfs-image/**/*.md"
+      - .github/workflows/rustfs-image.yml
+  push:
+    branches:
+      - main
+    paths:
+      - infra/rustfs-image/**
+      - "!infra/rustfs-image/**/*.md"
+      - .github/workflows/rustfs-image.yml
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rustfs-image-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and test (amd64)
+    runs-on: tuist-linux-large
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build image
+        env:
+          TUIST_REVISION: ${{ github.sha }}
+        run: bash infra/rustfs-image/build.sh "$RUNNER_TEMP/rustfs"
+      - name: Save image
+        run: |
+          set -euo pipefail
+          image=$(sed -n 's/^IMAGE=//p' "$RUNNER_TEMP/rustfs/image.env")
+          docker save "$image" -o "$RUNNER_TEMP/rustfs/image.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rustfs-image
+          path: ${{ runner.temp }}/rustfs/
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Publish to GHCR
+    needs: [build]
+    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: rustfs-image
+          path: ${{ runner.temp }}/rustfs
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push immutable tag
+        working-directory: ${{ runner.temp }}/rustfs
+        run: |
+          set -euo pipefail
+          # image.env comes from the build job: read it as data, never source it.
+          ref=$(sed -n 's/^IMAGE=//p' image.env)
+          if [[ ! "$ref" =~ ^ghcr\.io/tuist/rustfs:[0-9]+\.[0-9]+\.[0-9]+-tuist\.[0-9]+$ ]]; then
+            echo "::error::unexpected IMAGE in image.env: $ref"
+            exit 1
+          fi
+          if docker buildx imagetools inspect "$ref" > /dev/null 2>&1; then
+            echo "::notice::$ref already exists. Published tags are immutable: bump TUIST_BUILD in infra/rustfs-image/source.env to publish a change."
+            exit 0
+          fi
+          docker load -i image.tar
+          docker push "$ref"
+          digest=$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "Pushed ${ref}@${digest}"
+          echo "Pushed \`${ref}@${digest}\`" >> "$GITHUB_STEP_SUMMARY"
