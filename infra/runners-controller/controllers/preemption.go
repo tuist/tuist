@@ -297,6 +297,15 @@ func (r *AutoscalerReconciler) preemptForStarvedSiblings(
 		}
 		inputs = append(inputs, input)
 	}
+	if pool.Spec.OS == "linux" && r.ImageBuildsNamespace != "" {
+		builders, err := r.imageBuilders(ctx, pool.Spec.FleetSelector, nil, now)
+		if err != nil {
+			return false, err
+		}
+		if input := imageBuildsPreemption(builders); input != nil {
+			inputs = append(inputs, input)
+		}
+	}
 
 	warm, err := r.nodesHoldingStarvedImages(ctx, pool, fleet, inputs)
 	if err != nil {
@@ -363,10 +372,11 @@ func (r *AutoscalerReconciler) nodesHoldingStarvedImages(
 ) (map[string]bool, error) {
 	var keys []string
 	for _, input := range inputs {
-		if input.starvedNeed() <= 0 {
+		member, ok := fleet.members[input.name]
+		if input.starvedNeed() <= 0 || !ok {
 			continue
 		}
-		if image := fleet.members[input.name].pool.Spec.Image; image != "" {
+		if image := member.pool.Spec.Image; image != "" {
 			keys = append(keys, podtemplate.GoldenNodeAffinityKey(image))
 		}
 	}

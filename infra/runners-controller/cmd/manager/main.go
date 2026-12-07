@@ -188,6 +188,7 @@ func main() {
 			Scheme:                        mgr.GetScheme(),
 			SignalsClient:                 signalsClient,
 			SandboxesNamespace:            sandboxesNS,
+			ImageBuildsNamespace:          os.Getenv("TUIST_IMAGE_BUILDS_NAMESPACE"),
 			ReservationsNamespace:         reservationsNS,
 			ExecutionFloorSlots:           int32(executionFloorSlots),
 			ExecutionMaxLearnedFloorSlots: int32(executionMaxLearned),

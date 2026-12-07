@@ -318,6 +318,11 @@ spec:
             - name: TUIST_RUNNER_SIDECAR_IMAGE
               value: {{ . | quote }}
             {{- end }}
+            {{- if .Values.accountImages.enabled }}
+            # Account image builders share the Linux fleet's nodes.
+            - name: TUIST_IMAGE_BUILDS_NAMESPACE
+              value: "tuist-image-builds"
+            {{- end }}
             {{- if $sandboxes }}
             # Sandbox daemons share the Linux fleet's nodes.
             - name: TUIST_SANDBOXES_NAMESPACE

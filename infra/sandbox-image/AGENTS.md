@@ -243,8 +243,11 @@ redirects, and the result file gets the archive's SHA-256 and sizes.
 the server (`Tuist.Images.Builds`) runs it as a non-root Kata Job in
 `tuist-image-builds` only when `accountImages.builderImage` pins it by
 digest. The Pod runs at most 20 minutes from its start on a node, after up to
-30 minutes waiting for a seat behind warm runners; it has no priority, since
-a preempting one could evict a runner already running a customer's job. sandboxd installs a converted artifact as template `img-<sha256>`
+30 minutes waiting for a seat. It has no Pod priority, since a preempting
+one could evict a runner already running a customer's job; instead it is
+pinned to the Linux runner fleet (`node.cluster.x-k8s.io/pool`) and the
+runners-controller retires an idle warm runner for it when it waits.
+sandboxd installs a converted artifact as template `img-<sha256>`
 with `install_template`'s `artifact` (`ACCOUNT_IMAGES`); the server sends it
 before a create of that template (`Tuist.Sandboxes`, account-checked by
 `Tuist.Images.runnable/2`), and `validation/validate-account-image.sh` boots

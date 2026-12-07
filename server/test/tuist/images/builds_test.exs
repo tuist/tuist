@@ -56,6 +56,8 @@ defmodule Tuist.Images.BuildsTest do
     manifest = Builds.manifest(image, @builder)
     refute Map.has_key?(manifest["spec"], "activeDeadlineSeconds")
     assert manifest["spec"]["template"]["spec"]["activeDeadlineSeconds"] == 1200
+    # Pinned to the runner fleet so the runners-controller sees a waiting builder.
+    assert manifest["spec"]["template"]["spec"]["nodeSelector"]["node.cluster.x-k8s.io/pool"] == "runners-linux"
 
     result = %{
       "sha256" => String.duplicate("c", 64),

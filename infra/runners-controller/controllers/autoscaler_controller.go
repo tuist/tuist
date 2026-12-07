@@ -119,6 +119,11 @@ type AutoscalerReconciler struct {
 	// when the chart runs no sandboxes.
 	SandboxesNamespace string
 
+	// ImageBuildsNamespace is where the server runs account image
+	// builders, kept out of the Linux fleet's budget (see
+	// image_builds.go). Empty when account images are off.
+	ImageBuildsNamespace string
+
 	// ExecutionFloorSlots is the remote execution pool's fleet-wide floor
 	// in VM slots (see execution_allocation.go). 0 leaves remote execution
 	// workers out of the compute allocator.
@@ -997,6 +1002,17 @@ func (r *AutoscalerReconciler) fleetAllocatableResource(ctx context.Context, fle
 			total -= daemon.cpuMilli
 		} else {
 			total -= daemon.memory
+		}
+	}
+	builders, err := r.imageBuilders(ctx, fleetSelector, included, r.now())
+	if err != nil {
+		return 0, err
+	}
+	for _, builder := range builders {
+		if name == corev1.ResourceCPU {
+			total -= builder.cpuMilli
+		} else {
+			total -= builder.memory
 		}
 	}
 	return max(total, 0), nil

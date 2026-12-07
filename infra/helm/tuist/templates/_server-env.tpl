@@ -76,6 +76,8 @@ environment.
             {{- if and .Values.accountImages.enabled .Values.accountImages.builderImage }}
             - name: TUIST_ACCOUNT_IMAGE_BUILDER
               value: {{ .Values.accountImages.builderImage | quote }}
+            - name: TUIST_ACCOUNT_IMAGE_BUILDER_FLEET
+              value: {{ include "tuist.runnersFleetLinuxName" . | quote }}
             {{- end }}
             {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
             {{- if .Values.server.atlasSupportIngest.enabled }}

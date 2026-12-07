@@ -210,7 +210,11 @@ defmodule Tuist.Images.Builds do
             "runtimeClassName" => "kata-qemu",
             "automountServiceAccountToken" => false,
             "enableServiceLinks" => false,
-            "nodeSelector" => %{"kubernetes.io/arch" => "amd64", "kubernetes.io/os" => "linux"},
+            "nodeSelector" => %{
+              "kubernetes.io/arch" => "amd64",
+              "kubernetes.io/os" => "linux",
+              "node.cluster.x-k8s.io/pool" => Environment.account_image_builder_fleet()
+            },
             "tolerations" => [
               %{
                 "key" => "tuist.dev/runner-tier",
