@@ -3119,6 +3119,13 @@ sandboxes:
   macos:
     enabled: false
     templateName: macos
+    # Gives the control Pods the key-service public key, with which a host
+    # labelled tuist.dev/macos-sandbox-store=encrypted keeps its sandboxes on
+    # an encrypted APFS volume ("Encrypted store" in
+    # infra/tart-kubelet/macos-sandboxes.md). Turning it on rolls the control
+    # Pods once; unlabelled hosts stay plain.
+    encryptedStore:
+      enabled: false
     # The default Xcode, which `templateName` boots.
     xcodeVersion: "26.6"
     # More Xcodes sandboxes can be created with (`xcode_version`), each from

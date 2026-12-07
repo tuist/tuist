@@ -425,7 +425,9 @@ func main() {
 		home, _ := os.UserHomeDir()
 		ciStore = filepath.Join(home, ".tart")
 	}
-	sandboxService := &macosandbox.Service{Kube: typedClient, Node: nodeName, Root: filepath.Join(tartClient.UserDataDir, ".macos-sandboxes"), CIStore: ciStore}
+	sandboxRoot := filepath.Join(tartClient.UserDataDir, ".macos-sandboxes")
+	sandboxService := &macosandbox.Service{Kube: typedClient, Node: nodeName, Root: sandboxRoot, CIStore: ciStore,
+		Store: &macosandbox.Store{Root: sandboxRoot, Images: filepath.Join(tartClient.UserDataDir, ".macos-sandbox-images"), Volumes: macosandbox.NewStoreVolumes(), Key: macosandbox.NodeKey(typedClient)}}
 	if sandboxPortRelayPort > 0 && nodeIP != "" {
 		port := strconv.Itoa(sandboxPortRelayPort)
 		sandboxService.PortRelayAddr = net.JoinHostPort(nodeIP, port)

@@ -429,6 +429,50 @@ VMs are deleted on reconnect when their server row no longer exists. Runtime/too
 versions and template caches are deliberately retained for compatibility; reclaim
 those only after verifying no journal or checkpoint references them.
 
+## Encrypted store
+
+Every APFS volume on an Apple Silicon Mac's internal SSD is already encrypted
+by the SSD's AES engine. With FileVault off (auto-login needs it off), its key
+is protected only by the Mac's hardware UID: the SSD cannot be read in another
+machine, but anyone who boots the Mac reads the store. A host whose Node carries
+`tuist.dev/macos-sandbox-store=encrypted` keeps the store on its own encrypted
+APFS volume, `TuistSandboxes` in the boot container, mounted at the store path
+(`internal/macosandbox/store.go`). Its passphrase is the hex of the host's
+sandbox node key, which only the server holds (`Tuist.Sandboxes.NodeKeys`,
+shared with Linux LUKS), so a rebooted host's store stays locked until the
+server releases the key, and deleting the key's row erases the store.
+
+- Before taking the store lock, the service reads its Node. Unlabelled and
+  without `.macos-sandboxes.encrypted` (a marker beside the store that
+  conversion writes before creating the volume), it goes on as before and runs
+  no `diskutil`. Otherwise it fetches the key from
+  `POST /_internal/sandboxes/node-key` with a token bound to its control Pod
+  (`tuist-macos-sandboxd`, audience naming the request key), over the same
+  sealed transport as Linux, pinned to the control config's
+  `key_service_public_key` (`sandboxes.macos.encryptedStore.enabled`). A host
+  can bind tokens only to Pods on its own Node, so the key is the host's.
+- An existing volume is unlocked and mounted. Without one, a store with no
+  journal, sandbox VM, warm VM or disk snapshot is converted: its `tart/cache`
+  moves to `/var/lib/tart-userdata/.macos-sandbox-images`, the rest is deleted
+  (runtimes, tools and configuration are rebuilt), and the volume is created.
+  A store that still holds any of those stays plain until the next start.
+- `tart/cache` on the volume links to that images directory on the Data
+  volume, beside the CI store, so seeding keeps APFS-cloning template images.
+  It holds only Tuist's published images: every write of a stacked sandbox,
+  its workspace volume included, is in its VM's `overlay.asif`, and journals,
+  logs, checkpoints and disk snapshots are on the volume. A standalone image
+  would be copied across volumes on every clone, so only enable it on hosts
+  that run stacked images.
+- While the labelled store is locked, CI is admitted: no VM runs from a locked
+  store, and sandbox Pods keep their capacity in the scheduler. A host that
+  cannot read its Node stays closed, as recovery does.
+
+To enable a host: archive or delete its sandboxes and disk snapshots, label its
+Node, and restart tart-kubelet on it. The label only converts: a host with the
+volume keeps unlocking it without the label, since starting plain would hide its
+sandboxes under an empty store. Going back means draining the host and deleting
+the volume (`diskutil apfs deleteVolume TuistSandboxes`).
+
 ## Disk snapshots
 
 Amp Orb project snapshots (`ORB_SNAPSHOT_ID`) are saved and booted on the host

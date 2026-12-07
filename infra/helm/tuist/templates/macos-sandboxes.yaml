@@ -115,7 +115,15 @@ spec:
         tuist.dev/macos-sandbox-role: control
         tuist.dev/macos-sandbox-fleet: {{ .key }}
       annotations:
-        tuist.dev/macos-sandbox-config: {{ dict "url" $.Values.server.appUrl "image" .image "template" $.Values.sandboxes.macos.templateName "templates" .templates | toJson | quote }}
+        {{- $config := dict "url" $.Values.server.appUrl "image" .image "template" $.Values.sandboxes.macos.templateName "templates" .templates }}
+        {{- /* Hosts labelled tuist.dev/macos-sandbox-store=encrypted fetch their store key
+               with it ("Encrypted store" in infra/tart-kubelet/macos-sandboxes.md). Off
+               leaves the annotation, and so the control Pods, unchanged. */}}
+        {{- if $.Values.sandboxes.macos.encryptedStore.enabled }}
+        {{- $keyPublic := $.Values.sandboxes.encryptedData.keyServicePublicKey | default $.Values.kuraVolumesCSI.keyServicePublicKey | required "sandboxes.macos.encryptedStore needs a key-service public key" }}
+        {{- $_ := set $config "key_service_public_key" $keyPublic }}
+        {{- end }}
+        tuist.dev/macos-sandbox-config: {{ $config | toJson | quote }}
     spec:
       serviceAccountName: tuist-macos-sandboxd
       automountServiceAccountToken: false

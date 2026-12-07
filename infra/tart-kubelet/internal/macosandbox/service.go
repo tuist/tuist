@@ -41,6 +41,9 @@ type Config struct {
 	// `macos-xcode-<version>` for each Xcode, plus Template naming the
 	// default Xcode's Image. Empty serves only Image as Template.
 	Templates []TemplateConfig `json:"templates,omitempty"`
+	// KeyServicePublicKey pins the server's key service (base64 X25519) for
+	// an encrypted store's key (store.go).
+	KeyServicePublicKey string `json:"key_service_public_key,omitempty"`
 }
 
 // templates lists the configured templates, the default first.
@@ -61,6 +64,9 @@ type Service struct {
 	CIStore string
 	// Checkouts is the runner cache's checkout masters, nil without it.
 	Checkouts Checkouts
+	// Store opens the encrypted store on a Node labelled for it; nil keeps
+	// the store plain.
+	Store *Store
 	// PortRelayAddr is where the host listens for port forwards (ports.go)
 	// and PortRelayAdvertised where the server dials it; empty disables them.
 	PortRelayAddr, PortRelayAdvertised string
@@ -132,6 +138,9 @@ func (s *Service) closeConnection(reason string) {
 
 func (s *Service) NeedLeaderElection() bool { return false }
 func (s *Service) Start(ctx context.Context) error {
+	if err := s.openStore(ctx); err != nil || ctx.Err() != nil {
+		return err
+	}
 	if err := os.MkdirAll(s.Root, 0700); err != nil {
 		return err
 	}
