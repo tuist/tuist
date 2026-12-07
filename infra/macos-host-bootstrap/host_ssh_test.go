@@ -210,6 +210,10 @@ func TestHostSSH_InstallsCertificateOnlyLoginForTheHostsPrincipal(t *testing.T) 
 				!strings.Contains(rules, "block return out quick proto { tcp, udp } from any to { 127.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, ::1, fc00::/7, fe80::/10, ff00::/8 } user 481\n") {
 				t.Errorf("pf rules = %q", rules)
 			}
+			// Without it a runner image's dispatcher halts the diag VM at boot.
+			if env, _ := run.file(t, hostSSHOpsHome+"/env/tuist.env"); env != "TUIST_SANDBOX=1\n" {
+				t.Errorf("diag VM env = %q", env)
+			}
 			if wrapper, _ := run.file(t, hostSSHVMWrapper); !strings.HasPrefix(wrapper, "#!/bin/sh\n") || !strings.Contains(wrapper, "\nADMIN_USER=m1\n") || !strings.Contains(wrapper, "\nMAX_CPU=8\nMAX_MEMORY_MB=16384\nMIN_FREE_PERCENT=20\n") {
 				t.Errorf("wrapper = %q", wrapper)
 			}

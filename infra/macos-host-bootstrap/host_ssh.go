@@ -294,12 +294,15 @@ create_user "$DIAG_USER" "$DIAG_UID" "Tuist diagnostics" "$DIAG_HOME"
 create_user "$OPS_USER" "$OPS_UID" "Tuist operator diagnostics" "$OPS_HOME"
 # The operator's scratch directory, shared into its diag VMs as "scratch":
 # its own, and the staff group's, since tart runs as the admin user. The
-# "env" share stays empty, so a runner image has no job to take and idles.
+# "env" share marks the VM a sandbox, as sandboxd does: a runner image
+# without it finds no /etc/tuist.env, and dispatch-poll.sh halts the VM.
 sudo mkdir -p "$OPS_HOME/scratch" "$OPS_HOME/env"
 sudo chown "$OPS_UID:20" "$OPS_HOME/scratch"
 sudo chmod 0770 "$OPS_HOME/scratch"
-sudo chown root:wheel "$OPS_HOME/env"
+printf 'TUIST_SANDBOX=1\n' | sudo tee "$OPS_HOME/env/tuist.env" >/dev/null
+sudo chown root:wheel "$OPS_HOME/env" "$OPS_HOME/env/tuist.env"
 sudo chmod 0755 "$OPS_HOME/env"
+sudo chmod 0644 "$OPS_HOME/env/tuist.env"
 # No scheduled jobs: cron and at read their deny files when there is no
 # allow file, and an allow file without the user refuses it as well.
 # They live in /private/var/at, which macOS protects from a root shell
