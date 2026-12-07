@@ -303,8 +303,10 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 	if err != nil {
 		return err
 	}
-	t.selectDisplayMode(ctx, r)
-	lap("display")
+	// The switch runs beside the rest of the boot: on a guest that just booted
+	// `swift -e` compiles cold and took 11.5 to 14 s (production, 2026-12-07),
+	// all of it on the create's path, and a sandbox works in any mode.
+	go t.selectDisplayMode(context.WithoutCancel(ctx), r)
 	if snapshot.ID != "" {
 		err = t.mountWorkspace(ctx, r, snapshot.WorkspaceGB)
 	} else {
@@ -341,10 +343,10 @@ exit(CGCompleteDisplayConfiguration(config, .permanently) == .success ? 0 : 1)
 `
 
 // selectDisplayMode sets the guest's display mode (displayModeScript). A
-// sandbox works in any mode, so a failure is logged rather than failing the
-// create.
+// sandbox works in any mode, so a failure, including the VM pausing or
+// stopping first, is logged rather than failing the create.
 func (t *TartRuntime) selectDisplayMode(ctx context.Context, r *Record) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out, err := t.client(r).Exec(ctx, r.VMName(), "/usr/bin/swift", "-e", displayModeScript)
 	if err != nil {
