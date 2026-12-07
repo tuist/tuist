@@ -81,8 +81,12 @@ outage would reach the on-call through them, but then slow Pulse scans after a
 rollout paged `runner-cache-volume-saves-failing` as a `DatasourceError`
 incident while saves were healthy. A Pulse outage pages once, through the
 watchdogs below, instead of as an incident on whichever rule failed to
-evaluate. (Grafana's provisioning API accepts Keep last state, but the Atlas
-Grafana tool only sets Normal, Alerting or Error.) The `-prod`, `-stg` and `-can` copies of
+evaluate. Atlas's `grafana__alerting_rules_write` sets only Normal, Alerting
+or Error, so set Keep last state through Grafana's provisioning API with
+Atlas's `grafana__grafana_api_request`: `PUT
+/api/v1/provisioning/alert-rules/<uid>` with the whole rule JSON as the body
+and the `X-Disable-Provenance: true` header, which keeps the rule editable in
+the UI, then `GET` it back. The `-prod`, `-stg` and `-can` copies of
 `pulse-scan-memory-rejections` and `pulse-datanode-telemetry-missing` also keep
 **Error: Error**, since they watch Pulse itself.
 

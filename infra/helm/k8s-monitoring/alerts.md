@@ -5853,8 +5853,9 @@ sum by (cluster, region, pod, kind) (
 - Production only, with the region join inlined from `kura_node_geo_info` (see
   [Pulse storage with Grafana Cloud](pulse-grafana.md) for why the `kura:*`
   recordings are inlined). Folder `Alerts`, group `Cache`; **No Data: Normal**,
-  **Error: Normal** (it had Keep last state until the filter fix, which the
-  Atlas Grafana tool cannot set).
+  **Error: Normal** (it had Keep last state until the filter fix, which
+  Atlas's rule tool cannot set; the provisioning API route in
+  [pulse-grafana.md](pulse-grafana.md#error-states) can).
 - Summary: `Kura pod {{ $labels.pod }} in {{ $labels.region }} shed
   {{ $values.A.Value | printf "%.0f" }} writes at the {{ $labels.kind }} limit
   in the last hour ({{ $labels.cluster }})`
