@@ -163,9 +163,7 @@ func (t *TartRuntime) restore(ctx context.Context, r *Record) error {
 	if err := c.Set(ctx, r.VMName(), r.VCPUs, r.MemoryMB); err != nil {
 		return err
 	}
-	if err := c.SetDisplay(ctx, r.VMName(), sandboxDisplay); err != nil {
-		return err
-	}
+	t.setDisplay(ctx, c, r)
 	if err := t.checkDisk(ctx, r); err != nil {
 		return err
 	}

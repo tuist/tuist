@@ -143,6 +143,18 @@ func (r *Record) envName() string {
 	}
 	return r.SandboxID
 }
+
+// UseRuntime makes new records start with the runtime at path. Records that
+// exist keep theirs: a checkpoint resumes only with the runtime that saved it.
+func (m *Manager) UseRuntime(path string) { m.runtime.Store(&path) }
+
+func (m *Manager) runtimePath() string {
+	if p := m.runtime.Load(); p != nil {
+		return *p
+	}
+	return m.RuntimePath
+}
+
 func (r *Record) Info() protocol.SandboxInfo {
 	return protocol.SandboxInfo{ID: r.SandboxID, State: r.State, Resident: r.Resident || r.Operation != "", Template: r.Template,
 		TemplateTag: r.TemplateTag, VCPUs: r.VCPUs, MemoryMB: r.MemoryMB, WorkspaceGB: r.WorkspaceGB,
@@ -151,8 +163,11 @@ func (r *Record) Info() protocol.SandboxInfo {
 
 type Manager struct {
 	Root, NodeUID string
-	RuntimePath   string
-	ToolsPath     string
+	// RuntimePath is the runtime new records start with, until UseRuntime
+	// replaces it (StartRuntime's background build).
+	RuntimePath string
+	runtime     atomic.Pointer[string]
+	ToolsPath   string
 	// Templates are the host's prepared templates; a create's TemplateTag
 	// is its template's image.
 	Templates *Templates
@@ -489,7 +504,7 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 			return m.createOnWarm(ctx, a, w)
 		}
 	}
-	r := &Record{RuntimePath: m.RuntimePath, ToolsPath: m.ToolsPath, CreateArgs: a, NodeUID: m.NodeUID, State: "creating", CreatedAt: time.Now().UTC(), IdleAt: time.Now().UTC()}
+	r := &Record{RuntimePath: m.runtimePath(), ToolsPath: m.ToolsPath, CreateArgs: a, NodeUID: m.NodeUID, State: "creating", CreatedAt: time.Now().UTC(), IdleAt: time.Now().UTC()}
 	// Recorded before the journal publishes it, so reports sent while the
 	// reservation waits for CI list the sandbox.
 	m.records[a.SandboxID] = r

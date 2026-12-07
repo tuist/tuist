@@ -217,7 +217,7 @@ func (m *Manager) warmRecord(pod *corev1.Pod) (*Record, string) {
 	if cpu%1000 != 0 || vcpus != 8 || (memoryMB != 8192 && memoryMB != 16384 && memoryMB != 24576) || memory%(1024*1024) != 0 {
 		return nil, "unsupported warm VM shape"
 	}
-	return &Record{VM: warmVMPrefix + string(pod.UID), RuntimePath: m.RuntimePath, ToolsPath: m.ToolsPath, NodeUID: m.NodeUID,
+	return &Record{VM: warmVMPrefix + string(pod.UID), RuntimePath: m.runtimePath(), ToolsPath: m.ToolsPath, NodeUID: m.NodeUID,
 		CreateArgs: protocol.CreateArgs{Template: template, TemplateTag: c.Image, VCPUs: vcpus, MemoryMB: memoryMB, WorkspaceGB: warmWorkspaceGB}}, ""
 }
 

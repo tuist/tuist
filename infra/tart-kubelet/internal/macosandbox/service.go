@@ -364,7 +364,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		if err = atomicFile(filepath.Join(s.Root, "config.json"), configData); err != nil {
 			return err
 		}
-		binary, err := BuildRuntime(ctx, filepath.Join(s.Root, "runtimes"))
+		binary, upgrade, err := StartRuntime(ctx, filepath.Join(s.Root, "runtimes"))
 		if err != nil {
 			return err
 		}
@@ -400,6 +400,14 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		// No template is prepared until a control Pod's preparation below.
 		templates := NewTemplates(nil)
 		m = &Manager{Root: filepath.Join(s.Root, "records"), NodeUID: string(node.UID), Templates: templates, RuntimePath: binary, ToolsPath: s.Tools, Capacity: cap, Checkouts: s.Checkouts, PortRelay: s.PortRelayAdvertised, ArchiveImagesFile: filepath.Join(s.Root, archiveImagesFile), Runtime: &TartRuntime{Client: c, Templates: templates, Tools: s.Tools, CIStore: s.CIStore, Checkouts: s.Checkouts}}
+		if upgrade != nil {
+			go func() {
+				if path, ok := <-upgrade; ok {
+					m.UseRuntime(path)
+					slog.Info("macOS sandbox runtime built; new sandboxes use it", "runtime", path)
+				}
+			}()
+		}
 		if err = m.Load(ctx); err != nil {
 			return err
 		}
