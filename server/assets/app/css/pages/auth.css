@@ -441,8 +441,8 @@
 
   /* Compared by eye with the terminal's, so it reads as code. */
   & [data-part="consent-details"] dd[data-part="fingerprint"] {
-    direction: ltr;
     font: var(--noora-font-weight-medium) var(--noora-font-code-large);
+    direction: ltr;
   }
 
   & [data-part="security-note"] {
