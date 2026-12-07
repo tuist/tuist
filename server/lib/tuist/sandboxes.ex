@@ -864,7 +864,12 @@ defmodule Tuist.Sandboxes do
           boot_ms: data["boot_ms"]
         )
 
-        boot_event = Events.boot(boot_source(source, data), System.monotonic_time(:millisecond) - started_at)
+        boot_event =
+          Events.boot(
+            boot_source(source, data),
+            System.monotonic_time(:millisecond) - started_at,
+            create_wait_ms(data, started_at)
+          )
 
         # An archive restore boots the sandbox's own disks with no cache grant,
         # so it keeps the record of the cache those disks received.
@@ -1061,6 +1066,9 @@ defmodule Tuist.Sandboxes do
   defp boot_source({:archive, _source}, _data), do: "archive"
   defp boot_source(_source, %{"disk_snapshot_archive" => true}), do: "disk_snapshot_archive"
   defp boot_source(_source, %{"disk_snapshot_id" => id}) when is_binary(id), do: "disk_snapshot"
+  # The template booted after the disk snapshot (or its archive) could not:
+  # its duration includes the failed attempt, so it is not a template boot's.
+  defp boot_source(%DiskSnapshot{}, _data), do: "template_fallback"
   defp boot_source(_source, %{"warm" => true}), do: "warm"
   defp boot_source(_source, _data), do: "template"
 
@@ -3586,7 +3594,12 @@ defmodule Tuist.Sandboxes do
   defp node_call(%Sandbox{platform: :linux} = sandbox, "create", args, opts),
     do: create_call(sandbox.node_name, args, opts)
 
-  defp node_call(sandbox, op, args, opts) do
+  defp node_call(sandbox, "create", args, opts),
+    do: stamp_create_sent(fn -> do_node_call(sandbox, "create", args, opts) end)
+
+  defp node_call(sandbox, op, args, opts), do: do_node_call(sandbox, op, args, opts)
+
+  defp do_node_call(sandbox, op, args, opts) do
     args = if sandbox.platform == :darwin, do: Map.put(args, :node_uid, sandbox.node_uid), else: args
 
     case Nodes.call(sandbox.node_name, op, args, opts) do
@@ -3612,10 +3625,10 @@ defmodule Tuist.Sandboxes do
 
     case cache_grant(node_name, args, cache) do
       nil ->
-        Nodes.call(node_name, "create", args, opts)
+        send_create(node_name, args, opts)
 
       grant ->
-        case Nodes.call(node_name, "create", Map.put(args, :cache_grant, grant), opts) do
+        case send_create(node_name, Map.put(args, :cache_grant, grant), opts) do
           {:ok, data} ->
             {:ok, Map.put(data, "cache", cache)}
 
@@ -3627,11 +3640,33 @@ defmodule Tuist.Sandboxes do
                 reason: reason
               )
 
-              Nodes.call(node_name, "create", args, opts)
+              send_create(node_name, args, opts)
             else
               error
             end
         end
+    end
+  end
+
+  defp send_create(node_name, args, opts), do: stamp_create_sent(fn -> Nodes.call(node_name, "create", args, opts) end)
+
+  # The part of a boot's duration before the create that booted the VM was
+  # sent: room, placement, and failed attempts before it.
+  defp create_wait_ms(%{"create_sent_ms" => sent_ms}, started_at) when is_integer(sent_ms),
+    do: max(sent_ms - started_at, 0)
+
+  defp create_wait_ms(_data, _started_at), do: 0
+
+  # Stamps a successful create's answer with when it was sent (monotonic ms,
+  # "create_sent_ms"), so `boot/5` can tell how much of a boot's duration
+  # passed before the create that booted the VM: waits for room, placement
+  # and failed attempts before a fallback.
+  defp stamp_create_sent(call) do
+    sent_ms = System.monotonic_time(:millisecond)
+
+    case call.() do
+      {:ok, data} when is_map(data) -> {:ok, Map.put(data, "create_sent_ms", sent_ms)}
+      result -> result
     end
   end
 

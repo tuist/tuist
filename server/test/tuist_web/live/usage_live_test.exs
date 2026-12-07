@@ -796,6 +796,7 @@ defmodule TuistWeb.UsageLiveTest do
           workspace_gb: 10,
           boot_source: "",
           duration_ms: 0,
+          wait_ms: 0,
           guaranteed_cpu_milli: vcpus * 1000,
           error_message: "",
           node_name: "",

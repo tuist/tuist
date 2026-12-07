@@ -240,13 +240,16 @@ defmodule Tuist.SandboxesTest do
       assert id == sandbox.id
       assert events(sandbox) == ["created", "started"]
 
-      assert [%{boot_source: "template"}] =
+      # Placed at once, so almost none of the boot passed before the create.
+      assert [%{boot_source: "template", wait_ms: wait_ms}] =
                ClickHouseRepo.all(
                  from(e in SandboxEvent,
                    where: e.sandbox_id == ^sandbox.id and e.event == "started",
-                   select: %{boot_source: e.boot_source}
+                   select: %{boot_source: e.boot_source, wait_ms: e.wait_ms}
                  )
                )
+
+      assert wait_ms < 1_000
     end
 
     test "boots a Linux sandbox at the burst ceiling and sends its request" do
@@ -337,6 +340,18 @@ defmodule Tuist.SandboxesTest do
 
       assert {:ok, %Sandbox{state: :running} = sandbox} = Sandboxes.create_sandbox(account, %{}, capacity_wait_ms: 5_000)
       assert events(sandbox) == ["created", "started"]
+
+      # The two refusals' polls (10 ms each in tests) came before the create.
+      assert [%{wait_ms: wait_ms, duration_ms: duration_ms}] =
+               ClickHouseRepo.all(
+                 from(e in SandboxEvent,
+                   where: e.sandbox_id == ^sandbox.id and e.event == "started",
+                   select: %{wait_ms: e.wait_ms, duration_ms: e.duration_ms}
+                 )
+               )
+
+      assert wait_ms >= 20
+      assert wait_ms <= duration_ms
     end
 
     test "a create without capacity_wait_ms answers a refusal at once" do

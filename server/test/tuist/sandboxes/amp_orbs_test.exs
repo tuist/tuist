@@ -69,7 +69,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     ClickHouseRepo.all(
       from(e in SandboxEvent,
         where: e.sandbox_id == ^id and e.event == ^event,
-        select: %{boot_source: e.boot_source, duration_ms: e.duration_ms, inserted_at: e.inserted_at}
+        select: %{boot_source: e.boot_source, duration_ms: e.duration_ms, wait_ms: e.wait_ms, inserted_at: e.inserted_at}
       )
     )
   end
@@ -483,7 +483,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     expect(Nodes, :call, fn "mac-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
 
     assert {:ok, %{node_name: "mac-b"}} = AmpOrbs.dispatch(account, "amp-new", params)
-    assert [%{boot_source: "template"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-new"), "started")
+    assert [%{boot_source: "template_fallback"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-new"), "started")
 
     # A clone the host fails keeps that host out of the template boot.
     expect(Capacity, :place, fn %Sandbox{}, _held -> {:ok, "mac-a"} end)
@@ -615,7 +615,9 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     expect(Nodes, :call, fn "mac-c", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
 
     assert {:ok, %{node_name: "mac-c"}} = AmpOrbs.dispatch(account, "amp-other", params)
-    assert [%{boot_source: "template"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-other"), "started")
+
+    assert [%{boot_source: "template_fallback"}] =
+             sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-other"), "started")
   end
 
   test "bootstrap failure drops the residency and never returns guest output", %{account: account} do
@@ -1201,8 +1203,9 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       assert {:ok, %{node_name: "node-b"}} =
                AmpOrbs.dispatch(account, "amp-new", Map.put(spawn_params(), :snapshot_id, "proj-1"))
 
+      # The template booted only after the restore failed.
       sandbox = Repo.get_by!(Sandbox, amp_orb_id: "amp-new")
-      assert [%{boot_source: "template"}] = sandbox_events(sandbox, "started")
+      assert [%{boot_source: "template_fallback"}] = sandbox_events(sandbox, "started")
     end
 
     test "a create from the archive whose node disconnects boots the template on another node", %{account: account} do
@@ -1229,7 +1232,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
                AmpOrbs.dispatch(account, "amp-new", Map.put(spawn_params(), :snapshot_id, "proj-1"))
 
       sandbox = Repo.get_by!(Sandbox, amp_orb_id: "amp-new")
-      assert [%{boot_source: "template"}] = sandbox_events(sandbox, "started")
+      assert [%{boot_source: "template_fallback"}] = sandbox_events(sandbox, "started")
     end
 
     test "snapshots are account-scoped", %{account: account} do
