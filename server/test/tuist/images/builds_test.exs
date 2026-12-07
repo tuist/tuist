@@ -73,7 +73,7 @@ defmodule Tuist.Images.BuildsTest do
     }
 
     stub(Client, :get, fn _, _ -> {:ok, job} end)
-    stub(Client, :list_pods, fn _, _ -> {:ok, %{"items" => [pod]}} end)
+    stub(Client, :list_pods, fn _, _ -> {:ok, [pod]} end)
     stub(Storage, :get_object_size, fn _, _ -> {:ok, 1233} end)
     assert {:snooze, 15} = Builds.perform(%Oban.Job{args: args})
     assert Repo.get!(Image, image.id).state == "building"

@@ -134,7 +134,7 @@ defmodule Tuist.Images.Builds do
   end
 
   defp complete(image, job) do
-    with {:ok, %{"items" => pods}} <- Client.list_pods(@namespace, "job-name=#{job_name(image.build_id)}"),
+    with {:ok, pods} <- Client.list_pods(@namespace, "job-name=#{job_name(image.build_id)}"),
          [pod] <- Enum.filter(pods, &owned_by?(&1, job)),
          [%{"name" => "builder", "state" => %{"terminated" => %{"exitCode" => 0, "message" => message}}}] <-
            get_in(pod, ["status", "containerStatuses"]),
