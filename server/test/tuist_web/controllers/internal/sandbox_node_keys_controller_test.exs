@@ -137,6 +137,25 @@ defmodule TuistWeb.Internal.SandboxNodeKeysControllerTest do
     assert Repo.all(NodeKey) == []
   end
 
+  test "issues a macOS host's key to its sandbox control Pod's token, in the sandboxes namespace only",
+       %{conn: conn} = context do
+    review = fn username ->
+      stub(Client, :create_bound_token_review, fn _token, _audience, _opts ->
+        {:ok, %{username: username, uid: "uid", extra: %{"authentication.kubernetes.io/node-name" => [context.node]}}}
+      end)
+    end
+
+    review.("system:serviceaccount:tuist-sandboxes:tuist-macos-sandboxd")
+    {response, client} = request(conn, context)
+
+    assert open(response, client, context) ==
+             NodeKey |> Repo.get_by!(node_name: context.node) |> NodeKeys.unwrap() |> elem(1)
+
+    review.("system:serviceaccount:default:tuist-macos-sandboxd")
+    {response, _client} = conn |> recycle() |> request(context, 401)
+    assert response == %{"error" => "unauthenticated"}
+  end
+
   test "rejects a token not bound to exactly one node", %{conn: conn} = context do
     for extra <- [%{}, %{"authentication.kubernetes.io/node-name" => ["a", "b"]}] do
       stub(Client, :create_bound_token_review, fn _token, _audience, _opts ->
