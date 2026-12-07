@@ -970,7 +970,8 @@ stdin, never in an object), checks its SHA-256, installs it beside the kernel,
 initrd and tools drive of the builder's template tag, then builds, creates,
 checks the guest contract (and, unless `EXPECT_TOOLS_DRIVE=0`, that the guest
 binaries are bound read-only from the tools drive), pauses, resumes and
-removes it;
+removes it (`INSTALL_VIA=daemon` installs through the daemon's
+`install_template` artifact path instead, as an `img-` template);
 `managed-agents-smoke.sh` runs a two-turn Managed Agents session across a
 pause and resume on a connected environment; `managed-agents-chat.sh` is an
 interactive terminal session on the same path. `validate-cache-drive.sh`

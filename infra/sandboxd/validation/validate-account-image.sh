@@ -9,6 +9,13 @@
 # delete. The template is removed afterwards unless KEEP_TEMPLATE=1. The guest
 # binaries must come from the tools drive unless EXPECT_TOOLS_DRIVE=0.
 #
+# INSTALL_VIA=daemon skips the Job's own download and install and sends the
+# artifact to the daemon's install_template instead (POST
+# /v1/templates/<name>/<tag>/install, ACCOUNT_IMAGES), which boots it with
+# the node's default template's kernel, initrd and tools drive. The template
+# name must then start with img- (default img-qual), and <template-image> is
+# only checked for its pin.
+#
 #   infra/sandboxd/validation/validate-account-image.sh <kubectl-context> \
 #     <url-file> <artifact-sha256> <template-image@sha256:...> [namespace] [admin-url]
 #
@@ -23,7 +30,9 @@ SHA256="${3:?artifact sha256}"
 TEMPLATE_IMAGE="${4:?template image the builder came from, pinned by digest}"
 NAMESPACE="${5:-tuist-sandboxes}"
 ADMIN_URL="${6:-http://tuist-tuist-sandboxd-admin.${NAMESPACE}.svc.cluster.local:9471}"
-TEMPLATE_NAME="${TEMPLATE_NAME:-acct-qual}"
+INSTALL_VIA="${INSTALL_VIA:-job}"
+case "$INSTALL_VIA" in job) DEFAULT_NAME=acct-qual ;; daemon) DEFAULT_NAME=img-qual ;; *) echo "INSTALL_VIA must be job or daemon" >&2; exit 2 ;; esac
+TEMPLATE_NAME="${TEMPLATE_NAME:-$DEFAULT_NAME}"
 ROOTFS_SIZE="${ROOTFS_SIZE:-16G}"
 KEEP_TEMPLATE="${KEEP_TEMPLATE:-0}"
 # 1 fails unless the guest binaries are bound read-only from the tools drive
@@ -41,33 +50,13 @@ NODE="$(k get pods -l app.kubernetes.io/component=sandboxd -o jsonpath='{.items[
 [ -n "$NODE" ] || { echo "no sandboxd Pod in $NAMESPACE" >&2; exit 1; }
 echo "qualifying $TEMPLATE_NAME/$TAG on $NODE"
 
-k apply -f - <<YAML
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: ${JOB}
-spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: 2400
-  ttlSecondsAfterFinished: 3600
-  template:
-    metadata:
-      labels:
-        tuist.dev/sandboxd-admin-client: "true"
-    spec:
-      restartPolicy: Never
-      nodeSelector:
-        kubernetes.io/hostname: ${NODE}
-      tolerations:
-        - key: tuist.dev/runner-tier
-          operator: Exists
-          effect: NoSchedule
-      volumes:
-        - name: work
-          emptyDir: {}
-        - name: host
-          hostPath:
-            path: /data/sandboxes
+# The URL reaches the artifact container (job) or the qualify container
+# (daemon), whichever downloads or forwards it.
+URL_CONTAINER=qualify
+INIT_CONTAINERS=""
+if [ "$INSTALL_VIA" = job ]; then
+  URL_CONTAINER=artifact
+  INIT_CONTAINERS="$(cat <<INIT
       initContainers:
         - name: kernel
           image: ${TEMPLATE_IMAGE}
@@ -108,7 +97,39 @@ spec:
           volumeMounts:
             - { name: work, mountPath: /template, subPath: t }
             - { name: host, mountPath: /host }
-      containers:
+INIT
+)
+"
+fi
+
+k apply -f - <<YAML
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${JOB}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 2400
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        tuist.dev/sandboxd-admin-client: "true"
+    spec:
+      restartPolicy: Never
+      nodeSelector:
+        kubernetes.io/hostname: ${NODE}
+      tolerations:
+        - key: tuist.dev/runner-tier
+          operator: Exists
+          effect: NoSchedule
+      volumes:
+        - name: work
+          emptyDir: {}
+        - name: host
+          hostPath:
+            path: /data/sandboxes
+${INIT_CONTAINERS}      containers:
         - name: qualify
           image: alpine:3.22
           env:
@@ -116,8 +137,12 @@ spec:
             - { name: NAME, value: "${TEMPLATE_NAME}" }
             - { name: TAG, value: "${TAG}" }
             - { name: KEEP_TEMPLATE, value: "${KEEP_TEMPLATE}" }
+            - { name: INSTALL_VIA, value: "${INSTALL_VIA}" }
+            - { name: SHA256, value: "${SHA256}" }
+            - { name: ROOTFS_BYTES, value: "$(numfmt --from=iec "${ROOTFS_SIZE}")" }
           volumeMounts:
             - { name: host, mountPath: /host }
+            - { name: work, mountPath: /work }
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -135,6 +160,17 @@ spec:
                 echo "== \$1"; echo "\$out" | jq -r '.stdout, .stderr'
                 [ "\$(echo "\$out" | jq -r .exit_code)" = 0 ] || { echo "FAIL \$1: \$(echo "\$out" | jq -c '{exit_code,error}')"; exit 1; }
               }
+              if [ "\$INSTALL_VIA" = daemon ]; then
+                for i in \$(seq 1 300); do [ -s /work/url ] && break; sleep 2; done
+                echo "== install through the daemon"
+                # The body travels on stdin, so the URL is in no argument list.
+                jq -cn --rawfile u /work/url --arg s "\$SHA256" --argjson b "\$ROOTFS_BYTES" \
+                  '{artifact:{url:(\$u|rtrimstr("\\n")),sha256:\$s},rootfs_bytes:\$b}' \
+                  | api -fX POST "\$ADMIN_URL/v1/templates/\$NAME/\$TAG/install" --data-binary @- | jq -c .
+                rm /work/url
+                jq -c '{tag,boot_template,boot_tag,artifact_sha256,rootfs_bytes}' "/host/templates/\$NAME/\$TAG/metadata.json"
+                [ "\$(jq -r .artifact_sha256 "/host/templates/\$NAME/\$TAG/metadata.json")" = "\$SHA256" ]
+              fi
               # Timings are the daemon's own (build_ms, boot_ms, snapshot_ms, restore_ms).
               echo "== build template snapshot"
               api -fX POST "\$ADMIN_URL/v1/templates/\$NAME/\$TAG/build" -d '{"vcpus":2,"memory_mb":4096}' | jq -c .
@@ -167,7 +203,7 @@ YAML
 echo "handing the artifact URL to the Pod"
 for _ in $(seq 1 120); do
   POD="$(k get pods -l job-name="$JOB" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)"
-  if [ -n "$POD" ] && k exec -i "$POD" -c artifact -- sh -c 'umask 077; cat > /work/url.tmp && mv /work/url.tmp /work/url' < "$URL_FILE" 2>/dev/null; then
+  if [ -n "$POD" ] && k exec -i "$POD" -c "$URL_CONTAINER" -- sh -c 'umask 077; cat > /work/url.tmp && mv /work/url.tmp /work/url' < "$URL_FILE" 2>/dev/null; then
     break
   fi
   sleep 5
@@ -178,7 +214,9 @@ for _ in $(seq 1 240); do
   case "$state" in *Complete*|*Failed*) break ;; esac
   sleep 10
 done
-for c in kernel artifact install qualify; do
+containers="qualify"
+[ "$INSTALL_VIA" = job ] && containers="kernel artifact install qualify"
+for c in $containers; do
   echo "----- $c"
   k logs "job/$JOB" -c "$c" 2>&1 || true
 done
