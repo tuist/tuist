@@ -1530,12 +1530,16 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         {:get, "#{sandbox.id}/commands/#{command}/logs", %{}},
         {:post, "#{sandbox.id}/commands/#{command}/stdin", %{data: Base.encode64("x")}},
         {:post, "#{sandbox.id}/commands/#{command}/cancel", %{}},
-        {:post, "#{sandbox.id}/uploads", %{}}
+        {:post, "#{sandbox.id}/uploads", %{}},
+        {:put, "#{sandbox.id}/files?path=/etc/hosts", "127.0.0.1 tuist.dev"},
+        {:get, "#{sandbox.id}/files?path=/etc/hosts", %{}}
       ]
     end
 
     defp assert_guest_forbidden(conn, account, sandbox) do
       for {method, path, body} <- guest_requests(sandbox) do
+        content_type = if is_binary(body), do: "application/octet-stream", else: "application/json"
+        conn = put_req_header(conn, "content-type", content_type)
         response = dispatch(conn, @endpoint, method, "/api/accounts/#{account.name}/sandboxes/#{path}", body)
         assert %{"code" => "forbidden"} = json_response(response, :forbidden), "#{method} #{path}"
       end
@@ -1728,6 +1732,140 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       conn
       |> post(~p"/api/accounts/#{account.name}/sandboxes/#{other_sandbox.id}/uploads")
       |> json_response(:not_found)
+    end
+
+    test "a member writes a file: the bytes reach the guest through one storage object, deleted after", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      # Not UTF-8, so a body decoded as text would not survive.
+      content = <<0, 255, 254>> <> :crypto.strong_rand_bytes(300_000)
+      stub(Tuist.Storage, :generate_upload_url, fn key, _account, _opts -> "https://storage/#{key}?put" end)
+      stub(Tuist.Storage, :generate_download_url, fn key, _account, _opts -> "https://storage/#{key}?get" end)
+
+      expect(Tuist.Storage, :upload_file, fn source, key, %{id: account_id} when account_id == account.id ->
+        assert File.read!(source) == content
+        send(self(), {:uploaded, key})
+        {:ok, %{}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", _script], env: env}, opts ->
+        send(self(), {:exec_env, env})
+        opts[:on_stream].({:stdout, "  300003\n"})
+        {:ok, %{"exit_code" => 0}}
+      end)
+
+      expect(Tuist.Storage, :delete_object, fn key, _account ->
+        send(self(), {:deleted, key})
+        :ok
+      end)
+
+      assert conn
+             |> put_req_header("content-type", "application/octet-stream")
+             |> put(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=out/data.bin", content)
+             |> json_response(:ok) == %{"path" => "out/data.bin", "size" => 300_003}
+
+      assert_received {:uploaded, key}
+      assert_received {:exec_env, env}
+      assert env == %{"TUIST_FILE_PATH" => "out/data.bin", "TUIST_FILE_URL" => "https://storage/#{key}?get"}
+      assert_received {:deleted, ^key}
+    end
+
+    test "a member reads a file, streamed from the object the guest uploaded", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Tuist.Storage, :generate_upload_url, fn key, _account, _opts -> "https://storage/#{key}?put" end)
+      stub(Tuist.Storage, :generate_download_url, fn key, _account, _opts -> "https://storage/#{key}?get" end)
+
+      expect(Nodes, :call, fn "node-a", "exec", %{env: env}, opts ->
+        send(self(), {:exec_env, env})
+        opts[:on_stream].({:stdout, "6\n"})
+        {:ok, %{"exit_code" => 0}}
+      end)
+
+      expect(Tuist.Storage, :stream_object, fn key, _account ->
+        send(self(), {:streamed, key})
+        [<<0, 1, 2>>, "abc"]
+      end)
+
+      expect(Tuist.Storage, :delete_object, fn key, _account ->
+        send(self(), {:deleted, key})
+        :ok
+      end)
+
+      response = get(conn, ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=/etc/hosts")
+
+      assert response.status == 200
+      assert response.resp_body == <<0, 1, 2>> <> "abc"
+      assert get_resp_header(response, "x-tuist-file-size") == ["6"]
+      assert get_resp_header(response, "content-type") == ["application/octet-stream"]
+
+      # The guest uploads to the object the server streams and then deletes.
+      assert_received {:exec_env, %{"TUIST_FILE_PATH" => "/etc/hosts", "TUIST_FILE_URL" => "https://storage/" <> url}}
+      key = String.trim_trailing(url, "?put")
+      assert String.starts_with?(key, "sandbox-uploads/#{account.id}/#{sandbox.id}/")
+      assert_received {:streamed, ^key}
+      assert_received {:deleted, ^key}
+
+      # An empty file needs no storage read.
+      expect(Nodes, :call, fn "node-a", "exec", _args, opts ->
+        opts[:on_stream].({:stdout, "0\n"})
+        {:ok, %{"exit_code" => 0}}
+      end)
+
+      reject(&Tuist.Storage.stream_object/2)
+      expect(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
+      response = get(conn, ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=/empty")
+      assert {response.status, response.resp_body} == {200, ""}
+    end
+
+    test "file errors answer stable codes", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Tuist.Storage, :generate_upload_url, fn key, _account, _opts -> "https://storage/#{key}?put" end)
+      stub(Tuist.Storage, :generate_download_url, fn key, _account, _opts -> "https://storage/#{key}?get" end)
+      stub(Tuist.Storage, :upload_file, fn _source, _key, _account -> {:ok, %{}} end)
+      stub(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
+      reject(&Tuist.Storage.stream_object/2)
+      path = "/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=/work/a"
+      octets = put_req_header(conn, "content-type", "application/octet-stream")
+
+      for {exit_code, stderr, status, code} <- [
+            {101, "", :not_found, "file_not_found"},
+            {102, "", :bad_request, "not_a_file"},
+            {1, "mkdir: /work: Permission denied\n", :unprocessable_entity, "file_transfer_failed"}
+          ] do
+        expect(Nodes, :call, fn "node-a", "exec", _args, opts ->
+          opts[:on_stream].({:stderr, stderr})
+          {:ok, %{"exit_code" => exit_code}}
+        end)
+
+        assert %{"code" => ^code, "message" => message} = conn |> get(path) |> json_response(status)
+        if stderr != "", do: assert(message =~ "Permission denied")
+      end
+
+      # A guest that prints something other than a size fails the transfer.
+      expect(Nodes, :call, fn "node-a", "exec", _args, opts ->
+        opts[:on_stream].({:stdout, "welcome!\n"})
+        {:ok, %{"exit_code" => 0}}
+      end)
+
+      assert %{"code" => "file_transfer_failed"} = octets |> put(path, "x") |> json_response(:unprocessable_entity)
+
+      reject(&Nodes.call/4)
+
+      # A compressed body would land compressed in the sandbox.
+      assert %{"code" => "invalid_request"} =
+               octets |> put_req_header("content-encoding", "gzip") |> put(path, "x") |> json_response(:bad_request)
+
+      # Storage that does not take the body is a failed transfer, not a 500.
+      expect(Tuist.Storage, :upload_file, fn _source, _key, _account -> {:error, :timeout} end)
+      assert %{"code" => "file_transfer_failed"} = octets |> put(path, "x") |> json_response(:unprocessable_entity)
+
+      too_large = :binary.copy("x", 50 * 1024 * 1024 + 1)
+      assert %{"code" => "file_too_large"} = octets |> put(path, too_large) |> json_response(:request_entity_too_large)
+
+      assert %{"code" => "invalid_path"} =
+               octets
+               |> put("/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=a%00b", "x")
+               |> json_response(:bad_request)
     end
 
     test "writes the decoded stdin bytes to the command", %{conn: conn, account: account} do
@@ -2062,6 +2200,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/exec", %{command: "cat ~/.bash_profile"})
                |> json_response(:forbidden)
 
+      assert_guest_forbidden(attacker, account, sandbox)
       refute_received {:env, _env}
       assert Tuist.Authorization.authorize(:project_cache_create, sandboxes_only, other_project) != :ok
 

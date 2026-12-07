@@ -502,6 +502,31 @@ defmodule Tuist.Sandboxes.Query do
 
   defp describe(:upload_not_found), do: {:not_found, "upload_not_found", "No upload with that ID."}
 
+  defp describe(:invalid_path),
+    do: {:bad_request, "invalid_path", "The path must be a non-empty UTF-8 string of at most 4096 bytes."}
+
+  defp describe({:file_not_found, path}), do: {:not_found, "file_not_found", "No file at #{path} in the sandbox."}
+
+  defp describe({:not_a_file, path}),
+    do: {:bad_request, "not_a_file", "#{path} in the sandbox is a directory or another non-regular file."}
+
+  defp describe(:file_too_large),
+    do:
+      {:request_entity_too_large, "file_too_large",
+       "The file is larger than a write takes (50 MiB). Move larger files with `createSandboxUpload`."}
+
+  # A 422, not a 502: Cloudflare replaces a 502's body, and the guest's
+  # error is what the caller needs.
+  defp describe({:file_transfer_failed, output}) do
+    output = output |> String.trim() |> String.slice(-2000, 2000)
+
+    {:unprocessable_entity, "file_transfer_failed",
+     if(output == "",
+       do: "The file transfer failed in the sandbox.",
+       else: "The file transfer failed: #{output}"
+     )}
+  end
+
   defp describe(:not_simulator_app),
     do:
       {:unprocessable_entity, "not_simulator_app",
@@ -779,7 +804,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found invalid_path file_not_found not_a_file file_too_large file_transfer_failed not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)

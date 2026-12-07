@@ -6509,6 +6509,25 @@ components:
       type: object
       x-struct:
       x-validate:
+    SandboxFileWritten:
+      properties:
+        path:
+          description: The path as requested.
+          type: string
+          x-struct:
+          x-validate:
+        size:
+          description: The file's size in bytes after the write.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - path
+        - size
+      title: SandboxFileWritten
+      type: object
+      x-struct:
+      x-validate:
     TestRunSelectiveTesting:
       description: "The run's selective testing, null when it had none. Its counts are the run's own (a shard's, for a sharded run) and the ones the test selection effectiveness figures are computed from. For a few seconds after the run arrives, before they're recorded, a coverage selection's counts are its whole invocation's, which its shards share."
       nullable: true
@@ -43168,6 +43187,263 @@ paths:
       summary: List Bazel actions across builds.
       tags:
         - BazelBuildAction
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/files:
+    get:
+      callbacks: {}
+      description: "Responds with the content of the regular file at `path` in the sandbox, of any size, as `application/octet-stream`, resuming the sandbox first when paused. The `x-tuist-file-size` header carries the file's size, which a client compares with the bytes it received to detect a cut transfer. The sandbox uploads the file through the account's storage with `curl`, which its image must have."
+      operationId: readSandboxFile
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: "The file's path in the sandbox, absolute or relative to the sandbox's workspace."
+          in: query
+          name: path
+          required: true
+          schema:
+            maxLength: 4096
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/octet-stream:
+              schema:
+                format: binary
+                type: string
+                x-struct:
+                x-validate:
+          description: The file's content
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The path is invalid or names a directory
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox or the file was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The transfer failed in the sandbox
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Read a file in a sandbox.
+      tags:
+        - Sandboxes
+    put:
+      callbacks: {}
+      description: "Writes the request body, as `application/octet-stream` of at most 50 MiB, to `path` in the sandbox, resuming it first when paused. A `Content-Encoding` other than `identity` is refused, so a compressed body is never written compressed. Missing parent directories are created. The file is replaced atomically, keeping an existing file's owner and mode; a symbolic link is written through, and a file whose owner the sandbox's user cannot keep is rewritten in place, which a failed write can leave partial. A new file belongs to the user `execSandboxCommand` runs as. The bytes travel through the account's storage and the sandbox downloads them with `curl`, which its image must have. Larger files go through `createSandboxUpload`."
+      operationId: writeSandboxFile
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: "The file's path in the sandbox, absolute or relative to the sandbox's workspace."
+          in: query
+          name: path
+          required: true
+          schema:
+            maxLength: 4096
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              description: The file's bytes.
+              format: binary
+              x-struct:
+              x-validate:
+        description: The file's content
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  path:
+                    description: The path as requested.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  size:
+                    description: The file's size in bytes after the write.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - path
+                  - size
+                title: SandboxFileWritten
+                type: object
+                x-struct:
+                x-validate:
+          description: File written
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The path is invalid or names a directory, or the body has a Content-Encoding
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The body is larger than 50 MiB
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The transfer failed in the sandbox or the account's storage
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Write a file in a sandbox.
+      tags:
+        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/file:
     get:
       callbacks: {}

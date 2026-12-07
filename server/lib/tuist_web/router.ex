@@ -1129,6 +1129,8 @@ defmodule TuistWeb.Router do
         post "/:sandbox_id/commands/:command_id/stdin", SandboxesController, :write_command_stdin
         post "/:sandbox_id/commands/:command_id/cancel", SandboxesController, :cancel_command
         post "/:sandbox_id/uploads", SandboxesController, :create_upload
+        put "/:sandbox_id/files", SandboxesController, :write_file
+        get "/:sandbox_id/files", SandboxesController, :read_file
         post "/:sandbox_id/pause", SandboxesController, :pause
         post "/:sandbox_id/resume", SandboxesController, :resume
         post "/:sandbox_id/extend", SandboxesController, :extend

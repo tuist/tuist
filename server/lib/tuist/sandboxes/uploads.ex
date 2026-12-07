@@ -20,17 +20,22 @@ defmodule Tuist.Sandboxes.Uploads do
 
   def object_prefix(account_id), do: "sandbox-uploads/#{account_id}/"
 
-  def create(%Account{id: account_id} = account, %Sandbox{account_id: account_id} = sandbox) do
+  @doc """
+  Creates an upload for `sandbox`. `expires_in` shortens the URLs' lifetime
+  below the default hour; the object is deleted on the same schedule.
+  """
+  def create(%Account{id: account_id} = account, %Sandbox{account_id: account_id} = sandbox, opts \\ []) do
     id = Ecto.UUID.generate()
     key = new_key(account, sandbox, id)
+    ttl = opts |> Keyword.get(:expires_in, @url_ttl_seconds) |> min(@url_ttl_seconds)
 
     %{
       # Names the upload to `download_url/3`, so an API can take it instead of a URL.
       id: id,
-      upload_url: Storage.generate_upload_url(key, account, expires_in: @url_ttl_seconds),
-      download_url: Storage.generate_download_url(key, account, expires_in: @url_ttl_seconds),
+      upload_url: Storage.generate_upload_url(key, account, expires_in: ttl),
+      download_url: Storage.generate_download_url(key, account, expires_in: ttl),
       # Whole seconds, like the API's other timestamps: the CLI's generated client rejects fractional ones.
-      expires_at: DateTime.add(DateTime.utc_now(:second), @url_ttl_seconds)
+      expires_at: DateTime.add(DateTime.utc_now(:second), ttl)
     }
   end
 
@@ -44,6 +49,25 @@ defmodule Tuist.Sandboxes.Uploads do
       :error -> {:error, :upload_not_found}
     end
   end
+
+  @doc """
+  Puts the server's file at `path` into the upload `id` that `create/2` made
+  for `sandbox`.
+  """
+  def put_file(%Account{id: account_id} = account, %Sandbox{account_id: account_id} = sandbox, id, path) do
+    case Storage.upload_file(path, key(account, sandbox, id), account) do
+      {:ok, _} -> :ok
+      _ -> {:error, :upload_failed}
+    end
+  end
+
+  @doc "Streams the content of the upload `id` that `create/2` made for `sandbox`."
+  def stream(%Account{id: account_id} = account, %Sandbox{account_id: account_id} = sandbox, id),
+    do: Storage.stream_object(key(account, sandbox, id), account)
+
+  @doc "Deletes the upload `id` now instead of when its deletion is due."
+  def delete(%Account{id: account_id} = account, %Sandbox{account_id: account_id} = sandbox, id),
+    do: Storage.delete_object(key(account, sandbox, id), account)
 
   @doc """
   Uploads the server's file at `path` for `sandbox`, as a client upload

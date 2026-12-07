@@ -8,6 +8,7 @@ defmodule TuistWeb.API.SandboxesController do
   alias Tuist.Sandboxes.Anthropic.Federation
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.Files
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Schemas, as: SandboxSchemas
   alias Tuist.Sandboxes.Simulators
@@ -56,6 +57,8 @@ defmodule TuistWeb.API.SandboxesController do
     :write_command_stdin,
     :cancel_command,
     :create_upload,
+    :write_file,
+    :read_file,
     :pause,
     :resume,
     :extend,
@@ -79,7 +82,9 @@ defmodule TuistWeb.API.SandboxesController do
     :stream_command_logs,
     :write_command_stdin,
     :cancel_command,
-    :create_upload
+    :create_upload,
+    :write_file,
+    :read_file
   ]
 
   plug AuthorizationPlug, {:account, :sandboxes, :write} when action in @member_actions
@@ -1445,6 +1450,150 @@ defmodule TuistWeb.API.SandboxesController do
 
   def create_upload(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _params) do
     with_sandbox(conn, account, sandbox_id, &json(conn, Map.delete(Uploads.create(account, &1), :id)))
+  end
+
+  # The ingress takes request bodies up to 50 MiB (`proxy-body-size` in
+  # infra/helm/tuist); larger files go through `createSandboxUpload`.
+  @max_write_bytes 50 * 1024 * 1024
+
+  @file_path_parameter [
+    path: [
+      in: :query,
+      type: %Schema{type: :string, minLength: 1, maxLength: 4096},
+      required: true,
+      description: "The file's path in the sandbox, absolute or relative to the sandbox's workspace."
+    ]
+  ]
+
+  operation(:write_file,
+    summary: "Write a file in a sandbox.",
+    description:
+      "Writes the request body, as `application/octet-stream` of at most 50 MiB, to `path` in the sandbox, resuming it first when paused. A `Content-Encoding` other than `identity` is refused, so a compressed body is never written compressed. Missing parent directories are created. The file is replaced atomically, keeping an existing file's owner and mode; a symbolic link is written through, and a file whose owner the sandbox's user cannot keep is rewritten in place, which a failed write can leave partial. A new file belongs to the user `execSandboxCommand` runs as. The bytes travel through the account's storage and the sandbox downloads them with `curl`, which its image must have. Larger files go through `createSandboxUpload`.",
+    operation_id: "writeSandboxFile",
+    parameters: @sandbox_parameters ++ @file_path_parameter,
+    request_body:
+      {"The file's content", "application/octet-stream", %Schema{format: :binary, description: "The file's bytes."},
+       required: true},
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        ok:
+          {"File written", "application/json",
+           %Schema{
+             title: "SandboxFileWritten",
+             type: :object,
+             properties: %{
+               path: %Schema{type: :string, description: "The path as requested."},
+               size: %Schema{type: :integer, description: "The file's size in bytes after the write."}
+             },
+             required: [:path, :size]
+           }},
+        bad_request:
+          {"The path is invalid or names a directory, or the body has a Content-Encoding", "application/json", Error},
+        not_found: {"The sandbox was not found", "application/json", Error},
+        request_entity_too_large: {"The body is larger than 50 MiB", "application/json", Error},
+        unprocessable_entity: {"The transfer failed in the sandbox or the account's storage", "application/json", Error}
+      })
+  )
+
+  def write_file(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id, path: path}} = conn, _params) do
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      source = Briefly.create!()
+
+      try do
+        with {:ok, conn} <- identity_encoding(conn),
+             {:ok, conn} <- receive_body(conn, source) do
+          log_guest_command(conn, sandbox, "write file")
+
+          case Files.write(account, sandbox, path, source) do
+            {:ok, written} -> json(conn, written)
+            {:error, reason} -> sandbox_error(conn, reason)
+          end
+        end
+      after
+        File.rm(source)
+      end
+    end)
+  end
+
+  operation(:read_file,
+    summary: "Read a file in a sandbox.",
+    description:
+      "Responds with the content of the regular file at `path` in the sandbox, of any size, as `application/octet-stream`, resuming the sandbox first when paused. The `x-tuist-file-size` header carries the file's size, which a client compares with the bytes it received to detect a cut transfer. The sandbox uploads the file through the account's storage with `curl`, which its image must have.",
+    operation_id: "readSandboxFile",
+    parameters: @sandbox_parameters ++ @file_path_parameter,
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        ok: {"The file's content", "application/octet-stream", %Schema{type: :string, format: :binary}},
+        bad_request: {"The path is invalid or names a directory", "application/json", Error},
+        not_found: {"The sandbox or the file was not found", "application/json", Error},
+        unprocessable_entity: {"The transfer failed in the sandbox", "application/json", Error}
+      })
+  )
+
+  def read_file(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id, path: path}} = conn, _params) do
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "read file")
+
+      case Files.read(account, sandbox, path, &send_file_content(conn, &1, &2)) do
+        {:ok, conn} -> conn
+        {:error, reason} -> sandbox_error(conn, reason)
+      end
+    end)
+  end
+
+  defp send_file_content(conn, size, chunks) do
+    conn =
+      conn
+      |> put_resp_content_type("application/octet-stream", nil)
+      |> put_resp_header("x-tuist-file-size", Integer.to_string(size))
+      |> put_resp_header("cache-control", "no-store")
+      |> send_chunked(:ok)
+
+    Enum.reduce_while(chunks, conn, fn data, conn ->
+      case chunk(conn, data) do
+        {:ok, conn} -> {:cont, conn}
+        {:error, _reason} -> {:halt, conn}
+      end
+    end)
+  end
+
+  # The body is written as it arrives, so a compressed one would land
+  # compressed in the sandbox.
+  defp identity_encoding(conn) do
+    if Enum.all?(get_req_header(conn, "content-encoding"), &(String.downcase(String.trim(&1)) in ["", "identity"])) do
+      {:ok, conn}
+    else
+      conn
+      |> put_status(:bad_request)
+      |> json(%{message: "Send the file's bytes without a Content-Encoding.", code: "invalid_request"})
+    end
+  end
+
+  defp receive_body(conn, path) do
+    File.open!(path, [:write, :binary], fn file -> read_body_into(conn, file, 0) end)
+  end
+
+  defp read_body_into(conn, file, size) do
+    case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 65_536, read_timeout: 30_000) do
+      {status, bytes, conn} when status in [:ok, :more] ->
+        size = size + byte_size(bytes)
+
+        if size > @max_write_bytes do
+          sandbox_error(conn, :file_too_large)
+        else
+          :ok = IO.binwrite(file, bytes)
+          if status == :more, do: read_body_into(conn, file, size), else: {:ok, conn}
+        end
+
+      {:error, _reason} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{message: "The request body could not be read.", code: "invalid_request"})
+    end
   end
 
   operation(:pause,

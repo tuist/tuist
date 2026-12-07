@@ -381,6 +381,7 @@ defmodule Tuist do
       Sandboxes.ClaudeCodeRuntime,
       Sandboxes.CommandCredentials,
       Sandboxes.Commands,
+      Sandboxes.Files,
       Sandboxes.Anthropic.Client,
       Sandboxes.Anthropic.Federation,
       Sandboxes.Analytics,

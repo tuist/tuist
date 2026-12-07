@@ -1157,6 +1157,32 @@ socket, the poller and the caller share a replica:
   redacted before it is logged.
 - Exec output is capped at 1 MiB per stream as frames arrive (the node
   stops streaming past 2 MiB) and returned with invalid UTF-8 replaced.
+  An exec's command is one `bash -lc` argument, which Linux caps at 128 KiB
+  (`E2BIG`, answered as 502 `node_rejected`).
+- `Tuist.Sandboxes.Files` (`PUT`/`GET /:sandbox_id/files?path=`) writes and
+  reads one file without those limits: the bytes go through a `Uploads`
+  object and one exec of a fixed script (path and URL only in its
+  environment) moves them with the guest's `curl`, the same on both
+  platforms, so neither node daemon has a file op. Writes take a raw
+  `application/octet-stream` body of at most 50 MiB (the ingress's
+  `proxy-body-size`, refused with a `Content-Encoding`, since the bytes are
+  written as they arrive) and create parent directories. A write renames the
+  downloaded file over the target, keeping an existing file's owner and mode
+  (GNU `stat -c` first; BSD `stat -f` succeeds on Linux with another
+  meaning), so a failed write leaves it as it was; symbolic links,
+  non-regular files, files with other hard links and files whose owner the
+  exec's user cannot keep are rewritten in place instead. A path starting
+  with `-` is prefixed with `./`. Reads stream the object back
+  with `x-tuist-file-size`, the size the guest printed (validated). The
+  object is deleted when the request ends and its URLs expire after 11
+  minutes (the exec's limit plus one), so a guest that keeps one cannot put
+  an object back later; the server's copy of a written body is deleted as
+  soon as it is in storage, not after the exec. `curl -g` keeps `[]{}` in
+  paths literal, and reads send `x-ms-blob-type` for Azure. Tests run the
+  scripts with the local bash and curl (`files_test.exs`). Script exits map to
+  `file_not_found`, `not_a_file` and `file_transfer_failed` (422 with the
+  guest's stderr, not 502, whose body Cloudflare replaces); storage that does
+  not take a written body is `file_transfer_failed` too.
 - `Tuist.Sandboxes.Commands` (`/:sandbox_id/commands`) runs commands that
   outlive a request: one exec launches the command detached under
   `setsid`, outside the node's exec process-group fence, with its output,
@@ -1248,12 +1274,12 @@ socket, the poller and the caller share a replica:
   `federation_issuer_url` and `federation_subject`; sandboxes, exec,
   commands, pause/resume/delete). Members and account tokens with
   `account:sandboxes:write` (`:sandboxes_write`) reach every sandbox action
-  (list, show, analytics, create, exec, commands, uploads, pause, resume,
-  archive, delete) on every plain sandbox in the account
+  (list, show, analytics, create, exec, commands, uploads, files, pause,
+  resume, archive, delete) on every plain sandbox in the account
   (`Sandboxes.member_sandbox?/1`), and manage (show, pause, resume, extend,
   archive, delete) the ones that serve an agent environment, an Amp Orb, a
   provider environment or remote execution. Reaching inside those (exec,
-  commands, uploads) stays admin-only (`require_guest_access/2`): their guest
+  commands, uploads, files) stays admin-only (`require_guest_access/2`): their guest
   holds someone's checkout and the integration's credentials, such as a
   Claude Code session's work order, which `exec` (root in the guest) reads,
   and a Claude Code session or an Orb exchanges its own token for
