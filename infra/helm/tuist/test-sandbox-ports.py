@@ -48,26 +48,21 @@ class SandboxPortsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return documents(result.stdout)
 
-    def test_only_staging_runs_and_advertises_the_gateway(self):
+    def test_only_staging_and_canary_run_and_advertise_the_gateway(self):
         for environment in ("self-hosted", "production"):
             with self.subTest(environment=environment):
                 docs = self.render(environment)
                 self.assertFalse(any("sandbox-ports" in doc["metadata"]["name"] for doc in docs))
                 self.assertNotIn("TUIST_SANDBOX_PORTS_", json.dumps(docs))
-        with self.subTest(environment="canary"):
-            # Canary serves HTTPS for verification but does not advertise the domain to users yet.
-            docs = self.render("canary")
-            resource(docs, "Deployment", "tuist-tuist-sandbox-ports")
-            ingress = resource(docs, "Ingress", "tuist-tuist-sandbox-ports")
-            self.assertEqual(ingress["spec"]["rules"][0]["host"], "*.ports.canary.tuist.run")
-            resource(docs, "Certificate", "tuist-tuist-sandbox-ports")
-            self.assertNotIn("TUIST_SANDBOX_PORTS_DOMAIN", json.dumps(docs))
-        docs = self.render("staging")
-        resource(docs, "Deployment", "tuist-tuist-sandbox-ports")
-        resource(docs, "Ingress", "tuist-tuist-sandbox-ports")
-        server = resource(docs, "Deployment", "tuist-tuist-server")["spec"]["template"]["spec"]["containers"][0]
-        env = {item["name"]: item.get("value") for item in server["env"]}
-        self.assertEqual(env["TUIST_SANDBOX_PORTS_DOMAIN"], "ports.staging.tuist.run")
+        for environment, domain in (("staging", "ports.staging.tuist.run"), ("canary", "ports.canary.tuist.run")):
+            with self.subTest(environment=environment):
+                docs = self.render(environment)
+                resource(docs, "Deployment", "tuist-tuist-sandbox-ports")
+                resource(docs, "Ingress", "tuist-tuist-sandbox-ports")
+                resource(docs, "Certificate", "tuist-tuist-sandbox-ports")
+                server = resource(docs, "Deployment", "tuist-tuist-server")["spec"]["template"]["spec"]["containers"][0]
+                env = {item["name"]: item.get("value") for item in server["env"]}
+                self.assertEqual(env["TUIST_SANDBOX_PORTS_DOMAIN"], domain)
         for environment in ("staging", "canary", "production"):
             with self.subTest(dns=environment):
                 docs = self.render(environment, platform=True)
