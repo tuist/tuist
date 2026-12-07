@@ -113,12 +113,14 @@ build {
 
   provisioner "shell" {
     inline = [
+      # Each check names itself on failure, so a mistyped boot_command step
+      # shows up in the log instead of a bare exit status 1.
       # Ensure that Gatekeeper is disabled
-      "spctl --status | grep -q 'assessments disabled'",
+      "spctl --status | grep -q 'assessments disabled' || { echo 'Gatekeeper is still enabled:'; spctl --status; exit 1; }",
       # Ensure that Screen Sharing was enabled
-      "sudo launchctl print system/com.apple.screensharing > /dev/null",
+      "sudo launchctl print system/com.apple.screensharing > /dev/null || { echo 'Screen Sharing is not enabled'; exit 1; }",
       # Ensure that FileVault remains disabled by default
-      "sudo fdesetup status | grep -q 'FileVault is Off'",
+      "sudo fdesetup status | grep -q 'FileVault is Off' || { echo 'FileVault is not off:'; sudo fdesetup status; exit 1; }",
     ]
   }
 }
