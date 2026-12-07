@@ -228,7 +228,10 @@
     </div>
   </.card_section>
   <.card_section
-    :if={is_nil(@organization) and @selected_account.user_id == @current_user.id}
+    :if={
+      is_nil(@organization) and @selected_account.user_id == @current_user.id and
+        not is_nil(@ssh_host)
+    }
     id="ssh-keys-settings"
     data-part="security-card-section"
   >
@@ -236,7 +239,8 @@
       <span data-part="title">{dgettext("dashboard_account", "SSH keys")}</span>
       <span data-part="subtitle">{dgettext(
         "dashboard_account",
-        "Connect to your sandboxes with ssh tuist.run, without the Tuist CLI."
+        "Connect to your sandboxes with ssh %{host}, without the Tuist CLI.",
+        host: @ssh_host
       )}</span>
     </div>
     <div data-part="content">

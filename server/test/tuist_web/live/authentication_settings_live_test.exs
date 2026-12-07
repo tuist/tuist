@@ -19,6 +19,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
   setup %{conn: conn} do
+    stub(Environment, :sandbox_ssh_host, fn -> "tuist.run" end)
     user = AccountsFixtures.user_fixture()
 
     %{account: account} =
@@ -279,6 +280,17 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
   test "organization settings show no SSH keys", %{conn: conn, account: account} do
     {:ok, view, _} = live(conn, ~p"/#{account.name}/settings/authentication")
     refute has_element?(view, "#ssh-keys-settings")
+  end
+
+  test "SSH keys stay hidden where the gateway does not run, and name its host where it does", %{conn: conn, user: user} do
+    user = Repo.preload(user, :account)
+    stub(Environment, :sandbox_ssh_host, fn -> nil end)
+    {:ok, view, _} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    refute has_element?(view, "#ssh-keys-settings")
+
+    stub(Environment, :sandbox_ssh_host, fn -> "staging.tuist.run" end)
+    {:ok, view, _} = live(conn, ~p"/#{user.account.name}/settings/authentication")
+    assert has_element?(view, "#ssh-keys-settings", "ssh staging.tuist.run")
   end
 
   test "passkey action menus open their rename and removal dialogs" do

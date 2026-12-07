@@ -2972,6 +2972,12 @@ defmodule Tuist.Environment do
   def sandbox_ssh_service_account_username, do: Application.get_env(:tuist, :sandbox_ssh_service_account_username)
 
   @doc """
+  The host members `ssh` to (`TUIST_SANDBOX_SSH_HOST`, such as `tuist.run`),
+  set where the gateway runs. Without it the settings page hides SSH keys.
+  """
+  def sandbox_ssh_host, do: Application.get_env(:tuist, :sandbox_ssh_host)
+
+  @doc """
   Username of the ServiceAccount the Kura volumes CSI node plugin presents to
   `POST /_internal/kura/volume-keys` (`TUIST_KURA_VOLUMES_CSI_NODE_USERNAME`).
   """

@@ -303,6 +303,9 @@ environment.
             {{- if .Values.sandboxSsh.enabled }}
             - name: TUIST_SANDBOX_SSH_SERVICE_ACCOUNT_USERNAME
               value: "system:serviceaccount:{{ .Release.Namespace }}:{{ include "tuist.componentName" (dict "root" . "component" "sandbox-ssh") }}"
+            # Shows SSH keys in settings and names the host there.
+            - name: TUIST_SANDBOX_SSH_HOST
+              value: {{ required "sandboxSsh.host is required" .Values.sandboxSsh.host | quote }}
             {{- end }}
             {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
             # Sandboxes namespace: the principal namespace the server requires

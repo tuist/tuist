@@ -28,6 +28,7 @@ defmodule TuistWeb.SSHKeyLinkLive do
        error: nil,
        fresh_session?: UserMFA.fresh_session?(session, user),
        form: to_form(%{"name" => ""}, as: :ssh_key),
+       ssh_host: Tuist.Environment.sandbox_ssh_host() || "tuist.run",
        head_title: dgettext("dashboard_auth", "Add SSH key")
      )}
   end
@@ -90,7 +91,9 @@ defmodule TuistWeb.SSHKeyLinkLive do
     <.device_code_frame
       :if={!@added and !@request}
       title={dgettext("dashboard_auth", "This link has expired")}
-      subtitle={dgettext("dashboard_auth", "Run ssh tuist.run again to get a new one.")}
+      subtitle={
+        dgettext("dashboard_auth", "Run ssh %{host} again to get a new one.", host: @ssh_host)
+      }
     >
     </.device_code_frame>
 
@@ -100,7 +103,8 @@ defmodule TuistWeb.SSHKeyLinkLive do
       subtitle={
         dgettext(
           "dashboard_auth",
-          "Continue only if you just ran ssh tuist.run and it showed this code: %{code}",
+          "Continue only if you just ran ssh %{host} and it showed this code: %{code}",
+          host: @ssh_host,
           code: @display_code
         )
       }

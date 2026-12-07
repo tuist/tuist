@@ -47,6 +47,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
      |> assign(:passkeys, if(account.user_id == current_user.id, do: UserPasskey.list(current_user), else: []))
      |> assign(:ssh_keys, if(account.user_id == current_user.id, do: UserSSHKey.list(current_user), else: []))
      |> assign(:ssh_key_form, to_form(%{"name" => "", "public_key" => ""}, as: :ssh_key))
+     |> assign(:ssh_host, Environment.sandbox_ssh_host())
      |> WorkloadIdentities.initialize()
      |> assign(:head_title, "#{dgettext("dashboard_account", "Authentication")} · #{account.name} · Tuist")}
   end
