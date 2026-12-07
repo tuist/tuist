@@ -1,14 +1,19 @@
 defmodule Tuist.TestImpactAnalysis.StorageTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
+  import Ecto.Query
+
   alias Tuist.IngestRepo
+  alias Tuist.Repo
   alias Tuist.Shards.TestReport
+  alias Tuist.TestImpactAnalysis.RunRecord
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests
   alias Tuist.Tests.Test
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
   alias TuistTestSupport.Fixtures.ShardsFixtures
+  alias TuistTestSupport.Fixtures.TestSelectionFixtures
 
   setup do
     %{project: ProjectsFixtures.project_fixture()}
@@ -112,6 +117,88 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
     test "rejects a run without its required fields", %{project: project} do
       assert {:error, changeset} = Storage.create_run(%{project_id: project.id, build_system: "xcode"})
       assert %{outcome: _, head_sha: _, commit_sha: _} = errors_on(changeset)
+    end
+
+    test "reads runs from PostgreSQL, and from ClickHouse those only a previous release wrote there", %{
+      project: project
+    } do
+      {:ok, dirty} =
+        Storage.create_run(%{
+          project_id: project.id,
+          head_sha: "head",
+          commit_sha: "head",
+          build_system: "xcode",
+          outcome: "fallback",
+          dirty: true,
+          dirty_files: [%{path: "App/Cart.swift", status: "M", blob: "b2", head_blob: "b1", complete: true}],
+          tracked_files: ["Package.resolved"],
+          skipped_modules: %{"CoreTests" => 3},
+          skipped_count: 3
+        })
+
+      # A replica that hasn't caught up with the copy changes nothing.
+      IngestRepo.query!("DELETE FROM test_impact_runs WHERE id = {id:UUID}", %{"id" => dirty.id})
+
+      legacy =
+        TestSelectionFixtures.run_fixture(
+          project_id: project.id,
+          outcome: "fallback",
+          tracked_files: ["Podfile.lock"],
+          skipped_count: 5,
+          inserted_at: NaiveDateTime.add(NaiveDateTime.utc_now(), 60),
+          stores: [:clickhouse]
+        )
+
+      assert {:ok, %{stored_in: :postgres, dirty: true}} = Storage.get_run(project.id, dirty.id)
+      assert {:ok, %{stored_in: :clickhouse}} = Storage.get_run(project.id, legacy.id)
+      assert Storage.dirty_files(project.id, dirty.id) == [%{path: "App/Cart.swift", status: "M", blob: "b2"}]
+
+      dirty_id = dirty.id
+
+      assert %{^dirty_id => %{complete: true, files: [%{path: "App/Cart.swift", head_blob: "b1"}]}} =
+               checkouts = Storage.checkouts(project.id, [dirty.id, legacy.id])
+
+      assert map_size(checkouts) == 1
+
+      assert Storage.skips(project.id, [dirty.id, legacy.id]) == %{dirty.id => :modules, legacy.id => :tests}
+      # The newest of both stores' runs.
+      assert Storage.tracked_files(project.id, [dirty.id, legacy.id]) == {["Podfile.lock"], []}
+
+      assert project.id |> Storage.get_runs([dirty.id, legacy.id]) |> Map.keys() |> Enum.sort() ==
+               Enum.sort([dirty.id, legacy.id])
+    end
+
+    test "prune drops runs past their retention and clears dirty files past theirs", %{project: project} do
+      create = fn days_ago ->
+        {:ok, run} =
+          Storage.create_run(%{
+            project_id: project.id,
+            head_sha: "head",
+            commit_sha: "head",
+            build_system: "xcode",
+            outcome: "fallback",
+            dirty: true,
+            dirty_files: [%{path: "App/Cart.swift", status: "M", blob: "b2", head_blob: "b1", complete: true}]
+          })
+
+        Repo.update_all(from(r in RunRecord, where: r.id == ^run.id),
+          set: [inserted_at: DateTime.add(DateTime.utc_now(), -days_ago, :day)]
+        )
+
+        run
+      end
+
+      recent = create.(30)
+      older = create.(32)
+      expired = create.(366)
+
+      assert Storage.prune(%{files: 31, runs: 365}) == 1
+
+      # ClickHouse's copy expires by its own time-to-live.
+      refute Repo.get(RunRecord, expired.id)
+      assert [_] = Storage.dirty_files(project.id, recent.id)
+      assert Storage.dirty_files(project.id, older.id) == []
+      assert {:ok, %{stored_in: :postgres}} = Storage.get_run(project.id, older.id)
     end
 
     test "scopes reads to the project", %{project: project} do

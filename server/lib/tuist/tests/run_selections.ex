@@ -59,6 +59,7 @@ defmodule Tuist.Tests.RunSelections do
   alias Tuist.Environment
   alias Tuist.IngestRepo
   alias Tuist.TestImpactAnalysis.Run, as: ImpactRun
+  alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests.RunSelection
   alias Tuist.Tests.Selections
   alias Tuist.Tests.Test
@@ -634,9 +635,7 @@ defmodule Tuist.Tests.RunSelections do
         %{}
 
       ids ->
-        from(r in ImpactRun, where: r.project_id == ^project_id and r.id in ^ids)
-        |> ClickHouseRepo.all()
-        |> Map.new(&{&1.id, &1})
+        Storage.get_runs(project_id, ids)
     end
   end
 

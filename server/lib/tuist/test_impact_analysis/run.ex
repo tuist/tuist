@@ -10,7 +10,9 @@ defmodule Tuist.TestImpactAnalysis.Run do
   every test module in scope: `skipped_modules` maps each module the client
   skipped because its hash matched to its number of tests in the baseline,
   and those tests count as requested and skipped. Shard plans and test runs
-  point to it; it knows nothing about either. This is a ClickHouse entity.
+  point to it; it knows nothing about either. PostgreSQL holds it with its
+  decision (`Tuist.TestImpactAnalysis.RunRecord`), and this ClickHouse entity
+  is the copy the selections pages read.
   """
   use Ecto.Schema
 
@@ -63,6 +65,14 @@ defmodule Tuist.TestImpactAnalysis.Run do
     field :requested_count, Ch, type: "UInt32", default: 0
     field :skipped_count, Ch, type: "UInt32", default: 0
     field :selected_count, Ch, type: "UInt32", default: 0
+
+    # Where the run was read from: PostgreSQL holds runs with their decision
+    # (`Tuist.TestImpactAnalysis.RunRecord`), ClickHouse only those servers
+    # on the previous release wrote.
+    field :stored_in, :any, virtual: true, default: :clickhouse
+    field :universe_count, :integer, virtual: true, default: 0
+    field :universe_digest, :binary, virtual: true
+    field :decision, :binary, virtual: true
   end
 
   def create_changeset(run \\ %__MODULE__{}, attrs) do

@@ -72,7 +72,7 @@ What was skipped comes from what Tuist itself skipped, not from a list of the te
 | --- | --- | --- |
 | Selective testing (a target pruned, or a scheme skipped whole) | the hit and hash per target on the run's command event | the target's tests, taken from the commit's baseline while the target's test files are unchanged |
 | `--skip-test-targets`, `-skip-testing` | `test_runs.skip_test_identifiers` | the tests each identifier names (`Module`, `Module/Suite`, `Module/Suite/test`, with or without `()`): a named test directly, a target or suite against the target's tests as above |
-| Coverage-based test selection | `test_runs.test_impact_run_id`, whose impact run stores its decision (`test_impact_run_selected`) | the tests its stored decision skipped (`TestImpactAnalysis.Carry.skipped_tests/2`); nothing for a fallback, which runs those modules whole, nor for a run without a stored decision |
+| Coverage-based test selection | `test_runs.test_impact_run_id`, whose impact run stores its decision (PostgreSQL `test_impact_runs`) | the tests its stored decision skipped (`TestImpactAnalysis.Carry.skipped_tests/2`); nothing for a fallback, which runs those modules whole, nor for a run without a stored decision |
 | The caller's `-only-testing` | `test_runs.only_test_identifiers` | nothing; a scheme whose every run was narrowed is a gap |
 | Quarantine "skip" | nothing | nothing, and it's no gap: a quarantined test is outside the suite |
 

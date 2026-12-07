@@ -34,6 +34,9 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
 
   The run is inserted as given rather than through `Storage.create_run/1`,
   which stamps it with the current time: callers place runs in periods.
+  `stores` says where: PostgreSQL, with the decision read back from
+  ClickHouse's copy, and ClickHouse by default; `[:clickhouse]` for a run a
+  server on the previous release wrote.
   """
   def run_fixture(attrs \\ []) do
     project_id = Keyword.fetch!(attrs, :project_id)
@@ -107,10 +110,27 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
 
     {:ok, _} = IngestRepo.insert(run)
 
-    if decided?, do: store_decided(project_id, id, selected, skipped, hd(baseline_run_ids))
+    store(run, decided?, selected, skipped, Keyword.get(attrs, :stores, [:postgres, :clickhouse]))
 
     {:ok, run} = Storage.get_run(project_id, id)
     run
+  end
+
+  # The run's decision in ClickHouse, then its PostgreSQL row when `stores`
+  # has it, with the decision read back from ClickHouse.
+  defp store(run, decided?, selected, skipped, stores) do
+    if decided?, do: store_decided(run.project_id, run.id, selected, skipped, hd(run.baseline_run_ids))
+    if :postgres in stores, do: insert_record(run, decided?)
+  end
+
+  defp insert_record(run, decided?) do
+    decision =
+      case decided? && Decision.stored(run.project_id, run.id) do
+        %{tests: tests} -> Decision.encode(Map.new(tests, &{&1.test_case_id, &1}))
+        _ -> %{}
+      end
+
+    Repo.insert!(Storage.record(run, decision))
   end
 
   # The decided tests' names, the evidence of those with `:files` (as the

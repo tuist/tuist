@@ -7,7 +7,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
   alias Tuist.TestImpactAnalysis.Baselines
   alias Tuist.TestImpactAnalysis.BuildSystem
   alias Tuist.TestImpactAnalysis.Runs
-  alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests.Selections
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
@@ -157,11 +156,11 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
     }
 
     case Baselines.resolve(project, scope) do
+      # Never cached: the client then sends the diff it computes, and the
+      # runs request decides from it rather than from a stored copy that a
+      # replica behind the write may not hold yet.
       {:ok, %{sha: baseline_sha}} ->
-        %{
-          baseline_sha: baseline_sha,
-          diff_cached: match?({:ok, _diff}, Storage.get_diff(project.id, commit_sha, baseline_sha))
-        }
+        %{baseline_sha: baseline_sha, diff_cached: false}
 
       {:error, reason} ->
         %{baseline_sha: nil, reason: Atom.to_string(reason), diff_cached: false}

@@ -36,8 +36,9 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   before the baseline is confirmed record zeros and no `baseline_sha`, with
   the reason there's none, even a selection of nothing.
 
-  The decision is stored before the run, so a run's skip lists, shard plans
-  and coverage carry read it (`Decision.stored/2`). A test the decision
+  The decision is stored with the run, in one PostgreSQL row
+  (`Tuist.TestImpactAnalysis.Storage`), so a run's skip lists, shard plans
+  and coverage carry read it whole (`Decision.stored/2`). A test the decision
   would skip but that has no name can't be listed, so it's selected as
   `undecided`.
   """
@@ -320,7 +321,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     with {:ok, committed_files, changed_files_count} <- changed_files(project, params, diff_sha, baseline_sha),
          :ok <- within_diff_limit(changed_files_count, Map.get(params, :server_diff) == true),
          {:ok, baseline} <- resolve(project, scope(params, commit_sha), baseline_sha) do
-      {changed_files, diff_sha, baseline_checkout} =
+      {changed_files, _diff_sha, baseline_checkout} =
         over_baseline_checkout(project, params, baseline, committed_files, changed_files_count, diff_sha)
 
       # A dirty checkout's diff isn't the commit's files.
@@ -338,15 +339,16 @@ defmodule Tuist.TestImpactAnalysis.Runs do
       skipped_modules = skipped_modules(project, params, baseline)
 
       # Changed files outside the project's coverage paths neither fall back
-      # nor select a test. The stored diff stays whole: evidence outside the
-      # paths was never stored, so no file set the decision matches holds them.
+      # nor select a test. The diff the decision matches against stays whole:
+      # evidence outside the paths was never stored, so no file set holds them.
+      diff = changed_files
       changed_files = Scope.filter(Scope.new(paths(params)), changed_files)
 
       case Decision.tracked_path(project, changed_files, tracked_files(params), paths(params)) do
         nil ->
           request = %{
             commit_sha: commit_sha,
-            diff_sha: diff_sha,
+            diff: diff,
             baseline_tracked_digest: baseline_checkout.tracked_digest,
             git_branch: Map.get(params, :git_branch) || "",
             scheme: BuildSystem.scheme(params),
@@ -533,13 +535,17 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
   defp record_selection(project, attrs, baseline, decisions) do
     decisions = with_names(decisions)
-    :ok = Decision.store(project.id, attrs.id, decisions)
+    # ClickHouse's copy goes first, so a server on the previous release never
+    # reads the copied run without its decision.
+    Decision.store(project.id, attrs.id, decisions)
 
     module_skipped = total(attrs.skipped_modules)
     {selected, skipped} = decisions |> Map.values() |> Enum.split_with(&(&1.decision == :selected))
 
     attrs =
-      Map.merge(attrs, %{
+      attrs
+      |> Map.merge(Decision.encode(decisions))
+      |> Map.merge(%{
         outcome: "selected",
         baseline_run_ids: baseline.run_ids,
         baseline_dirty: Map.get(baseline, :dirty, false),
@@ -692,10 +698,10 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   the median of those with one). `{:ok, %{run_id, granularity: "suite",
   durations}}`, or `{:error, :not_selected}` when the run stored no decision
   (a fallback, or nothing left to select). `{:error, :unavailable}` when the
-  run, or the decision of a run that selected tests, can't be read: the
-  decision is stored before the run, so a run that exists has a complete
-  decision, and missing either means the replica read hasn't caught up with
-  the runs request, or the id names no run of the project. A build system
+  run, or the decision of a run that selected tests, can't be read: the id
+  names no run of the project, the run's baseline tests expired, or a run
+  only ClickHouse holds (a server on the previous release wrote it) isn't on
+  the replica read yet. A build system
   whose plans distribute a selection by module
   (`BuildSystem.shard_granularity/1`) gets `{:ok, %{run_id, granularity:
   "module"}}` for any run that exists, whatever its outcome: its

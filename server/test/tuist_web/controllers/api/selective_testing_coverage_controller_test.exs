@@ -92,7 +92,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert_schema(response, "TestImpactBaseline", Spec.spec())
     end
 
-    test "returns the nearest full run on the platform and whether the diff is stored", %{
+    test "returns the nearest full run on the platform and never a cached diff", %{
       conn: conn,
       user: user,
       project: project
@@ -127,9 +127,11 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert response == %{"baseline_sha" => "base", "diff_cached" => false}
       assert_schema(response, "TestImpactBaseline", Spec.spec())
 
+      # A stored diff isn't offered: the runs request decides from the one the
+      # client sends.
       :ok = Storage.put_diff(%{project_id: project.id, commit_sha: "merge", baseline_sha: "base", changed_files: []})
 
-      assert conn |> post(path, params) |> json_response(:ok) == %{"baseline_sha" => "base", "diff_cached" => true}
+      assert conn |> post(path, params) |> json_response(:ok) == %{"baseline_sha" => "base", "diff_cached" => false}
     end
 
     test "scopes a Mix request's baseline to its block's scheme", %{conn: conn, user: user, project: project} do

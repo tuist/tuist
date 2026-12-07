@@ -582,6 +582,14 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   recorded it.
   """
   def verdicts(project, request, baseline) do
+    # The request's own diff, never the copy it stored, which a replica
+    # behind the write would read as no change at all.
+    {paths_sql, paths_params} = Storage.strings_param("diff_paths", Enum.map(request.diff, & &1.path))
+    {statuses_sql, statuses_params} = Storage.strings_param("diff_statuses", Enum.map(request.diff, & &1.status))
+    {blobs_sql, blobs_params} = Storage.strings_param("diff_blobs", Enum.map(request.diff, &(Map.get(&1, :blob) || "")))
+    diff_sql = "arrayZip(#{paths_sql}, #{statuses_sql}, #{blobs_sql})"
+    diff_params = paths_params |> Map.merge(statuses_params) |> Map.merge(blobs_params)
+
     read = fn ids, refused ->
       {ids_sql, ids_params} = Storage.array_param("ids", "Array(UUID)", if(ids == :all, do: [], else: ids))
 
@@ -591,12 +599,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
           WITH #{blobs_sql("base", "base_run_ids")},
           diff AS (
             SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
-            FROM (
-              SELECT changed_files FROM test_impact_diffs
-              WHERE project_id = {project_id:Int64} AND commit_sha = {commit_sha:String} AND baseline_sha = {baseline_sha:String}
-              LIMIT 1
-            )
-            ARRAY JOIN changed_files AS f
+            FROM (SELECT arrayJoin(#{diff_sql}) AS f)
           ),
           candidates AS (
             SELECT test_case_id, fileset_id, state_digest FROM test_evidence_versions FINAL
@@ -636,13 +639,14 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
           ORDER BY splitByChar('~', commit_sha)[1] = {baseline_sha:String} DESC, at DESC
           LIMIT {commits:UInt32} BY test_case_id
           """,
-          Map.merge(ids_params, %{
+          ids_params
+          |> Map.merge(diff_params)
+          |> Map.merge(%{
             project_id: project.id,
             scope: scope(baseline.scheme, baseline.platform),
             modules: request.requested_modules,
             versions: @versions_per_test,
             commits: @commits_per_test,
-            commit_sha: Map.get(request, :diff_sha, request.commit_sha),
             baseline_sha: baseline.commit_sha,
             base_run_ids: baseline.test_run_ids,
             all: ids == :all,
