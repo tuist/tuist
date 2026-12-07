@@ -122,7 +122,20 @@ grep -qF 'outcomes("pool-26-6-candidate", DateTime.from_unix!(1792677600))' "$sc
 echo '{"candidate": {"jobs": 40, "failures": 10}, "control": {"jobs": 40, "failures": 1}}' > "$scratch/outcomes.json"
 expect "$newer" "$bundle_new" 14400 "$keep_newer" "a regressed failure rate"
 
-# Too few jobs on either side keeps it soaking, until the longest soak is over.
+# Too few jobs to compare, and none failed on the candidate: the line probes
+# alone promote it once it soaked, as on a line flagged accounts barely use.
+echo '{"candidate": {"jobs": 1, "failures": 0}, "control": {"jobs": 0, "failures": 0}}' > "$scratch/outcomes.json"
+cp "$scratch/records.json" "$scratch/before-promotion.json"
+expect "$newer" "$bundle_new" 14400 "{
+  \"digests\": {\"26.6\": \"$newer\", \"26.5\": \"$new\"}, \"stacked\": {\"bundle-27\": \"$bundle_new\"},
+  \"candidates\": {}, \"candidates_stacked\": {}}" \
+  "too few jobs with no failures"
+cp "$scratch/before-promotion.json" "$scratch/records.json"
+
+# Too few jobs to compare, but the candidate already failed MIN_EXCESS of
+# them: it keeps soaking, until the longest soak is over.
+echo '{"candidate": {"jobs": 6, "failures": 5}, "control": {"jobs": 0, "failures": 0}}' > "$scratch/outcomes.json"
+expect "$newer" "$bundle_new" 14400 "$keep_newer" "too few jobs with failures on the candidate"
 echo '{"candidate": {"jobs": 40, "failures": 6}, "control": {"jobs": 12, "failures": 1}}' > "$scratch/outcomes.json"
 expect "$newer" "$bundle_new" 14400 "$keep_newer" "too few control jobs"
 expect "$newer" "$bundle_new" $((7200 + 86400)) "{

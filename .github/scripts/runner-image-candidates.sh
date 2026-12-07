@@ -81,9 +81,13 @@ outcomes() {
 # A candidate whose failure rate is above its control's by more than chance
 # (one-sided two-proportion test at RUNNER_IMAGE_CANDIDATE_Z) and by at least
 # RUNNER_IMAGE_CANDIDATE_MIN_EXCESS failures stays the candidate. One with too
-# few jobs on either side to tell keeps soaking until
-# RUNNER_IMAGE_CANDIDATE_MAX_SOAK_SECONDS, since flagged accounts may run
-# nothing on a line; past that it is promoted on the line probes alone. Not
+# few jobs on either side to tell is promoted on the line probes once soaked,
+# unless the candidate already failed RUNNER_IMAGE_CANDIDATE_MIN_EXCESS jobs:
+# that one keeps soaking until RUNNER_IMAGE_CANDIDATE_MAX_SOAK_SECONDS. Waiting
+# for volume the flagged accounts never bring held every line a day: on
+# 2026-12-07 runner-image@0.83.0's bundle-27 candidate ran 1 job in its first
+# two hours, against no control job, while sandboxes (which boot only the
+# line's own pools) waited for it. Not
 # being able to read outcomes keeps the candidate: promotion must never be
 # what a broken read defaults to.
 judge() {
@@ -108,7 +112,8 @@ judge() {
     | "candidate \($c.failures)/\($c.jobs) failed, control \($k.failures)/\($k.jobs)" as $seen
     | if $c.jobs < $min_jobs or $k.jobs < $min_jobs then
         if $age >= $max_soak then "promote too few jobs to compare (\($seen)) after the longest soak"
-        else "too few jobs to compare yet (\($seen))" end
+        elif $c.failures >= $min_excess then "too few jobs to compare yet, and the candidate already failed \($c.failures) (\($seen))"
+        else "promote too few jobs to compare (\($seen)) and none of them points at the image" end
       else
         ($c.failures / $c.jobs) as $cr | ($k.failures / $k.jobs) as $kr
         | (($c.failures + $k.failures) / ($c.jobs + $k.jobs)) as $p

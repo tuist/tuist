@@ -768,8 +768,9 @@ covered only by the production schedule.
   failure rate is not above its control's: the same flagged accounts' jobs
   the line's own runners took (`Tuist.Runners.ImageCandidates`, read through
   an RPC in a server Pod). A significant regression (one-sided z 2.33, five
-  extra failures) or unreadable outcomes keep it the candidate; fewer than 30
-  jobs on either side keep it soaking up to a day, then it promotes. The
+  extra failures) or unreadable outcomes keep it the candidate. With fewer
+  than 30 jobs on either side, a soaked candidate promotes on the line probes
+  alone unless it already failed five jobs; that one soaks up to a day. The
   `tuist-runner-image-candidates` ConfigMap records each candidate's start;
   annotating it `tuist.dev/runner-image-candidates-hold=true` holds every
   promotion, and a release that skips staging promotes at once. A rollback
