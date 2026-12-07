@@ -46,6 +46,37 @@ defmodule TuistEx.Analytics.ShardsTest do
     assert body.shard_total == 2
   end
 
+  test "asks for a plan again while the server answers 503, and never after another failure" do
+    responses = [
+      {:error, {:http, 503, %{}}},
+      {:error, {:http, 503, %{}}},
+      {:ok, %{"id" => "plan"}}
+    ]
+
+    {:ok, agent} = Agent.start_link(fn -> responses end)
+
+    Mimic.stub(TuistEx.Analytics.HTTP, :project_request, fn :post, "/tests/shards", _body, _ ->
+      Agent.get_and_update(agent, fn [response | rest] -> {response, rest} end)
+    end)
+
+    sleep = fn ms -> send(self(), {:slept, ms}) end
+
+    assert Shards.create_plan("reference", ["ATest"], [], sleep: sleep) ==
+             {:ok, %{"id" => "plan"}}
+
+    assert_received {:slept, 1_000}
+    assert_received {:slept, 2_000}
+
+    Mimic.expect(TuistEx.Analytics.HTTP, :project_request, fn :post, "/tests/shards", _body, _ ->
+      {:error, {:http, 500, %{}}}
+    end)
+
+    assert Shards.create_plan("reference", ["ATest"], [], sleep: sleep) ==
+             {:error, {:http, 500, %{}}}
+
+    refute_received {:slept, _}
+  end
+
   test "finds the units ExUnit runs alongside other modules", %{directory: directory} do
     test_path = Path.join(directory, "test")
     File.mkdir_p!(test_path)
