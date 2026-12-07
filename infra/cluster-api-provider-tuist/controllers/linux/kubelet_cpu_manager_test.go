@@ -78,7 +78,7 @@ func TestKubeletCPUManagerSetup(t *testing.T) {
 			if err := yaml.Unmarshal(config, &parsed); err != nil {
 				t.Fatal(err)
 			}
-			if parsed.High != 70 || parsed.Low != 65 {
+			if parsed.High != 77 || parsed.Low != 74 {
 				t.Fatalf("CPU policy setup lost runner image GC: high=%d low=%d", parsed.High, parsed.Low)
 			}
 			systemctl, _ := os.ReadFile(filepath.Join(dir, "systemctl.log"))

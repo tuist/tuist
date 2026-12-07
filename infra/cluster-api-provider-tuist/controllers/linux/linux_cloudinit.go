@@ -483,7 +483,12 @@ func (opts linuxCloudInitOptions) kubeletConfig(clusterDNS string, exclusiveCPUs
 		// 80% used (cleared at 75%). Age-based GC alone cannot do this after a
 		// kubelet restart resets last-use times. Keep this on legacy shared-CPU
 		// Kata hosts too: CPU policy does not change their disk consumers.
-		config += "imageGCHighThresholdPercent: 70\nimageGCLowThresholdPercent: 65\n"
+		// Images are at most about 2% of /data; the runner-cache image, the Kata
+		// pool and sandbox data hold these hosts at 55-75% on their own. At
+		// 70/65 GC could never reach its target, so every 5-minute pass deleted
+		// every idle runner image, and the next runner on the host pulled it
+		// again (2026-12-07). 77/74 keeps them cached until the guard is close.
+		config += "imageGCHighThresholdPercent: 77\nimageGCLowThresholdPercent: 74\n"
 	}
 	return config
 }

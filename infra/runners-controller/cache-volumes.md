@@ -122,8 +122,12 @@ It never reformats or resizes an existing image; growing one is an operator
 step ("Changing the cache size"). A dedicated block device with
 XFS is also supported with automatic provisioning disabled.
 
-Kata runner hosts collect unused container images at 70% host-filesystem usage,
-targeting 65%, before the disk guard stops admission at 80% (cleared at 75%).
+Kata runner hosts collect unused container images at 77% host-filesystem usage,
+targeting 74%, before the disk guard stops admission at 80% (cleared at 75%).
+Images are at most about 2% of `/data`, and the cache image, Kata pool and
+sandbox data alone keep these hosts at 55-75%. A lower threshold cannot reach
+its target, so every pass deletes every idle runner image, as 70/65 did on
+every host above 70% after its 2026-12-01 rollout.
 The 24-hour image age limit alone is insufficient after kubelet restarts, which
 reset its in-memory last-use times. Kura cache hosts retain the default image-GC
 thresholds. This policy does not shrink the preallocated cache or delete active

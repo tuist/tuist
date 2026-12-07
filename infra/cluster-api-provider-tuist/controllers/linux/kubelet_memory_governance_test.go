@@ -86,8 +86,8 @@ func TestKubeletRunnerImageGCPrecedesDiskGuard(t *testing.T) {
 					t.Fatal(err)
 				}
 				for field, want := range map[string]float64{
-					"imageGCHighThresholdPercent": 70,
-					"imageGCLowThresholdPercent":  65,
+					"imageGCHighThresholdPercent": 77,
+					"imageGCLowThresholdPercent":  74,
 				} {
 					got, set := parsed[field]
 					if kata && got != want || !kata && set {
