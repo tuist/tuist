@@ -434,6 +434,10 @@ build {
       # volume, so it adds under 1 GB to the overlay. A base without warmed
       # devices keeps today's behaviour: runner's set is created on first use.
       "warmed_kb=$(sudo du -sk /Users/admin/Library/Developer/CoreSimulator/Devices 2>/dev/null | cut -f1 || true); if [ \"$${warmed_kb:-0}\" -gt 1048576 ]; then sudo mkdir -p /Users/runner/Library/Developer && sudo mv /Users/admin/Library/Developer/CoreSimulator /Users/runner/Library/Developer/CoreSimulator && sudo chown -R runner:staff /Users/runner/Library/Developer && echo \"Moved the warmed simulators to runner: $(sudo du -sh /Users/runner/Library/Developer/CoreSimulator | cut -f1)\"; fi",
+      # launchd_sim keeps its logs and persisted service overrides outside the
+      # device data. Hand over only stores belonging to runner's device set;
+      # otherwise launchctl succeeds in memory but loses changes on shutdown.
+      "sudo /bin/bash -ec 'for device in /Users/runner/Library/Developer/CoreSimulator/Devices/*; do [ -d \"$device/data\" ] || continue; state=/private/var/tmp/com.apple.CoreSimulator.SimDevice.$${device##*/}; if [ -d \"$state\" ]; then chown -R runner:staff \"$state\"; fi; done'",
       "echo 'admin' | sudo -S mkdir -p /opt/tuist /etc/tuist",
       "echo 'admin' | sudo -S chown root:wheel /opt/tuist"
     ]
