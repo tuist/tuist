@@ -33,7 +33,7 @@ case "$1" in
   /sbin/pfctl)
     case "$*" in
       *"-s info"*) echo "Status: Enabled" ;;
-      *-sr*) [ -f "$r/etc/pf.anchors/tuist.diag" ] && sed -n 's/^block return out quick proto { tcp, udp } user \([0-9]*\)$/block return out quick proto tcp all user = \1/p' "$r/etc/pf.anchors/tuist.diag" ;;
+      *-sr*) [ -f "$r/etc/pf.anchors/tuist.diag" ] && sed -n 's/^block return out quick proto { tcp, udp } .*user \([0-9]*\)$/block return out quick proto tcp all user = \1/p' "$r/etc/pf.anchors/tuist.diag" ;;
     esac
     ;;
   /usr/sbin/sshd)
@@ -41,8 +41,8 @@ case "$1" in
       -t) [ -z "$STUB_SSHD_T_FAIL" ] ;;
       -T)
         echo "port 22"
-        # Like sshd: the drop-in's Match block applies to tuist-diag only.
-        case "$4" in user=tuist-diag,*) all=1 ;; *) all= ;; esac
+        # Like sshd: the drop-in's Match block applies to its users only.
+        case "$4" in user=tuist-diag,*|user=tuist-ops-diag,*) all=1 ;; *) all= ;; esac
         if [ -z "$STUB_NO_INCLUDE" ] && [ -f "$r/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf" ]; then
           if [ -n "$STUB_SSHD_T_STDERR" ]; then
             # Like the Scaleway Macs: the dump on stderr, in sshd_config's case.
@@ -153,6 +153,13 @@ func TestHostSSH_InstallsCertificateOnlyLoginForTheHostsPrincipal(t *testing.T) 
 			if principals, _ := run.file(t, "/etc/ssh/tuist-principals/tuist-diag"); principals != "diag@tuist-tuist-rack-fleet-ber1-runner-b03\n" {
 				t.Errorf("principals = %q", principals)
 			}
+			// The operator tier's certificate logs in as its own user only.
+			if principals, _ := run.file(t, "/etc/ssh/tuist-principals/tuist-ops-diag"); principals != "ops@tuist-tuist-rack-fleet-ber1-runner-b03\n" {
+				t.Errorf("operator principals = %q", principals)
+			}
+			if !strings.Contains(dropIn, "Match User tuist-diag,tuist-ops-diag\n") {
+				t.Errorf("drop-in does not hold both users to the certificate:\n%s", dropIn)
+			}
 			if ca, _ := run.file(t, hostSSHCAFile); !strings.HasPrefix(ca, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHoN") {
 				t.Errorf("CA file = %q", ca)
 			}
@@ -164,6 +171,11 @@ func TestHostSSH_InstallsCertificateOnlyLoginForTheHostsPrincipal(t *testing.T) 
 			// Remote Login's access list.
 			for _, call := range [][]string{
 				{"sudo", "dscl", ".", "-create", "/Users/tuist-diag", "UniqueID", "480"},
+				{"sudo", "dscl", ".", "-create", "/Users/tuist-ops-diag", "UniqueID", "481"},
+				{"sudo", "dscl", ".", "-create", "/Users/tuist-ops-diag", "IsHidden", "1"},
+				{"sudo", "dscl", ".", "-create", "/Users/tuist-ops-diag", "Password", "*"},
+				{"sudo", "chown", "root:wheel", hostSSHOpsHome},
+				{"sudo", "chown", "481:20", hostSSHOpsHome + "/scratch"},
 				{"sudo", "dscl", ".", "-create", "/Users/tuist-diag", "IsHidden", "1"},
 				{"sudo", "dscl", ".", "-create", "/Users/tuist-diag", "Password", "*"},
 				{"sudo", "dseditgroup", "-o", "edit", "-a", "tuist-diag", "-t", "user", "com.apple.access_ssh"},
@@ -194,8 +206,12 @@ func TestHostSSH_InstallsCertificateOnlyLoginForTheHostsPrincipal(t *testing.T) 
 					t.Errorf("%s = %q", deny, got)
 				}
 			}
-			if rules, _ := run.file(t, hostSSHPFRules); !strings.Contains(rules, "block return out quick proto { tcp, udp } user 480\n") {
+			if rules, _ := run.file(t, hostSSHPFRules); !strings.Contains(rules, "block return out quick proto { tcp, udp } user 480\n") ||
+				!strings.Contains(rules, "block return out quick proto { tcp, udp } from any to { 127.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, ::1, fc00::/7, fe80::/10, ff00::/8 } user 481\n") {
 				t.Errorf("pf rules = %q", rules)
+			}
+			if wrapper, _ := run.file(t, hostSSHVMWrapper); !strings.HasPrefix(wrapper, "#!/bin/sh\n") || !strings.Contains(wrapper, "\nADMIN_USER=m1\n") || !strings.Contains(wrapper, "\nMAX_CPU=8\nMAX_MEMORY_MB=16384\nMIN_FREE_PERCENT=30\n") {
+				t.Errorf("wrapper = %q", wrapper)
 			}
 			if plist, _ := run.file(t, "/Library/LaunchDaemons/"+hostSSHGuardLabel+".plist"); !strings.Contains(plist, "<string>"+hostSSHGuard+"</string>") || !strings.Contains(plist, "<key>StartInterval</key>") {
 				t.Errorf("guard plist = %q", plist)
@@ -252,6 +268,9 @@ func TestHostSSH_SudoAllowlistIsReadOnlyInspection(t *testing.T) {
 	want := []string{
 		"tuist-diag ALL=(root) NOPASSWD: /usr/bin/du, /bin/ls, /usr/sbin/lsof, /usr/bin/tmutil listlocalsnapshots /, /usr/sbin/diskutil apfs list",
 		"tuist-diag ALL=(m1) NOPASSWD: /usr/local/bin/tart list",
+		// The operator tier adds only the wrapper, which checks its arguments.
+		"tuist-ops-diag ALL=(root) NOPASSWD: /usr/bin/du, /bin/ls, /usr/sbin/lsof, /usr/bin/tmutil listlocalsnapshots /, /usr/sbin/diskutil apfs list, /usr/local/libexec/tuist-diag-vm",
+		"tuist-ops-diag ALL=(m1) NOPASSWD: /usr/local/bin/tart list",
 	}
 	if !slices.Equal(rules, want) {
 		t.Fatalf("sudo rules = %q, want %q", rules, want)
@@ -286,6 +305,7 @@ func TestHostSSH_FailsClosed(t *testing.T) {
 		{name: "a step fails on its own", env: []string{"STUB_MV_FAIL=1"}},
 		{name: "the guard fails", env: []string{"STUB_GUARD_ERR=pfctl: DIOCADDRULE: Invalid argument"}},
 		{name: "the UID belongs to another account", env: []string{"STUB_EXTRA_UID=_other 480"}},
+		{name: "the operator UID belongs to another account", env: []string{"STUB_EXTRA_UID=_other 481"}},
 		{name: "the user is an admin", env: []string{"STUB_DIAG_EXISTS=1", "STUB_ADMIN=1"}},
 		{name: "no NodeName", cfg: func(c *Config) { c.NodeName = "" }},
 		{name: "a NodeName that would widen the principal", cfg: func(c *Config) { c.NodeName = "a,diag@b" }},
@@ -298,7 +318,7 @@ func TestHostSSH_FailsClosed(t *testing.T) {
 				}
 				root := t.TempDir()
 				// A previous push left certificate login in place.
-				for _, f := range []string{hostSSHDropIn, hostSSHCAFile, "/etc/ssh/tuist-principals/tuist-diag"} {
+				for _, f := range []string{hostSSHDropIn, hostSSHCAFile, "/etc/ssh/tuist-principals/tuist-diag", "/etc/ssh/tuist-principals/tuist-ops-diag"} {
 					_ = os.MkdirAll(filepath.Dir(filepath.Join(root, f)), 0o755)
 					_ = os.WriteFile(filepath.Join(root, f), []byte("old\n"), 0o644)
 				}
@@ -313,7 +333,7 @@ func TestHostSSH_FailsClosed(t *testing.T) {
 						t.Errorf("output lacks the guard's error %q:\n%s", msg, run.out)
 					}
 				}
-				for _, f := range []string{hostSSHDropIn, hostSSHCAFile, "/etc/ssh/tuist-principals/tuist-diag"} {
+				for _, f := range []string{hostSSHDropIn, hostSSHCAFile, "/etc/ssh/tuist-principals/tuist-diag", "/etc/ssh/tuist-principals/tuist-ops-diag"} {
 					if _, ok := run.file(t, f); ok {
 						t.Errorf("%s left behind", f)
 					}
@@ -329,7 +349,7 @@ func TestHostSSH_WithoutACAKeyRemovesCertificateLogin(t *testing.T) {
 		cfg := hostSSHConfig()
 		cfg.HostSSHCAPublicKey = key
 		root := t.TempDir()
-		for _, f := range []string{hostSSHDropIn, hostSSHCAFile, hostSSHSudoers, "/etc/ssh/tuist-principals/tuist-diag"} {
+		for _, f := range []string{hostSSHDropIn, hostSSHCAFile, hostSSHSudoers, "/etc/ssh/tuist-principals/tuist-diag", "/etc/ssh/tuist-principals/tuist-ops-diag", hostSSHVMWrapper} {
 			_ = os.MkdirAll(filepath.Dir(filepath.Join(root, f)), 0o755)
 			_ = os.WriteFile(filepath.Join(root, f), []byte("old\n"), 0o644)
 		}
@@ -338,7 +358,7 @@ func TestHostSSH_WithoutACAKeyRemovesCertificateLogin(t *testing.T) {
 			if run.err != nil {
 				t.Fatalf("%q under %s: %v\n%s", key, shell, run.err, run.out)
 			}
-			for _, f := range []string{hostSSHDropIn, hostSSHCAFile, hostSSHSudoers, "/etc/ssh/tuist-principals/tuist-diag"} {
+			for _, f := range []string{hostSSHDropIn, hostSSHCAFile, hostSSHSudoers, "/etc/ssh/tuist-principals/tuist-diag", "/etc/ssh/tuist-principals/tuist-ops-diag", hostSSHVMWrapper} {
 				if _, ok := run.file(t, f); ok {
 					t.Errorf("%q under %s: %s left behind", key, shell, f)
 				}
@@ -392,13 +412,15 @@ func TestHostSSH_DropInGivesTuistDiagTheCertificateOnly(t *testing.T) {
 		}
 		return m
 	}
-	diag := effective(hostSSHUser)
-	for k, want := range map[string]string{
-		"trustedusercakeys": hostSSHCAFile, "authorizedkeysfile": "none", "disableforwarding": "yes",
-		"permittunnel": "no", "permituserrc": "no", "passwordauthentication": "no",
-	} {
-		if diag[k] != want {
-			t.Errorf("tuist-diag: %s = %q, want %q", k, diag[k], want)
+	for _, user := range []string{hostSSHUser, hostSSHOpsUser} {
+		diag := effective(user)
+		for k, want := range map[string]string{
+			"trustedusercakeys": hostSSHCAFile, "authorizedkeysfile": "none", "disableforwarding": "yes",
+			"permittunnel": "no", "permituserrc": "no", "passwordauthentication": "no",
+		} {
+			if diag[k] != want {
+				t.Errorf("%s: %s = %q, want %q", user, k, diag[k], want)
+			}
 		}
 	}
 	admin := effective("m1")
@@ -434,31 +456,12 @@ func TestHostSSH_Guard(t *testing.T) {
 		{name: "another user's session", wantKill: true, ps: "100 1 0 00:30 sshd-session\n101 100 501 00:30 sshd-session\n102 1 480 00:30 sleep\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			log := filepath.Join(dir, "calls")
-			for name, body := range map[string]string{
-				"launchctl": "", "rm": "", "find": "", "pkill": "",
-				"pfctl": `case "$*" in *"-s info"*) echo "Status: Enabled" ;; esac`,
-				"ps":    `printf "$STUB_PS"`,
-			} {
-				stub := "#!/bin/sh\necho \"$(basename \"$0\") $*\" >>\"$STUB_LOG\"\n" + body + "\n"
-				_ = os.WriteFile(filepath.Join(dir, name), []byte(stub), 0o755)
-			}
-			// The guard calls pfctl by its full path.
-			guard := strings.ReplaceAll(hostSSHGuardBody, "/sbin/pfctl", "pfctl")
-			guard = fmt.Sprintf("DIAG_USER=%s\nDIAG_UID=%d\nPF_ANCHOR=%s\nPF_RULES=%s\nMAX_SESSION_SECONDS=%d\n",
-				hostSSHUser, hostSSHUID, hostSSHPFAnchor, hostSSHPFRules, hostSSHMaxSessionSeconds) + guard
-			cmd := exec.Command("/bin/sh", "-c", guard)
-			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_LOG="+log, "STUB_PS="+tc.ps)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("guard: %v\n%s", err, out)
-			}
-			calls, _ := os.ReadFile(log)
-			if !strings.Contains(string(calls), "pfctl -q -a "+hostSSHPFAnchor+" -f "+hostSSHPFRules+"\n") {
+			calls := runGuard(t, tc.ps, false)
+			if !strings.Contains(calls, "pfctl -q -a "+hostSSHPFAnchor+" -f "+hostSSHPFRules+"\n") {
 				t.Errorf("did not reload the pf rule:\n%s", calls)
 			}
-			bootout := strings.Index(string(calls), "launchctl bootout user/480\n")
-			kill := strings.Index(string(calls), "pkill -KILL -U 480\n")
+			bootout := strings.Index(calls, "launchctl bootout user/480\n")
+			kill := strings.Index(calls, "pkill -KILL -U 480\n")
 			if killed := kill >= 0; killed != tc.wantKill {
 				t.Errorf("killed = %v, want %v:\n%s", killed, tc.wantKill, calls)
 			}
@@ -466,5 +469,308 @@ func TestHostSSH_Guard(t *testing.T) {
 				t.Errorf("did not boot out the launchd domain before killing:\n%s", calls)
 			}
 		})
+	}
+}
+
+// Once the operator has no session, the guard also removes the diag VMs
+// it started and empties its scratch directory, and on an idle host it
+// runs no tart at all.
+func TestHostSSH_GuardCleansUpAfterTheOperator(t *testing.T) {
+	session := "100 1 0 10:00 sshd-session\n101 100 481 10:00 sshd-session\n"
+	for _, tc := range []struct {
+		name        string
+		ps          string
+		leftovers   bool
+		wantCleanup bool
+	}{
+		{name: "an operator session with a diag VM", ps: session, leftovers: true, wantCleanup: false},
+		{name: "no session, a diag VM left", ps: "1 0 0 2-00:00:00 launchd\n", leftovers: true, wantCleanup: true},
+		{name: "a session past the longest certificate", ps: "100 1 0 01:01:01 sshd-session\n101 100 481 00:40 sshd-session\n", leftovers: true, wantCleanup: true},
+		{name: "no session and nothing left", ps: "1 0 0 2-00:00:00 launchd\n", leftovers: false, wantCleanup: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := runGuard(t, tc.ps, tc.leftovers)
+			if cleaned := strings.Contains(calls, "tuist-diag-vm cleanup\n"); cleaned != tc.wantCleanup {
+				t.Errorf("cleanup = %v, want %v:\n%s", cleaned, tc.wantCleanup, calls)
+			}
+			if killed := strings.Contains(calls, "pkill -KILL -U 481\n"); killed != tc.wantCleanup && tc.leftovers {
+				t.Errorf("killed the operator's processes = %v, want %v:\n%s", killed, tc.wantCleanup, calls)
+			}
+		})
+	}
+}
+
+// runGuard runs tuist-diag-guard with ps reporting rows and returns the
+// commands it ran. With leftovers, the operator has a diag VM recorded.
+func runGuard(t *testing.T, rows string, leftovers bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "calls")
+	state, scratch := filepath.Join(dir, "state"), filepath.Join(dir, "scratch")
+	_ = os.MkdirAll(state, 0o700)
+	_ = os.MkdirAll(scratch, 0o700)
+	if leftovers {
+		_ = os.WriteFile(filepath.Join(state, "diag-a"), []byte("net=vmnet\n"), 0o600)
+	}
+	for name, body := range map[string]string{
+		"launchctl": "", "rm": "", "find": "", "pkill": "", "tuist-diag-vm": "",
+		"pfctl": `case "$*" in *"-s info"*) echo "Status: Enabled" ;; esac`,
+		"ps":    `printf "$STUB_PS"`,
+	} {
+		stub := "#!/bin/sh\necho \"$(basename \"$0\") $*\" >>\"$STUB_LOG\"\n" + body + "\n"
+		_ = os.WriteFile(filepath.Join(dir, name), []byte(stub), 0o755)
+	}
+	// The guard calls pfctl by its full path.
+	guard := strings.ReplaceAll(hostSSHGuardBody, "/sbin/pfctl", "pfctl")
+	guard = fmt.Sprintf("DIAG_USER=%s\nDIAG_UID=%d\nOPS_USER=%s\nOPS_UID=%d\nOPS_SCRATCH=%s\nVM_WRAPPER=%s\nVM_STATE=%s\nPF_ANCHOR=%s\nPF_RULES=%s\nMAX_SESSION_SECONDS=%d\n",
+		hostSSHUser, hostSSHUID, hostSSHOpsUser, hostSSHOpsUID, scratch, filepath.Join(dir, "tuist-diag-vm"), state,
+		hostSSHPFAnchor, hostSSHPFRules, hostSSHMaxSessionSeconds) + guard
+	cmd := exec.Command("/bin/sh", "-c", guard)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_LOG="+log, "STUB_PS="+rows)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("guard: %v\n%s", err, out)
+	}
+	calls, _ := os.ReadFile(log)
+	return string(calls)
+}
+
+// The host for tuist-diag-vm, played by stubs: sudo plays tart, as the
+// admin, over the VMs in $STUB_DIR/local and $STUB_DIR/running, and ps
+// reports a `tart run` process for each running VM.
+const (
+	hostSSHVMStubSudo = `#!/bin/sh
+{ printf 'sudo'; for arg in "$@"; do printf '\037%s' "$arg"; done; printf '\n'; } >>"$STUB_LOG"
+background=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n|-H) shift ;;
+    -b) background=1; shift ;;
+    -u) shift 2 ;;
+    *) break ;;
+  esac
+done
+[ "$1" = nohup ] && shift
+shift # tart
+case "$1" in
+  list) cat "$STUB_DIR/local" ;;
+  clone) [ -z "$STUB_CLONE_FAIL" ] || exit 1; echo "$3" >>"$STUB_DIR/local" ;;
+  delete) grep -vxF "$2" "$STUB_DIR/local" >"$STUB_DIR/local.new"; mv "$STUB_DIR/local.new" "$STUB_DIR/local" ;;
+  stop) grep -vxF "$2" "$STUB_DIR/running" >"$STUB_DIR/running.new"; mv "$STUB_DIR/running.new" "$STUB_DIR/running" ;;
+  run) [ -n "$background" ] && [ -z "$STUB_RUN_DIES" ] && echo "$2" >>"$STUB_DIR/running" ;;
+esac
+exit 0
+`
+	hostSSHVMStubPs = `#!/bin/sh
+echo "launchd /sbin/launchd"
+while read -r vm; do echo "tart /usr/local/lib/tart/2.32.0/tart.app/Contents/MacOS/tart run $vm --no-graphics"; done <"$STUB_DIR/running"
+`
+	hostSSHVMStubDf = `#!/bin/sh
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/disk3s5 100 0 $STUB_FREE 0% /System/Volumes/Data"
+`
+)
+
+type vmRun struct {
+	out   string
+	code  int
+	calls [][]string
+	dir   string
+}
+
+// tartCalls are the tart subcommands the wrapper ran as the admin.
+func (r vmRun) tartCalls() [][]string {
+	var calls [][]string
+	for _, c := range r.calls {
+		if i := slices.Index(c, "/usr/local/bin/tart"); i >= 0 && c[0] == "sudo" {
+			calls = append(calls, c[i+1:])
+		}
+	}
+	return calls
+}
+
+func runVMWrapper(t *testing.T, local, running []string, free int, args []string, env ...string) vmRun {
+	t.Helper()
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	_ = os.MkdirAll(bin, 0o755)
+	for name, body := range map[string]string{"sudo": hostSSHVMStubSudo, "ps": hostSSHVMStubPs, "df": hostSSHVMStubDf, "sleep": "#!/bin/sh\n"} {
+		_ = os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755)
+	}
+	lines := func(vms []string) []byte {
+		if len(vms) == 0 {
+			return nil
+		}
+		return []byte(strings.Join(vms, "\n") + "\n")
+	}
+	_ = os.WriteFile(filepath.Join(dir, "local"), lines(local), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "running"), lines(running), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "scratch"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "scratch", "result.txt"), []byte("1 GB in 2 s\n"), 0o644)
+
+	script := fmt.Sprintf("ADMIN_USER=tuist\nTART=/usr/local/bin/tart\nOPS_SCRATCH=%s\nENV_SHARE=%s\nVM_STATE=%s\nAUTH_LOG=%s\nMAX_CPU=8\nMAX_MEMORY_MB=16384\nMIN_FREE_PERCENT=%d\n",
+		filepath.Join(dir, "scratch"), filepath.Join(dir, "env"), filepath.Join(dir, "state"), filepath.Join(dir, "auth.log"), hostSSHVMMinFreePercent) + hostSSHVMWrapperBody
+	cmd := exec.Command("/bin/sh", append([]string{"-c", script, "tuist-diag-vm"}, args...)...)
+	cmd.Env = append(os.Environ(), append([]string{
+		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"STUB_LOG=" + filepath.Join(dir, "calls"), "STUB_DIR=" + dir,
+		fmt.Sprintf("STUB_FREE=%d", free), "SUDO_USER=tuist-ops-diag",
+	}, env...)...)
+	out, err := cmd.CombinedOutput()
+	run := vmRun{out: string(out), dir: dir}
+	if exitErr, ok := err.(*exec.ExitError); ok {
+		run.code = exitErr.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "calls"))
+	for line := range strings.SplitSeq(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if line != "" {
+			run.calls = append(run.calls, strings.Split(line, "\x1f"))
+		}
+	}
+	return run
+}
+
+// start clones a diag VM from the host's golden base and runs it headless
+// with the scratch and empty env shares, and records it for the guard.
+func TestHostSSH_VMWrapperStartsADiagVM(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		wantSet [][]string
+		bridged bool
+	}{
+		{args: []string{"start", "diag-download"}},
+		{args: []string{"start", "diag-download", "--cpu", "4", "--memory", "8192", "--net", "bridged"},
+			wantSet: [][]string{{"set", "diag-download", "--cpu", "4"}, {"set", "diag-download", "--memory", "8192"}}, bridged: true},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			run := runVMWrapper(t, []string{"tuist-golden-0a1b2c3d4e5f6a7b"}, nil, 45, tc.args)
+			if run.code != 0 {
+				t.Fatalf("exit %d:\n%s", run.code, run.out)
+			}
+			want := [][]string{
+				{"list", "--source", "local", "--quiet"},
+				{"clone", "tuist-golden-0a1b2c3d4e5f6a7b", "diag-download"},
+			}
+			want = append(want, tc.wantSet...)
+			runArgs := []string{"run", "diag-download", "--no-graphics", "--no-audio",
+				"--dir", "scratch:" + filepath.Join(run.dir, "scratch"), "--dir", "env:" + filepath.Join(run.dir, "env") + ":ro"}
+			if tc.bridged {
+				runArgs = append(runArgs, "--net-bridged=en0")
+			}
+			want = append(want, runArgs)
+			if got := run.tartCalls(); !slices.EqualFunc(got, want, slices.Equal) {
+				t.Errorf("tart calls = %q, want %q", got, want)
+			}
+			if !slices.ContainsFunc(run.calls, func(c []string) bool { return slices.Equal(c[:6], []string{"sudo", "-n", "-b", "-u", "tuist", "-H"}) }) {
+				t.Errorf("did not run the VM in the background as the admin: %q", run.calls)
+			}
+			if state, err := os.ReadFile(filepath.Join(run.dir, "state", "diag-download")); err != nil || !strings.Contains(string(state), "golden=tuist-golden-0a1b2c3d4e5f6a7b") {
+				t.Errorf("not recorded for the guard: %q %v", state, err)
+			}
+			if log, _ := os.ReadFile(filepath.Join(run.dir, "auth.log")); !strings.Contains(string(log), "caller=tuist-ops-diag args: "+strings.Join(tc.args, " ")) || !strings.Contains(string(log), "caller=tuist-ops-diag exit 0") {
+				t.Errorf("auth log = %q", log)
+			}
+		})
+	}
+}
+
+// Every refusal happens before tart changes anything: no clone, run, stop
+// or delete, and never on a VM that is not a diag VM.
+func TestHostSSH_VMWrapperRefuses(t *testing.T) {
+	golden := "tuist-golden-0a1b2c3d4e5f6a7b"
+	for _, tc := range []struct {
+		name    string
+		local   []string
+		running []string
+		free    int
+		args    []string
+		want    string
+	}{
+		{name: "a runner VM is running", local: []string{golden, "tuist-runner-x1"}, running: []string{"tuist-runner-x1"}, free: 50,
+			args: []string{"start", "diag-a"}, want: "cordon and drain"},
+		{name: "a diag VM is running", local: []string{golden, "diag-b"}, running: []string{"diag-b"}, free: 50,
+			args: []string{"start", "diag-a"}, want: "one diag VM at a time"},
+		{name: "the disk is short", local: []string{golden}, free: 29, args: []string{"start", "diag-a"}, want: "29% of the disk"},
+		{name: "two goldens and no choice", local: []string{golden, "tuist-golden-ffffffffffffffff"}, free: 50,
+			args: []string{"start", "diag-a"}, want: "--golden"},
+		{name: "a golden that is a runner", local: []string{golden, "tuist-runner-x1"}, free: 50,
+			args: []string{"start", "diag-a", "--golden", "tuist-runner-x1"}, want: "not a golden base"},
+		{name: "the VM exists", local: []string{golden, "diag-a"}, free: 50, args: []string{"start", "diag-a"}, want: "exists"},
+		{name: "too many CPUs", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--cpu", "9"}, want: "--cpu is 1 to 8"},
+		{name: "too much memory", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--memory", "16385"}, want: "--memory"},
+		{name: "a CPU count that is not a number", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--cpu", "4 --dir x:/"}, want: "takes a number"},
+		{name: "another network", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--net", "bridged=en1"}, want: "vmnet or bridged"},
+		{name: "another option", local: []string{golden}, free: 50, args: []string{"start", "diag-a", "--dir", "x:/Users/tuist"}, want: "usage"},
+		{name: "a runner's name", local: []string{golden}, free: 50, args: []string{"start", "tuist-runner-x1"}, want: "not a diag VM"},
+		{name: "exec in a runner", local: []string{"tuist-runner-x1"}, running: []string{"tuist-runner-x1"}, args: []string{"exec", "tuist-runner-x1", "id"}, want: "not a diag VM"},
+		{name: "delete a golden", local: []string{golden}, args: []string{"delete", golden}, want: "not a diag VM"},
+		{name: "stop a runner", running: []string{"tuist-runner-x1"}, args: []string{"stop", "tuist-runner-x1"}, want: "not a diag VM"},
+		{name: "an empty suffix", args: []string{"ip", "diag-"}, want: "after diag-"},
+		{name: "upper case", args: []string{"ip", "diag-A"}, want: "after diag-"},
+		{name: "a path", args: []string{"delete", "diag-a/../tuist-runner-x1"}, want: "after diag-"},
+		{name: "a long name", args: []string{"stop", "diag-" + strings.Repeat("a", 21)}, want: "at most 20"},
+		{name: "another command", args: []string{"pull", "ghcr.io/x"}, want: "usage"},
+		{name: "no command", want: "usage"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := runVMWrapper(t, tc.local, tc.running, tc.free, tc.args)
+			if run.code != 2 || !strings.Contains(run.out, tc.want) {
+				t.Fatalf("exit %d, want 2 and %q:\n%s", run.code, tc.want, run.out)
+			}
+			for _, c := range run.tartCalls() {
+				if c[0] != "list" {
+					t.Errorf("ran tart %q", c)
+				}
+			}
+		})
+	}
+}
+
+// A VM that does not come up is removed, and so is its record.
+func TestHostSSH_VMWrapperRemovesAVMThatDidNotStart(t *testing.T) {
+	run := runVMWrapper(t, []string{"tuist-golden-0a1b2c3d4e5f6a7b"}, nil, 50, []string{"start", "diag-a"}, "STUB_RUN_DIES=1")
+	if run.code != 1 || !strings.Contains(run.out, "diag-a did not start") {
+		t.Fatalf("exit %d:\n%s", run.code, run.out)
+	}
+	if !slices.ContainsFunc(run.tartCalls(), func(c []string) bool { return slices.Equal(c, []string{"delete", "diag-a"}) }) {
+		t.Errorf("did not delete the VM: %q", run.tartCalls())
+	}
+	if _, err := os.Stat(filepath.Join(run.dir, "state", "diag-a")); !os.IsNotExist(err) {
+		t.Errorf("record left behind: %v", err)
+	}
+}
+
+// cleanup, which the guard runs after an operator session, removes every
+// diag VM and the scratch files, and no other VM.
+func TestHostSSH_VMWrapperCleanup(t *testing.T) {
+	golden := "tuist-golden-0a1b2c3d4e5f6a7b"
+	run := runVMWrapper(t, []string{golden, "tuist-runner-x1", "diag-a", "diag-b"}, []string{"diag-a"}, 50, []string{"cleanup"})
+	if run.code != 0 {
+		t.Fatalf("exit %d:\n%s", run.code, run.out)
+	}
+	var changed [][]string
+	for _, c := range run.tartCalls() {
+		if c[0] != "list" {
+			changed = append(changed, c)
+		}
+	}
+	want := [][]string{
+		{"stop", "diag-a", "--timeout", "10"}, {"delete", "diag-a"},
+		{"stop", "diag-b", "--timeout", "10"}, {"delete", "diag-b"},
+	}
+	if !slices.EqualFunc(changed, want, slices.Equal) {
+		t.Errorf("tart calls = %q, want %q", changed, want)
+	}
+	if local, _ := os.ReadFile(filepath.Join(run.dir, "local")); string(local) != golden+"\ntuist-runner-x1\n" {
+		t.Errorf("VMs left = %q", local)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(run.dir, "scratch")); len(entries) != 0 {
+		t.Errorf("scratch left = %v", entries)
+	}
+
+	list := runVMWrapper(t, []string{golden, "tuist-runner-x1", "diag-a", "diag-b"}, []string{"diag-a", "tuist-runner-x1"}, 50, []string{"list"})
+	if list.out != "diag-a running\ndiag-b stopped\n" {
+		t.Errorf("list = %q", list.out)
 	}
 }
