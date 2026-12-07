@@ -7,6 +7,8 @@ defmodule TuistWeb.Internal.SandboxSSHController do
   """
   use TuistWeb, :controller
 
+  alias Tuist.Accounts.SSHKeyRequest
+  alias Tuist.Accounts.UserSSHKey
   alias Tuist.Environment
   alias Tuist.Kubernetes.Client
   alias Tuist.Sandboxes.Query
@@ -15,6 +17,25 @@ defmodule TuistWeb.Internal.SandboxSSHController do
 
   plug :rate_limit
   plug :authenticate_gateway
+
+  # A key no profile holds yet: the terminal shows a link where a member adds
+  # it, then waits on `link_status`.
+  def create(conn, %{"operation" => "link_start", "public_key" => public_key} = params) do
+    client_ip = client_ip(params["client_ip"])
+
+    with :ok <- rate_limit_links(client_ip),
+         {:ok, code, request} <- SSHKeyRequest.start(public_key, client_ip) do
+      json(conn, link(code, request))
+    else
+      {:error, :rate_limited} -> refuse(conn, :too_many_requests, "rate_limited", "Too many new keys from this address.")
+      {:error, :already_registered} -> json(conn, %{status: "added"})
+      {:error, _} -> send_resp(conn, :bad_request, "")
+    end
+  end
+
+  def create(conn, %{"operation" => "link_status", "public_key" => public_key, "code" => code}) do
+    json(conn, %{status: to_string(SSHKeyRequest.status(code, public_key))})
+  end
 
   def create(conn, %{"operation" => operation, "public_key" => public_key} = params) do
     case SSH.authenticate(public_key) do
@@ -73,7 +94,75 @@ defmodule TuistWeb.Internal.SandboxSSHController do
     end
   end
 
+  defp run(conn, "keys", key, _params) do
+    keys =
+      Enum.map(UserSSHKey.list(key.user), fn ssh_key ->
+        %{
+          name: ssh_key.name,
+          fingerprint: ssh_key.fingerprint,
+          type: ssh_key.public_key |> String.split(" ") |> hd(),
+          added_at: ssh_key.inserted_at,
+          last_used_at: ssh_key.last_used_at,
+          current: ssh_key.id == key.id
+        }
+      end)
+
+    json(conn, %{keys: keys})
+  end
+
+  # Added at once with the signed-in key's sign-in (`UserSSHKey.add_from_key/3`);
+  # the member gets the usual "SSH key added" email.
+  defp run(conn, "add_key", key, %{"new_public_key" => new_public_key}) when is_binary(new_public_key) do
+    case UserSSHKey.add_from_key(key, new_public_key) do
+      {:ok, added} ->
+        json(conn, %{name: added.name, fingerprint: added.fingerprint})
+
+      {:error, :too_many_keys} ->
+        refuse(conn, :conflict, "too_many_keys", "You can add up to #{UserSSHKey.max_keys()} SSH keys.")
+
+      {:error, %Ecto.Changeset{errors: [public_key: {_, [{:constraint, :unique} | _]}]}} ->
+        refuse(conn, :conflict, "already_registered", "That key is already on a Tuist profile.")
+
+      {:error, %Ecto.Changeset{}} ->
+        refuse(conn, :bad_request, "invalid_public_key", "That is not a supported OpenSSH public key.")
+    end
+  end
+
+  defp run(conn, "remove_key", key, %{"key" => selector}) when is_binary(selector) do
+    case UserSSHKey.remove(key.user, selector) do
+      {:ok, removed} -> json(conn, %{name: removed.name, fingerprint: removed.fingerprint})
+      {:error, :ambiguous} -> refuse(conn, :conflict, "ambiguous", "Several keys have that name; use the fingerprint.")
+      {:error, :not_found} -> refuse(conn, :not_found, "not_found", "None of your keys has that name or fingerprint.")
+    end
+  end
+
   defp run(conn, _operation, _key, _params), do: send_resp(conn, :bad_request, "")
+
+  defp link(code, request) do
+    %{
+      status: "pending",
+      code: SSHKeyRequest.format(code),
+      url: url(~p"/auth/ssh/#{code}"),
+      fingerprint: request.fingerprint,
+      expires_at: request.expires_at
+    }
+  end
+
+  defp client_ip(ip) when is_binary(ip) do
+    case :inet.parse_address(String.to_charlist(ip)) do
+      {:ok, address} -> address |> :inet.ntoa() |> to_string()
+      _ -> nil
+    end
+  end
+
+  defp client_ip(_ip), do: nil
+
+  defp rate_limit_links(client_ip) do
+    case RateLimit.hit("sandbox_ssh_link:ip:#{client_ip || "unknown"}", limit: 20, window: to_timeout(minute: 10)) do
+      {:allow, _} -> :ok
+      {:deny, _} -> {:error, :rate_limited}
+    end
+  end
 
   defp sandbox_error(conn, :not_found), do: refuse(conn, :not_found, "not_found", "Sandbox not found.")
 

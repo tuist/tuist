@@ -1892,6 +1892,17 @@ defmodule TuistWeb.Router do
     post "/device", AuthController, :confirm_user_code
   end
 
+  # `ssh tuist.run` shows this link for a key no profile holds yet.
+  scope "/auth", TuistWeb do
+    pipe_through [:browser_app]
+
+    live_session :ssh_key_link,
+      session: {TuistWeb.RemoteIp, :live_session, []},
+      on_mount: [{TuistWeb.Authentication, :ensure_authenticated}, {TuistWeb.Locale, :assign_locale}] do
+      live "/ssh/:code", SSHKeyLinkLive, :new
+    end
+  end
+
   # Anonymous Turnstile challenge shown before public-project and
   # public-account dashboard pages when the feature flag is armed.
   # Kept OUTSIDE the `:project` / `:public_account` scopes so the

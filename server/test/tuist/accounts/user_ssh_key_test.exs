@@ -26,6 +26,27 @@ defmodule Tuist.Accounts.UserSSHKeyTest do
     assert_enqueued(worker: SecurityNotificationWorker, args: %{user_id: user.id, event: "ssh_key_added"})
   end
 
+  test "a key added from the lobby takes the signed-in key's sign-in", %{user: user} do
+    sso_session = UserMFA.issue_session(user, %{auth_method: :google, provider_organization_id: "tuist.dev"})
+    {:ok, signed_in} = UserSSHKey.add(user, sso_session, @ed25519)
+    signed_in = Tuist.Repo.preload(signed_in, :user)
+
+    assert {:ok, added} =
+             UserSSHKey.add_from_key(
+               signed_in,
+               "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM14XR8MGVyLBy+ll7yUvkDrbwOx1KYD2DY1f9grkk+6 desk"
+             )
+
+    assert added.user_id == user.id
+    assert added.name == "desk"
+    # Not the lobby's own (password) sign-in: the SSO sign-in that added the
+    # key the member connected with, with its second-factor time.
+    assert {added.auth_provider, added.auth_provider_organization_id, added.mfa_verified_at} ==
+             {"google", "tuist.dev", signed_in.mfa_verified_at}
+
+    assert {:error, %Ecto.Changeset{}} = UserSSHKey.add_from_key(signed_in, @ed25519)
+  end
+
   test "finds the key and its user from the key an SSH client offers", %{user: user, session: session} do
     {:ok, _} = UserSSHKey.add(user, session, @ed25519, "Laptop")
     [{offered, _}] = :ssh_file.decode(@ed25519, :auth_keys)

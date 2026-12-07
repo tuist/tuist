@@ -64,28 +64,47 @@ defmodule Tuist.Accounts.UserSSHKey do
         Accounts.sso_requirement(user, session) != :ok or Accounts.mfa_requirement(user, session) != :ok ->
           {:error, :sign_in_requirement}
 
-        Repo.aggregate(from(key in __MODULE__, where: key.user_id == ^user.id), :count) >= @max_keys ->
-          {:error, :too_many_keys}
-
         true ->
-          key = %__MODULE__{
-            user_id: user.id,
-            auth_provider: session.auth_provider,
-            auth_provider_organization_id: session.auth_provider_organization_id,
-            auth_organization_id: session.auth_organization_id,
-            mfa_verified_at: session.mfa_verified_at
-          }
-
-          case key |> changeset(%{public_key: public_key, name: name}) |> Repo.insert() do
-            {:ok, key} ->
-              SecurityNotificationWorker.enqueue(user, :ssh_key_added)
-              {:ok, key}
-
-            {:error, changeset} ->
-              {:error, changeset}
-          end
+          insert(user, session, public_key, name)
       end
     end)
+  end
+
+  @doc """
+  Adds `public_key` for `ssh-key add` in the `ssh tuist.run` lobby, where the
+  member signed in with `key`, one of theirs. The new key takes `key`'s
+  sign-in, so every connection checks it against the organizations' SSO and
+  two-factor rules exactly as it checks `key`: it reaches no more than `key`
+  does. Errors as `add/4`, without the fresh-session ones.
+  """
+  def add_from_key(%__MODULE__{user: %User{} = user} = key, public_key, name \\ nil) do
+    transaction(fn ->
+      UserMFA.lock_user(user.id)
+      insert(user, sign_in(key), public_key, name)
+    end)
+  end
+
+  defp insert(user, sign_in, public_key, name) do
+    if Repo.aggregate(from(key in __MODULE__, where: key.user_id == ^user.id), :count) >= @max_keys do
+      {:error, :too_many_keys}
+    else
+      key = %__MODULE__{
+        user_id: user.id,
+        auth_provider: sign_in.auth_provider,
+        auth_provider_organization_id: sign_in.auth_provider_organization_id,
+        auth_organization_id: sign_in.auth_organization_id,
+        mfa_verified_at: sign_in.mfa_verified_at
+      }
+
+      case key |> changeset(%{public_key: public_key, name: name}) |> Repo.insert() do
+        {:ok, key} ->
+          SecurityNotificationWorker.enqueue(user, :ssh_key_added)
+          {:ok, key}
+
+        {:error, changeset} ->
+          {:error, changeset}
+      end
+    end
   end
 
   def delete(user, session, id) do
@@ -103,6 +122,30 @@ defmodule Tuist.Accounts.UserSSHKey do
         error -> error
       end
     end)
+  end
+
+  @doc """
+  Removes the user's key whose fingerprint (with or without `SHA256:`) or
+  name is `selector`, for `ssh-key rm` in the `ssh tuist.run` lobby. Unlike
+  `delete/3` it needs no fresh browser session: the caller already signed in
+  with one of the user's keys, and removing one only takes access away.
+  """
+  def remove(user, selector) when is_binary(selector) do
+    selector = String.trim(selector)
+    fingerprint = if String.starts_with?(selector, "SHA256:"), do: selector, else: "SHA256:" <> selector
+
+    case Enum.filter(list(user), &(&1.fingerprint == fingerprint or &1.name == selector)) do
+      [key] ->
+        Repo.delete!(key)
+        SecurityNotificationWorker.enqueue(user, :ssh_key_removed)
+        {:ok, key}
+
+      [] ->
+        {:error, :not_found}
+
+      _ ->
+        {:error, :ambiguous}
+    end
   end
 
   @doc """

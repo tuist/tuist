@@ -3,6 +3,7 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
   use Mimic
 
   alias Tuist.Accounts
+  alias Tuist.Accounts.SSHKeyRequest
   alias Tuist.Accounts.UserSSHKey
   alias Tuist.Environment
   alias Tuist.FeatureFlags
@@ -70,5 +71,68 @@ defmodule TuistWeb.Internal.SandboxSSHControllerTest do
 
     assert %{"code" => "not_found"} =
              conn |> recycle() |> call(%{operation: "resolve", public_key: @line, target: "ffff9"}) |> json_response(404)
+  end
+
+  test "an unknown key gets a link and the session learns when it's added", %{conn: conn} do
+    new_line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINFEsnJya0txcg1SZkOfrSdOPrEn7tRoYodGuu10BWr+"
+
+    assert %{"status" => "pending", "code" => code, "url" => url, "fingerprint" => "SHA256:" <> _} =
+             conn
+             |> call(%{operation: "link_start", public_key: new_line, client_ip: "203.0.113.7"})
+             |> json_response(200)
+
+    assert url =~ ~r"/auth/ssh/[A-Z]{8}\z"
+    assert %{remote_ip: "203.0.113.7"} = SSHKeyRequest.get(code)
+
+    poll = fn ->
+      conn |> recycle() |> call(%{operation: "link_status", public_key: new_line, code: code}) |> json_response(200)
+    end
+
+    assert poll.() == %{"status" => "pending"}
+
+    other = AccountsFixtures.user_fixture()
+    session = other |> Accounts.generate_user_session_token() |> Accounts.get_user_session()
+    {:ok, _} = SSHKeyRequest.approve(code, other, session)
+    assert poll.() == %{"status" => "added"}
+  end
+
+  test "the lobby lists, adds and removes the member's keys", %{conn: conn} do
+    assert %{"keys" => [%{"name" => "ssh-ed25519", "current" => true, "type" => "ssh-ed25519"}]} =
+             conn |> call(%{operation: "keys", public_key: @line}) |> json_response(200)
+
+    new_line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM14XR8MGVyLBy+ll7yUvkDrbwOx1KYD2DY1f9grkk+6 work"
+
+    assert %{"name" => "work", "fingerprint" => "SHA256:YXbyX5OWOiAx65l4PnKtZvZfnxuDrcZuS+MTUm9FXo8"} =
+             conn
+             |> recycle()
+             |> call(%{operation: "add_key", public_key: @line, new_public_key: new_line})
+             |> json_response(200)
+
+    # Added at once: it signs in right away.
+    assert conn |> recycle() |> call(%{operation: "keys", public_key: new_line}) |> json_response(200)
+
+    assert %{"code" => "invalid_public_key"} =
+             conn
+             |> recycle()
+             |> call(%{operation: "add_key", public_key: @line, new_public_key: "ssh-ed25519 nope"})
+             |> json_response(400)
+
+    assert %{"code" => "already_registered"} =
+             conn
+             |> recycle()
+             |> call(%{operation: "add_key", public_key: @line, new_public_key: @line})
+             |> json_response(409)
+
+    assert %{"code" => "not_found"} =
+             conn |> recycle() |> call(%{operation: "remove_key", public_key: @line, key: "nope"}) |> json_response(404)
+
+    assert %{"name" => "ssh-ed25519"} =
+             conn
+             |> recycle()
+             |> call(%{operation: "remove_key", public_key: @line, key: "ssh-ed25519"})
+             |> json_response(200)
+
+    # The removed key no longer signs anyone in.
+    assert conn |> recycle() |> call(%{operation: "keys", public_key: @line}) |> response(401)
   end
 end
