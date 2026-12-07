@@ -286,6 +286,50 @@ defmodule Tuist.Sandboxes.Schemas do
   def response(:delete_simulator),
     do: object("SimulatorDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
+  def response(:start_command), do: command()
+
+  def response(:run_command),
+    do:
+      object("SandboxCommandRun", %{
+        id: uuid(),
+        status: %Schema{type: :string, description: "`exited`, or `cancelled` when it outlived `timeout_seconds`."},
+        exit_code: %Schema{type: :integer, nullable: true},
+        stdout: %Schema{type: :string, description: "The last 64 KiB of stdout."},
+        stderr: %Schema{type: :string, description: "The last 64 KiB of stderr."},
+        stdout_truncated: boolean(),
+        stderr_truncated: boolean(),
+        timed_out: boolean()
+      })
+
+  def response(:cancel_command), do: command()
+  def response(:list_commands), do: object("SandboxCommands", %{commands: array(command())})
+
+  def response(:read_command) do
+    offset = fn stream ->
+      %Schema{
+        type: :integer,
+        description:
+          "Where the next read of #{stream} starts: pass it back as `#{stream}_offset` to continue after this output."
+      }
+    end
+
+    object(
+      "SandboxCommandOutput",
+      Map.merge(command_fields(), %{
+        stdout: %Schema{type: :string},
+        stderr: %Schema{type: :string},
+        stdout_offset: offset.("stdout"),
+        stderr_offset: offset.("stderr"),
+        stdout_size: %Schema{type: :integer, description: "The bytes stdout holds so far."},
+        stderr_size: %Schema{type: :integer, description: "The bytes stderr holds so far."},
+        complete: %Schema{
+          type: :boolean,
+          description: "Whether the command ended and this read returned the rest of its output."
+        }
+      })
+    )
+  end
+
   def response(:delete), do: object("SandboxDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
   def response(action) when action in [:settings, :update_settings], do: settings()
@@ -348,6 +392,26 @@ defmodule Tuist.Sandboxes.Schemas do
         runtime: %Schema{type: :string, description: "Such as `iOS 27.2`."},
         state: %Schema{type: :string, description: "`Booted`, `Shutdown` or `Booting`; an open string."}
       })
+
+  def command, do: object("SandboxCommand", command_fields())
+
+  defp command_fields do
+    %{
+      id: uuid(),
+      command: %Schema{type: :string},
+      cwd: %Schema{type: :string, nullable: true},
+      stdin: boolean(),
+      status: %Schema{
+        type: :string,
+        enum: ["running", "exited", "timed_out", "cancelled", "lost"],
+        description: "`lost` means the command's process is gone without an exit code, such as after the guest restarted."
+      },
+      exit_code: %Schema{type: :integer, nullable: true},
+      started_at: timestamp(),
+      deadline_at: timestamp(),
+      finished_at: %Schema{type: :string, format: "date-time", nullable: true}
+    }
+  end
 
   def simulator,
     do:
@@ -630,6 +694,67 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
+  defp fields(:start_command) do
+    %{
+      sandbox_id: uuid(),
+      command: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 16_384,
+        description: "A shell script run with `/bin/bash -l`, or the program to run when `args` is given."
+      },
+      args: %Schema{
+        type: :array,
+        items: %Schema{type: :string},
+        description: "Run `command` with these arguments directly, without shell interpretation."
+      },
+      env: %Schema{
+        type: :object,
+        additionalProperties: %Schema{type: :string},
+        description: "Environment variables for the command: names of letters, digits and underscores, to string values."
+      },
+      cwd: %Schema{type: :string, minLength: 1, description: "Working directory. Defaults to the sandbox's workspace."},
+      timeout_seconds: %Schema{
+        type: :integer,
+        minimum: 1,
+        maximum: 21_600,
+        description: "Kill the command after this many seconds (default one hour, at most six)."
+      },
+      command_id: %{
+        uuid()
+        | description:
+            "A UUID you choose. Starting again with the same one answers the command the first start began instead of starting another."
+      }
+    }
+  end
+
+  defp fields(:run_command) do
+    :start_command
+    |> fields()
+    |> Map.delete(:command_id)
+    |> Map.put(:timeout_seconds, %Schema{
+      type: :integer,
+      minimum: 1,
+      maximum: 40,
+      description: "Cancel the command after this many seconds (default 30, at most 40)."
+    })
+  end
+
+  defp fields(:read_command) do
+    offset = %Schema{type: :integer, minimum: 0}
+
+    %{
+      sandbox_id: uuid(),
+      command_id: uuid(),
+      stdout_offset: offset,
+      stderr_offset: offset,
+      wait_seconds: %Schema{type: :integer, minimum: 0, maximum: 40},
+      max_bytes: %Schema{type: :integer, minimum: 1, maximum: 65_536}
+    }
+  end
+
+  defp fields(:cancel_command), do: %{sandbox_id: uuid(), command_id: uuid()}
+
   defp fields(:show_prebuild), do: %{prebuild_id: %Schema{type: :string, format: "uuid"}}
 
   defp fields(:create_prebuild) do
@@ -675,6 +800,10 @@ defmodule Tuist.Sandboxes.Schemas do
 
   defp required(action) when action in [:create_device, :boot_device, :delete_device],
     do: [:account_handle, :sandbox_id, :device]
+
+  defp required(action) when action in [:start_command, :run_command], do: [:account_handle, :sandbox_id, :command]
+
+  defp required(action) when action in [:read_command, :cancel_command], do: [:account_handle, :sandbox_id, :command_id]
 
   defp required(:open_url), do: [:account_handle, :sandbox_id, :url]
   defp required(:device_input), do: [:account_handle, :sandbox_id, :input]

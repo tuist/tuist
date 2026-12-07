@@ -4,7 +4,7 @@
 
 - Keep list, show, analytics, pause, resume, archive and delete aligned with the
   public API and MCP contract in `server/lib/tuist/sandboxes/query.ex` and
-  `schemas.ex`; create and exec use the API only (MCP omits them). Change server
+  `schemas.ex`; create and exec use the API directly (MCP has its own `create_sandbox` and command tools over the same `Query` and `Commands`). Change server
   schemas and regenerate OpenAPI; never edit generated files.
 - The server enforces roles (members and `account:sandboxes:write` tokens reach
   every sandbox, but only administrators run commands in or upload to one that

@@ -31,6 +31,18 @@ defmodule Tuist.Sandboxes.Query do
   @no_filters %{"search" => nil, "status" => nil, "vcpus" => nil}
   @create_fields ~w(platform template xcode_version os_version vcpus memory_mb workspace_gb lifetime_seconds)
   @capacity_wait_ms 25_000
+  # A read answers well inside an MCP client's 60-second tool timeout, and
+  # returns as soon as new output arrives.
+  @command_wait_seconds 25
+  @command_read_bytes 32 * 1024
+  # A run waits for its command inside one tool call, and returns the tail of
+  # each stream, where a failure's message is.
+  @run_default_seconds 30
+  # Under the MCP client's 60-second tool timeout, the start included.
+  @run_budget_ms 40_000
+  @run_output_bytes 64 * 1024
+  # Offsets past any output make a read return the sizes alone.
+  @past_end Bitwise.bsl(1, 62)
   @creates_per_minute 10
   @settings_fields [
     {"member_limit_enabled", :sandbox_member_limit_enabled},
@@ -239,6 +251,28 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  def run(:list_commands, account, params) do
+    with {:ok, found} <- find(account, params), do: {:ok, %{commands: Commands.list(found)}}
+  end
+
+  def run(:read_command, account, params) do
+    with {:ok, found} <- find(account, params) do
+      found
+      |> Commands.read(params["command_id"],
+        stdout_offset: params["stdout_offset"] || 0,
+        stderr_offset: params["stderr_offset"] || 0,
+        wait_seconds: params["wait_seconds"] || @command_wait_seconds,
+        max_bytes: params["max_bytes"] || @command_read_bytes
+      )
+      |> command_result(&Map.take(&1, Map.keys(Schemas.response(:read_command).properties)))
+    end
+  end
+
+  def run(:cancel_command, account, params) do
+    with {:ok, found} <- find(account, params),
+         do: found |> Commands.cancel(params["command_id"]) |> command_result(& &1)
+  end
+
   # The account's sandbox settings: the per-member limit
   # (`Concurrency.change_member_limits/2`). Members read them; changing them
   # is for account admins, which the HTTP API and MCP tools check.
@@ -332,6 +366,42 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # The caller's own command, run detached (`Commands`) as the HTTP API's
+  # commands are. `started_by` decides the Tuist credential it gets, as the
+  # API's caller does there.
+  def run(:start_command, account, params, started_by) do
+    timeout_ms = if seconds = params["timeout_seconds"], do: seconds * 1000
+
+    with {:ok, found} <- find(account, params),
+         do: Commands.start(found, command_params(params, timeout_ms, started_by))
+  end
+
+  # A short command, run to its end inside one call: started like
+  # `:start_command`, waited for, cancelled when it outlives
+  # `timeout_seconds`, then the tail of each stream read. The whole call fits
+  # one deadline, since the start can wait for a busy host or a resume first.
+  def run(:run_command, account, params, started_by) do
+    deadline = System.monotonic_time(:millisecond) + @run_budget_ms
+    seconds = params["timeout_seconds"] || @run_default_seconds
+    # The command's own deadline is a backstop: the cancel below stops it first.
+    start = command_params(Map.delete(params, "command_id"), (seconds + 30) * 1000, started_by)
+
+    with {:ok, found} <- find(account, params),
+         {:ok, %{id: id}} <- Commands.start(found, start) do
+      wait = min(seconds, div(max(deadline - System.monotonic_time(:millisecond), 0), 1000))
+
+      case finish_run(found, id, wait) do
+        {:ok, run} ->
+          {:ok, run}
+
+        # The caller has no id to stop it with, so stop it here.
+        {:error, _reason} = error ->
+          _ = Commands.cancel(found, id)
+          error
+      end
+    end
+  end
+
   # The changeset validates each platform's shapes; omitted fields take the platform's defaults.
   # A macOS sandbox for a `repository` boots from its Claude Code macOS
   # snapshot when one is ready, and has one built otherwise.
@@ -418,6 +488,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe({:invalid_state, state}), do: {:conflict, "invalid_state", "The sandbox is #{state}."}
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
   defp describe(:simulator_not_found), do: {:not_found, "not_found", "Simulator not found."}
+  defp describe(:command_not_found), do: {:not_found, "not_found", "Command not found."}
 
   defp describe(:preview_not_found),
     do:
@@ -852,6 +923,57 @@ defmodule Tuist.Sandboxes.Query do
         )
     end
   end
+
+  defp finish_run(sandbox, id, wait) do
+    with {:ok, waited} <- read_sizes(sandbox, id, wait),
+         {:ok, ended} <-
+           if(waited.status == "running", do: cancel_and_read(sandbox, id), else: {:ok, waited}),
+         {:ok, out} <-
+           Commands.read(sandbox, id,
+             stdout_offset: tail_offset(ended.stdout_size),
+             stderr_offset: tail_offset(ended.stderr_size),
+             max_bytes: @run_output_bytes
+           ) do
+      {:ok,
+       %{
+         id: id,
+         status: out.status,
+         exit_code: out.exit_code,
+         stdout: tail(out.stdout, ended.stdout_size),
+         stderr: tail(out.stderr, ended.stderr_size),
+         stdout_truncated: ended.stdout_size > @run_output_bytes,
+         stderr_truncated: ended.stderr_size > @run_output_bytes,
+         # A command that ended on its own while being cancelled did not time out.
+         timed_out: out.status == "cancelled"
+       }}
+    end
+  end
+
+  defp tail_offset(size), do: max(size - @run_output_bytes, 0)
+
+  # A tail that starts inside a multi-byte character reads it as up to three
+  # replacement characters; they are not the command's output.
+  defp tail(text, size) when size > @run_output_bytes, do: String.replace(text, ~r/\A\x{FFFD}{1,3}/u, "")
+  defp tail(text, _size), do: text
+
+  defp command_params(params, timeout_ms, started_by) do
+    %{command: params["command"], args: params["args"], env: params["env"], cwd: params["cwd"], id: params["command_id"]}
+    |> Map.put(:timeout_ms, timeout_ms)
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
+    |> Map.put(:started_by, started_by)
+  end
+
+  defp read_sizes(sandbox, id, wait_seconds),
+    do: Commands.read(sandbox, id, wait_seconds: wait_seconds, stdout_offset: @past_end, stderr_offset: @past_end)
+
+  defp cancel_and_read(sandbox, id) do
+    with {:ok, _command} <- Commands.cancel(sandbox, id), do: read_sizes(sandbox, id, 0)
+  end
+
+  # The sandbox was found, so a missing one is the command.
+  defp command_result({:ok, command}, fun), do: {:ok, fun.(command)}
+  defp command_result({:error, :not_found}, _fun), do: {:error, :command_not_found}
+  defp command_result(error, _fun), do: error
 
   # A device action on a cloud simulator's `session` keeps the simulator.
   defp find(account, params) do

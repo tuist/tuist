@@ -1268,9 +1268,12 @@ socket, the poller and the caller share a replica:
   get (`CommandCredentials.creator_grant/2`); every command's credential is
   capped at it, and only administrators and callers whose own cache access
   covers it reach inside (`CommandCredentials.guest_access?/2`, 403
-  `forbidden` otherwise), through the API and the MCP device tools alike. A
-  user acting through MCP holds the snapshot's CI grant, as their Macs boot
-  with it. A sandbox created before the column takes its first caller's
+  `forbidden` otherwise), through the API and the MCP tools alike. For the MCP device tools, whose
+  scripts are fixed, a user acting through MCP holds the snapshot's CI grant,
+  as their Macs boot with it. The MCP command tools run the caller's own
+  commands, which can read the CI session a repository Mac's boot stored, so
+  they judge the caller as the API does (the user, or the account token),
+  never as `{:mcp_user, subject}`. A sandbox created before the column takes its first caller's
   grant. Exec and command starts log their caller (never the command),
   which no row stores.
 - Dashboard: `TuistWeb.SandboxesLive` (`/:account_handle/sandboxes`),
@@ -1349,7 +1352,13 @@ socket, the poller and the caller share a replica:
   Every caller
   requires an account administrator and the sandboxes flag, read-only
   calls included, because sandboxes run arbitrary commands. MCP does not
-  expose `exec`. Its device tools (`Tuist.Sandboxes.Devices`) run fixed
+  expose the synchronous `exec`; its command tools (`start_sandbox_command`,
+  `read_sandbox_command`, `list_sandbox_commands`, `cancel_sandbox_command`,
+  and `run_sandbox_command`, which starts, waits at most 40 s from the call's start, cancels a
+  command still running and returns the last 64 KiB of each stream) wrap
+  `Commands` through `Query`, with the API's guest-access check and
+  logging (`SandboxTools`' `@guest_actions`), the caller as `:started_by`, and
+  stay out of WebMCP. Its device tools (`Tuist.Sandboxes.Devices`) run fixed
   scripts through `exec` with user values only in environment variables; keep
   it that way. Script exit codes 3–9 map to `devices_unsupported`,
   `device_not_booted`, `device_not_found`, `app_not_found`,
