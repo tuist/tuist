@@ -28,7 +28,7 @@ assert json.loads(result.stdout) == dict(
     value=env["TUIST_WRAPPER_TEST"], path=env["PATH"], args=["a b", "$literal", ""], stdin="stdin sentinel\n",
 ), result.stdout
 assert result.stderr == "stderr sentinel\n", result.stderr
-print("PASS: identity, cwd, environment, arguments, stdin, stdout, stderr and exit status")
+print("PASS: identity, cwd, environment, arguments, stdin, stdout, stderr and exit status", flush=True)
 
 for tty in (False, True):
     with tempfile.TemporaryDirectory() as directory:
@@ -39,7 +39,9 @@ for tty in (False, True):
             if pid == 0:
                 os.execv(wrapper, command)
         else:
-            process = subprocess.Popen(command, start_new_session=True)
+            # Keep the RPC's stdout away from the child, so a hung wrapper fails
+            # this check instead of holding the whole command open.
+            process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             pid = process.pid
         try:
             for _ in range(100):
@@ -57,8 +59,12 @@ for tty in (False, True):
                 ["/bin/ps", "-o", "stat=", "-p", str(child)], capture_output=True, text=True, check=False,
             ).stdout.strip()
             assert not state or state.startswith("Z"), ("command survived cancellation", tty, child, state)
-            print(f"PASS: process-group cancellation (tty={tty})")
+            print(f"PASS: process-group cancellation (tty={tty})", flush=True)
         finally:
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except OSError:
+                pass
             if tty:
                 os.close(fd)
             if marker.exists():

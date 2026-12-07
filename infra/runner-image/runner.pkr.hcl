@@ -1020,6 +1020,21 @@ build {
           assert result.stdout.strip() == 'runner', result.stdout
           break
       print(f'Guest RPC ready after {time.monotonic() - started:.2f}s', flush=True)
+      # RPC answers before runner's desktop login finishes, and the wrapper's
+      # launchctl asuser blocks until that session exists (release 47780680953:
+      # login came 48 s into the wrapper test, which then timed out). Wait for it.
+      started = time.monotonic()
+      while True:
+          try:
+              # This command can itself stall in the wrapper until login.
+              if subprocess.run(command + ['/usr/bin/pgrep', '-u', 'runner', '-x', 'Finder'], capture_output=True, timeout=10).returncode == 0:
+                  break
+          except subprocess.TimeoutExpired:
+              pass
+          if time.monotonic() - started > 180:
+              raise TimeoutError('runner desktop did not start within 180 seconds')
+          time.sleep(2)
+      print(f'Runner desktop ready after {time.monotonic() - started:.2f}s', flush=True)
       if subprocess.run(command + ['/bin/test', '-x', '/opt/tuist/guest-rpc-exec.sh'], timeout=30).returncode == 0:
           subprocess.run(command + ['/usr/bin/python3', '-c', pathlib.Path(os.environ['TUIST_GUEST_EXEC_TEST']).read_text()], check=True, timeout=60)
       # On macOS 26 guests RPC starts at boot, so being ready no longer means
