@@ -11,7 +11,7 @@
 # it (`runnersFleet.runnerImageCandidateDigests`), and only flagged accounts
 # dispatch there. A later deploy promotes the candidate, moving every pool of
 # the line, once it has been the candidate for
-# RUNNER_IMAGE_CANDIDATE_SOAK_SECONDS (two hours).
+# RUNNER_IMAGE_CANDIDATE_SOAK_SECONDS (30 minutes).
 #
 # When a line's candidate started is recorded per digest in the
 # `tuist-runner-image-candidates` ConfigMap of the pools' namespace
@@ -32,7 +32,7 @@ set -euo pipefail
 
 digests="${1:?usage: runner-image-candidates.sh <digests-json> <stacked-digests-json>}"
 stacked="${2:?usage: runner-image-candidates.sh <digests-json> <stacked-digests-json>}"
-soak="${RUNNER_IMAGE_CANDIDATE_SOAK_SECONDS:-7200}"
+soak="${RUNNER_IMAGE_CANDIDATE_SOAK_SECONDS:-1800}"
 now="${NOW:-$(date -u +%s)}"
 
 pools="$(kubectl --request-timeout=30s get runnerpools.tuist.dev --all-namespaces -l tuist.dev/runner-image-variant -o json)"

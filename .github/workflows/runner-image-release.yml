@@ -758,8 +758,63 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
+    outputs:
+      dispatched-at: ${{ steps.dispatch.outputs.at }}
     steps:
       - name: Dispatch Server Production Deployment
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          gh workflow run server-production-deployment.yml --repo "${{ github.repository }}" --ref main
+
+  promote:
+    name: Promote runner image candidates
+    needs: [deploy]
+    # Like deploy, an explicit condition: the implicit success() would also
+    # require deploy's skipped or failed needs to have succeeded.
+    if: always() && needs.deploy.result == 'success'
+    # Production's deploy makes the release's images candidates for flagged
+    # accounts, and only a later deploy past their soak
+    # (RUNNER_IMAGE_CANDIDATE_SOAK_SECONDS in runner-image-candidates.sh, 30
+    # minutes) promotes them. Unrelated merges can leave hours between deploys,
+    # so once the dispatched run's production deploy finished, this dispatches
+    # another. The cascade takes over 30 minutes to reach production, so that
+    # deploy judges the candidates past their soak. A candidate still soaking
+    # or held stays one: this only adds a deploy.
+    runs-on: tuist-linux
+    timeout-minutes: 180
+    permissions:
+      actions: write
+    steps:
+      - name: Wait for the dispatched deploy to reach production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DISPATCHED_AT: ${{ needs.deploy.outputs.dispatched-at }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date -u +%s) + 170 * 60 ))
+          run_id=""
+          while [ "$(date -u +%s)" -lt "$deadline" ]; do
+            if [ -z "$run_id" ]; then
+              # The oldest dispatched since: a later release dispatches its own.
+              run_id="$(gh run list --repo "$REPO" --workflow server-production-deployment.yml \
+                --event workflow_dispatch --created ">=$DISPATCHED_AT" --limit 20 \
+                --json databaseId --jq 'last.databaseId // empty' || true)"
+            fi
+            if [ -n "$run_id" ] && gh run view "$run_id" --repo "$REPO" --json status,jobs --jq '
+                .status == "completed"
+                or any(.jobs[]; (.name | endswith("Deploy to tuist")) and .status == "completed")' \
+                | grep -qx true; then
+              echo "Run $run_id finished its production deploy."
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::warning::The dispatched deploy did not reach production in time; dispatching the promotion anyway."
+      - name: Dispatch the promoting deploy
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run server-production-deployment.yml --repo "${{ github.repository }}" --ref main

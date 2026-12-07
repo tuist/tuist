@@ -85,8 +85,8 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   off and let them drain first, whether promoting or rolling back.
   Production deploys set the maps themselves
   (`.github/scripts/runner-image-candidates.sh`): a staged release image
-  becomes its line's candidate and is promoted by the first deploy two hours
-  later.
+  becomes its line's candidate and is promoted by the first deploy 30 minutes
+  later, which `runner-image-release.yml` dispatches.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.

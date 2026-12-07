@@ -83,7 +83,7 @@ jq -e --arg at "$(jq -rn --argjson t "$started" '$t | todate')" '.items[0]
   || { echo "Expected both candidates recorded at the first deploy, got $(cat "$scratch/records.json")" >&2; exit 1; }
 
 # Inside the soak a deploy keeps them, and leaves their start alone.
-expect "$new" "$bundle_new" 7199 "{
+expect "$new" "$bundle_new" 1799 "{
   \"digests\": {\"26.6\": \"$old\", \"26.5\": \"$new\"}, \"stacked\": {\"bundle-27\": \"$bundle_old\"},
   \"candidates\": {\"26.6\": \"$new\"}, \"candidates_stacked\": {\"bundle-27\": \"$bundle_new\"}}" \
   "a deploy inside the soak"
@@ -91,7 +91,7 @@ expect "$new" "$bundle_new" 7199 "{
 
 # A newer release supersedes 26.6's candidate and starts its soak over, while
 # bundle-27, whose digest did not change, is promoted.
-expect "$newer" "$bundle_new" 7200 "{
+expect "$newer" "$bundle_new" 1800 "{
   \"digests\": {\"26.6\": \"$old\", \"26.5\": \"$new\"}, \"stacked\": {\"bundle-27\": \"$bundle_new\"},
   \"candidates\": {\"26.6\": \"$newer\"}, \"candidates_stacked\": {}}" \
   "a newer release after bundle-27's soak"
@@ -114,7 +114,7 @@ keep_newer="{
   \"digests\": {\"26.6\": \"$old\", \"26.5\": \"$new\"}, \"stacked\": {\"bundle-27\": \"$bundle_new\"},
   \"candidates\": {\"26.6\": \"$newer\"}, \"candidates_stacked\": {}}"
 expect "$newer" "$bundle_new" 14400 "$keep_newer" "unreadable outcomes"
-grep -qF 'outcomes("pool-26-6-candidate", DateTime.from_unix!(1792677600))' "$scratch/writes.log" \
+grep -qF 'outcomes("pool-26-6-candidate", DateTime.from_unix!(1792672200))' "$scratch/writes.log" \
   || { echo "Expected the outcomes of the candidate pool since its start, got $(cat "$scratch/writes.log")" >&2; exit 1; }
 
 # 10 of 40 jobs failing on the candidate against 1 of 40 on the line's
@@ -138,7 +138,7 @@ echo '{"candidate": {"jobs": 6, "failures": 5}, "control": {"jobs": 0, "failures
 expect "$newer" "$bundle_new" 14400 "$keep_newer" "too few jobs with failures on the candidate"
 echo '{"candidate": {"jobs": 40, "failures": 6}, "control": {"jobs": 12, "failures": 1}}' > "$scratch/outcomes.json"
 expect "$newer" "$bundle_new" 14400 "$keep_newer" "too few control jobs"
-expect "$newer" "$bundle_new" $((7200 + 86400)) "{
+expect "$newer" "$bundle_new" $((1800 + 86400)) "{
   \"digests\": {\"26.6\": \"$newer\", \"26.5\": \"$new\"}, \"stacked\": {\"bundle-27\": \"$bundle_new\"},
   \"candidates\": {}, \"candidates_stacked\": {}}" \
   "too few jobs after the longest soak"

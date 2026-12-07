@@ -1475,7 +1475,7 @@ jobs:
         # runners acceptance qualifies the release. A line the deploy would
         # move keeps its pools on the image they run, and the staged release
         # image becomes the line's candidate pool, which only accounts on
-        # `runner_image_candidate_rollout` dispatch to. A deploy two hours
+        # `runner_image_candidate_rollout` dispatch to. A deploy 30 minutes
         # later promotes it (.github/scripts/runner-image-candidates.sh). A
         # script that cannot read or write the cluster moves the pools as
         # before, and a checkout predating it has none.

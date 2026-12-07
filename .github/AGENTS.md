@@ -764,7 +764,7 @@ covered only by the production schedule.
   (`scripts/runner-image-candidates.sh`, tested by its `.test.sh`): a line the
   deploy would move stays on its image, the release's image runs on the
   line's `…-candidate` pool for accounts on `runner_image_candidate_rollout`,
-  and the first deploy after a two-hour soak promotes it when the candidate's
+  and the first deploy after a 30-minute soak promotes it when the candidate's
   failure rate is not above its control's: the same flagged accounts' jobs
   the line's own runners took (`Tuist.Runners.ImageCandidates`, read through
   an RPC in a server Pod). A significant regression (one-sided z 2.33, five
@@ -773,7 +773,10 @@ covered only by the production schedule.
   alone unless it already failed five jobs; that one soaks up to a day. The
   `tuist-runner-image-candidates` ConfigMap records each candidate's start;
   annotating it `tuist.dev/runner-image-candidates-hold=true` holds every
-  promotion, and a release that skips staging promotes at once. A rollback
+  promotion, and a release that skips staging promotes at once. The release
+  workflow's `promote` job dispatches that deploy once its first one reached
+  production, so a release promotes in about an hour without waiting for a
+  merge. A rollback
   of the line's own image soaks like any release unless it skips staging.
 - Linux runner images release from `linux-runner-image-release.yml`, outside the
   cascade, like macOS's `runner-image-release.yml`: build, tag, stage on canary
