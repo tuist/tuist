@@ -1012,6 +1012,9 @@ sandboxes:
   # Pauses of a VM restored from its own memory image write only the pages
   # it changed, merged onto a clone of that image.
   diffSnapshots: true
+  # Resumes serve memory through userfaultfd: anonymous guest memory, so
+  # balloon discards add no mappings. Soaked on staging (2026-12-04).
+  uffdResumes: true
   # New sandboxes run the guest binaries from the template's read-only tools
   # drive instead of its rootfs (custom images, step 2). Canary first.
   toolsDrive: true
