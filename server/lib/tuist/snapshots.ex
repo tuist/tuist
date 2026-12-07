@@ -665,9 +665,11 @@ defmodule Tuist.Snapshots do
 
     {checks_us, missing} =
       :timer.tc(fn ->
+        # Each check waits one round trip to the store (~11 ms from the
+        # server to a rack site), so throughput follows the number in flight.
         unstored
         |> Task.async_stream(&{&1, RackStorage.exists?(project, blob_key(project, &1))},
-          max_concurrency: 20,
+          max_concurrency: 64,
           timeout: 30_000
         )
         |> Enum.flat_map(fn
