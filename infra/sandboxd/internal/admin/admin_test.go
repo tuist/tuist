@@ -19,7 +19,8 @@ import (
 
 type fakeBackend struct {
 	created []protocol.CreateArgs
-	built   []string
+	built     []string
+	installed []protocol.InstallTemplateArgs
 }
 
 func (f *fakeBackend) Create(ctx context.Context, args protocol.CreateArgs) (protocol.CreateResult, error) {
@@ -74,6 +75,11 @@ func (f *fakeBackend) Templates() []protocol.TemplateInfo {
 func (f *fakeBackend) BuildTemplate(ctx context.Context, name, tag string, shape template.Shape) error {
 	f.built = append(f.built, name+"/"+tag+"/"+shape.String())
 	return nil
+}
+
+func (f *fakeBackend) InstallTemplate(ctx context.Context, args protocol.InstallTemplateArgs) (protocol.InstallTemplateResult, error) {
+	f.installed = append(f.installed, args)
+	return protocol.InstallTemplateResult{Installed: true, RootfsBytes: args.RootfsBytes}, nil
 }
 
 func do(t *testing.T, srv *httptest.Server, method, path, body string) (int, map[string]any) {
@@ -180,6 +186,14 @@ func TestAdminAPI(t *testing.T) {
 	status, _ = do(t, srv, "POST", "/v1/templates/default/t1/build", `{"vcpus":0,"memory_mb":8192}`)
 	if status != http.StatusBadRequest {
 		t.Fatalf("bad shape %d", status)
+	}
+	status, out = do(t, srv, "POST", "/v1/templates/img-a/abc/install", `{"artifact":{"url":"https://x/y","sha256":"ab"},"rootfs_bytes":42}`)
+	if status != http.StatusOK || out["installed"] != true {
+		t.Fatalf("install %d %v", status, out)
+	}
+	if len(backend.installed) != 1 || backend.installed[0].Name != "img-a" || backend.installed[0].Tag != "abc" ||
+		backend.installed[0].Artifact == nil || backend.installed[0].Artifact.URL != "https://x/y" || backend.installed[0].RootfsBytes != 42 {
+		t.Fatalf("installed %+v", backend.installed)
 	}
 	status, _ = do(t, srv, "GET", "/healthz", "")
 	if status != http.StatusOK {

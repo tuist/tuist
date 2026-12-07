@@ -316,6 +316,20 @@ memory image until they cold boot.
   staging). Once the default moves past an on-demand template's tag, the tags
   no sandbox or disk snapshot uses are removed, so a node that stopped running
   it gets its disk back; the next create installs the new tag.
+- `install_template {name, tag, artifact: {url, sha256}, rootfs_bytes}`
+  (`ACCOUNT_IMAGES`, `internal/template/artifact.go`): install a converted
+  account image (`Tuist.Images.Builds`' tar.gz of `rootfs.ext4` and
+  `metadata.json`) instead of a template image. The name must start with
+  `img-` and the tag must be the artifact's SHA-256 prefix (12 hex digits).
+  The presigned URL must be HTTPS. Redirects are not followed, the URL is never
+  logged or put in an error, the archive may hold only those two regular files,
+  and nothing is placed unless the whole download matches the SHA-256. The
+  kernel, initramfs and tools drive are hard linked from the default
+  template's current tag (`boot_template`, `boot_tag` and `artifact_sha256`
+  in the installed `metadata.json`), so the guest runs the node's binaries
+  over the image's rootfs. The rootfs is then grown, placed and named current
+  like an image install. The admin API exposes the op as `POST
+  /v1/templates/{name}/{tag}/install`. No server path sends it yet.
 - `delete {sandbox_id}`: kill the VM if running, tear down the netns, remove
   the jail dir. Deleting an id the node does not hold succeeds and removes
   whatever is left on disk under it.
@@ -932,6 +946,7 @@ agent so the manager runs end to end without KVM).
 | `POD_INTERFACE` | default route | Pod egress device for the slot-range MASQUERADE. |
 | `DAEMON_ONLY_TCP_PORTS` | | Comma-separated TCP ports the daemon reaches through the pod and the guests may not, on any address: forwarded guest traffic to them is dropped. The chart lists the server Pods' target port (unless `guestServerAccess`) and the in-rack archive store's port when `sandboxes.networkPolicy.archiveStoreEgress` is on. `DAEMON_ONLY_TCP_PORT`, the single port an older chart sets, is still read. |
 | `TEMPLATE_IMAGE_REPOSITORY`, `INSTALLABLE_TEMPLATES` | | The only repository `install_template` pulls from (`host/path`), and the templates installed on demand as `<name>:<tag suffix>:<rootfs GiB>` entries, e.g. `ci:-ci:16` (`sandboxes.ciTemplate.onDemand`). Either empty refuses installs. The default template is never installed this way. |
+| `ACCOUNT_IMAGES` | `false` | `install_template` also takes `artifact` (converted account images, see "Sandbox lifecycle on the node"). The chart sets it with `accountImages.enabled`. |
 | `CHECKOUT_AGENT_URL` | | The node's runner-cache agent, e.g. `http://<runner-cache-volumes Service>.tuist-runners.svc.cluster.local:8090`; see "Guest to host: checkout". Needs `POD_NAME`. Empty ignores checkout grants. The chart sets it, and lists 8090 in `DAEMON_ONLY_TCP_PORTS`, when Linux cache volumes are enabled. |
 | `CHECKOUT_WORKSPACES_GIB` | `0` | Budget for prepared checkout workspaces under `DATA_DIR/checkouts`, taken out of `DISK_BUDGET_GIB` (the daemon reports the budget less this and the blob cache, and refuses to start unless both fit). Needs `CHECKOUT_AGENT_URL`. `0` disables them. A build also needs free space for four times the budget plus 10 GiB. |
 | `CHECKOUT_WORKSPACES_TTL` | `6h` | How long a prepared workspace is used after it is built. |
@@ -989,7 +1004,8 @@ returns `{id, boot_ms}`; `POST /v1/sandboxes/{id}/{pause,resume,delete}`
 `{stdout,stderr,exit_code,duration_ms}`; `POST
 /v1/sandboxes/{id}/worker/{start,stop}`; `GET /v1/sandboxes`, `GET
 /v1/sandboxes/{id}`, `GET /v1/templates`; `POST
-/v1/templates/{name}/{tag}/build {vcpus,memory_mb}`.
+/v1/templates/{name}/{tag}/build {vcpus,memory_mb}`; `POST
+/v1/templates/{name}/{tag}/install {image?,artifact?,rootfs_bytes}`.
 
 ### Process model
 

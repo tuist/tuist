@@ -45,8 +45,11 @@ type Installer struct {
 	// Repository is the only image repository ("host/path") installs pull
 	// from: the server names the image, the node decides what it trusts.
 	Repository string
-	// Names are the only templates installs may write.
+	// Names are the only templates image installs may write.
 	Names map[string]bool
+	// AccountImages allows EnsureArtifact, which writes only templates named
+	// with AccountImagePrefix.
+	AccountImages bool
 	// Grow resizes an installed rootfs to size bytes; tests replace it.
 	Grow func(ctx context.Context, path string, size int64) error
 	// Installed runs after a tag is installed, before Ensure returns, so the
@@ -98,6 +101,14 @@ func (i *Installer) Ensure(ctx context.Context, name, tag, image string, rootfsB
 	if i.Repository == "" || ref.Host+"/"+ref.Repository != i.Repository {
 		return Template{}, false, fmt.Errorf("template image %s is not in %q, the repository this node installs from", image, i.Repository)
 	}
+	return i.ensure(ctx, name, tag, func(ctx context.Context) error {
+		return i.install(ctx, name, tag, ref, rootfsBytes)
+	})
+}
+
+// ensure runs one install of name/tag at a time and waits for it, sharing it
+// among concurrent callers.
+func (i *Installer) ensure(ctx context.Context, name, tag string, run func(context.Context) error) (Template, bool, error) {
 	key := name + "/" + tag
 	i.mu.Lock()
 	if i.running == nil {
@@ -110,7 +121,7 @@ func (i *Installer) Ensure(ctx context.Context, name, tag, image string, rootfsB
 		// Detached: a caller that gives up must not leave a half-installed
 		// tag for the next one to wait on.
 		go func() {
-			in.err = i.install(context.WithoutCancel(ctx), name, tag, ref, rootfsBytes)
+			in.err = run(context.WithoutCancel(ctx))
 			i.mu.Lock()
 			delete(i.running, key)
 			i.mu.Unlock()
@@ -167,6 +178,18 @@ func (i *Installer) install(ctx context.Context, name, tag string, ref registry.
 			return fmt.Errorf("%s carries no /template/%s", ref, f)
 		}
 	}
+	if err := i.place(ctx, name, tag, staging, rootfsBytes, nil); err != nil {
+		return err
+	}
+	ok = true
+	return nil
+}
+
+// place grows the staged tag's rootfs to rootfsBytes, adds tag, rootfs_bytes
+// and extra to its metadata.json, renames it into place whole and names it
+// in the template's current file. The staging directory is gone afterwards
+// unless it returns an error before the rename.
+func (i *Installer) place(ctx context.Context, name, tag, staging string, rootfsBytes int64, extra map[string]any) error {
 	rootfs := filepath.Join(staging, RootfsFile)
 	grow := i.Grow
 	if grow == nil {
@@ -179,7 +202,7 @@ func (i *Installer) install(ctx context.Context, name, tag string, ref registry.
 	if err != nil {
 		return err
 	}
-	if err := writeInstalledMetadata(filepath.Join(staging, MetadataFile), tag, info.Size()); err != nil {
+	if err := writeInstalledMetadata(filepath.Join(staging, MetadataFile), tag, info.Size(), extra); err != nil {
 		return err
 	}
 	if err := syncDir(staging); err != nil {
@@ -200,7 +223,6 @@ func (i *Installer) install(ctx context.Context, name, tag string, ref registry.
 	if err := os.Rename(staging, dir); err != nil {
 		return err
 	}
-	ok = true
 	current := filepath.Join(filepath.Dir(dir), CurrentFile)
 	if err := os.WriteFile(current+".tmp", []byte(tag+"\n"), 0o644); err != nil {
 		return err
@@ -349,8 +371,8 @@ func tail(out []byte) string {
 }
 
 // writeInstalledMetadata adds tag and rootfs_bytes to the image's
-// metadata.json, as install-template.sh does.
-func writeInstalledMetadata(p, tag string, rootfsBytes int64) error {
+// metadata.json, as install-template.sh does, and extra.
+func writeInstalledMetadata(p, tag string, rootfsBytes int64, extra map[string]any) error {
 	data, err := os.ReadFile(p)
 	if err != nil {
 		return err
@@ -358,6 +380,9 @@ func writeInstalledMetadata(p, tag string, rootfsBytes int64) error {
 	meta := map[string]any{}
 	if err := json.Unmarshal(data, &meta); err != nil {
 		return fmt.Errorf("metadata.json: %w", err)
+	}
+	for k, v := range extra {
+		meta[k] = v
 	}
 	meta["tag"] = tag
 	meta["rootfs_bytes"] = rootfsBytes

@@ -2170,21 +2170,40 @@ func (m *Manager) InstallTemplate(ctx context.Context, args protocol.InstallTemp
 	if m.installer == nil {
 		return protocol.InstallTemplateResult{}, errors.New("this daemon does not install templates")
 	}
-	if args.Name == "" || args.Tag == "" || args.Image == "" {
-		return protocol.InstallTemplateResult{}, errors.New("install_template needs a name, a tag and an image")
+	if args.Name == "" || args.Tag == "" || (args.Image == "") == (args.Artifact == nil) {
+		return protocol.InstallTemplateResult{}, errors.New("install_template needs a name, a tag and either an image or an artifact")
 	}
 	if args.Name == m.cfg.DefaultTemplate {
 		return protocol.InstallTemplateResult{}, fmt.Errorf("the default template %q is installed by its DaemonSet", args.Name)
 	}
 	start := time.Now()
-	tmpl, installed, err := m.installer.Ensure(ctx, args.Name, args.Tag, args.Image, args.RootfsBytes)
+	var (
+		tmpl      template.Template
+		installed bool
+		err       error
+		// source is what the logs name: never the artifact's URL.
+		source = args.Image
+	)
+	if args.Artifact != nil {
+		source = "artifact sha256:" + args.Artifact.SHA256
+		// Account images boot with the guest binaries the node's default
+		// template ships, like disk snapshots of an older tag.
+		var boot template.Template
+		boot, err = m.store.Resolve(m.cfg.DefaultTemplate, m.DefaultTemplateTag())
+		if err == nil {
+			tmpl, installed, err = m.installer.EnsureArtifact(ctx, args.Name, args.Tag,
+				template.Artifact{URL: args.Artifact.URL, SHA256: args.Artifact.SHA256}, boot, args.RootfsBytes)
+		}
+	} else {
+		tmpl, installed, err = m.installer.Ensure(ctx, args.Name, args.Tag, args.Image, args.RootfsBytes)
+	}
 	if err != nil {
-		m.log.Warn("template install failed", "template", args.Name, "tag", args.Tag, "image", args.Image, "error", err)
+		m.log.Warn("template install failed", "template", args.Name, "tag", args.Tag, "source", source, "error", err)
 		return protocol.InstallTemplateResult{}, err
 	}
 	res := protocol.InstallTemplateResult{Installed: installed, RootfsBytes: vm.FileSize(tmpl.Rootfs()), DurationMs: time.Since(start).Milliseconds()}
 	if installed {
-		m.log.Info("template installed", "template", args.Name, "tag", args.Tag, "image", args.Image, "rootfs_bytes", res.RootfsBytes, "duration", time.Since(start))
+		m.log.Info("template installed", "template", args.Name, "tag", args.Tag, "source", source, "rootfs_bytes", res.RootfsBytes, "duration", time.Since(start))
 	}
 	return res, nil
 }

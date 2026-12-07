@@ -234,6 +234,12 @@ instead of by the installer DaemonSet on every node. */}}
 {{- if .Values.sandboxes.uffdResumes }}
 {{- $_ := set $config "UFFD_RESUMES" "true" }}
 {{- end }}
+{{- /* Converted account images (accountImages) installed on demand from
+their artifact. Only when on, so environments without them keep their config
+checksum and running daemons. */}}
+{{- if .Values.accountImages.enabled }}
+{{- $_ := set $config "ACCOUNT_IMAGES" "true" }}
+{{- end }}
 {{- /* With vmm the CA travels in the same ConfigMap as SERVER_URL, so a daemon
 restarted in place reads both or neither: a new volume would only reach
 replaced Pods. */}}

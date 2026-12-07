@@ -447,11 +447,15 @@ func main() {
 	// Templates other than the default can be installed on demand from this
 	// repository (OpInstallTemplate) instead of by the installer DaemonSet on
 	// every node.
+	// With ACCOUNT_IMAGES, also templates from converted account images
+	// (protocol.InstallTemplateArgs.Artifact).
 	var installer *template.Installer
-	if templateImageRepository != "" && len(installables) > 0 {
+	accountImages := os.Getenv("ACCOUNT_IMAGES") == "true"
+	if (templateImageRepository != "" && len(installables) > 0) || accountImages {
 		installer = &template.Installer{
 			Store: store, StagingDir: filepath.Join(dataDir, "template-staging"),
 			HTTP: &http.Client{Transport: http.DefaultTransport}, Repository: templateImageRepository, Names: map[string]bool{},
+			AccountImages: accountImages,
 			Installed: func() {
 				if serverClient != nil {
 					serverClient.ReportNow()

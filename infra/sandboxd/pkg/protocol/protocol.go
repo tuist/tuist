@@ -501,11 +501,26 @@ type ArchiveDisksArgs struct {
 // InstallTemplateArgs names a template tag and the template image that
 // carries it (the installer image's /template files). RootfsBytes is the size
 // the rootfs is grown to, as the installer's ROOTFS_SIZE.
+//
+// Artifact, instead of Image, installs a converted account image: the tar.gz
+// of rootfs.ext4 and metadata.json that Tuist.Images.Builds stores. Its name
+// starts with "img-", its tag is the artifact's SHA-256 prefix (12 hex
+// digits), and it boots with the kernel, initramfs and tools drive of the
+// default template's current tag.
 type InstallTemplateArgs struct {
-	Name        string `json:"name"`
-	Tag         string `json:"tag"`
-	Image       string `json:"image"`
-	RootfsBytes int64  `json:"rootfs_bytes"`
+	Name        string            `json:"name"`
+	Tag         string            `json:"tag"`
+	Image       string            `json:"image,omitempty"`
+	Artifact    *TemplateArtifact `json:"artifact,omitempty"`
+	RootfsBytes int64             `json:"rootfs_bytes"`
+}
+
+// TemplateArtifact is a presigned GET URL for an account image artifact and
+// the artifact's SHA-256 (lowercase hex). The URL is a credential: the daemon
+// never logs or echoes it.
+type TemplateArtifact struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
 }
 
 // InstallTemplateResult: Installed is false when the node already had the
