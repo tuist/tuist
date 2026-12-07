@@ -107,9 +107,12 @@ The collector also exposes `macos_host_info`, `macos_host_uptime_seconds`,
 `macos_host_tcp_time_wait` and `macos_host_health_collection_success`: four series
 per host for OS maintenance and TCP stall diagnostics. Preserve `instance`,
 `job`, `cluster`, `env`, `product_version` and `kernel_release` in downstream
-aggregation. `runner-macos-host-alert-rules.json` contains three Grafana rules
+aggregation. `runner-macos-host-alert-rules.json` contains four Grafana rules
 for old Tahoe kernels approaching a TCP clock wrap, persistent TIME_WAIT
-accumulation and failed/stale collection. Provision that payload separately
+accumulation, failed/stale collection, and kernel wired memory above 40% of a
+host's memory for an hour. Healthy hosts stay under 15%; the image builders
+leaked about 1 GB a day in December 2026 until guests failed to boot at about
+90%, and only a reboot freed it. Provision that payload separately
 after releasing the collector and this chart; Helm does not install alert JSON.
 `bash test-runner-macos-host-alerts.sh` checks the shipped expressions with
 promtool. See the [incident and OS rollout runbook](../../cluster-api-provider-tuist/macos-tcp-clock.md).
