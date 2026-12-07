@@ -1147,6 +1147,9 @@ sandboxes:
   # Resumes serve memory through userfaultfd: anonymous guest memory, so
   # balloon discards add no mappings. Soak here before canary.
   uffdResumes: true
+  # New sandboxes run the guest binaries from the template's read-only tools
+  # drive, as on canary and production, so account images qualify on it.
+  toolsDrive: true
   diskGiB: 60
   archiveAfterHours: 24
   admin:
