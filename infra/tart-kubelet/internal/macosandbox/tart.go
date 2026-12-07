@@ -207,8 +207,6 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 	if err != nil {
 		return err
 	}
-	t.selectDisplayMode(ctx, r)
-	lap("display")
 	if snapshot.ID != "" {
 		err = t.mountWorkspace(ctx, r, snapshot.WorkspaceGB)
 	} else {
@@ -221,39 +219,6 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 		lap("prime")
 	}
 	return err
-}
-
-// displayModeScript switches the guest to 1280x800 points at 2x, the
-// 2560x1600 pixels of sandboxDisplay. macOS boots that display at 1024x768
-// points at 2x. JavaScript for Automation reports every mode at 1x, so it
-// cannot tell the HiDPI mode apart; Swift from the image's Xcode can (about
-// 0.7 s on staging). The mode is saved permanently, so pauses, snapshots
-// and archives keep it.
-const displayModeScript = `import CoreGraphics
-import Foundation
-let display = CGMainDisplayID()
-let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-let modes = CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode] ?? []
-guard let mode = modes.first(where: { $0.width == 1280 && $0.height == 800 && $0.pixelWidth == 2560 }) else {
-  print("no 1280x800 HiDPI mode")
-  exit(1)
-}
-var config: CGDisplayConfigRef?
-CGBeginDisplayConfiguration(&config)
-CGConfigureDisplayWithDisplayMode(config, display, mode, nil)
-exit(CGCompleteDisplayConfiguration(config, .permanently) == .success ? 0 : 1)
-`
-
-// selectDisplayMode sets the guest's display mode (displayModeScript). A
-// sandbox works in any mode, so a failure is logged rather than failing the
-// create.
-func (t *TartRuntime) selectDisplayMode(ctx context.Context, r *Record) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	out, err := t.client(r).Exec(ctx, r.VMName(), "/usr/bin/swift", "-e", displayModeScript)
-	if err != nil {
-		slog.Warn("macOS sandbox display mode not set", "vm", r.VMName(), "error", err, "output", strings.TrimSpace(string(out)))
-	}
 }
 
 // writeEnv writes the env share that boots the image in sandbox mode.
