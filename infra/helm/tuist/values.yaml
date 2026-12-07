@@ -1,6 +1,14 @@
 nameOverride: ""
 fullnameOverride: ""
 
+# Render the ExternalSecrets the release needs before it starts (server
+# config, fleet credentials, rack leases) as ordinary resources marked
+# `tuist.dev/presync` instead of pre-upgrade hooks. Whoever upgrades must then
+# apply and sync them first, as server-deployment.yml does with
+# .github/scripts/external-secrets-presync.sh; Helm alone would start the
+# release before they hold their values on a first install.
+externalSecretsPresync: false
+
 # Server-owned HTTPS gateway; built with the matching server revision.
 # Deploy privately first, then enable ingress, then advertise URLs.
 sandboxPorts:

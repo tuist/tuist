@@ -2748,3 +2748,24 @@ A Kubernetes CPU quantity ("250m", "2", "1.5") in millicores.
 {{- mulf (float64 $cpu) 1000 | int -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+Annotations for an ExternalSecret the release needs synced before it changes
+anything else. By default a pre-install/pre-upgrade hook: Helm re-creates it
+on every upgrade and waits for ESO to fetch it, one ExternalSecret after
+another. With externalSecretsPresync the deploy applies these itself before
+the upgrade (.github/scripts/external-secrets-presync.sh), all at once, and
+the release keeps them as ordinary resources.
+Usage: include "tuist.externalSecretHook" (dict "root" $ "weight" "-10")
+*/}}
+{{- define "tuist.externalSecretHook" -}}
+{{- if .root.Values.externalSecretsPresync -}}
+tuist.dev/presync: "true"
+{{- else -}}
+helm.sh/hook: pre-install,pre-upgrade
+{{- with .weight }}
+helm.sh/hook-weight: {{ . | quote }}
+{{- end }}
+helm.sh/hook-delete-policy: before-hook-creation
+{{- end }}
+{{- end }}

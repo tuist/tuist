@@ -1947,6 +1947,14 @@ jobs:
             -f "$HELM_CHART_PATH/values-managed-common.yaml"
             -f "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml"
           )
+          # The ExternalSecrets the release needs first sync below, ahead of
+          # the upgrade, instead of as hooks Helm waits on one by one. Not on
+          # a first install: there is no namespace to apply them to yet.
+          external_secrets_presync=false
+          if kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
+            external_secrets_presync=true
+          fi
+          helm_values_args+=(--set "externalSecretsPresync=$external_secrets_presync")
 
           # Kura runtime image tag precedence:
           #   1. explicit kura_runtime_image_tag input (manual re-roll) wins.
@@ -2373,8 +2381,27 @@ jobs:
             --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
             "${image_sets[@]}" | yq -o=json -I=0 'select(.kind != null)' | jq -s . > "$adopt_render"
           bash .github/scripts/helm-adopt-release-objects.sh "$adopt_render" "$HELM_RELEASE_NAME" "$NAMESPACE"
-          rm -f "$adopt_render"
           echo "::endgroup::"
+
+          # ESO fetches them while the preflight and the steps before the
+          # upgrade run; the upgrade waits for it below.
+          external_secrets_presync_pid=""
+          external_secrets_presync_log="$RUNNER_TEMP/external-secrets-presync.log"
+          if [ "$external_secrets_presync" = true ]; then
+            bash .github/scripts/external-secrets-presync.sh "$adopt_render" "$HELM_RELEASE_NAME" "$NAMESPACE" \
+              "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" > "$external_secrets_presync_log" 2>&1 &
+            external_secrets_presync_pid=$!
+          fi
+          wait_for_external_secrets_presync() {
+            [ -n "$external_secrets_presync_pid" ] || return 0
+            local status=0
+            wait "$external_secrets_presync_pid" || status=$?
+            external_secrets_presync_pid=""
+            echo "::group::ExternalSecrets synced ahead of the upgrade"
+            cat "$external_secrets_presync_log"
+            echo "::endgroup::"
+            return "$status"
+          }
 
           echo "::group::helm upgrade --dry-run=server (preflight)"
           if kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
@@ -2508,6 +2535,14 @@ jobs:
               --wait=hookOnly ||
               echo "::warning::Could not upgrade the rack Macs' RustFS store; Macs keep default shard storage."
           fi
+
+          # The release's migration and Pods read these Secrets, so nothing
+          # upgrades until ESO has fetched every one of them for this deploy.
+          if ! wait_for_external_secrets_presync; then
+            echo "::error title=ExternalSecrets did not sync::The release was not upgraded; see the group above."
+            exit 1
+          fi
+          rm -f "$adopt_render"
 
           # Helm's wait holds an OnDelete DaemonSet until its Pods run the new
           # revision, which only the updater moves them to. So with in-place
