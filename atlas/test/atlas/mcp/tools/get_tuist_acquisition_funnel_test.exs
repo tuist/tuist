@@ -50,8 +50,15 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnelTest do
       {:ok,
        %{
          granularity: :day,
-         totals: %{landings: 30, signups: 3, attributed_signups: 3, customers: 1},
-         previous: %{landings: 10, signups: 1, attributed_signups: 1, customers: 0},
+         totals: %{
+           landings: 30,
+           signups: 3,
+           attributed_signups: 3,
+           runner_activations: 1,
+           simulator_activations: 2,
+           customers: 1
+         },
+         previous: %{landings: 10, signups: 1, attributed_signups: 1, runner_activations: 0, customers: 0},
          sources: ["chatgpt.com", "newsletter"],
          campaigns: [%{campaign: "hub", sources: ["chatgpt.com"], ads: [], landings: 30, signups: 3, customers: 1}],
          effectiveness: %{signup_rate: 0.1, first_active_on: ~D[2026-09-01], plans: %{"pro" => 1}},
@@ -75,6 +82,8 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnelTest do
            landings: points.([10, 20]),
            signups: points.([1, 2]),
            attributed_signups: points.([1, 2]),
+           runner_activations: points.([1, 0]),
+           simulator_activations: points.([0, 2]),
            customers: points.([0, 1])
          }
        }}
@@ -89,6 +98,9 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnelTest do
              })
 
     assert result["totals"]["landings"] == 30
+    assert result["totals"]["runner_activations"] == 1
+    assert result["totals"]["simulator_activations"] == 2
+    assert Enum.map(result["series"], & &1["runner_activations"]) == [1, 0]
     assert result["previous_totals"]["landings"] == 10
     assert result["sources"] == ["chatgpt.com", "newsletter"]
     assert [%{"campaign" => "hub", "signups" => 3}] = result["campaigns"]
@@ -104,6 +116,8 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnelTest do
              "landings" => 20,
              "signups" => 2,
              "attributed_signups" => 2,
+             "runner_activations" => 0,
+             "simulator_activations" => 2,
              "customers" => 1
            }
 

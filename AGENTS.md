@@ -40,6 +40,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 
 ## Guardrails
 
+- When building a new Tuist product surface or materially changing its onboarding, define the first completed action that demonstrates use and include its account-level activation signal in the implementation, or record why the surface has no distinct signal. Test that successful completion counts and that setup, failures, and internal jobs do not. Keep customer content out of activation telemetry and document coverage and retention.
 - Do not edit generated `CHANGELOG.md` files.
 - Edit English source content only. Never edit translation `.po` files or the
   apps' non-English string catalogs; the l10n translation workflow owns them. Gettext

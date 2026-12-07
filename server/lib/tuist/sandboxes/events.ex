@@ -1,14 +1,14 @@
 defmodule Tuist.Sandboxes.Events do
   @moduledoc """
-  Records sandbox lifecycle changes to `sandbox_events` for the dashboard's
-  analytics. A sandbox runs from a `started` event until the next `paused`,
+  Records sandbox lifecycle and activation events to `sandbox_events`.
+  A sandbox runs from a `started` event until the next `paused`,
   `archived`, `failed` or `deleted` one.
   """
 
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
 
-  @events ~w(created started paused archived failed deleted setup)
+  @events ~w(created started paused archived failed deleted setup api_command_succeeded simulator_app_launched)
   @stop_events ~w(paused archived failed deleted)
   @boot_sources ~w(template template_fallback disk_snapshot disk_snapshot_archive archive warm)
 

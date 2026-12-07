@@ -861,8 +861,15 @@ defmodule TuistWeb.API.SandboxesController do
       opts = if timeout_ms = Map.get(body_params, :timeout_ms), do: [timeout_ms: timeout_ms], else: []
 
       case Sandboxes.exec(sandbox, ["/bin/bash", "-lc", body_params.command], opts) do
-        {:ok, result} -> json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
-        {:error, reason} -> sandbox_error(conn, reason)
+        {:ok, %{exit_code: 0} = result} ->
+          Commands.record_api_success(sandbox)
+          json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
+
+        {:ok, result} ->
+          json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
+
+        {:error, reason} ->
+          sandbox_error(conn, reason)
       end
     end)
   end
@@ -1096,6 +1103,7 @@ defmodule TuistWeb.API.SandboxesController do
         body_params
         |> Map.take([:command, :args, :env, :cwd, :stdin, :timeout_ms, :id])
         |> Map.put(:started_by, TuistWeb.Authentication.authenticated_subject(conn))
+        |> Map.put(:track_activation, Sandboxes.member_sandbox?(sandbox))
 
       case Commands.start(sandbox, params) do
         {:ok, command} -> conn |> put_status(:accepted) |> json(command)

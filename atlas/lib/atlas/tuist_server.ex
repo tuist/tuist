@@ -43,6 +43,21 @@ defmodule Atlas.TuistServer do
     opts |> client() |> fetch_token()
   end
 
+  @doc false
+  def runner_execution_join do
+    """
+    LEFT JOIN LATERAL (
+      SELECT s.job_started_at, s.job_ended_at
+      FROM runner_sessions s
+      WHERE s.runner_name = j.runner_name AND s.account_id = j.account_id
+        AND s.executed_workflow_job_id = j.workflow_job_id
+        AND s.job_ended_at >= s.job_started_at
+      ORDER BY s.job_ended_at, s.id
+      LIMIT 1
+    ) execution ON true
+    """
+  end
+
   @doc """
   Run a read-only SQL query. `:limit` caps returned rows (Tuist clamps it).
   Returns `{:ok, %{"columns" => ..., "rows" => ..., "num_rows" => ..., "truncated" => ...}}`

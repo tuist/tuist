@@ -131,6 +131,7 @@
     "get_tuist_kura_rollout": "Remote production control-plane reads are not local transactional workflow behaviors; require an explicitly reviewed adapter.",
     "resume_tuist_kura_rollout": "Production mutations need an external-effect workflow adapter with durable idempotency and ambiguous-outcome reconciliation before workflow enrollment.",
     "get_tuist_acquisition_funnel": "Remote production database reads are not local transactional workflow behaviors; require an explicitly reviewed adapter.",
+    "get_tuist_activation_timeline": "Account-level activation evidence requires an explicitly reviewed workflow adapter; MCP discovery does not enroll it.",
     "get_acquisition_collection_status": "Acquisition provider configuration and collection evidence require a dedicated workflow read adapter; MCP discovery does not enroll workflow behaviors.",
     "sync_acquisition_data": "Provider collection and historical backfills queue external reads and snapshot replacement; require a bounded external-effect workflow adapter before enrollment.",
     "get_web_traffic": "Remote production database reads are not local transactional workflow behaviors; require an explicitly reviewed adapter.",

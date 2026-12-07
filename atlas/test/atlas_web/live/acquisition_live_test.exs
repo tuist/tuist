@@ -20,9 +20,21 @@ defmodule AtlasWeb.AcquisitionLiveTest do
         content: "ad-42",
         landings: 1200,
         signups: 30,
+        runner_activations: 2,
+        simulator_activations: 4,
         customers: 3
       },
-      %{source: "", medium: "", campaign: "", content: "", landings: 0, signups: 90, customers: 6}
+      %{
+        source: "",
+        medium: "",
+        campaign: "",
+        content: "",
+        landings: 0,
+        signups: 90,
+        runner_activations: 1,
+        simulator_activations: 0,
+        customers: 6
+      }
     ]
 
     channels = if source, do: Enum.filter(channels, &(&1.source == source)), else: channels
@@ -32,11 +44,34 @@ defmodule AtlasWeb.AcquisitionLiveTest do
      %{
        granularity: :day,
        channels: channels,
-       totals: %{landings: 1200, signups: 120, attributed_signups: 30, customers: 9},
-       previous: %{landings: 1000, signups: 0, attributed_signups: 30, customers: 9},
+       totals: %{
+         landings: 1200,
+         signups: 120,
+         attributed_signups: 30,
+         runner_activations: 3,
+         simulator_activations: 4,
+         customers: 9
+       },
+       previous: %{
+         landings: 1000,
+         signups: 0,
+         attributed_signups: 30,
+         runner_activations: 0,
+         simulator_activations: 1,
+         customers: 9
+       },
        sources: ["chatgpt.com", "newsletter"],
        campaigns: [
-         %{campaign: "hub", sources: ["chatgpt.com"], ads: ["ad-42"], landings: 1200, signups: 30, customers: 3}
+         %{
+           campaign: "hub",
+           sources: ["chatgpt.com"],
+           ads: ["ad-42"],
+           landings: 1200,
+           signups: 30,
+           runner_activations: 2,
+           simulator_activations: 4,
+           customers: 3
+         }
        ],
        effectiveness: %{
          signup_rate: 0.025,
@@ -63,7 +98,14 @@ defmodule AtlasWeb.AcquisitionLiveTest do
            content: "ad-42"
          }
        ],
-       series: %{landings: series, signups: series, attributed_signups: series, customers: series}
+       series: %{
+         landings: series,
+         signups: series,
+         attributed_signups: series,
+         runner_activations: series,
+         simulator_activations: series,
+         customers: series
+       }
      }}
   end
 
@@ -75,13 +117,29 @@ defmodule AtlasWeb.AcquisitionLiveTest do
 
     assert has_element?(view, "#acquisition-widget-landings [data-part='value']", "1,200")
     assert has_element?(view, "#acquisition-widget-signups [data-part='value']", "120")
-    assert has_element?(view, "#acquisition-widget-attributed-signups [data-part='value']", "30")
+    assert has_element?(view, "#acquisition-widget-runner-activations [data-part='value']", "3")
     assert has_element?(view, "#acquisition-widget-customers [data-part='value']", "9")
+    refute has_element?(view, "#acquisition-widget-attributed-signups, #acquisition-widget-simulator-activations")
     assert has_element?(view, "[id^='acquisition-chart-landings-']")
     assert has_element?(view, "#acquisition-widget-landings", "20")
     assert has_element?(view, "#acquisition-source-label-portal", "Any")
     assert has_element?(view, "#acquisition-payments")
     assert has_element?(view, "#acquisition-campaigns-table", "hub")
+    assert has_element?(view, "#acquisition-campaigns-table", "Runner activations")
+
+    assert has_element?(view, "#acquisition-campaigns-table", "Simulator activations")
+
+    for {alias_metric, widget, names} <- [
+          {"attributed_signups", "signups", ["Signups (120)", "Attributed signups (30)"]},
+          {"simulator_activations", "runner_activations", ["Runner activations (3)", "Simulator activations (4)"]}
+        ] do
+      render_patch(view, ~p"/commercial/gtm/acquisition?#{%{widget: alias_metric}}")
+      assert has_element?(view, "[phx-value-widget='#{widget}'][aria-pressed='true']")
+
+      for name <- names do
+        assert has_element?(view, "[id^='acquisition-chart-#{widget}-'] > [data-part='data']", name)
+      end
+    end
 
     for id <-
           ~w(acquisition-channels-table acquisition-subscriptions-table acquisition-paid-accounts acquisition-performance acquisition-costs) do

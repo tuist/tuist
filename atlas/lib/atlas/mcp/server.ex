@@ -193,6 +193,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetTuistAccount
   alias Atlas.MCP.Tools.GetTuistAccountPlan
   alias Atlas.MCP.Tools.GetTuistAcquisitionFunnel
+  alias Atlas.MCP.Tools.GetTuistActivationTimeline
   alias Atlas.MCP.Tools.GetTuistFeatureFlag
   alias Atlas.MCP.Tools.GetTuistKuraRollout
   alias Atlas.MCP.Tools.GetTuistRunnerBilling
@@ -644,6 +645,7 @@ defmodule Atlas.MCP.Server do
     GetTuistKuraRollout,
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
+    GetTuistActivationTimeline,
     GetWebTraffic,
     GetWebJourneys
   ]
@@ -969,6 +971,7 @@ defmodule Atlas.MCP.Server do
     GetTuistKuraRollout,
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
+    GetTuistActivationTimeline,
     GetWebTraffic,
     GetWebJourneys,
     ListAssets,

@@ -2,11 +2,13 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import Ecto.Query
   import ExUnit.CaptureLog
   import TuistTestSupport.Fixtures.ProjectsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.ClickHouseRepo
   alias Tuist.Environment
   alias Tuist.MCP.Components.Tools.CreateSandbox
   alias Tuist.MCP.Components.Tools.SandboxTools
@@ -15,12 +17,14 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.CommandCredentials
+  alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
+  alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.Workers.ArchiveSandboxesWorker
   alias Tuist.Sandboxes.Workers.DeleteUploadWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -43,6 +47,17 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     build_conn()
     |> assign(:current_subject, %AuthenticatedAccount{account: account, scopes: scopes})
     |> put_req_header("content-type", "application/json")
+  end
+
+  defp activation_events(sandbox_id) do
+    SandboxEvent.Buffer.flush()
+
+    ClickHouseRepo.all(
+      from(e in SandboxEvent,
+        where: e.sandbox_id == ^sandbox_id and e.event == "api_command_succeeded",
+        select: {e.account_id, e.source}
+      )
+    )
   end
 
   test "snapshot history is paginated, excludes logs from lists and scopes detail to its account", %{
@@ -799,6 +814,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> post(~p"/api/accounts/#{account.name}/sandboxes/#{id}/exec", %{command: "echo hi", timeout_ms: 2_000})
                |> json_response(:ok)
 
+      assert activation_events(id) == [{account.id, "api"}]
+
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
 
       assert %{"state" => "paused", "paused_at" => paused_at} =
@@ -1126,6 +1143,9 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                })
                |> json_response(:accepted)
 
+      running = Repo.get!(SandboxCommand, id)
+      assert activation_events(sandbox.id) == []
+
       expect(Nodes, :call, guest_read("running - 6 0 -", "hello\n"))
       expect(Nodes, :call, guest_read("exited 0 12 0 -", "world\n"))
 
@@ -1142,6 +1162,25 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
       assert %{"commands" => [%{"id" => ^id, "status" => "exited", "exit_code" => 0}]} =
                conn |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands") |> json_response(:ok)
+
+      # A watcher may already have read the running row when the stream records the exit.
+      assert %SandboxCommand{status: :exited, exit_code: 0} = Commands.record(sandbox, running, :exited, 0)
+      assert activation_events(sandbox.id) == [{account.id, "api"}]
+    end
+
+    test "failed API commands and successful internal commands do not count as activation", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      {id, _env} = command_env(conn, account, sandbox, %{command: "false"})
+      assert %SandboxCommand{exit_code: 1} = Commands.record(sandbox, Repo.get!(SandboxCommand, id), :exited, 1)
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      assert {:ok, %{id: id}} = Commands.start(Repo.reload!(sandbox), %{command: "true"})
+      assert %SandboxCommand{exit_code: 0} = Commands.record(sandbox, Repo.get!(SandboxCommand, id), :exited, 0)
+
+      assert activation_events(sandbox.id) == []
     end
 
     # The environment the next command launches with.
@@ -1458,6 +1497,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
       assert log =~ "sandboxes: exec in #{session.id} of account #{account.id} by user #{user.id}"
       refute log =~ "echo secret"
+      assert activation_events(session.id) == []
     end
 
     test "a viewer cannot run commands", %{conn: conn} do

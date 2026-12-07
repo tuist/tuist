@@ -196,13 +196,16 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   def run(:launch_app, account, params) do
-    with {:ok, found} <- find(account, params) do
-      Devices.launch(found,
-        device: params["device"],
-        app_id: params["app_id"],
-        app_path: params["app_path"],
-        session: params["session"]
-      )
+    with {:ok, found} <- find(account, params),
+         {:ok, result} <-
+           Devices.launch(found,
+             device: params["device"],
+             app_id: params["app_id"],
+             app_path: params["app_path"],
+             session: params["session"]
+           ) do
+      Simulators.record_app_launch(found, params["session"])
+      {:ok, result}
     end
   end
 

@@ -22,6 +22,7 @@ defmodule Tuist.Sandboxes.Simulators do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
 
@@ -106,6 +107,23 @@ defmodule Tuist.Sandboxes.Simulators do
   end
 
   def touch(_sandbox, _session), do: :ok
+
+  @doc "Records a completed app launch in a registered cloud simulator's device set."
+  def record_app_launch(%Sandbox{id: sandbox_id, account_id: account_id} = sandbox, session) do
+    # The guest uses the exact session string as its device-set name.
+    with {:ok, ^session} <- Ecto.UUID.cast(session),
+         true <-
+           Repo.exists?(
+             from(s in Simulator,
+               where:
+                 s.id == ^session and s.sandbox_id == ^sandbox_id and s.account_id == ^account_id and s.state == :ready
+             )
+           ) do
+      Events.record(sandbox, "simulator_app_launched")
+    else
+      _ -> :ok
+    end
+  end
 
   @doc """
   Deletes simulators idle for `idle_seconds/0` and ones whose create never
