@@ -52,6 +52,8 @@ An agent mostly reads, thinks and waits, then builds in bursts. A machine sized 
 
 Tuist's roots are in the Apple ecosystem, so of course we have macOS sandboxes, too. If you need to build on Apple platforms, you can start your session in a macOS sandbox and get access to all the tools you need in your day-to-day, like Xcode and simulators. They run exclusively on M5 Pros, with remote caching and selective testing out of the box, so you can make the most of your macOS minutes.
 
+A Mac doesn't have to start from zero, either. Add a prebuild script to your repository's `tuist.toml`, and Tuist keeps a [prebuild](https://tuist.dev/en/docs/guides/features/sandboxes#ready-macs) of it: your default branch, cloned, with its dependencies installed and already built. Every Mac created for the repository boots from it, whether it runs the whole session or serves as a sidecar, so the first build only compiles what changed. A boot script then handles what can't be shared, such as starting services or signing in with the developer's own credentials. Refresh the prebuild from CI or on a schedule.
+
 We additionally integrate with harnesses like [Amp](https://tuist.dev/en/docs/guides/features/sandboxes/amp), [Claude Code](https://tuist.dev/en/docs/guides/features/sandboxes/claude#claude-code) and [Claude Managed Agents](https://tuist.dev/en/docs/guides/features/sandboxes/claude#managed-agents). And you (or your agent) can create and drive a Mac through the [Tuist CLI](https://tuist.dev/en/docs/guides/features/sandboxes#cli), API or [MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp). The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) has the setup for each.
 
 ### Or keep the agent on Linux with a Mac sidecar
@@ -62,11 +64,9 @@ Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/fe
 
 <.live_component module={TuistWeb.Marketing.Components.Posts.Sandboxes.MacSession} id="mac-session" />
 
-*A simulated session: the agent works on Linux and only uses the Mac to build, test and take a screenshot.*
+*A real Claude session: the agent edits on Linux, then builds and screenshots the app on a Mac sidecar. Cropped, with idle time removed. Playback is at normal speed.*
 
 You don't have to explain any of this to the agent; the MCP server tells it how to drive the Mac. In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
-
-A Mac doesn't have to start from zero, either. Add a prebuild script to your repository's `tuist.toml`, and Tuist keeps a [prebuild](https://tuist.dev/en/docs/guides/features/sandboxes#ready-macs) of it: your default branch, cloned and already built. Every Mac your agents ask for boots from it, whichever harness they run in, so the first build only compiles what changed. Refresh it from CI or on a schedule.
 
 And next, we're bringing remote execution to the Mac too. Building things that only build on a Mac, such as iOS apps, will become even more seamless and faster.
 
