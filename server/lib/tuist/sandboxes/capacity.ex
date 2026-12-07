@@ -94,8 +94,13 @@ defmodule Tuist.Sandboxes.Capacity do
   # evict at imagefs.available<15% (infra/k8s/clusters/bare-metal.yaml), and
   # /data also holds the runner-cache image and the Kata devmapper pool, so a
   # placement that only fits beside the next memory image still drove hosts
-  # into eviction (2026-11-30).
-  @kubelet_free_percent 15
+  # into eviction (2026-11-30). The line sits at the disk guard's 20% instead
+  # (runnersFleetLinux.cacheVolumes.diskGuardFreePercent): below it the
+  # cache-volumes agent taints the host tuist.dev/disk-guard, which then takes
+  # no new sandboxes and archives its paused ones. A placement that left the
+  # host between 15% and 20% free would trip it (it held xnmp9 and jdkg4 on
+  # 2026-12-04).
+  @kubelet_free_percent 20
   # Per sandbox beyond its three images: the vmstate file, the capped
   # console log and metadata.
   @sandbox_disk_overhead_bytes 64 * @mib
