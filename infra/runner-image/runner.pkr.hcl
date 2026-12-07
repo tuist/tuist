@@ -374,7 +374,10 @@ build {
       "set -euo pipefail",
       "security find-certificate -a -p /System/Library/Keychains/SystemRootCertificates.keychain > /tmp/tuist-system-roots.pem",
       "bash /tmp/tuist-pem-store.sh extract-blocked /tmp/tuist-system-roots.pem /tmp/tuist-blocked-cas",
-      "openssl verify -CAfile /tmp/tuist-issuer-roots.pem /tmp/tuist-negative-intermediate.pem",
+      # The negative control must chain to its issuer. From macOS 27.2.1 on,
+      # the guest's openssl already reports it revoked (error 23), which is the
+      # containment this step enforces; any other failure still stops the build.
+      "if ! out=$(openssl verify -CAfile /tmp/tuist-issuer-roots.pem /tmp/tuist-negative-intermediate.pem 2>&1); then echo \"$out\"; echo \"$out\" | grep -q 'verification failed: 23 (certificate revoked)' || exit 1; echo 'Negative control is already revoked on this macOS'; else echo \"$out\"; fi",
       "if security verify-cert -c /tmp/tuist-negative-intermediate.pem -p basic -R offline >/dev/null 2>&1; then echo 'Native negative-chain baseline: trusted before containment'; else echo 'Native negative-chain baseline: already rejected; no differential containment claim'; fi",
       "echo 'admin' | sudo -S true",
       # SIP protects this authorization rule on current macOS. Authenticate
