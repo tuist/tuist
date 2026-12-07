@@ -67,6 +67,16 @@ spec:
       # re-renders the apiserver patch and rolls this cluster's control plane.
       - name: kubeletPreferredAddressTypes
         value: ExternalIP,InternalIP,Hostname,InternalDNS,ExternalDNS
+      # CI deployers authenticate with GitHub OIDC (infra/k8s/ci-deployers.md),
+      # only from main. Rolls the control plane when set or changed. Apply
+      # ci-deployers.yaml here first (ci-deployers-apply.yml), or OIDC jobs
+      # authenticate with no permissions.
+      - name: githubActionsOIDCAudience
+        value: tuist-k8s-canary
+      - name: githubActionsOIDCEnvironments
+        value: [server-k8s-canary]
+      - name: githubActionsOIDCRequireMain
+        value: true
     workers:
       machineDeployments:
         # ClickHouse's own pool: bare metal, tainted so nothing else lands on
