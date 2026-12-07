@@ -1,6 +1,12 @@
 # Canary workload-cluster overlay. Loaded by k8s:install-platform when
 # CLUSTER_NAME=tuist-canary.
 
+# Sandbox HTTPS ports (*.ports.canary.tuist.run). Its _acme-challenge record in tuist.run
+# is a manual CNAME to _acme-challenge.ports-canary-tuist-run.tuist.dev, so
+# the tuist.dev DNS token issues the wildcard without access to tuist.run.
+clusterIssuer:
+  delegatedChallengeZones: [ports.canary.tuist.run]
+
 disableMultipathTCP:
   enabled: true
 

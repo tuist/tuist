@@ -22,6 +22,9 @@ sandboxPorts:
     tlsSecretName: sandbox-ports-tls
     # Existing wildcard certificate, or opt into cert-manager issuance.
     certificateIssuer: ""
+    # DNS-only tuist.dev name external-dns points at the ingress address;
+    # set the domain's wildcard record as a CNAME to it.
+    originHostname: ""
   networkPolicy:
     ingressNamespace: platform
     ingressPodLabels:

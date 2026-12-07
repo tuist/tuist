@@ -9,6 +9,20 @@
 #     -f infra/helm/tuist/values-managed-canary.yaml \
 #     --set server.image.tag=$GIT_SHA
 
+# Sandbox HTTPS ports for canary: prepared, every gate off. Activate in
+# order (enabled, then ingress, then advertise), one approved commit each;
+# see infra/sandbox-ports/README.md.
+sandboxPorts:
+  enabled: false
+  advertise: false
+  domain: ports.canary.tuist.run
+  nodeSelector:
+    node.cluster.x-k8s.io/pool: general
+  ingress:
+    enabled: false
+    certificateIssuer: letsencrypt-cloudflare
+    originHostname: ports-origin-canary.tuist.dev
+
 dataNetworkPolicy:
   # Enabled on staging 2026-11-25 with no drops; production follows canary.
   enabled: true

@@ -43,7 +43,8 @@ sign-in, not in URLs sent to Phoenix or gateway logs.
 ## Configuration and deployment prerequisites
 
 The approved hostname allocation is `tuist.run` for SSH,
-`<exposure-id>.ports.staging.tuist.run` for staging HTTPS, and
+`<exposure-id>.ports.staging.tuist.run` for staging HTTPS,
+`<exposure-id>.ports.canary.tuist.run` for canary HTTPS, and
 `<exposure-id>.ports.tuist.run` for production HTTPS. Do not introduce a parallel
 `<exposure-id>.tuist.run` web-port scheme. SSH owns the apex record and SSH
 host-key publication; the HTTPS gateway owns the ports subtrees and their
@@ -115,8 +116,12 @@ Helm install with incomplete values.
 1. Confirm the absence of conflicting DNS, then add two DNS-only (grey cloud)
    records by hand in the `tuist.run` zone. Neither the cluster nor any agent
    needs a token for that zone:
-   - `*.ports.staging` A → the staging `platform-ingress-nginx-controller`
-     load-balancer address.
+   - `*.ports.staging` CNAME → `ports-origin-staging.tuist.dev` (DNS-only).
+     The ingress's `sandboxPorts.ingress.originHostname` annotation has the
+     cluster's external-dns publish that name at the load balancer's current
+     address, so a replaced load balancer needs no `tuist.run` edit. Until the
+     ingress is on, the name does not exist; point the wildcard at the
+     `platform-ingress-nginx-controller` address meanwhile.
    - `_acme-challenge.ports.staging` CNAME →
      `_acme-challenge.ports-staging-tuist-run.tuist.dev`.
 
@@ -146,7 +151,9 @@ Helm install with incomplete values.
    streaming throughput. A passed local fixture is not this staging acceptance.
 
 The wildcard record is static and manual: exposures share one hostname
-pattern, so no controller needs write access to `tuist.run`. DNS-only avoids
+pattern, so no controller needs write access to `tuist.run`. Only the
+`tuist.dev` origin name it points at moves, through the external-dns that
+already owns `tuist.dev`. DNS-only avoids
 Cloudflare edge caching, proxy timeouts and its CDN terms for streamed video,
 at the cost of exposing the ingress IP and foregoing its edge WAF. Do not switch proxying on without testing streaming and auth
 again.
@@ -157,8 +164,42 @@ within 45 seconds. Stop the gateway as well if access must end immediately.
 The manual wildcard record can stay; delete it only when retiring the
 domain. Do not drop the
 tables during an access rollback. Existing CLI `port-forward` and `-R` do not
-depend on this gateway or its domain. Canary/production need their own explicit
-activation and DNS ownership; this preparation does not enable either.
+depend on this gateway or its domain.
+
+### Canary and production activation (requires approval)
+
+Both overlays are prepared with every gate off: `sandboxPorts.domain` is
+`ports.canary.tuist.run` and `ports.tuist.run`, and the platform overlays
+(`values-tuist-canary.yaml`, `values-tuist.yaml`) list that zone in
+`clusterIssuer.delegatedChallengeZones`. Pushes to main deploy canary and then
+production through the cascade, so flip each gate in canary first and the same
+gate in production only after canary's checks pass, one approved commit per
+step:
+
+1. Add DNS-only records by hand in the `tuist.run` zone (done 2026-12-07,
+   with the wildcards as A records at 91.98.12.147 canary and 91.98.14.217
+   production):
+
+   | Name | Type | Content |
+   | --- | --- | --- |
+   | `*.ports.canary` | CNAME | `ports-origin-canary.tuist.dev` |
+   | `_acme-challenge.ports.canary` | CNAME | `_acme-challenge.ports-canary-tuist-run.tuist.dev` |
+   | `*.ports` | CNAME | `ports-origin.tuist.dev` |
+   | `_acme-challenge.ports` | CNAME | `_acme-challenge.ports-tuist-run.tuist.dev` |
+
+   The origin names exist only once that environment's ingress gate is on, so
+   switch each wildcard from its A record to the CNAME after the ingress step
+   and once the origin name resolves to the same address.
+
+2. Set `sandboxPorts.enabled: true` (two Ready gateway replicas), then
+   `sandboxPorts.ingress.enabled: true` (wildcard Certificate Ready, trusted
+   HTTPS on a UUID hostname, signed-out requests refused), then
+   `sandboxPorts.advertise: true`, repeating staging's checks. Canary lends its
+   only macOS slots to the runners acceptance probe, so its serve-sim check
+   runs only when a macOS sandbox can be placed there; production's runs with
+   an internal account before customers are told.
+
+Rollback is the same as staging's.
 
 ## Local checks
 

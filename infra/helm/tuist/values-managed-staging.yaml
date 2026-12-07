@@ -20,6 +20,7 @@ sandboxPorts:
   ingress:
     enabled: true
     certificateIssuer: letsencrypt-cloudflare
+    originHostname: ports-origin-staging.tuist.dev
 
 dataNetworkPolicy:
   # Staging first, then canary and production once Hubble shows no drops.

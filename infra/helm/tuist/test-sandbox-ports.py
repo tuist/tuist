@@ -135,13 +135,33 @@ class SandboxPortsTests(unittest.TestCase):
         self.render(settings=("sandboxPorts.enabled=true", "sandboxPorts.domain="), failure="sandboxPorts.domain is required")
         self.render(settings=("sandboxPorts.enabled=true", "server.enabled=false"), failure="requires server.enabled")
 
-    def test_staging_issuer_follows_the_delegated_challenge(self):
-        issuer = resource(self.render(platform=True), "ClusterIssuer", "letsencrypt-cloudflare")
-        solvers = issuer["spec"]["acme"]["solvers"]
-        delegated = next(s for s in solvers if s.get("selector", {}).get("dnsZones") == ["ports.staging.tuist.run"])
-        self.assertEqual(delegated["dns01"]["cnameStrategy"], "Follow")
-        self.assertEqual(delegated["dns01"]["cloudflare"], solvers[-1]["dns01"]["cloudflare"])
-        self.assertNotIn("cnameStrategy", solvers[-1]["dns01"])
+    def test_each_issuer_follows_only_its_own_delegated_challenge(self):
+        zones = {"staging": "ports.staging.tuist.run", "canary": "ports.canary.tuist.run", "production": "ports.tuist.run"}
+        for environment, zone in zones.items():
+            with self.subTest(environment=environment):
+                issuer = resource(self.render(environment, platform=True), "ClusterIssuer", "letsencrypt-cloudflare")
+                solvers = issuer["spec"]["acme"]["solvers"]
+                delegated = [s for s in solvers if s["dns01"].get("cnameStrategy")]
+                self.assertEqual([s["selector"]["dnsZones"] for s in delegated], [[zone]])
+                self.assertEqual(delegated[0]["dns01"]["cloudflare"], solvers[-1]["dns01"]["cloudflare"])
+                self.assertNotIn("cnameStrategy", solvers[-1]["dns01"])
+
+    def test_each_environment_uses_its_own_domain_and_origin_name(self):
+        # Each cluster's external-dns owns its origin name; a shared name would flap between clusters.
+        for environment, domain, origin in (("staging", "ports.staging.tuist.run", "ports-origin-staging.tuist.dev"),
+                                            ("canary", "ports.canary.tuist.run", "ports-origin-canary.tuist.dev"),
+                                            ("production", "ports.tuist.run", "ports-origin.tuist.dev")):
+            with self.subTest(environment=environment):
+                docs = self.render(environment, settings=("sandboxPorts.enabled=true", "sandboxPorts.ingress.enabled=true",
+                                                         "sandboxPorts.advertise=true"))
+                ingress = resource(docs, "Ingress", "tuist-tuist-sandbox-ports")
+                self.assertEqual(ingress["spec"]["rules"][0]["host"], f"*.{domain}")
+                annotations = ingress["metadata"]["annotations"]
+                self.assertEqual(annotations["external-dns.alpha.kubernetes.io/hostname"], origin)
+                self.assertEqual(annotations["external-dns.alpha.kubernetes.io/cloudflare-proxied"], "false")
+                server = resource(docs, "Deployment", "tuist-tuist-server")["spec"]["template"]["spec"]["containers"][0]
+                env = {item["name"]: item.get("value") for item in server["env"]}
+                self.assertEqual(env["TUIST_SANDBOX_PORTS_DOMAIN"], domain)
 
     def test_both_deployment_paths_build_the_gateway(self):
         for workflow in ("server-deployment.yml", "server-production-deployment.yml"):

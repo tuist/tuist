@@ -145,6 +145,11 @@ metadata:
   annotations:
     tuist.dev/sandbox-ports: "true"
     external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+    {{- with $ports.ingress.originHostname }}
+    # tuist.dev name that follows the load balancer's address; the
+    # tuist.run wildcard is a CNAME to it, so a new address needs no DNS edit.
+    external-dns.alpha.kubernetes.io/hostname: {{ . | quote }}
+    {{- end }}
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
     nginx.ingress.kubernetes.io/proxy-buffering: "off"
     nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
