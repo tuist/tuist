@@ -63,20 +63,22 @@ in-cluster workloads are unaffected.
 `.github/workflows/ci-deployers-apply.yml` applies `mgmt/ci-deployers.yaml`
 (plus `ci-deployers-staging.yaml` or `ci-deployers-production.yaml`) on every
 main change to them. `plan` writes each cluster's `kubectl diff` to the run
-summary; `apply` waits in `ci-deployers-<env>` for a reviewer, one environment
-at a time, and refuses a commit whose RBAC main has since changed. Before
-setting the repository variable `CI_DEPLOYERS_APPLY_ENABLED=true`, create the
-three environments with required reviewers, main-only deployment and no
-admin bypass. Applying by hand stays the break-glass path.
+summary; `approve` waits in `ci-deployers-<env>` for a reviewer (required
+reviewers, main-only deployment, no admin bypass); `apply` runs once all three
+are approved, one environment at a time, and refuses a commit whose RBAC main
+has since changed. Jobs are skipped until the repository variable
+`CI_DEPLOYERS_APPLY_ENABLED=true`. Applying by hand stays the break-glass path.
 
-Both jobs hold cluster-admin: creating RBAC needs `bind`/`escalate`, and
-`kubectl diff` authorizes its dry-run writes like real ones. They read the
-admin kubeconfig from 1Password until an environment is listed in the
-repository variable `CI_DEPLOYERS_OIDC_ENVIRONMENTS` (space-separated), after
-which they sign in with GitHub OIDC. List an environment only once a 1Password
-run has applied the `ci-deployers-apply.yml` binding there and its Cluster CR
-trusts both `server-k8s-<env>` and `ci-deployers-<env>`; removing it is the
-rollback. The first apply on each cluster therefore always uses 1Password.
+Plan and apply run in `server-k8s-<env>`, so the workflow adds no secret of
+its own; the approval environments hold none. Both hold cluster-admin:
+creating RBAC needs `bind`/`escalate`, and `kubectl diff` authorizes its
+dry-run writes like real ones. They read that environment's admin kubeconfig
+from 1Password until the environment is listed in the repository variable
+`CI_DEPLOYERS_OIDC_ENVIRONMENTS` (space-separated), after which they sign in
+with GitHub OIDC. The first apply on each cluster must use 1Password, since
+it installs the `ci-deployers-apply.yml` binding OIDC relies on; list the
+environment once its Cluster CR also trusts `server-k8s-<env>`. Removing it
+is the rollback.
 
 ## Who gets what
 

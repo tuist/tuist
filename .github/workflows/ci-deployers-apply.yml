@@ -3,22 +3,24 @@
 # reviewed commit on main plus a person approving the apply, not a person
 # running kubectl. See infra/k8s/ci-deployers.md.
 #
-# `plan` writes each cluster's `kubectl diff` to the run summary. `apply` then
-# waits in the `ci-deployers-<env>` environment: required reviewers, main
+# `plan` writes each cluster's `kubectl diff` to the run summary. `approve`
+# then waits in the `ci-deployers-<env>` environment: required reviewers, main
 # only, admins cannot bypass. Those settings are the control; nothing in this
-# repository is, since the commit being applied could change this file. GitHub creates a missing environment on first use
-# with no protection rules, so every job is skipped until the repository
-# variable CI_DEPLOYERS_APPLY_ENABLED is `true`, which is set only after the
-# three environments exist with those rules.
+# repository is, since the commit being applied could change this file.
+# `apply` runs once every environment is approved. GitHub creates a missing
+# environment on first use with no protection rules, so every job is skipped
+# until the repository variable CI_DEPLOYERS_APPLY_ENABLED is `true`, which is
+# set only after the three environments exist with those rules.
 #
-# Credentials: environments listed in the repository variable
-# CI_DEPLOYERS_OIDC_ENVIRONMENTS (space-separated, such as `staging canary`)
-# sign in with the job's GitHub OIDC token, valid for minutes; the rest read
-# the cluster-admin kubeconfig from 1Password. List an environment only after
-# (1) a 1Password run has applied the `ci-deployers-apply.yml` binding there
-# and (2) its Cluster CR's githubActionsOIDCEnvironments includes both
-# server-k8s-<env> (plan) and ci-deployers-<env> (apply). Removing it from
-# the variable is the rollback.
+# Credentials: plan and apply run in `server-k8s-<env>`, the environment the
+# deploys use, so this workflow adds no secret of its own. Environments listed
+# in the repository variable CI_DEPLOYERS_OIDC_ENVIRONMENTS (space-separated,
+# such as `staging canary`) sign in with the job's GitHub OIDC token, valid
+# for minutes; the rest read that environment's cluster-admin kubeconfig from
+# 1Password, which only the first apply on a cluster needs. List an
+# environment once that apply has installed the `ci-deployers-apply.yml`
+# binding and its Cluster CR trusts `server-k8s-<env>`. Removing it from the
+# variable is the rollback.
 name: CI deployers apply
 
 on:
@@ -113,9 +115,24 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
+  approve:
+    name: Approve (${{ matrix.environment }})
+    needs: plan
+    if: vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        environment: [staging, canary, production]
+    # Holds no credential: the reviewers' approval is the whole job.
+    environment: ci-deployers-${{ matrix.environment }}
+    permissions: {}
+    steps:
+      - run: echo "Approved CI deployer RBAC for ${{ matrix.environment }}"
+
   apply:
     name: Apply (${{ matrix.environment }})
-    needs: plan
+    needs: [plan, approve]
     if: vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'
     # GitHub-hosted on purpose: this job holds cluster-admin, and our runner
     # fleet also runs customer jobs, whose host could ask for its OIDC token.
@@ -126,7 +143,7 @@ jobs:
       max-parallel: 1
       matrix:
         environment: [staging, canary, production]
-    environment: ci-deployers-${{ matrix.environment }}
+    environment: server-k8s-${{ matrix.environment }}
     concurrency:
       group: ci-deployers-apply-${{ matrix.environment }}
       cancel-in-progress: false
