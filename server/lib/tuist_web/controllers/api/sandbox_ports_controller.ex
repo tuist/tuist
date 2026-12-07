@@ -16,7 +16,7 @@ defmodule TuistWeb.API.SandboxPortsController do
   plug AuthorizationPlug, {:account, :sandboxes, :write}
   plug TuistWeb.Plugs.RequireSandboxesPlug
 
-  tags ["Sandboxes"]
+  tags ["Sandbox ports"]
 
   @parameters [
     account_handle: [in: :path, type: :string, required: true],
@@ -32,7 +32,7 @@ defmodule TuistWeb.API.SandboxPortsController do
   }
 
   operation :expose,
-    summary: "Expose a sandbox HTTP port at a members-only HTTPS URL.",
+    summary: "Expose a port over HTTPS.",
     description:
       "Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.",
     operation_id: "exposeSandboxPort",
@@ -49,7 +49,7 @@ defmodule TuistWeb.API.SandboxPortsController do
   end
 
   operation :index,
-    summary: "List a sandbox's exposed HTTPS ports.",
+    summary: "List exposed ports.",
     operation_id: "listSandboxPorts",
     parameters: @parameters,
     responses: Map.put(@errors, :ok, {"Exposed ports", "application/json", Schemas.response(:list_ports)})
@@ -59,7 +59,8 @@ defmodule TuistWeb.API.SandboxPortsController do
   end
 
   operation :delete,
-    summary: "Revoke a sandbox port's HTTPS URL and browser sessions.",
+    summary: "Unexpose a port.",
+    description: "Revokes the port's members-only HTTPS URL and its browser sessions.",
     operation_id: "unexposeSandboxPort",
     parameters: @parameters ++ @port_parameter,
     responses: Map.put(@errors, :no_content, "Revoked; existing streams close within 30 seconds plus authorization time.")

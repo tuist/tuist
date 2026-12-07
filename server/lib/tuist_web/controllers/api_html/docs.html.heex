@@ -41,6 +41,8 @@
     <!--
     const dataConfiguration = JSON.stringify({
       theme: 'purple',
+      tagsSorter: 'alpha',
+      operationsSorter: 'alpha',
       servers: [
         {
           url: 'https://tuist.dev',
@@ -60,7 +62,7 @@
     })
     -->
     <% data_configuration =
-      ~c'{"theme":"purple","servers":[{"url":"#{Tuist.Environment.app_url()}","description":"Production server"}],"spec":{"url":"/api/spec"},"authentication":{"preferredSecurityScheme":"authorization","http":{"bearer": { "token": "#{@bearer_token}"}, "basic": {}}}}' %>
+      ~c'{"theme":"purple","tagsSorter":"alpha","operationsSorter":"alpha","servers":[{"url":"#{Tuist.Environment.app_url()}","description":"Production server"}],"spec":{"url":"/api/spec"},"authentication":{"preferredSecurityScheme":"authorization","http":{"bearer": { "token": "#{@bearer_token}"}, "basic": {}}}}' %>
     <script
       nonce={get_csp_nonce()}
       id="api-reference"
