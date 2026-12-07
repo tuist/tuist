@@ -205,16 +205,21 @@ variable "go_sha256_darwin_arm64" {
 
 variable "axe_version" {
   type        = string
-  description = "AXe, the simulator input and accessibility CLI. https://github.com/cameroncooke/AXe/releases."
+  description = "AXe, the simulator input and accessibility CLI: a release's version, or a staging pre-release's whole tag. https://github.com/cameroncooke/AXe/releases."
+  # A staging pre-release of AXe's main (commit 32b2f2b), built and signed by
+  # AXe's own release workflow, because `--device-set`, which input on a cloud
+  # simulator's session needs, is in no release yet (2.2.0 predates it). Move
+  # back to the first release after 2.2.0. Measured on production 2026-12-07:
+  # taps, the home button, screenshots and the tree on a session's device.
   # renovate: datasource=github-releases depName=cameroncooke/AXe
-  default = "2.2.0"
+  default = "staging-main-195-32b2f2b"
 }
 
 variable "axe_sha256" {
   type        = string
-  description = "SHA256 of AXe-macOS-v<version>-universal.tar.gz, the release asset's digest on GitHub."
+  description = "SHA256 of AXe-macOS-<tag>-universal.tar.gz, the release asset's digest on GitHub."
   # Carried with `axe_version`, like `buildkite_agent_sha256_darwin_arm64`.
-  default = "456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922"
+  default = "407e4e21ad40a9d2ff5ebe9936b8d1d36d50e8433ba94e5d1c395fb5cfe81f04"
 }
 
 variable "jdk21_release" {
@@ -235,6 +240,8 @@ variable "jdk21_sha256_darwin_arm64" {
 locals {
   # jdk-21.0.13.1+2 -> OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz
   jdk21_archive = "OpenJDK21U-jdk_aarch64_mac_hotspot_${replace(trimprefix(var.jdk21_release, "jdk-"), "+", "_")}.tar.gz"
+  # 2.2.0 -> v2.2.0; a staging pre-release's tag stays as it is.
+  axe_tag = can(regex("^staging-", var.axe_version)) ? var.axe_version : "v${var.axe_version}"
 }
 
 # VM CPU/memory baked into the Tart image. Kept at 4 / 8 (same
@@ -703,7 +710,7 @@ build {
     inline = [
       "set -euo pipefail",
       "cd /tmp",
-      "curl -fsSL -o axe.tar.gz https://github.com/cameroncooke/AXe/releases/download/v${var.axe_version}/AXe-macOS-v${var.axe_version}-universal.tar.gz",
+      "curl -fsSL -o axe.tar.gz https://github.com/cameroncooke/AXe/releases/download/${local.axe_tag}/AXe-macOS-${local.axe_tag}-universal.tar.gz",
       "echo '${var.axe_sha256}  axe.tar.gz' | shasum -a 256 -c -",
       "echo 'admin' | sudo -S mkdir -p /opt/axe",
       "echo 'admin' | sudo -S tar -C /opt/axe --no-same-owner -xzf axe.tar.gz",
@@ -711,7 +718,10 @@ build {
       # which would hide AXe from runner (measured on 2.2.0).
       "echo 'admin' | sudo -S chmod -R go+rX,go-w /opt/axe",
       "rm axe.tar.gz",
-      "/opt/axe/axe --version | grep -qF '${var.axe_version}'"
+      # The digest pins the build; a staging build's --version names the
+      # commit, not the tag. The server needs --device-set (devices.ex).
+      "/opt/axe/axe --version",
+      "/opt/axe/axe describe-ui --help 2>&1 | grep -- --device-set >/dev/null"
     ]
   }
 

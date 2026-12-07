@@ -1360,7 +1360,8 @@ socket, the poller and the caller share a replica:
   is not a boundary between accounts, which is the VM. We chose a device set
   over a macOS user per session: such a user's simulators booted in about 30 s
   every time, warm copies included (staging, 2026-12-03). Input on a session's
-  devices needs an AXe with `--device-set` (after 2.2.0); older answers
+  devices needs an AXe with `--device-set` (after 2.2.0, so the runner image
+  pins a staging build of AXe's main until a release has it); older answers
   `input_unavailable`. They are named
   for devices, not simulators, so Android emulators can join as another
   `platform`; a Linux sandbox answers `devices_unsupported` before any exec. The
