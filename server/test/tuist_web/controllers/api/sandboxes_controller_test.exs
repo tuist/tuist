@@ -1048,6 +1048,29 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert response["message"] =~ "worker running"
     end
 
+    # A proxy such as Cloudflare replaces a 502's body, which hid why a macOS
+    # host refused to pause while a port forward was open.
+    test "answers 409 sandbox_busy when the node refuses to pause a busy sandbox", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+
+      for refusal <- [
+            "sandbox has active work",
+            "sandbox has active guest work",
+            "sandbox has a worker or exec running: #{sandbox.id}"
+          ] do
+        expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, refusal} end)
+
+        assert %{"code" => "sandbox_busy", "message" => message} =
+                 conn
+                 |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/pause")
+                 |> json_response(:conflict)
+
+        assert message =~ "paused only once they end"
+      end
+
+      assert %{state: :running} = Repo.reload!(sandbox)
+    end
+
     test "answers 404 for unknown or foreign sandboxes", %{conn: conn, account: account} do
       foreign = sandbox_fixture()
 

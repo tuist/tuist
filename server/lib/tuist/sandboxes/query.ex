@@ -629,6 +629,22 @@ defmodule Tuist.Sandboxes.Query do
 
   defp describe(%Ecto.Changeset{} = changeset), do: {:bad_request, "invalid_request", changeset_message(changeset)}
 
+  # The node refuses to pause or snapshot a VM while it serves work it tracks:
+  # a worker, an exec, or an open port connection (a forward, or a browser on
+  # an exposed port), and on macOS also while the guest reports a foreground
+  # exec. That is the sandbox being busy, not a node failure, so it answers
+  # 409: a 502's body is replaced by Cloudflare's `error code: 502`, which
+  # left callers with no reason at all.
+  defp describe(reason) when reason in ["sandbox has active work", "sandbox has active guest work"],
+    do:
+      {:conflict, "sandbox_busy",
+       "The sandbox has an open port connection, a running exec or a worker, and is paused only once they end. Close port forwards and browser tabs on its exposed ports (revoking a port closes them), then retry."}
+
+  defp describe("sandbox has a worker or exec running" <> _),
+    do:
+      {:conflict, "sandbox_busy",
+       "The sandbox has a running exec or a worker, and is paused only once they end. Retry after they finish."}
+
   defp describe(reason) when is_binary(reason),
     do: {:bad_gateway, "node_rejected", "The sandbox node rejected the operation: #{reason}"}
 
