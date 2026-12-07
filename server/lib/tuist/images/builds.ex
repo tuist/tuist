@@ -21,7 +21,13 @@ defmodule Tuist.Images.Builds do
   alias Tuist.Storage
 
   @namespace "tuist-image-builds"
-  @deadline_seconds 30 * 60
+  # The builder Pod runs for at most @run_seconds once its node accepts it
+  # (Pod `activeDeadlineSeconds`), however long it waited for a seat behind
+  # warm runners; the build as a whole, and its upload URL, also cover up to
+  # @queue_seconds of that wait.
+  @run_seconds 20 * 60
+  @queue_seconds 30 * 60
+  @deadline_seconds @queue_seconds + @run_seconds
 
   def request(%Account{} = account, id) do
     with {:ok, _} <- Images.get(account, id),
@@ -195,12 +201,12 @@ defmodule Tuist.Images.Builds do
       "metadata" => %{"name" => job_name(image.build_id), "namespace" => @namespace},
       "spec" => %{
         "backoffLimit" => 0,
-        "activeDeadlineSeconds" => 1200,
         "ttlSecondsAfterFinished" => 3600,
         "template" => %{
           "metadata" => %{"labels" => %{"app.kubernetes.io/component" => "account-image-builder"}},
           "spec" => %{
             "restartPolicy" => "Never",
+            "activeDeadlineSeconds" => @run_seconds,
             "runtimeClassName" => "kata-qemu",
             "automountServiceAccountToken" => false,
             "enableServiceLinks" => false,

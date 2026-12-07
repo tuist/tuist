@@ -51,6 +51,12 @@ defmodule Tuist.Images.BuildsTest do
     assert {:snooze, 15} = Builds.perform(%Oban.Job{args: args})
     assert Repo.get!(Image, image.id).state == "building"
 
+    # The run deadline counts from the Pod's start on a node, not the Job's
+    # creation, so time waiting for a seat does not eat into it.
+    manifest = Builds.manifest(image, @builder)
+    refute Map.has_key?(manifest["spec"], "activeDeadlineSeconds")
+    assert manifest["spec"]["template"]["spec"]["activeDeadlineSeconds"] == 1200
+
     result = %{
       "sha256" => String.duplicate("c", 64),
       "bytes" => 1234,
@@ -104,6 +110,9 @@ defmodule Tuist.Images.BuildsTest do
     stub(Client, :get, fn _, _ -> raise "external error with signed credentials" end)
     assert {:snooze, 15} = Builds.perform(%Oban.Job{args: args})
     image |> Ecto.Changeset.change(build_requested_at: DateTime.add(DateTime.utc_now(:second), -1800)) |> Repo.update!()
+    # Half an hour waiting for a seat is still within the build's deadline.
+    assert {:snooze, 15} = Builds.perform(%Oban.Job{args: args})
+    image |> Ecto.Changeset.change(build_requested_at: DateTime.add(DateTime.utc_now(:second), -3000)) |> Repo.update!()
     stub(Client, :delete, fn _ -> :ok end)
     assert :ok = Builds.perform(%Oban.Job{args: args})
     assert %{state: "failed", build_error: "build_deadline_exceeded"} = Repo.get!(Image, image.id)
