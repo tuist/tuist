@@ -680,7 +680,10 @@ case "$command" in
     if [ -n "$memory" ]; then as_admin set "$name" --memory "$memory" || exit 1; fi
     set -- run "$name" --no-graphics --no-audio --dir "scratch:$OPS_SCRATCH" --dir "env:$ENV_SHARE:ro"
     if [ "$net" = bridged ]; then set -- "$@" --net-bridged=en0; fi
-    sudo -n -b -u "$ADMIN_USER" -H nohup "$TART" "$@" >"$VM_STATE/$name.log" 2>&1 </dev/null
+    # Not nohup: macOS's refuses outside a console session ("can't detach
+    # from console"). An ignored SIGHUP survives exec, so the VM outlives
+    # the SSH connection that started it.
+    sudo -n -b -u "$ADMIN_USER" -H /bin/sh -c 'trap "" HUP; exec "$0" "$@"' "$TART" "$@" >"$VM_STATE/$name.log" 2>&1 </dev/null
     sleep 5
     if ! running_vms | grep -qxF "$name"; then
       tail -n 20 "$VM_STATE/$name.log" >&2

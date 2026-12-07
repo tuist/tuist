@@ -549,7 +549,12 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ "$1" = nohup ] && shift
+# The wrapper launches the VM through /bin/sh -c 'trap "" HUP; exec "$0" "$@"'.
+# Run that prefix for real, so a broken launch line fails here.
+if [ "$1" = /bin/sh ] && [ "$2" = -c ]; then
+  prog="$3"; shift 3
+  [ "$prog" = 'trap "" HUP; exec "$0" "$@"' ] || { echo "unexpected launch: $prog" >&2; exit 1; }
+fi
 shift # tart
 case "$1" in
   list) cat "$STUB_DIR/local" ;;
