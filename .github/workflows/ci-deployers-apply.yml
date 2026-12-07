@@ -12,15 +12,10 @@
 # until the repository variable CI_DEPLOYERS_APPLY_ENABLED is `true`, which is
 # set only after the three environments exist with those rules.
 #
-# Credentials: plan and apply run in `server-k8s-<env>`, the environment the
-# deploys use, so this workflow adds no secret of its own. Environments listed
-# in the repository variable CI_DEPLOYERS_OIDC_ENVIRONMENTS (space-separated,
-# such as `staging canary`) sign in with the job's GitHub OIDC token, valid
-# for minutes; the rest read that environment's cluster-admin kubeconfig from
-# 1Password, which only the first apply on a cluster needs. List an
-# environment once that apply has installed the `ci-deployers-apply.yml`
-# binding and its Cluster CR trusts `server-k8s-<env>`. Removing it from the
-# variable is the rollback.
+# Credentials: plan and apply run in `server-k8s-<env>`, whose Cluster CR
+# trusts it, and sign in with the job's GitHub OIDC token, valid for minutes.
+# The workflow holds no stored credential. If the `ci-deployers-apply.yml`
+# binding is ever lost, reapply it by hand (break-glass).
 name: CI deployers apply
 
 on:
@@ -55,7 +50,6 @@ jobs:
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
       MISE_GITHUB_TOKEN: ${{ github.token }}
-      USE_OIDC: ${{ contains(format(' {0} ', vars.CI_DEPLOYERS_OIDC_ENVIRONMENTS), format(' {0} ', matrix.environment)) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -66,22 +60,8 @@ jobs:
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - uses: ./.github/actions/kube-oidc
-        if: env.USE_OIDC == 'true'
         with:
           cluster: tuist-${{ matrix.environment }}
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-        if: env.USE_OIDC != 'true'
-        with:
-          version: 2.31.1
-      - name: Load kubeconfig from 1Password
-        if: env.USE_OIDC != 'true'
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ matrix.environment }}" \
-            --vault "tuist-k8s-${{ matrix.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
       - name: Diff against the cluster
         env:
           ENVIRONMENT: ${{ matrix.environment }}
@@ -153,7 +133,6 @@ jobs:
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
       MISE_GITHUB_TOKEN: ${{ github.token }}
-      USE_OIDC: ${{ contains(format(' {0} ', vars.CI_DEPLOYERS_OIDC_ENVIRONMENTS), format(' {0} ', matrix.environment)) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -164,22 +143,8 @@ jobs:
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - uses: ./.github/actions/kube-oidc
-        if: env.USE_OIDC == 'true'
         with:
           cluster: tuist-${{ matrix.environment }}
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-        if: env.USE_OIDC != 'true'
-        with:
-          version: 2.31.1
-      - name: Load kubeconfig from 1Password
-        if: env.USE_OIDC != 'true'
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ matrix.environment }}" \
-            --vault "tuist-k8s-${{ matrix.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
       - name: Apply
         env:
           ENVIRONMENT: ${{ matrix.environment }}

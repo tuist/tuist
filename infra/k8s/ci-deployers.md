@@ -72,13 +72,10 @@ has since changed. Jobs are skipped until the repository variable
 Plan and apply run in `server-k8s-<env>`, so the workflow adds no secret of
 its own; the approval environments hold none. Both hold cluster-admin:
 creating RBAC needs `bind`/`escalate`, and `kubectl diff` authorizes its
-dry-run writes like real ones. They read that environment's admin kubeconfig
-from 1Password until the environment is listed in the repository variable
-`CI_DEPLOYERS_OIDC_ENVIRONMENTS` (space-separated), after which they sign in
-with GitHub OIDC. The first apply on each cluster must use 1Password, since
-it installs the `ci-deployers-apply.yml` binding OIDC relies on; list the
-environment once its Cluster CR also trusts `server-k8s-<env>`. Removing it
-is the rollback.
+dry-run writes like real ones. They sign in with GitHub OIDC, which needs
+the cluster's CR to trust `server-k8s-<env>` and the `ci-deployers-apply.yml`
+binding to exist. A new cluster, or one that lost that binding, gets its
+first apply by hand.
 
 ## Who gets what
 
