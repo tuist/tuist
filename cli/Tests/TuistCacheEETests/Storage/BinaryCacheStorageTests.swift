@@ -626,6 +626,52 @@ struct BinaryCacheStorageTests {
         #expect(await remote.downloads.isEmpty)
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment())
+    func blobEvictedAfterThePrefetchFoundItIsDownloadedAgain() async throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        // A module budget of 250 KB.
+        Environment.mocked?.variables["TUIST_CACHE_MAX_BYTES"] = "277780"
+        let remote = MemoryREAPICache()
+        let held = Data(repeating: 1, count: 60000)
+        let downloaded = Data(repeating: 2, count: 60000)
+        var targets: [String: (CacheStorableItem, Data)] = [:]
+        for (name, body) in [("held", held), ("downloaded", downloaded)] {
+            let path = directory.appending(components: [name, "Shared.macro"])
+            try await FileSystem().makeDirectory(at: path.parentDirectory)
+            try body.write(to: path.url)
+            let target = item(name, [:])
+            #expect(try await subject(directory.appending(component: "producer"), remote: remote)
+                .store([target: [path]], cacheCategory: .binaries) == [target])
+            targets[name] = (target, body)
+        }
+        let binaries = directory.appending(component: "Binaries")
+        let provider = MockCacheDirectoriesProviding()
+        given(provider).cacheDirectory(for: .value(.binaries)).willReturn(binaries)
+        let local = BinaryCacheLocalStore(directory: binaries, pruner: BinaryCachePruner(cacheDirectoriesProvider: provider))
+        // A warm volume near its budget: the held module's blob is its oldest entry, then unrelated ones.
+        let unrelated = (3 ... 5).map { Data(repeating: $0, count: 60000) }
+        for body in [held] + unrelated {
+            let source = directory.appending(component: "source").url
+            try body.write(to: source)
+            try await local.storeBlob(REAPI.digest(body), from: source, preserving: [])
+        }
+        for (body, age) in zip([held] + unrelated, [7200.0, 6600, 6000, 5400]) {
+            try await FileSystem().setFileTimes(
+                of: local.blobPath(REAPI.digest(body)), lastAccessDate: nil, lastModificationDate: Date().addingTimeInterval(-age)
+            )
+        }
+
+        // Prefetching the other module's blob evicts the held one before its module is assembled.
+        let restored = try await BinaryCacheStorage(selectiveTestsStorage: EmptyCacheStorage(), local: local, remote: remote)
+            .fetch(Set(targets.values.map(\.0)), cacheCategory: .binaries)
+
+        #expect(Set(restored.keys.map(\.hash)) == Set(targets.keys))
+        for (item, path) in restored {
+            #expect(try await FileSystem().readFile(at: path) == targets[item.hash]?.1)
+        }
+        #expect(await remote.downloads[REAPI.digest(held)] == 1)
+    }
+
     @Test(.inTemporaryDirectory) func overlappingFetchOperationsShareOneLocalAdmissionAndCAS() async throws {
         let directory = try #require(FileSystem.temporaryTestDirectory)
         let remote = MemoryREAPICache()
