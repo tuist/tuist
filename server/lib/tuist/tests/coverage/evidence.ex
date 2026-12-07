@@ -150,6 +150,22 @@ defmodule Tuist.Tests.Coverage.Evidence do
   end
 
   @doc """
+  What the run's test case runs and status record of `evidence` once
+  `record/4` returned `result`: `{status, states}`, `status/1` and
+  `test_states/2` when the evidence was stored. An insert that failed
+  (`:error`) stored at best part of the report, so no test is recorded as
+  having evidence of its own (`own`), which the fold reads as the only tests
+  it builds versions for, and a run that collected evidence is `failed`.
+  Overlapped tests had none either way.
+  """
+  def stored(project_id, evidence, :error) do
+    status = if status(evidence) == "collected", do: "failed", else: status(evidence)
+    {status, project_id |> overlapped_tests(evidence) |> Map.new(&{&1, "overlapped"})}
+  end
+
+  def stored(project_id, evidence, _result), do: {status(evidence), test_states(project_id, evidence)}
+
+  @doc """
   Calls `fun` with the run's attributes, `coverage_evidence` read from object
   storage first when the client uploaded it (`storage_key`, see
   `Tuist.Tests.Coverage.evidence_storage_key/2`) rather than sending `paths`

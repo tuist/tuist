@@ -139,7 +139,44 @@ defmodule TuistWeb.API.ShardsControllerTest do
       assert test_impact_run_id == run.id
     end
 
-    test "plans as without an impact run when the run doesn't exist", %{conn: conn, user: user, project: project} do
+    test "waits for an impact run its read doesn't see yet, and plans its selection", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      run =
+        TestSelectionFixtures.run_fixture(
+          project_id: project.id,
+          requested_modules: ["AppTests"],
+          selected: [%{module_name: "AppTests", suite_name: "LoginTests", name: "testLogin", reason: "impacted"}],
+          skipped: [%{module_name: "AppTests", suite_name: "SignupTests", name: "testSignup"}]
+        )
+
+      # The replica the first read reaches hasn't received the run yet.
+      lagging_run_reads(1)
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          ~p"/api/projects/#{project.account.name}/#{project.name}/tests/shards",
+          %{reference: "github-123-impact", modules: ["AppTests"], test_impact_run_id: run.id}
+        )
+        |> json_response(:ok)
+
+      assert Enum.flat_map(response["shards"], & &1["test_targets"]) == ["AppTests/LoginTests"]
+      assert {:ok, %{granularity: "suite", test_impact_run_id: run_id}} = Shards.get_shard_plan(response["id"])
+      assert run_id == run.id
+    end
+
+    test "answers a retryable 503 for an impact run it can't read, storing no plan", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      without_selection_waits()
+
       conn =
         conn
         |> Authentication.put_current_user(user)
@@ -149,8 +186,55 @@ defmodule TuistWeb.API.ShardsControllerTest do
           %{reference: "github-123-impact", modules: ["AppTests"], test_impact_run_id: UUIDv7.generate()}
         )
 
-      response = json_response(conn, :ok)
-      assert response["reference"] == "github-123-impact"
+      assert %{"message" => message} = json_response(conn, :service_unavailable)
+      assert message =~ "can't be read yet"
+      assert get_resp_header(conn, "retry-after") == ["2"]
+      assert Repo.aggregate(from(r in RecentShardPlan, where: r.project_id == ^project.id), :count) == 0
+    end
+
+    test "answers a retryable 503 for a selecting run whose decision it can't read", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      without_selection_waits()
+
+      run =
+        TestSelectionFixtures.run_fixture(
+          project_id: project.id,
+          requested_modules: ["AppTests"],
+          selected: [%{module_name: "AppTests", suite_name: "LoginTests", name: "testLogin", reason: "impacted"}],
+          skipped: [%{module_name: "AppTests", suite_name: "SignupTests", name: "testSignup"}]
+        )
+
+      # The run's row reached the replica; its selected tests haven't.
+      IngestRepo.query!("TRUNCATE TABLE test_impact_run_selected")
+
+      conn =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          ~p"/api/projects/#{project.account.name}/#{project.name}/tests/shards",
+          %{reference: "github-123-impact", modules: ["AppTests"], test_impact_run_id: run.id}
+        )
+
+      assert json_response(conn, :service_unavailable)
+    end
+
+    test "plans as without an impact run when the run fell back", %{conn: conn, user: user, project: project} do
+      run = TestSelectionFixtures.run_fixture(project_id: project.id, outcome: "fallback", baseline_sha: nil)
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(
+          ~p"/api/projects/#{project.account.name}/#{project.name}/tests/shards",
+          %{reference: "github-123-impact", modules: ["AppTests"], test_impact_run_id: run.id}
+        )
+        |> json_response(:ok)
+
       assert {:ok, %{granularity: "module", test_impact_run_id: nil}} = Shards.get_shard_plan(response["id"])
     end
 
@@ -1102,5 +1186,26 @@ defmodule TuistWeb.API.ShardsControllerTest do
     |> put_headers.()
     |> get("/api/projects/#{project.account.name}/#{project.name}/tests/shards/github-456-1/#{index}#{query}")
     |> json_response(:ok)
+  end
+
+  defp without_selection_waits do
+    stub(Shards, :create_shard_plan, fn project, params, opts ->
+      call_original(Shards, :create_shard_plan, [project, params, Keyword.put(opts, :selection_waits, [])])
+    end)
+  end
+
+  # The first `count` reads of an impact run miss it, as on a replica the runs
+  # request's insert hasn't reached.
+  defp lagging_run_reads(count) do
+    misses = :counters.new(1, [])
+
+    stub(IngestRepo, :one, fn query ->
+      if match?(%Ecto.Query{from: %{source: {"test_impact_runs", _}}}, query) and :counters.get(misses, 1) < count do
+        :counters.add(misses, 1, 1)
+        nil
+      else
+        call_original(IngestRepo, :one, [query])
+      end
+    end)
   end
 end

@@ -486,7 +486,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     ),
     cases AS (
       SELECT assumeNotNull(test_case_id) AS test_case_id, any(module_name) AS m, any(suite_name) AS s, any(name) AS n,
-        max(status = 'success') AS passed, max(status = 'failure') AS failed, max(is_flaky) AS flaky
+        max(status = 'success') AS passed, max(status = 'failure') AS failed, max(is_flaky) AS flaky,
+        max(coverage_evidence = 'own') AS own
       FROM test_case_runs
       WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)} AND test_case_id IS NOT NULL
         AND #{suite_part_sql("concat(module_name, '\\x1F', suite_name)")}
@@ -513,6 +514,10 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       INNER JOIN test_own AS o ON o.test_key = concat(c.m, '\\x1F', c.s, '\\x1F', c.n)
       LEFT JOIN suite_setup AS su ON su.suite_key = concat(c.m, '\\x1F', c.s)
       LEFT JOIN suite_test_files AS tf ON tf.suite_key = concat(c.m, '\\x1F', c.s)
+      -- Only tests ingestion recorded with evidence of their own: a report
+      -- whose evidence insert failed can leave part of its rows behind, and
+      -- a test whose files they split would be keyed by some of them.
+      WHERE c.own
     ),
     report_maps AS (
       SELECT CAST((groupArray(path), groupArray(blob)), 'Map(String, String)') AS blobs,

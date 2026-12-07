@@ -416,6 +416,59 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
              |> Enum.sort()
   end
 
+  test "builds no versions from a report whose evidence insert failed after storing rows" do
+    # The insert's connection closes once the server has written the rows,
+    # as a request that times out does, so the rows exist but ingestion
+    # recorded no test with evidence of its own.
+    account = AccountsFixtures.user_fixture(preload: [:account]).account
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+    CoverageFixtures.seed_history(account, [CoverageFixtures.commit("p1", [], 0)])
+    inserts = :counters.new(1, [])
+
+    stub(Tuist.IngestRepo, :query!, fn sql, params, opts ->
+      if is_binary(sql) and sql =~ "INSERT INTO coverage_files" do
+        :counters.add(inserts, 1, 1)
+        if :counters.get(inserts, 1) == 1, do: call_original(Tuist.IngestRepo, :query!, [sql, params, opts])
+        raise DBConnection.ConnectionError, "socket closed"
+      else
+        call_original(Tuist.IngestRepo, :query!, [sql, params, opts])
+      end
+    end)
+
+    CoverageFixtures.run_with_coverage(
+      project,
+      account,
+      [CoverageFixtures.file("Sources/Math.swift", [1])],
+      %{
+        git_commit_sha: "p1",
+        test_modules: [
+          %{
+            name: "AppTests",
+            status: "success",
+            duration: 1,
+            test_cases: [%{name: "testAdd()", test_suite_name: "MathTests", status: "success", duration: 1}]
+          }
+        ],
+        coverage_evidence: %{
+          paths: ["Sources/Math.swift"],
+          scopes: [
+            %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[1, 1]]}
+          ]
+        }
+      }
+    )
+
+    count = fn table ->
+      %{rows: [[count]]} =
+        Tuist.IngestRepo.query!("SELECT count() FROM #{table} WHERE project_id = {p:Int64}", %{p: project.id})
+
+      count
+    end
+
+    assert count.("coverage_files") > 0
+    assert count.("test_evidence_versions") == 0
+  end
+
   test "carries a test skipped this way from the checkpoint of the run that confirmed it",
        %{project: project, account: account} do
     listing(account, "c3", "a", "lock-1")

@@ -690,27 +690,36 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   selected tests, as `Module/Suite`, each priced at its selected tests'
   average durations (`test_cases.avg_duration`; a test without one counts as
   the median of those with one). `{:ok, %{run_id, granularity: "suite",
-  durations}}`, or `{:error, :not_selected}` when the run doesn't exist or
-  stored no decision (a fallback). A build system whose plans distribute a
-  selection by module (`BuildSystem.shard_granularity/1`) gets `{:ok,
-  %{run_id, granularity: "module"}}` for any run, whatever its outcome: its
+  durations}}`, or `{:error, :not_selected}` when the run stored no decision
+  (a fallback, or nothing left to select). `{:error, :unavailable}` when the
+  run, or the decision of a run that selected tests, can't be read: the
+  decision is stored before the run, so a run that exists has a complete
+  decision, and missing either means the replica read hasn't caught up with
+  the runs request, or the id names no run of the project. A build system
+  whose plans distribute a selection by module
+  (`BuildSystem.shard_granularity/1`) gets `{:ok, %{run_id, granularity:
+  "module"}}` for any run that exists, whatever its outcome: its
   plan balances the modules the client sends, as without a selection, and
   its shards, which learn the run only from the plan, report it.
   """
   def shard_units(project_id, run_id) do
     case Storage.get_run(project_id, run_id) do
-      {:ok, %{build_system: build_system}} ->
+      {:ok, %{build_system: build_system} = run} ->
         case BuildSystem.shard_granularity(build_system) do
           "module" -> {:ok, %{run_id: run_id, granularity: "module"}}
-          "suite" -> suite_units(project_id, run_id)
+          "suite" -> suite_units(project_id, run)
         end
 
-      _ ->
-        {:error, :not_selected}
+      {:error, :not_found} ->
+        {:error, :unavailable}
     end
   end
 
-  defp suite_units(project_id, run_id) do
+  # `Decision.stored/2` is nil for a run without a decision, and for one
+  # whose decision rows aren't all readable yet.
+  defp suite_units(project_id, %{id: run_id} = run) do
+    decided? = match?(%{outcome: "selected", baseline_run_ids: [_ | _], requested_modules: [_ | _]}, run)
+
     case Decision.stored(project_id, run_id) do
       %{tests: tests} ->
         tests = Enum.filter(tests, &(&1.decision == :selected and &1.suite_name != ""))
@@ -723,6 +732,9 @@ defmodule Tuist.TestImpactAnalysis.Runs do
           |> Map.new(fn {unit, durations} -> {unit, Enum.sum(durations)} end)
 
         {:ok, %{run_id: run_id, granularity: "suite", durations: durations}}
+
+      nil when decided? ->
+        {:error, :unavailable}
 
       nil ->
         {:error, :not_selected}

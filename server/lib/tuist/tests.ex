@@ -654,6 +654,11 @@ defmodule Tuist.Tests do
       # default, each ClickHouse server would stamp its own clock, and one that
       # receives the create late would rank it above an update that followed.
       test = %{test | inserted_at: NaiveDateTime.utc_now()}
+
+      # The evidence goes in before the run's row and its test case runs,
+      # which record what was stored of it rather than what the request sent.
+      {evidence_status, evidence_states} = record_evidence(test, attrs, shard_index)
+      test = %{test | coverage_evidence_status: evidence_status}
       test = insert_test_run(test, shard_plan)
 
       # Declared before the coverage is published: once it is, a fold counts
@@ -674,7 +679,7 @@ defmodule Tuist.Tests do
           test_modules,
           shard_index,
           shard_plan,
-          Coverage.Evidence.test_states(test.project_id, Map.get(attrs, :coverage_evidence)),
+          evidence_states,
           Map.get(attrs, :run_destinations, [])
         )
 
@@ -797,16 +802,11 @@ defmodule Tuist.Tests do
   defp record_coverage_data(%{submission_auth: "network_trusted"}, _attrs, _coverage, _shard_index, _expected_shards),
     do: :ok
 
-  # The evidence goes first: the run's coverage totals, inline or uploaded,
-  # wait for the evidence the shard stored to reach every replica, and see
-  # only what was recorded by then (`Coverage.Workers.TotalsWorker`).
+  # The evidence (`record_evidence/3`) is stored before this: the run's
+  # coverage totals, inline or uploaded, wait for the evidence the shard
+  # stored to reach every replica, and see only what was recorded by then
+  # (`Coverage.Workers.TotalsWorker`).
   defp record_coverage_data(test, attrs, coverage, shard_index, expected_shards) do
-    enrich(test, "coverage evidence", fn ->
-      Coverage.Evidence.record(test, Map.get(attrs, :coverage_evidence), shard_index,
-        paths: coverage_paths(Map.get(attrs, :coverage))
-      )
-    end)
-
     enrich(test, "coverage", fn -> Coverage.publish(test, coverage, shard_index, expected_shards) end)
 
     with %{storage_key: storage_key} = uploaded when is_binary(storage_key) <- Map.get(attrs, :coverage) do
@@ -814,6 +814,24 @@ defmodule Tuist.Tests do
         Coverage.enqueue_publish(test, uploaded, shard_index, expected_shards)
       end)
     end
+  end
+
+  # Stores the shard's evidence and returns what its run and test case runs
+  # record of it (`Coverage.Evidence.stored/3`): a failed insert leaves no
+  # test with evidence of its own. Network-trusted runs store none, as
+  # `record_coverage_data/5` stores no coverage for them.
+  defp record_evidence(%{submission_auth: "network_trusted"} = test, attrs, _shard_index),
+    do: Coverage.Evidence.stored(test.project_id, Map.get(attrs, :coverage_evidence), :ok)
+
+  defp record_evidence(test, attrs, shard_index) do
+    evidence = Map.get(attrs, :coverage_evidence)
+
+    result =
+      enrich(test, "coverage evidence", fn ->
+        Coverage.Evidence.record(test, evidence, shard_index, paths: coverage_paths(Map.get(attrs, :coverage)))
+      end)
+
+    Coverage.Evidence.stored(test.project_id, evidence, result)
   end
 
   defp run_test_followups(test, test_case_runs, shard_plan) do
@@ -1053,6 +1071,10 @@ defmodule Tuist.Tests do
           create_new_test(attrs, shard_index, shard_plan)
 
         existing_test ->
+          # Stored before the test case runs, which record what was stored
+          # of it (`record_evidence/3`), as for the first shard.
+          {evidence_status, evidence_states} = record_evidence(existing_test, attrs, shard_index)
+
           # Merged before the test case runs are built, not just before the
           # Test row is rewritten: the runs copy `scheme` and the git fields
           # off this struct, and the shard that first carries parsed metadata
@@ -1062,7 +1084,7 @@ defmodule Tuist.Tests do
             |> merge_shard_metadata(attrs)
             |> Map.put(
               :coverage_evidence_status,
-              Coverage.Evidence.merge_status(existing_test.coverage_evidence_status, attrs.coverage_evidence_status)
+              Coverage.Evidence.merge_status(existing_test.coverage_evidence_status, evidence_status)
             )
 
           # Declared before the shard's coverage is published (`create_new_test/3`).
@@ -1076,7 +1098,7 @@ defmodule Tuist.Tests do
                 test_modules,
                 shard_index,
                 shard_plan,
-                Coverage.Evidence.test_states(project_id, Map.get(attrs, :coverage_evidence)),
+                evidence_states,
                 Map.get(attrs, :run_destinations, [])
               )
             end
