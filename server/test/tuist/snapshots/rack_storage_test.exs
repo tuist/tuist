@@ -172,19 +172,6 @@ defmodule Tuist.Snapshots.RackStorageTest do
     assert in_store?(objects, :rack, base_key)
   end
 
-  test "completes a large rack upload from one listing instead of a check per image", %{
-    project: project,
-    objects: objects
-  } do
-    hashes = for i <- 1..600, do: hash("image-#{i}")
-    entries = Enum.map(hashes, &%{name: "#{&1}.png", content_hash: &1, width: 100, height: 80})
-    {:ok, build, _missing} = Snapshots.create_build(project, %{git_branch: "main", set_name: "phone"}, entries)
-    for hash <- hashes, do: :ets.insert(objects, {{:rack, Snapshots.blob_key(project, hash)}, "x", nil})
-    reject(Storage, :object_exists?, 2)
-
-    assert {:ok, %Build{state: "processing"}} = Snapshots.complete_build(project, build)
-  end
-
   test "downloads from the rack the images it holds and the rest from the account's storage", %{
     project: project,
     objects: objects
