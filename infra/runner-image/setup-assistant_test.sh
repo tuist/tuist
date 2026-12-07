@@ -13,13 +13,31 @@ for ((attempt = 0; attempt < 120; attempt++)); do
     ready_samples=$((ready_samples + 1))
     if [ "$ready_samples" -ge 5 ]; then
       echo 'PASS: runner desktop is ready without Setup Assistant after reboot'
-      exit 0
+      break
     fi
   else
     ready_samples=0
   fi
   sleep 1
 done
+
+if [ "$ready_samples" -ge 5 ]; then
+  # The desktop must also come up without background-item notices: the
+  # agent that delivers them stays disabled, and none survived the build.
+  notifications='/Users/runner/Library/Group Containers/group.com.apple.usernoted/db2/db'
+  if launchctl print-disabled "gui/$runner_uid" | grep -Eq '"com\.apple\.backgroundtaskmanagement\.agent" => (disabled|true)'; then
+    pending=$(sqlite3 -readonly -cmd '.timeout 5000' "$notifications" \
+      "SELECT count(*) FROM record r JOIN app a ON a.app_id = r.app_id WHERE a.identifier = 'com.apple.btmnotificationagent';" 2>/dev/null || echo 0)
+    if [ "$pending" = 0 ]; then
+      echo 'PASS: no background-item notifications on the runner desktop'
+      exit 0
+    fi
+    echo "$pending background-item notifications are on the runner desktop" >&2
+  else
+    echo 'The background-item notification agent is not disabled for runner' >&2
+  fi
+  exit 1
+fi
 
 echo 'Runner desktop did not become ready without Setup Assistant within 120 seconds' >&2
 echo "Console owner: $(stat -f %Su /dev/console)"
