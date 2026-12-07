@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -49,6 +50,10 @@ type fakeControl struct {
 	approve bool
 	mu      sync.Mutex
 	added   map[string]bool
+	// mac answers connect as a macOS sandbox: through the relay to the
+	// guest's sshd, with the session key the gateway sent.
+	mac        bool
+	sessionKey string
 }
 
 func (f *fakeControl) knows(key string) bool {
@@ -104,6 +109,12 @@ func (f *fakeControl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		"add_key":      map[string]string{"name": "desk", "fingerprint": "SHA256:new"},
 		"remove_key":   map[string]string{"name": "laptop", "fingerprint": "SHA256:abc"},
 		"connect":      connection{Kind: "pty", RelayHost: host, RelayPort: portNumber, Ticket: "ticket-1", Sandbox: linux},
+	}
+	if body["operation"] == "connect" && f.mac {
+		f.mu.Lock()
+		f.sessionKey = body["session_public_key"]
+		f.mu.Unlock()
+		answers["connect"] = connection{Kind: "ssh", RelayHost: host, RelayPort: portNumber, Ticket: "ticket-1", Sandbox: sandbox{ID: linux.ID, Account: "marek", Platform: "macos", State: "paused"}}
 	}
 	switch body["operation"] {
 	case "resolve":
@@ -432,5 +443,92 @@ func TestLostAccessEndsAnOpenSession(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the session outlived the member's access")
+	}
+}
+
+// fakeMacGuest plays a Mac host's port relay and the guest's sshd behind it:
+// it takes the ticket line, then signs in only `admin` with the session key
+// the control call received, and runs exec requests ("exit N" exits N).
+func fakeMacGuest(t *testing.T, control *fakeControl) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	config := &ssh.ServerConfig{PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+		control.mu.Lock()
+		defer control.mu.Unlock()
+		if meta.User() == "admin" && control.sessionKey != "" && keyLine(key) == control.sessionKey {
+			return nil, nil
+		}
+		return nil, errors.New("not the session key")
+	}}
+	config.AddHostKey(newSigner(t))
+	go func() {
+		for {
+			raw, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer raw.Close()
+				reader := bufio.NewReader(raw)
+				if line, err := reader.ReadString('\n'); err != nil || line != "tuist-port-ticket ticket-1\n" {
+					return
+				}
+				conn, chans, reqs, err := ssh.NewServerConn(&bufferedConn{Conn: raw, r: reader}, config)
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				go ssh.DiscardRequests(reqs)
+				for next := range chans {
+					channel, requests, err := next.Accept()
+					if err != nil {
+						return
+					}
+					go func() {
+						defer channel.Close()
+						for req := range requests {
+							if req.Type != "exec" {
+								_ = req.Reply(req.Type == "pty-req", nil)
+								continue
+							}
+							var payload struct{ Command string }
+							_ = ssh.Unmarshal(req.Payload, &payload)
+							_ = req.Reply(true, nil)
+							fmt.Fprintf(channel, "guest ran %q as admin\n", payload.Command)
+							code, _ := strconv.Atoi(strings.TrimPrefix(payload.Command, "exit "))
+							_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(code)}))
+							return
+						}
+					}()
+				}
+			}()
+		}
+	}()
+	return listener.Addr().String()
+}
+
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+func TestMacOSSandboxRunsThroughTheGuestSSHD(t *testing.T) {
+	member := newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), mac: true}
+	control.relay = fakeMacGuest(t, control)
+	addr := startGateway(t, control, time.Minute)
+
+	// The gateway opens the relay with the ticket, signs in to the guest's
+	// sshd as admin with the key it sent to connect, and returns the
+	// command's exit code as the session's.
+	out, code := run(t, dial(t, addr, "abcd", member), "exit 3", "")
+	if code != 3 || !strings.Contains(out, `guest ran "exit 3" as admin`) {
+		t.Fatalf("code %d, output %q", code, out)
 	}
 }
