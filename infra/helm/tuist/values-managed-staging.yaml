@@ -22,6 +22,29 @@ sandboxPorts:
     certificateIssuer: letsencrypt-cloudflare
     originHostname: ports-origin-staging.tuist.dev
 
+# `ssh staging.tuist.run` (infra/sandbox-ssh). The Service's Hetzner load
+# balancer publishes ssh-origin-staging.tuist.dev through external-dns, and
+# staging.tuist.run is a hand-made CNAME to it in the tuist.run zone, like
+# *.ports.staging. The host key comes from SANDBOX_SSH_HOST_KEY/private-key in
+# this env's vault.
+sandboxSsh:
+  enabled: true
+  host: staging.tuist.run
+  nodeSelector:
+    node.cluster.x-k8s.io/pool: general
+  hostKeySecretName: tuist-sandbox-ssh-host-key
+  hostKeyExternalSecret:
+    enabled: true
+  proxyProtocol: true
+  service:
+    annotations:
+      load-balancer.hetzner.cloud/name: tuist-staging-sandbox-ssh
+      load-balancer.hetzner.cloud/location: fsn1
+      load-balancer.hetzner.cloud/node-selector: topology.kubernetes.io/region=fsn1
+      load-balancer.hetzner.cloud/uses-proxyprotocol: "true"
+      external-dns.alpha.kubernetes.io/hostname: ssh-origin-staging.tuist.dev
+      external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+
 dataNetworkPolicy:
   # Staging first, then canary and production once Hubble shows no drops.
   enabled: true
