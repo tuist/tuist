@@ -862,6 +862,60 @@ func TestRestorePreparesItsImageOutsideTheGate(t *testing.T) {
 	}
 }
 
+// A restore pulling its archived image is listed as creating, or the server
+// abandons it 150 seconds in (2026-12-07). The same create sent again after
+// a reconnect waits on that pull rather than starting a second one.
+func TestRestorePullingItsImageIsReportedAndPulledOnce(t *testing.T) {
+	m, runtime, _, a := harness(t)
+	a.TemplateTag = "ghcr.io/tuist/tuist-runner@sha256:" + strings.Repeat("b", 64)
+	a.FromArchive = &protocol.ArchiveSource{URL: "https://store/archive?sig=1", Bytes: 1024, SHA256: "abc"}
+	started, release := make(chan struct{}), make(chan struct{})
+	pulls := 0
+	runtime.prepare = func(string, string) error {
+		pulls++
+		close(started)
+		<-release
+		return nil
+	}
+	first := make(chan error, 1)
+	go func() { first <- m.Create(t.Context(), a) }()
+	<-started
+
+	listed := m.Snapshot()
+	if len(listed) != 1 || listed[0].ID != a.SandboxID || listed[0].State != "creating" {
+		t.Fatalf("restore pulling its image not reported: %+v", listed)
+	}
+
+	resent := a
+	resent.FromArchive = &protocol.ArchiveSource{URL: "https://store/archive?sig=2", Bytes: 1024, SHA256: "abc"}
+	second := make(chan error, 1)
+	go func() { second <- m.Create(t.Context(), resent) }()
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatalf("resent create: %v", err)
+	}
+	if pulls != 1 || runtime.creates != 1 {
+		t.Fatalf("pulls %d, creates %d", pulls, runtime.creates)
+	}
+	if listed := m.Snapshot(); len(listed) != 1 || listed[0].State != "running" {
+		t.Fatalf("after the restore: %+v", listed)
+	}
+
+	// A failed pull leaves nothing listed.
+	other := a
+	other.SandboxID = uuid.NewString()
+	runtime.prepare = func(string, string) error { return ErrCapacity }
+	if err := m.Create(t.Context(), other); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("failed pull: %v", err)
+	}
+	if listed := m.Snapshot(); len(listed) != 1 {
+		t.Fatalf("failed restore still listed: %+v", listed)
+	}
+}
+
 // A disk snapshot needs a pause that synced the guest's disks and no resume
 // since. Saving evicts a resident VM first, which gives its slot back.
 func TestSaveDisksRequiresSyncedPauseAndEvictsFirst(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -179,6 +180,11 @@ type Manager struct {
 
 	cpuMu sync.Mutex
 	cpu   map[string]cpuReading
+
+	// preparing holds restores whose archived image is being pulled, before
+	// the gated create records them (prepareRestore).
+	preparingMu sync.Mutex
+	preparing   map[string]*preparation
 
 	// PortRelay is the host:port the server dials with a port ticket
 	// (ports.go); empty disables port forwarding.
@@ -384,6 +390,57 @@ type restorePreparer interface {
 	PrepareRestore(ctx context.Context, template, tag string) error
 }
 
+// A restore pulling its archived image. Reports list it as creating: the
+// server gives up on a creating sandbox its host has not listed for 150
+// seconds (`reconcile_missing`), and a pull of an earlier image takes 10 to
+// 30 minutes. On 2026-12-07 two restores on ber1 b11 and larch a03 were
+// abandoned 152 and 154 seconds into their pulls. It is not journaled: it
+// reserves nothing, and a host that restarts mid-pull has nothing to keep.
+type preparation struct {
+	info protocol.SandboxInfo
+	done chan struct{}
+	err  error
+}
+
+// prepareRestore pulls a restore's archived image once per sandbox. The
+// server sends the same create again when the host's connection drops,
+// and that create waits on the pull in flight instead of starting another.
+// owner reports whether this create started the pull, and so ends it with
+// donePreparing once the gated create has recorded the sandbox or failed.
+func (m *Manager) prepareRestore(ctx context.Context, p restorePreparer, a protocol.CreateArgs) (owner bool, err error) {
+	m.preparingMu.Lock()
+	if prep := m.preparing[a.SandboxID]; prep != nil {
+		m.preparingMu.Unlock()
+		select {
+		case <-prep.done:
+			return false, prep.err
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	// Resident as a journaled create in flight reports itself (Info), so the
+	// server's row keeps what it had while the pull runs.
+	prep := &preparation{done: make(chan struct{}), info: protocol.SandboxInfo{ID: a.SandboxID, State: "creating", Resident: true, Template: a.Template,
+		TemplateTag: a.TemplateTag, VCPUs: a.VCPUs, MemoryMB: a.MemoryMB, WorkspaceGB: a.WorkspaceGB, Hostname: a.Hostname, CreatedAt: time.Now().UTC()}}
+	if m.preparing == nil {
+		m.preparing = map[string]*preparation{}
+	}
+	m.preparing[a.SandboxID] = prep
+	m.preparingMu.Unlock()
+
+	started := time.Now()
+	prep.err = p.PrepareRestore(ctx, a.Template, a.TemplateTag)
+	slog.Info("macOS restore image prepared", "sandbox_id", a.SandboxID, "template", a.Template, "image", a.TemplateTag, "pull_ms", time.Since(started).Milliseconds(), "error", prep.err)
+	close(prep.done)
+	return true, prep.err
+}
+
+func (m *Manager) donePreparing(id string) {
+	m.preparingMu.Lock()
+	delete(m.preparing, id)
+	m.preparingMu.Unlock()
+}
+
 func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 	// A restore of an archive made on an earlier image first pulls that image,
 	// which took 23 minutes on ber1 b03 on 2026-12-02. CI launches need the
@@ -392,9 +449,10 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 	// Its time is logged apart from the restore's own (`download_ms`), which
 	// starts after it, so a slow restore shows whether it waited on the pull.
 	if p, ok := m.Runtime.(restorePreparer); ok && a.FromArchive != nil {
-		started := time.Now()
-		err := p.PrepareRestore(ctx, a.Template, a.TemplateTag)
-		slog.Info("macOS restore image prepared", "sandbox_id", a.SandboxID, "template", a.Template, "image", a.TemplateTag, "pull_ms", time.Since(started).Milliseconds(), "error", err)
+		owner, err := m.prepareRestore(ctx, p, a)
+		if owner {
+			defer m.donePreparing(a.SandboxID)
+		}
 		if err != nil {
 			return err
 		}
@@ -774,6 +832,14 @@ func (m *Manager) Snapshot() []protocol.SandboxInfo {
 	if snapshot := m.published.Load(); snapshot != nil {
 		out = append(out, snapshot.([]protocol.SandboxInfo)...)
 	}
+	// A restore still pulling its image, until its record is published.
+	m.preparingMu.Lock()
+	for id, prep := range m.preparing {
+		if !slices.ContainsFunc(out, func(s protocol.SandboxInfo) bool { return s.ID == id }) {
+			out = append(out, prep.info)
+		}
+	}
+	m.preparingMu.Unlock()
 	m.cpuMu.Lock()
 	defer m.cpuMu.Unlock()
 	for i := range out {
