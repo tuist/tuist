@@ -238,9 +238,11 @@ redirects, and the result file gets the archive's SHA-256 and sizes.
 `sandbox-image.yml` publishes the `imagebuild` target as `<tag>-imagebuild`;
 the server (`Tuist.Images.Builds`) runs it as a non-root Kata Job in
 `tuist-image-builds` only when `accountImages.builderImage` pins it by
-digest. sandboxd installs a converted artifact as an `img-` template with
-`install_template`'s `artifact` (`ACCOUNT_IMAGES`), but no server path sends
-it yet; `validation/validate-account-image.sh` boots one by hand on staging.
+digest. sandboxd installs a converted artifact as template `img-<sha256>`
+with `install_template`'s `artifact` (`ACCOUNT_IMAGES`); the server sends it
+before a create of that template (`Tuist.Sandboxes`, account-checked by
+`Tuist.Images.runnable/2`), and `validation/validate-account-image.sh` boots
+one by hand on staging.
 
 Releases use the builder. `sandbox-image.yml` runs `scripts/imagebuild.sh`
 (OCI layout of the guest, then sbx-imagebuild) for both templates and builds

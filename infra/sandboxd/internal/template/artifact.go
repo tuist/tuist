@@ -18,7 +18,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tuist/tuist/infra/sandboxd/internal/safepath"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
 )
 
@@ -47,19 +46,21 @@ type Artifact struct {
 }
 
 // EnsureArtifact installs name/tag from an account image artifact unless the
-// node has it, sharing one install among concurrent callers. The tag is the
-// first 12 hex digits of the artifact's SHA-256, so a tag names one artifact.
+// node has it, sharing one install among concurrent callers. The name is
+// AccountImagePrefix and the artifact's SHA-256, and the tag that SHA-256's
+// first 12 hex digits: a node that already holds the name holds those bytes,
+// whichever account asked for them first.
 // The rootfs is grown to rootfsBytes and boots with boot's kernel, initramfs
 // and tools drive, whose guest binaries bind over the image's own copies.
 func (i *Installer) EnsureArtifact(ctx context.Context, name, tag string, artifact Artifact, boot Template, rootfsBytes int64) (Template, bool, error) {
 	if !i.AccountImages {
 		return Template{}, false, errors.New("this node does not install account images")
 	}
-	if _, err := safepath.Segment(name); err != nil || !strings.HasPrefix(name, AccountImagePrefix) || len(name) == len(AccountImagePrefix) {
-		return Template{}, false, fmt.Errorf("account image template %q must be a single path segment starting with %q", name, AccountImagePrefix)
-	}
 	if !sha256Hex.MatchString(artifact.SHA256) {
 		return Template{}, false, errors.New("artifact sha256 must be 64 lowercase hex digits")
+	}
+	if name != AccountImagePrefix+artifact.SHA256 {
+		return Template{}, false, fmt.Errorf("account image template %q must be %q and the artifact's sha256", name, AccountImagePrefix)
 	}
 	if tag != artifact.SHA256[:12] {
 		return Template{}, false, fmt.Errorf("account image tag %q must be the artifact's sha256 prefix %q", tag, artifact.SHA256[:12])

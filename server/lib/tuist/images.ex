@@ -4,9 +4,9 @@ defmodule Tuist.Images do
 
   Sources are immutable and digest-pinned. Registration validates the reference,
   not its availability, anonymous pull access, architecture or guest contract.
-  Nothing fetches or executes an image here, and registered images cannot yet be
-  selected by a runner or sandbox. Callers authorize the account before entering
-  this context; every lookup and deletion also scopes by that account.
+  Nothing fetches or executes an image here. A converted image can be selected
+  as a Linux sandbox's template (`sandbox_template/1`), not yet by a runner.
+  Callers authorize the account before entering this context; every lookup and deletion also scopes by that account.
   """
 
   import Ecto.Query
@@ -18,7 +18,51 @@ defmodule Tuist.Images do
 
   @max_per_account 20
 
+  # A converted image runs as sandbox template `img-<artifact sha256>`, which
+  # sandboxd installs under no other name, so a template holds the same bytes
+  # on every node whichever account installed it first.
+  @sandbox_template_prefix "img-"
+  # Grown sparse on the node, like the `ci` template's rootfs. The builder
+  # caps an image's content at 8 GiB.
+  @sandbox_rootfs_bytes 16 * 1024 * 1024 * 1024
+
   def max_per_account, do: @max_per_account
+
+  def sandbox_rootfs_bytes, do: @sandbox_rootfs_bytes
+
+  @doc "Whether `template` names a converted account image."
+  def sandbox_template?(template) when is_binary(template), do: String.starts_with?(template, @sandbox_template_prefix)
+  def sandbox_template?(_template), do: false
+
+  @doc "The sandbox template a converted image runs as; `nil` before it converted or once it expired."
+  def sandbox_template(%Image{state: "converted", artifact: %{"sha256" => sha256}}) when is_binary(sha256),
+    do: @sandbox_template_prefix <> sha256
+
+  def sandbox_template(%Image{}), do: nil
+
+  @doc """
+  The account's converted image whose artifact `template` names. Other
+  accounts' images never match, though a node may hold the same template.
+  """
+  def runnable(%Account{id: account_id}, @sandbox_template_prefix <> sha256) do
+    if Regex.match?(~r/\A[0-9a-f]{64}\z/, sha256) do
+      query =
+        from i in Image,
+          where:
+            i.account_id == ^account_id and i.state == "converted" and
+              fragment("?->>'sha256'", i.artifact) == ^sha256,
+          limit: 1
+
+      case Repo.one(query) do
+        %Image{} = image -> {:ok, image}
+        nil -> {:error, :not_found}
+      end
+    else
+      {:error, :not_found}
+    end
+  end
+
+  def runnable(_account, _template), do: {:error, :not_found}
 
   def list(%Account{id: account_id}) do
     Repo.all(from i in Image, where: i.account_id == ^account_id, order_by: i.name)

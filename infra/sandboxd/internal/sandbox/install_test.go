@@ -49,8 +49,8 @@ func TestInstallTemplateFromArtifactBootsWithTheDefaultKernel(t *testing.T) {
 	}
 
 	for name, args := range map[string]protocol.InstallTemplateArgs{
-		"neither image nor artifact": {Name: "img-a", Tag: digest[:12]},
-		"both": {Name: "img-a", Tag: digest[:12], Image: "ghcr.io/x/y:t",
+		"neither image nor artifact": {Name: "img-" + digest, Tag: digest[:12]},
+		"both": {Name: "img-" + digest, Tag: digest[:12], Image: "ghcr.io/x/y:t",
 			Artifact: &protocol.TemplateArtifact{URL: srv.URL + "/a", SHA256: digest}},
 	} {
 		if _, err := h.m.InstallTemplate(context.Background(), args); err == nil {
@@ -59,13 +59,13 @@ func TestInstallTemplateFromArtifactBootsWithTheDefaultKernel(t *testing.T) {
 	}
 
 	res, err := h.m.InstallTemplate(context.Background(), protocol.InstallTemplateArgs{
-		Name: "img-a", Tag: digest[:12], RootfsBytes: 1 << 20,
+		Name: "img-" + digest, Tag: digest[:12], RootfsBytes: 1 << 20,
 		Artifact: &protocol.TemplateArtifact{URL: srv.URL + "/a?X-Amz-Signature=x", SHA256: digest},
 	})
 	if err != nil || !res.Installed || res.RootfsBytes != 1<<20 {
 		t.Fatalf("InstallTemplate = %+v, %v", res, err)
 	}
-	if _, err := h.m.Create(context.Background(), protocol.CreateArgs{SandboxID: testID, Template: "img-a", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10}); err != nil {
+	if _, err := h.m.Create(context.Background(), protocol.CreateArgs{SandboxID: testID, Template: "img-" + digest, VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 10}); err != nil {
 		t.Fatalf("create from the installed account image: %v", err)
 	}
 	kernel, err := os.ReadFile(filepath.Join(h.jailBase, "firecracker", testID, "root", strings.TrimPrefix(firecracker.KernelPath, "/")))

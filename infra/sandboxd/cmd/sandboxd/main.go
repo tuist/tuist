@@ -697,6 +697,7 @@ func main() {
 					CacheDriveInTemplate:   cacheDriveInTemplate,
 					CacheGrantsFromArchive: cacheImages != nil,
 					InstallableTemplates:   installable(),
+					AccountImages:          accountImages,
 					DefaultTemplate:        templateName,
 					DefaultTemplateTag:     manager.DefaultTemplateTag(),
 					DaemonVersion:          version, FirecrackerVersion: fcVersion, Capacity: hostinfo.Capacity(), Elastic: elastic, Disk: disk,

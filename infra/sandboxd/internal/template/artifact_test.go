@@ -78,7 +78,7 @@ func TestEnsureArtifactInstallsRootfsWithBootFiles(t *testing.T) {
 	boot := bootTemplate(t, in)
 	art := Artifact{URL: srv.URL + "/a.tar.gz" + artifactQuery, SHA256: sum}
 
-	tmpl, installed, err := in.EnsureArtifact(context.Background(), "img-1", sum[:12], art, boot, 1<<20)
+	tmpl, installed, err := in.EnsureArtifact(context.Background(), "img-"+sum, sum[:12], art, boot, 1<<20)
 	if err != nil || !installed {
 		t.Fatalf("EnsureArtifact: installed=%v err=%v", installed, err)
 	}
@@ -104,13 +104,13 @@ func TestEnsureArtifactInstallsRootfsWithBootFiles(t *testing.T) {
 		meta["rootfs_bytes"] != float64(1<<20) {
 		t.Fatalf("metadata = %s (%v)", raw, err)
 	}
-	if tag, _ := in.Store.CurrentTag("img-1"); tag != sum[:12] {
+	if tag, _ := in.Store.CurrentTag("img-" + sum); tag != sum[:12] {
 		t.Fatalf("current = %q", tag)
 	}
 	if entries, _ := os.ReadDir(in.StagingDir); len(entries) != 0 {
 		t.Fatalf("staging left %d entries", len(entries))
 	}
-	if _, installed, err := in.EnsureArtifact(context.Background(), "img-1", sum[:12], art, boot, 1<<20); err != nil || installed || gets.Load() != 1 {
+	if _, installed, err := in.EnsureArtifact(context.Background(), "img-"+sum, sum[:12], art, boot, 1<<20); err != nil || installed || gets.Load() != 1 {
 		t.Fatalf("second EnsureArtifact: installed=%v err=%v downloads=%d", installed, err, gets.Load())
 	}
 }
@@ -143,7 +143,7 @@ func TestEnsureArtifactRefusesBadDownloads(t *testing.T) {
 			if p == "" {
 				p = "/a.tar.gz"
 			}
-			_, _, err := in.EnsureArtifact(context.Background(), "img-1", sum[:12],
+			_, _, err := in.EnsureArtifact(context.Background(), "img-"+sum, sum[:12],
 				Artifact{URL: srv.URL + p + artifactQuery, SHA256: sum}, bootTemplate(t, in), 1<<20)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("err = %v, want %q", err, c.want)
@@ -151,10 +151,10 @@ func TestEnsureArtifactRefusesBadDownloads(t *testing.T) {
 			if strings.Contains(err.Error(), "s3cr3t") {
 				t.Fatalf("error repeats the presigned URL: %v", err)
 			}
-			if _, err := in.Store.Get("img-1", sum[:12]); err == nil {
+			if _, err := in.Store.Get("img-"+sum, sum[:12]); err == nil {
 				t.Fatal("a failed install left the tag")
 			}
-			if tag, _ := in.Store.CurrentTag("img-1"); tag != "" {
+			if tag, _ := in.Store.CurrentTag("img-" + sum); tag != "" {
 				t.Fatalf("a failed install named current %q", tag)
 			}
 		})
@@ -172,24 +172,28 @@ func TestEnsureArtifactRefusesBadArgs(t *testing.T) {
 			_, _, err := in.EnsureArtifact(context.Background(), "ci", sum[:12], art, boot, 0)
 			return err
 		},
+		"another artifact's name": func() error {
+			_, _, err := in.EnsureArtifact(context.Background(), "img-"+strings.Repeat("cd", 32), sum[:12], art, boot, 0)
+			return err
+		},
 		"bare prefix": func() error {
 			_, _, err := in.EnsureArtifact(context.Background(), "img-", sum[:12], art, boot, 0)
 			return err
 		},
 		"tag not the digest": func() error {
-			_, _, err := in.EnsureArtifact(context.Background(), "img-1", "ababababab00", art, boot, 0)
+			_, _, err := in.EnsureArtifact(context.Background(), "img-"+sum, "ababababab00", art, boot, 0)
 			return err
 		},
 		"uppercase digest": func() error {
-			_, _, err := in.EnsureArtifact(context.Background(), "img-1", strings.ToUpper(sum[:12]), Artifact{URL: art.URL, SHA256: strings.ToUpper(sum)}, boot, 0)
+			_, _, err := in.EnsureArtifact(context.Background(), "img-"+sum, strings.ToUpper(sum[:12]), Artifact{URL: art.URL, SHA256: strings.ToUpper(sum)}, boot, 0)
 			return err
 		},
 		"other scheme": func() error {
-			_, _, err := in.EnsureArtifact(context.Background(), "img-1", sum[:12], Artifact{URL: "file:///etc/passwd", SHA256: sum}, boot, 0)
+			_, _, err := in.EnsureArtifact(context.Background(), "img-"+sum, sum[:12], Artifact{URL: "file:///etc/passwd", SHA256: sum}, boot, 0)
 			return err
 		},
 		"boot without kernel": func() error {
-			_, _, err := in.EnsureArtifact(context.Background(), "img-1", sum[:12], art, Template{Name: "default", Tag: "x", Dir: t.TempDir()}, 0)
+			_, _, err := in.EnsureArtifact(context.Background(), "img-"+sum, sum[:12], art, Template{Name: "default", Tag: "x", Dir: t.TempDir()}, 0)
 			return err
 		},
 	} {
@@ -198,7 +202,7 @@ func TestEnsureArtifactRefusesBadArgs(t *testing.T) {
 		}
 	}
 	in.AccountImages = false
-	if _, _, err := in.EnsureArtifact(context.Background(), "img-1", sum[:12], art, boot, 0); err == nil {
+	if _, _, err := in.EnsureArtifact(context.Background(), "img-"+sum, sum[:12], art, boot, 0); err == nil {
 		t.Error("installed without AccountImages")
 	}
 	if gets.Load() != 0 {

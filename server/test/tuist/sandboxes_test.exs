@@ -252,6 +252,52 @@ defmodule Tuist.SandboxesTest do
       assert wait_ms < 1_000
     end
 
+    test "installs the account's converted image from its artifact before booting it" do
+      account = account_fixture()
+      sha256 = String.duplicate("c3", 32)
+      template = "img-" <> sha256
+      key = "images/#{account.id}/artifact.tar.gz"
+
+      Repo.insert!(%Tuist.Images.Image{
+        account_id: account.id,
+        name: "ubuntu",
+        source: "docker.io/library/ubuntu@sha256:#{String.duplicate("a1", 32)}",
+        state: "converted",
+        artifact: %{"sha256" => sha256, "key" => key}
+      })
+
+      expect(Capacity, :place, fn %{template: ^template} -> {:ok, "node-a"} end)
+      expect(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{name: "node-a", templates: [], account_images: true}} end)
+
+      expect(Storage, :generate_download_url, fn ^key, %{id: account_id}, opts ->
+        assert account_id == account.id
+        assert opts[:expires_in] == 1800
+        "https://storage.example/artifact"
+      end)
+
+      expect(Nodes, :call, fn "node-a", "install_template", install, _opts ->
+        assert install == %{
+                 name: template,
+                 tag: binary_part(sha256, 0, 12),
+                 artifact: %{url: "https://storage.example/artifact", sha256: sha256},
+                 rootfs_bytes: 16 * 1024 * 1024 * 1024
+               }
+
+        {:ok, %{"install_ms" => 20_000}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{template: ^template}, _opts ->
+        {:ok, %{"boot_ms" => 90, "template_tag" => binary_part(sha256, 0, 12)}}
+      end)
+
+      assert {:ok, %Sandbox{state: :running, template: ^template}} =
+               Sandboxes.create_sandbox(account, %{template: template})
+
+      # Another account cannot boot the same bytes, though a node holds them.
+      reject(&Capacity.place/1)
+      assert {:error, :image_not_runnable} = Sandboxes.create_sandbox(account_fixture(), %{template: template})
+    end
+
     test "boots a Linux sandbox at the burst ceiling and sends its request" do
       account = account_fixture()
       expect(Capacity, :place, 2, fn _sandbox -> {:ok, "node-a"} end)

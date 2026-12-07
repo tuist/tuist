@@ -29,6 +29,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `delete`, `exec`, `start_worker`). `handle_node_event/2` and
   `reconcile_node_report/2` absorb what the node reports back. The
   agent-session functions are delegated to `Tuist.Sandboxes.AgentSessions`.
+  A Linux create of template `img-<sha256>` boots an account image: only
+  the account whose converted image's artifact has that digest may create it
+  (`Tuist.Images.runnable/2`, else `image_not_runnable`), on nodes that report
+  `account_images`. A node that does not hold the template gets
+  `install_template` with the artifact's 30-minute presigned URL first,
+  outside the create deadline; the template name never carries the URL, so
+  every account converting the same bytes shares one installed template.
 - `Tuist.Sandboxes.AgentSessions`: starts Managed Agents sessions on an
   account's environment with the environment's credential
   (`start_agent_session/3`), and follows them (`refresh_agent_session/1`,

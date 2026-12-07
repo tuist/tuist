@@ -319,8 +319,9 @@ memory image until they cold boot.
 - `install_template {name, tag, artifact: {url, sha256}, rootfs_bytes}`
   (`ACCOUNT_IMAGES`, `internal/template/artifact.go`): install a converted
   account image (`Tuist.Images.Builds`' tar.gz of `rootfs.ext4` and
-  `metadata.json`) instead of a template image. The name must start with
-  `img-` and the tag must be the artifact's SHA-256 prefix (12 hex digits).
+  `metadata.json`) instead of a template image. The name must be `img-` and
+  the artifact's SHA-256, and the tag that SHA-256's first 12 hex digits, so a
+  name holds the same bytes on every node whichever account installed it.
   The presigned URL must be HTTPS. Redirects are not followed, the URL is never
   logged or put in an error, the archive may hold only those two regular files,
   and nothing is placed unless the whole download matches the SHA-256. The
@@ -328,8 +329,9 @@ memory image until they cold boot.
   template's current tag (`boot_template`, `boot_tag` and `artifact_sha256`
   in the installed `metadata.json`), so the guest runs the node's binaries
   over the image's rootfs. The rootfs is then grown, placed and named current
-  like an image install. The admin API exposes the op as `POST
-  /v1/templates/{name}/{tag}/install`. No server path sends it yet.
+  like an image install. Hello's `account_images` says the daemon takes
+  artifacts. The admin API exposes the op as `POST
+  /v1/templates/{name}/{tag}/install`.
 - `delete {sandbox_id}`: kill the VM if running, tear down the netns, remove
   the jail dir. Deleting an id the node does not hold succeeds and removes
   whatever is left on disk under it.
@@ -971,7 +973,7 @@ initrd and tools drive of the builder's template tag, then builds, creates,
 checks the guest contract (and, unless `EXPECT_TOOLS_DRIVE=0`, that the guest
 binaries are bound read-only from the tools drive), pauses, resumes and
 removes it (`INSTALL_VIA=daemon` installs through the daemon's
-`install_template` artifact path instead, as an `img-` template);
+`install_template` artifact path instead, as `img-<sha256>`);
 `managed-agents-smoke.sh` runs a two-turn Managed Agents session across a
 pause and resume on a connected environment; `managed-agents-chat.sh` is an
 interactive terminal session on the same path. `validate-cache-drive.sh`

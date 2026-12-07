@@ -484,6 +484,11 @@ defmodule Tuist.Sandboxes.Query do
       {:bad_request, "invalid_parameters",
        "Invalid identifier, pagination, filter, sorting or time range. Use an ordered range of at most 90 days ending no later than now."}
 
+  defp describe(:image_not_runnable),
+    do:
+      {:unprocessable_entity, "image_not_runnable",
+       "The template names no converted image of the account. Use the `sandbox_template` of one of its images whose state is converted; build it again once its conversion expired."}
+
   defp describe(:no_node), do: {:service_unavailable, "no_node", "No sandbox node with the template ready is connected."}
 
   defp describe(:sandbox_concurrency_limit),

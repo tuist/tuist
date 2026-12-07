@@ -15,6 +15,7 @@ defmodule Tuist.Sandboxes do
 
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.User
+  alias Tuist.Images
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Repo
@@ -43,6 +44,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.Workers.PauseIdleOrbWorker
   alias Tuist.Sandboxes.Workers.PauseSandboxWorker
   alias Tuist.Sandboxes.Xcode
+  alias Tuist.Storage
   alias Tuist.Tasks
 
   require Logger
@@ -784,6 +786,15 @@ defmodule Tuist.Sandboxes do
   # `os_version` there.
   defp boot_template(_account, attrs, snapshot) when not is_nil(snapshot), do: {:ok, attrs}
 
+  # A converted account image (`img-<artifact sha256>`) boots only for the
+  # account that converted it, while the conversion has not expired.
+  defp boot_template(account, %{template: "img-" <> _ = template} = attrs, _snapshot) do
+    case Images.runnable(account, template) do
+      {:ok, _image} -> {:ok, attrs}
+      {:error, :not_found} -> {:error, :image_not_runnable}
+    end
+  end
+
   defp boot_template(account, %{template: template} = attrs, _snapshot) when is_binary(template) do
     os_version = if Map.get(attrs, :platform) in [:darwin, "darwin"], do: Map.get(attrs, :os_version)
 
@@ -1097,7 +1108,7 @@ defmodule Tuist.Sandboxes do
         else: Capacity.place(sandbox, fn _node -> true end, prefer: prefer)
 
     with {:ok, node_name} <- placed,
-         :ok <- install_template(node_name, sandbox.template),
+         :ok <- install_template(node_name, sandbox),
          sandbox = Repo.reload!(sandbox),
          {:ok, data} <- node_call(%{sandbox | node_name: node_name}, "create", args, timeout: @create_timeout) do
       {:ok, node_name, data}
@@ -1564,9 +1575,9 @@ defmodule Tuist.Sandboxes do
   # A template the node installs on demand (the `ci` template without its
   # installer DaemonSet) is installed before the create, outside its
   # deadline: pulling the `ci` image took 140 s on staging.
-  defp install_template(node_name, template) do
+  defp install_template(node_name, %Sandbox{template: template} = sandbox) do
     with {:ok, _pid, node} <- Nodes.lookup(node_name),
-         %{} = install <- Capacity.installable_template(node, template) do
+         %{} = install <- install_args(node, sandbox) do
       started = System.monotonic_time(:millisecond)
 
       case Nodes.call(node_name, "install_template", install, timeout: @install_template_timeout) do
@@ -1593,7 +1604,33 @@ defmodule Tuist.Sandboxes do
           error
       end
     else
+      {:error, :image_not_runnable} = error -> error
       _holds_it_or_disconnected -> :ok
+    end
+  end
+
+  # A converted account image the node does not hold yet comes from its
+  # artifact through a presigned URL, which only the node sees: the logs name
+  # the tag, a prefix of the artifact's digest.
+  defp install_args(node, %Sandbox{template: template, account_id: account_id}) do
+    if Images.sandbox_template?(template) do
+      account = Repo.get(Account, account_id)
+
+      with false <- Capacity.holds_template?(node, template),
+           %Account{} <- account,
+           {:ok, %{artifact: %{"key" => key, "sha256" => sha256}}} <- Images.runnable(account, template) do
+        %{
+          name: template,
+          tag: binary_part(sha256, 0, 12),
+          artifact: %{url: Storage.generate_download_url(key, account, expires_in: 1800), sha256: sha256},
+          rootfs_bytes: Images.sandbox_rootfs_bytes()
+        }
+      else
+        true -> nil
+        _expired_or_gone -> {:error, :image_not_runnable}
+      end
+    else
+      Capacity.installable_template(node, template)
     end
   end
 

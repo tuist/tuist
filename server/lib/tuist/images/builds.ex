@@ -2,7 +2,8 @@ defmodule Tuist.Images.Builds do
   @moduledoc """
   Durable, bounded conversion of an account's public OCI image. Kubernetes owns
   execution; Oban observes one stable Job name after retries or replica failure.
-  Converted artifacts expire after seven days and are not runtime-ready images.
+  Converted artifacts expire after seven days; until then a Linux sandbox boots
+  one as `img-<sha256>` (`Tuist.Images.sandbox_template/1`).
   No network operation runs under an account or image database lock.
   """
   use Oban.Worker, queue: :default, max_attempts: 20

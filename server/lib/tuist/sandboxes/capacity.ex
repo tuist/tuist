@@ -64,6 +64,7 @@ defmodule Tuist.Sandboxes.Capacity do
   import Ecto.Query
 
   alias Tuist.Environment
+  alias Tuist.Images
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Repo
@@ -669,6 +670,9 @@ defmodule Tuist.Sandboxes.Capacity do
 
     installable = for %{name: ^template, rootfs_bytes: size} <- Map.get(node, :installable_templates, []), do: size
 
+    installable =
+      if Images.sandbox_template?(template), do: [Images.sandbox_rootfs_bytes() | installable], else: installable
+
     case for({^template, size} <- sizes, do: size) ++ installable do
       [] -> sizes |> Enum.map(&elem(&1, 1)) |> Enum.max(fn -> 0 end)
       matching -> Enum.max(matching)
@@ -1195,9 +1199,16 @@ defmodule Tuist.Sandboxes.Capacity do
 
   # A node that installs the template on demand counts as ready: the
   # create installs it first (`installable_template/2`).
+  # A converted account image (`img-<sha256>`) is ready on every node that
+  # installs account images (`Tuist.Images.runnable/2` authorized the
+  # account); the create installs it first unless the node holds it.
   defp template_ready?(node, template) do
-    installed?(node, template) or installable_template(node, template) != nil
+    installed?(node, template) or installable_template(node, template) != nil or
+      (Images.sandbox_template?(template) and Map.get(node, :account_images, false))
   end
+
+  @doc "Whether `node` reports `template` installed and ready."
+  def holds_template?(node, template), do: installed?(node, template)
 
   defp installed?(node, template) do
     node
@@ -1224,7 +1235,13 @@ defmodule Tuist.Sandboxes.Capacity do
   install it, so templates every node holds keep the ordinary ranking.
   """
   def holding_nodes(template) when is_binary(template) do
-    {holding, installing} = Enum.split_with(ready_nodes(template), &(installable_template(&1, template) == nil))
+    {holding, installing} =
+      Enum.split_with(ready_nodes(template), fn node ->
+        if Images.sandbox_template?(template),
+          do: installed?(node, template),
+          else: installable_template(node, template) == nil
+      end)
+
     if installing == [], do: [], else: Enum.map(holding, & &1.name)
   end
 

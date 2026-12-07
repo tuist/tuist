@@ -30,7 +30,12 @@ defmodule TuistWeb.API.ImagesController do
       state: %Schema{
         type: :string,
         description:
-          "registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet."
+          "registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet."
+      },
+      sandbox_template: %Schema{
+        type: :string,
+        nullable: true,
+        description: "Template to create a Linux sandbox from this image, set while the image is converted."
       },
       build_id: %Schema{type: :string, format: :uuid, nullable: true},
       build_error: %Schema{type: :string, nullable: true},
@@ -174,7 +179,9 @@ defmodule TuistWeb.API.ImagesController do
   end
 
   defp serialize(image) do
-    Map.take(image, [:id, :name, :source, :target_platform, :state, :build_id, :build_error, :inserted_at, :updated_at])
+    image
+    |> Map.take([:id, :name, :source, :target_platform, :state, :build_id, :build_error, :inserted_at, :updated_at])
+    |> Map.put(:sandbox_template, Images.sandbox_template(image))
   end
 
   defp no_store(conn, _opts), do: put_resp_header(conn, "cache-control", "private, no-store")

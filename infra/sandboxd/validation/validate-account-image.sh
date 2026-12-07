@@ -13,8 +13,8 @@
 # artifact to the daemon's install_template instead (POST
 # /v1/templates/<name>/<tag>/install, ACCOUNT_IMAGES), which boots it with
 # the node's default template's kernel, initrd and tools drive. The template
-# name must then start with img- (default img-qual), and <template-image> is
-# only checked for its pin.
+# is then img-<artifact sha256>, the only name the daemon installs it under,
+# and <template-image> is only checked for its pin.
 #
 #   infra/sandboxd/validation/validate-account-image.sh <kubectl-context> \
 #     <url-file> <artifact-sha256> <template-image@sha256:...> [namespace] [admin-url]
@@ -31,8 +31,11 @@ TEMPLATE_IMAGE="${4:?template image the builder came from, pinned by digest}"
 NAMESPACE="${5:-tuist-sandboxes}"
 ADMIN_URL="${6:-http://tuist-tuist-sandboxd-admin.${NAMESPACE}.svc.cluster.local:9471}"
 INSTALL_VIA="${INSTALL_VIA:-job}"
-case "$INSTALL_VIA" in job) DEFAULT_NAME=acct-qual ;; daemon) DEFAULT_NAME=img-qual ;; *) echo "INSTALL_VIA must be job or daemon" >&2; exit 2 ;; esac
-TEMPLATE_NAME="${TEMPLATE_NAME:-$DEFAULT_NAME}"
+case "$INSTALL_VIA" in
+  job) TEMPLATE_NAME="${TEMPLATE_NAME:-acct-qual}" ;;
+  daemon) TEMPLATE_NAME="img-${SHA256}" ;;
+  *) echo "INSTALL_VIA must be job or daemon" >&2; exit 2 ;;
+esac
 ROOTFS_SIZE="${ROOTFS_SIZE:-16G}"
 KEEP_TEMPLATE="${KEEP_TEMPLATE:-0}"
 # 1 fails unless the guest binaries are bound read-only from the tools drive

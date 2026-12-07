@@ -289,6 +289,9 @@ type Hello struct {
 	// create of one on the node as if it held it and sends exactly these
 	// args first when the node does not report that tag.
 	InstallableTemplates []InstallTemplateArgs `json:"installable_templates,omitempty"`
+	// AccountImages: install_template takes an Artifact (ACCOUNT_IMAGES), so
+	// the server can place a create of an "img-<sha256>" template here.
+	AccountImages bool `json:"account_images,omitempty"`
 }
 
 type Result struct {
@@ -504,9 +507,10 @@ type ArchiveDisksArgs struct {
 //
 // Artifact, instead of Image, installs a converted account image: the tar.gz
 // of rootfs.ext4 and metadata.json that Tuist.Images.Builds stores. Its name
-// starts with "img-", its tag is the artifact's SHA-256 prefix (12 hex
-// digits), and it boots with the kernel, initramfs and tools drive of the
-// default template's current tag.
+// is "img-" and the artifact's SHA-256, its tag that SHA-256's first 12 hex
+// digits, so a template name names one artifact on every node, and it boots
+// with the kernel, initramfs and tools drive of the default template's
+// current tag.
 type InstallTemplateArgs struct {
 	Name        string            `json:"name"`
 	Tag         string            `json:"tag"`

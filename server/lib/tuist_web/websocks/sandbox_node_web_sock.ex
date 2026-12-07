@@ -56,7 +56,8 @@ defmodule TuistWeb.SandboxNodeWebSock do
       cpu_guarantees: false,
       cache_grants: false,
       cache_drive_in_template: false,
-      cache_grants_from_archive: false
+      cache_grants_from_archive: false,
+      account_images: false
     }
   end
 
@@ -253,6 +254,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:cache_grants, frame["cache_grants"], &(&1 == true))
     |> maybe_merge(:cache_drive_in_template, frame["cache_drive_in_template"], &(&1 == true))
     |> maybe_merge(:cache_grants_from_archive, frame["cache_grants_from_archive"], &(&1 == true))
+    |> maybe_merge(:account_images, frame["account_images"], &(&1 == true))
     |> maybe_merge(:direct_exec_endpoint, frame["direct_exec_endpoint"], &direct_exec_endpoint/1)
     |> maybe_merge(:installable_templates, frame["installable_templates"], &installable_templates/1)
   end

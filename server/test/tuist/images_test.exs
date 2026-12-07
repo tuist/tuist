@@ -117,6 +117,32 @@ defmodule Tuist.ImagesTest do
     assert length(Images.list(account)) == 20
   end
 
+  test "a converted image runs only as its own account's sandbox template", %{account: account} do
+    other = AccountsFixtures.user_fixture().account
+    sha256 = String.duplicate("b2", 32)
+    {:ok, image} = Images.register(account, @attrs)
+    template = "img-" <> sha256
+
+    assert Images.sandbox_template(image) == nil
+    assert Images.runnable(account, template) == {:error, :not_found}
+
+    image = image |> Ecto.Changeset.change(state: "converted", artifact: %{"sha256" => sha256}) |> Repo.update!()
+    {:ok, other_image} = Images.register(other, @attrs)
+
+    assert Images.sandbox_template(image) == template
+    assert Images.sandbox_template?(template)
+    refute Images.sandbox_template?("ci")
+    assert {:ok, %Image{id: id}} = Images.runnable(account, template)
+    assert id == image.id
+    assert Images.runnable(other, template) == {:error, :not_found}
+    assert Images.sandbox_template(other_image) == nil
+    assert Images.runnable(account, "img-" <> String.upcase(sha256)) == {:error, :not_found}
+    assert Images.runnable(account, "img-" <> binary_part(sha256, 0, 12)) == {:error, :not_found}
+
+    image |> Ecto.Changeset.change(state: "expired") |> Repo.update!()
+    assert Images.runnable(account, template) == {:error, :not_found}
+  end
+
   test "account deletion removes registrations", %{account: account} do
     assert {:ok, image} = Images.register(account, @attrs)
     Repo.delete!(account)
