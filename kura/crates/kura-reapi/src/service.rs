@@ -702,6 +702,30 @@ impl ReapiService {
         self.record_reapi_cache_event_with_context(context.as_ref(), observation);
     }
 
+    /// Logs a module blob read this node could not serve: a module restore can
+    /// find every action it needs and still miss when one of their blobs is gone.
+    fn log_module_blob_miss(
+        &self,
+        metadata: &tonic::metadata::MetadataMap,
+        namespace_id: &str,
+        digest: &reapi::Digest,
+        rpc: &'static str,
+        reason: &'static str,
+    ) {
+        if reapi_usage_artifact_kind(metadata) != "module" {
+            return;
+        }
+        tracing::info!(
+            namespace_id,
+            digest = %digest.hash,
+            size_bytes = digest.size_bytes,
+            rpc,
+            reason,
+            region = %self.state.config.region,
+            "module blob read missed"
+        );
+    }
+
     fn reapi_cache_event_context(
         &self,
         metadata: &tonic::metadata::MetadataMap,
@@ -2768,6 +2792,15 @@ impl ContentAddressableStorage for ReapiService {
                 });
 
             if let (Some(outcome), Some(digest)) = (outcome, response.digest.as_ref()) {
+                if outcome == "miss" {
+                    self.log_module_blob_miss(
+                        &metadata,
+                        namespace_id,
+                        digest,
+                        "batch_read_blobs",
+                        "no_blob",
+                    );
+                }
                 // Bill the uncompressed size: this is what the client
                 // ultimately consumes and matches identity-path accounting,
                 // regardless of whether the wire payload was compressed.
@@ -3260,6 +3293,13 @@ impl ReapiService {
                             Status::internal(format!("failed to read blob recipe: {error}"))
                         })?
                 else {
+                    self.log_module_blob_miss(
+                        request.metadata(),
+                        &resource.namespace_id,
+                        &digest,
+                        "bytestream_read",
+                        "no_blob",
+                    );
                     self.state.metrics.record_artifact_read(
                         ArtifactProducer::Reapi,
                         "not_found",
@@ -3292,6 +3332,13 @@ impl ReapiService {
                         })? {
                         Some(manifests) => manifests,
                         None => {
+                            self.log_module_blob_miss(
+                                request.metadata(),
+                                &resource.namespace_id,
+                                &digest,
+                                "bytestream_read",
+                                "chunk_missing",
+                            );
                             self.state
                                 .metrics
                                 .record_reapi_chunking_event("composite_read", "chunk_missing");
@@ -9372,6 +9419,109 @@ mod tests {
                 .is_some_and(|missing| missing.contains(&hex::encode([0x53u8; 32]))),
             "{evicted_line}"
         );
+    }
+
+    // A module restore can find every action it needs and still miss when a
+    // blob those actions reference is gone, so module blob reads that miss
+    // say which digest, through which RPC, and in which region.
+    #[tokio::test]
+    async fn a_missed_module_blob_read_logs_its_digest() {
+        #[derive(Clone, Default)]
+        struct Capture(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Capture {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let capture = Capture::default();
+        let writer = capture.clone();
+        let _subscriber = tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .json()
+                .flatten_event(true)
+                .with_ansi(false)
+                .with_writer(move || writer.clone())
+                .finish(),
+        );
+
+        let context = test_context(|config| config.region = "ber1-runners".into()).await;
+        let service = ReapiService::new(context.state.clone());
+        let module = |metadata: &mut tonic::metadata::MetadataMap| {
+            metadata.insert("x-tuist-artifact-kind", "module".parse().unwrap());
+        };
+        let batched = hex::encode([0x61u8; 32]);
+        let streamed = hex::encode([0x62u8; 32]);
+        let quiet = hex::encode([0x63u8; 32]);
+
+        let batch_request = |hash: &str| {
+            Request::new(reapi::BatchReadBlobsRequest {
+                instance_name: "ios".into(),
+                digests: vec![reapi::Digest {
+                    hash: hash.to_owned(),
+                    size_bytes: 11,
+                }],
+                ..Default::default()
+            })
+        };
+        let mut request = batch_request(&batched);
+        module(request.metadata_mut());
+        let batch = service
+            .batch_read_blobs(request)
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(batch.responses[0].status.as_ref().unwrap().code, 5);
+        service
+            .batch_read_blobs(batch_request(&quiet))
+            .await
+            .unwrap();
+
+        let read_request = |hash: &str| {
+            Request::new(bytestream::ReadRequest {
+                resource_name: format!("ios/blobs/{hash}/12"),
+                read_offset: 0,
+                read_limit: 0,
+            })
+        };
+        let mut request = read_request(&streamed);
+        module(request.metadata_mut());
+        let status = service
+            .read(request)
+            .await
+            .err()
+            .expect("the read should miss");
+        assert_eq!(status.code(), tonic::Code::NotFound);
+        let status = service.read(read_request(&quiet)).await.err().unwrap();
+        assert_eq!(status.code(), tonic::Code::NotFound);
+
+        let logged = String::from_utf8(capture.0.lock().unwrap().clone()).unwrap();
+        let misses: Vec<serde_json::Value> = logged
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter(|line| line["message"] == "module blob read missed")
+            .collect();
+        assert_eq!(misses.len(), 2, "{logged}");
+        let line_for = |hash: &str| {
+            misses
+                .iter()
+                .find(|line| line["digest"] == hash)
+                .unwrap_or_else(|| panic!("no miss line for {hash}: {logged}"))
+        };
+        for (hash, size, rpc) in [
+            (&batched, 11, "batch_read_blobs"),
+            (&streamed, 12, "bytestream_read"),
+        ] {
+            let line = line_for(hash);
+            assert_eq!(line["size_bytes"], size, "{line}");
+            assert_eq!(line["rpc"], rpc, "{line}");
+            assert_eq!(line["reason"], "no_blob", "{line}");
+            assert_eq!(line["namespace_id"], "ios", "{line}");
+            assert_eq!(line["region"], "ber1-runners", "{line}");
+        }
     }
 
     #[tokio::test]
