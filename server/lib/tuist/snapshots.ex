@@ -660,8 +660,10 @@ defmodule Tuist.Snapshots do
 
     missing =
       (hashes -- stored_hashes(project, hashes, build.id))
+      # A HEAD each; a 5,000-image baseline is gated on these, and the
+      # storage pools hold hundreds of connections.
       |> Task.async_stream(&{&1, RackStorage.exists?(project, blob_key(project, &1))},
-        max_concurrency: 20,
+        max_concurrency: 64,
         timeout: 30_000
       )
       |> Enum.flat_map(fn
