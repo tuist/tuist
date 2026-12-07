@@ -28,8 +28,8 @@ Deploy all of the following before enabling an account:
 3. A **new runner image containing the `TUIST_SANDBOX` boot guard** from this
    change. An older image can halt when it finds no CI dispatch token. The chart
    uses the configured, versioned Xcode 26.6 runner image by default, and on a
-   rack with `rackFleet.runners.stackedImages` the rack hosts boot its stacked
-   build, as their CI pools do. Releases carry an unchanged standalone build
+   rack whose runners run `rackFleet.runners.stackedImages` (also in an env that
+   borrows the hosts) the rack hosts boot its stacked build, as their CI pools do. Releases carry an unchanged standalone build
    forward, so it can predate the guard; the stacked build is rebuilt every
    release. Each fleet gets its own control DaemonSet because the image comes
    from the control Pod's config annotation. `sandboxes.macos.image` pins one
@@ -457,11 +457,14 @@ server releases the key, and deleting the key's row erases the store.
   can bind tokens only to Pods on its own Node, so the key is the host's.
 - An existing volume is unlocked and mounted. Without one, a store with no
   journal, sandbox VM, warm VM or disk snapshot is converted: its `tart/cache`
-  moves to `/var/lib/tart-userdata/.macos-sandbox-images`, the rest is deleted
-  (runtimes, tools and configuration are rebuilt), and the volume is created.
+  moves to `/var/lib/tart-userdata/.macos-sandbox-images` and its built
+  `runtimes` to `/var/lib/tart-userdata/.macos-sandbox-runtimes`, the rest is
+  deleted (tools and configuration are rewritten), and the volume is created.
   A store that still holds any of those stays plain until the next start.
-- `tart/cache` on the volume links to that images directory on the Data
-  volume, beside the CI store, so seeding keeps APFS-cloning template images.
+- `tart/cache` and `runtimes` on the volume link to those directories on the
+  Data volume, so seeding keeps APFS-cloning template images and the host
+  serves without rebuilding its runtime. A store converted before `runtimes`
+  moved keeps its copy on the volume.
   It holds only Tuist's published images: every write of a stacked sandbox,
   its workspace volume included, is in its VM's `overlay.asif`, and journals,
   logs, checkpoints and disk snapshots are on the volume. A standalone image

@@ -54,8 +54,12 @@ type Store struct {
 	// CI store, so seeding keeps cloning template images instead of copying
 	// them. They are Tuist's published images, not sandbox data: on stacked
 	// images every write of a sandbox lands in its VM's own overlay.asif.
-	Images  string
-	Volumes storeVolumes
+	Images string
+	// Runtimes holds the built sandbox runtimes on the Data volume too: they
+	// are built from Tuist's source, and keeping them through a conversion
+	// spares the host a runtime rebuild (about 15 minutes) before it serves.
+	Runtimes string
+	Volumes  storeVolumes
 	// Key fetches the host's node key with the control Pod's identity.
 	Key func(ctx context.Context, control *corev1.Pod, cfg Config) ([]byte, error)
 }
@@ -98,7 +102,7 @@ func (s *Store) open(ctx context.Context, control *corev1.Pod, cfg Config) error
 			return errors.New("the sandbox store volume did not mount at the store")
 		}
 	}
-	return s.linkImages()
+	return s.link()
 }
 
 var errStoreNotConvertible = errors.New("the plain sandbox store still holds sandboxes")
@@ -130,12 +134,14 @@ func convertible(root string) error {
 	return nil
 }
 
-// create keeps the plain store's image cache and moves the rest aside before
-// the volume mounts over Root, then deletes it: runtimes, guest tools and the
-// configuration are rebuilt or rewritten on the volume.
+// create keeps the plain store's image cache and runtimes and moves the rest
+// aside before the volume mounts over Root, then deletes it: guest tools and
+// the configuration are rewritten on the volume.
 func (s *Store) create(ctx context.Context, passphrase []byte) error {
-	if err := s.keepImages(); err != nil {
-		return err
+	for _, d := range s.dataDirs() {
+		if err := keep(filepath.Join(s.Root, d.path), d.target); err != nil {
+			return err
+		}
 	}
 	aside := s.Root + ".plain"
 	if err := os.RemoveAll(aside); err != nil {
@@ -180,43 +186,66 @@ func isMountPoint(path string) (bool, error) {
 // marker, beside Root on the Data volume, records that this host converted.
 func (s *Store) marker() string { return s.Root + ".encrypted" }
 
-// keepImages moves the plain store's image cache to Images, a rename on the
-// same volume.
-func (s *Store) keepImages() error {
-	cache := filepath.Join(s.Root, "tart", "cache")
-	info, err := os.Lstat(cache)
+// dataDirs are the store's directories that stay on the Data volume, linked
+// from the encrypted one: Tart's image cache and the built runtimes.
+func (s *Store) dataDirs() []dataDir {
+	dirs := []dataDir{{filepath.Join("tart", "cache"), s.Images}}
+	if s.Runtimes != "" {
+		dirs = append(dirs, dataDir{"runtimes", s.Runtimes})
+	}
+	return dirs
+}
+
+// dataDir is a store directory, relative to Root, and its Data target.
+type dataDir struct{ path, target string }
+
+// keep moves the plain store's directory dir to target, a rename on the same
+// volume.
+func keep(dir, target string) error {
+	info, err := os.Lstat(dir)
 	if os.IsNotExist(err) || (err == nil && info.Mode()&os.ModeSymlink != 0) {
-		return os.MkdirAll(s.Images, 0700)
+		return os.MkdirAll(target, 0700)
 	}
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(s.Images); err == nil {
-		return os.RemoveAll(cache)
+	if _, err := os.Stat(target); err == nil {
+		return os.RemoveAll(dir)
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Images), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
 		return err
 	}
-	return os.Rename(cache, s.Images)
+	return os.Rename(dir, target)
 }
 
-// linkImages points the store's Tart cache at Images.
-func (s *Store) linkImages() error {
-	if err := os.MkdirAll(s.Images, 0700); err != nil {
-		return err
+// link points each of the store's Data directories at its target.
+func (s *Store) link() error {
+	for _, d := range s.dataDirs() {
+		if err := os.MkdirAll(d.target, 0700); err != nil {
+			return err
+		}
+		dir := filepath.Join(s.Root, d.path)
+		if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+			return err
+		}
+		if target, err := os.Readlink(dir); err == nil && target == d.target {
+			continue
+		} else if err == nil {
+			if err := os.Remove(dir); err != nil {
+				return err
+			}
+		} else if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 {
+			// A store converted before this directory moved to Data keeps
+			// its copy on the volume: paused sandboxes may run its runtimes.
+			continue
+		} else if err := os.RemoveAll(dir); err != nil {
+			return err
+		}
+		if err := os.Symlink(d.target, dir); err != nil {
+			return err
+		}
 	}
-	home := filepath.Join(s.Root, "tart")
-	if err := os.MkdirAll(home, 0700); err != nil {
-		return err
-	}
-	cache := filepath.Join(home, "cache")
-	if target, err := os.Readlink(cache); err == nil && target == s.Images {
-		return nil
-	}
-	if err := os.RemoveAll(cache); err != nil {
-		return err
-	}
-	return os.Symlink(s.Images, cache)
+	return nil
 }
 
 // storeEncrypted reports whether the Node asks to convert to the encrypted

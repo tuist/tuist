@@ -77,7 +77,7 @@ func newStoreFixture(t *testing.T, label string, withControl bool) *storeFixture
 	f := &storeFixture{volumes: &fakeVolumes{}, key: bytes.Repeat([]byte{0xab}, 32)}
 	root := filepath.Join(dir, ".macos-sandboxes")
 	f.service = &Service{Kube: fake.NewSimpleClientset(objects...), Node: "mac-1", Root: root, Store: &Store{
-		Root: root, Images: filepath.Join(dir, ".macos-sandbox-images"), Volumes: f.volumes,
+		Root: root, Images: filepath.Join(dir, ".macos-sandbox-images"), Runtimes: filepath.Join(dir, ".macos-sandbox-runtimes"), Volumes: f.volumes,
 		Key: func(_ context.Context, control *corev1.Pod, cfg Config) ([]byte, error) {
 			if control.Name != "control" || cfg.KeyServicePublicKey != "cGluCg==" {
 				t.Errorf("key fetched with control %q and key-service key %q", control.Name, cfg.KeyServicePublicKey)
@@ -100,11 +100,13 @@ func write(t *testing.T, path, data string) {
 }
 
 // A drained host converts: its template images move beside the CI store, so
-// seeding still clones them, and everything else is replaced by the volume.
+// seeding still clones them, its built runtimes stay ready, and everything
+// else is replaced by the volume.
 func TestStoreConvertsADrainedHostKeepingItsImages(t *testing.T) {
 	f := newStoreFixture(t, StoreEncrypted, true)
 	root, images := f.service.Root, f.service.Store.Images
 	write(t, filepath.Join(root, "tart", "cache", "content", "sha256", "aa"), "base")
+	write(t, filepath.Join(root, "runtimes", "r1", "ready"), "")
 	write(t, filepath.Join(root, "config.json"), "{}")
 
 	done, _, err := f.service.tryOpenStore(context.Background())
@@ -122,6 +124,9 @@ func TestStoreConvertsADrainedHostKeepingItsImages(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(root, "tart", "cache", "content", "sha256", "aa")); err != nil || string(data) != "base" {
 		t.Fatalf("image content through the link: %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "runtimes", "r1", "ready")); err != nil {
+		t.Fatalf("the built runtime did not survive the conversion: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "config.json")); !os.IsNotExist(err) {
 		t.Fatalf("the plain store's configuration is still in the store: %v", err)
