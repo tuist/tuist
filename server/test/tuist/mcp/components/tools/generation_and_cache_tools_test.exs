@@ -5,6 +5,7 @@ defmodule Tuist.MCP.Components.Tools.GenerationAndCacheToolsTest do
   alias Tuist.CommandEvents
   alias Tuist.MCP.Components.Tools.GetCacheRun
   alias Tuist.MCP.Components.Tools.GetGeneration
+  alias Tuist.MCP.Components.Tools.GetRun
   alias Tuist.MCP.Components.Tools.ListCacheRuns
   alias Tuist.MCP.Components.Tools.ListGenerations
   alias Tuist.MCP.Components.Tools.ListXcodeModuleCacheTargets
@@ -267,6 +268,72 @@ defmodule Tuist.MCP.Components.Tools.GenerationAndCacheToolsTest do
       assert data["id"] == "cr-1"
       assert data["command_arguments"] == "warm"
       assert data["session_url"] == "https://storage.test/acme/app/runs/cr-1/session.zip"
+    end
+  end
+
+  describe "get_run" do
+    test "returns a test command event without a linked test run, resolved from a dashboard URL" do
+      run_id = "0b6e5f1c-3d2a-4c8e-9f7b-1a2b3c4d5e6f"
+
+      stub(CommandEvents, :get_command_event_by_id, fn ^run_id ->
+        {:ok,
+         %{
+           id: run_id,
+           name: "test",
+           subcommand: nil,
+           project_id: 1,
+           duration: 3000,
+           status: :failure,
+           tuist_version: "4.0.0",
+           is_ci: true,
+           git_branch: "gh-readonly-queue/main/pr-1",
+           git_commit_sha: "def456",
+           git_ref: nil,
+           command_arguments: "test App",
+           test_run_id: nil,
+           build_run_id: nil,
+           created_at: ~N[2025-01-01 12:00:00]
+         }}
+      end)
+
+      stub(Projects, :get_project_by_id, fn 1 ->
+        %{id: 1, account: %{name: "acme"}, name: "app"}
+      end)
+
+      stub(Tuist.Authorization, :authorize, fn _action, _subject, _project -> :ok end)
+
+      stub(Storage, :generate_download_url, fn object_key, %{name: "acme"}, opts ->
+        assert Keyword.fetch!(opts, :expires_in) == 900
+        "https://storage.test/#{object_key}"
+      end)
+
+      conn = %Plug.Conn{assigns: %{}}
+
+      assert %{"content" => [%{"text" => json}]} =
+               GetRun.call(conn, %{"run_id" => "https://tuist.dev/acme/app/runs/#{run_id}"})
+
+      data = JSON.decode!(json)
+      assert data["name"] == "test"
+      assert data["status"] == "failure"
+      assert data["test_run_id"] == nil
+      assert data["session_url"] == "https://storage.test/acme/app/runs/#{run_id}/session.zip"
+    end
+
+    test "does not return a URL when the caller cannot read the project's runs" do
+      stub(CommandEvents, :get_command_event_by_id, fn "run-1" ->
+        {:ok, %{id: "run-1", name: "build", project_id: 1}}
+      end)
+
+      stub(Projects, :get_project_by_id, fn 1 ->
+        %{id: 1, account: %{name: "acme"}, name: "app"}
+      end)
+
+      stub(Tuist.Authorization, :authorize, fn _action, _subject, _project -> {:error, :forbidden} end)
+      reject(&Storage.generate_download_url/3)
+
+      conn = %Plug.Conn{assigns: %{}}
+
+      assert %{"isError" => true} = GetRun.call(conn, %{"run_id" => "run-1"})
     end
   end
 

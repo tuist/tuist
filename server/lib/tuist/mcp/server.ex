@@ -176,6 +176,7 @@ defmodule Tuist.MCP.Server do
     Tools.GetGeneration,
     Tools.ListCacheRuns,
     Tools.GetCacheRun,
+    Tools.GetRun,
     Tools.ListAutomationAlerts,
     Tools.GetAutomationAlert,
     Tools.ListAutomationAlertRevisions,

@@ -92,6 +92,7 @@ defmodule Tuist.MCP.WebMCP do
     Tools.GetCacheRun,
     Tools.ListGenerations,
     Tools.GetGeneration,
+    Tools.GetRun,
     Tools.ListXcodeModuleCacheTargets
   ]
 

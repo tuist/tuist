@@ -112,6 +112,7 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_generation" in tool_names
       assert "list_cache_runs" in tool_names
       assert "get_cache_run" in tool_names
+      assert "get_run" in tool_names
       assert "list_automation_alerts" in tool_names
       assert "get_automation_alert" in tool_names
       assert "list_automation_alert_revisions" in tool_names

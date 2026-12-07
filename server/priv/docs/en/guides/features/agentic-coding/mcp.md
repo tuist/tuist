@@ -705,6 +705,12 @@ The code coverage tools are available to accounts with code coverage enabled.
 | `get_cache_run` | Get detailed information about a specific cache run, including a temporary download URL for its session archive (CLI logs). | `cache_run_id` |
 | `list_xcode_module_cache_targets` | List module cache targets for a generation or cache run, showing per-target cache hit/miss status and diagnostic component hashes, including additional hashing inputs. | `run_id` |
 
+#### Runs
+
+| Tool | Description | Required parameters |
+|------|-------------|---------------------|
+| `get_run` | Get a CLI run of any Tuist command (for example `build`, `test`, `cache`, or `generate`), including a temporary download URL for its session archive (CLI logs). It reaches runs no other tool does, such as a `tuist test` run with no linked test run. | `run_id` |
+
 #### Previews
 
 | Tool | Description | Required parameters |
