@@ -89,6 +89,47 @@ spec:
             secretName: {{ $hostKey }}
             defaultMode: 0440
             items: [{key: ssh_host_ed25519_key, path: ssh_host_ed25519_key}]
+{{- if $ssh.hostKeyGenerated }}
+---
+# The cluster generates the host key once; it never leaves the cluster and no
+# person handles it. Both objects outlive rollbacks and uninstalls, and the
+# Secret outlives its ExternalSecret, so the key stays the same until someone
+# deletes the Secret on purpose.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: SSHKey
+metadata:
+  name: {{ $hostKey }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  keyType: ed25519
+  comment: {{ $ssh.host | default "sandbox-ssh" }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $hostKey }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  refreshPolicy: CreatedOnce
+  target:
+    name: {{ $hostKey }}
+    creationPolicy: Orphan
+    template:
+      data:
+        ssh_host_ed25519_key: "{{ `{{ .privateKey }}` }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: SSHKey
+          name: {{ $hostKey }}
+{{- end }}
 {{- with $ssh.hostKeyExternalSecret }}
 {{- if .enabled }}
 ---

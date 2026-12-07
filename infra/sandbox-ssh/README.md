@@ -69,10 +69,11 @@ Values are under `sandboxSsh` in the Tuist chart (off by default). It needs
 `host` (what help text and the settings page name; the server shows SSH keys
 in settings only where it is set) and `hostKeySecretName`: a Secret whose
 `ssh_host_ed25519_key` holds the OpenSSH private host key every replica
-shares. Managed installs sync it from 1Password with
-`hostKeyExternalSecret`: an SSH Key item `SANDBOX_SSH_HOST_KEY` that
-1Password generates (Ed25519), read from its `private key` field, as the
-rack switch controller reads its key.
+shares. Managed installs set `hostKeyGenerated`: External Secrets' SSHKey
+generator creates an Ed25519 key in the cluster once, so no person creates
+or holds it, and the Secret survives rollbacks, uninstalls and its
+ExternalSecret. `hostKeyExternalSecret` syncs it from a 1Password SSH Key
+item (`SANDBOX_SSH_HOST_KEY`, field `private key`) instead.
 Rotating it makes every client warn about a changed host key. Enabling it
 also opens sandboxd's direct endpoint on Linux sandbox nodes to the gateway
 alone.

@@ -25,16 +25,14 @@ sandboxPorts:
 # `ssh staging.tuist.run` (infra/sandbox-ssh). The Service's Hetzner load
 # balancer publishes ssh-origin-staging.tuist.dev through external-dns, and
 # staging.tuist.run is a hand-made CNAME to it in the tuist.run zone, like
-# *.ports.staging. The host key is the SSH Key item SANDBOX_SSH_HOST_KEY in
-# this env's vault.
+# *.ports.staging. The cluster generates the host key once.
 sandboxSsh:
   enabled: true
   host: staging.tuist.run
   nodeSelector:
     node.cluster.x-k8s.io/pool: general
   hostKeySecretName: tuist-sandbox-ssh-host-key
-  hostKeyExternalSecret:
-    enabled: true
+  hostKeyGenerated: true
   proxyProtocol: true
   service:
     annotations:
