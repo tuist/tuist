@@ -55,11 +55,12 @@ class SandboxPortsTests(unittest.TestCase):
                 self.assertFalse(any("sandbox-ports" in doc["metadata"]["name"] for doc in docs))
                 self.assertNotIn("TUIST_SANDBOX_PORTS_", json.dumps(docs))
         with self.subTest(environment="canary"):
-            # Canary runs the private gateway only: no public ingress, certificate or advertised domain.
+            # Canary serves HTTPS for verification but does not advertise the domain to users yet.
             docs = self.render("canary")
             resource(docs, "Deployment", "tuist-tuist-sandbox-ports")
-            self.assertFalse(any(doc["kind"] in ("Ingress", "Certificate") and "sandbox-ports" in doc["metadata"]["name"]
-                                 for doc in docs))
+            ingress = resource(docs, "Ingress", "tuist-tuist-sandbox-ports")
+            self.assertEqual(ingress["spec"]["rules"][0]["host"], "*.ports.canary.tuist.run")
+            resource(docs, "Certificate", "tuist-tuist-sandbox-ports")
             self.assertNotIn("TUIST_SANDBOX_PORTS_DOMAIN", json.dumps(docs))
         docs = self.render("staging")
         resource(docs, "Deployment", "tuist-tuist-sandbox-ports")
