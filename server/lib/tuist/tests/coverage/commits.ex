@@ -662,16 +662,21 @@ defmodule Tuist.Tests.Coverage.Commits do
   with a comparable figure, and the `partial` ones with no measured line,
   whose figure is a lower bound of nothing: their runs' product code all came
   from the binary cache without counters (`uninstrumented_code`), and the
-  gap, not a missing run, is what the list has to say. Trends, baselines,
-  changes and a branch's head figure need a percentage to compare and keep to
-  `comparable/1`.
+  gap, not a missing run, is what the list has to say. Any other commit with
+  no measured line, such as one whose runs selective testing skipped whole
+  and whose skipped tests couldn't all be carried, has no target or file to
+  list, so it is left out, and a branch's head is its newest commit that
+  has some. Trends, baselines and changes need a percentage to compare and
+  keep to `comparable/1`.
   """
   def listed(query) do
+    uninstrumented = GapReasons.encode([:uninstrumented_code])
+
     where(
       query,
       [c],
       c.executable_lines > 0 or (c.reported_kind == "reported" and c.reported_executable_lines > 0) or
-        c.reported_kind == "partial"
+        (c.reported_kind == "partial" and fragment("(? & ?) != 0", c.gap_reasons, ^uninstrumented))
     )
   end
 
