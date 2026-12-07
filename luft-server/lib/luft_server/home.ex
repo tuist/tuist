@@ -128,6 +128,7 @@ defmodule LuftServer.Home do
             generation: args["generation"],
             recipe_version: @recipe,
             items: result.items,
+            opener: result.opener,
             sources: sources(context),
             generated_at: now,
             expires_at: Enum.min([DateTime.add(now, @expiry_seconds) | result.expiries], DateTime)
@@ -233,7 +234,7 @@ defmodule LuftServer.Home do
   defp envelope(snapshot, status) do
     %{
       status: status,
-      snapshot: snapshot && Map.take(snapshot, [:items, :generated_at, :expires_at]),
+      snapshot: snapshot && Map.take(snapshot, [:items, :opener, :generated_at, :expires_at]),
       refresh_after_seconds: if(status == "refreshing", do: 3, else: 60)
     }
   end

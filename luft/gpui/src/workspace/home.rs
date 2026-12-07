@@ -259,6 +259,9 @@ impl Render for HomePanel {
             } else {
                 if let Some(snapshot) = data.get("snapshot").filter(|v| !v.is_null()) {
                     let briefing = &snapshot["briefing"];
+                    if let Some(opener) = briefing["opener"].as_str() {
+                        body = body.child(gpui::text!(opener.to_owned()));
+                    }
                     let asks: Vec<_> = std::iter::once(&briefing["lead"])
                         .filter(|row| !row.is_null())
                         .chain(briefing["asks"].as_array().into_iter().flatten())
@@ -313,11 +316,24 @@ impl Render for HomePanel {
                             },
                         );
                         for (index, row) in rows.into_iter().enumerate() {
+                            let lead_label = match row["lead_kind"].as_str() {
+                                Some("decision") => Some("Review decision"),
+                                Some("blocker") => Some("Unblock"),
+                                _ => None,
+                            };
                             section = section.child(
                                 div()
                                     .flex()
                                     .flex_col()
                                     .gap_1()
+                                    .when_some(lead_label, |row, label| {
+                                        row.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(theme.text_muted)
+                                                .child(gpui::text!(label)),
+                                        )
+                                    })
                                     .child(
                                         self.thread_action(
                                             row,

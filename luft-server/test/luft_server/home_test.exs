@@ -55,7 +55,13 @@ defmodule LuftServer.HomeTest do
       respond: fn request ->
         assert request["tools"] in [nil, []]
         assert Jason.encode!(request) =~ "Could you approve the rollout?"
-        output(thread.id)
+
+        Jason.encode!(%{
+          "opener" => "The rollout needs your go-ahead.",
+          "items" => [
+            Map.put(hd(Jason.decode!(output(thread.id))["items"]), "lead_kind", "decision")
+          ]
+        })
       end
     )
 
@@ -72,12 +78,14 @@ defmodule LuftServer.HomeTest do
     assert [
              %{
                "thread_id" => id,
+               "lead_kind" => "decision",
                "reason" => "participation",
                "summary" => "Review the rollout evidence."
              }
            ] = snapshot.items
 
     assert id == thread.id
+    assert snapshot.opener == "The rollout needs your go-ahead."
     assert DateTime.diff(snapshot.expires_at, snapshot.generated_at) == 1800
     refute Map.has_key?(snapshot, :sources)
 

@@ -207,6 +207,8 @@
     <string name="home">Home</string>
     <string name="home_briefing">Your briefing</string>
     <string name="home_open_thread">Open thread</string>
+    <string name="home_review_decision">Review decision</string>
+    <string name="home_unblock">Unblock</string>
     <string name="home_also_needs_you">Also needs you</string>
     <string name="home_loading">Loading your briefing…</string>
     <string name="home_refreshing">Updating your briefing…</string>

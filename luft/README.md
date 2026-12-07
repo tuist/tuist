@@ -96,17 +96,19 @@ transitions clear it. Android clears on failed refresh, backgrounding and offlin
 transitions; GPUI clears when a network request fails.
 
 The personal briefing gives the first `needs_you` item a lead treatment and an
-explicit **Open thread** action. Remaining asks sit under **Also needs you**;
+action to open its thread. Remaining asks sit under **Also needs you**;
 informational updates sit under **Worth knowing**. The Rust core supplies this
 hierarchy in `snapshot.briefing`, preserving the server's order within each group.
 An updates-only snapshot has no lead ask. Apple uses default system text styles,
 Dynamic Type, semantic appearance-aware colors and native toolbar controls.
-Apple refreshes silently, with no syncing screen, progress indicator or "check
-back shortly" message. Only the initial fetch or an expired snapshot without a
-replacement shows a static skeleton; it never claims there are no highlights
-before a snapshot exists. A completed empty briefing fills the content area beneath
-the masthead. Generation timestamps remain internal; Home does not display a
-generation-date footer.
+The generator may add a short opener and classify the lead as a decision or
+blocker. Clients render those choices with native text and controls; neither
+choice changes thread routing or grants a new action.
+Apple refreshes silently; it never claims there are no highlights before a
+snapshot exists. On iOS, Home uses the system large navigation title, a tinted
+lead story card, and simpler supporting rows. Preparing and empty states stay
+compact. macOS retains its masthead and static skeleton
+while waiting for a valid snapshot. Generation timestamps remain internal.
 
 On iOS, leaving the app schedules an opportunistic `BGAppRefreshTask` to warm
 the selected account's thread inbox and open conversation in the existing local
@@ -117,7 +119,7 @@ immediately restarts conversation polling and live connections, instead of
 resuming their old sleep interval. The inbox and Home already refresh on activation.
 
 For a signed-out native Apple preview, launch the simulator or macOS app with
-`-LuftHomePreview -LuftHomeState ready`. Other states are `refreshing`, `empty`,
+`-LuftHomePreview -LuftHomeState ready`. Other states are `decision`, `blocker`, `refreshing`, `empty`,
 `refreshing_empty`, `generating`, `updates`, `loading`, `unavailable`, `sign_in`,
 `failed` and `expired`. This uses the real
 Home view and native rows, with clearly labeled simulated content; the core session

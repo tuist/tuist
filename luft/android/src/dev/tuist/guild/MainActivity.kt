@@ -1688,6 +1688,9 @@ class MainActivity : Activity() {
         }.getOrDefault(snapshot.optString("generated_at"))
         content.addView(briefingText(getString(R.string.home_generated, generated), 14f, quiet = true))
         val briefing = snapshot.optJSONObject("briefing")
+        briefing?.string("opener")?.takeIf { it.isNotEmpty() }?.let {
+            content.addView(briefingText(it, 20f))
+        }
         val lead = briefing?.optJSONObject("lead")
         val asks = briefing?.optJSONArray("asks").objects()
         val updates = briefing?.optJSONArray("updates").objects()
@@ -1701,6 +1704,12 @@ class MainActivity : Activity() {
                 }, LinearLayout.LayoutParams(dp(3), -1).apply { marginEnd = dp(16) })
                 addView(LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
+                    val leadLabel = when (row.optString("lead_kind")) {
+                        "decision" -> R.string.home_review_decision
+                        "blocker" -> R.string.home_unblock
+                        else -> null
+                    }
+                    leadLabel?.let { addView(briefingText(getString(it), 14f, quiet = true)) }
                     addView(briefingText(row.string("title"), 28f, heading = true))
                     addView(briefingText(row.string("summary"), 18f))
                     addView(briefingText(briefingReason(row), 14f, quiet = true))

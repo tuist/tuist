@@ -13,6 +13,21 @@ struct HomeView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            #if os(iOS)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Text(timeline.date, format: .dateTime.weekday(.wide).month(.wide).day())
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    content(at: timeline.date)
+                }
+                .frame(maxWidth: 680, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.top, 6)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity)
+            }
+            #else
             VStack(spacing: 28) {
                 masthead(timeline.date)
                     .frame(maxWidth: 680, alignment: .leading)
@@ -21,57 +36,7 @@ struct HomeView: View {
                 GeometryReader { viewport in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 28) {
-                            if let data, scenePhase == .active,
-                               (preview == nil ? client.homeGeneration : generation) == client.view.generation {
-                                if data["reason"] as? String == "sign_in_required" {
-                                    ContentUnavailableView("Welcome back", systemImage: "person.crop.circle", description: Text("Sign in again to load Home."))
-                                    Button("Sign In Again") {
-                                        guard preview == nil else { return }
-                                        guard let profile = client.view.active else { return }
-                                        Task { await client.signIn(server: profile.server, provider: "tuist") }
-                                    }.buttonStyle(.borderedProminent)
-                                } else if data["status"] as? String == "unavailable" {
-                                    ContentUnavailableView("Briefing unavailable", systemImage: "doc.text", description: Text("Home is unavailable. You may need to connect your ChatGPT subscription in Profile."))
-                                } else {
-                                    if let expiry = data["expires_at_seconds"] as? Double, expiry > timeline.date.timeIntervalSince1970,
-                                       let snapshot = data["snapshot"] as? [String: Any],
-                                       let briefing = snapshot["briefing"] as? [String: Any] {
-                                        let lead = briefing["lead"] as? [String: Any]
-                                        let asks = briefing["asks"] as? [[String: Any]] ?? []
-                                        let updates = briefing["updates"] as? [[String: Any]] ?? []
-                                        if let lead { leadStory(lead) }
-                                        if !asks.isEmpty { stories(asks, title: "Also needs you", quiet: false) }
-                                        if !updates.isEmpty { stories(updates, title: "Worth knowing", quiet: true) }
-                                        if lead == nil, asks.isEmpty, updates.isEmpty {
-                                            ContentUnavailableView {
-                                                Label {
-                                                    Text("No highlights for now")
-                                                        .fixedSize(horizontal: false, vertical: true)
-                                                        .multilineTextAlignment(.center)
-                                                } icon: {
-                                                    Image(systemName: "leaf")
-                                                }
-                                            } description: {
-                                                Text("No highlights in this snapshot. Your threads may still need attention.")
-                                            }
-                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                        }
-                                    } else if failed {
-                                        reconnect
-                                    } else {
-                                        placeholder
-                                    }
-                                }
-                            } else if failed {
-                                reconnect
-                            } else {
-                                placeholder
-                            }
-                            if preview != nil {
-                                Text("Simulated Home — no connection or account").font(.caption2).foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                                    .frame(maxWidth: .infinity)
-                            }
+                            content(at: timeline.date)
                         }
                         .frame(maxWidth: 680, minHeight: max(0, viewport.size.height - 40), alignment: .topLeading)
                         .padding(.horizontal, 24)
@@ -80,12 +45,78 @@ struct HomeView: View {
                     }
                 }
             }
+            #endif
         }
         .navigationTitle("Home")
         #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarTitleDisplayMode(.large)
         #endif
         .onAppear { if preview != nil { showPreview() } }
+    }
+
+    @ViewBuilder private func content(at date: Date) -> some View {
+        let current = scenePhase == .active && (preview == nil ? client.homeGeneration : generation) == client.view.generation
+            ? data : nil
+        if current?["reason"] as? String == "sign_in_required" {
+            VStack(spacing: 0) {
+                ContentUnavailableView("Welcome back", systemImage: "person.crop.circle", description: Text("Sign in again to load Home."))
+                Button("Sign In Again") {
+                    guard preview == nil, let profile = client.view.active else { return }
+                    Task { await client.signIn(server: profile.server, provider: "tuist") }
+                }.buttonStyle(.borderedProminent)
+            }
+        } else if current?["status"] as? String == "unavailable" {
+            ContentUnavailableView("Briefing unavailable", systemImage: "doc.text", description: Text("Home is unavailable. You may need to connect your ChatGPT subscription in Profile."))
+        } else if let expiry = current?["expires_at_seconds"] as? Double, expiry > date.timeIntervalSince1970,
+                  let snapshot = current?["snapshot"] as? [String: Any],
+                  let briefing = snapshot["briefing"] as? [String: Any] {
+            let lead = briefing["lead"] as? [String: Any]
+            let asks = briefing["asks"] as? [[String: Any]] ?? []
+            let updates = briefing["updates"] as? [[String: Any]] ?? []
+            if let opener = briefing["opener"] as? String {
+                Text(verbatim: opener)
+                    .font(.title3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            #if os(iOS)
+            if let lead { featuredStory(lead) }
+            #else
+            if let lead { leadStory(lead) }
+            #endif
+            if !asks.isEmpty { stories(asks, title: "Also needs you", quiet: false) }
+            if !updates.isEmpty { stories(updates, title: "Worth knowing", quiet: true) }
+            if lead == nil, asks.isEmpty, updates.isEmpty {
+                #if os(iOS)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("No highlights for now").font(.title2.weight(.semibold))
+                    Text("Your threads may still need attention.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    RoundedRectangle(cornerRadius: 24).fill(Noora.primary.opacity(0.08))
+                }
+                #else
+                ContentUnavailableView("No highlights for now", systemImage: "leaf", description: Text("No highlights in this snapshot. Your threads may still need attention."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                #endif
+            }
+        } else if failed {
+            reconnect
+        } else {
+            #if os(iOS)
+            Text("Preparing your briefing…")
+                .foregroundStyle(.secondary)
+            #else
+            placeholder
+            #endif
+        }
+        if preview != nil {
+            Text("Simulated Home — no connection or account").font(.caption2).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        }
     }
 
     private var reconnect: some View {
@@ -122,10 +153,15 @@ struct HomeView: View {
     }
 
     private func leadStory(_ row: [String: Any]) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let (label, symbol): (LocalizedStringKey, String) = switch row["lead_kind"] as? String {
+        case "decision": ("Review decision", "checkmark.circle")
+        case "blocker": ("Unblock", "link")
+        default: ("Start here", "wind")
+        }
+        return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
-                Capsule().fill(Noora.primary).frame(width: 28, height: 3).accessibilityHidden(true)
-                Text("Start here").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                Image(systemName: symbol).foregroundStyle(Noora.primary).accessibilityHidden(true)
+                Text(label).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
             }
             Text(verbatim: row["title"] as? String ?? "")
                 .font(.title2)
@@ -146,33 +182,97 @@ struct HomeView: View {
         .padding(.vertical, 8)
     }
 
+    #if os(iOS)
+    private func featuredStory(_ row: [String: Any]) -> some View {
+        let (label, symbol, tint): (LocalizedStringKey, String, Color) = switch row["lead_kind"] as? String {
+        case "decision": ("Review decision", "checkmark.circle", .blue)
+        case "blocker": ("Unblock", "link", .orange)
+        default: ("Start here", "wind", Noora.primary)
+        }
+        return Button { open(row) } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(label).font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 12)
+                    Image(systemName: symbol)
+                        .font(.title2.weight(.medium))
+                        .foregroundStyle(tint)
+                        .accessibilityHidden(true)
+                }
+                Text(verbatim: row["title"] as? String ?? "")
+                    .font(.title.weight(.semibold))
+                Text(verbatim: row["summary"] as? String ?? "")
+                    .foregroundStyle(.secondary)
+                Text(reason(row["reason"] as? String))
+                    .font(.caption).foregroundStyle(.secondary)
+                Divider().padding(.top, 4)
+                HStack {
+                    Text("Open thread").font(.subheadline.weight(.semibold))
+                    Spacer(minLength: 12)
+                    Image(systemName: "arrow.right")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(tint)
+                        .flipsForRightToLeftLayoutDirection(true)
+                        .accessibilityHidden(true)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(.primary)
+            .padding(20)
+            .background {
+                RoundedRectangle(cornerRadius: 24).fill(
+                    .linearGradient(colors: [tint.opacity(0.20), tint.opacity(0.06)],
+                                    startPoint: .topTrailing, endPoint: .bottomLeading)
+                )
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 24))
+        }
+        .buttonStyle(.plain)
+    }
+    #endif
+
     private func stories(_ rows: [[String: Any]], title: LocalizedStringKey, quiet: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
+            #if os(iOS)
+            Text(title).font(.title3.weight(.semibold))
+                .accessibilityAddTraits(.isHeader).padding(.bottom, 4)
+            #else
             Divider().padding(.bottom, 20)
             Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
                 .accessibilityAddTraits(.isHeader).padding(.bottom, 4)
+            #endif
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 if index > 0 { Divider() }
-                Button { open(row) } label: {
-                    HStack(alignment: .firstTextBaseline, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(verbatim: row["title"] as? String ?? "")
-                                .font(quiet ? .subheadline.weight(.semibold) : .headline)
-                            Text(verbatim: row["summary"] as? String ?? "")
-                                .font(.subheadline).foregroundStyle(.secondary)
-                        }.fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                storyRow(row, quiet: quiet)
+                    #if os(macOS)
                     .padding(.vertical, 16)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Open thread")
+                    #endif
             }
         }
+    }
+
+    private func storyRow(_ row: [String: Any], quiet: Bool) -> some View {
+        Button { open(row) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: row["title"] as? String ?? "")
+                        .font(quiet ? .subheadline.weight(.semibold) : .headline)
+                    Text(verbatim: row["summary"] as? String ?? "")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }.fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            #if os(iOS)
+            .padding(.vertical, 10)
+            #endif
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Open thread")
     }
 
     private func open(_ row: [String: Any]) {
@@ -200,6 +300,22 @@ struct HomeView: View {
                                           "updates": rows.filter { $0["priority"] as? String == "worth_knowing" }]]]
         if preview == "sign_in" { previewData?["reason"] = "sign_in_required" }
         if preview == "generating" { previewData?["snapshot"] = nil; previewData?["expires_at_seconds"] = nil }
+        if preview == "decision" || preview == "blocker",
+           var snapshot = previewData?["snapshot"] as? [String: Any],
+           var briefing = snapshot["briefing"] as? [String: Any],
+           var lead = briefing["lead"] as? [String: Any] {
+            lead["lead_kind"] = preview
+            if preview == "blocker" {
+                lead["title"] = "Runner check is blocking the rollout"
+                lead["summary"] = "The team needs you to confirm the runner is healthy before rolling out the build."
+            }
+            briefing["lead"] = lead
+            briefing["opener"] = preview == "decision"
+                ? "The release is ready. The team needs your go-ahead."
+                : "The rollout is waiting on one runner check."
+            snapshot["briefing"] = briefing
+            previewData?["snapshot"] = snapshot
+        }
     }
 
     private func reason(_ value: String?) -> LocalizedStringKey {

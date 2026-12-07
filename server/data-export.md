@@ -8,7 +8,8 @@ The separate Luft PostgreSQL database owns `home_states` and `home_snapshots`;
 these tables are not in Tuist's database. A state is keyed by upstream account
 and user IDs and stores generation counters, request/failure times and ordinary
 timestamps. Its single current snapshot stores generated titles, summaries,
-thread links, priority/selection reasons, recipe/generation versions, preparation
+an optional generated opening sentence, thread links, priority/selection reasons,
+optional lead treatments (decision or blocker), recipe/generation versions, preparation
 and expiry times, and a provenance manifest of all supplied thread revisions and
 message UUIDs. It does not copy identities, provider credentials, attachments or
 tool results. Summaries may contain personal or organisational information from
