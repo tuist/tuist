@@ -58,6 +58,7 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
       assert {"User-Agent", "Tuist-Webhooks/1.0"} in headers
       assert {"Tuist-Event-Type", "test_case.updated"} in headers
       assert {"Tuist-Event-Id", args["event_id"]} in headers
+      assert {"Idempotency-Key", args["event_id"]} in headers
 
       {_, signature} = Enum.find(headers, fn {k, _} -> k == "Tuist-Signature" end)
       assert :ok = Signature.verify(body, signature, secret)
@@ -74,6 +75,14 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
     end)
 
     assert {:error, "HTTP 503"} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1})
+  end
+
+  test "snoozes for the receiver's Retry-After on a 429, then falls back to the retry schedule", %{args: args} do
+    rate_limited = {:ok, %Req.Response{status: 429, headers: %{"retry-after" => ["17"]}, body: ""}}
+    stub(Req, :post, fn _url, _opts -> rate_limited end)
+
+    assert {:snooze, 17} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 1})
+    assert {:error, "HTTP 429"} = DeliveryWorker.perform(%Oban.Job{args: args, attempt: 31})
   end
 
   test "returns {:error, _} on a network error", %{args: args} do
@@ -225,9 +234,14 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorkerTest do
   end
 
   describe "backoff/1" do
-    test "follows the RFC schedule 1m → 5m → 30m → 2h → 8h → 24h" do
+    test "follows the RFC schedule 1m → 5m → 30m → 2h → 8h → 24h, ignoring rate-limit snoozes" do
       expected = [60, 300, 1800, 7200, 28_800, 86_400]
-      actual = for attempt <- 1..6, do: DeliveryWorker.backoff(%Oban.Job{attempt: attempt})
+
+      # Three snoozes raised `attempt` without recording an error.
+      actual =
+        for failures <- 0..5,
+            do: DeliveryWorker.backoff(%Oban.Job{attempt: failures + 4, errors: List.duplicate(%{}, failures)})
+
       assert actual == expected
     end
   end

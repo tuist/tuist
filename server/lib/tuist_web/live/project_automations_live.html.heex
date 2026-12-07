@@ -498,6 +498,12 @@
                           on_click="add_create_automation_form_trigger_action"
                           phx-value-data="send_slack"
                         />
+                        <.menu_item
+                          value="send_webhook"
+                          label={dgettext("dashboard_projects", "Send webhook")}
+                          on_click="add_create_automation_form_trigger_action"
+                          phx-value-data="send_webhook"
+                        />
                       </.dropdown>
                     </div>
                     <div data-part="form-section-body">
@@ -632,6 +638,43 @@
                                 </div>
                               </div>
                             </div>
+                          <% "send_webhook" -> %>
+                            <span data-part="action-label">
+                              {dgettext("dashboard_projects", "Send webhook")}
+                            </span>
+                            <%= case webhook_endpoints_for(@webhook_endpoints, :trigger) do %>
+                              <% [] -> %>
+                                <span data-part="action-hint">
+                                  {dgettext(
+                                    "dashboard_projects",
+                                    "No webhook endpoint subscribes to %{event}.",
+                                    event: "automation.triggered"
+                                  )}
+                                  <.link navigate={~p"/#{@selected_account.name}/webhooks"}>
+                                    {dgettext("dashboard_projects", "Manage webhooks")}
+                                  </.link>
+                                </span>
+                              <% endpoints -> %>
+                                <.dropdown
+                                  id={"create-automation-trigger-action-webhook-#{index}"}
+                                  label={
+                                    if action["webhook_endpoint_name"] in [nil, ""],
+                                      do: dgettext("dashboard_projects", "Select endpoint"),
+                                      else: action["webhook_endpoint_name"]
+                                  }
+                                >
+                                  <.menu_item
+                                    :for={endpoint <- endpoints}
+                                    value={endpoint.id}
+                                    label={endpoint.name}
+                                    on_click="update_create_automation_form_action_webhook"
+                                    phx-value-data={endpoint.id}
+                                    phx-value-index={index}
+                                    phx-value-context="trigger"
+                                    selected={action["webhook_endpoint_id"] == endpoint.id}
+                                  />
+                                </.dropdown>
+                            <% end %>
                           <% "add_label" -> %>
                             <span data-part="action-label">
                               {dgettext("dashboard_projects", "Mark test as flaky")}
@@ -767,6 +810,12 @@
                           label={dgettext("dashboard_projects", "Send Slack notification")}
                           on_click="add_create_automation_form_recovery_action"
                           phx-value-data="send_slack"
+                        />
+                        <.menu_item
+                          value="send_webhook"
+                          label={dgettext("dashboard_projects", "Send webhook")}
+                          on_click="add_create_automation_form_recovery_action"
+                          phx-value-data="send_webhook"
                         />
                       </.dropdown>
                     </div>
@@ -1046,6 +1095,43 @@
                                 </div>
                               </div>
                             </div>
+                          <% "send_webhook" -> %>
+                            <span data-part="action-label">
+                              {dgettext("dashboard_projects", "Send webhook")}
+                            </span>
+                            <%= case webhook_endpoints_for(@webhook_endpoints, :recovery) do %>
+                              <% [] -> %>
+                                <span data-part="action-hint">
+                                  {dgettext(
+                                    "dashboard_projects",
+                                    "No webhook endpoint subscribes to %{event}.",
+                                    event: "automation.recovered"
+                                  )}
+                                  <.link navigate={~p"/#{@selected_account.name}/webhooks"}>
+                                    {dgettext("dashboard_projects", "Manage webhooks")}
+                                  </.link>
+                                </span>
+                              <% endpoints -> %>
+                                <.dropdown
+                                  id={"create-automation-recovery-action-webhook-#{index}"}
+                                  label={
+                                    if action["webhook_endpoint_name"] in [nil, ""],
+                                      do: dgettext("dashboard_projects", "Select endpoint"),
+                                      else: action["webhook_endpoint_name"]
+                                  }
+                                >
+                                  <.menu_item
+                                    :for={endpoint <- endpoints}
+                                    value={endpoint.id}
+                                    label={endpoint.name}
+                                    on_click="update_create_automation_form_action_webhook"
+                                    phx-value-data={endpoint.id}
+                                    phx-value-index={index}
+                                    phx-value-context="recovery"
+                                    selected={action["webhook_endpoint_id"] == endpoint.id}
+                                  />
+                                </.dropdown>
+                            <% end %>
                           <% "add_label" -> %>
                             <span data-part="action-label">
                               {dgettext("dashboard_projects", "Mark test as flaky")}
@@ -1169,7 +1255,7 @@
                     not rolling_window_inputs_valid?(assigns) or
                     not day_window_inputs_valid?(assigns) or
                     not condition_inputs_valid?(assigns) or
-                    not slack_actions_configured?(assigns) or
+                    not actions_configured?(assigns) or
                     Enum.empty?(@create_automation_form_trigger_actions)
                 }
                 phx-click="save_automation"

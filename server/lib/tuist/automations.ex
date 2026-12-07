@@ -1338,7 +1338,7 @@ defmodule Tuist.Automations do
   defp run_event_actions(alert, test_case_id) do
     entity = %{type: :test_case, id: test_case_id}
 
-    case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity) do
+    case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity, :triggered) do
       :ok ->
         create_alert_event(%{
           alert_id: alert.id,

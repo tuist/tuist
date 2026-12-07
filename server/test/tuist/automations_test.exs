@@ -698,7 +698,7 @@ defmodule Tuist.AutomationsTest do
 
       expected_entity = %{type: :test_case, id: test_case.id}
 
-      expect(ActionExecutor, :execute_actions, fn actions, ^alert, ^expected_entity ->
+      expect(ActionExecutor, :execute_actions, fn actions, ^alert, ^expected_entity, :triggered ->
         assert actions == alert.trigger_actions
         :ok
       end)
@@ -714,7 +714,7 @@ defmodule Tuist.AutomationsTest do
       test_case = %{id: Ecto.UUID.generate(), project_id: project.id}
       test_updated_alert(project, enabled: false)
 
-      reject(&ActionExecutor.execute_actions/3)
+      reject(&ActionExecutor.execute_actions/4)
 
       assert :ok = Automations.dispatch_test_case_event(:marked_flaky, test_case)
     end
@@ -725,7 +725,7 @@ defmodule Tuist.AutomationsTest do
       test_case = %{id: Ecto.UUID.generate(), project_id: project.id}
       test_updated_alert(other_project)
 
-      reject(&ActionExecutor.execute_actions/3)
+      reject(&ActionExecutor.execute_actions/4)
 
       assert :ok = Automations.dispatch_test_case_event(:marked_flaky, test_case)
     end
@@ -740,7 +740,7 @@ defmodule Tuist.AutomationsTest do
         trigger_config: %{"threshold" => 3, "window_type" => "last_days", "window" => "30d"}
       )
 
-      reject(&ActionExecutor.execute_actions/3)
+      reject(&ActionExecutor.execute_actions/4)
 
       assert :ok = Automations.dispatch_test_case_event(:marked_flaky, test_case)
     end
@@ -751,7 +751,7 @@ defmodule Tuist.AutomationsTest do
       # Subscribed only to unmarked_flaky.
       test_updated_alert(project, trigger_config: %{"events" => ["unmarked_flaky"]})
 
-      reject(&ActionExecutor.execute_actions/3)
+      reject(&ActionExecutor.execute_actions/4)
 
       assert :ok = Automations.dispatch_test_case_event(:marked_flaky, test_case)
     end
@@ -767,7 +767,7 @@ defmodule Tuist.AutomationsTest do
         %{test_case_id => %{state: "muted", is_flaky: false}}
       end)
 
-      reject(&ActionExecutor.execute_actions/3)
+      reject(&ActionExecutor.execute_actions/4)
 
       assert :ok = Automations.dispatch_test_case_event(:marked_flaky, test_case)
       assert Automations.list_active_alert_events(alert.id) == []
@@ -778,7 +778,7 @@ defmodule Tuist.AutomationsTest do
       test_case = %{id: Ecto.UUID.generate(), project_id: project.id}
       alert = test_updated_alert(project, trigger_config: %{"events" => ["unmarked_flaky"]})
 
-      expect(ActionExecutor, :execute_actions, fn _actions, ^alert, _entity -> :ok end)
+      expect(ActionExecutor, :execute_actions, fn _actions, ^alert, _entity, _phase -> :ok end)
 
       assert :ok = Automations.dispatch_test_case_event(:unmarked_flaky, test_case)
     end
@@ -795,7 +795,7 @@ defmodule Tuist.AutomationsTest do
         )
 
       # Three matching firings: :marked_flaky, :muted, :unmuted.
-      expect(ActionExecutor, :execute_actions, 3, fn _actions, ^alert, _entity -> :ok end)
+      expect(ActionExecutor, :execute_actions, 3, fn _actions, ^alert, _entity, _phase -> :ok end)
 
       assert :ok = Automations.dispatch_test_case_event(:marked_flaky, test_case)
       assert :ok = Automations.dispatch_test_case_event(:muted, test_case)
@@ -810,7 +810,7 @@ defmodule Tuist.AutomationsTest do
       test_case = %{id: Ecto.UUID.generate(), project_id: project.id}
       alert = test_updated_alert(project, trigger_config: %{"events" => ["state_changed_to_enabled"]})
 
-      expect(ActionExecutor, :execute_actions, 2, fn _actions, ^alert, _entity -> :ok end)
+      expect(ActionExecutor, :execute_actions, 2, fn _actions, ^alert, _entity, _phase -> :ok end)
 
       assert :ok = Automations.dispatch_test_case_event(:unmuted, test_case)
       assert :ok = Automations.dispatch_test_case_event(:unskipped, test_case)
@@ -821,7 +821,7 @@ defmodule Tuist.AutomationsTest do
       test_case = %{id: Ecto.UUID.generate(), project_id: project.id}
       alert = test_updated_alert(project)
 
-      expect(ActionExecutor, :execute_actions, fn _actions, _alert, _entity ->
+      expect(ActionExecutor, :execute_actions, fn _actions, _alert, _entity, _phase ->
         {:error, :boom}
       end)
 
@@ -839,7 +839,7 @@ defmodule Tuist.AutomationsTest do
       # mutes the test on fire). Without a guard this would loop forever.
       counter = :counters.new(1, [])
 
-      stub(ActionExecutor, :execute_actions, fn _actions, _alert, _entity ->
+      stub(ActionExecutor, :execute_actions, fn _actions, _alert, _entity, _phase ->
         :counters.add(counter, 1, 1)
         Automations.dispatch_test_case_event(:marked_flaky, test_case)
         :ok

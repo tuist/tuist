@@ -232,7 +232,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
   end
 
   defp apply_baseline_match(alert, test_case_id) do
-    ActionExecutor.execute_actions(alert.trigger_actions, alert, %{type: :test_case, id: test_case_id})
+    ActionExecutor.execute_actions(alert.trigger_actions, alert, %{type: :test_case, id: test_case_id}, :triggered)
   end
 
   defp run_transitions(alert, triggered_ids, scoped_test_case_ids, preread_active_events) do
@@ -249,7 +249,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
       Enum.map(newly_triggered, fn test_case_id ->
         entity = %{type: :test_case, id: test_case_id}
 
-        case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity) do
+        case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity, :triggered) do
           :ok ->
             Automations.create_alert_event(%{
               alert_id: alert.id,
@@ -350,7 +350,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorker do
       # Apply state changes and enqueue notifications before recording recovery.
       # An enqueue/state failure must remain retryable; Slack delivery itself
       # is handled independently by the notification worker.
-      case ActionExecutor.execute_actions(actions, alert, entity) do
+      case ActionExecutor.execute_actions(actions, alert, entity, :recovered) do
         :ok ->
           now = NaiveDateTime.utc_now()
 

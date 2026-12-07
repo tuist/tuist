@@ -21,6 +21,9 @@ defmodule TuistWeb.API.Schemas.Webhook.TestCase do
       module_name: %Schema{type: :string, description: "Name of the module the test case belongs to."},
       suite_name: %Schema{type: :string, description: "Name of the test suite the test case belongs to."},
       project_id: %Schema{type: :integer, description: "Identifier of the project the test case belongs to."},
+      account_handle: %Schema{type: :string, description: "Handle of the account that owns the project."},
+      project_handle: %Schema{type: :string, description: "Handle of the project the test case belongs to."},
+      url: %Schema{type: :string, format: :uri, description: "Link to the test case in the Tuist dashboard."},
       is_flaky: %Schema{
         type: :boolean,
         description: "True when Tuist (or an operator) has flagged the test case as flaky."

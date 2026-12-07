@@ -23,6 +23,8 @@ defmodule TuistWeb.API.Spec do
   @webhook_event_schemas %{
     "test_case.created" => Webhook.TestCaseCreatedEvent,
     "test_case.updated" => Webhook.TestCaseUpdatedEvent,
+    "automation.triggered" => Webhook.AutomationTriggeredEvent,
+    "automation.recovered" => Webhook.AutomationRecoveredEvent,
     "preview.created" => Webhook.PreviewCreatedEvent,
     "preview.deleted" => Webhook.PreviewDeletedEvent,
     "runner_job.started" => Webhook.RunnerJobStartedEvent,
@@ -32,7 +34,7 @@ defmodule TuistWeb.API.Spec do
   # Supporting types referenced from the event envelopes via `object:`.
   # Listed explicitly so `add_schemas/2` registers them alongside the
   # events — they aren't reachable from any HTTP route either.
-  @webhook_supporting_schemas [Webhook.TestCase, Webhook.Preview, Webhook.RunnerJob]
+  @webhook_supporting_schemas [Webhook.TestCase, Webhook.Automation, Webhook.Preview, Webhook.RunnerJob]
 
   @catalog_event_types WebhookEndpoint.event_groups()
                        |> Enum.flat_map(& &1.events)

@@ -76,6 +76,26 @@ defmodule Tuist.Webhooks do
   end
 
   @doc """
+  Whether every id in `endpoint_ids` is an endpoint of the account that owns
+  `project_id`. Automations use it to reject `send_webhook` actions that point
+  at another account's endpoint.
+  """
+  def endpoints_belong_to_project_account?(endpoint_ids, project_id) do
+    with true <- Enum.all?(endpoint_ids, &match?({:ok, _}, Ecto.UUID.cast(&1))),
+         %{account_id: account_id} <- Repo.get(Tuist.Projects.Project, project_id) do
+      count =
+        Repo.aggregate(
+          from(e in WebhookEndpoint, where: e.account_id == ^account_id and e.id in ^endpoint_ids),
+          :count
+        )
+
+      count == length(endpoint_ids)
+    else
+      _ -> false
+    end
+  end
+
+  @doc """
   Loads an endpoint scoped to `account_id`, ensuring the caller can only
   observe rows that belong to their account. Dashboard-facing — omits
   `signing_secret` so the plaintext key never enters LiveView assigns.

@@ -51,6 +51,42 @@ defmodule Tuist.Automations.ActionExecutorTest do
     assert "muted" in event_types(test_case.id)
   end
 
+  test "send_webhook delivers the phase's event with the test case as the other actions left it" do
+    test_case = insert_test_case(is_flaky: true)
+    project = Tuist.Repo.get!(Tuist.Projects.Project, test_case.project_id)
+
+    {:ok, endpoint, _secret} =
+      Tuist.Webhooks.create_endpoint(project.account_id, %{
+        "name" => "Amp",
+        "url" => "https://example.com/amp",
+        "event_types" => ["automation.triggered", "automation.recovered"]
+      })
+
+    alert = %Tuist.Automations.Alerts.Alert{
+      id: UUIDv7.generate(),
+      project_id: project.id,
+      name: "Flaky test detection",
+      monitor_type: "flaky_run_count"
+    }
+
+    assert :ok =
+             ActionExecutor.execute_actions(
+               [
+                 %{"type" => "send_webhook", "webhook_endpoint_id" => endpoint.id},
+                 %{"type" => "remove_label", "label" => "flaky"}
+               ],
+               alert,
+               %{type: :test_case, id: test_case.id},
+               :recovered
+             )
+
+    [job] = Tuist.Repo.all(from(j in Oban.Job, where: j.worker == "Tuist.Webhooks.Workers.DeliveryWorker"))
+    assert job.args["event_type"] == "automation.recovered"
+    assert job.args["payload"]["object"]["id"] == test_case.id
+    assert job.args["payload"]["object"]["is_flaky"] == false
+    assert job.args["payload"]["automation"]["id"] == alert.id
+  end
+
   test "dispatches send_slack to SendSlackAction" do
     entity = %{type: :test_case, id: Ecto.UUID.generate()}
 

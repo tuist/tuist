@@ -38,6 +38,20 @@ defmodule Tuist.Webhooks.WebhookEndpoint do
       ]
     },
     %{
+      key: "automations",
+      label: "Automations",
+      events: [
+        %{
+          type: "automation.triggered",
+          description: "An automation triggered with a Send webhook action for this endpoint."
+        },
+        %{
+          type: "automation.recovered",
+          description: "An automation recovered with a Send webhook action for this endpoint."
+        }
+      ]
+    },
+    %{
       key: "previews",
       label: "Previews",
       events: [
