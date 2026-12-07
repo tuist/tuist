@@ -111,7 +111,7 @@ spec:
   data:
     - secretKey: ssh_host_ed25519_key
       remoteRef:
-        key: "{{ required "sandboxSsh.hostKeyExternalSecret.item is required" .item }}/{{ .field | default "private-key" }}"
+        key: "{{ required "sandboxSsh.hostKeyExternalSecret.item is required" .item }}/{{ .field | default "private key" }}"
 {{- end }}
 {{- end }}
 ---
