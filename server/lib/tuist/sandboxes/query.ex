@@ -15,6 +15,7 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.Ports
   alias Tuist.Sandboxes.RepositoryBoot
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.RepositorySnapshotBuild
@@ -85,6 +86,26 @@ defmodule Tuist.Sandboxes.Query do
 
   def run(:show, account, params) do
     with {:ok, found} <- find(account, params), do: {:ok, sandbox(found)}
+  end
+
+  def run(:expose_port, account, params) do
+    with {:ok, sandbox} <- find(account, params),
+         {:ok, port} <- Ports.expose(sandbox, params["port"]) do
+      {:ok, Ports.serialize(port)}
+    end
+  end
+
+  def run(:list_ports, account, params) do
+    with {:ok, sandbox} <- find(account, params) do
+      {:ok, %{ports: Enum.map(Ports.list(sandbox), &Ports.serialize/1)}}
+    end
+  end
+
+  def run(:unexpose_port, account, params) do
+    with {:ok, sandbox} <- find(account, params),
+         :ok <- Ports.unexpose(sandbox, params["port"]) do
+      {:ok, %{revoked: true}}
+    end
   end
 
   def run(:pause, account, params), do: transition(account, params, &Sandboxes.pause/1)
@@ -554,6 +575,11 @@ defmodule Tuist.Sandboxes.Query do
 
   defp describe(:invalid_port), do: {:bad_request, "invalid_port", "The port must be between 1 and 65535."}
 
+  defp describe(:ports_unavailable),
+    do: {:service_unavailable, "ports_unavailable", "HTTPS sandbox URLs are not configured on this server."}
+
+  defp describe(:forbidden), do: {:forbidden, "forbidden", "You do not have access to this sandbox."}
+
   defp describe(:connection_gone),
     do:
       {:not_found, "connection_gone",
@@ -611,7 +637,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)

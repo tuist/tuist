@@ -14071,6 +14071,51 @@ components:
       type: object
       x-struct:
       x-validate:
+    SandboxExposedPorts:
+      additionalProperties: false
+      properties:
+        ports:
+          items:
+            additionalProperties: false
+            properties:
+              id:
+                format: uuid
+                type: string
+                x-struct:
+                x-validate:
+              port:
+                maximum: 65535
+                minimum: 1
+                type: integer
+                x-struct:
+                x-validate:
+              url:
+                type: string
+                x-struct:
+                x-validate:
+              visibility:
+                description: 'members: viewers sign in with guest access to this sandbox.'
+                type: string
+                x-struct:
+                x-validate:
+            required:
+              - id
+              - port
+              - url
+              - visibility
+            title: SandboxExposedPort
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - ports
+      title: SandboxExposedPorts
+      type: object
+      x-struct:
+      x-validate:
     GradleBuildsIndexPage:
       default: 1
       description: The page number to return.
@@ -18186,6 +18231,38 @@ components:
         - executable_lines
         - coverage
       title: CoverageFileRow
+      type: object
+      x-struct:
+      x-validate:
+    SandboxExposedPort:
+      additionalProperties: false
+      properties:
+        id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        port:
+          maximum: 65535
+          minimum: 1
+          type: integer
+          x-struct:
+          x-validate:
+        url:
+          type: string
+          x-struct:
+          x-validate:
+        visibility:
+          description: 'members: viewers sign in with guest access to this sandbox.'
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - id
+        - port
+        - url
+        - visibility
+      title: SandboxExposedPort
       type: object
       x-struct:
       x-validate:
@@ -31796,6 +31873,164 @@ paths:
       summary: Revokes a project token.
       tags:
         - Project tokens
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}:
+    delete:
+      callbacks: {}
+      operationId: unexposeSandboxPort
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: port
+          required: true
+          schema:
+            maximum: 65535
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '204':
+          description: Revoked; existing streams close within 30 seconds plus authorization time.
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid or unsupported port
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Not permitted
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Sandbox not found
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: HTTPS ports are not configured
+      summary: Revoke a sandbox port's HTTPS URL and browser sessions.
+      tags:
+        - Sandboxes
+    put:
+      callbacks: {}
+      description: Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
+      operationId: exposeSandboxPort
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: port
+          required: true
+          schema:
+            maximum: 65535
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  port:
+                    maximum: 65535
+                    minimum: 1
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  url:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  visibility:
+                    description: 'members: viewers sign in with guest access to this sandbox.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - id
+                  - port
+                  - url
+                  - visibility
+                title: SandboxExposedPort
+                type: object
+                x-struct:
+                x-validate:
+          description: Exposed port
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid or unsupported port
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Not permitted
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Sandbox not found
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: HTTPS ports are not configured
+      summary: Expose a sandbox HTTP port at a members-only HTTPS URL.
+      tags:
+        - Sandboxes
   /api/accounts/{account_handle}/ai/models/{id}:
     delete:
       callbacks: {}
@@ -80400,6 +80635,105 @@ paths:
       summary: List Mix compiled files across builds.
       tags:
         - MixCompiledFile
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports:
+    get:
+      callbacks: {}
+      operationId: listSandboxPorts
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  ports:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        id:
+                          format: uuid
+                          type: string
+                          x-struct:
+                          x-validate:
+                        port:
+                          maximum: 65535
+                          minimum: 1
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        url:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        visibility:
+                          description: 'members: viewers sign in with guest access to this sandbox.'
+                          type: string
+                          x-struct:
+                          x-validate:
+                      required:
+                        - id
+                        - port
+                        - url
+                        - visibility
+                      title: SandboxExposedPort
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - ports
+                title: SandboxExposedPorts
+                type: object
+                x-struct:
+                x-validate:
+          description: Exposed ports
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid or unsupported port
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Not permitted
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Sandbox not found
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: HTTPS ports are not configured
+      summary: List a sandbox's exposed HTTPS ports.
+      tags:
+        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/tests/test-cases/runs/{test_case_run_id}:
     get:
       callbacks: {}

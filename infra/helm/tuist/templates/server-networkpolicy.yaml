@@ -38,6 +38,15 @@ spec:
       ports:
         - protocol: TCP
           port: http
+    {{- if .Values.sandboxPorts.enabled }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ports") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- end }}
     {{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
     - from:
         - namespaceSelector:

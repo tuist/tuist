@@ -13,6 +13,8 @@ public typealias SandboxAnalytics = Operations.getSandboxAnalytics.Output.Ok.Bod
 public typealias ServerSandboxSettings = Components.Schemas.SandboxSettings
 public typealias ServerSandboxCommand = Components.Schemas.SandboxCommand
 public typealias ServerSandboxCommandLogLine = Components.Schemas.SandboxCommandLogLine
+public typealias ServerSandboxPort = Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload
+public typealias ServerSandboxPorts = Operations.listSandboxPorts.Output.Ok.Body.jsonPayload
 
 /// A sandbox action that answers the sandbox it changed.
 public enum SandboxTransition: String, Sendable {
@@ -34,6 +36,9 @@ public protocol SandboxesServicing: Sendable {
         pageSize: Int
     ) async throws -> SandboxesPage
     func getSandbox(accountHandle: String, serverURL: URL, sandboxID: String) async throws -> ServerSandbox
+    func exposeSandboxPort(accountHandle: String, serverURL: URL, sandboxID: String, port: Int) async throws -> ServerSandboxPort
+    func listSandboxPorts(accountHandle: String, serverURL: URL, sandboxID: String) async throws -> ServerSandboxPorts
+    func unexposeSandboxPort(accountHandle: String, serverURL: URL, sandboxID: String, port: Int) async throws
     func getSandboxAnalytics(accountHandle: String, serverURL: URL, start: Date?, end: Date?) async throws
         -> SandboxAnalytics
     func getSandboxSettings(accountHandle: String, serverURL: URL) async throws -> ServerSandboxSettings
@@ -241,6 +246,60 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
         case let .notFound(value): throw SandboxesServiceError.refused(.init(try value.body.json))
         case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func exposeSandboxPort(
+        accountHandle: String, serverURL: URL, sandboxID: String, port: Int
+    ) async throws -> ServerSandboxPort {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).exposeSandboxPort(.init(
+                path: .init(account_handle: accountHandle, sandbox_id: sandboxID, port: port)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try value.body.json
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func listSandboxPorts(
+        accountHandle: String, serverURL: URL, sandboxID: String
+    ) async throws -> ServerSandboxPorts {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).listSandboxPorts(.init(
+                path: .init(account_handle: accountHandle, sandbox_id: sandboxID)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try value.body.json
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func unexposeSandboxPort(
+        accountHandle: String, serverURL: URL, sandboxID: String, port: Int
+    ) async throws {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).unexposeSandboxPort(.init(
+                path: .init(account_handle: accountHandle, sandbox_id: sandboxID, port: port)
+            ))
+        }
+        switch response {
+        case .noContent: return
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.refused(.init(try value.body.json))
         case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
         }
     }

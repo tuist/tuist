@@ -292,6 +292,14 @@ environment.
             - name: TUIST_MACOS_EGRESS_NAMESPACE
               value: {{ .Values.macosFleet.tailscaleEgress.namespace | quote }}
             {{- end }}
+            {{- if .Values.sandboxPorts.enabled }}
+            - name: TUIST_SANDBOX_PORTS_SERVICE_ACCOUNT_USERNAME
+              value: "system:serviceaccount:{{ .Release.Namespace }}:{{ include "tuist.componentName" (dict "root" . "component" "sandbox-ports") }}"
+            {{- if .Values.sandboxPorts.advertise }}
+            - name: TUIST_SANDBOX_PORTS_DOMAIN
+              value: {{ required "sandboxPorts.domain is required" .Values.sandboxPorts.domain | quote }}
+            {{- end }}
+            {{- end }}
             {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
             # Sandboxes namespace: the principal namespace the server requires
             # on the sandboxd node connection's TokenReview.

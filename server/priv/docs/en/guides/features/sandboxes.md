@@ -70,6 +70,27 @@ Add `--json` for machine-readable output. See the <.localized_link href="/cli/sa
 
 Tools that can't log in interactively, such as an agent plugin that builds in a macOS sandbox, can authenticate with an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> with the `account:sandboxes:write` scope instead. It can do what a member of the account can: create sandboxes, run commands in them, and pause, resume, archive and delete them. Integration settings, and running commands in sandboxes that serve an integration, stay with account administrators.
 
+### Open an HTTP application in your browser {#https-ports}
+
+On servers with HTTPS sandbox URLs configured, expose an HTTP port in a macOS sandbox:
+
+```bash
+tuist sandbox expose <sandbox-id> 3200
+```
+
+The command prints a stable HTTPS URL and exits. Open it in your browser and sign in to Tuist. Each viewer needs permission to run commands in that sandbox; copying the URL does not grant access. HTTP streaming and WebSockets work through the same URL. Linux sandboxes are not supported yet.
+
+Start the application separately and keep it running. Exposing a port does not start it, resume a paused sandbox, or extend its lifetime. For example, start your installed `serve-sim` in the foreground with `tuist sandbox exec`, using `--wait` if you want the CLI to return while the command stays running. Keep serve-sim's own remote-access authentication enabled: versions that use `--auth-token` require the matching `#token=…` fragment on the HTTPS URL. Tuist preserves that fragment through sign-in and passes the application's authentication headers and cookies through; it does not replace serve-sim's authentication. Do not put application secrets in the URL query string.
+
+```bash
+tuist sandbox ports <sandbox-id>
+tuist sandbox unexpose <sandbox-id> 3200
+```
+
+Revoking a URL leaves the application running, refuses new requests, and closes existing streams within 45 seconds. Exposing that port again produces a different URL. URLs survive pause/resume, but only running, unexpired sandboxes are reachable. Browser authorization lasts at most an hour; reload to sign in again. Logging out of the Tuist session used to open the URL, losing sandbox access, or changes to your organization's SSO/MFA requirements invalidate its authorization too. Streams must reconnect after gateway restarts; this is separate from resumable CLI TCP forwarding.
+
+Use `--json` for structured results. The API provides `PUT` and `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}` and `GET .../ports`. MCP provides `expose_sandbox_port`, `list_sandbox_ports`, and `unexpose_sandbox_port`. These URLs do not replace Amp's portals and cannot be embedded in an iframe. Cross-origin API requests and service workers are not supported.
+
 ### Tuist inside the sandbox {#tuist-in-sandbox}
 
 macOS sandboxes come with the Tuist CLI. When your project pins Tuist through mise (`mise.toml` or `.tool-versions`), `tuist` runs that version instead, installed the first time a command needs it. Every command you start with `tuist sandbox exec` has mise's shims (`$HOME/.local/share/mise/shims`) first on `PATH` and the image's Tuist last, so `tuist` and your other mise tools run in your commands and in Xcode build phases, such as a scheme's post-actions. Each Mac also carries a guide for coding agents at `/opt/tuist/agent-guide.md`, generated from its image: its Xcode and simulators, where the repository is, and what a ready snapshot holds. Claude Code, Codex and Amp running on the Mac find it from their instruction files.

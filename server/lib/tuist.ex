@@ -385,6 +385,7 @@ defmodule Tuist do
       Sandboxes.Concurrency,
       Sandboxes.NodeKeys,
       Sandboxes.Nodes,
+      Sandboxes.Ports,
       Sandboxes.Pricing,
       RemoteExecution.Usage,
       Sandboxes.Query,

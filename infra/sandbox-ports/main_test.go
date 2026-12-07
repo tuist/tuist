@@ -1,0 +1,276 @@
+package main
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"golang.org/x/net/websocket"
+)
+
+const testID = "1a234567-1234-1234-1234-123456789abc"
+const testHost = testID + ".ports.example.net"
+
+// Use the host's actual ticket-preface protocol and real TCP, HTTP and
+// WebSocket connections, not a mocked RoundTripper.
+type ticketListener struct{ net.Listener }
+type bufferedConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
+func (l ticketListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	r := bufio.NewReader(c)
+	_ = c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	line, err := r.ReadString('\n')
+	if err != nil || line != "tuist-port-ticket once-only\n" {
+		c.Close()
+		return nil, io.ErrUnexpectedEOF
+	}
+	_ = c.SetReadDeadline(time.Time{})
+	return &bufferedConn{Conn: c, reader: r}, nil
+}
+
+func fixture(t *testing.T, handler http.Handler) (*gateway, *httptest.Server, *atomic.Int32) {
+	t.Helper()
+	guest := httptest.NewUnstartedServer(handler)
+	guest.Listener = ticketListener{guest.Listener}
+	guest.Start()
+	t.Cleanup(guest.Close)
+	addr := guest.Listener.Addr().(*net.TCPAddr)
+	status := &atomic.Int32{}
+	status.Store(200)
+	control := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer workload" {
+			t.Error("missing gateway identity")
+			w.WriteHeader(401)
+			return
+		}
+		var payload map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		if payload["id"] != testID {
+			w.WriteHeader(401)
+			return
+		}
+		if code := status.Load(); code != 200 {
+			w.WriteHeader(int(code))
+			return
+		}
+		if payload["operation"] == "redeem" {
+			if payload["code"] != "code" || payload["nonce"] == "" {
+				w.WriteHeader(401)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(admission{Token: "browser-grant"})
+			return
+		}
+		if payload["token"] != "browser-grant" {
+			w.WriteHeader(401)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(admission{Host: "127.0.0.1", Port: addr.Port, Ticket: "once-only"})
+	}))
+	t.Cleanup(control.Close)
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte("workload"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	g, err := newGateway("ports.example.net", "https://tuist.example.com", control.URL, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.checkInterval = 20 * time.Millisecond
+	server := httptest.NewServer(g)
+	t.Cleanup(server.Close)
+	return g, server, status
+}
+
+func request(t *testing.T, server *httptest.Server, method, path string, headers http.Header) *http.Response {
+	t.Helper()
+	r, _ := http.NewRequest(method, server.URL+path, nil)
+	r.Host, r.Header = testHost, headers
+	client := *server.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := client.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { res.Body.Close() })
+	return res
+}
+
+func TestSignInAndCallback(t *testing.T) {
+	t.Parallel()
+	_, server, _ := fixture(t, http.NotFoundHandler())
+	headers := http.Header{"Sec-Fetch-Mode": {"navigate"}, "Sec-Fetch-Dest": {"document"}}
+	res := request(t, server, "GET", "/preview?q=one", headers)
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 200 || !strings.Contains(string(body), "sessionStorage.setItem(key, location.hash)") {
+		t.Fatalf("login: %d", res.StatusCode)
+	}
+	var cookies []string
+	for _, c := range res.Cookies() {
+		if !c.Secure || !c.HttpOnly || c.Domain != "" || c.Path != "/" {
+			t.Fatal("unsafe credential cookie")
+		}
+		if c.Name == nonceCookie {
+			hash := sha256.Sum256([]byte(c.Value))
+			if !strings.Contains(string(body), "/authorize?challenge="+hex.EncodeToString(hash[:])) {
+				t.Fatal("challenge mismatch")
+			}
+		}
+		cookies = append(cookies, c.Name+"="+c.Value)
+	}
+	res = request(t, server, "GET", "/_tuist/auth?code=code", http.Header{"Cookie": {strings.Join(cookies, "; ")}})
+	body, _ = io.ReadAll(res.Body)
+	if res.StatusCode != 200 || !strings.Contains(string(body), "https://"+testHost+"/preview?q=one") || !strings.Contains(string(body), "sessionStorage.removeItem(key)") {
+		t.Fatalf("callback: %d %s", res.StatusCode, body)
+	}
+	if res.Cookies()[0].Name != sessionCookie || res.Cookies()[0].Value != "browser-grant" {
+		t.Fatal("missing grant")
+	}
+	if got := request(t, server, "GET", "/_tuist/auth?code=code", http.Header{}).StatusCode; got != 401 {
+		t.Fatalf("callback without nonce: %d", got)
+	}
+	if got := request(t, server, "POST", "/action", headers).StatusCode; got != 401 {
+		t.Fatalf("POST redirected: %d", got)
+	}
+}
+
+func TestHTTPIsolation(t *testing.T) {
+	t.Parallel()
+	seen := make(chan *http.Request, 1)
+	_, server, status := fixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Clone(r.Context())
+		w.Header().Add("Set-Cookie", sessionCookie+"=stolen; Path=/")
+		w.Header().Add("Set-Cookie", "app=ok; Domain=ports.example.net; Path=/")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Cache-Control", "public, max-age=999")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'")
+		_, _ = io.WriteString(w, "streamed guest bytes")
+	}))
+	headers := http.Header{"Cookie": {sessionCookie + "=browser-grant; app=own"}, "Authorization": {"Bearer guest-secret"}, "X-Forwarded-Proto": {"http"}, "X-Tuist-User": {"admin"}, "Origin": {"https://" + testHost}}
+	res := request(t, server, "GET", "/stream?q=1", headers)
+	body, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 200 || string(body) != "streamed guest bytes" {
+		t.Fatalf("proxy: %d %s", res.StatusCode, body)
+	}
+	got := <-seen
+	if got.URL.RequestURI() != "/stream?q=1" || got.Host != testHost || got.Header.Get("Cookie") != "app=own" || got.Header.Get("Authorization") != "Bearer guest-secret" || got.Header.Get("X-Tuist-User") != "" || got.Header.Get("X-Forwarded-Proto") != "https" {
+		t.Fatalf("guest headers: %v", got.Header)
+	}
+	if len(res.Cookies()) != 1 || res.Cookies()[0].Domain != "" || !res.Cookies()[0].Secure || res.Header.Get("Access-Control-Allow-Origin") != "" || res.Header.Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("response boundary: %v", res.Header)
+	}
+	if policies := strings.Join(res.Header.Values("Content-Security-Policy"), ";"); !strings.Contains(policies, "default-src 'self'") || !strings.Contains(policies, "frame-ancestors 'none'") {
+		t.Fatalf("application CSP lost: %s", policies)
+	}
+	for _, origin := range []string{"https://evil.example.org", "https://another.ports.example.net", "null"} {
+		bad := headers.Clone()
+		bad.Set("Origin", origin)
+		if got := request(t, server, "POST", "/action", bad).StatusCode; got != 403 {
+			t.Fatalf("origin %s: %d", origin, got)
+		}
+	}
+	duplicate := headers.Clone()
+	duplicate.Add("Cookie", sessionCookie+"=shadow")
+	if got := request(t, server, "GET", "/stream", duplicate).StatusCode; got != 401 {
+		t.Fatalf("duplicate credentials accepted: %d", got)
+	}
+	for _, forbidden := range []http.Header{
+		{"Service-Worker": {"script"}},
+		{"Sec-Fetch-Site": {"same-site"}},
+	} {
+		forbidden.Set("Cookie", sessionCookie+"=browser-grant")
+		if got := request(t, server, "GET", "/stream", forbidden).StatusCode; got != 403 {
+			t.Fatalf("unsafe browser request accepted: %d", got)
+		}
+	}
+	status.Store(401)
+	if got := request(t, server, "GET", "/stream", headers).StatusCode; got != 401 {
+		t.Fatalf("revocation: %d", got)
+	}
+	status.Store(503)
+	if got := request(t, server, "GET", "/stream", headers).StatusCode; got != 503 {
+		t.Fatalf("control outage: %d", got)
+	}
+}
+
+func TestWebSocketAndStreamRevocation(t *testing.T) {
+	t.Parallel()
+	for _, code := range []int32{401, 503} {
+		t.Run(http.StatusText(int(code)), func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.Handle("/ws", websocket.Handler(func(ws *websocket.Conn) { defer ws.Close(); _, _ = io.Copy(ws, ws) }))
+			mux.HandleFunc("/stream", func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, "first\n")
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			})
+			_, server, status := fixture(t, mux)
+			stream := request(t, server, "GET", "/stream", http.Header{"Cookie": {sessionCookie + "=browser-grant"}})
+			r := bufio.NewReader(stream.Body)
+			if line, err := r.ReadString('\n'); err != nil || line != "first\n" {
+				t.Fatalf("stream buffered: %q %v", line, err)
+			}
+			config, _ := websocket.NewConfig("ws://"+testHost+"/ws", "https://"+testHost)
+			config.Header.Set("Cookie", sessionCookie+"=browser-grant")
+			u, _ := url.Parse(server.URL)
+			c, err := net.Dial("tcp", u.Host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws, err := websocket.NewClient(config, c)
+			if err != nil {
+				c.Close()
+				t.Fatal(err)
+			}
+			defer ws.Close()
+			_ = ws.SetDeadline(time.Now().Add(3 * time.Second))
+			if err := websocket.Message.Send(ws, []byte("input control")); err != nil {
+				t.Fatal(err)
+			}
+			var message []byte
+			if err := websocket.Message.Receive(ws, &message); err != nil || string(message) != "input control" {
+				t.Fatalf("websocket echo: %q %v", message, err)
+			}
+			status.Store(code)
+			start := time.Now()
+			if err := websocket.Message.Receive(ws, &message); err == nil {
+				t.Fatal("revoked socket stayed open")
+			}
+			if time.Since(start) > time.Second {
+				t.Fatal("socket only closed on client deadline")
+			}
+			if _, err := r.ReadByte(); err == nil {
+				t.Fatal("revoked HTTP stream stayed open")
+			}
+		})
+	}
+}
+
+func TestRejectSharedSite(t *testing.T) {
+	t.Parallel()
+	for _, domain := range []string{"tuist.dev", "ports.tuist.dev", "com", "ports.example.net/path"} {
+		if _, err := newGateway(domain, "https://tuist.dev", "http://control/internal/ports", "token"); err == nil {
+			t.Fatalf("accepted %s", domain)
+		}
+	}
+}

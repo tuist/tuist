@@ -1,0 +1,186 @@
+{{- $ports := .Values.sandboxPorts }}
+{{- if and $ports.advertise (not (and $ports.enabled $ports.ingress.enabled)) }}
+{{- fail "sandboxPorts.advertise requires the gateway and its HTTPS ingress" }}
+{{- end }}
+{{- if $ports.enabled }}
+{{- if not .Values.server.enabled }}{{ fail "sandboxPorts requires server.enabled" }}{{ end }}
+{{- $domain := required "sandboxPorts.domain is required" $ports.domain }}
+{{- $image := required "sandboxPorts requires a matching image tag" ($ports.image.tag | default .Values.server.image.tag) }}
+{{- $name := include "tuist.componentName" (dict "root" . "component" "sandbox-ports") }}
+{{- $server := include "tuist.componentName" (dict "root" . "component" "server") }}
+{{- $labels := include "tuist.componentLabels" (dict "root" . "component" "sandbox-ports") }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: {{ $ports.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      {{- $scheduling := include "tuist.podScheduling" . | fromYaml }}
+      {{- $_ := set $scheduling "nodeSelector" (mergeOverwrite (deepCopy .Values.global.nodeSelector) $ports.nodeSelector) }}
+      {{- toYaml $scheduling | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: sandbox-ports
+          image: "{{ $ports.image.repository }}:{{ $image }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - {name: PORTS_DOMAIN, value: {{ $domain | quote }}}
+            - {name: APP_URL, value: {{ .Values.server.appUrl | quote }}}
+            - name: CONTROL_URL
+              value: {{ printf "http://%s.%s.svc.cluster.local:%v/_internal/sandboxes/ports" $server .Release.Namespace .Values.server.service.port | quote }}
+            - {name: SERVICE_ACCOUNT_TOKEN_FILE, value: /var/run/secrets/sandbox-ports/token}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders: [{name: Host, value: localhost}]
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders: [{name: Host, value: localhost}]
+          resources:
+            {{- toYaml $ports.resources | nindent 12 }}
+          volumeMounts:
+            - {name: identity, mountPath: /var/run/secrets/sandbox-ports, readOnly: true}
+      volumes:
+        - name: identity
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: tuist-sandbox-ports
+                  expirationSeconds: 3600
+                  path: token
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ports.networkPolicy.ingressNamespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $ports.networkPolicy.ingressPodLabels | nindent 14 }}
+      ports: [{protocol: TCP, port: 8080}]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "server") | nindent 14 }}
+      ports: [{protocol: TCP, port: {{ .Values.server.service.targetPort }}}]
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ports.networkPolicy.dnsNamespace | quote }}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    # The operator translates Service :5910 to dynamic 10xxx Pod ports.
+    # Pin the trusted egress ProxyGroup, not the pre-translation port.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ports.networkPolicy.relayNamespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $ports.networkPolicy.relayPodLabels | nindent 14 }}
+{{- if $ports.ingress.enabled }}
+{{- $secret := required "sandboxPorts.ingress.tlsSecretName is required" $ports.ingress.tlsSecretName }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  annotations:
+    tuist.dev/sandbox-ports: "true"
+    external-dns.alpha.kubernetes.io/cloudflare-proxied: "false"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+    nginx.ingress.kubernetes.io/proxy-next-upstream: "off"
+    # Callback codes and guest credentials must not reach access logs.
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+spec:
+  ingressClassName: {{ $ports.ingress.className | quote }}
+  tls:
+    - hosts: [{{ printf "*.%s" $domain | quote }}]
+      secretName: {{ $secret }}
+  rules:
+    - host: {{ printf "*.%s" $domain | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port: {number: 8080}
+{{- if $ports.ingress.certificateIssuer }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+spec:
+  secretName: {{ $secret }}
+  dnsNames: [{{ printf "*.%s" $domain | quote }}]
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ $ports.ingress.certificateIssuer | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

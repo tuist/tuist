@@ -2370,7 +2370,8 @@ defmodule Tuist.Sandboxes do
   single-use `ticket` to send there as `tuist-port-ticket <ticket>\\n`
   within `expires_at`; the node holds only the ticket's hash
   (`infra/tart-kubelet/macos-sandboxes.md`). Linux sandboxes answer
-  `:ports_unsupported`.
+  `:ports_unsupported`. With `resume: false`, rereads the sandbox and refuses
+  paused or expired instances without admitting compute (browser URLs).
   """
   #
   # `session: "new"` makes the connection resumable: the answer carries the
@@ -2380,7 +2381,7 @@ defmodule Tuist.Sandboxes do
   def open_port(sandbox, port, opts \\ [])
 
   def open_port(%Sandbox{platform: :darwin} = sandbox, port, opts) when is_integer(port) and port in 1..65_535 do
-    with {:ok, args} <- put_session(%{port: port}, opts), do: admit_port(sandbox, "open_port", args)
+    with {:ok, args} <- put_session(%{port: port}, opts), do: admit_port(sandbox, "open_port", args, opts)
   end
 
   def open_port(%Sandbox{platform: :darwin}, _port, _opts), do: {:error, :invalid_port}
@@ -2432,7 +2433,7 @@ defmodule Tuist.Sandboxes do
   def open_reverse_port(%Sandbox{platform: :darwin}, _port, _connection, _opts), do: {:error, :invalid_port}
   def open_reverse_port(%Sandbox{}, _port, _connection, _opts), do: {:error, :ports_unsupported}
 
-  defp admit_port(sandbox, op, args) do
+  defp admit_port(sandbox, op, args, opts \\ []) do
     ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
     expires_at = DateTime.add(now(), @port_ticket_ttl_seconds, :second)
 
@@ -2449,7 +2450,7 @@ defmodule Tuist.Sandboxes do
     # (`FeatureFlags.macos_relay_derived_address_enabled?/1`) is on.
     derived? = Tuist.FeatureFlags.macos_relay_derived_address_enabled?()
 
-    with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- ensure_exec_capacity(sandbox),
+    with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- port_capacity(sandbox, opts),
          {:ok, derived_host} <- port_relay_host(node_name, derived?),
          {:ok, %{"relay_host" => reported, "relay_port" => reported_port} = answer} <- node_call(running, op, args, []),
          {:ok, host, relay_port} <- port_relay_target(node_name, derived?, derived_host, reported, reported_port) do
@@ -2468,6 +2469,22 @@ defmodule Tuist.Sandboxes do
       {:error, "port forwarding is not enabled" <> _} -> {:error, :ports_unsupported}
       {:error, "the connection is gone" <> _} -> {:error, :connection_gone}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp port_capacity(sandbox, opts) do
+    if Keyword.get(opts, :resume, true) do
+      ensure_exec_capacity(sandbox)
+    else
+      case Repo.get(Sandbox, sandbox.id) do
+        %Sandbox{state: :running, expires_at: expires_at} = current ->
+          if is_nil(expires_at) or DateTime.after?(expires_at, now()),
+            do: {:ok, current},
+            else: {:error, :invalid_state}
+
+        _ ->
+          {:error, :invalid_state}
+      end
     end
   end
 

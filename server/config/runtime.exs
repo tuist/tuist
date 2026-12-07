@@ -38,6 +38,12 @@ config :tuist, :symptoms,
   evaluator_namespace: System.get_env("TUIST_SYMPTOMS_EVALUATOR_NAMESPACE"),
   evaluator_service_account: System.get_env("TUIST_SYMPTOMS_EVALUATOR_SERVICE_ACCOUNT")
 
+# Untrusted guest applications must use a separate registrable domain from
+# the Tuist app. The gateway also enforces this against the public suffix list.
+config :tuist,
+  sandbox_ports_domain: System.get_env("TUIST_SANDBOX_PORTS_DOMAIN"),
+  sandbox_ports_service_account_username: System.get_env("TUIST_SANDBOX_PORTS_SERVICE_ACCOUNT_USERNAME")
+
 # Explicit account-to-issuer trust, separate from account CI workload identities.
 if raw = System.get_env("TUIST_ATLAS_ENVIRONMENT_TRUST") do
   trusts = JSON.decode!(raw)

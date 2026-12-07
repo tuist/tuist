@@ -20,6 +20,15 @@ defmodule Tuist.Sandboxes.Schemas do
   def statuses, do: @statuses
   def sorts, do: @sorts
 
+  def exposed_port do
+    object("SandboxExposedPort", %{
+      id: uuid(),
+      port: %Schema{type: :integer, minimum: 1, maximum: 65_535},
+      url: %Schema{type: :string},
+      visibility: %Schema{type: :string, description: "members: viewers sign in with guest access to this sandbox."}
+    })
+  end
+
   def prebuild(logs? \\ false) do
     text = %Schema{type: :string, nullable: true}
     date = %Schema{type: :string, format: "date-time", nullable: true}
@@ -220,6 +229,9 @@ defmodule Tuist.Sandboxes.Schemas do
   end
 
   def response(:list), do: object("Sandboxes", %{sandboxes: array(sandbox()), pagination_metadata: pagination()})
+  def response(:expose_port), do: exposed_port()
+  def response(:list_ports), do: object("SandboxExposedPorts", %{ports: array(exposed_port())})
+  def response(:unexpose_port), do: object("SandboxPortRevoked", %{revoked: boolean()})
   def response(:devices), do: object("SandboxDevices", %{devices: array(device())})
   def response(:boot_device), do: device()
   def response(:create_device), do: device()
@@ -601,6 +613,10 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
+  defp fields(action) when action in [:expose_port, :unexpose_port] do
+    %{sandbox_id: uuid(), port: %Schema{type: :integer, minimum: 1, maximum: 65_535}}
+  end
+
   defp fields(_action) do
     %{sandbox_id: uuid()}
   end
@@ -619,6 +635,7 @@ defmodule Tuist.Sandboxes.Schemas do
 
   defp required(:open_url), do: [:account_handle, :sandbox_id, :url]
   defp required(:device_input), do: [:account_handle, :sandbox_id, :input]
+  defp required(action) when action in [:expose_port, :unexpose_port], do: [:account_handle, :sandbox_id, :port]
   defp required(_action), do: [:account_handle, :sandbox_id]
 
   def parameters(action) do

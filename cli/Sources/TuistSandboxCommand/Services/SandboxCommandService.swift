@@ -145,6 +145,47 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         try output(sandbox, options: options) { SandboxOutput.details($0) }
     }
 
+    func expose(options: SandboxOptions.Values, sandboxID: String, port: Int) async throws {
+        guard (1 ... 65535).contains(port) else { throw ValidationError("The port must be between 1 and 65535.") }
+        let (accountHandle, serverURL) = try await resolve(options)
+        let exposure = try await sandboxesService.exposeSandboxPort(
+            accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID, port: port
+        )
+        if options.json {
+            try Noora.current.json(exposure)
+        } else {
+            Noora.current.passthrough("\(exposure.url)\n")
+        }
+    }
+
+    func ports(options: SandboxOptions.Values, sandboxID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let ports = try await sandboxesService.listSandboxPorts(
+            accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID
+        )
+        if options.json {
+            try Noora.current.json(ports)
+        } else {
+            let text = ports.ports.isEmpty ? "No exposed HTTPS ports.\n" : ports.ports.map {
+                "\($0.port)\t\($0.url)\t\($0.visibility)\n"
+            }.joined()
+            Noora.current.passthrough("\(text)")
+        }
+    }
+
+    func unexpose(options: SandboxOptions.Values, sandboxID: String, port: Int) async throws {
+        guard (1 ... 65535).contains(port) else { throw ValidationError("The port must be between 1 and 65535.") }
+        let (accountHandle, serverURL) = try await resolve(options)
+        try await sandboxesService.unexposeSandboxPort(
+            accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID, port: port
+        )
+        if options.json {
+            try Noora.current.json(["revoked": true])
+        } else {
+            Noora.current.passthrough("HTTPS URL revoked. Existing streams close within 45 seconds.\n")
+        }
+    }
+
     func analytics(options: SandboxOptions.Values, start: Date?, end: Date?) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         let analytics = try await sandboxesService.getSandboxAnalytics(

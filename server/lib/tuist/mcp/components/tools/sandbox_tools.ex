@@ -9,6 +9,9 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
 
   # The device actions run fixed commands in the guest.
   @guest_actions [
+    :expose_port,
+    :list_ports,
+    :unexpose_port,
     :devices,
     :create_device,
     :boot_device,
@@ -127,6 +130,59 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     retry = if seconds = error[:retry_after], do: "\nretry_after_seconds: #{seconds}", else: ""
     "code: #{code}\n#{message}#{retry}"
   end
+end
+
+defmodule Tuist.MCP.Components.Tools.ExposeSandboxPort do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "expose_sandbox_port",
+    title: "Expose Sandbox Port",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:expose_port)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:expose_port))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Create or retrieve a members-only HTTPS URL for an HTTP/WebSocket port in a macOS sandbox. Viewers sign in to Tuist and need guest access; possession of the URL grants none. Does not start the application or resume the sandbox. Returns immediately; no local forwarding process is required. Use unexpose_sandbox_port to revoke it."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:expose_port, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListSandboxPorts do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_sandbox_ports",
+    title: "List Sandbox Ports",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:list_ports)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:list_ports))
+
+  @impl EMCP.Tool
+  def description,
+    do: "List a sandbox's exposed HTTPS ports and members-only URLs. Requires guest access. Does not resume the sandbox."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list_ports, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.UnexposeSandboxPort do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "unexpose_sandbox_port",
+    title: "Unexpose Sandbox Port",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:unexpose_port)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:unexpose_port))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Revoke a sandbox port's HTTPS URL and browser sessions. Existing streams close within 45 seconds. Leaves the application and CLI port-forward connections running. Re-exposing creates a different URL. Requires guest access."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:unexpose_port, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.ListPrebuilds do

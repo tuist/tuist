@@ -1,0 +1,121 @@
+defmodule TuistWeb.API.SandboxPortsControllerTest do
+  use TuistTestSupport.Cases.ConnCase, async: true
+  use Mimic
+
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Environment
+  alias Tuist.Kubernetes.Client
+  alias Tuist.MCP.Components.Tools.SandboxTools
+  alias Tuist.Repo
+  alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Ports
+  alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.SandboxesFixtures
+  alias TuistWeb.Authentication
+
+  setup %{conn: conn} do
+    stub(Environment, :tuist_hosted?, fn -> true end)
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    sandbox = SandboxesFixtures.sandbox_fixture(account: user.account, platform: :darwin, state: :running)
+    conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+    %{conn: conn, user: user, account: user.account, sandbox: sandbox}
+  end
+
+  test "API and MCP expose, list and revoke the same URL", %{conn: conn, account: account, sandbox: sandbox} do
+    path = "/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports"
+    port = conn |> put(path <> "/3200") |> json_response(200)
+    assert port["visibility"] == "members"
+    assert conn |> put(path <> "/3200") |> json_response(200) == port
+    assert %{"ports" => [^port]} = conn |> get(path) |> json_response(200)
+    args = %{"account_handle" => account.name, "sandbox_id" => sandbox.id, "port" => 3200}
+    assert {:ok, %{url: url}} = SandboxTools.execute(:expose_port, conn, args)
+    assert url == port["url"]
+    assert {:ok, %{revoked: true}} = SandboxTools.execute(:unexpose_port, conn, args)
+    assert %{"ports" => []} = conn |> get(path) |> json_response(200)
+    assert conn |> delete(path <> "/3200") |> response(204) == ""
+    conn |> put(path <> "/65536") |> json_response(400)
+  end
+
+  test "account tokens stay scoped and cannot expose integration guests", %{account: account, sandbox: sandbox} do
+    conn =
+      build_conn()
+      |> assign(:current_subject, %AuthenticatedAccount{account: account, scopes: ["account:sandboxes:write"]})
+      |> put_req_header("content-type", "application/json")
+
+    other = SandboxesFixtures.sandbox_fixture(platform: :darwin)
+    conn |> put("/api/accounts/#{account.name}/sandboxes/#{other.id}/ports/3200") |> json_response(404)
+    env = SandboxesFixtures.agent_environment_fixture(account: account)
+    integration = SandboxesFixtures.sandbox_fixture(account: account, platform: :darwin, agent_environment_id: env.id)
+    conn |> put("/api/accounts/#{account.name}/sandboxes/#{integration.id}/ports/3200") |> json_response(403)
+
+    conn
+    |> assign(:current_subject, %AuthenticatedAccount{account: account, scopes: [:account_read]})
+    |> put("/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200")
+    |> json_response(403)
+  end
+
+  test "browser login and gateway redemption grant only one exposure", %{user: user, sandbox: sandbox} do
+    {:ok, port} = Ports.expose(sandbox, 3200)
+    challenge = Base.encode16(:crypto.hash(:sha256, "nonce"), case: :lower)
+    path = "/sandbox-ports/#{port.id}/authorize?challenge=#{challenge}"
+    assert redirected_to(get(build_conn(), path)) =~ "/users/log_in"
+    conn = build_conn() |> log_in_user(user) |> get(path)
+    uri = URI.parse(redirected_to(conn))
+    assert uri.host == "#{port.id}.ports.example.net"
+    assert uri.path == "/_tuist/auth"
+    code = URI.decode_query(uri.query)["code"]
+
+    stub(Environment, :sandbox_ports_service_account_username, fn -> "system:serviceaccount:tuist:ports" end)
+
+    stub(Client, :create_bound_token_review, fn "gateway", "tuist-sandbox-ports", _ ->
+      {:ok, %{username: "system:serviceaccount:tuist:ports"}}
+    end)
+
+    gateway =
+      build_conn()
+      |> put_req_header("authorization", "Bearer gateway")
+      |> put_req_header("content-type", "application/json")
+
+    payload = %{id: port.id, operation: "redeem", code: code, nonce: "nonce"}
+    assert %{"token" => token} = gateway |> post("/_internal/sandboxes/ports", payload) |> json_response(200)
+    gateway |> post("/_internal/sandboxes/ports", payload) |> response(401)
+
+    expect(Sandboxes, :open_port, fn admitted, 3200, [resume: false] ->
+      assert admitted.id == sandbox.id
+      {:ok, %{relay_host: "node.internal", relay_port: 5910, ticket: "single-use"}}
+    end)
+
+    connect = %{id: port.id, operation: "connect", token: token}
+    assert %{"ticket" => "single-use"} = gateway |> post("/_internal/sandboxes/ports", connect) |> json_response(200)
+    sandbox = sandbox |> Ecto.Changeset.change(state: :paused) |> Repo.update!()
+    gateway |> post("/_internal/sandboxes/ports", connect) |> response(409)
+
+    sandbox
+    |> Ecto.Changeset.change(state: :running, expires_at: DateTime.truncate(Tuist.Time.utc_now(), :second))
+    |> Repo.update!()
+
+    gateway |> post("/_internal/sandboxes/ports", connect) |> response(409)
+    :ok = Ports.unexpose(sandbox, 3200)
+    gateway |> post("/_internal/sandboxes/ports", connect) |> response(401)
+  end
+
+  test "untrusted gateways and foreign browsers cannot authorize", %{sandbox: sandbox} do
+    {:ok, port} = Ports.expose(sandbox, 3200)
+    foreign = AccountsFixtures.user_fixture()
+
+    build_conn()
+    |> log_in_user(foreign)
+    |> get("/sandbox-ports/#{port.id}/authorize?challenge=#{String.duplicate("0", 64)}")
+    |> response(404)
+
+    stub(Environment, :sandbox_ports_service_account_username, fn -> "system:serviceaccount:tuist:ports" end)
+
+    stub(Client, :create_bound_token_review, fn _, _, _ -> {:ok, %{username: "system:serviceaccount:untrusted:ports"}} end)
+
+    build_conn()
+    |> put_req_header("authorization", "Bearer wrong")
+    |> post("/_internal/sandboxes/ports", %{id: port.id, operation: "validate", token: "wrong"})
+    |> response(401)
+  end
+end

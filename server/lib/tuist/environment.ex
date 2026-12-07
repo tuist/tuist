@@ -2961,6 +2961,10 @@ defmodule Tuist.Environment do
     end
   end
 
+  def sandbox_ports_domain, do: Application.get_env(:tuist, :sandbox_ports_domain)
+
+  def sandbox_ports_service_account_username, do: Application.get_env(:tuist, :sandbox_ports_service_account_username)
+
   @doc """
   Username of the ServiceAccount the Kura volumes CSI node plugin presents to
   `POST /_internal/kura/volume-keys` (`TUIST_KURA_VOLUMES_CSI_NODE_USERNAME`).

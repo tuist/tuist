@@ -66,6 +66,44 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         SandboxOptions.Values(account: account, path: "/project", json: json)
     }
 
+    @Test(.withMockedEnvironment(), .withMockedNoora, arguments: [false, true])
+    func exposesAMembersOnlyURLWithoutStartingAForward(json: Bool) async throws {
+        let exposure = ServerSandboxPort(
+            id: Self.id, port: 3200, url: "https://preview.example.net/", visibility: "members"
+        )
+        given(sandboxesService).exposeSandboxPort(
+            accountHandle: .value("resolved-account"), serverURL: .value(Self.serverURL),
+            sandboxID: .value(Self.id), port: .value(3200)
+        ).willReturn(exposure)
+
+        try await subject().expose(options: Self.values(json: json), sandboxID: Self.id, port: 3200)
+
+        if json {
+            let output: ServerSandboxPort = try Self.decode(ui())
+            #expect(output == exposure)
+        } else {
+            #expect(ui().contains(exposure.url))
+        }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func listsAndRevokesExposedPorts() async throws {
+        given(sandboxesService).listSandboxPorts(
+            accountHandle: .value("other-account"), serverURL: .value(Self.serverURL), sandboxID: .value(Self.id)
+        ).willReturn(.init(ports: [.init(id: Self.id, port: 4000, url: "https://preview.example.net/", visibility: "members")]))
+        given(sandboxesService).unexposeSandboxPort(
+            accountHandle: .value("other-account"), serverURL: .value(Self.serverURL),
+            sandboxID: .value(Self.id), port: .value(4000)
+        ).willReturn(())
+
+        try await subject(fullHandle: nil).ports(options: Self.values(account: "other-account"), sandboxID: Self.id)
+        #expect(ui().contains("4000\thttps://preview.example.net/\tmembers"))
+        try await subject(fullHandle: nil).unexpose(
+            options: Self.values(account: "other-account"), sandboxID: Self.id, port: 4000
+        )
+        #expect(ui().contains("HTTPS URL revoked"))
+    }
+
     @Test(.withMockedEnvironment(), .withMockedNoora)
     func listsTheProjectAccountsSandboxesWithTheirDashboardStatus() async throws {
         let page: SandboxesPage = try Self.decode(

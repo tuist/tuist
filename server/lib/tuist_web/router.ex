@@ -1117,6 +1117,9 @@ defmodule TuistWeb.Router do
         post "/:sandbox_id/exec", SandboxesController, :exec
         get "/:sandbox_id/ports/:port/connect", SandboxesController, :connect_port
         get "/:sandbox_id/ports/:port/listen", SandboxesController, :listen_port
+        get "/:sandbox_id/ports", SandboxPortsController, :index
+        put "/:sandbox_id/ports/:port", SandboxPortsController, :expose
+        delete "/:sandbox_id/ports/:port", SandboxPortsController, :delete
         post "/:sandbox_id/commands", SandboxesController, :start_command
         get "/:sandbox_id/commands", SandboxesController, :index_commands
         get "/:sandbox_id/commands/:command_id", SandboxesController, :show_command
@@ -1634,6 +1637,12 @@ defmodule TuistWeb.Router do
     post "/kura/mesh/registrations", KuraMeshController, :register
     post "/kura/volume-keys", KuraVolumeKeysController, :create
     post "/sandboxes/node-key", SandboxNodeKeysController, :create
+    post "/sandboxes/ports", SandboxPortsController, :create, log: false
+  end
+
+  scope "/sandbox-ports", TuistWeb do
+    pipe_through [:browser_app, :require_authenticated_user]
+    get "/:id/authorize", SandboxPortLoginController, :authorize
   end
 
   scope "/oauth2", TuistWeb.Oauth do
