@@ -241,11 +241,11 @@ defmodule Tuist.SandboxesTest do
       assert events(sandbox) == ["created", "started"]
 
       # Placed at once, so almost none of the boot passed before the create.
-      assert [%{boot_source: "template", wait_ms: wait_ms}] =
+      assert [%{boot_source: "template", node_name: "node-a", wait_ms: wait_ms}] =
                ClickHouseRepo.all(
                  from(e in SandboxEvent,
                    where: e.sandbox_id == ^sandbox.id and e.event == "started",
-                   select: %{boot_source: e.boot_source, wait_ms: e.wait_ms}
+                   select: %{boot_source: e.boot_source, node_name: e.node_name, wait_ms: e.wait_ms}
                  )
                )
 

@@ -382,8 +382,13 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 	// which took 23 minutes on ber1 b03 on 2026-12-02. CI launches need the
 	// gate (LaunchGuard), so under it the host refused every CI runner that
 	// long. The pull reserves nothing; under the gate it is only a cache check.
+	// Its time is logged apart from the restore's own (`download_ms`), which
+	// starts after it, so a slow restore shows whether it waited on the pull.
 	if p, ok := m.Runtime.(restorePreparer); ok && a.FromArchive != nil {
-		if err := p.PrepareRestore(ctx, a.Template, a.TemplateTag); err != nil {
+		started := time.Now()
+		err := p.PrepareRestore(ctx, a.Template, a.TemplateTag)
+		slog.Info("macOS restore image prepared", "sandbox_id", a.SandboxID, "template", a.Template, "image", a.TemplateTag, "pull_ms", time.Since(started).Milliseconds(), "error", err)
+		if err != nil {
 			return err
 		}
 	}
