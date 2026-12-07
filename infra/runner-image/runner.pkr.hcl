@@ -1022,7 +1022,23 @@ build {
       print(f'Guest RPC ready after {time.monotonic() - started:.2f}s', flush=True)
       if subprocess.run(command + ['/bin/test', '-x', '/opt/tuist/guest-rpc-exec.sh'], timeout=30).returncode == 0:
           subprocess.run(command + ['/usr/bin/python3', '-c', pathlib.Path(os.environ['TUIST_GUEST_EXEC_TEST']).read_text()], check=True, timeout=60)
-      subprocess.run(command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && test -s "$shot"'], check=True, timeout=30)
+      # On macOS 26 guests RPC starts at boot, so being ready no longer means
+      # runner's desktop is: one capture failed with "could not create image
+      # from display" 24 s after login (runner-image-release 47700282094).
+      # Retry while the desktop settles, then show what held it up.
+      capture = command + ['/bin/sh', '-c', 'shot=$(mktemp /tmp/guest-screen.XXXXXX); trap \'rm -f "$shot"\' EXIT; /usr/sbin/screencapture -x -t png "$shot" && test -s "$shot"']
+      started = time.monotonic()
+      while True:
+          try:
+              subprocess.run(capture, capture_output=True, text=True, check=True, timeout=30)
+              break
+          except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+              print(f'Screen capture failed: {error}; stderr={error.stderr!r}', flush=True)
+              if time.monotonic() - started >= 60:
+                  subprocess.run(command + ['/bin/sh', '-c', 'echo "console owner: $(stat -f %Su /dev/console)"; ps -axo pid,user,etime,comm | grep -E "WindowServer|loginwindow|Setup Assistant|Finder" | grep -v grep'], timeout=30)
+                  raise
+              time.sleep(3)
+      print(f'Screen capture succeeded after {time.monotonic() - started:.2f}s', flush=True)
       PY
       SCRIPT
     ]
