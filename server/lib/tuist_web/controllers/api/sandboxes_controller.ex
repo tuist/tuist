@@ -1369,7 +1369,8 @@ defmodule TuistWeb.API.SandboxesController do
 
   operation(:pause,
     summary: "Pause a sandbox.",
-    description: "Snapshots the VM to the node's disk. Refused while a worker or command is running.",
+    description:
+      "Snapshots the VM to the node's disk. Refused with 409 `sandbox_busy` while a worker or an exec runs, or, on a macOS sandbox, while a port connection is open: a port forward or a browser on an exposed port. Commands started with `POST .../commands` do not block a macOS pause: they freeze with the VM and continue when it resumes.",
     operation_id: "pauseSandbox",
     parameters: @sandbox_parameters,
     responses:

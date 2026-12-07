@@ -381,7 +381,7 @@ defmodule Tuist.MCP.Components.Tools.PauseSandbox do
   @impl EMCP.Tool
   def description,
     do:
-      "Pause a running sandbox: its VM is snapshotted to its node's disk and stops using vCPUs and memory. Refused while a worker or command runs. Requires an account member."
+      "Pause a running sandbox: its VM is snapshotted to its node's disk and stops using vCPUs and memory. Refused while a worker or an exec runs and, on macOS, while a port connection is open (a port forward or a browser on an exposed port); close it and retry. Detached commands do not block a macOS pause: they freeze with the VM and continue on resume. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:pause, conn, args)
 end
