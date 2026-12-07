@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tuist/tuist/infra/sandboxd/pkg/nodekey"
@@ -161,6 +162,19 @@ func (s *Store) create(ctx context.Context, passphrase []byte) error {
 		}
 	}()
 	return nil
+}
+
+// isMountPoint reports whether path is a volume's root: a device apart from
+// its parent directory's.
+func isMountPoint(path string) (bool, error) {
+	var self, parent syscall.Stat_t
+	if err := syscall.Stat(path, &self); err != nil {
+		return false, err
+	}
+	if err := syscall.Stat(filepath.Dir(path), &parent); err != nil {
+		return false, err
+	}
+	return self.Dev != parent.Dev, nil
 }
 
 // marker, beside Root on the Data volume, records that this host converted.

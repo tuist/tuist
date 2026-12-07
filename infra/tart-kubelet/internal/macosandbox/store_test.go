@@ -230,3 +230,14 @@ func TestStoreReadinessWhileLocked(t *testing.T) {
 		t.Fatalf("locked host: ready=%v err=%v fetched=%d", waiting.service.ready, waiting.service.err, waiting.fetches)
 	}
 }
+
+// The plain store is a directory on the Data volume, which diskutil info
+// refuses, so it must not count as a mount point; /proc is one on Linux.
+func TestIsMountPoint(t *testing.T) {
+	if root, err := isMountPoint(t.TempDir()); err != nil || root {
+		t.Fatalf("a plain directory: root=%v err=%v", root, err)
+	}
+	if root, err := isMountPoint("/proc"); err != nil || !root {
+		t.Fatalf("/proc: root=%v err=%v", root, err)
+	}
+}

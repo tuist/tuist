@@ -56,6 +56,11 @@ func (diskutilVolumes) Mounted(ctx context.Context, path string) (bool, error) {
 	} else if err != nil {
 		return false, err
 	}
+	// diskutil info fails on a directory that is no volume's root, as the
+	// plain store is, so only a mount point is asked about.
+	if root, err := isMountPoint(resolved); err != nil || !root {
+		return false, err
+	}
 	var info struct{ VolumeName, MountPoint string }
 	if err := diskutilPlist(ctx, &info, "info", "-plist", resolved); err != nil {
 		return false, err
