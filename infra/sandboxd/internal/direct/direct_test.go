@@ -41,7 +41,7 @@ func nonceBody(value string) string {
 
 func TestClaimReturnsTheCommandOutput(t *testing.T) {
 	claims := &fakeClaims{outcome: sandbox.ClaimOutcome{ExitCode: 0, Stdout: []byte(`{"response":"x"}`)}}
-	rec := post(t, NewHandler(claims), nonceBody(`{"hash":"h"}`))
+	rec := post(t, NewHandler(claims, nil), nonceBody(`{"hash":"h"}`))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d %s", rec.Code, rec.Body)
 	}
@@ -70,7 +70,7 @@ func TestClaimRefusals(t *testing.T) {
 		"malformed":   {&fakeClaims{}, `{`, http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if rec := post(t, NewHandler(tc.claims), tc.body); rec.Code != tc.status {
+			if rec := post(t, NewHandler(tc.claims, nil), tc.body); rec.Code != tc.status {
 				t.Fatalf("status %d, want %d: %s", rec.Code, tc.status, rec.Body)
 			}
 		})

@@ -100,7 +100,11 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   default cwd and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
   `HOME=/root`, `LANG=C.UTF-8` merged under the request's env. A `started`
   frame carries the exec id that `kill` targets; a timed out command is
-  killed and reported as exit 124.
+  killed and reported as exit 124. `pty` (protocol version 2) runs a login
+  shell, or one `bash -lc` command, on a new terminal as `user` in
+  `/workspace` and, after its `started` frame, carries binary PTY frames
+  both ways (`internal/protocol`: data, resize, EOF, signal; exit last); a
+  caller that goes away hangs the shell up.
 - `sbx-worker` reads `ANTHROPIC_SESSION_ID`, `ANTHROPIC_WORK_ID`,
   `ANTHROPIC_ENVIRONMENT_ID`, `ANTHROPIC_ENVIRONMENT_KEY`,
   `ANTHROPIC_WORK_SECRET` and optionally `ANTHROPIC_BASE_URL` (honoured by the

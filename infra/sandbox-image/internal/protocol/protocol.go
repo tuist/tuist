@@ -19,6 +19,27 @@ const (
 	OpWriteFile = "write_file"
 	OpExec      = "exec"
 	OpKill      = "kill"
+	// OpPTY runs Cmd (a login shell when empty) on a new terminal of Rows by
+	// Cols with TERM from Env, as the guest's `user` in /workspace. After a
+	// started frame the connection stops carrying JSON and carries PTY
+	// frames both ways (see PTYFrame): sandboxd splices it to the `ssh
+	// tuist.run` gateway.
+	OpPTY = "pty"
+)
+
+// PTY frames are a type byte, a big-endian uint32 payload length and the
+// payload. Towards the guest: PTYData (terminal input), PTYResize (uint16
+// rows, uint16 cols), PTYEOF (no more input) and PTYSignal (one byte, the
+// signal number). From the guest: PTYData (terminal output) and PTYExit
+// (int32 exit code, the last frame).
+const (
+	PTYData   byte = 0
+	PTYResize byte = 1
+	PTYEOF    byte = 2
+	PTYSignal byte = 3
+	PTYExit   byte = 4
+	// MaxPTYFrame bounds one frame's payload.
+	MaxPTYFrame = 1 << 20
 )
 
 // ProtocolVersion is what this agent answers a ping with. Raise it when the
@@ -29,7 +50,8 @@ const (
 //
 //	0  ping, set_time, configure (format_workspace), write_file, exec, kill
 //	1  the same ops; first agent to report its protocol version
-const ProtocolVersion = 1
+//	2  pty
+const ProtocolVersion = 2
 
 const (
 	TypePong    = "pong"
@@ -74,6 +96,10 @@ type Request struct {
 	// kill
 	Target string `json:"target,omitempty"`
 	Signal int    `json:"signal,omitempty"`
+
+	// pty
+	Rows uint16 `json:"rows,omitempty"`
+	Cols uint16 `json:"cols,omitempty"`
 }
 
 // Response is the union of every response frame; Type selects the shape.

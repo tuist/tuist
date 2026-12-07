@@ -271,6 +271,21 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 			return protocol.ErrorResult(cmd.ID, err)
 		}
 		return protocol.OKResult(cmd.ID, res)
+	case protocol.OpOpenPTY:
+		var args protocol.OpenPTYArgs
+		if err := decode(&args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		admitter, ok := ops.(interface {
+			AdmitPTY(protocol.OpenPTYArgs) error
+		})
+		if !ok {
+			return protocol.ErrorResult(cmd.ID, fmt.Errorf("unknown op %q", cmd.Op))
+		}
+		if err := admitter.AdmitPTY(args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		return protocol.OKResult(cmd.ID, struct{}{})
 	case protocol.OpReclaim:
 		var args protocol.ReclaimArgs
 		if err := decode(&args); err != nil {

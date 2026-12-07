@@ -63,6 +63,12 @@ const (
 	// OpenPortResult. A separate op, so a host that predates reverse
 	// forwards refuses it instead of treating it as a forward.
 	OpOpenReversePort = "open_reverse_port"
+	// OpOpenPTY admits one interactive terminal in a running Linux sandbox
+	// (`ssh tuist.run`): the node accepts it on its direct endpoint
+	// (`GET /v1/pty`) from a caller that presents the ticket whose SHA-256
+	// the command carries before ExpiresAtMs. Args: OpenPTYArgs; the answer
+	// is empty.
+	OpOpenPTY = "open_pty"
 	// OpRecover makes a sandbox whose VM exited unexpectedly paused again,
 	// to cold boot on its own disks at the next resume. Args: SandboxArgs.
 	OpRecover = "recover"
@@ -682,6 +688,13 @@ type OpenPortArgs struct {
 	TicketSHA256 string `json:"ticket_sha256"`
 	ExpiresAtMs  int64  `json:"expires_at_ms"`
 	Session      string `json:"session,omitempty"`
+}
+
+// OpenPTYArgs admits one terminal in SandboxID (OpOpenPTY).
+type OpenPTYArgs struct {
+	SandboxID    string `json:"sandbox_id"`
+	TicketSHA256 string `json:"ticket_sha256"`
+	ExpiresAtMs  int64  `json:"expires_at_ms"`
 }
 
 // OpenReversePortArgs admits a reverse forward's listener on Port, or with

@@ -700,6 +700,18 @@ process is running; `worker_exited` follows as an event. Credentials travel
 only in `start_worker` args, are handed to the guest over vsock, and are never
 written to the node's disk by the daemon.
 
+`open_pty` (`{sandbox_id, ticket_sha256, expires_at_ms}`, at most two
+minutes ahead) admits one `ssh tuist.run` terminal in a running sandbox and
+answers at once. The SSH gateway then sends `GET /v1/pty` to
+`DIRECT_EXEC_ADDR` with `Authorization: Ticket <ticket>`,
+`Upgrade: tuist-pty` and optionally `X-Tuist-Pty-Term`, `X-Tuist-Pty-Size`
+(`<rows>x<cols>`) and `X-Tuist-Pty-Command` (base64url). A ticket opens one
+terminal once (404 otherwise); the daemon starts sbx-agent's `pty` op and,
+after `101`, splices the connection to it, so a terminal's bytes never cross
+the server's WebSocket. The sandbox counts as busy, and refuses a pause,
+while the terminal is open. The direct endpoint's network policy has to admit
+the SSH gateway's Pods as well as the execution gateway's.
+
 An `exec` with a `claim` waits up to `claim.timeout_ms` for a caller to post
 `{sandbox_id, nonce, value}` to `POST /v1/claims` on `DIRECT_EXEC_ADDR`
 (advertised as `direct_exec_endpoint` in `hello`). The nonce must hash to

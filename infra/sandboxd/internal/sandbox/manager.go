@@ -151,6 +151,7 @@ type Manager struct {
 	events    func(protocol.Event)
 	log       *slog.Logger
 	claims    *Claims
+	ptys      *PTYs
 	blobs     *blobcache.Cache
 	// checkouts and checkoutLimits serve workers' checkout grants.
 	checkouts      checkout.Agent
@@ -286,6 +287,7 @@ func New(cfg Config, deps Deps) *Manager {
 		cgroups:   deps.Cgroups,
 		sandboxes: map[string]*Sandbox{},
 		claims:    NewClaims(),
+		ptys:      NewPTYs(),
 	}
 	m.SetDefaultTemplateTag(cfg.DefaultTemplateTag)
 	return m

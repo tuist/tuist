@@ -643,7 +643,7 @@ func main() {
 	directExecEndpoint := ""
 	if directExecAddr != "" {
 		directExecEndpoint = "http://" + directExecAddr
-		directExecServer = &http.Server{Addr: directExecAddr, Handler: direct.NewHandler(manager.Claims()), ReadHeaderTimeout: 5 * time.Second}
+		directExecServer = &http.Server{Addr: directExecAddr, Handler: direct.NewHandler(manager.Claims(), manager), ReadHeaderTimeout: 5 * time.Second}
 		go func() {
 			logger.Info("direct exec claims listening", "addr", directExecAddr)
 			if err := directExecServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
