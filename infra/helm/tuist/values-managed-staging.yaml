@@ -1129,7 +1129,7 @@ sandboxes:
     image:
       tag: sha-327d6c82fb10
   # Qualifying the encrypted macOS sandbox store: only the lent rack host
-  # labelled tuist.dev/macos-sandbox-store=encrypted converts.
+  # labelled sandboxes.tuist.dev/macos-store=encrypted converts.
   macos:
     encryptedStore:
       enabled: true

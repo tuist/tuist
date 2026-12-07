@@ -116,7 +116,7 @@ spec:
         tuist.dev/macos-sandbox-fleet: {{ .key }}
       annotations:
         {{- $config := dict "url" $.Values.server.appUrl "image" .image "template" $.Values.sandboxes.macos.templateName "templates" .templates }}
-        {{- /* Hosts labelled tuist.dev/macos-sandbox-store=encrypted fetch their store key
+        {{- /* Hosts labelled sandboxes.tuist.dev/macos-store=encrypted fetch their store key
                with it ("Encrypted store" in infra/tart-kubelet/macos-sandboxes.md). Off
                leaves the annotation, and so the control Pods, unchanged. */}}
         {{- if $.Values.sandboxes.macos.encryptedStore.enabled }}

@@ -439,7 +439,7 @@ Every APFS volume on an Apple Silicon Mac's internal SSD is already encrypted
 by the SSD's AES engine. With FileVault off (auto-login needs it off), its key
 is protected only by the Mac's hardware UID: the SSD cannot be read in another
 machine, but anyone who boots the Mac reads the store. A host whose Node carries
-`tuist.dev/macos-sandbox-store=encrypted` keeps the store on its own encrypted
+`sandboxes.tuist.dev/macos-store=encrypted` keeps the store on its own encrypted
 APFS volume, `TuistSandboxes` in the boot container, mounted at the store path
 (`internal/macosandbox/store.go`). Its passphrase is the hex of the host's
 sandbox node key, which only the server holds (`Tuist.Sandboxes.NodeKeys`,

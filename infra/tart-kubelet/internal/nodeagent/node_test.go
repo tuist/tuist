@@ -320,6 +320,26 @@ func TestConfigureNodePrunesStaleDynamicLabels(t *testing.T) {
 	}
 }
 
+// Labels an operator sets by hand, such as the macOS sandbox store label,
+// survive only outside tuist.dev/.
+func TestConfigureNodeKeepsHandSetLabelsOutsideOwnedPrefix(t *testing.T) {
+	m := &Maintainer{NodeName: "mac-mini-1"}
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Labels: map[string]string{"sandboxes.tuist.dev/macos-store": "encrypted", "tuist.dev/macos-sandbox-store": "encrypted"},
+		},
+	}
+
+	m.configureNode(node, nil)
+
+	if got := node.Labels["sandboxes.tuist.dev/macos-store"]; got != "encrypted" {
+		t.Fatalf("hand-set label outside tuist.dev/ was pruned: labels=%v", node.Labels)
+	}
+	if _, present := node.Labels["tuist.dev/macos-sandbox-store"]; present {
+		t.Fatal("unowned tuist.dev/ label survived")
+	}
+}
+
 // When the provider yields nothing (unset, or a probe error that the
 // maintainer treats as "no opinion"), any previously-published golden labels
 // are pruned. The production provider masks transient errors with its last

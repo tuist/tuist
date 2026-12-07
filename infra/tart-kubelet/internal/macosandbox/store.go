@@ -25,7 +25,9 @@ import (
 // token bound to the host's control Pod, so a rebooted host's store stays
 // locked until the server lets it in, and deleting the key erases it.
 const (
-	StoreLabel      = "tuist.dev/macos-sandbox-store"
+	// StoreLabel is set by hand, so it stays outside tuist.dev/, whose Node
+	// labels the heartbeat prunes unless tart-kubelet advertises them.
+	StoreLabel      = "sandboxes.tuist.dev/macos-store"
 	StoreEncrypted  = "encrypted"
 	storeVolumeName = "TuistSandboxes"
 )
