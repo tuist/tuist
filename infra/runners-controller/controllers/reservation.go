@@ -690,6 +690,14 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	// the cold start to the sibling's next job. On 2026-11-25 the two rack
 	// 16 vCPU pools retired each other's only warm runner this way all day.
 	protected := map[string]bool{}
+	// A macOS warm spare also retires only runners beyond their pool's
+	// allocation (`surplus`). One within it is recreated at once and takes
+	// the next seat a finished job frees, so retiring it only trades one
+	// pool's warm runner for another's and boots both. On 2026-12-06 the
+	// rack was allocated 44 of 44 slots, and the 16 vCPU pool's replacement
+	// spares emptied a host of two such 8 vCPU runners for nearly every job
+	// it ran: 43 reservations for 42 jobs from 00:00 to 01:00 UTC.
+	var surplus map[string]int32
 	if !backed {
 		var pools tuistv1.RunnerPoolList
 		if err := r.List(ctx, &pools, client.InNamespace(pool.Namespace)); err != nil {
@@ -699,6 +707,12 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 			sibling := &pools.Items[i]
 			if sibling.Name != pool.Name && sibling.Spec.PodCPUMilli >= shape.cpuMilli {
 				protected[sibling.Name] = true
+			}
+		}
+		if pool.Spec.OS == "darwin" {
+			surplus = map[string]int32{}
+			for i := range pools.Items {
+				surplus[pools.Items[i].Name] = -pools.Items[i].Spec.Replicas
 			}
 		}
 	}
@@ -726,6 +740,14 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	ownPool := map[string]int32{}
 	kept := map[string]corev1.ResourceList{}
 	for i := range fleetPods {
+		if pod := &fleetPods[i]; surplus != nil && isRunnerPod(pod) && isAlive(pod) {
+			surplus[pod.Labels["tuist.dev/runner-pool"]]++
+		}
+	}
+	// Only one host is reserved, so each candidate may spend a pool's whole
+	// surplus on its own runners.
+	spent := map[string]map[string]int32{}
+	for i := range fleetPods {
 		pod := &fleetPods[i]
 		if pod.Namespace == r.SandboxesNamespace && isSandboxDaemon(pod) {
 			continue // Already subtracted from the node, even if namespaces coincide.
@@ -747,7 +769,15 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 			addResources(kept, pod.Spec.NodeName, podFootprint(pod))
 			continue
 		}
-		if !isIdle(pod) || seatInFlight(pod, now) || protected[pod.Labels["tuist.dev/runner-pool"]] {
+		within := false
+		if name := pod.Labels["tuist.dev/runner-pool"]; surplus != nil && isIdle(pod) && !seatInFlight(pod, now) && !protected[name] {
+			if spent[pod.Spec.NodeName] == nil {
+				spent[pod.Spec.NodeName] = map[string]int32{}
+			}
+			spent[pod.Spec.NodeName][name]++
+			within = spent[pod.Spec.NodeName][name] > surplus[name]
+		}
+		if !isIdle(pod) || seatInFlight(pod, now) || protected[pod.Labels["tuist.dev/runner-pool"]] || within {
 			owned[pod.Spec.NodeName]++
 			addResources(kept, pod.Spec.NodeName, podFootprint(pod))
 			switch {

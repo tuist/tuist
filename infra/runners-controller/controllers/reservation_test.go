@@ -2093,22 +2093,31 @@ func TestReservation_WarmSpareTakesOnlyAHostThatClearsWithoutCost(t *testing.T) 
 	sibling := largePool()
 	sibling.Name = "macos-27-1-12vcpu-28gb"
 	for _, tc := range []struct {
-		name    string
-		queued  int32
-		m4Pod   *corev1.Pod
-		want    bool
-		retired string
+		name          string
+		queued        int32
+		smallReplicas int32
+		m4Pod         *corev1.Pod
+		want          bool
+		retired       string
 	}{
 		{name: "spare does not wait out a job", m4Pod: placedPod("small-busy", "macos-26-6", "m4-0", "acme")},
 		{name: "queued job waits out a job", queued: 1, m4Pod: placedPod("small-busy", "macos-26-6", "m4-0", "acme"), want: true},
 		{name: "spare leaves a same-size warm runner", m4Pod: bootedMacOSPod("large-warm", sibling.Name, "m4-0", reservationNow.Add(-time.Hour))},
 		{name: "queued job takes a same-size warm runner", queued: 1, m4Pod: bootedMacOSPod("large-warm", sibling.Name, "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "large-warm"},
 		{name: "spare takes smaller idle runners", m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "small-warm"},
+		// 2026-12-06: a runner within its pool's allocation is recreated at
+		// once and takes the next freed seat, so retiring it for a spare
+		// only swaps which pool boots.
+		{name: "spare leaves smaller idle runners their pool is allocated", smallReplicas: 3, m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour))},
+		{name: "spare takes a smaller idle runner beyond its pool's allocation", smallReplicas: 2, m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "small-warm"},
+		{name: "queued job takes smaller idle runners their pool is allocated", queued: 1, smallReplicas: 3, m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "small-warm"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pool := largePool()
 			starved := pendingPod("large-0", pool.Name, 5*time.Minute)
-			r := reservationReconciler(pool, sibling, smallPool(), m4Node("m4-0"), m4Node("m4-1"), starved, tc.m4Pod,
+			small := smallPool()
+			small.Spec.Replicas = tc.smallReplicas
+			r := reservationReconciler(pool, sibling, small, m4Node("m4-0"), m4Node("m4-1"), starved, tc.m4Pod,
 				placedPod("small-1", "macos-26-6", "m4-1", "acme"),
 				placedPod("small-2", "macos-26-6", "m4-1", "acme"),
 			)

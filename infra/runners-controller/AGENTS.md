@@ -474,7 +474,13 @@ cancellable and leaves the reserve intact. See
     same-size sibling's warm runner also took a whole host, so retiring it
     only moves the cold start (2026-11-25: a 16 vCPU spare held b05 for
     13.5 minutes and the next job waited 472 s; the two rack 16 vCPU pools
-    retired each other's warm runner all day). Unknown demand (no signals
+    retired each other's warm runner all day). On macOS it also retires only
+    runners beyond their own pool's allocation (alive Pods over
+    `spec.replicas`), the rule the fast path already applies: one within it
+    is recreated at once and takes the next seat a finished job frees, so
+    the swap only boots both pools (2026-12-06: on a rack allocated 44 of 44
+    slots, the 16 vCPU pool took 43 reservations for 42 jobs in an hour,
+    each retiring two allocated 8 vCPU runners). Unknown demand (no signals
     client, or a failed fetch) counts as queued.
 
     A timed-out release rests the host for `reservationCooldown` (15m)
