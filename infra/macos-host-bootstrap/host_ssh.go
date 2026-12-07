@@ -59,8 +59,11 @@ const (
 	// once no operator session is left.
 	hostSSHVMState = "/private/var/db/tuist-diag-vm"
 	// hostSSHVMMinFreePercent is the free disk below which the wrapper
-	// starts no VM: staging's disk-pressure threshold.
-	hostSSHVMMinFreePercent = 30
+	// starts no VM. Rack hosts run between tart-kubelet's 15% reclaim floor
+	// and about 30% free (the image cache fills the rest), and a diag VM is
+	// a copy-on-write clone of a golden base, so 20% leaves room for it
+	// without blocking most hosts.
+	hostSSHVMMinFreePercent = 20
 	// hostSSHOpsBlocked is every destination tuist-ops-diag's own
 	// connections may not reach: loopback, the machines segments, the
 	// tailnet, the pod and VM ranges, link-local and multicast.

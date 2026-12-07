@@ -102,7 +102,7 @@ removes all but the account.
   `/usr/local/libexec/tuist-diag-vm` (`hostSSHVMWrapperBody`), which checks
   every argument because sudoers cannot: it touches only `diag-*` VMs, starts
   one only from a local `tuist-golden-*` base, within `HostCPU`/`HostMemoryMB`,
-  with at least 30% free disk and while no other VM runs, and shares only the
+  with at least 20% free disk (rack hosts sit between 15% and 30%) and while no other VM runs, and shares only the
   operator's scratch directory and an empty `env`. Never give it a `tart`
   subcommand that pulls, pushes, resizes or shares another path. It records its
   VMs in `/private/var/db/tuist-diag-vm`, and the guard runs its `cleanup` once

@@ -210,7 +210,7 @@ func TestHostSSH_InstallsCertificateOnlyLoginForTheHostsPrincipal(t *testing.T) 
 				!strings.Contains(rules, "block return out quick proto { tcp, udp } from any to { 127.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, ::1, fc00::/7, fe80::/10, ff00::/8 } user 481\n") {
 				t.Errorf("pf rules = %q", rules)
 			}
-			if wrapper, _ := run.file(t, hostSSHVMWrapper); !strings.HasPrefix(wrapper, "#!/bin/sh\n") || !strings.Contains(wrapper, "\nADMIN_USER=m1\n") || !strings.Contains(wrapper, "\nMAX_CPU=8\nMAX_MEMORY_MB=16384\nMIN_FREE_PERCENT=30\n") {
+			if wrapper, _ := run.file(t, hostSSHVMWrapper); !strings.HasPrefix(wrapper, "#!/bin/sh\n") || !strings.Contains(wrapper, "\nADMIN_USER=m1\n") || !strings.Contains(wrapper, "\nMAX_CPU=8\nMAX_MEMORY_MB=16384\nMIN_FREE_PERCENT=20\n") {
 				t.Errorf("wrapper = %q", wrapper)
 			}
 			if plist, _ := run.file(t, "/Library/LaunchDaemons/"+hostSSHGuardLabel+".plist"); !strings.Contains(plist, "<string>"+hostSSHGuard+"</string>") || !strings.Contains(plist, "<key>StartInterval</key>") {
@@ -649,7 +649,8 @@ func TestHostSSH_VMWrapperStartsADiagVM(t *testing.T) {
 			wantSet: [][]string{{"set", "diag-download", "--cpu", "4"}, {"set", "diag-download", "--memory", "8192"}}, bridged: true},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
-			run := runVMWrapper(t, []string{"tuist-golden-0a1b2c3d4e5f6a7b"}, nil, 45, tc.args)
+			// Exactly the floor: a start at 20% free goes ahead, 19% is refused below.
+			run := runVMWrapper(t, []string{"tuist-golden-0a1b2c3d4e5f6a7b"}, nil, 20, tc.args)
 			if run.code != 0 {
 				t.Fatalf("exit %d:\n%s", run.code, run.out)
 			}
@@ -696,7 +697,7 @@ func TestHostSSH_VMWrapperRefuses(t *testing.T) {
 			args: []string{"start", "diag-a"}, want: "cordon and drain"},
 		{name: "a diag VM is running", local: []string{golden, "diag-b"}, running: []string{"diag-b"}, free: 50,
 			args: []string{"start", "diag-a"}, want: "one diag VM at a time"},
-		{name: "the disk is short", local: []string{golden}, free: 29, args: []string{"start", "diag-a"}, want: "29% of the disk"},
+		{name: "the disk is short", local: []string{golden}, free: 19, args: []string{"start", "diag-a"}, want: "19% of the disk"},
 		{name: "two goldens and no choice", local: []string{golden, "tuist-golden-ffffffffffffffff"}, free: 50,
 			args: []string{"start", "diag-a"}, want: "--golden"},
 		{name: "a golden that is a runner", local: []string{golden, "tuist-runner-x1"}, free: 50,
