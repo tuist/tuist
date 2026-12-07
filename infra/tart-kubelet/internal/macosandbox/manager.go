@@ -405,12 +405,13 @@ type restorePreparer interface {
 	PrepareRestore(ctx context.Context, template, tag string) error
 }
 
-// A restore pulling its archived image. Reports list it as creating: the
+// A restore preparing its archived image. Reports list it as creating: the
 // server gives up on a creating sandbox its host has not listed for 150
-// seconds (`reconcile_missing`), and a pull of an earlier image takes 10 to
-// 30 minutes. On 2026-12-07 two restores on ber1 b11 and larch a03 were
-// abandoned 152 and 154 seconds into their pulls. It is not journaled: it
-// reserves nothing, and a host that restarts mid-pull has nothing to keep.
+// seconds (`reconcile_missing`). On 2026-12-07 two restores on ber1 b11 and
+// larch a03 were abandoned 152 and 154 seconds into pulls of their images,
+// which now run in the background instead (TartRuntime.PrepareRestore); a
+// seed from the CI store still runs here. It is not journaled: it reserves
+// nothing, and a host that restarts mid-way has nothing to keep.
 type preparation struct {
 	info protocol.SandboxInfo
 	done chan struct{}
@@ -457,10 +458,12 @@ func (m *Manager) donePreparing(id string) {
 }
 
 func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
-	// A restore of an archive made on an earlier image first pulls that image,
-	// which took 23 minutes on ber1 b03 on 2026-12-02. CI launches need the
-	// gate (LaunchGuard), so under it the host refused every CI runner that
-	// long. The pull reserves nothing; under the gate it is only a cache check.
+	// A restore of an archive made on an earlier image first needs that
+	// image, whose pull took 23 minutes on ber1 b03 on 2026-12-02. CI launches
+	// need the gate (LaunchGuard), so under it the host refused every CI
+	// runner that long. The image is prepared before the gate, and a pull
+	// runs in the background while the restore is refused; under the gate
+	// it is only a cache check.
 	// Its time is logged apart from the restore's own (`download_ms`), which
 	// starts after it, so a slow restore shows whether it waited on the pull.
 	if p, ok := m.Runtime.(restorePreparer); ok && a.FromArchive != nil {

@@ -218,7 +218,11 @@ delete meanwhile interrupts it. A create with `from_archive` clones the same
 image on another host (the create's `template_tag`; when the template has moved
 to a newer release, the host seeds or pulls that earlier digest of the same
 repository, usually only its runner layer since releases share the base chunks,
-and keeps it for later restores), puts the archived files in place (the archived config
+and keeps it for later restores; a pull runs in the background for up to three
+hours, apart from any create, and the host refuses the restore with
+`macOS archived image downloading` until it is done, which the server shows as
+`archived_image_downloading` and places the next resume of that image on the
+same Mac; a pulled image is kept six hours whatever its base), puts the archived files in place (the archived config
 keeps the guest install's machine identity), cold boots and remounts the
 workspace volume at `/Users/runner/work`. Processes, simulators and memory are
 lost. Only a sandbox whose guest flushed its disks (`/bin/sync` through

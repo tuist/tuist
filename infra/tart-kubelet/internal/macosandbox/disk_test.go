@@ -480,6 +480,88 @@ func TestPrepareRestoreRefusesForRoomWhenTheArchivedImageDoesNotFit(t *testing.T
 	}
 }
 
+// A restore whose archived image the host lacks starts its pull in the
+// background and is refused as downloading until it is done, without a
+// second pull. A failed pull answers its error once, and the next restore
+// pulls again. The pulled image restores at once and is held from the
+// collector. On 2026-12-07 pulls tied to a create ran past its 30 minutes.
+func TestPrepareRestorePullsTheArchivedImageInTheBackground(t *testing.T) {
+	const gib = uint64(1024 * 1024 * 1024)
+	size := filesystemSize
+	t.Cleanup(func() { filesystemSize = size })
+	filesystemSize = func(string) (uint64, uint64, error) { return 2000 * gib, 1000 * gib, nil }
+
+	dir := t.TempDir()
+	store := filepath.Join(dir, "store")
+	if err := os.MkdirAll(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	repo := "ghcr.io/tuist/tuist-runner@sha256:"
+	current, archived := repo+strings.Repeat("1", 64), repo+strings.Repeat("2", 64)
+	binary := filepath.Join(dir, "tart")
+	script := fmt.Sprintf(`#!/bin/sh
+case "$1" in
+list) if [ -f "$TART_HOME/pulled" ]; then echo '[{"Name":%q,"Source":"OCI"}]'; else echo '[]'; fi; exit 0;;
+pull) echo pull >> "$TART_HOME/pulls"; while [ ! -f "$TART_HOME/release" ]; do sleep 0.05; done
+  [ -f "$TART_HOME/fail" ] && exit 1; touch "$TART_HOME/pulled"; exit 0;;
+esac
+exit 1
+`, archived)
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := &TartRuntime{Client: &tart.Client{Binary: binary, HomeDir: store}, CIStore: filepath.Join(dir, "ci"), Templates: NewTemplates(map[string]string{"macos-bundle-26-xcode-26-1-1": current})}
+	prepare := func() error { return r.PrepareRestore(context.Background(), "macos-bundle-26-xcode-26-1-1", archived) }
+	pulls := func() int {
+		data, _ := os.ReadFile(filepath.Join(store, "pulls"))
+		return strings.Count(string(data), "pull")
+	}
+	touch := func(name string) { writeFile(t, filepath.Join(store, name), "") }
+	waitPulled := func() {
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			r.archivePullsMu.Lock()
+			done := r.archivePulls[archived] != nil && r.archivePulls[archived].done
+			r.archivePullsMu.Unlock()
+			if done {
+				return
+			}
+		}
+		t.Fatal("the background pull did not finish")
+	}
+
+	touch("fail")
+	touch("release")
+	if err := prepare(); !errors.Is(err, ErrArchivedImagePulling) {
+		t.Fatalf("error = %v, want downloading", err)
+	}
+	waitPulled()
+	os.Remove(filepath.Join(store, "fail"))
+	os.Remove(filepath.Join(store, "release"))
+	if err := prepare(); err == nil || errors.Is(err, ErrArchivedImagePulling) || !strings.HasPrefix(err.Error(), "preparing archived image "+archived) {
+		t.Fatalf("error after a failed pull = %v, want the pull's error", err)
+	}
+
+	for range 2 {
+		if err := prepare(); !errors.Is(err, ErrArchivedImagePulling) {
+			t.Fatalf("error = %v, want downloading", err)
+		}
+	}
+	if len(r.heldArchiveImages()) != 0 {
+		t.Fatal("held an image still being pulled")
+	}
+	touch("release")
+	waitPulled()
+	if err := prepare(); err != nil {
+		t.Fatalf("error once pulled = %v", err)
+	}
+	if got := pulls(); got != 2 {
+		t.Fatalf("pulled %d times, want 2: the failed pull and one more", got)
+	}
+	if held := r.heldArchiveImages(); len(held) != 1 || held[0] != archived {
+		t.Fatalf("held %v, want %s", held, archived)
+	}
+}
+
 // The collector deletes only cached images nothing on the host clones: it
 // keeps configured and prepared templates and the images of sandboxes, warm
 // VMs and disk snapshots, never deletes a local VM, marks what it keeps as

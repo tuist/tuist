@@ -15,6 +15,7 @@ defmodule Tuist.Sandboxes do
 
   alias Tuist.Accounts.Account
   alias Tuist.Accounts.User
+  alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
@@ -71,6 +72,12 @@ defmodule Tuist.Sandboxes do
   # How a Mac refuses a restore whose archived image it has no disk room to
   # pull (`TartRuntime.PrepareRestore` in tart-kubelet's macosandbox).
   @archived_image_refusal "macOS sandbox capacity unavailable: no room to pull the archived image"
+  # How a Mac refuses a restore while it pulls the archived image in the
+  # background, up to three hours. Not a capacity refusal: passing it to the
+  # next Mac would start another pull of 60 to 170 GB there. The next resume
+  # of that image goes to the same Mac first, for as long as it holds it.
+  @archived_image_pulling "macOS archived image downloading"
+  @archived_image_pull_ttl to_timeout(hour: 6)
   # How often a restore whose node connection dropped asks the node about it.
   @restore_poll_ms 2_000
   # How long a node whose connection dropped gets to reconnect. A
@@ -1250,6 +1257,14 @@ defmodule Tuist.Sandboxes do
         {:ok, data} ->
           {:ok, node_name, data}
 
+        {:error, @archived_image_pulling <> _image} ->
+          KeyValueStore.put(archived_image_pull_key(args.template_tag), node_name,
+            ttl: @archived_image_pull_ttl,
+            persist_across_deployments: true
+          )
+
+          {:error, {:host_busy, :archived_image_pulling}}
+
         {:error, reason} = error ->
           if host_refused?(reason) do
             Logger.info("sandboxes: macOS host refused the create, trying the next one",
@@ -1665,11 +1680,23 @@ defmodule Tuist.Sandboxes do
         node.name not in refused
     end
 
-    case MacosCapacity.place(sandbox, &(restores.(&1) and MacosCapacity.runs_image?(&1, subject)), claims_warm: false) do
-      {:error, :no_capacity} -> MacosCapacity.place(sandbox, restores, claims_warm: false)
-      placed -> placed
+    # Then the Mac that pulled the archived image, or is pulling it: another
+    # one would pull it again.
+    pulled_on = KeyValueStore.get(archived_image_pull_key(subject.template_tag), persist_across_deployments: true)
+
+    with {:error, :no_capacity} <-
+           MacosCapacity.place(sandbox, &(restores.(&1) and MacosCapacity.runs_image?(&1, subject)), claims_warm: false),
+         {:error, :no_capacity} <- place_on(sandbox, pulled_on, restores) do
+      MacosCapacity.place(sandbox, restores, claims_warm: false)
     end
   end
+
+  defp place_on(sandbox, node_name, restores) when is_binary(node_name),
+    do: MacosCapacity.place(sandbox, &(&1.name == node_name and restores.(&1)), claims_warm: false)
+
+  defp place_on(_sandbox, _node_name, _restores), do: {:error, :no_capacity}
+
+  defp archived_image_pull_key(image), do: ["macos_archived_image_pull", image]
 
   # An archive with lazy disks, or a sealed one, restores only on nodes
   # that read them.
@@ -3650,6 +3677,8 @@ defmodule Tuist.Sandboxes do
 
   defp error_message({:host_busy, :archived_image_room}),
     do: "no Mac has the disk room to pull the image the archive was made on"
+
+  defp error_message({:host_busy, :archived_image_pulling}), do: "a Mac is downloading the image the archive was made on"
 
   defp error_message(:locked), do: "another operation on the sandbox is in progress"
   defp error_message(:not_connected), do: "node is not connected"

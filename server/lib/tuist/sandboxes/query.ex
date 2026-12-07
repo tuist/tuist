@@ -586,6 +586,13 @@ defmodule Tuist.Sandboxes.Query do
       {:service_unavailable, "archived_image_no_room",
        "The sandbox is archived on an earlier macOS image, which a Mac has to download before the sandbox can resume, and no Mac has the disk room for it right now. The sandbox and its files stay archived. Try again later; this is not fixed by retrying in a loop."}
 
+  # The Mac pulls the image in the background, apart from the resume, which
+  # it refuses until the pull is done (tart-kubelet's `PrepareRestore`).
+  defp describe({:host_busy, :archived_image_pulling}),
+    do:
+      {:service_unavailable, "archived_image_downloading",
+       "The sandbox is archived on an earlier macOS image, which a Mac is downloading before the sandbox can resume; that takes 10 to 60 minutes. The sandbox and its files stay archived. Resume it again in about 10 minutes; do not retry in a loop."}
+
   defp describe({:host_busy, :replaced}),
     do:
       {:service_unavailable, "host_replaced",
@@ -696,7 +703,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archived_image_no_room archived_image_downloading archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)

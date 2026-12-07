@@ -2019,6 +2019,52 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert {:ok, %Sandbox{state: :running, node_name: "mac-c"}} = Sandboxes.resume(session)
     end
 
+    # On 2026-12-07 pulls of archived images ran past the 30 minutes a
+    # restore's create allows, and every tart-kubelet restart cancelled one.
+    # The Mac now pulls in the background and refuses the restore until it
+    # is done; the next resume goes back to it rather than starting another
+    # pull elsewhere.
+    test "an archived session whose image a Mac is downloading stays archived and resumes on that Mac",
+         %{account: account} do
+      connect([mac("mac-c", tag: "image:27.0"), mac("mac-d", tag: "image:27.0")])
+      tag = "image:26.1-#{System.unique_integer([:positive])}"
+
+      session =
+        evicted(account, mac("mac-a"),
+          template_tag: tag,
+          state: :archived,
+          node_name: nil,
+          archive_key: "k",
+          archive_bytes: 1,
+          archive_sha256: "s",
+          archived_at: hours_ago(1)
+        )
+
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+      stub(Storage, :delete_object, fn _key, _account -> :ok end)
+      test_pid = self()
+
+      expect(Nodes, :call, fn node_name, "create", %{template_tag: ^tag}, _opts ->
+        send(test_pid, {:pulling_on, node_name})
+        {:error, "macOS archived image downloading: ghcr.io/tuist/tuist-runner@sha256:aa"}
+      end)
+
+      assert {:error, {:host_busy, :archived_image_pulling}} = Sandboxes.resume(session)
+      assert_received {:pulling_on, pulling_on}
+
+      assert %Sandbox{state: :archived, node_name: nil, error_message: "a Mac is downloading" <> _} =
+               Repo.reload!(session)
+
+      # A sandbox on the Mac that pulled ranks it below the other one.
+      evicted(account, %{name: pulling_on, generation: "uid-#{pulling_on}"}, state: :running, resident: true)
+
+      expect(Nodes, :call, fn ^pulling_on, "create", %{template_tag: ^tag}, _opts ->
+        {:ok, %{"template_tag" => tag}}
+      end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: ^pulling_on}} = Sandboxes.resume(session)
+    end
+
     test "an archived session a Mac refuses restores on the next one, trying Macs without a warm VM first",
          %{account: account} do
       warm = mac("mac-w")

@@ -238,36 +238,52 @@ func hasImage(ctx context.Context, c *tart.Client, image string) (bool, error) {
 // writes only an overlay (about 7 GB) and the floor is pullFloor's overlay
 // one.
 func ensureImage(ctx context.Context, c *tart.Client, ciStore, image, sibling string) error {
-	cached, err := hasImage(ctx, c, image)
+	cached, overlay, err := stageImage(ctx, c, ciStore, image, sibling)
 	if err != nil || cached {
 		return err
 	}
+	return pullImage(ctx, c, image, overlay)
+}
+
+// stageImage is ensureImage up to the pull, which is quick: whether image is
+// cached (already, or cloned from the CI store), and otherwise whether the
+// pull writes only an overlay. ErrCapacity when a pull would breach the floor.
+func stageImage(ctx context.Context, c *tart.Client, ciStore, image, sibling string) (cached, overlay bool, err error) {
+	if cached, err = hasImage(ctx, c, image); err != nil || cached {
+		return cached, false, err
+	}
 	if err = seedImage(ctx, ciStore, c.HomeDir, image); err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return false, false, ctx.Err()
 		}
 		slog.Info("macOS sandbox template not cloned from the CI store", "image", image, "reason", err)
 	} else if cached, err = hasImage(ctx, c, image); err != nil {
-		return err
+		return false, false, err
 	} else if cached {
 		slog.Info("cloned macOS sandbox template from the CI store", "image", image)
-		return nil
+		return true, false, nil
 	}
 	total, free, err := filesystemSize(c.HomeDir)
 	if err != nil {
-		return err
+		return false, false, err
 	}
-	overlay := sibling != "" && sibling != image && holdsStacked(c.HomeDir, sibling)
+	overlay = sibling != "" && sibling != image && holdsStacked(c.HomeDir, sibling)
 	if free < pullFloor(total, overlay) {
-		return fmt.Errorf("%w: template disk floor", ErrCapacity)
+		return false, false, fmt.Errorf("%w: template disk floor", ErrCapacity)
 	}
+	return false, overlay, nil
+}
+
+func pullImage(ctx context.Context, c *tart.Client, image string, overlay bool) error {
 	// A cold Xcode image at background QoS can exceed the CI client's normal
 	// twenty-minute deadline. The store is isolated and eviction runs separately.
+	// A caller that allows longer sets c.PullTimeout (an archived image's
+	// background pull, archivePullTimeout).
 	copy := *c
-	copy.PullTimeout = templatePreparationTimeout
+	copy.PullTimeout = max(copy.PullTimeout, templatePreparationTimeout)
 	started := time.Now()
 	slog.Info("preparing macOS sandbox template", "image", image)
-	err = copy.Pull(tart.InBackground(ctx), image)
+	err := copy.Pull(tart.InBackground(ctx), image)
 	if err == nil {
 		slog.Info("prepared macOS sandbox template", "image", image, "overlay_only", overlay, "duration", time.Since(started))
 	}
@@ -289,8 +305,13 @@ func (m *Manager) collectImages(ctx context.Context, t *TartRuntime, configured 
 	for {
 		if keep, err := m.usedImages(t.Client.HomeDir, configured); err != nil {
 			slog.Warn("macOS sandbox images not collected", "error", err)
-		} else if err := t.collectImages(ctx, keep); err != nil && ctx.Err() == nil {
-			slog.Warn("macOS sandbox images not collected", "error", err)
+		} else {
+			for _, image := range t.heldArchiveImages() {
+				keep[image] = true
+			}
+			if err := t.collectImages(ctx, keep); err != nil && ctx.Err() == nil {
+				slog.Warn("macOS sandbox images not collected", "error", err)
+			}
 		}
 		select {
 		case <-ctx.Done():
