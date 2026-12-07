@@ -28,6 +28,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Sandboxes.Workers.ArchiveSandboxesWorker
   alias Tuist.Sandboxes.Workers.DeleteUploadWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.AppBuildsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Authentication
 
@@ -195,6 +196,117 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     |> token_conn(["account:sandboxes:write"])
     |> post(~p"/api/accounts/#{other.name}/sandboxes/simulators/#{id}/input", %{input: "tap", label: "Settings"})
     |> json_response(:not_found)
+
+    refute_received {:exec, _, _}
+  end
+
+  test "a cloud simulator installs only simulator builds of its account's Previews, or its own uploads", %{
+    account: account
+  } do
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+    devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
+    test_pid = self()
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn sandbox, _cmd, opts ->
+      env = opts[:env]
+      send(test_pid, {:exec, sandbox.id, env})
+      stdout = if env["TUIST_APP_URL"], do: "dev.tuist.app", else: udid <> "\n" <> JSON.encode!(devices)
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    stub(Tuist.Storage, :generate_download_url, fn key, _account, _opts -> "https://storage.test/" <> key end)
+
+    project = project_fixture(account: account)
+    preview = AppBuildsFixtures.preview_fixture(project: project)
+
+    build =
+      AppBuildsFixtures.app_build_fixture(
+        preview: preview,
+        supported_platforms: [:ios_simulator]
+      )
+
+    device_only = AppBuildsFixtures.preview_fixture(project: project)
+    AppBuildsFixtures.app_build_fixture(preview: device_only, supported_platforms: [:ios])
+
+    others = AppBuildsFixtures.preview_fixture()
+    AppBuildsFixtures.app_build_fixture(preview: others, supported_platforms: [:ios_simulator])
+
+    ci =
+      build_conn()
+      |> assign(:current_subject, %AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write", "project:previews:read"],
+        all_projects: true
+      })
+      |> put_req_header("content-type", "application/json")
+
+    %{"id" => id, "sandbox_id" => sandbox_id} =
+      ci
+      |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
+      |> json_response(:created)
+
+    assert_received {:exec, ^sandbox_id, _create_env}
+
+    assert %{"app_id" => "dev.tuist.app", "device" => ^udid, "launched" => true} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{
+               preview_id: preview.id,
+               launch: true
+             })
+             |> json_response(:ok)
+
+    build_key = "previews/#{build.id}.zip"
+
+    assert_received {:exec, ^sandbox_id,
+                     %{"TUIST_SESSION" => ^id, "TUIST_DEVICE" => ^udid, "TUIST_LAUNCH" => "1", "TUIST_APP_URL" => url}}
+
+    assert String.ends_with?(url, build_key)
+
+    assert %{"code" => "preview_not_runnable"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{preview_id: device_only.id})
+             |> json_response(:unprocessable_entity)
+
+    # Another account's Preview is not found, whatever the token could read there.
+    assert %{"code" => "preview_not_found"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{preview_id: others.id})
+             |> json_response(:not_found)
+
+    # Without preview read access, the account's own Preview is not found either.
+    assert %{"code" => "preview_not_found"} =
+             account
+             |> token_conn(["account:sandboxes:write"])
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{preview_id: preview.id})
+             |> json_response(:not_found)
+
+    %{"id" => upload_id, "upload_url" => _} =
+      ci |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/uploads") |> json_response(:ok)
+
+    assert %{"launched" => false} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{upload_id: upload_id})
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id, %{"TUIST_APP_URL" => upload_url, "TUIST_LAUNCH" => ""}}
+    assert String.ends_with?(upload_url, "#{sandbox_id}/#{upload_id}")
+
+    assert %{"code" => "invalid_input"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{
+               preview_id: preview.id,
+               upload_id: upload_id
+             })
+             |> json_response(:bad_request)
+
+    # Launch no longer takes a path on the Mac.
+    ci
+    |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/launch", %{app_path: "/tmp/Evil.app"})
+    |> json_response(:bad_request)
 
     refute_received {:exec, _, _}
   end

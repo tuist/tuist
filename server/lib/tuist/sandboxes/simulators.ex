@@ -19,12 +19,17 @@ defmodule Tuist.Sandboxes.Simulators do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.AppBuilds
+  alias Tuist.AppBuilds.AppBuild
+  alias Tuist.Authorization
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.Uploads
+  alias Tuist.Storage
 
   require Logger
 
@@ -86,6 +91,63 @@ defmodule Tuist.Sandboxes.Simulators do
   def delete(%Simulator{} = simulator) do
     remove(simulator)
     {:ok, simulator}
+  end
+
+  @doc """
+  Installs an app on the simulator, and launches it with `launch: true`.
+  `source` is `{:preview, id}`, a Preview of one of the account's projects
+  that `subject` may read, whose simulator build it takes, or
+  `{:upload, id}`, a zipped .app the caller PUT to an `upload/1` URL. Either
+  way the Mac downloads from a URL the server signs for it.
+  """
+  def install(%Simulator{} = simulator, source, opts \\ []) do
+    account = Repo.get!(Account, simulator.account_id)
+    host = Repo.get!(Sandbox, simulator.sandbox_id)
+
+    with :ok <- ready(simulator),
+         {:ok, url} <- source_url(account, host, source, opts[:subject]) do
+      touch(host, simulator.id)
+      Devices.install(host, url, device: simulator.device_id, session: simulator.id, launch: opts[:launch] == true)
+    end
+  end
+
+  @doc "A presigned URL to PUT a zipped .app to, and the `id` `install/3` takes as `{:upload, id}`."
+  def upload(%Simulator{} = simulator) do
+    account = Repo.get!(Account, simulator.account_id)
+    {:ok, Uploads.create(account, Repo.get!(Sandbox, simulator.sandbox_id))}
+  end
+
+  defp ready(%Simulator{state: :ready}), do: :ok
+  defp ready(%Simulator{state: state}), do: {:error, {:invalid_state, state}}
+
+  defp source_url(account, host, {:upload, id}, _subject), do: Uploads.download_url(account, host, id)
+
+  # A Preview of another account, or one the subject may not read, is not
+  # found, so its existence does not leak.
+  defp source_url(%Account{id: account_id}, _host, {:preview, id}, subject) do
+    with {:ok, preview} <- AppBuilds.preview_by_id(id, preload: [:app_builds, project: :account]),
+         true <- preview.project.account_id == account_id,
+         :ok <- Authorization.authorize(:preview_read, subject, preview.project),
+         {:ok, build} <- simulator_build(preview) do
+      key =
+        AppBuilds.storage_key(%{
+          account_handle: preview.project.account.name,
+          project_handle: preview.project.name,
+          app_build: build
+        })
+
+      {:ok, Storage.generate_download_url(key, preview.project.account, expires_in: 10 * 60)}
+    else
+      {:error, :preview_not_runnable} = error -> error
+      _ -> {:error, :preview_not_found}
+    end
+  end
+
+  defp simulator_build(preview) do
+    case Enum.find(preview.app_builds, &(&1.type == :app_bundle and :ios_simulator in &1.supported_platforms)) do
+      %AppBuild{} = build -> {:ok, build}
+      nil -> {:error, :preview_not_runnable}
+    end
   end
 
   @doc """

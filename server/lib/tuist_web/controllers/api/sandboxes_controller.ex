@@ -30,7 +30,9 @@ defmodule TuistWeb.API.SandboxesController do
     :simulator_ui,
     :simulator_screenshot,
     :simulator_launch,
-    :simulator_open_url
+    :simulator_open_url,
+    :simulator_install,
+    :simulator_upload
   ]
 
   # Members, and account tokens with `account:sandboxes:write`, use and
@@ -778,10 +780,44 @@ defmodule TuistWeb.API.SandboxesController do
     end
   end
 
+  operation(:simulator_install,
+    summary: "Install an app on a cloud simulator.",
+    description:
+      "Installs an iOS simulator app on the simulator, from a Preview of one of the account's projects (`preview_id`, which you must be able to read) or from an upload (`upload_id`), and with `launch: true` launches it. The simulator's Mac downloads the app from the account's storage.",
+    operation_id: "installSimulatorApp",
+    parameters: @simulator_parameters,
+    request_body: {"Install", "application/json", SandboxSchemas.simulator_install()},
+    responses:
+      @simulator_error_responses
+      |> Map.put(:ok, {"App installed", "application/json", SandboxSchemas.simulator_installed()})
+      |> Map.put(:unprocessable_entity, {"The app does not run on a simulator", "application/json", Error})
+  )
+
+  def simulator_install(%{assigns: %{selected_account: account}, body_params: body} = conn, params) do
+    params = Map.merge(string_keys(body), string_keys(params))
+    respond(conn, Query.run({:simulator, :install}, account, params, TuistWeb.Authentication.authenticated_subject(conn)))
+  end
+
+  operation(:simulator_upload,
+    summary: "Create an upload for a cloud simulator.",
+    description:
+      "Returns a presigned URL to PUT a simulator .app to, as a zip or gzipped tar with the .app at its root, and the `id` that `installSimulatorApp` takes as `upload_id`. The URL expires at `expires_at`, an hour from now, and the file is deleted soon after.",
+    operation_id: "createSimulatorUpload",
+    parameters: @simulator_parameters,
+    responses: Map.put(@simulator_error_responses, :ok, {"Upload", "application/json", SandboxSchemas.simulator_upload()})
+  )
+
+  def simulator_upload(%{assigns: %{selected_account: account}} = conn, params) do
+    case Query.run({:simulator, :upload}, account, string_keys(params)) do
+      {:ok, upload} -> json(conn, Map.take(upload, [:id, :upload_url, :expires_at]))
+      error -> respond(conn, error)
+    end
+  end
+
   operation(:simulator_launch,
     summary: "Launch an app on a cloud simulator.",
     description:
-      "Launches the app with `app_id`, or installs the .app at `app_path` on the simulator's Mac first, such as one copied there with `tuist sandbox cp`.",
+      "Launches the installed app with `app_id`, restarting a running copy. Install it first with `installSimulatorApp`.",
     operation_id: "launchSimulatorApp",
     parameters: @simulator_parameters,
     request_body: {"App", "application/json", SandboxSchemas.simulator_inputs(:launch_app)},
@@ -1372,7 +1408,7 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def create_upload(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _params) do
-    with_sandbox(conn, account, sandbox_id, &json(conn, Uploads.create(account, &1)))
+    with_sandbox(conn, account, sandbox_id, &json(conn, Map.delete(Uploads.create(account, &1), :id)))
   end
 
   operation(:pause,

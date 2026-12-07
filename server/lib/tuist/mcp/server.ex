@@ -90,6 +90,7 @@ defmodule Tuist.MCP.Server do
     Tools.DeleteSandboxDevice,
     Tools.ListSimulators,
     Tools.CreateSimulator,
+    Tools.InstallSimulatorApp,
     Tools.DeleteSimulator,
     Tools.DeleteSandbox,
     Tools.ListAmpWorkspaceConnections,

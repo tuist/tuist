@@ -175,6 +175,10 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  def run({:simulator, :upload}, account, params) do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]), do: Simulators.upload(found)
+  end
+
   # The device actions run fixed scripts in the sandbox (`Devices`); the
   # caller's values only reach them as environment variables.
   def run(:devices, account, params) do
@@ -309,6 +313,25 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # Installing on a cloud simulator takes the app from a Preview the caller
+  # may read or from an upload, never from a path or URL the caller names.
+  def run({:simulator, :install}, account, params, subject) do
+    source =
+      case params do
+        %{"preview_id" => id, "upload_id" => _} when is_binary(id) -> :both
+        %{"preview_id" => id} when is_binary(id) -> {:preview, id}
+        %{"upload_id" => id} when is_binary(id) -> {:upload, id}
+        _ -> :none
+      end
+
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
+      case source do
+        {_kind, _id} -> Simulators.install(found, source, launch: params["launch"] == true, subject: subject)
+        _ -> {:error, {:invalid_input, "Pass exactly one of `preview_id` and `upload_id`."}}
+      end
+    end
+  end
+
   # The changeset validates each platform's shapes; omitted fields take the platform's defaults.
   # A macOS sandbox for a `repository` boots from its Claude Code macOS
   # snapshot when one is ready, and has one built otherwise.
@@ -395,6 +418,23 @@ defmodule Tuist.Sandboxes.Query do
   defp describe({:invalid_state, state}), do: {:conflict, "invalid_state", "The sandbox is #{state}."}
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
   defp describe(:simulator_not_found), do: {:not_found, "not_found", "Simulator not found."}
+
+  defp describe(:preview_not_found),
+    do:
+      {:not_found, "preview_not_found",
+       "No Preview with that ID that you may read in a project of this account. `tuist share` creates one."}
+
+  defp describe(:preview_not_runnable),
+    do:
+      {:unprocessable_entity, "preview_not_runnable",
+       "The Preview has no iOS simulator build. Share an app built for the simulator, such as with `xcodebuild -sdk iphonesimulator` followed by `tuist share`."}
+
+  defp describe(:upload_not_found), do: {:not_found, "upload_not_found", "No upload with that ID."}
+
+  defp describe(:not_simulator_app),
+    do:
+      {:unprocessable_entity, "not_simulator_app",
+       "The app is not built for the iOS simulator. Build it with `-sdk iphonesimulator`; device builds and .ipa files do not run on a simulator."}
 
   defp describe(:repository_not_connected),
     do:
@@ -611,7 +651,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:app_not_found),
     do:
       {:not_found, "app_not_found",
-       "The app is not installed on the device, or `app_path` is not an .app in the sandbox. Build it there, for example with `tuist sandbox exec`, and pass the built .app's path as `app_path`."}
+       "The app is not installed on the device, `app_path` is not an .app in the sandbox, or the installed archive holds no .app. Build it there, for example with `tuist sandbox exec`, and pass the built .app's path as `app_path`, or install it on a simulator first."}
 
   defp describe(:input_unavailable),
     do:
@@ -656,7 +696,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit member_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported ports_unavailable invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed preview_not_found preview_not_runnable upload_not_found not_simulator_app repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)

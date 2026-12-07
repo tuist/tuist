@@ -6,6 +6,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.Simulators
 
   # The device actions run fixed commands in the guest.
   @guest_actions [
@@ -20,7 +21,8 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     :device_input,
     :device_ui,
     :screenshot,
-    :delete_device
+    :delete_device,
+    :install_simulator_app
   ]
 
   # Prebuilds keep their script's output, which can hold secrets: only
@@ -68,6 +70,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     Query.run(:create, account, args, guest_subject(conn))
   end
 
+  defp run(:install_simulator_app, account, args, conn) do
+    Query.run({:simulator, :install}, account, args, MCPTool.authenticated_subject(conn.assigns))
+  end
+
   defp run(action, account, args, _conn), do: Query.run(action, account, args)
 
   # Judged like `run(:create, ...)`: a user through MCP holds what a Mac they
@@ -103,6 +109,15 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
           :ok
       end
     else
+      _ -> :ok
+    end
+  end
+
+  # Installing runs a script on the simulator's Mac, judged like that Mac's own device actions.
+  # Its schema has no `sandbox_id`, so the clause above only matches once it is the simulator's Mac.
+  defp guest_access(:install_simulator_app = action, conn, account, %{"simulator_id" => id} = args) do
+    case Simulators.get(account, id) do
+      {:ok, simulator} -> guest_access(action, conn, account, Map.put(args, "sandbox_id", simulator.sandbox_id))
       _ -> :ok
     end
   end
@@ -668,9 +683,27 @@ defmodule Tuist.MCP.Components.Tools.CreateSimulator do
   @impl EMCP.Tool
   def description,
     do:
-      "Create a booted cloud iOS simulator, `device` naming its type such as `iPhone 18 Pro`, without creating a Mac yourself: it runs on a macOS sandbox of the account that Tuist shares between up to 6 of the account's simulators, and boots a new one when they are full (then it can take about a minute). Drive it with the device tools (`launch_sandbox_app`, `send_sandbox_device_input`, `get_sandbox_device_ui`, `get_sandbox_screenshot`, `open_sandbox_url`), passing its `sandbox_id`, `session` and `device_id` as `device`. Copy your .app onto the Mac first, for example with `tuist sandbox cp`. A simulator unused for 15 minutes is deleted; delete it with `delete_simulator` when done. Requires an account member."
+      "Create a booted cloud iOS simulator, `device` naming its type such as `iPhone 18 Pro`, without creating a Mac yourself: it runs on a macOS sandbox of the account that Tuist shares between up to 6 of the account's simulators, and boots a new one when they are full (then it can take about a minute). Drive it with the device tools (`launch_sandbox_app`, `send_sandbox_device_input`, `get_sandbox_device_ui`, `get_sandbox_screenshot`, `open_sandbox_url`), passing its `sandbox_id`, `session` and `device_id` as `device`. Install your app with `install_simulator_app` from a Preview. A simulator unused for 15 minutes is deleted; delete it with `delete_simulator` when done. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_simulator, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.InstallSimulatorApp do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "install_simulator_app",
+    title: "Install App on Simulator",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:install_simulator_app)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:install_simulator_app))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Install an app on a cloud simulator `create_simulator` made, by its `simulator_id`, from `preview_id`, a Preview of one of the account's projects you may read (`tuist share` creates one from an app built with `-sdk iphonesimulator`), and with `launch: true` launch it. `upload_id` installs a zipped .app uploaded through the HTTP API instead. Returns the app's bundle identifier, which `launch_sandbox_app` takes as `app_id`. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:install_simulator_app, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.DeleteSimulator do

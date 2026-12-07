@@ -32,6 +32,7 @@ defmodule Tuist.Sandboxes.Devices do
   @input_unavailable 7
   @element_not_found 8
   @not_created 9
+  @not_simulator_app 10
   @buttons ~w(home lock side-button siri apple-pay)
   @max_side 1600
   @boot_wait_seconds 40
@@ -184,6 +185,27 @@ defmodule Tuist.Sandboxes.Devices do
                    sim launch --terminate-running-process "$TUIST_DEVICE" "$app" >&2 || exit 1
                    printf '%s' "$app"
                    """
+
+  # The app arrives as a zip (`tuist share`'s archive) or a gzipped tar (the
+  # CLI's upload of an .app) with the .app at its root, downloaded from the
+  # account's storage by a URL the server signed, never one the caller chose.
+  @install_script @prelude <>
+                    @require_booted <>
+                    """
+                    work="$(mktemp -d /tmp/tuist-install.XXXXXX)" || exit 1
+                    trap 'rm -rf "$work"' EXIT
+                    curl -fsS --retry 3 -o "$work/archive" "$TUIST_APP_URL" >&2 || { echo "Downloading the app failed." >&2; exit 1; }
+                    mkdir "$work/app" || exit 1
+                    if [ "$(head -c 2 "$work/archive")" = PK ]; then ditto -x -k "$work/archive" "$work/app" >&2
+                    else tar -xzf "$work/archive" -C "$work/app" >&2; fi || { echo "The download is not a zip or gzipped tar archive." >&2; exit 1; }
+                    app="$(find "$work/app" -maxdepth 2 -type d -name '*.app' | head -n 1)"
+                    [ -n "$app" ] || exit #{@app_not_found}
+                    /usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms' "$app/Info.plist" 2>/dev/null | grep -q iPhoneSimulator || exit #{@not_simulator_app}
+                    id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" || exit 1
+                    sim install "$TUIST_DEVICE" "$app" >&2 || exit 1
+                    if [ "${TUIST_LAUNCH:-}" = 1 ]; then sim launch --terminate-running-process "$TUIST_DEVICE" "$id" >&2 || exit 1; fi
+                    printf '%s' "$id"
+                    """
 
   @open_url_script @prelude <> @require_booted <> ~s(sim openurl "$TUIST_DEVICE" "$TUIST_URL" >&2 || exit 1\n)
 
@@ -440,6 +462,27 @@ defmodule Tuist.Sandboxes.Devices do
          do: {:ok, %{app_id: app_id, device: env["TUIST_DEVICE"]}}
   end
 
+  @doc """
+  Downloads the zipped simulator `.app` at `url`, installs it on `device`
+  (default: the booted one) and, with `launch: true`, launches it, restarting
+  a running copy. Returns its bundle ID. `url` must be one the server signed:
+  the Mac fetches whatever it names.
+  """
+  def install(%Sandbox{} = sandbox, url, opts) do
+    env =
+      with_session(
+        %{
+          "TUIST_DEVICE" => opts[:device] || "booted",
+          "TUIST_APP_URL" => url,
+          "TUIST_LAUNCH" => if(opts[:launch], do: "1", else: "")
+        },
+        opts[:session]
+      )
+
+    with {:ok, app_id} <- run(sandbox, @install_script, env, @background_boot_wait_seconds + 600, opts[:device]),
+         do: {:ok, %{app_id: app_id, device: env["TUIST_DEVICE"], launched: opts[:launch] == true}}
+  end
+
   @doc "Opens `url` (a web page or the app's deep link) on `device` (default: the booted one)."
   def open_url(%Sandbox{} = sandbox, url, device \\ nil, session \\ nil) do
     env = with_session(%{"TUIST_DEVICE" => device || "booted", "TUIST_URL" => url}, session)
@@ -594,6 +637,7 @@ defmodule Tuist.Sandboxes.Devices do
   defp exit_error(@input_unavailable, _device, _stderr), do: :input_unavailable
   defp exit_error(@element_not_found, _device, _stderr), do: :element_not_found
   defp exit_error(@not_created, device, _stderr), do: {:device_not_deletable, device}
+  defp exit_error(@not_simulator_app, _device, _stderr), do: :not_simulator_app
   defp exit_error(_exit_code, _device, stderr), do: {:simulator_failed, stderr}
 
   defp devices(stdout) do

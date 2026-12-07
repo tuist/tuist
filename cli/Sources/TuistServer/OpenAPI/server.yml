@@ -925,13 +925,8 @@ components:
           type: string
           x-struct:
           x-validate:
-        app_path:
-          description: An .app built in the sandbox, such as `build/dd/Build/Products/Debug-iphonesimulator/App.app` under the synced `root`, to install before launching. Absolute, or relative to the sandbox's workspace.
-          maxLength: 1024
-          minLength: 1
-          type: string
-          x-struct:
-          x-validate:
+      required:
+        - app_id
       title: SimulatorLaunchApp
       type: object
       x-struct:
@@ -1262,6 +1257,42 @@ components:
       title: NotificationRule
       type: object
       x-struct:
+      x-validate:
+    WebhookAutomationRecoveredEvent:
+      description: Fires when the automation's recovery condition was met for a test case it had triggered for, and the automation has a Send webhook action targeting this endpoint.
+      properties:
+        automation:
+          $ref: '#/components/schemas/WebhookAutomation'
+        created:
+          description: Unix timestamp (seconds) at which Tuist enqueued the delivery.
+          format: int64
+          type: integer
+          x-struct:
+          x-validate:
+        id:
+          description: UUID unique to this delivery. Use it to deduplicate when retries fire.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        object:
+          $ref: '#/components/schemas/WebhookTestCase'
+        type:
+          description: Discriminator for the event type.
+          enum:
+            - automation.recovered
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - id
+        - type
+        - created
+        - object
+        - automation
+      title: WebhookAutomationRecoveredEvent
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.Webhook.AutomationRecoveredEvent
       x-validate:
     CoverageRuns:
       description: 'A page of the test runs behind the coverage of a commit or a branch, newest first: those that gathered coverage and those set up to collect it that selective testing skipped whole.'
@@ -2045,6 +2076,33 @@ components:
       title: OrganizationUsageMeter
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.OrganizationUsageMeter
+      x-validate:
+    SimulatorUpload:
+      additionalProperties: false
+      properties:
+        expires_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        id:
+          description: Pass it as `upload_id` to install the upload.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        upload_url:
+          description: Presigned URL to PUT the .app to, as a zip or gzipped tar with the .app at its root.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - expires_at
+        - id
+        - upload_url
+      title: SimulatorUpload
+      type: object
+      x-struct:
       x-validate:
     ArtifactMultipartUploadCompletion:
       description: This response confirms that the upload has been completed successfully.
@@ -7365,6 +7423,42 @@ components:
       type: object
       x-struct:
       x-validate:
+    WebhookAutomationTriggeredEvent:
+      description: Fires when the automation's trigger condition started matching the test case (or, for event-driven automations, the subscribed event happened), and the automation has a Send webhook action targeting this endpoint.
+      properties:
+        automation:
+          $ref: '#/components/schemas/WebhookAutomation'
+        created:
+          description: Unix timestamp (seconds) at which Tuist enqueued the delivery.
+          format: int64
+          type: integer
+          x-struct:
+          x-validate:
+        id:
+          description: UUID unique to this delivery. Use it to deduplicate when retries fire.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        object:
+          $ref: '#/components/schemas/WebhookTestCase'
+        type:
+          description: Discriminator for the event type.
+          enum:
+            - automation.triggered
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - id
+        - type
+        - created
+        - object
+        - automation
+      title: WebhookAutomationTriggeredEvent
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.Webhook.AutomationTriggeredEvent
+      x-validate:
     SnapshotBaselineImage:
       properties:
         content_hash:
@@ -7617,6 +7711,11 @@ components:
     WebhookTestCase:
       description: Snapshot of the test case that triggered the webhook event. Identified by `id`; the surrounding event envelope tells you which transition produced the snapshot.
       properties:
+        account_handle:
+          description: Handle of the account that owns the project.
+          type: string
+          x-struct:
+          x-validate:
         id:
           description: Stable identifier of the test case.
           type: string
@@ -7654,6 +7753,11 @@ components:
           type: string
           x-struct:
           x-validate:
+        project_handle:
+          description: Handle of the project the test case belongs to.
+          type: string
+          x-struct:
+          x-validate:
         project_id:
           description: Identifier of the project the test case belongs to.
           type: integer
@@ -7670,6 +7774,12 @@ components:
           x-validate:
         suite_name:
           description: Name of the test suite the test case belongs to.
+          type: string
+          x-struct:
+          x-validate:
+        url:
+          description: Link to the test case in the Tuist dashboard.
+          format: uri
           type: string
           x-struct:
           x-validate:
@@ -12496,8 +12606,20 @@ components:
           enum:
             - change_state
             - send_slack
+            - send_webhook
             - add_label
             - remove_label
+          type: string
+          x-struct:
+          x-validate:
+        webhook_endpoint_id:
+          description: Webhook endpoint of the project's account. Required for send_webhook actions. Trigger actions send automation.triggered and recovery actions send automation.recovered, if the endpoint subscribes to that event.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        webhook_endpoint_name:
+          description: Webhook endpoint name for display.
           type: string
           x-struct:
           x-validate:
@@ -12506,6 +12628,39 @@ components:
       title: AutomationAlertAction
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.AutomationAlertAction
+      x-validate:
+    WebhookAutomation:
+      description: The automation whose Send webhook action produced the event.
+      properties:
+        id:
+          description: Identifier of the automation.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        monitor_type:
+          description: What the automation monitors.
+          enum:
+            - flakiness_rate
+            - flaky_run_count
+            - reliability_rate
+            - test_duration
+            - test_updated
+          type: string
+          x-struct:
+          x-validate:
+        name:
+          description: Name of the automation.
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - id
+        - name
+        - monitor_type
+      title: WebhookAutomation
+      type: object
+      x-struct: Elixir.TuistWeb.API.Schemas.Webhook.Automation
       x-validate:
     TestCaseRunsByTestRunPageSize:
       default: 20
@@ -14306,7 +14461,7 @@ components:
           x-struct:
           x-validate:
         diff_cached:
-          description: Whether the diff between the checked-out commit and the baseline is already stored. When true and the checkout is clean, the client skips deepening and diffing and sends no `changed_files`.
+          description: Whether the diff between the checked-out commit and the baseline is already stored. When true and the checkout is clean, the client skips deepening and diffing and sends no `changed_files`. Current servers always answer false, so the runs request decides from the diff the client sends.
           type: boolean
           x-struct:
           x-validate:
@@ -20755,6 +20910,31 @@ components:
       type: integer
       x-struct:
       x-validate:
+    SimulatorAppInstalled:
+      additionalProperties: false
+      properties:
+        app_id:
+          description: The installed app's bundle identifier.
+          type: string
+          x-struct:
+          x-validate:
+        device:
+          description: The simulator's UDID.
+          type: string
+          x-struct:
+          x-validate:
+        launched:
+          type: boolean
+          x-struct:
+          x-validate:
+      required:
+        - app_id
+        - device
+        - launched
+      title: SimulatorAppInstalled
+      type: object
+      x-struct:
+      x-validate:
     RemoteExecutionUsageMode:
       additionalProperties: false
       properties:
@@ -23808,6 +23988,29 @@ components:
         - pagination_metadata
         - prebuilds
       title: Prebuilds
+      type: object
+      x-struct:
+      x-validate:
+    SimulatorInstall:
+      additionalProperties: false
+      properties:
+        launch:
+          description: Launch the app after installing it, restarting a running copy.
+          type: boolean
+          x-struct:
+          x-validate:
+        preview_id:
+          description: A Preview of one of the account's projects that you may read; its iOS simulator build is installed.
+          type: string
+          x-struct:
+          x-validate:
+        upload_id:
+          description: The `id` of an upload (`POST .../uploads`) you PUT a simulator .app to, as a zip or gzipped tar.
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+      title: SimulatorInstall
       type: object
       x-struct:
       x-validate:
@@ -28845,6 +29048,158 @@ paths:
       summary: Get the artifact tree for a bundle.
       tags:
         - Bundles
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/install:
+    post:
+      callbacks: {}
+      description: "Installs an iOS simulator app on the simulator, from a Preview of one of the account's projects (`preview_id`, which you must be able to read) or from an upload (`upload_id`), and with `launch: true` launches it. The simulator's Mac downloads the app from the account's storage."
+      operationId: installSimulatorApp
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                launch:
+                  description: Launch the app after installing it, restarting a running copy.
+                  type: boolean
+                  x-struct:
+                  x-validate:
+                preview_id:
+                  description: A Preview of one of the account's projects that you may read; its iOS simulator build is installed.
+                  type: string
+                  x-struct:
+                  x-validate:
+                upload_id:
+                  description: The `id` of an upload (`POST .../uploads`) you PUT a simulator .app to, as a zip or gzipped tar.
+                  format: uuid
+                  type: string
+                  x-struct:
+                  x-validate:
+              title: SimulatorInstall
+              type: object
+              x-struct:
+              x-validate:
+        description: Install
+        required: false
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  app_id:
+                    description: The installed app's bundle identifier.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  device:
+                    description: The simulator's UDID.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  launched:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                required:
+                  - app_id
+                  - device
+                  - launched
+                title: SimulatorAppInstalled
+                type: object
+                x-struct:
+                x-validate:
+          description: App installed
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The app does not run on a simulator
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Install an app on a cloud simulator.
+      tags:
+        - Sandboxes
   /api/accounts/{account_handle}/runners/profiles:
     get:
       callbacks: {}
@@ -44147,6 +44502,126 @@ paths:
       summary: Send a message to an agent session.
       tags:
         - Sandboxes
+  /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/uploads:
+    post:
+      callbacks: {}
+      description: Returns a presigned URL to PUT a simulator .app to, as a zip or gzipped tar with the .app at its root, and the `id` that `installSimulatorApp` takes as `upload_id`. The URL expires at `expires_at`, an hour from now, and the file is deleted soon after.
+      operationId: createSimulatorUpload
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The simulator's `id`.
+          in: path
+          name: simulator_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  expires_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  id:
+                    description: Pass it as `upload_id` to install the upload.
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  upload_url:
+                    description: Presigned URL to PUT the .app to, as a zip or gzipped tar with the .app at its root.
+                    type: string
+                    x-struct:
+                    x-validate:
+                required:
+                  - expires_at
+                  - id
+                  - upload_url
+                title: SimulatorUpload
+                type: object
+                x-struct:
+                x-validate:
+          description: Upload
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The simulator, its device or the element was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Create an upload for a cloud simulator.
+      tags:
+        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/tests/git-history/commits/missing:
     post:
       callbacks: {}
@@ -47772,7 +48247,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/launch:
     post:
       callbacks: {}
-      description: Launches the app with `app_id`, or installs the .app at `app_path` on the simulator's Mac first, such as one copied there with `tuist sandbox cp`.
+      description: Launches the installed app with `app_id`, restarting a running copy. Install it first with `installSimulatorApp`.
       operationId: launchSimulatorApp
       parameters:
         - description: The account handle.
@@ -47804,13 +48279,8 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
-                app_path:
-                  description: An .app built in the sandbox, such as `build/dd/Build/Products/Debug-iphonesimulator/App.app` under the synced `root`, to install before launching. Absolute, or relative to the sandbox's workspace.
-                  maxLength: 1024
-                  minLength: 1
-                  type: string
-                  x-struct:
-                  x-validate:
+              required:
+                - app_id
               title: SimulatorLaunchApp
               type: object
               x-struct:
@@ -59860,7 +60330,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause:
     post:
       callbacks: {}
-      description: Snapshots the VM to the node's disk. Refused while a worker or command is running.
+      description: "Snapshots the VM to the node's disk. Refused with 409 `sandbox_busy` while a worker or an exec runs, or, on a macOS sandbox, while a port connection is open: a port forward or a browser on an exposed port. Commands started with `POST .../commands` do not block a macOS pause: they freeze with the VM and continue when it resumes."
       operationId: pauseSandbox
       parameters:
         - description: The account handle.
@@ -82029,6 +82499,8 @@ tags:
       | --- | --- | --- |
       | `test_case.created` | A test case was observed for the first time in this account. | [`WebhookTestCaseCreatedEvent`](#section/Schemas/WebhookTestCaseCreatedEvent) |
       | `test_case.updated` | A test case's attributes changed. | [`WebhookTestCaseUpdatedEvent`](#section/Schemas/WebhookTestCaseUpdatedEvent) |
+      | `automation.triggered` | An automation triggered with a Send webhook action for this endpoint. | [`WebhookAutomationTriggeredEvent`](#section/Schemas/WebhookAutomationTriggeredEvent) |
+      | `automation.recovered` | An automation recovered with a Send webhook action for this endpoint. | [`WebhookAutomationRecoveredEvent`](#section/Schemas/WebhookAutomationRecoveredEvent) |
       | `preview.created` | A new preview was created in this account. | [`WebhookPreviewCreatedEvent`](#section/Schemas/WebhookPreviewCreatedEvent) |
       | `preview.deleted` | A preview was deleted from this account. | [`WebhookPreviewDeletedEvent`](#section/Schemas/WebhookPreviewDeletedEvent) |
       | `runner_job.started` | A runner started a job created through the runners API. | [`WebhookRunnerJobStartedEvent`](#section/Schemas/WebhookRunnerJobStartedEvent) |

@@ -21,9 +21,12 @@ defmodule Tuist.Sandboxes.Uploads do
   def object_prefix(account_id), do: "sandbox-uploads/#{account_id}/"
 
   def create(%Account{id: account_id} = account, %Sandbox{account_id: account_id} = sandbox) do
-    key = new_key(account, sandbox)
+    id = Ecto.UUID.generate()
+    key = new_key(account, sandbox, id)
 
     %{
+      # Names the upload to `download_url/3`, so an API can take it instead of a URL.
+      id: id,
       upload_url: Storage.generate_upload_url(key, account, expires_in: @url_ttl_seconds),
       download_url: Storage.generate_download_url(key, account, expires_in: @url_ttl_seconds),
       # Whole seconds, like the API's other timestamps: the CLI's generated client rejects fractional ones.
@@ -32,12 +35,23 @@ defmodule Tuist.Sandboxes.Uploads do
   end
 
   @doc """
+  The download URL of the upload `id` that `create/2` made for `sandbox`,
+  whether or not it was uploaded yet. Expires sooner than the object.
+  """
+  def download_url(%Account{id: account_id} = account, %Sandbox{account_id: account_id} = sandbox, id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, id} -> {:ok, Storage.generate_download_url(key(account, sandbox, id), account, expires_in: 10 * 60)}
+      :error -> {:error, :upload_not_found}
+    end
+  end
+
+  @doc """
   Uploads the server's file at `path` for `sandbox`, as a client upload
   would, and returns the URL a command in the sandbox downloads it from.
   The object is deleted on the same schedule.
   """
   def stage_file(%Account{id: account_id} = account, %Sandbox{account_id: account_id} = sandbox, path) do
-    key = new_key(account, sandbox)
+    key = new_key(account, sandbox, Ecto.UUID.generate())
 
     case Storage.upload_file(path, key, account) do
       {:ok, _} -> {:ok, Storage.generate_download_url(key, account, expires_in: @url_ttl_seconds)}
@@ -47,8 +61,8 @@ defmodule Tuist.Sandboxes.Uploads do
 
   # The deletion is scheduled before anything is written, so an object is
   # never left behind by a caller that dies mid-upload.
-  defp new_key(%Account{id: account_id}, sandbox) do
-    key = object_prefix(account_id) <> "#{sandbox.id}/#{Ecto.UUID.generate()}"
+  defp new_key(%Account{id: account_id} = account, sandbox, id) do
+    key = key(account, sandbox, id)
 
     {:ok, _job} =
       %{account_id: account_id, key: key}
@@ -57,4 +71,6 @@ defmodule Tuist.Sandboxes.Uploads do
 
     key
   end
+
+  defp key(%Account{id: account_id}, sandbox, id), do: object_prefix(account_id) <> "#{sandbox.id}/#{id}"
 end

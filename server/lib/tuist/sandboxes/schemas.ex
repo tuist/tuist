@@ -281,6 +281,7 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def response(:simulators), do: object("Simulators", %{simulators: array(simulator())})
   def response(:create_simulator), do: simulator()
+  def response(:install_simulator_app), do: simulator_installed()
 
   def response(:delete_simulator),
     do: object("SimulatorDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
@@ -383,15 +384,54 @@ defmodule Tuist.Sandboxes.Schemas do
   """
   def simulator_inputs(action) do
     from_simulator = [:account_handle, :sandbox_id, :session, :device, :target]
+    # A simulator installs apps only through `simulator_install/0`, never from a path on its Mac.
+    {dropped, required} = if action == :launch_app, do: {[:app_path], [:app_id]}, else: {[], []}
     schema = inputs(action)
 
     %{
       schema
       | title: "Simulator" <> Macro.camelize(Atom.to_string(action)),
-        properties: Map.drop(schema.properties, from_simulator),
-        required: schema.required -- from_simulator
+        properties: Map.drop(schema.properties, from_simulator ++ dropped),
+        required: Enum.sort((schema.required -- from_simulator) ++ required)
     }
   end
+
+  def simulator_install,
+    do: %{
+      object("SimulatorInstall", %{
+        preview_id: %Schema{
+          type: :string,
+          description:
+            "A Preview of one of the account's projects that you may read; its iOS simulator build is installed."
+        },
+        upload_id: %Schema{
+          type: :string,
+          format: :uuid,
+          description: "The `id` of an upload (`POST .../uploads`) you PUT a simulator .app to, as a zip or gzipped tar."
+        },
+        launch: %Schema{type: :boolean, description: "Launch the app after installing it, restarting a running copy."}
+      })
+      | required: []
+    }
+
+  def simulator_installed,
+    do:
+      object("SimulatorAppInstalled", %{
+        app_id: %Schema{type: :string, description: "The installed app's bundle identifier."},
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        launched: boolean()
+      })
+
+  def simulator_upload,
+    do:
+      object("SimulatorUpload", %{
+        id: %Schema{type: :string, format: :uuid, description: "Pass it as `upload_id` to install the upload."},
+        upload_url: %Schema{
+          type: :string,
+          description: "Presigned URL to PUT the .app to, as a zip or gzipped tar with the .app at its root."
+        },
+        expires_at: timestamp()
+      })
 
   def simulator_screenshot,
     do:
@@ -471,6 +511,8 @@ defmodule Tuist.Sandboxes.Schemas do
   end
 
   defp fields(:delete_simulator), do: %{simulator_id: uuid()}
+
+  defp fields(:install_simulator_app), do: Map.put(simulator_install().properties, :simulator_id, uuid())
 
   defp fields(:create_device) do
     %{
@@ -627,6 +669,7 @@ defmodule Tuist.Sandboxes.Schemas do
 
   defp required(:create_simulator), do: [:account_handle, :device]
   defp required(:delete_simulator), do: [:account_handle, :simulator_id]
+  defp required(:install_simulator_app), do: [:account_handle, :simulator_id]
   defp required(:show_prebuild), do: [:account_handle, :prebuild_id]
   defp required(:create_prebuild), do: [:account_handle, :repository]
 
