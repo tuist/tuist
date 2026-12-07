@@ -52,6 +52,18 @@ const (
 	memoryFillWorkers  = 8
 )
 
+// A whole archive (a disk snapshot's, or one without memory) is downloaded
+// before its boot, so its speed is the boot's. Linux nodes have a 1 Gbit/s
+// link: on staging a 5.37 GB disk snapshot archive restored in 60 to 81 s
+// with 8 streams and one decoder, and in 52 to 54 s, the link's speed, with
+// 32 streams and a decoder per CPU, holding 470 MiB instead of 190 MiB at
+// its peak (2026-12-07). Concurrent restores of one archive share its
+// download (fetchArchive).
+func init() {
+	archive.DownloadStreams = 32
+	archive.DecoderConcurrency = 0
+}
+
 var (
 	ErrArchiveInterrupted = errors.New("archive interrupted by a resume or delete")
 	ErrArchiveMismatch    = errors.New("archive does not match the requested sandbox")
