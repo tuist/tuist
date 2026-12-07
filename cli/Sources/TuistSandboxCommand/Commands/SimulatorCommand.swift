@@ -11,14 +11,15 @@ public struct SimulatorCommand: AsyncParsableCommand {
             commandName: "simulator",
             abstract: "Boot iOS simulators on your account's Tuist Macs and drive them from any machine.",
             discussion: """
-            Each simulator runs on one of the account's macOS sandboxes, which up to 6 of its simulators share, and \
-            sees only its own device. Build the app on that sandbox (`tuist sandbox sync` and `tuist sandbox exec`), \
-            then `launch --app-path` installs and opens it. A simulator unused for 15 minutes is deleted.
+            Each simulator runs on one of the account's Macs, which up to 6 of its simulators share, and sees only its \
+            own device. Install an app from a Preview (`tuist share` of a build for `-sdk iphonesimulator`) or from a \
+            local .app with `install`, or pass --preview to `create`. A simulator unused for 15 minutes is deleted.
             """,
             subcommands: [
                 SimulatorCreateCommand.self,
                 SimulatorListCommand.self,
                 SimulatorDeleteCommand.self,
+                SimulatorInstallCommand.self,
                 SimulatorLaunchCommand.self,
                 SimulatorOpenURLCommand.self,
                 SimulatorDescribeUICommand.self,
@@ -56,10 +57,13 @@ public struct SimulatorCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(name: .long, help: "The device type's name, such as \"iPhone 17 Pro\".")
     var device: String
 
+    @Option(name: .long, help: "A Preview ID to install and launch once the simulator is booted.")
+    var preview: String?
+
     public var jsonThroughNoora: Bool { true }
 
     public func run() async throws {
-        try await SandboxCommandService().createSimulator(options: options.values, device: device)
+        try await SandboxCommandService().createSimulator(options: options.values, device: device, previewID: preview)
     }
 }
 
@@ -95,38 +99,68 @@ public struct SimulatorDeleteCommand: AsyncParsableCommand, NooraReadyCommand {
     }
 }
 
+public struct SimulatorInstallCommand: AsyncParsableCommand, NooraReadyCommand {
+    public init() {}
+
+    public static let configuration = CommandConfiguration(
+        commandName: "install",
+        abstract: "Install an app on the simulator from a Preview or from this machine.",
+        discussion: """
+        Pass --preview with a Preview ID, whose iOS simulator build the simulator's Mac downloads, or the path of a \
+        simulator .app (or a .zip holding one) on this machine, which is uploaded first. Device builds and .ipa files \
+        do not run on a simulator.
+        """
+    )
+
+    @OptionGroup var simulator: SimulatorID
+    @Argument(help: "A simulator .app, or a .zip holding one, on this machine.", completion: .file())
+    var app: String?
+    @OptionGroup var options: SandboxOptions
+
+    @Option(name: .long, help: "A Preview of one of the account's projects to install.")
+    var preview: String?
+
+    @Flag(name: .long, help: "Launch the app once installed, restarting a running copy.")
+    var launch = false
+
+    public var jsonThroughNoora: Bool { true }
+
+    public func validate() throws {
+        guard (app == nil) != (preview == nil) else { throw ValidationError("Pass either an app path or --preview.") }
+    }
+
+    public func run() async throws {
+        try await SandboxCommandService().installSimulatorApp(
+            options: options.values,
+            simulatorID: simulator.simulatorID,
+            previewID: preview,
+            localPath: app,
+            launch: launch
+        )
+    }
+}
+
 public struct SimulatorLaunchCommand: AsyncParsableCommand, NooraReadyCommand {
     public init() {}
 
     public static let configuration = CommandConfiguration(
         commandName: "launch",
-        abstract: "Launch an app on the simulator, installing it first with --app-path."
+        abstract: "Launch an installed app on the simulator, restarting a running copy."
     )
 
     @OptionGroup var simulator: SimulatorID
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "The app's bundle identifier. Optional with --app-path, whose .app names it.")
-    var appID: String?
-
-    @Option(
-        name: .long,
-        help: "An .app on the simulator's sandbox, absolute or relative to its workspace, such as build/dd/Build/Products/Debug-iphonesimulator/App.app."
-    )
-    var appPath: String?
+    @Option(name: .long, help: "The app's bundle identifier, as `install` prints it.")
+    var appID: String
 
     public var jsonThroughNoora: Bool { true }
-
-    public func validate() throws {
-        guard appID != nil || appPath != nil else { throw ValidationError("Pass --app-id, --app-path, or both.") }
-    }
 
     public func run() async throws {
         try await SandboxCommandService().launchSimulatorApp(
             options: options.values,
             simulatorID: simulator.simulatorID,
-            appID: appID,
-            appPath: appPath
+            appID: appID
         )
     }
 }

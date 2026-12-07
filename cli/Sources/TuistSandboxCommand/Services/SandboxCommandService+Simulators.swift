@@ -1,5 +1,6 @@
 import Foundation
 import Noora
+import Path
 import TuistEnvironment
 import TuistServer
 
@@ -15,12 +16,98 @@ extension SandboxCommandService {
         }
     }
 
-    func createSimulator(options: SandboxOptions.Values, device: String) async throws {
+    /// Boots a simulator and, with `previewID`, installs and launches that Preview on it.
+    func createSimulator(options: SandboxOptions.Values, device: String, previewID: String? = nil) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         let simulator = try await step("Booting a \(device) simulator...", done: "Simulator booted", options: options) {
             try await simulatorsService.createSimulator(accountHandle: accountHandle, serverURL: serverURL, device: device)
         }
-        try output(simulator, options: options, human: Self.simulatorLine)
+        guard let previewID else { return try output(simulator, options: options, human: Self.simulatorLine) }
+        let installed = try await step("Installing the Preview...", done: "App launched", options: options) {
+            try await simulatorsService.installSimulatorApp(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                simulatorID: simulator.id,
+                previewID: previewID,
+                uploadID: nil,
+                launch: true
+            )
+        }
+        try output(SimulatorWithApp(simulator: simulator, appID: installed.app_id), options: options) {
+            "\(Self.simulatorLine($0.simulator))\nLaunched \($0.appID)."
+        }
+    }
+
+    /// Installs a Preview, or a local .app (or a zip holding one), on the simulator.
+    func installSimulatorApp(
+        options: SandboxOptions.Values,
+        simulatorID: String,
+        previewID: String?,
+        localPath: String?,
+        launch: Bool
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let installed = try await step(
+            launch ? "Installing and launching the app..." : "Installing the app...",
+            done: launch ? "App launched" : "App installed",
+            options: options
+        ) {
+            var uploadID: String?
+            if let localPath {
+                let path = try await Environment.current.pathRelativeToWorkingDirectory(localPath)
+                uploadID = try await uploadApp(path, accountHandle: accountHandle, serverURL: serverURL, simulatorID: simulatorID)
+            }
+            return try await simulatorsService.installSimulatorApp(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                simulatorID: simulatorID,
+                previewID: previewID,
+                uploadID: uploadID,
+                launch: launch
+            )
+        }
+        try output(installed, options: options) { "\($0.launched ? "Launched" : "Installed") \($0.app_id)." }
+    }
+
+    /// A zip goes up as it is; an .app is packed into a gzipped tar first, as `tuist sandbox cp` packs directories.
+    private func uploadApp(
+        _ path: AbsolutePath,
+        accountHandle: String,
+        serverURL: URL,
+        simulatorID: String
+    ) async throws -> String {
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path.pathString, isDirectory: &isDirectory) else {
+            throw SandboxCommandError.stepFailed("Installing the app", "\(path.pathString) does not exist.")
+        }
+        if !isDirectory.boolValue, path.extension == "zip" {
+            return try await simulatorsService.uploadSimulatorApp(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                simulatorID: simulatorID,
+                file: path.url
+            )
+        }
+        guard isDirectory.boolValue, path.extension == "app" else {
+            throw SandboxCommandError.stepFailed(
+                "Installing the app",
+                "Pass a simulator .app, or a .zip holding one. An .ipa is a device build and does not run on a simulator."
+            )
+        }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("tuist-simulator-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let archive = scratch.appendingPathComponent("app.tar.gz")
+        try await commandRunner.run(
+            arguments: ["tar", "-czf", archive.path, "-C", path.parentDirectory.pathString, path.basename],
+            environment: ProcessInfo.processInfo.environment.merging(["COPYFILE_DISABLE": "1"]) { $1 }
+        ).awaitCompletion()
+        return try await simulatorsService.uploadSimulatorApp(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            file: archive
+        )
     }
 
     func deleteSimulator(options: SandboxOptions.Values, simulatorID: String) async throws {
@@ -76,22 +163,15 @@ extension SandboxCommandService {
         try output(saved, options: options) { "Saved the screenshot (\($0.width)×\($0.height), \($0.mimeType)) to \($0.path)." }
     }
 
-    func launchSimulatorApp(options: SandboxOptions.Values, simulatorID: String, appID: String?, appPath: String?) async throws {
+    func launchSimulatorApp(options: SandboxOptions.Values, simulatorID: String, appID: String) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
-        let launched = try await step(
-            appPath == nil ? "Launching the app..." : "Installing and launching the app...",
-            done: "App launched",
-            options: options
-        ) {
-            try await simulatorsService.launchSimulatorApp(
-                accountHandle: accountHandle,
-                serverURL: serverURL,
-                simulatorID: simulatorID,
-                appID: appID,
-                appPath: appPath
-            )
-        }
-        try output(SimulatorAppLaunched(id: simulatorID, appID: launched), options: options) { "Launched \($0.appID)." }
+        try await simulatorsService.launchSimulatorApp(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            simulatorID: simulatorID,
+            appID: appID
+        )
+        try output(SimulatorAppLaunched(id: simulatorID, appID: appID), options: options) { "Launched \($0.appID)." }
     }
 
     func openSimulatorURL(options: SandboxOptions.Values, simulatorID: String, url: String) async throws {
@@ -139,6 +219,16 @@ private struct SimulatorAppLaunched: Codable {
 
     enum CodingKeys: String, CodingKey {
         case id
+        case appID = "app_id"
+    }
+}
+
+private struct SimulatorWithApp: Codable {
+    let simulator: ServerSimulator
+    let appID: String
+
+    enum CodingKeys: String, CodingKey {
+        case simulator
         case appID = "app_id"
     }
 }

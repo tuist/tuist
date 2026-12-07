@@ -127,6 +127,53 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(ui().contains("852"))
     }
 
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func installingALocalAppUploadsItPackedAtTheArchiveRootAndInstallsThatUpload() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let app = directory.appendingPathComponent("Build/App.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        try Data("plist".utf8).write(to: app.appendingPathComponent("Info.plist"))
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let kept = directory.appendingPathComponent("uploaded.tar.gz")
+        given(simulatorsService).uploadSimulatorApp(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            simulatorID: .value(Self.id),
+            file: .any
+        ).willProduce { _, _, _, file in
+            try? FileManager.default.copyItem(at: file, to: kept)
+            return "upload-1"
+        }
+        given(simulatorsService).installSimulatorApp(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            simulatorID: .value(Self.id),
+            previewID: .value(nil),
+            uploadID: .value("upload-1"),
+            launch: .value(true)
+        ).willReturn(try Self.decode(#"{"app_id":"dev.tuist.app","device":"UDID","launched":true}"#))
+
+        try await subject().installSimulatorApp(
+            options: Self.values(),
+            simulatorID: Self.id,
+            previewID: nil,
+            localPath: app.path,
+            launch: true
+        )
+
+        let list = Process()
+        let pipe = Pipe()
+        list.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        list.arguments = ["-tzf", kept.path]
+        list.standardOutput = pipe
+        try list.run()
+        list.waitUntilExit()
+        let entries = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(entries.split(separator: "\n").contains { $0.hasPrefix("App.app/Info.plist") })
+        #expect(!entries.contains("Build/"))
+        #expect(ui().contains("Launched dev.tuist.app."))
+    }
+
     @Test
     func simulatorTapTakesExactlyOneTarget() throws {
         #expect(throws: (any Error).self) { try SimulatorTapCommand.parse([Self.id, "--x", "10"]) }

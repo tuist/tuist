@@ -61,7 +61,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     private let sandboxesService: SandboxesServicing
     let simulatorsService: SimulatorsServicing
     private let prebuildsService: PrebuildsServicing
-    private let commandRunner: CommandRunning
+    let commandRunner: CommandRunning
     private let serverAuthenticationController: ServerAuthenticationControlling
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (TimeInterval) async throws -> Void

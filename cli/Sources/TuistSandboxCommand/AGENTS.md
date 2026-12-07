@@ -39,7 +39,10 @@
   cloud simulators by their ID through `SimulatorsService`
   (`/sandboxes/simulators`, mirroring `server/lib/tuist/sandboxes/simulators.ex`
   and its MCP tools); the server picks the Mac, device set and device, so the
-  CLI never sends them. Its errors are `SandboxesServiceError`s.
+  CLI never sends them. Its errors are `SandboxesServiceError`s. Apps reach a
+  simulator only from the caller's side: `install --preview` or a local .app
+  (packed as a gzipped tar like `cp`) or .zip, uploaded through
+  `.../simulators/:id/uploads`, never a path on the Mac.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
   its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`
