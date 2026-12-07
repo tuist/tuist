@@ -1065,6 +1065,12 @@ buildersFleet:
   externalSecrets:
     enabled: false
 
+# Qualifying the account image builder (no-exec OCI-to-ext4 conversion in a
+# non-root Kata Job) on staging before canary and production.
+accountImages:
+  enabled: true
+  builderImage: ghcr.io/tuist/tuist-sandbox-template@sha256:baf7b5069d86307f9cffc67152ac2ae78d894a7f42beb8ae6dd5aec56a18a61d
+
 # Firecracker sandboxes for coding-agent sessions, on the OVH RISE-S that also
 # hosts the Linux runner pool. The daemon starts at the chart's 1 GiB floor,
 # which holds no sandbox, and grows up to 40 GiB as sandboxes need memory; the
