@@ -252,6 +252,7 @@ struct AppWorkspace: View {
             )) {
                 Button("OK") { client.error = nil }
             } message: { Text(verbatim: client.error ?? "") }
+            .modifier(ConnectGitHubPrompt(client: client))
             // A newer preview found at launch or on returning: suggest it once; Profile keeps the Update row.
             .alert("New version available", isPresented: $updater.suggesting) {
                 Button("Update") { Task { await updater.install() } }
@@ -870,6 +871,17 @@ struct ProfileView: View {
                 ActivityDetailsSetting(profileID: account.id).id(account.id)
             }
 
+            if !account.rejected {
+                Section {
+                    Button("Connect GitHub") {
+                        Task { await client.signIn(server: account.server, provider: "github", profileID: account.id) }
+                    }
+                    .disabled(client.signingIn)
+                } footer: {
+                    Text("Threads clone repositories as your GitHub account. Use the email verified on your Luft account.")
+                }
+            }
+
             // Organization-owned servers have a separate destination in the navigation list.
             if !account.rejected {
                 AISubscriptionsSection(client: client, sheet: $sheet)
@@ -909,6 +921,30 @@ struct ProfileView: View {
                     .frame(maxWidth: .infinity)
             }
         #endif
+    }
+}
+
+/// `/profile/github`, such as an agent's link for a missing GitHub identity, asks before the
+/// browser opens, so no link starts a sign-in by itself. Dismissing it returns to Profile.
+private struct ConnectGitHubPrompt: ViewModifier {
+    let client: AppClient
+
+    func body(content: Content) -> some View {
+        content.alert("Connect GitHub", isPresented: Binding(
+            get: { client.view.navigation.connect_github && client.view.active != nil },
+            set: { shown in
+                guard !shown, client.view.navigation.connect_github else { return }
+                Task { await client.perform("navigate", ["url": "/profile"]) }
+            }
+        )) {
+            Button("Connect GitHub") {
+                guard let active = client.view.active else { return }
+                Task { await client.signIn(server: active.server, provider: "github", profileID: active.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Threads clone repositories as your GitHub account. Use the email verified on your Luft account.")
+        }
     }
 }
 

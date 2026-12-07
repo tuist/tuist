@@ -58,6 +58,8 @@ struct Attempt {
     server: Url,
     client_id: String,
     pkce: Pkce,
+    /// Connecting a provider to a saved profile: the identity that must come back.
+    identity: Option<String>,
 }
 
 struct RecordContext {
@@ -1156,7 +1158,15 @@ impl MobileClient {
 
     fn begin(&mut self, args: &Value, host: &mut dyn Host) -> Result<Value> {
         self.attempt = None;
-        let server = server_url(text(args, "server")?)?;
+        // With a profile, this connects the provider to that profile's account
+        // (Tuist links the provider's identity on sign-in) instead of adding one.
+        let (server, identity) = match args.get("profile_id") {
+            Some(_) => {
+                let profile = &self.vault.profiles[self.profile(args)?];
+                (server_url(&profile.server)?, Some(profile.identity.clone()))
+            }
+            None => (server_url(text(args, "server")?)?, None),
+        };
         let provider = match args
             .get("provider")
             .and_then(Value::as_str)
@@ -1196,6 +1206,7 @@ impl MobileClient {
             server,
             client_id,
             pkce,
+            identity,
         });
         Ok(json!({"url":url.as_str(), "callback_scheme":"luft"}))
     }
@@ -1241,6 +1252,14 @@ impl MobileClient {
             Some(body),
         )?)?;
         let (identity, handle, email) = identify(&access)?;
+        if attempt
+            .identity
+            .as_ref()
+            .is_some_and(|expected| *expected != identity)
+        {
+            // Never add or switch to another account while connecting one.
+            return Err(CONNECTED_OTHER_ACCOUNT);
+        }
         let mut next = self.vault.clone();
         let server = attempt.server.to_string();
         let existing = next.profiles.iter().position(|p| {
@@ -1270,7 +1289,10 @@ impl MobileClient {
             push_installation: old.as_ref().and_then(|p| p.push_installation.clone()),
             push_enabled: old.as_ref().is_some_and(|p| p.push_enabled),
         });
-        next.active_profile_id = Some(id);
+        // Connecting a provider to a saved profile leaves the active one as it was.
+        if attempt.identity.is_none() {
+            next.active_profile_id = Some(id);
+        }
         self.commit(next, host)?;
         Ok(Value::Null)
     }
@@ -2120,6 +2142,7 @@ fn http(
 const UNSUPPORTED_SERVER: &str =
     "This server doesn't support signing in from Luft; ask your administrator to update it";
 const RUNNER_NEEDS_NETWORK: &str = "Connect to the internet to start a thread on a runner";
+const CONNECTED_OTHER_ACCOUNT: &str = "GitHub returned a different account. Use a GitHub account with the same verified email as your Luft account.";
 
 /// Whether a queued write that failed with `error` may succeed later, so the
 /// flush stops and keeps it, rather than marking it failed. Only answers that

@@ -293,6 +293,7 @@ class MainActivity : Activity() {
             homePoll?.let(handler::removeCallbacks)
             previewsSelected = false
             render(); load()
+            if (view.optJSONObject("navigation")?.optBoolean("connect_github") == true && !browserPending) confirmConnectGitHub()
         }
     }
 
@@ -816,6 +817,7 @@ class MainActivity : Activity() {
             text(profile.optString("server"))
             if (profile.optBoolean("rejected")) text(getString(R.string.sign_in_required))
             else {
+                if (!browserPending) button(R.string.connect_github) { confirmConnectGitHub() }
                 subscriptionsSection()
                 mcpServersSection(null, mcpServers)
                 organizationMcpServers?.let { (handle, list) -> mcpServersSection(handle, list) }
@@ -1051,13 +1053,32 @@ class MainActivity : Activity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
 
-    private fun launchSignIn(server: String, provider: String) {
+    /** With [profileId], connects [provider] to that saved profile's account; the core refuses any other account. */
+    private fun launchSignIn(server: String, provider: String, profileId: String? = null) {
         val browser = CustomTabsClient.getPackageName(this, null)
         if (browser == null || !CustomTabsClient.isEphemeralBrowsingSupported(this, browser)) {
             toast(R.string.ephemeral_required); return
         }
         browserPending = true
-        call("begin_sign_in", JSONObject().put("server", server).put("provider", provider)) { launchPendingSignIn() }
+        val args = JSONObject().put("server", server).put("provider", provider)
+        profileId?.let { args.put("profile_id", it) }
+        call("begin_sign_in", args) { launchPendingSignIn() }
+    }
+
+    /** Connect GitHub for the active profile, confirmed first so no link starts a sign-in by itself. */
+    private fun confirmConnectGitHub() {
+        val profile = active() ?: return
+        AlertDialog.Builder(this).setTitle(R.string.connect_github).setMessage(R.string.connect_github_message)
+            .setPositiveButton(R.string.connect_github) { _, _ ->
+                if (!browserPending && profile.optString("id") == view.optString("active_profile_id")) {
+                    launchSignIn(profile.getString("server"), "github", profile.getString("id"))
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .setOnDismissListener {
+                if (view.optJSONObject("navigation")?.optBoolean("connect_github") == true) navigate("navigate", JSONObject().put("url", "/profile"))
+            }
+            .show()
     }
 
     private fun launchPendingSignIn() {

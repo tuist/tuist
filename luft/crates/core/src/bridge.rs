@@ -7,7 +7,7 @@ static CLIENT: OnceLock<Mutex<MobileClient>> = OnceLock::new();
 /// What the ABI answers when it cannot run an operation at all. Edges decode
 /// `view` before they read `error`, so this must stay the envelope a new client
 /// answers with; `failure_matches_a_new_clients_envelope` checks that.
-pub(crate) const FAILURE: &str = r#"{"view":{"profiles":[],"accounts":[],"active_profile_id":null,"generation":0,"navigation":{"tab":"home","thread_id":null,"lounge_id":null,"dm_id":null,"compose":null,"snooze":false,"path":"/home","revision":0}},"data":null,"error":"Native bridge failed"}"#;
+pub(crate) const FAILURE: &str = r#"{"view":{"profiles":[],"accounts":[],"active_profile_id":null,"generation":0,"navigation":{"tab":"home","thread_id":null,"lounge_id":null,"dm_id":null,"compose":null,"snooze":false,"connect_github":false,"path":"/home","revision":0}},"data":null,"error":"Native bridge failed"}"#;
 
 fn serialized(input: &str, host: &mut dyn Host) -> String {
     dispatch(

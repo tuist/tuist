@@ -653,3 +653,5 @@
 "See the tool result for more information." = "See the tool result for more information.";
 "Tool details" = "Tool details";
 "Show technical activity details" = "Show technical activity details";
+"Connect GitHub" = "Connect GitHub";
+"Threads clone repositories as your GitHub account. Use the email verified on your Luft account." = "Threads clone repositories as your GitHub account. Use the email verified on your Luft account.";

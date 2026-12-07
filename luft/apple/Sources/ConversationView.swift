@@ -1271,6 +1271,13 @@ private struct CheckoutActivity: View {
                 }
             }
             .accessibilityElement(children: .combine)
+            if receipt.state == "missing_identity" {
+                Button("Connect GitHub") {
+                    Task { await AppClient.shared.perform("navigate", ["url": "/profile/github"]) }
+                }
+                .font(.footnote.weight(.medium))
+                .padding(.leading, 34)
+            }
             if receipt.state != "running" {
                 ToolCallRow(tool: tool, receiptDetails: true, expanded: technicalDetails)
                     .padding(.leading, 34)

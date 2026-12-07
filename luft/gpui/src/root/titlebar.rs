@@ -202,7 +202,7 @@ impl Root {
         cx.notify();
     }
 
-    fn connect_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn connect_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.status, Some(Status::SignedIn(_))) || self.busy {
             return;
         }

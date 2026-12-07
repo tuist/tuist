@@ -1317,6 +1317,62 @@ fn pkce_tamper_and_cancel_are_single_use_and_preserve_selection() {
     assert!(c.attempt.is_none());
 }
 #[test]
+fn connecting_github_keeps_the_profile_and_refuses_another_account() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let id = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    // A link opens Profile with Connect GitHub offered; it never starts the browser itself.
+    let opened = call(
+        &mut c,
+        &mut h,
+        "navigate",
+        json!({"url":"luft://app/profile/github?server=https%3A%2F%2Fone.test"}),
+    );
+    assert_eq!(opened["view"]["navigation"]["tab"], "profile");
+    assert_eq!(opened["view"]["navigation"]["connect_github"], true);
+    assert_eq!(opened["view"]["navigation"]["path"], "/profile/github");
+    assert!(c.attempt.is_none());
+    let connect = |c: &mut MobileClient, h: &mut Fake, user: u64| {
+        h.responses
+            .push_back((200, json!({"luft_oauth_client_id":LUFT_CLIENT_ID})));
+        // The profile decides the server, not the caller.
+        let begun = call(
+            c,
+            h,
+            "begin_sign_in",
+            json!({"provider":"github","profile_id":id,"server":"https://two.test"}),
+        );
+        let url = Url::parse(begun["data"]["url"].as_str().unwrap()).unwrap();
+        assert_eq!(url.host_str(), Some("one.test"));
+        assert!(url.path().ends_with("/oauth2/github"), "{url}");
+        let state = url
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .unwrap()
+            .1
+            .to_string();
+        h.responses.push_back((
+            200,
+            json!({"access_token":token(i64::MAX,user),"refresh_token":format!("refresh-{user}-connected")}),
+        ));
+        call(
+            c,
+            h,
+            "finish_sign_in",
+            json!({"url":format!("{CALLBACK}?code=code&state={state}")}),
+        )
+    };
+    let other = connect(&mut c, &mut h, 2);
+    assert_eq!(other["error"], CONNECTED_OTHER_ACCOUNT);
+    assert_eq!(other["view"]["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(other["view"]["active_profile_id"], id);
+    assert_eq!(c.vault.profiles[0].refresh, "refresh-1");
+    let same = connect(&mut c, &mut h, 1);
+    assert!(same.get("error").is_none(), "{same}");
+    assert_eq!(same["view"]["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(same["view"]["active_profile_id"], id);
+    assert_eq!(c.vault.profiles[0].refresh, "refresh-1-connected");
+}
+#[test]
 fn callbacks_require_exact_route_and_unique_parameters() {
     for suffix in ["/", "/other", ":123", "@evil.test", ""] {
         let (mut c, mut h) = (MobileClient::new(), Fake::default());
@@ -2528,6 +2584,7 @@ fn luft_route_catalog_roundtrips_and_rejects_ambiguous_urls() {
     let server = Url::parse("https://one.test/base/").unwrap();
     for (path, destination) in [
         ("/profile", Destination::Profile),
+        ("/profile/github", Destination::ConnectGitHub),
         ("/ops", Destination::Ops),
         ("/threads", Destination::THREADS),
         ("/threads/new", Destination::NewThread { dictate: false }),

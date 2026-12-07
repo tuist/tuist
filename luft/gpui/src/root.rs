@@ -178,6 +178,19 @@ impl Root {
                 self.open_settings(Pane::Account, window, cx);
                 continue;
             }
+            // An agent's link for a missing GitHub identity opens the Connect GitHub
+            // window, where the person starts the browser sign-in themselves.
+            if matches!(
+                Route::parse(&url, self.session.server()),
+                Ok(Route::Luft(
+                    tuist_app_core::navigation::Destination::ConnectGitHub
+                ))
+            ) && matches!(self.status, Some(Status::SignedIn(_)))
+                && !self.editing_accounts
+            {
+                self.connect_github(window, cx);
+                continue;
+            }
             if url.starts_with("luft://mcp-callback") {
                 if let Ok(workspace) = self.screen.clone().downcast::<Workspace>() {
                     workspace.update(cx, |workspace, cx| workspace.complete_mcp_server(url, cx));
