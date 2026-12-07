@@ -231,6 +231,7 @@ defmodule Tuist do
       Accounts.User,
       Accounts.UserMFA,
       Accounts.UserPasskey,
+      Accounts.UserSSHKey,
       Accounts.UserToken,
       Authentication,
       Authentication.UnavailableError,

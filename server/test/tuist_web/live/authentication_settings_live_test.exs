@@ -11,6 +11,7 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
   alias Tuist.Accounts.SSOLoginDomainVerification
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserPasskey
+  alias Tuist.Accounts.UserSSHKey
   alias Tuist.Accounts.UserToken
   alias Tuist.Environment
   alias Tuist.Repo
@@ -233,6 +234,51 @@ defmodule TuistWeb.AuthenticationSettingsLiveTest do
     {:ok, view, _html} = live(conn, ~p"/#{user.account.name}/settings/authentication")
     refute has_element?(view, "#passkeys-settings")
     assert has_element?(view, "#two-factor-settings")
+  end
+
+  test "personal settings add and remove SSH keys after a fresh sign-in", %{conn: conn} do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILdvj/HWTrXc4NCwAQ5nla/8g05vlXnV5/c9iCKjKIa8 me@laptop"
+
+    now = DateTime.utc_now()
+    stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, -301) end)
+    stale = log_in_user(conn, user)
+    stub(Tuist.Time, :utc_now, fn -> now end)
+    {:ok, view, _} = live(stale, ~p"/#{user.account.name}/settings/authentication")
+    assert view |> render() |> LazyHTML.from_document() |> LazyHTML.to_tree() |> Floki.find("#ssh-key-form") == []
+    assert has_element?(view, "#ssh-keys-settings form[action^='/users/log_out?return_to=']")
+
+    fresh =
+      post(build_conn(), ~p"/users/log_in", %{
+        "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
+      })
+
+    {:ok, view, _} = fresh |> recycle() |> live(~p"/#{user.account.name}/settings/authentication")
+
+    # The form renders through Noora's modal portal, which LiveViewTest's element queries can't reach.
+    portal_form = fn ->
+      view |> render() |> LazyHTML.from_document() |> LazyHTML.to_tree() |> Floki.find("#ssh-key-form")
+    end
+
+    assert [_] = portal_form.()
+    render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => "nope", "name" => ""}})
+    assert portal_form.() |> Floki.text() |> String.contains?("is not a supported OpenSSH public key")
+    refute has_element?(view, "#ssh-key-list")
+
+    render_submit(view, "add_ssh_key", %{"ssh_key" => %{"public_key" => line, "name" => ""}})
+    assert_push_event(view, "close-modal", %{id: "add-ssh-key-modal"})
+    assert has_element?(view, "#ssh-key-list", "me@laptop")
+    assert has_element?(view, "#ssh-key-list", "SHA256:ZQDLkYQuR7Xa+KKfua/39yd37sg9W4H6R6HG5X0m67w")
+
+    [key] = UserSSHKey.list(user)
+    render_click(view, "remove_ssh_key", %{"id" => key.id})
+    refute has_element?(view, "#ssh-key-list")
+    assert UserSSHKey.list(user) == []
+  end
+
+  test "organization settings show no SSH keys", %{conn: conn, account: account} do
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/settings/authentication")
+    refute has_element?(view, "#ssh-keys-settings")
   end
 
   test "passkey action menus open their rename and removal dialogs" do

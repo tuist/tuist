@@ -33,6 +33,8 @@ defmodule Tuist.Accounts.Workers.SecurityNotificationWorker do
       "mfa_disabled" -> UserNotifier.deliver_mfa_change_notification(user, false)
       "passkey_added" -> UserNotifier.deliver_passkey_change_notification(user, true)
       "passkey_removed" -> UserNotifier.deliver_passkey_change_notification(user, false)
+      "ssh_key_added" -> UserNotifier.deliver_ssh_key_change_notification(user, true)
+      "ssh_key_removed" -> UserNotifier.deliver_ssh_key_change_notification(user, false)
       "recovery_used" -> UserNotifier.deliver_recovery_notification(user, :used)
       "recovery_regenerated" -> UserNotifier.deliver_recovery_notification(user, :regenerated)
     end

@@ -227,6 +227,95 @@
       </dialog>
     </div>
   </.card_section>
+  <.card_section
+    :if={is_nil(@organization) and @selected_account.user_id == @current_user.id}
+    id="ssh-keys-settings"
+    data-part="security-card-section"
+  >
+    <div data-part="header">
+      <span data-part="title">{dgettext("dashboard_account", "SSH keys")}</span>
+      <span data-part="subtitle">{dgettext(
+        "dashboard_account",
+        "Connect to your sandboxes with ssh tuist.run, without the Tuist CLI."
+      )}</span>
+    </div>
+    <div data-part="content">
+      <TuistWeb.SSOLinkHTML.reauthentication_notice
+        :if={!@fresh_session?}
+        return_to={~p"/#{@selected_account.name}/settings/authentication"}
+        show_explanation={false}
+        label={dgettext("dashboard_auth", "Add SSH key")}
+      />
+      <.modal
+        :if={@fresh_session?}
+        id="add-ssh-key-modal"
+        title={dgettext("dashboard_auth", "Add SSH key")}
+        description={
+          dgettext(
+            "dashboard_auth",
+            "Paste a public key, such as the contents of ~/.ssh/id_ed25519.pub."
+          )
+        }
+      >
+        <:trigger :let={attrs}>
+          <.button
+            id="ssh-key-add"
+            variant="secondary"
+            size="medium"
+            label={dgettext("dashboard_auth", "Add SSH key")}
+            {attrs}
+          />
+        </:trigger>
+        <.form
+          for={@ssh_key_form}
+          id="ssh-key-form"
+          phx-submit="add_ssh_key"
+          data-part="security-action"
+        >
+          <.text_area
+            field={@ssh_key_form[:public_key]}
+            label={dgettext("dashboard_auth", "Public key")}
+            aria-label={dgettext("dashboard_auth", "Public key")}
+            placeholder="ssh-ed25519 AAAA… you@laptop"
+            rows={4}
+            max_length={16_384}
+            show_character_count={false}
+            autocomplete="off"
+            autocorrect="off"
+          />
+          <.text_input
+            field={@ssh_key_form[:name]}
+            label={dgettext("dashboard_auth", "Name")}
+            placeholder={dgettext("dashboard_auth", "Defaults to the key's comment")}
+            autocomplete="off"
+            data-1p-ignore
+            show_prefix={false}
+          />
+        </.form>
+        <:footer>
+          <.modal_footer>
+            <:action>
+              <.button
+                variant="secondary"
+                label={dgettext("dashboard_auth", "Cancel")}
+                phx-click="close-security-modal"
+                phx-value-id="add-ssh-key-modal"
+              />
+              <.button
+                type="submit"
+                form="ssh-key-form"
+                variant="primary"
+                label={dgettext("dashboard_auth", "Add")}
+              />
+            </:action>
+          </.modal_footer>
+        </:footer>
+      </.modal>
+    </div>
+    <div :if={@ssh_keys != []} data-part="security-details">
+      <TuistWeb.Components.UserSecurity.ssh_keys ssh_keys={@ssh_keys} editable={@fresh_session?} />
+    </div>
+  </.card_section>
 
   <%!-- ============================================================ --%>
   <%!-- Single Sign-On                                                --%>
