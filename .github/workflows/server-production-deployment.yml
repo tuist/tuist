@@ -773,6 +773,7 @@ jobs:
       )
     runs-on: tuist-linux
     permissions:
+      actions: read
       contents: read
       packages: write
     outputs:
@@ -787,10 +788,7 @@ jobs:
         name: Hash the release inputs
         run: |
           set -euo pipefail
-          inputs=(server condukt noora tuist_common mldsa tuist_ex mise.toml mise.lock \
-            .github/actions/xcresult-processor-release .github/actions/mix-deps-get .github/actions/mise-install)
-          key="$(for path in "${inputs[@]}"; do printf '%s %s\n' "$path" "$(git rev-parse "HEAD:$path")"; done \
-            | { echo v1; cat; } | sha256sum | cut -c1-32)"
+          key="$(.github/scripts/xcresult-processor-release-key.sh HEAD)"
           echo "key=$key" >> "$GITHUB_OUTPUT"
           echo "xcresult processor release inputs key: $key"
       - uses: ./.github/actions/mise-install
@@ -800,12 +798,42 @@ jobs:
         name: Reuse a release built from the same inputs
         env:
           KEY: ${{ steps.key.outputs.key }}
+          GH_TOKEN: ${{ github.token }}
           REGISTRY_USERNAME: ${{ github.actor }}
           REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           repository=tuist/tuist-xcresult-processor-release
-          if ! digest="$(.github/scripts/ghcr-artifact-layer-digest.sh "$repository" "inputs-${KEY}" 2>/dev/null)"; then
+          lookup() { .github/scripts/ghcr-artifact-layer-digest.sh "$repository" "inputs-${KEY}" 2>/dev/null; }
+
+          # Pushes minutes apart often have the same inputs, and the later
+          # run looked up before the earlier one had pushed its release, so
+          # both built it. Wait for an earlier, still running deploy whose
+          # commit has the same key instead; a cancelled or failed one ends
+          # the wait, and so do eight minutes.
+          earlier_running() {
+            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/server-production-deployment.yml/runs?branch=main&status=in_progress&per_page=20" \
+              --jq ".workflow_runs[] | select(.run_number < ${GITHUB_RUN_NUMBER}) | .head_sha" | sort -u |
+              while read -r sha; do
+                git cat-file -e "${sha}^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$sha" || continue
+                if [ "$(.github/scripts/xcresult-processor-release-key.sh "$sha")" = "$KEY" ]; then
+                  echo "$sha"
+                fi
+              done
+          }
+
+          digest="$(lookup)" || digest=""
+          deadline=$((SECONDS + 480))
+          while [ -z "$digest" ] && [ "$SECONDS" -lt "$deadline" ]; do
+            building="$(earlier_running)" || building=""
+            if [ -z "$building" ]; then
+              break
+            fi
+            echo "Waiting for the release of an earlier deploy with the same inputs ($(echo $building | tr '\n' ' '))"
+            sleep 20
+            digest="$(lookup)" || digest=""
+          done
+          if [ -z "$digest" ]; then
             echo "No release for inputs-${KEY}; building one on macOS."
             exit 0
           fi
