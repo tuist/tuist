@@ -10,6 +10,7 @@ defmodule TuistWeb.API.SandboxesController do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Schemas, as: SandboxSchemas
+  alias Tuist.Sandboxes.Simulators
   alias Tuist.Sandboxes.Uploads
   alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
@@ -21,6 +22,16 @@ defmodule TuistWeb.API.SandboxesController do
     json_render_error_v2: true,
     render_error: TuistWeb.RenderAPIErrorPlug
   )
+
+  # A cloud simulator's device actions run fixed scripts on its Mac, so they
+  # need the same guest access as `exec` there (`require_simulator_guest_access/2`).
+  @simulator_actions [
+    :simulator_input,
+    :simulator_ui,
+    :simulator_screenshot,
+    :simulator_launch,
+    :simulator_open_url
+  ]
 
   # Members, and account tokens with `account:sandboxes:write`, use and
   # manage every sandbox in the account (`:sandboxes_write`). Agent
@@ -52,6 +63,7 @@ defmodule TuistWeb.API.SandboxesController do
     :index_simulators,
     :create_simulator,
     :delete_simulator
+    | @simulator_actions
   ]
 
   # The actions that run code in the guest, read what ran there or hand it files.
@@ -72,6 +84,7 @@ defmodule TuistWeb.API.SandboxesController do
   plug AuthorizationPlug, {:account, :account, :update} when action not in @member_actions
   plug(TuistWeb.Plugs.RequireSandboxesPlug)
   plug :require_guest_access when action in @guest_actions
+  plug :require_simulator_guest_access when action in @simulator_actions
 
   tags ["Sandboxes"]
 
@@ -703,6 +716,95 @@ defmodule TuistWeb.API.SandboxesController do
       {:ok, _deleted} -> send_resp(conn, :no_content, "")
       error -> respond(conn, error)
     end
+  end
+
+  @simulator_parameters @account_parameters ++
+                          [
+                            simulator_id: [
+                              in: :path,
+                              type: :string,
+                              required: true,
+                              description: "The simulator's `id`."
+                            ]
+                          ]
+
+  @simulator_error_responses @error_responses
+                             |> Map.merge(@node_error_responses)
+                             |> Map.merge(%{
+                               not_found:
+                                 {"The simulator, its device or the element was not found", "application/json", Error},
+                               bad_request: {"Invalid params", "application/json", Error}
+                             })
+
+  operation(:simulator_input,
+    summary: "Send one input to a cloud simulator.",
+    description:
+      "Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.",
+    operation_id: "sendSimulatorInput",
+    parameters: @simulator_parameters,
+    request_body: {"Input", "application/json", SandboxSchemas.simulator_inputs(:device_input)},
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"Input sent", "application/json", SandboxSchemas.response(:device_input)})
+  )
+
+  def simulator_input(conn, params), do: simulator_action(conn, :device_input, params)
+
+  operation(:simulator_ui,
+    summary: "Read a cloud simulator's accessibility tree.",
+    operation_id: "getSimulatorUI",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Accessibility tree", "application/json", SandboxSchemas.response(:device_ui)}
+      )
+  )
+
+  def simulator_ui(conn, params), do: simulator_action(conn, :device_ui, params)
+
+  operation(:simulator_screenshot,
+    summary: "Capture a cloud simulator's screen as a JPEG.",
+    operation_id: "getSimulatorScreenshot",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"Screenshot", "application/json", SandboxSchemas.simulator_screenshot()})
+  )
+
+  def simulator_screenshot(conn, params) do
+    case Query.run({:simulator, :screenshot}, conn.assigns.selected_account, string_keys(params)) do
+      {:ok, shot} -> json(conn, Map.take(shot, [:device, :mime_type, :width, :height, :data]))
+      error -> respond(conn, error)
+    end
+  end
+
+  operation(:simulator_launch,
+    summary: "Launch an app on a cloud simulator.",
+    description:
+      "Launches the app with `app_id`, or installs the .app at `app_path` on the simulator's Mac first, such as one copied there with `tuist sandbox cp`.",
+    operation_id: "launchSimulatorApp",
+    parameters: @simulator_parameters,
+    request_body: {"App", "application/json", SandboxSchemas.simulator_inputs(:launch_app)},
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"App launched", "application/json", SandboxSchemas.response(:launch_app)})
+  )
+
+  def simulator_launch(conn, params), do: simulator_action(conn, :launch_app, params)
+
+  operation(:simulator_open_url,
+    summary: "Open a URL or deep link on a cloud simulator.",
+    operation_id: "openSimulatorURL",
+    parameters: @simulator_parameters,
+    request_body: {"URL", "application/json", SandboxSchemas.simulator_inputs(:open_url)},
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"URL opened", "application/json", SandboxSchemas.response(:open_url)})
+  )
+
+  def simulator_open_url(conn, params), do: simulator_action(conn, :open_url, params)
+
+  defp simulator_action(%{assigns: %{selected_account: account}} = conn, action, params) do
+    body = if is_map(conn.body_params), do: string_keys(conn.body_params), else: %{}
+    respond(conn, Query.run({:simulator, action}, account, Map.merge(body, string_keys(params))))
   end
 
   operation(:show,
@@ -1399,24 +1501,47 @@ defmodule TuistWeb.API.SandboxesController do
   # administrator, which also keeps the `account:sandboxes:write` grant a
   # Claude Code session or an Orb exchanges out of everyone else's sessions.
   defp require_guest_access(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _opts) do
+    with {:ok, sandbox} <- Sandboxes.get_sandbox(account, sandbox_id),
+         reason when not is_nil(reason) <- guest_denial(conn, account, sandbox) do
+      conn |> sandbox_error(reason) |> halt()
+    else
+      _ -> conn
+    end
+  end
+
+  # The checks of `require_guest_access/2`, on the simulator's Mac, which is
+  # logged like an `exec` there with the action alone, never its input.
+  defp require_simulator_guest_access(
+         %{assigns: %{selected_account: account}, params: %{simulator_id: simulator_id}} = conn,
+         _opts
+       ) do
+    with {:ok, simulator} <- Simulators.get(account, simulator_id),
+         {:ok, sandbox} <- Sandboxes.get_sandbox(account, simulator.sandbox_id) do
+      case guest_denial(conn, account, sandbox) do
+        nil ->
+          log_guest_command(conn, sandbox, conn |> action_name() |> Atom.to_string() |> String.replace("_", " "))
+          conn
+
+        reason ->
+          conn |> sandbox_error(reason) |> halt()
+      end
+    else
+      _ -> conn
+    end
+  end
+
+  defp guest_denial(conn, account, sandbox) do
     subject = TuistWeb.Authentication.authenticated_subject(conn)
 
-    case Sandboxes.get_sandbox(account, sandbox_id) do
-      {:ok, sandbox} ->
-        cond do
-          not Sandboxes.member_sandbox?(sandbox) and
-              Tuist.Authorization.authorize(:account_update, subject, account) != :ok ->
-            conn |> sandbox_error(:integration_sandbox) |> halt()
+    cond do
+      not Sandboxes.member_sandbox?(sandbox) and Tuist.Authorization.authorize(:account_update, subject, account) != :ok ->
+        :integration_sandbox
 
-          Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(subject, sandbox) ->
-            conn |> sandbox_error(:guest_grant_exceeded) |> halt()
+      Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(subject, sandbox) ->
+        :guest_grant_exceeded
 
-          true ->
-            conn
-        end
-
-      _ ->
-        conn
+      true ->
+        nil
     end
   end
 

@@ -135,6 +135,25 @@ defmodule Tuist.Sandboxes.Query do
          do: {:ok, %{id: found.id, deleted: true}}
   end
 
+  # A cloud simulator's device actions: its Mac, session and device come from
+  # the simulator, never from the caller, so it reaches only its own device.
+  # A screenshot is always of the device: the Mac's screen shows every session.
+  def run({:simulator, action}, account, params)
+      when action in [:launch_app, :open_url, :device_input, :device_ui, :screenshot] do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]) do
+      run(
+        action,
+        account,
+        Map.merge(params, %{
+          "sandbox_id" => found.sandbox_id,
+          "session" => found.id,
+          "device" => found.device_id,
+          "target" => "device"
+        })
+      )
+    end
+  end
+
   # The device actions run fixed scripts in the sandbox (`Devices`); the
   # caller's values only reach them as environment variables.
   def run(:devices, account, params) do

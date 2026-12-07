@@ -364,6 +364,33 @@ defmodule Tuist.Sandboxes.Schemas do
     %{object(nil, Map.merge(base, fields(action))) | required: required(action)}
   end
 
+  @doc """
+  The body of a cloud simulator's device action (`Query.run({:simulator, action}, ...)`):
+  the device action's fields without the Mac, session, device or target, which
+  come from the simulator named in the path.
+  """
+  def simulator_inputs(action) do
+    from_simulator = [:account_handle, :sandbox_id, :session, :device, :target]
+    schema = inputs(action)
+
+    %{
+      schema
+      | title: "Simulator" <> Macro.camelize(Atom.to_string(action)),
+        properties: Map.drop(schema.properties, from_simulator),
+        required: schema.required -- from_simulator
+    }
+  end
+
+  def simulator_screenshot,
+    do:
+      object("SimulatorScreenshot", %{
+        device: %Schema{type: :string, description: "The simulator's UDID."},
+        mime_type: %Schema{type: :string},
+        width: integer(),
+        height: integer(),
+        data: %Schema{type: :string, format: "byte", description: "The image, base64-encoded."}
+      })
+
   defp session_input,
     do: %Schema{
       type: :string,

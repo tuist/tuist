@@ -110,6 +110,80 @@ defmodule TuistWeb.API.SandboxesControllerTest do
              ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> json_response(:not_found)
   end
 
+  test "a cloud simulator's device actions reach only its own Mac, session and device", %{account: account} do
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+    devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
+    image = Base.encode64("jpeg")
+    test_pid = self()
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn sandbox, _cmd, opts ->
+      env = opts[:env]
+      send(test_pid, {:exec, sandbox.id, env})
+
+      stdout =
+        cond do
+          env["TUIST_INPUT"] -> udid
+          env["TUIST_TARGET"] -> "390 844\n" <> image
+          true -> udid <> "\n" <> JSON.encode!(devices)
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    ci = token_conn(account, ["account:sandboxes:write"])
+
+    %{"id" => id, "sandbox_id" => sandbox_id} =
+      ci
+      |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
+      |> json_response(:created)
+
+    assert_received {:exec, ^sandbox_id, %{"TUIST_DEVICE" => "iPhone 18 Pro"}}
+
+    assert %{"input" => "tap", "device" => ^udid} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/input", %{
+               input: "tap",
+               label: "Settings"
+             })
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id,
+                     %{
+                       "TUIST_SESSION" => ^id,
+                       "TUIST_DEVICE" => ^udid,
+                       "TUIST_INPUT" => "tap",
+                       "TUIST_LABEL" => "Settings"
+                     }}
+
+    assert %{"device" => ^udid, "data" => ^image, "width" => 390, "height" => 844} =
+             ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/screenshot") |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id, %{"TUIST_SESSION" => ^id, "TUIST_TARGET" => "device"}}
+
+    # The body cannot point the action at another session or Mac.
+    ci
+    |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/input", %{
+      input: "tap",
+      label: "Settings",
+      session: "other",
+      sandbox_id: Ecto.UUID.generate()
+    })
+    |> json_response(:bad_request)
+
+    other = AccountsFixtures.user_fixture(preload: [:account]).account
+
+    other
+    |> token_conn(["account:sandboxes:write"])
+    |> post(~p"/api/accounts/#{other.name}/sandboxes/simulators/#{id}/input", %{input: "tap", label: "Settings"})
+    |> json_response(:not_found)
+
+    refute_received {:exec, _, _}
+  end
+
   test "a CI token builds the snapshot of a repository whose tuist.toml names a prebuild", %{account: account} do
     project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
     project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/plain"])
