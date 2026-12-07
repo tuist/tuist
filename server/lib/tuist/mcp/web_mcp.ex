@@ -230,6 +230,7 @@ defmodule Tuist.MCP.WebMCP do
     do: [
       Tools.ListSandboxes,
       Tools.GetSandbox,
+      Tools.ListSandboxPorts,
       Tools.GetSandboxAnalytics,
       Tools.ListSimulators,
       Tools.GetSandboxSettings,
