@@ -35,6 +35,11 @@
   and list treat it as optional.
 - Show the dashboard `status` and fall back to `state` for servers that do not
   send it. `status` and `bucket` are open strings: never switch on them exhaustively.
+- `tuist simulator` (`SimulatorCommand`, `SandboxCommandService+Simulators`) drives
+  cloud simulators by their ID through `SimulatorsService`
+  (`/sandboxes/simulators`, mirroring `server/lib/tuist/sandboxes/simulators.ex`
+  and its MCP tools); the server picks the Mac, device set and device, so the
+  CLI never sends them. Its errors are `SandboxesServiceError`s.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
   its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`

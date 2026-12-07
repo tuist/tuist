@@ -59,6 +59,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let fullHandleService: FullHandleServicing
     private let sandboxesService: SandboxesServicing
+    let simulatorsService: SimulatorsServicing
     private let prebuildsService: PrebuildsServicing
     private let commandRunner: CommandRunning
     private let serverAuthenticationController: ServerAuthenticationControlling
@@ -71,6 +72,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
         fullHandleService: FullHandleServicing = FullHandleService(),
         sandboxesService: SandboxesServicing = SandboxesService(),
+        simulatorsService: SimulatorsServicing = SimulatorsService(),
         prebuildsService: PrebuildsServicing = PrebuildsService(),
         commandRunner: CommandRunning = CommandRunner(),
         serverAuthenticationController: ServerAuthenticationControlling = ServerAuthenticationController(),
@@ -82,6 +84,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         self.serverEnvironmentService = serverEnvironmentService
         self.fullHandleService = fullHandleService
         self.sandboxesService = sandboxesService
+        self.simulatorsService = simulatorsService
         self.prebuildsService = prebuildsService
         self.commandRunner = commandRunner
         self.serverAuthenticationController = serverAuthenticationController
@@ -795,7 +798,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
 
     /// A spinner while the server works, which can take a while when it boots, restores or waits for a node.
     /// JSON output skips it so scripts read only the response.
-    private func step<Value>(
+    func step<Value>(
         _ message: String,
         done: String,
         options: SandboxOptions.Values,
@@ -811,7 +814,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         ) { _ in try await work() }
     }
 
-    private func output<Value: Codable>(
+    func output<Value: Codable>(
         _ value: Value,
         options: SandboxOptions.Values,
         human: (Value) -> String
@@ -825,7 +828,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
 
     /// The account from `--account`, falling back to the account in the project's full handle, and the server URL
     /// from the project's configuration.
-    private func resolve(_ options: SandboxOptions.Values) async throws -> (String, URL) {
+    func resolve(_ options: SandboxOptions.Values) async throws -> (String, URL) {
         let directory = try await Environment.current.pathRelativeToWorkingDirectory(options.path)
         let config = try await configLoader.loadConfig(path: directory)
         guard let accountHandle = try options.account

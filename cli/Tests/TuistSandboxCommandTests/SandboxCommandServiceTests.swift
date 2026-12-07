@@ -20,6 +20,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
 
     private let sandboxesService = MockSandboxesServicing()
     private let prebuildsService = MockPrebuildsServicing()
+    private let simulatorsService = MockSimulatorsServicing()
 
     private func subject(
         fullHandle: String? = "resolved-account/project",
@@ -35,6 +36,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
                 configLoader: configLoader,
                 serverEnvironmentService: serverEnvironmentService,
                 sandboxesService: sandboxesService,
+                simulatorsService: simulatorsService,
                 prebuildsService: prebuildsService
             )
         }
@@ -102,6 +104,36 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             options: Self.values(account: "other-account"), sandboxID: Self.id, port: 4000
         )
         #expect(ui().contains("HTTPS URL revoked"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func aSimulatorScreenshotIsWrittenAsTheDecodedImage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let out = directory.appendingPathComponent("screen.jpg").path
+        given(simulatorsService).getSimulatorScreenshot(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            simulatorID: .value(Self.id)
+        ).willReturn(try Self.decode(
+            #"{"data":"/9j/AA==","device":"UDID","width":393,"height":852,"mime_type":"image/jpeg"}"#
+        ))
+
+        try await subject().simulatorScreenshot(options: Self.values(json: true), simulatorID: Self.id, localPath: out)
+
+        #expect(try Data(contentsOf: URL(fileURLWithPath: out)) == Data([0xFF, 0xD8, 0xFF, 0x00]))
+        #expect(ui().contains("393"))
+        #expect(ui().contains("852"))
+    }
+
+    @Test
+    func simulatorTapTakesExactlyOneTarget() throws {
+        #expect(throws: (any Error).self) { try SimulatorTapCommand.parse([Self.id, "--x", "10"]) }
+        #expect(throws: (any Error).self) { try SimulatorTapCommand.parse([Self.id, "--x", "10", "--y", "20", "--label", "OK"]) }
+        #expect(throws: (any Error).self) { try SimulatorTapCommand.parse([Self.id]) }
+        _ = try SimulatorTapCommand.parse([Self.id, "--x", "10", "--y", "20"])
+        _ = try SimulatorTapCommand.parse([Self.id, "--label", "Settings"])
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

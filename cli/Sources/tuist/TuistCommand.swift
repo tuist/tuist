@@ -40,7 +40,7 @@ import TuistVersionCommand
     import TuistServer
 #endif
 
-public struct TuistCommand: AsyncParsableCommand {
+public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this type_body_length
     public init() {}
 
     public static var configuration: CommandConfiguration {
@@ -79,6 +79,7 @@ public struct TuistCommand: AsyncParsableCommand {
                         RunCommand.self,
                         RunnerCommand.self,
                         SandboxCommand.self,
+                        SimulatorCommand.self,
                         ScaffoldCommand.self,
                         SetupCommand.self,
                         SnapshotsCommand.self,
@@ -117,6 +118,7 @@ public struct TuistCommand: AsyncParsableCommand {
                     RunCommand.self,
                     RunnerCommand.self,
                     SandboxCommand.self,
+                    SimulatorCommand.self,
                     SnapshotsCommand.self,
                     TestCommand.self,
                     InspectCommand.self,
