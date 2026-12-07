@@ -300,6 +300,10 @@ environment.
               value: {{ required "sandboxPorts.domain is required" .Values.sandboxPorts.domain | quote }}
             {{- end }}
             {{- end }}
+            {{- if .Values.sandboxSsh.enabled }}
+            - name: TUIST_SANDBOX_SSH_SERVICE_ACCOUNT_USERNAME
+              value: "system:serviceaccount:{{ .Release.Namespace }}:{{ include "tuist.componentName" (dict "root" . "component" "sandbox-ssh") }}"
+            {{- end }}
             {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
             # Sandboxes namespace: the principal namespace the server requires
             # on the sandboxd node connection's TokenReview.

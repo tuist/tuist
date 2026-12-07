@@ -47,6 +47,15 @@ spec:
         - protocol: TCP
           port: http
     {{- end }}
+    {{- if .Values.sandboxSsh.enabled }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ssh") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- end }}
     {{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
     - from:
         - namespaceSelector:

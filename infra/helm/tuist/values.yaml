@@ -36,6 +36,36 @@ sandboxPorts:
       tailscale.com/parent-resource-type: proxygroup
       tailscale.com/parent-resource: macmini-egress
 
+# `ssh tuist.run` (infra/sandbox-ssh): members reach their sandboxes with
+# plain ssh and the keys on their profile. The Service is the public SSH
+# endpoint; point the host's DNS at its load balancer.
+sandboxSsh:
+  enabled: false
+  host: ""
+  replicaCount: 2
+  image:
+    repository: ghcr.io/tuist/sandbox-ssh
+    # Empty follows server.image.tag (the deploy builds both images together).
+    tag: ""
+  # A Secret with `ssh_host_ed25519_key`, the OpenSSH private host key all
+  # replicas share. Rotating it makes every client warn, so keep it stable.
+  hostKeySecretName: ""
+  # sandboxd's direct endpoint on Linux sandbox nodes, opened for the gateway.
+  ptyPort: 7071
+  nodeSelector: {}
+  resources:
+    requests: {cpu: 100m, memory: 64Mi}
+    limits: {memory: 256Mi}
+  service:
+    type: LoadBalancer
+    annotations: {}
+  networkPolicy:
+    dnsNamespace: kube-system
+    relayNamespace: tailscale-operator
+    relayPodLabels:
+      tailscale.com/parent-resource-type: proxygroup
+      tailscale.com/parent-resource: macmini-egress
+
 global:
   imagePullSecrets: []
   commonLabels: {}

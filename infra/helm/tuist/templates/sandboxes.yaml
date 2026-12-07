@@ -454,6 +454,11 @@ spec:
                   fieldPath: metadata.name
             - name: METRICS_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.metricsPort }}"
+            {{- if .Values.sandboxSsh.enabled }}
+            # `ssh tuist.run` terminals (GET /v1/pty with a server ticket).
+            - name: DIRECT_EXEC_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxSsh.ptyPort }}"
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: ADMIN_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.admin.port }}"
@@ -556,6 +561,11 @@ spec:
             {{- end }}
             - name: METRICS_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.metricsPort }}"
+            {{- if .Values.sandboxSsh.enabled }}
+            # `ssh tuist.run` terminals (GET /v1/pty with a server ticket).
+            - name: DIRECT_EXEC_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxSsh.ptyPort }}"
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: ADMIN_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.admin.port }}"
@@ -593,6 +603,10 @@ spec:
           ports:
             - name: metrics
               containerPort: {{ .Values.sandboxes.metricsPort }}
+            {{- if .Values.sandboxSsh.enabled }}
+            - name: direct-exec
+              containerPort: {{ .Values.sandboxSsh.ptyPort }}
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: admin
               containerPort: {{ .Values.sandboxes.admin.port }}
@@ -1081,6 +1095,19 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.sandboxes.metricsPort }}
+    {{- if .Values.sandboxSsh.enabled }}
+    # The `ssh tuist.run` gateway, to the direct endpoint only.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ssh") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandboxSsh.ptyPort }}
+    {{- end }}
     {{- if .Values.sandboxes.admin.enabled }}
     # Bring-up only: validation Jobs in this namespace labelled as admin
     # clients may drive the daemon directly.

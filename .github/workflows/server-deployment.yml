@@ -630,6 +630,10 @@ jobs:
             image: tuist/sandbox-ports
             context: .
             file: ./infra/sandbox-ports/Dockerfile
+          - name: Sandbox SSH gateway
+            image: tuist/sandbox-ssh
+            context: .
+            file: ./infra/sandbox-ssh/Dockerfile
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
