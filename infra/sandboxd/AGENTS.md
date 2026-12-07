@@ -949,6 +949,13 @@ agent so the manager runs end to end without KVM).
 `validation/` holds the end-to-end checks used during bring-up and after
 every image change: `validate-job.sh` runs create, exec, pause, resume and
 delete against a node's admin API from a Job in the cluster;
+`validate-account-image.sh` boot-qualifies one converted account image the
+same way: its Job downloads the artifact (the presigned URL arrives over exec
+stdin, never in an object), checks its SHA-256, installs it beside the kernel,
+initrd and tools drive of the builder's template tag, then builds, creates,
+checks the guest contract (and, unless `EXPECT_TOOLS_DRIVE=0`, that the guest
+binaries are bound read-only from the tools drive), pauses, resumes and
+removes it;
 `managed-agents-smoke.sh` runs a two-turn Managed Agents session across a
 pause and resume on a connected environment; `managed-agents-chat.sh` is an
 interactive terminal session on the same path. `validate-cache-drive.sh`
