@@ -2009,7 +2009,7 @@ defmodule Tuist.Sandboxes do
                 {:ok, :skipped}
               else
                 Commands.cancel_expired(sandbox, @expired_note)
-                do_pause(sandbox)
+                do_pause(sandbox, force: true)
               end
 
             _sandbox ->
@@ -2019,8 +2019,22 @@ defmodule Tuist.Sandboxes do
         wait: false
       )
 
-    with {:ok, %Sandbox{state: :paused} = paused} <- result do
-      Logger.info("sandboxes: paused a sandbox whose lifetime ended at #{paused.expires_at}", sandbox_id: id)
+    case result do
+      {:ok, %Sandbox{state: :paused} = paused} ->
+        Logger.info("sandboxes: paused a sandbox whose lifetime ended at #{paused.expires_at}", sandbox_id: id)
+
+      {:error, :locked} ->
+        :ok
+
+      {:error, reason} ->
+        # Retried every minute; a refusal that repeats keeps the sandbox, its
+        # host slot and its billing running past its lifetime.
+        Logger.warning("sandboxes: could not pause a sandbox whose lifetime ended: #{inspect(reason)}",
+          sandbox_id: id
+        )
+
+      _ ->
+        :ok
     end
   end
 
@@ -2073,7 +2087,7 @@ defmodule Tuist.Sandboxes do
         with_fresh(id, fn
           %Sandbox{state: :running, running_since: ^since} = sandbox ->
             Commands.cancel_expired(sandbox, @ran_too_long_note)
-            do_pause(sandbox)
+            do_pause(sandbox, force: true)
 
           _sandbox ->
             {:ok, :skipped}
@@ -2090,8 +2104,15 @@ defmodule Tuist.Sandboxes do
   # Every pause flushes the guest's page cache first: an archive or disk
   # snapshot keeps only the disks, and the node refuses either one after a
   # pause that did not sync.
-  defp do_pause(%Sandbox{state: :running, node_name: node_name} = sandbox) when is_binary(node_name) do
-    case node_call(sandbox, "pause", %{sandbox_id: sandbox.id, sync_disks: true}, []) do
+  # `force: true` asks a macOS host to pause even while the guest reports
+  # work: only for a sandbox past its lifetime or run-time cap, whose commands
+  # the caller just cancelled. A leaked guest exec marker otherwise refused
+  # every expiry pause of a production Mac for five days (2026-12-01). Linux
+  # nodes and older hosts ignore it.
+  defp do_pause(sandbox, opts \\ [])
+
+  defp do_pause(%Sandbox{state: :running, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
+    case node_call(sandbox, "pause", pause_args(sandbox, opts), []) do
       {:ok, data} ->
         Logger.info("sandboxes: sandbox paused",
           sandbox_id: sandbox.id,
@@ -2143,7 +2164,12 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  defp do_pause(%Sandbox{state: :running}), do: {:error, :no_node}
+  defp do_pause(%Sandbox{state: :running}, _opts), do: {:error, :no_node}
+
+  defp pause_args(%Sandbox{id: id}, opts) do
+    args = %{sandbox_id: id, sync_disks: true}
+    if Keyword.get(opts, :force, false), do: Map.put(args, :force, true), else: args
+  end
 
   @doc """
   Pauses a running sandbox even while a turn holds it, for a node drain

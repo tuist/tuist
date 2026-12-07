@@ -1909,7 +1909,8 @@ defmodule Tuist.SandboxesTest do
 
       expired_id = expired.id
 
-      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^expired_id}, _opts -> {:ok, %{}} end)
+      # Forced: a guest that keeps reporting work must not outlive its lifetime.
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^expired_id, force: true}, _opts -> {:ok, %{}} end)
 
       Sandboxes.expire_sandboxes()
 
@@ -1999,7 +2000,11 @@ defmodule Tuist.SandboxesTest do
       assert running |> Sandbox.update_changeset(%{last_active_at: ago(0)}) |> Repo.update!() |> Map.get(:running_since) ==
                running.running_since
 
-      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "pause", args, _opts ->
+        refute Map.has_key?(args, :force)
+        {:ok, %{}}
+      end)
+
       assert {:ok, %Sandbox{state: :paused, running_since: nil}} = Sandboxes.pause(running)
     end
 
