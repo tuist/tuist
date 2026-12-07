@@ -1080,11 +1080,15 @@ build {
 
   # Complete runner's first-login flow while the skip list is effective.
   # ManagedClient removes unmanaged skip preferences on the next boot.
+  # Then grant Screen Recording to the job agents, now that the capture test
+  # above has created replayd's container, so a job's screencapture neither
+  # fails nor leaves a prompt on the VNC desktop.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
       "sudo bash /tmp/setup-assistant.sh",
-      "rm -f /tmp/setup-assistant.sh"
+      "rm -f /tmp/setup-assistant.sh",
+      "sudo /opt/tuist/tcc-approvals.sh screen-capture"
     ]
   }
 
@@ -1142,6 +1146,7 @@ build {
       "rm -f /var/tmp/tuist-boottime-before-reboot",
       "sudo /opt/tuist/tcc-approvals.sh wait",
       "sudo -u runner /opt/tuist/tcc-approvals.sh check",
+      "sudo /opt/tuist/tcc-approvals.sh screen-capture-check",
       "if [ -e /var/tmp/tuist-sim-runtimes-cryptex ]; then rm -f /var/tmp/tuist-sim-runtimes-cryptex; elif [ -e /var/tmp/tuist-sim-runtimes-dmg ]; then KEPT=$(cat /var/tmp/tuist-sim-runtimes-dmg); rm -f /var/tmp/tuist-sim-runtimes-dmg; NOW=$(sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep -c mountAsDMG || true); [ \"$NOW\" -ge \"$KEPT\" ] || { echo \"$NOW simulator runtimes are disk images after the reboot, $KEPT before\" >&2; exit 1; }; elif sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep personalizeAndMountAsCryptex >/dev/null; then echo 'a simulator runtime is registered as a cryptex again after the reboot' >&2; exit 1; fi"
     ]
   }

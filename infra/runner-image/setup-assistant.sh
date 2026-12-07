@@ -111,4 +111,23 @@ while IFS= read -r -d '' plist; do
   fi
 done < <(find /Library/Preferences /Users/runner/Library/Preferences /private/var/root/Library/Preferences \
   -name '*.plist' -print0 2>/dev/null)
+
+# Background-item notices ("App Background Activity", "Multiple Extensions
+# Added") pile up on the desktop: the build's own agents post three, and every
+# boot posts one for Xcode's extensions. backgroundtaskmanagementd delivers
+# them through runner's BTM agent; with it disabled the daemon logs that the
+# connection failed and posts nothing, while login items still load. Turning
+# the sender off in notification settings did not stop them (macOS 27).
+launchctl disable "gui/$runner_uid/com.apple.backgroundtaskmanagement.agent"
+launchctl bootout "gui/$runner_uid/com.apple.backgroundtaskmanagement.agent" 2>/dev/null || true
+
+# Drop the notices already posted, with usernoted stopped so it cannot keep
+# them in memory and write them back.
+notifications='/Users/runner/Library/Group Containers/group.com.apple.usernoted/db2/db'
+if [ -f "$notifications" ]; then
+  pkill -u "$runner_uid" -x NotificationCenter 2>/dev/null || true
+  pkill -u "$runner_uid" -x usernoted 2>/dev/null || true
+  sudo -u runner sqlite3 -cmd '.timeout 10000' "$notifications" \
+    "DELETE FROM record WHERE app_id IN (SELECT app_id FROM app WHERE identifier = 'com.apple.btmnotificationagent');"
+fi
 echo 'Setup Assistant provisioning finished'

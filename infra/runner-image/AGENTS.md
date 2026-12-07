@@ -559,6 +559,24 @@ added to catch that failed on `admin`'s unwritable cache instead.
   first-run panes such as Apple Account, Privacy, Siri, Screen Time,
   and automatic software update so VNC opens on the runner desktop
   instead of Setup Assistant.
+- Background-item notices. `setup-assistant.sh` disables runner's
+  `com.apple.backgroundtaskmanagement.agent` (launchd's disabled list keeps
+  it off across boots) and deletes the notices the build already posted, so
+  VNC does not open on a stack of "App Background Activity" and "Multiple
+  Extensions Added" banners. backgroundtaskmanagementd then logs a failed
+  connection instead of posting; login items still load. Turning the sender
+  off in notification settings (`group.com.apple.usernoted` `apps` flags)
+  did not stop them on macOS 27.
+- Screen Recording. `tcc-approvals.sh screen-capture` grants
+  `kTCCServiceScreenCapture` to the same clients as the Finder rows in the
+  system TCC.db (SIP is off on these guests), and records them in runner's
+  `group.com.apple.replayd/ScreenCaptureApprovals.plist` as alerted in 2100.
+  Without the row `screencapture` fails with "could not create image from
+  display"; without the record the first capture leaves a Screen Recording
+  prompt on the desktop (checked on a macOS 27 runner: a past date alerted
+  again). replayd creates that container on its first capture, so the step
+  runs after the build's capture test, and `screen-capture-check` runs after
+  the final reboot.
 - `pmset`, `com.apple.screensaver`, and `com.apple.autologout`
   defaults — keep the ephemeral runner desktop from sleeping, locking,
   or auto-logging-out during interactive VNC sessions.
