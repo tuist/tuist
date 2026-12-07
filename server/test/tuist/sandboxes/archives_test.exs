@@ -2972,4 +2972,50 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert :ok = Archives.purge_account(account)
     end
   end
+
+  describe "keep_restore_images/0" do
+    test "sends every macOS host the images of recent macOS archives and of archived macOS snapshots", %{
+      account: account
+    } do
+      recent = "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("a", 64)
+      snapshot = "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("b", 64)
+      stale = "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("c", 64)
+
+      archived = fn opts ->
+        sandbox_fixture([account: account, platform: :darwin, state: :archived, node_name: nil] ++ opts)
+      end
+
+      archived.(template_tag: recent, archived_at: hours_ago(24))
+      archived.(template_tag: recent, archived_at: hours_ago(1))
+      # Older than the window: its restore pulls the image.
+      archived.(template_tag: stale, archived_at: hours_ago(8 * 24))
+      # Not archived, or Linux: nothing to restore on a Mac.
+      sandbox_fixture(account: account, platform: :darwin, state: :paused, template_tag: stale, archived_at: hours_ago(1))
+      sandbox_fixture(account: account, state: :archived, template_tag: "sha-linux", archived_at: hours_ago(1))
+      disk_snapshot_fixture(account: account, platform: :darwin, template_tag: snapshot, archived_at: hours_ago(24 * 30))
+      disk_snapshot_fixture(account: account, platform: :darwin, template_tag: stale)
+
+      stub(Nodes, :connected_nodes, fn ->
+        [
+          %{name: "mac-a", platform: "darwin"},
+          %{name: "linux-a", platform: "linux"},
+          %{name: "mac-b", platform: "darwin"}
+        ]
+      end)
+
+      stub(Nodes, :command_args, fn name, args -> Map.put(args, :node_uid, "uid-" <> name) end)
+      test_pid = self()
+
+      stub(Nodes, :call, fn name, "keep_images", args, _opts ->
+        send(test_pid, {:kept, name, args})
+        if name == "mac-b", do: {:error, "unsupported macOS sandbox operation \"keep_images\""}, else: {:ok, nil}
+      end)
+
+      assert :ok = Archives.keep_restore_images()
+
+      assert_received {:kept, "mac-a", %{images: [^recent, ^snapshot], node_uid: "uid-mac-a"}}
+      assert_received {:kept, "mac-b", %{images: [^recent, ^snapshot]}}
+      refute_received {:kept, "linux-a", _args}
+    end
+  end
 end

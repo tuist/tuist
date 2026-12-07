@@ -66,7 +66,18 @@ const (
 	// OpRecover makes a sandbox whose VM exited unexpectedly paused again,
 	// to cold boot on its own disks at the next resume. Args: SandboxArgs.
 	OpRecover = "recover"
+	// OpKeepImages names the images a macOS host keeps cached for archives
+	// it may restore (KeepImagesArgs), replacing the previous list, so a
+	// restore of an earlier release does not pull its image again. A host
+	// keeps only those on a base it already holds.
+	OpKeepImages = "keep_images"
 )
+
+// KeepImagesArgs are the digest-pinned images the server's archives of
+// macOS sandboxes and disk snapshots were made on.
+type KeepImagesArgs struct {
+	Images []string `json:"images"`
+}
 
 const (
 	EventWorkerExited  = "worker_exited"

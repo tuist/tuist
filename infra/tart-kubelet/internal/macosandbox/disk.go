@@ -287,7 +287,7 @@ var imageCollectInterval = 30 * time.Minute
 // background cache prefetch stops.
 func (m *Manager) collectImages(ctx context.Context, t *TartRuntime, configured []string) {
 	for {
-		if keep, err := m.usedImages(configured); err != nil {
+		if keep, err := m.usedImages(t.Client.HomeDir, configured); err != nil {
 			slog.Warn("macOS sandbox images not collected", "error", err)
 		} else if err := t.collectImages(ctx, keep); err != nil && ctx.Err() == nil {
 			slog.Warn("macOS sandbox images not collected", "error", err)
@@ -300,12 +300,55 @@ func (m *Manager) collectImages(ctx context.Context, t *TartRuntime, configured 
 	}
 }
 
+// archiveImagesFile, under the service root, holds the images the server
+// last named with KeepImages, one per line.
+const archiveImagesFile = "archive-images"
+
+// KeepImages replaces the images the server's archives were made on, which
+// the collector keeps (usedImages) so a restore finds its image cached.
+// Until 2026-11-30 nothing was collected; from then until this list existed,
+// a restore of an archive made on an earlier release pulled that image again,
+// 3 to 7.5 minutes of the slowest restores of the week to 2026-12-06. Only
+// digest-pinned references are kept: a tag could name other content later.
+func (m *Manager) KeepImages(images []string) error {
+	kept := make([]string, 0, len(images))
+	for _, image := range images {
+		repo, digest, pinned := strings.Cut(image, "@")
+		if pinned && repo != "" && strings.HasPrefix(digest, "sha256:") && len(digest) == len("sha256:")+64 && !strings.ContainsAny(image, "\n\r") {
+			kept = append(kept, image)
+		}
+	}
+	m.Gate.Lock()
+	defer m.Gate.Unlock()
+	if m.ArchiveImagesFile != "" {
+		if err := atomicFile(m.ArchiveImagesFile, []byte(strings.Join(kept, "\n"))); err != nil {
+			return err
+		}
+	}
+	m.archiveImages, m.archiveImagesRead = kept, true
+	return nil
+}
+
+// archivedImagesLocked is the last KeepImages list, read from its file after
+// a restart until the server sends the next one. Gate must be held.
+func (m *Manager) archivedImagesLocked() []string {
+	if !m.archiveImagesRead && m.ArchiveImagesFile != "" {
+		if data, err := os.ReadFile(m.ArchiveImagesFile); err == nil {
+			m.archiveImages = strings.Fields(string(data))
+		}
+		m.archiveImagesRead = true
+	}
+	return m.archiveImages
+}
+
 // usedImages are the images the host may still clone: the configured
 // templates' (prepared or not yet), the prepared ones' (the previous default
-// while a new one is prepared), and the image of every sandbox, warm VM and
-// disk snapshot on the host. A restore of anything else first prepares its
-// image again (cloneArchived).
-func (m *Manager) usedImages(configured []string) (map[string]bool, error) {
+// while a new one is prepared), the image of every sandbox, warm VM and disk
+// snapshot on the host, and those images the server's archives were made on
+// (KeepImages) whose base the store holds for one of the others
+// (sharesHeldBase). A restore of anything else first prepares its image again
+// (cloneArchived).
+func (m *Manager) usedImages(store string, configured []string) (map[string]bool, error) {
 	keep := map[string]bool{}
 	add := func(image string) {
 		if image != "" {
@@ -319,6 +362,7 @@ func (m *Manager) usedImages(configured []string) (map[string]bool, error) {
 		add(image)
 	}
 	m.Gate.Lock()
+	archived := m.archivedImagesLocked()
 	for _, r := range m.records {
 		add(r.TemplateTag)
 	}
@@ -335,7 +379,48 @@ func (m *Manager) usedImages(configured []string) (map[string]bool, error) {
 	for _, s := range snapshots {
 		add(s.TemplateTag)
 	}
+	held := map[string]bool{}
+	for image := range keep {
+		if record, ok := cachedRecord(store, image); ok {
+			contents, _ := recordContents(record)
+			for _, hex := range contents {
+				held[hex] = true
+			}
+		}
+	}
+	for _, image := range archived {
+		if sharesHeldBase(store, image, held) {
+			add(image)
+		}
+	}
 	return keep, nil
+}
+
+// sharesHeldBase reports whether image is cached and its base, its largest
+// disk file, is one held names, so keeping it costs only its overlay. An
+// archive's image on an earlier base would keep that whole base: on
+// 2026-12-07 the images of the week's archives held about 453 GB per host
+// beyond the current ones, all but 19 GB of it on bases no current image used.
+func sharesHeldBase(store, image string, held map[string]bool) bool {
+	record, ok := cachedRecord(store, image)
+	if !ok {
+		return false
+	}
+	contents, err := recordContents(record)
+	if err != nil {
+		return false
+	}
+	base, largest := "", int64(-1)
+	for _, hex := range contents {
+		info, err := os.Stat(filepath.Join(store, "cache", "content", "sha256", hex))
+		if err != nil {
+			return false
+		}
+		if info.Size() > largest {
+			base, largest = hex, info.Size()
+		}
+	}
+	return held[base]
 }
 
 // collectImages deletes the store's cached images keep does not name. Local

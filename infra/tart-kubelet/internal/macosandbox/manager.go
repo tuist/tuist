@@ -189,6 +189,12 @@ type Manager struct {
 	reverse map[string]reverseConnection
 	// sessions holds resumable connections by ID (sessions.go).
 	sessions map[string]*portSession
+	// ArchiveImagesFile keeps the images the server last named for its
+	// archives (KeepImages) across restarts; empty keeps them in memory.
+	// archiveImages holds them once read, under Gate.
+	ArchiveImagesFile string
+	archiveImages     []string
+	archiveImagesRead bool
 }
 
 // cpuReading integrates sampled guest CPU use into a monotonic total, the

@@ -123,12 +123,21 @@ the default moves. Callers pick one with an exact `xcode_version`
   own disks. Dropping an Xcode from the list stops new creates on it; its
   sandboxes keep running and resuming. Every 30 minutes the host deletes the
   cached images in its sandbox store that no configured or prepared template,
-  sandbox record, warm VM or disk snapshot names (`collectImages`); `tart
-  delete` collects their disk files that no remaining VM or image uses. A
-  restore of an archive made on a deleted image prepares that image again
-  (see below). Until 2026-11-30 nothing was collected: rack hosts held 80
-  images there, every template image since 2026-11-06, and about 590 GB of
-  their disk files no longer shared blocks with the CI store.
+  sandbox record, warm VM or disk snapshot names, nor the server's archives
+  (`collectImages`); `tart delete` collects their disk files that no
+  remaining VM or image uses. Every ten minutes the server sends each host
+  (`keep_images`) the images of macOS sandboxes archived in the last 7 days
+  and of archived macOS disk snapshots, which the host keeps in
+  `archive-images` across restarts. The collector keeps one of those only
+  while its base, its largest disk file, is one an image it keeps anyway
+  holds (`sharesHeldBase`), so it costs the host only its overlay: on
+  2026-12-07 the week's archives named 14 images, about 453 GB per host
+  beyond the current ones, all but 19 GB of it on earlier bases. A restore
+  of an archive made on a deleted image prepares that image again (see below), and logs how long
+  that took as `macOS restore image prepared` (`pull_ms`). Until 2026-11-30
+  nothing was collected: rack hosts held 80 images there, every template
+  image since 2026-11-06, and about 590 GB of their disk files no longer
+  shared blocks with the CI store.
 
 ## Capacity and CI sharing
 

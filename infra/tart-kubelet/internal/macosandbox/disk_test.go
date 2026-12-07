@@ -496,7 +496,7 @@ func TestCollectImagesDeletesOnlyImagesNothingUses(t *testing.T) {
 		return strings.TrimSpace(string(data))
 	}
 
-	keep, err := m.usedImages([]string{configured})
+	keep, err := m.usedImages(store, []string{configured})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,5 +520,56 @@ func TestCollectImagesDeletesOnlyImagesNothingUses(t *testing.T) {
 	}
 	if runtime.collectImages(context.Background(), map[string]bool{}) == nil {
 		t.Error("collected with nothing to keep")
+	}
+}
+
+// The images the server names for its archives stay in the collector's keep
+// set, after a restart too, until the server names others, but only while
+// their base is one an image the host keeps anyway holds: an archive's image
+// on an earlier base would keep that whole base. A reference that is not
+// digest-pinned is never kept.
+func TestKeepImagesKeepsArchivedImagesOnAHeldBase(t *testing.T) {
+	store := t.TempDir()
+	file := filepath.Join(t.TempDir(), archiveImagesFile)
+	repo := "ghcr.io/tuist/tuist-runner@sha256:"
+	current, sameBase, otherBase := repo+strings.Repeat("c", 64), repo+strings.Repeat("a", 64), repo+strings.Repeat("b", 64)
+	hex := func(c string) string { return strings.Repeat(c, 64) }
+	cache := func(image string, disks map[string]int) {
+		var layers []string
+		for digest, size := range disks {
+			writeFile(t, filepath.Join(store, "cache", "content", "sha256", digest), strings.Repeat("x", size))
+			layers = append(layers, `{"annotations":{"`+tartContentDigestAnnotation+`":"sha256:`+digest+`"}}`)
+		}
+		record, _ := cachedRecord(store, image)
+		writeFile(t, filepath.Join(record, "config.json"), "{}")
+		writeFile(t, filepath.Join(record, "nvram.bin"), "n")
+		writeFile(t, filepath.Join(record, "manifest.json"), `{"layers":[`+strings.Join(layers, ",")+`]}`)
+	}
+	// The earlier-base image's overlay is the current base, so only a base
+	// chosen by size tells the two archived images apart.
+	cache(current, map[string]int{hex("1"): 100, hex("2"): 10})
+	cache(sameBase, map[string]int{hex("1"): 100, hex("3"): 10})
+	cache(otherBase, map[string]int{hex("4"): 200, hex("1"): 100})
+	templates := NewTemplates(map[string]string{"macos": current})
+	runtime := &TartRuntime{Client: &tart.Client{HomeDir: store}, Templates: templates}
+
+	m := &Manager{Templates: templates, Runtime: runtime, ArchiveImagesFile: file}
+	if err := m.KeepImages([]string{sameBase, otherBase, repo + strings.Repeat("d", 64), "ghcr.io/tuist/tuist-runner:0.70.0", repo + "short"}); err != nil {
+		t.Fatal(err)
+	}
+	restarted := &Manager{Templates: templates, Runtime: runtime, ArchiveImagesFile: file}
+	keep, err := restarted.usedImages(store, []string{current})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keep) != 2 || !keep[current] || !keep[sameBase] {
+		t.Fatalf("kept %v after a restart, want the current image and the archived one on its base", keep)
+	}
+
+	if err := restarted.KeepImages(nil); err != nil {
+		t.Fatal(err)
+	}
+	if keep, _ = restarted.usedImages(store, []string{current}); keep[sameBase] {
+		t.Fatalf("kept %v, want no archived image once the server names none", keep)
 	}
 }
