@@ -63,6 +63,7 @@ func main() {
 		clusterDomain       string
 		sandboxesNS         string
 		encryptionRollout   string
+		macOSStoreRollout   string
 		executionFloorSlots int
 		executionMaxLearned int
 	)
@@ -103,6 +104,8 @@ func main() {
 
 	flag.StringVar(&encryptionRollout, "sandbox-encryption-rollout-label", envOr("TUIST_SANDBOX_ENCRYPTION_ROLLOUT_LABEL", ""),
 		"Node label (encryptedData.nodeLabel) the sandbox encryption rollout sets on each node it encrypts, one at a time. Empty leaves the rollout off.")
+	flag.StringVar(&macOSStoreRollout, "sandbox-encryption-rollout-macos-label", envOr("TUIST_SANDBOX_ENCRYPTION_ROLLOUT_MACOS_LABEL", ""),
+		"With the sandbox encryption rollout, also move macOS sandbox hosts onto the encrypted store, opting each one in with this Node label. Empty leaves them alone.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -238,6 +241,7 @@ func main() {
 			Server:             controllers.ScalingDrainServer{Client: signalsClient},
 			SandboxesNamespace: sandboxesNS,
 			NodeLabel:          encryptionRollout,
+			MacOSStoreLabel:    macOSStoreRollout,
 			Interval:           30 * time.Second,
 			DrainTimeout:       6 * time.Hour,
 			StepTimeout:        15 * time.Minute,

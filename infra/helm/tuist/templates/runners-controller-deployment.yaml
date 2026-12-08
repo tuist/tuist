@@ -334,6 +334,10 @@ spec:
             {{- if .Values.sandboxes.encryptedData.rollout.enabled }}
             - name: TUIST_SANDBOX_ENCRYPTION_ROLLOUT_LABEL
               value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}
+            {{- if and .Values.sandboxes.macos.encryptedStore.enabled .Values.sandboxes.macos.encryptedStore.rollout.enabled }}
+            - name: TUIST_SANDBOX_ENCRYPTION_ROLLOUT_MACOS_LABEL
+              value: sandboxes.tuist.dev/macos-store
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- if $internalTLS }}

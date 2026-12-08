@@ -3179,6 +3179,13 @@ sandboxes:
     # Pods once; unlabelled hosts stay plain.
     encryptedStore:
       enabled: false
+      # With sandboxes.encryptedData.rollout on, the runners-controller also
+      # converts the macOS sandbox hosts, one at a time: it denies a host's
+      # sandbox grant so the server archives its sandboxes (CI keeps the
+      # host), labels it, deletes its warm sandbox Pods and waits for
+      # tart-kubelet to convert the store in place. Needs enabled.
+      rollout:
+        enabled: false
     # The default Xcode, which `templateName` boots.
     xcodeVersion: "26.6"
     # More Xcodes sandboxes can be created with (`xcode_version`), each from

@@ -353,7 +353,67 @@ func (s *Service) tryOpenStore(ctx context.Context) (done, locked bool, err erro
 		slog.Warn("keeping the plain macOS sandbox store until its sandboxes are archived", "root", s.Root)
 		return true, false, nil
 	}
+	if err == nil {
+		s.mu.Lock()
+		s.encrypted, s.converting = true, false
+		s.mu.Unlock()
+	}
 	return err == nil, true, err
+}
+
+// errConvertStore stops the running service so Start reopens the store,
+// converting it.
+var errConvertStore = errors.New("converting the macOS sandbox store")
+
+// storeConversionCheckTicks is how often, in service ticks (seconds), a
+// running plain store checks whether it should convert.
+const storeConversionCheckTicks = 10
+
+// storeConversionDue reports whether the Node asks for the encrypted store
+// and the plain one has drained, so the service stops to convert it. While
+// the Node asks and sandboxes or warm VMs remain, the host takes no new warm
+// VMs (WarmHostLabels); the runners-controller's rollout deletes the warm
+// Pods it has once the server reports the host empty.
+func (s *Service) storeConversionDue(ctx context.Context) (bool, error) {
+	s.mu.Lock()
+	encrypted := s.encrypted
+	s.mu.Unlock()
+	if encrypted {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	node, err := s.Kube.CoreV1().Nodes().Get(ctx, s.Node, metav1.GetOptions{})
+	if err != nil {
+		return false, err
+	}
+	asked := storeEncrypted(node)
+	s.mu.Lock()
+	s.converting = asked
+	s.mu.Unlock()
+	if !asked {
+		return false, nil
+	}
+	if err := convertible(s.Root); errors.Is(err, errStoreNotConvertible) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// StoreEncryptedLabel is advertised once the store is the mounted encrypted
+// volume, so the runners-controller's rollout can tell a converted host.
+const StoreEncryptedLabel = "tuist.dev/macos-sandbox-store-encrypted"
+
+// StoreLabels advertises StoreEncryptedLabel.
+func (s *Service) StoreLabels(context.Context) (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.encrypted {
+		return map[string]string{}, nil
+	}
+	return map[string]string{StoreEncryptedLabel: "true"}, nil
 }
 
 // NodeKey fetches the host's sandbox node key from the server, end to end

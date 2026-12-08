@@ -351,7 +351,10 @@ func (r *AutoscalerReconciler) publishMacosGrant(ctx context.Context, node *core
 }
 
 func macosGrant(node *corev1.Node, control *corev1.Pod, pods []corev1.Pod, fleet *fleetAllocation, observed time.Time) string {
-	allow := fleet != nil && nodeFilterReason(node) == "" && !isReserved(node) && control.DeletionTimestamp.IsZero()
+	// A host in sandbox maintenance (the encryption rollout) takes no new
+	// sandboxes, and the server moves its paused ones off, as for a CI
+	// reservation. CI keeps the host.
+	allow := fleet != nil && nodeFilterReason(node) == "" && !isReserved(node) && !hasSandboxMaintenance(node) && control.DeletionTimestamp.IsZero()
 	for _, condition := range node.Status.Conditions {
 		if (condition.Type == corev1.NodeMemoryPressure || condition.Type == corev1.NodeDiskPressure || condition.Type == corev1.NodePIDPressure) && condition.Status != corev1.ConditionFalse {
 			allow = false

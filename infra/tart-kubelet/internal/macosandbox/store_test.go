@@ -303,3 +303,55 @@ func TestIsMountPoint(t *testing.T) {
 		t.Fatalf("/proc: root=%v err=%v", root, err)
 	}
 }
+
+// A running plain host labelled for the encrypted store converts once its
+// sandboxes and warm VMs are gone, without a restart of tart-kubelet: until
+// then it keeps serving them and takes no new warm VMs, and afterwards it
+// advertises the converted store for the rollout.
+func TestStoreConvertsARunningHostOnceItDrains(t *testing.T) {
+	f := newStoreFixture(t, "", true)
+	ctx := context.Background()
+	if done, _, err := f.service.tryOpenStore(ctx); !done || err != nil {
+		t.Fatal(err)
+	}
+	if due, err := f.service.storeConversionDue(ctx); due || err != nil || f.service.converting {
+		t.Fatalf("unlabelled host: due=%v err=%v converting=%v", due, err, f.service.converting)
+	}
+
+	node, err := f.service.Kube.CoreV1().Nodes().Get(ctx, "mac-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.Labels[StoreLabel] = StoreEncrypted
+	if _, err := f.service.Kube.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	warm := filepath.Join(f.service.Root, "tart", "vms", warmVMPrefix+"1", "config.json")
+	write(t, warm, "{}")
+	if due, err := f.service.storeConversionDue(ctx); due || err != nil || !f.service.converting {
+		t.Fatalf("host with a warm VM: due=%v err=%v converting=%v", due, err, f.service.converting)
+	}
+	f.service.manager, f.service.ready = &Manager{}, true
+	if labels, err := f.service.WarmHostLabels(ctx); err != nil || len(labels) != 0 {
+		t.Fatalf("a host waiting to convert advertised warm room: %v, %v", labels, err)
+	}
+	if labels, _ := f.service.StoreLabels(ctx); len(labels) != 0 {
+		t.Fatalf("plain host advertised %v", labels)
+	}
+
+	if err := os.RemoveAll(filepath.Dir(warm)); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := f.service.storeConversionDue(ctx); !due || err != nil {
+		t.Fatalf("drained host: due=%v err=%v", due, err)
+	}
+	if done, _, err := f.service.tryOpenStore(ctx); !done || err != nil || f.volumes.created != 1 {
+		t.Fatalf("convert: done=%v err=%v created=%d", done, err, f.volumes.created)
+	}
+	if labels, _ := f.service.StoreLabels(ctx); labels[StoreEncryptedLabel] != "true" {
+		t.Fatalf("converted host advertised %v", labels)
+	}
+	if due, err := f.service.storeConversionDue(ctx); due || err != nil || f.service.converting {
+		t.Fatalf("converted host: due=%v err=%v converting=%v", due, err, f.service.converting)
+	}
+}

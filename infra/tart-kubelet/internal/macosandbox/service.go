@@ -75,6 +75,9 @@ type Service struct {
 	capacity                           *KubeCapacity
 	ready                              bool
 	err                                error
+	// encrypted is set once the store is the mounted encrypted volume, and
+	// converting while the Node asks for it and the plain store still runs.
+	encrypted, converting bool
 	// conn is the server connection of the control Pod last connected for.
 	// Only Start's loop touches it.
 	conn serverConn
@@ -137,7 +140,29 @@ func (s *Service) closeConnection(reason string) {
 }
 
 func (s *Service) NeedLeaderElection() bool { return false }
+
+// Start runs the service. When the Node asks for the encrypted store and the
+// plain one has drained, run stops the service alone (CI VMs keep running)
+// and Start opens the store again, which converts it.
 func (s *Service) Start(ctx context.Context) error {
+	for {
+		err := s.run(ctx)
+		if !errors.Is(err, errConvertStore) {
+			return err
+		}
+		s.mu.Lock()
+		s.manager, s.capacity, s.ready = nil, nil, false
+		s.mu.Unlock()
+		// The guest tools were installed on the plain store: install them on
+		// the volume.
+		if strings.HasPrefix(s.Tools, s.Root+string(filepath.Separator)) {
+			s.Tools = ""
+		}
+		slog.Info("restarting the macOS sandbox service to convert its store", "root", s.Root)
+	}
+}
+
+func (s *Service) run(ctx context.Context) error {
 	if err := s.openStore(ctx); err != nil || ctx.Err() != nil {
 		return err
 	}
@@ -180,6 +205,8 @@ func (s *Service) Start(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		// Closed before run returns, so a run after a conversion can listen.
+		defer l.Close()
 		go ServePorts(reconcileCtx, l, func() *Manager {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -196,7 +223,7 @@ func (s *Service) Start(ctx context.Context) error {
 	}()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	for {
+	for ticks := 0; ; ticks++ {
 		opCtx, done := context.WithTimeout(ctx, 30*time.Minute)
 		err := s.tick(opCtx, ctx, &controlUID, &cancel)
 		done()
@@ -205,6 +232,13 @@ func (s *Service) Start(ctx context.Context) error {
 		s.mu.Unlock()
 		if err != nil {
 			slog.Warn("macOS sandbox reconcile", "error", err)
+		}
+		if s.Store != nil && ticks%storeConversionCheckTicks == 0 {
+			if due, err := s.storeConversionDue(ctx); err != nil {
+				slog.Warn("macOS sandbox store conversion check", "error", err)
+			} else if due {
+				return errConvertStore
+			}
 		}
 		select {
 		case <-ctx.Done():

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -103,7 +104,11 @@ type SandboxEncryptionRollout struct {
 	// NodeLabel is encryptedData.nodeLabel: the data-key init container
 	// creates the volume only on nodes labeled <NodeLabel>=true.
 	NodeLabel string
-	Interval  time.Duration
+	// MacOSStoreLabel, when set, adds the macOS hosts serving sandboxes: a
+	// host labelled <MacOSStoreLabel>=encrypted moves its sandbox store onto
+	// an encrypted APFS volume (infra/tart-kubelet/macos-sandboxes.md).
+	MacOSStoreLabel string
+	Interval        time.Duration
 	// DrainTimeout bounds how long a node may hold sandboxes (a turn that
 	// never ends, an errored row) before the rollout stops for a person.
 	DrainTimeout time.Duration
@@ -164,7 +169,9 @@ func (r *SandboxEncryptionRollout) Step(ctx context.Context) error {
 			return nil
 		case phaseDraining, phaseEncrypting, phaseVerifying:
 			daemon := daemons[node.Name]
-			hold := phase != phaseDraining || !podReady(daemon)
+			// A macOS host converts in place: its CI keeps running and its
+			// control Pod is never replaced, so it needs no room held.
+			hold := !isDarwin(node) && (phase != phaseDraining || !podReady(daemon))
 			if changed, err := r.holdRoom(ctx, logger, node, hold); changed || err != nil {
 				return err
 			}
@@ -187,6 +194,13 @@ func (r *SandboxEncryptionRollout) fleet(ctx context.Context) ([]*corev1.Node, m
 	var pods corev1.PodList
 	if err := r.Reader.List(ctx, &pods, client.InNamespace(r.SandboxesNamespace), client.MatchingLabels{sandboxdLabel: "true"}); err != nil {
 		return nil, nil, err
+	}
+	if r.MacOSStoreLabel != "" {
+		var controls corev1.PodList
+		if err := r.Reader.List(ctx, &controls, client.InNamespace(r.SandboxesNamespace), client.MatchingLabels{macosSandboxRole: "control"}); err != nil {
+			return nil, nil, err
+		}
+		pods.Items = append(pods.Items, controls.Items...)
 	}
 	daemons := map[string]*corev1.Pod{}
 	for i := range pods.Items {
@@ -214,27 +228,25 @@ func (r *SandboxEncryptionRollout) fleet(ctx context.Context) ([]*corev1.Node, m
 // begin starts the next node: the healthy, unencrypted one the server finds
 // holding the least, while at least one other node stays healthy.
 func (r *SandboxEncryptionRollout) begin(ctx context.Context, logger logr.Logger, nodes []*corev1.Node, daemons map[string]*corev1.Pod) error {
-	healthy := 0
+	healthy := map[bool]int{}
 	var candidates []*corev1.Node
 	for _, node := range nodes {
 		if !encryptionNodeHealthy(node) {
 			continue
 		}
-		healthy++
-		if node.Labels[r.NodeLabel] != "true" && node.Annotations[sandboxEncryptionPhaseAnnotation] == "" && podReady(daemons[node.Name]) {
+		healthy[isDarwin(node)]++
+		if !r.optedIn(node) && node.Annotations[sandboxEncryptionPhaseAnnotation] == "" && podReady(daemons[node.Name]) {
 			candidates = append(candidates, node)
 		}
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
-	if healthy < 2 {
-		logger.Info("not starting a node: the fleet would have no other healthy sandbox node")
-		return nil
 	}
 	var best *corev1.Node
 	bestBlocking := -1
 	for _, node := range candidates {
+		// Each platform keeps another healthy node for its sandboxes.
+		if healthy[isDarwin(node)] < 2 {
+			logger.Info("not starting a node: its platform would have no other healthy sandbox node", "node", node.Name)
+			continue
+		}
 		drain, err := r.Server.EncryptionDrain(ctx, node.Name)
 		if err != nil {
 			return err
@@ -246,6 +258,9 @@ func (r *SandboxEncryptionRollout) begin(ctx context.Context, logger logr.Logger
 		if bestBlocking < 0 || len(drain.Blocking) < bestBlocking {
 			best, bestBlocking = node, len(drain.Blocking)
 		}
+	}
+	if best == nil {
+		return nil
 	}
 	logger.Info("draining sandboxes off a node to encrypt it", "node", best.Name, "holding", bestBlocking)
 	return r.setPhase(ctx, best, phaseDraining, "", map[string]*string{sandboxEncryptionMaintenance: ptrTo("true")}, nil, false)
@@ -270,12 +285,19 @@ func (r *SandboxEncryptionRollout) advance(ctx context.Context, logger logr.Logg
 		if daemon == nil {
 			return r.fail(ctx, logger, node, "drained node has no sandboxd Pod")
 		}
+		if isDarwin(node) {
+			logger.Info("host drained; opting its sandbox store in", "node", node.Name)
+			return r.setPhase(ctx, node, phaseEncrypting, "", nil, map[string]*string{r.MacOSStoreLabel: ptrTo(macOSStoreEncrypted)}, false)
+		}
 		logger.Info("node drained; cordoning it, opting it in and restarting its sandbox daemon", "node", node.Name)
 		if err := r.setPhase(ctx, node, phaseEncrypting, "", nil, map[string]*string{r.NodeLabel: ptrTo("true")}, true); err != nil {
 			return err
 		}
 		return client.IgnoreNotFound(r.Client.Delete(ctx, daemon, client.Preconditions{UID: &daemon.UID}))
 	case phaseEncrypting:
+		if isDarwin(node) {
+			return r.convertMacOS(ctx, logger, node, elapsed)
+		}
 		// A daemon created before the label was set must not count.
 		if daemon != nil && !daemon.CreationTimestamp.Time.Before(since) {
 			// The daemon exits without a template, and the installer seeded
@@ -453,6 +475,53 @@ func podReady(pod *corev1.Pod) bool {
 		}
 	}
 	return false
+}
+
+// macOSStoreEncrypted is the MacOSStoreLabel value that opts a host in, and
+// macOSStoreEncryptedLabel the label tart-kubelet advertises once its store is
+// the encrypted volume.
+const (
+	macOSStoreEncrypted      = "encrypted"
+	macOSStoreEncryptedLabel = "tuist.dev/macos-sandbox-store-encrypted"
+)
+
+func isDarwin(node *corev1.Node) bool { return node.Labels[corev1.LabelOSStable] == "darwin" }
+
+// optedIn reports whether the node already carries its platform's opt-in.
+func (r *SandboxEncryptionRollout) optedIn(node *corev1.Node) bool {
+	if isDarwin(node) {
+		return node.Labels[r.MacOSStoreLabel] == macOSStoreEncrypted
+	}
+	return node.Labels[r.NodeLabel] == "true"
+}
+
+// convertMacOS waits for an opted-in host to convert its store, which it does
+// in place once no sandbox or warm VM is left. A host waiting to convert
+// takes no new warm VMs, and the server reported its sandboxes gone, so its
+// warm Pods are unclaimed: they are deleted, as an idle runner's are.
+func (r *SandboxEncryptionRollout) convertMacOS(ctx context.Context, logger logr.Logger, node *corev1.Node, elapsed time.Duration) error {
+	if node.Labels[macOSStoreEncryptedLabel] == "true" {
+		return r.setPhase(ctx, node, phaseVerifying, "", nil, nil, false)
+	}
+	if elapsed > r.StepTimeout {
+		return r.fail(ctx, logger, node, "host did not convert its sandbox store")
+	}
+	var pods corev1.PodList
+	// The client caches the runners namespace, where warm Pods live.
+	if err := r.Client.List(ctx, &pods, client.MatchingLabels{podtemplate.MacosSandboxWarmLabel: "true"}); err != nil {
+		return err
+	}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.Spec.NodeName != node.Name || pod.DeletionTimestamp != nil {
+			continue
+		}
+		logger.Info("deleting a warm sandbox VM so the host can convert its store", "node", node.Name, "pod", pod.Name)
+		if err := client.IgnoreNotFound(r.Client.Delete(ctx, pod, client.Preconditions{UID: &pod.UID})); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func annotationTime(node *corev1.Node, key string) (time.Time, bool) {

@@ -361,7 +361,9 @@ defmodule Tuist.Sandboxes.Archives do
   listed.
   """
   def node_drain(node_name, opts \\ []) when is_binary(node_name) do
-    reclaiming = Capacity.ci_reclaim?(node_name)
+    # A macOS host's denied grant (a CI reservation, or the encryption
+    # rollout's maintenance) is its reclaim.
+    reclaiming = ci_taking?(node_name)
     if reclaiming, do: move_off_node(node_name)
 
     sandboxes =

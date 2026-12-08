@@ -277,6 +277,12 @@ cancellable and leaves the reserve intact. See
     sandboxd and template Pods and verifies the node before it moves on. It
     keeps its phase in `tuist.dev/sandbox-encryption-phase`; `failed` stops
     the whole rollout and leaves the node in maintenance for a person.
+    With `--sandbox-encryption-rollout-macos-label` it also converts the
+    macOS sandbox hosts (`sandboxes.macos.encryptedStore.rollout`): their
+    grant denies while in maintenance, and a drained host is labelled, its
+    warm sandbox Pods deleted, and it converts in place without a cordon or a
+    restart, done once it advertises `tuist.dev/macos-sandbox-store-encrypted`.
+    Each platform keeps another healthy sandbox host while one converts.
     While that node's daemon is away (restarted by the rollout, or replaced
     by a DaemonSet rollout during the drain) it is cordoned, marked
     `tuist.dev/sandbox-encryption-cordoned`: in maintenance the daemon holds

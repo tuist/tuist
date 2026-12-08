@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -360,5 +361,135 @@ func TestSandboxEncryptionRollout_HoldsRoomForAReplacedDaemon(t *testing.T) {
 	step(t, r)
 	if a = getNode(t, c, "a"); !a.Spec.Unschedulable || a.Annotations[sandboxEncryptionCordonedAnnotation] != "" {
 		t.Fatalf("a person's cordon must stay and stay unmarked, got %v", a.Annotations)
+	}
+}
+
+const macOSStoreTestLabel = "sandboxes.tuist.dev/macos-store"
+
+func darwinNode(name string) *corev1.Node {
+	n := encryptionNode(name)
+	n.Labels[corev1.LabelOSStable] = "darwin"
+	return n
+}
+
+func controlPod(name, node string, created time.Time) *corev1.Pod {
+	return readyPod(name, node, "macos-sandbox-control", map[string]string{macosSandboxRole: "control"}, created)
+}
+
+// A macOS host converts in place: it drains under maintenance without a
+// cordon, gets the store label, has its warm sandbox Pods deleted, and is done
+// once tart-kubelet advertises the encrypted store. Its control Pod and CI
+// are never touched, and Linux nodes still use their own label.
+func TestSandboxEncryptionRollout_ConvertsAMacOSHostInPlace(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	start := now.Add(-time.Hour)
+	server := &fakeDrainServer{drains: map[string]SandboxEncryptionDrain{
+		"mac-a": {ArchiveTier: true, Connected: true, Blocking: []string{"sandbox x paused"}},
+		"mac-b": {ArchiveTier: true, Connected: true, Blocking: []string{"one", "two"}},
+	}}
+	warm := readyPod("warm-a", "mac-a", "runner", map[string]string{"tuist.dev/macos-sandbox-warm": "true"}, start)
+	warm.Namespace = "tuist-runners"
+	ci := readyPod("ci-a", "mac-a", "runner", nil, start)
+	ci.Namespace = "tuist-runners"
+	r, c := newRollout(t, server, &now, darwinNode("mac-a"), darwinNode("mac-b"),
+		controlPod("control-a", "mac-a", start), controlPod("control-b", "mac-b", start), warm, ci)
+	r.MacOSStoreLabel = macOSStoreTestLabel
+
+	step(t, r)
+	a := getNode(t, c, "mac-a")
+	if a.Annotations[sandboxEncryptionPhaseAnnotation] != phaseDraining || !hasSandboxMaintenance(a) || a.Spec.Unschedulable {
+		t.Fatalf("mac-a should drain under maintenance without a cordon: %v unschedulable=%v", a.Annotations, a.Spec.Unschedulable)
+	}
+
+	server.drains["mac-a"] = SandboxEncryptionDrain{ArchiveTier: true, Connected: true, Empty: true}
+	now = now.Add(time.Minute)
+	step(t, r)
+	a = getNode(t, c, "mac-a")
+	if a.Labels[macOSStoreTestLabel] != "encrypted" || a.Labels[encryptionTestLabel] != "" || a.Spec.Unschedulable {
+		t.Fatalf("mac-a should carry only the macOS store label, uncordoned: %v", a.Labels)
+	}
+
+	now = now.Add(time.Minute)
+	step(t, r)
+	var pod corev1.Pod
+	if err := c.Get(ctx, types.NamespacedName{Namespace: "tuist-runners", Name: "warm-a"}, &pod); err == nil {
+		t.Fatal("the warm sandbox Pod should be deleted so the host can convert")
+	}
+	for _, name := range []types.NamespacedName{{Namespace: "tuist-runners", Name: "ci-a"}, {Namespace: "tuist-sandboxes", Name: "control-a"}} {
+		if err := c.Get(ctx, name, &pod); err != nil {
+			t.Fatalf("%s must be left alone: %v", name.Name, err)
+		}
+	}
+	if getNode(t, c, "mac-a").Annotations[sandboxEncryptionPhaseAnnotation] != phaseEncrypting {
+		t.Fatal("mac-a must wait for tart-kubelet to convert")
+	}
+
+	a = getNode(t, c, "mac-a")
+	a.Labels[macOSStoreEncryptedLabel] = "true"
+	if err := c.Update(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	server.drains["mac-a"] = SandboxEncryptionDrain{ArchiveTier: true, Connected: true, TemplateReady: true, Empty: true}
+	now = now.Add(time.Minute)
+	step(t, r)
+	now = now.Add(time.Minute)
+	step(t, r)
+	a = getNode(t, c, "mac-a")
+	if a.Annotations[sandboxEncryptionPhaseAnnotation] != phaseDone || hasSandboxMaintenance(a) {
+		t.Fatalf("mac-a should be done and out of maintenance: %v", a.Annotations)
+	}
+}
+
+// Without the macOS label the rollout leaves macOS hosts alone, and a single
+// macOS host is not drained even when the Linux fleet has room.
+func TestSandboxEncryptionRollout_MacOSNeedsItsLabelAndAnotherHost(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	start := now.Add(-time.Hour)
+	objs := []client.Object{darwinNode("mac-a"), darwinNode("mac-b"), controlPod("control-a", "mac-a", start), controlPod("control-b", "mac-b", start)}
+	r, c := newRollout(t, &fakeDrainServer{}, &now, objs...)
+	step(t, r)
+	for _, n := range []string{"mac-a", "mac-b"} {
+		if getNode(t, c, n).Annotations[sandboxEncryptionPhaseAnnotation] != "" {
+			t.Fatalf("%s was started without the macOS label", n)
+		}
+	}
+
+	lone := []client.Object{darwinNode("mac-a"), controlPod("control-a", "mac-a", start),
+		encryptionNode("x"), encryptionNode("y"), daemonPod("sandboxd-x", "x", start), daemonPod("sandboxd-y", "y", start)}
+	x := lone[2].(*corev1.Node)
+	x.Labels[encryptionTestLabel] = "true"
+	y := lone[3].(*corev1.Node)
+	y.Labels[encryptionTestLabel] = "true"
+	r, c = newRollout(t, &fakeDrainServer{}, &now, lone...)
+	r.MacOSStoreLabel = macOSStoreTestLabel
+	step(t, r)
+	if getNode(t, c, "mac-a").Annotations[sandboxEncryptionPhaseAnnotation] != "" {
+		t.Fatal("the only macOS host was drained")
+	}
+}
+
+// A macOS host in sandbox maintenance gets a denied grant, so the server
+// places nothing there and moves its paused sandboxes off.
+func TestMacosGrantDeniedUnderSandboxMaintenance(t *testing.T) {
+	node := linuxNodeWithResources("mac", "", 16, 48*1024)
+	node.Labels = map[string]string{macosFleetLabel: "rack", corev1.LabelOSStable: macosNodeOSDarwin}
+	control := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "control", Namespace: "tuist-sandboxes"}, Spec: corev1.PodSpec{NodeName: "mac"}}
+	fleet := &fleetAllocation{members: map[string]fleetMember{}}
+	allowed := func() bool {
+		var grant struct {
+			Allow bool `json:"allow"`
+		}
+		if err := json.Unmarshal([]byte(macosGrant(node, control, nil, fleet, time.Now())), &grant); err != nil {
+			t.Fatal(err)
+		}
+		return grant.Allow
+	}
+	if !allowed() {
+		t.Fatal("a healthy host should be allowed")
+	}
+	node.Annotations = map[string]string{sandboxEncryptionMaintenance: "true"}
+	if allowed() {
+		t.Fatal("a host in sandbox maintenance must be denied")
 	}
 }

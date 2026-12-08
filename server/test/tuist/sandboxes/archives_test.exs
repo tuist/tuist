@@ -1860,6 +1860,21 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       end)
     end
 
+    test "the encryption drain gives up a macOS host's disk copies only while its grant is denied", %{account: account} do
+      stub(Nodes, :call, fn "mac-a", "delete_disks", _args, _opts -> {:ok, %{}} end)
+      archived = disk_snapshot_fixture(account: account, archived_at: DateTime.utc_now(), node_name: "mac-a")
+
+      connect([mac("mac-a")])
+      assert %{reclaiming: false, empty: false} = Archives.encryption_drain("mac-a")
+      assert Repo.reload!(archived).node_name == "mac-a"
+
+      # The encryption rollout's maintenance denies the grant.
+      connect([mac("mac-a", allow: false)])
+      assert %{reclaiming: true} = Archives.encryption_drain("mac-a")
+      assert Repo.reload!(archived).node_name == nil
+      assert %{reclaiming: true, empty: true} = Archives.encryption_drain("mac-a")
+    end
+
     defp evicted(account, node, opts \\ []) do
       [
         account: account,

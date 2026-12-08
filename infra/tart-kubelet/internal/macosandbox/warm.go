@@ -53,9 +53,11 @@ func WarmHostLabelFor(memoryMB int) string {
 // for hours on "sandbox disk reserve", and no host kept a warm VM meanwhile.
 func (s *Service) WarmHostLabels(ctx context.Context) (map[string]string, error) {
 	s.mu.Lock()
-	m, ready := s.manager, s.ready
+	m, ready, converting := s.manager, s.ready, s.converting
 	s.mu.Unlock()
-	if m == nil || !ready {
+	// A host waiting to convert its store takes no new warm VMs: the
+	// conversion waits for the ones it has to go.
+	if m == nil || !ready || converting {
 		return map[string]string{}, nil
 	}
 	runtime, ok := m.Runtime.(*TartRuntime)

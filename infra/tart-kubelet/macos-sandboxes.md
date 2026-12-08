@@ -487,8 +487,20 @@ server releases the key, and deleting the key's row erases the store.
   store, and sandbox Pods keep their capacity in the scheduler. A host that
   cannot read its Node stays closed, as recovery does.
 
-To enable a host: archive or delete its sandboxes and disk snapshots, label its
-Node, and restart tart-kubelet on it. The label only converts: a host with the
+- A running plain host checks its Node every 10 s. Once labelled, it takes no
+  new warm VMs (it stops advertising `tuist.dev/macos-sandbox-warm-host*`), and
+  once no sandbox, warm VM or disk snapshot is left it stops the sandbox
+  service alone, converts and starts it again. CI VMs and tart-kubelet keep
+  running. A converted host advertises `tuist.dev/macos-sandbox-store-encrypted=true`.
+
+The runners-controller's sandbox encryption rollout converts hosts one at a
+time (`sandboxes.macos.encryptedStore.rollout`, with
+`sandboxes.encryptedData.rollout`): `tuist.dev/sandbox-maintenance` denies the
+host's grant, so the server archives its sandboxes while CI keeps the host;
+once the server's encryption drain reports it empty the controller labels it,
+deletes its warm sandbox Pods and waits for the advertised label. To enable a
+host by hand: archive or delete its sandboxes and disk snapshots and label its
+Node. The label only converts: a host with the
 volume keeps unlocking it without the label, since starting plain would hide its
 sandboxes under an empty store. Going back means draining the host and deleting
 the volume (`diskutil apfs deleteVolume TuistSandboxes`).

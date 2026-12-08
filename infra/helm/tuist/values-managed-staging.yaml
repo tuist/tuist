@@ -1151,11 +1151,13 @@ sandboxes:
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
       tag: sha-327d6c82fb10
-  # Qualifying the encrypted macOS sandbox store: only the lent rack host
-  # labelled sandboxes.tuist.dev/macos-store=encrypted converts.
+  # Qualifying the encrypted macOS sandbox store and its rollout, which
+  # converts the lent rack hosts one at a time.
   macos:
     encryptedStore:
       enabled: true
+      rollout:
+        enabled: true
   # Qualifying sandbox encryption at rest on the one runners-linux node. The
   # volume is a sparse file on /data, which remote execution and CI share, so
   # /data counts only what sandboxes hold, up to diskGiB.
