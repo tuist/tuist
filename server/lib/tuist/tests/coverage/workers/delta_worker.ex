@@ -8,8 +8,10 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
   One pending job per commit: a request while one waits is folded into it.
   A request while one runs gets a job of its own, since what the running
   one read may predate it; uniqueness never reaches executing jobs, which is
-  how `CommitWorker` once lost reports. A project's writes take turns, each
-  waiting for the project's lock, on a queue of their own so a burst for one
+  how `CommitWorker` once lost reports. A project's writes take turns through
+  the project's lease (`Deltas.with_project_lock/3`): a write that finds it
+  held snoozes rather than wait holding a connection. They run on a queue
+  of their own so a burst for one
   project (a rebuild of its refs) holds none of the `:default` queue's slots.
   A write whose chain still has a write pending below it comes back after
   that one.
@@ -26,6 +28,7 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
 
   @delay_seconds 10
   @unavailable_attempts 3
+  @busy_snooze_seconds 5
 
   def enqueue(project_id, sha) do
     %{project_id: project_id, git_commit_sha: sha}
@@ -41,6 +44,11 @@ defmodule Tuist.Tests.Coverage.Workers.DeltaWorker do
 
       project ->
         case Deltas.with_project_lock(project_id, fn -> Deltas.write(project, sha) end) do
+          # Another write of the project holds its lease; this one comes
+          # back rather than wait holding a connection.
+          :busy ->
+            {:snooze, @busy_snooze_seconds}
+
           # Another write below goes first; this one comes back after it.
           :deferred ->
             enqueue(project_id, sha)

@@ -48,6 +48,7 @@ defmodule Tuist.Tests.Coverage.Deltas do
   alias Tuist.GitHistory
   alias Tuist.GitHistory.Ref
   alias Tuist.IngestRepo
+  alias Tuist.Leases
   alias Tuist.Projects
   alias Tuist.Projects.Project
   alias Tuist.Repo
@@ -81,18 +82,14 @@ defmodule Tuist.Tests.Coverage.Deltas do
 
   defp place(_summary), do: nil
 
-  @doc "Runs `fun` holding the project's delta lock, once any other write of the project's finished."
-  def with_project_lock(project_id, fun) do
-    {:ok, result} =
-      Repo.transaction(
-        fn ->
-          Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["coverage_deltas:#{project_id}"])
-          fun.()
-        end,
-        timeout: to_timeout(minute: 5)
-      )
-
-    result
+  @doc """
+  Runs `fun` holding the project's delta lease (`Tuist.Leases`), so one
+  write of the project runs at a time across nodes. No transaction or
+  connection is held while it runs. Returns `:busy` when another write holds
+  the lease past `:wait` milliseconds (0, the default, tries once).
+  """
+  def with_project_lock(project_id, fun, opts \\ []) do
+    Leases.with_lease("coverage_deltas:#{project_id}", fn _holder -> fun.() end, wait: Keyword.get(opts, :wait, 0))
   end
 
   @doc """
@@ -983,10 +980,13 @@ defmodule Tuist.Tests.Coverage.Deltas do
 
     {counts, written} =
       Enum.reduce(commits, {%{written: 0, unavailable: 0}, []}, fn commit, {counts, written} ->
-        case with_project_lock(project.id, fn -> write(project, commit.sha, cascade: false) end) do
+        case with_project_lock(project.id, fn -> write(project, commit.sha, cascade: false) end,
+               wait: to_timeout(minute: 5)
+             ) do
           {:ok, _rows} -> {Map.update!(counts, :written, &(&1 + 1)), [commit | written]}
           :unavailable -> {Map.update!(counts, :unavailable, &(&1 + 1)), written}
           :skipped -> {counts, written}
+          :busy -> {Map.update(counts, :busy, 1, &(&1 + 1)), written}
         end
       end)
 

@@ -575,25 +575,32 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     assert new_version == version + 2
   end
 
-  test "a fold that keeps losing the race folds under the commit's lock", %{project: project, account: account} do
+  test "a fold that keeps losing the race publishes nothing and is folded again later", %{
+    project: project,
+    account: account
+  } do
     CoverageFixtures.run_with_coverage(project, account, [file("Sources/A.swift", [1, 0])])
     %{version: version} = Commits.summary(project.id, "abc123")
 
-    # Every optimistic attempt sees the row move under it.
+    # Every attempt sees the row move under it.
     stub(Reported, :compute, fn project, sha, opts ->
-      if !Repo.in_transaction?() do
-        Repo.update_all(
-          from(c in CoverageCommit, where: c.project_id == ^project.id and c.git_commit_sha == ^sha),
-          inc: [version: 1],
-          set: [complete: true, completeness: "signal"]
-        )
-      end
+      Repo.update_all(
+        from(c in CoverageCommit, where: c.project_id == ^project.id and c.git_commit_sha == ^sha),
+        inc: [version: 1],
+        set: [complete: true, completeness: "signal"]
+      )
 
       Mimic.call_original(Reported, :compute, [project, sha, opts])
     end)
 
+    assert Commits.recompute(project, "abc123") == :wait
+    assert %{version: moved} = Commits.summary(project.id, "abc123")
+    assert moved == version + 3
+
+    # Once nothing races it, the next fold publishes over what the others wrote.
+    stub(Reported, :compute, fn project, sha, opts -> Mimic.call_original(Reported, :compute, [project, sha, opts]) end)
     assert %{complete: true, version: new_version} = Commits.recompute(project, "abc123")
-    assert new_version == version + 3
+    assert new_version == moved + 1
   end
 
   test "counts the source files of the commit's listing that no run measured", %{project: project, account: account} do

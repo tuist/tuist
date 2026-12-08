@@ -161,11 +161,13 @@ defmodule Tuist.Tests.Coverage.Commits do
   # commit at once (the completion signal and a run's scheduled fold, on any
   # node) would each write what they read, and the later one wins: the
   # signal's `complete` was lost exactly that way. The fold runs outside any
-  # transaction, and its write, under the commit's lock, goes through only
-  # when the row is still the version it read; otherwise it folds again over
-  # what the other one wrote. Past the last attempt it folds under the lock,
-  # so it always ends up reading what the previous write left.
-  defp fold_and_publish(project, sha, opts, attempts) when attempts > 1 do
+  # transaction, and its write is conditional: it goes through only while
+  # the row is still the version the fold read (or still absent), checked
+  # by the write itself, so no lock is taken; otherwise it folds again over
+  # what the other one wrote. A fold that loses every attempt publishes
+  # nothing and returns `:wait`: its caller comes back later (`CommitWorker`
+  # snoozes, the completion signal keeps the signal for the next fold).
+  defp fold_and_publish(project, sha, opts, attempts) when attempts > 0 do
     previous = summary(project.id, sha)
 
     with {row, runs} <- gated_fold(project, sha, previous, opts) do
@@ -176,25 +178,13 @@ defmodule Tuist.Tests.Coverage.Commits do
     end
   end
 
-  defp fold_and_publish(project, sha, opts, _attempts) do
-    with_commit_lock(
-      project,
-      sha,
-      fn ->
-        with {row, runs} <- gated_fold(project, sha, summary(project.id, sha), opts),
-             do: {write(project, sha, row, opts), runs}
-      end,
-      timeout: to_timeout(minute: 5)
-    )
-  end
+  defp fold_and_publish(_project, _sha, _opts, _attempts), do: :wait
 
   defp publish_unless_changed(project, sha, version, row, opts) do
-    if is_nil(row) and not Keyword.get(opts, :complete, false) do
-      nil
-    else
-      with_commit_lock(project, sha, fn ->
-        if published_version(project.id, sha) == version, do: write(project, sha, row, opts), else: :changed
-      end)
+    cond do
+      is_nil(row) and not Keyword.get(opts, :complete, false) -> nil
+      is_nil(row) -> write(project, sha, nil, opts)
+      true -> publish(row, version)
     end
   end
 
@@ -213,29 +203,8 @@ defmodule Tuist.Tests.Coverage.Commits do
     nil
   end
 
-  defp write(_project, _sha, row, _opts), do: publish(row)
-
   defp pending_completion(project_id, sha),
     do: from(c in @pending_completions, where: c.project_id == ^project_id and c.git_commit_sha == ^sha)
-
-  defp with_commit_lock(project, sha, fun, opts \\ []) do
-    {:ok, result} =
-      Repo.transaction(
-        fn ->
-          Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["coverage_commit:#{project.id}:#{sha}"])
-          fun.()
-        end,
-        opts
-      )
-
-    result
-  end
-
-  defp published_version(project_id, sha) do
-    Repo.one(
-      from(c in CoverageCommit, where: c.project_id == ^project_id and c.git_commit_sha == ^sha, select: c.version)
-    )
-  end
 
   # The refs the commit's runs reported move to it: a pull request's under
   # `pull/<number>`, a push's under its branch, each forking from the default
@@ -512,30 +481,71 @@ defmodule Tuist.Tests.Coverage.Commits do
   defp utc(%NaiveDateTime{} = at), do: DateTime.from_naive!(at, "Etc/UTC")
   defp utc(%DateTime{} = at), do: at
 
-  # Under the commit's lock, so a signal kept for it is applied exactly once.
-  # An exact figure's carry plan is stored under the version it publishes,
-  # which a file's page reads instead of folding the commit again
-  # (`Reported.file/4`).
-  defp publish(row) do
+  # Writes the row only while the published one is still `expected` (the
+  # version the fold read, nil when there was none), returning `:changed`
+  # otherwise. The check and the write share one short transaction: a first
+  # publish inserts or finds the row taken, a later one holds the row's own
+  # lock (`FOR UPDATE`) only between reading its version and replacing it, a
+  # few milliseconds, never over a fold. The pending signal it applies is
+  # deleted in the same transaction, so it is applied exactly once. An exact
+  # figure's carry plan is stored under the version it publishes, which a
+  # file's page reads instead of folding the commit again
+  # (`Reported.file/4`), once the row committed: a page that finds no plan
+  # for the version computes the file instead.
+  defp publish(row, expected) do
     {carry, row} = Map.pop(row, :carry)
     now = DateTime.truncate(DateTime.utc_now(), :second)
     row = Map.merge(row, %{inserted_at: now, updated_at: now})
 
-    row =
-      case Repo.delete_all(pending_completion(row.project_id, row.git_commit_sha)) do
-        {0, _} -> row
-        _ -> %{row | complete: true, completeness: "signal"}
-      end
+    transaction =
+      Repo.transaction(fn ->
+        row =
+          case Repo.delete_all(pending_completion(row.project_id, row.git_commit_sha)) do
+            {0, _} -> row
+            _ -> %{row | complete: true, completeness: "signal"}
+          end
 
-    Repo.insert_all(CoverageCommit, [row],
-      on_conflict: {:replace_all_except, [:project_id, :git_commit_sha, :inserted_at]},
-      conflict_target: [:project_id, :git_commit_sha]
-    )
+        if publish_row(row, expected) == 1, do: row, else: Repo.rollback(:changed)
+      end)
 
-    if carry && row.reported_kind == "reported",
-      do: Reported.store_carry(row.project_id, row.git_commit_sha, row.version, carry)
+    case transaction do
+      {:ok, written} ->
+        if carry && written.reported_kind == "reported",
+          do: Reported.store_carry(written.project_id, written.git_commit_sha, written.version, carry)
 
-    summary(row.project_id, row.git_commit_sha)
+        summary(written.project_id, written.git_commit_sha)
+
+      {:error, :changed} ->
+        :changed
+    end
+  end
+
+  defp publish_row(row, nil) do
+    {count, _} = Repo.insert_all(CoverageCommit, [row], on_conflict: :nothing)
+    count
+  end
+
+  defp publish_row(row, expected) do
+    current =
+      Repo.one(
+        from(c in CoverageCommit,
+          where: c.project_id == ^row.project_id and c.git_commit_sha == ^row.git_commit_sha,
+          lock: "FOR UPDATE",
+          select: c.version
+        )
+      )
+
+    if current == expected do
+      {count, _} =
+        Repo.insert_all(CoverageCommit, [row],
+          on_conflict: {:replace_all_except, [:project_id, :git_commit_sha, :inserted_at]},
+          conflict_target: [:project_id, :git_commit_sha]
+        )
+
+      count
+    else
+      0
+    end
   end
 
   defp base_row(project, sha, nil, reported, opts),
@@ -593,7 +603,7 @@ defmodule Tuist.Tests.Coverage.Commits do
       summary
     else
       :wait ->
-        with_commit_lock(project, sha, fn -> write(project, sha, nil, complete: true) end)
+        write(project, sha, nil, complete: true)
         CommitWorker.enqueue(project.id, sha)
         nil
     end

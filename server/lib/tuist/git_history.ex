@@ -52,6 +52,7 @@ defmodule Tuist.GitHistory do
   alias Tuist.GitHistory.FileChanges
   alias Tuist.GitHistory.Ref
   alias Tuist.GitHistory.Repository
+  alias Tuist.Leases
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.Tests.Coverage.Deltas
@@ -741,9 +742,9 @@ defmodule Tuist.GitHistory do
     observed_at = opts |> Keyword.get(:observed_at) |> utc_usec()
 
     {:ok, :ok} =
-      Repo.transaction(
+      refs_transaction(
+        repository_id,
         fn ->
-          lock_refs(repository_id)
           parent_id = parent && upsert_ref(repository_id, parent).id
           ref = upsert_ref(repository_id, name, parent_id)
 
@@ -796,9 +797,9 @@ defmodule Tuist.GitHistory do
   """
   def rebuild_refs(repository_id, opts \\ []) do
     {:ok, result} =
-      Repo.transaction(
+      refs_transaction(
+        repository_id,
         fn ->
-          lock_refs(repository_id)
           via = merge_followed(repository_id)
 
           Repo.update_all(from(c in Commit, where: c.repository_id == ^repository_id and not is_nil(c.ref_id)),
@@ -879,36 +880,79 @@ defmodule Tuist.GitHistory do
     Enum.group_by(rows, fn [ref_id, _sha] -> ref_id end, fn [_ref_id, sha] -> sha end)
   end
 
-  defp lock_refs(repository_id),
-    do: Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["git_refs:#{repository_id}"])
+  @refs_lease_ttl to_timeout(second: 15)
 
-  defp try_lock_refs(repository_id) do
-    %{rows: [[locked]]} =
-      Repo.query!("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))", ["git_refs:#{repository_id}"])
+  # Runs `fun` in a transaction holding the repository's ref lease
+  # (`Tuist.Leases`, key `git_refs:<id>`), returning what `Repo.transaction/2`
+  # returns. The lease is taken before the transaction opens and released
+  # after it ends, so a writer waiting for another (polling, up to
+  # `:timeout`) holds no transaction or connection, and a holder that dies
+  # leaves a lease that expires rather than a lock. The work keeps its own
+  # transaction: positions, rows and listing markers still commit together.
+  #
+  # The lease's last renewal is the transaction's last statement: a holder
+  # that lost its lease (it ran past the lease's time without renewing, and
+  # another took it) raises there and rolls back instead of committing over
+  # the new holder's moves. With `wait: false` it returns `{:error, :busy}`
+  # at once when another holds the lease; waiting past `:timeout` raises.
+  #
+  # A holder that takes the lock again (a ref move syncing coverage) joins
+  # its own transaction. The lock must be the outermost transaction: released
+  # before an outer one commits, it would let another writer interleave.
+  defp refs_transaction(repository_id, fun, opts) do
+    timeout = Keyword.fetch!(opts, :timeout)
+    held = {__MODULE__, :refs_lease, repository_id}
 
-    locked
+    if Process.get(held) do
+      Repo.transaction(fun, timeout: timeout)
+    else
+      if Repo.in_transaction?(),
+        do: raise(ArgumentError, "the ref lock of repository #{repository_id} must not be taken inside a transaction")
+
+      key = "git_refs:#{repository_id}"
+      wait? = Keyword.get(opts, :wait, true)
+
+      key
+      |> Leases.with_lease(
+        fn holder ->
+          Process.put(held, holder)
+
+          try do
+            Repo.transaction(
+              fn ->
+                result = fun.()
+
+                if Leases.renew(key, holder, @refs_lease_ttl) == :lost,
+                  do: raise("The ref lease of repository #{repository_id} was lost before its work committed")
+
+                result
+              end,
+              timeout: timeout
+            )
+          after
+            Process.delete(held)
+          end
+        end,
+        ttl: @refs_lease_ttl,
+        wait: if(wait?, do: timeout, else: 0)
+      )
+      |> case do
+        :busy when wait? -> raise "Timed out waiting for the ref lease of repository #{repository_id}"
+        :busy -> {:error, :busy}
+        result -> result
+      end
+    end
   end
 
   @doc """
   Runs `fun` holding the repository's ref lock, so no commit changes place
-  meanwhile. With `wait: false` it returns `:busy` at once when another
-  holds the lock. A `Repo.rollback/1` in `fun` returns its value.
+  meanwhile, in a transaction of its own. With `wait: false` it returns
+  `:busy` at once when another holds the lock. A `Repo.rollback/1` in `fun`
+  returns its value. The lock is a lease (`refs_transaction/3`): waiting for
+  it holds no connection.
   """
   def with_refs_lock(repository_id, fun, opts \\ []) do
-    result =
-      Repo.transaction(
-        fn ->
-          if Keyword.get(opts, :wait, true) do
-            lock_refs(repository_id)
-            fun.()
-          else
-            if try_lock_refs(repository_id), do: fun.(), else: Repo.rollback(:busy)
-          end
-        end,
-        timeout: to_timeout(minute: 5)
-      )
-
-    case result do
+    case refs_transaction(repository_id, fun, Keyword.put(opts, :timeout, to_timeout(minute: 5))) do
       {:ok, result} -> result
       {:error, reason} -> reason
     end
@@ -1444,10 +1488,7 @@ defmodule Tuist.GitHistory do
   """
   def sync_coverage_places(repository_id, shas) do
     {:ok, _result} =
-      Repo.transaction(fn ->
-        lock_refs(repository_id)
-        sync_coverage(repository_id, shas)
-      end)
+      refs_transaction(repository_id, fn -> sync_coverage(repository_id, shas) end, timeout: to_timeout(minute: 1))
 
     :ok
   end

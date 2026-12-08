@@ -2,6 +2,7 @@ defmodule Tuist.GitHistoryTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
   alias Tuist.GitHistory
+  alias Tuist.Leases
   alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Tests.CoverageCommit
@@ -732,6 +733,40 @@ defmodule Tuist.GitHistoryTest do
 
       GitHistory.advance_ref(repository, "detached:d", "main", "d")
       assert GitHistory.ref(repository, "detached:d") == nil
+    end
+
+    test "the ref lock is a lease: busy without waiting, fenced at commit, joined when nested", %{
+      repository: repository
+    } do
+      seed(repository)
+      key = "git_refs:#{repository}"
+
+      # Another holder: `wait: false` answers at once and runs nothing.
+      {:ok, other} = Leases.acquire(key)
+      assert GitHistory.with_refs_lock(repository, fn -> flunk("ran while busy") end, wait: false) == :busy
+      :ok = Leases.release(key, other)
+
+      # A holder whose lease was taken over while it worked rolls back.
+      assert_raise RuntimeError, ~r/lost before its work committed/, fn ->
+        GitHistory.with_refs_lock(repository, fn ->
+          GitHistory.advance_ref(repository, "main", nil, "d")
+          Repo.update_all(from(l in "leases", where: l.key == ^key), set: [holder: Ecto.UUID.bingenerate()])
+        end)
+      end
+
+      assert GitHistory.ref(repository, "main") == nil
+      Repo.delete_all(from(l in "leases", where: l.key == ^key))
+
+      # Nested in the same process it joins the holder's transaction, which
+      # releases the lease once it committed; inside any other transaction
+      # it refuses.
+      assert GitHistory.with_refs_lock(repository, fn -> GitHistory.advance_ref(repository, "main", nil, "d") end) == :ok
+      assert owned(repository, "main") == [{"a", 1}, {"b", 2}, {"c", 3}, {"d", 4}]
+      assert {:ok, _} = Leases.acquire(key)
+
+      assert_raise ArgumentError, fn ->
+        Repo.transaction(fn -> GitHistory.sync_coverage_places(repository + 1, []) end)
+      end
     end
 
     test "leave a commit whose first parents reach no ref undetached", %{repository: repository} do

@@ -44,8 +44,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   """
   alias Tuist.GitHistory
   alias Tuist.IngestRepo
+  alias Tuist.Leases
   alias Tuist.Projects.Project
-  alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Checkout
   alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
@@ -315,11 +315,16 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   # deduplicates while waiting for the original part's quorum. Running the
   # numbering again instead could find the rows on the replica that took
   # them, insert nothing, and release the lock with the quorum unconfirmed.
+  #
+  # The writers take turns through the project's lease (`Tuist.Leases`),
+  # which holds no transaction or connection over the ClickHouse work and is
+  # renewed while the quorum retries run. A writer waits for it as long as
+  # one numbering may take, then fails, and its fold is retried.
   defp numbering(project_id, params, table, columns, types, select_sql) do
-    {:ok, _} =
-      Repo.transaction(
-        fn ->
-          Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["test_impact_line_paths:#{project_id}"])
+    result =
+      Leases.with_lease(
+        "test_impact_line_paths:#{project_id}",
+        fn _holder ->
           %{rows: rows} = query!(select_sql, params, timeout: @write_timeout)
 
           if rows != [] do
@@ -333,9 +338,14 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
 
             insert_rows!("INSERT INTO #{table} (project_id, epoch, #{Enum.join(columns, ", ")}, expires_at)", body)
           end
+
+          :ok
         end,
-        timeout: (@quorum_attempts + 1) * @write_timeout
+        wait: (@quorum_attempts + 1) * @write_timeout
       )
+
+    if result == :busy, do: raise("Timed out waiting for the test evidence line numbering of project #{project_id}")
+    :ok
   end
 
   defp insert_rows!(sql, body, attempt \\ 1) do
