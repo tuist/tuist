@@ -2697,6 +2697,22 @@ jobs:
           lines="$("$plan" "$RUNNER_TEMP/runnerpools-before.json" "$RUNNER_TEMP/runnerpools-after.json" "$RUNNER_TEMP/nodes.json" "$RUNNER_TEMP/bundles.json")"
           echo "Lines to probe: $lines"
           echo "macos_line_probes=$lines" >> "$GITHUB_OUTPUT"
+      - name: Wait for the moved lines to roll
+        # The probes run from a workflow without cluster access, so this job
+        # holds them until no idle runner of a moved line still runs the old
+        # image; otherwise a probe can take one and fail on an image the
+        # deploy already replaced. Bounded and reports only; it holds the
+        # production lock while it waits.
+        if: steps.line-probes.outputs.macos_line_probes != '' && steps.line-probes.outputs.macos_line_probes != '[]'
+        continue-on-error: true
+        env:
+          LINES: ${{ steps.line-probes.outputs.macos_line_probes }}
+          ROLL_WAIT_SECONDS: 900
+        run: |
+          set -euo pipefail
+          wait=.github/scripts/runner-image-line-roll-wait.sh
+          [ -x "$wait" ] || exit 0
+          "$wait" "$LINES"
       - name: Diagnostics on failure
         # `--atomic` rolls back the release on timeout, so `helm history` and
         # most cluster state reflect the rolled-back revision rather than the
