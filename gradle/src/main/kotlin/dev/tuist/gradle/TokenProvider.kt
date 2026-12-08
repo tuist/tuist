@@ -4,6 +4,7 @@ import dev.tuist.gradle.services.RefreshAuthTokenService
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.URI
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -14,17 +15,23 @@ open class TokenProvider(
     internal val envProvider: (String) -> String? = { System.getenv(it) },
     internal val tokenCacheFactory: (URI) -> CachedValueStore<String> = { url ->
         CachedValueStore(lockFilePath = credentialStore.refreshLockFile(url))
-    }
+    },
+    internal val oidcTokenExchanger: OIDCTokenExchanger = OIDCTokenExchanger(envProvider = envProvider)
 ) {
     /** Convenience constructor: wires an internal [RefreshAuthTokenService] from the given [httpClients]. */
     constructor(serverURL: URI, httpClients: TuistHttpClients) : this(
         serverURL = serverURL,
-        refreshAuthTokenService = RefreshAuthTokenService(httpClients)
+        refreshAuthTokenService = RefreshAuthTokenService(httpClients),
+        oidcTokenExchanger = OIDCTokenExchanger(httpClients)
     )
 
     private val tokenCache: CachedValueStore<String> by lazy {
         tokenCacheFactory(serverURL)
     }
+
+    // In memory only, without the cross-process lock: an exchanged token is never written to the
+    // shared credentials file, which a runner that outlives the job would hand to the next one.
+    private val exchangedTokenCache = CachedValueStore<String>()
 
     /**
      * @param deadlineNanos a [System.nanoTime] by which to have a token, covering the wait for a
@@ -37,24 +44,46 @@ open class TokenProvider(
         if (!envToken.isNullOrBlank()) return envToken
 
         return try {
-            // Only a refresh takes the cross-process lock. Its flock goes through JNA, which runs
-            // `ldconfig -p` the first time it loads on Linux, and Gradle refuses to store the
-            // configuration cache after a process starts while it configures, as build cache
-            // lookups for compiled build scripts do.
-            val token = tokenCache.getValue(
-                forceRefresh,
-                deadlineNanos,
-                current = { if (forceRefresh) null else validStoredToken() }
-            ) { resolveToken(deadlineNanos) }
-            if (token.isBlank()) throw NotAuthenticatedException(serverURL)
-            token
+            // A forced refresh would take the refresh lock (and load JNA) before finding no credentials.
+            if (forceRefresh && credentialStore.readValidated(serverURL) == null && oidcTokenExchanger.hasWorkloadIdentity()) {
+                return exchangedToken(forceRefresh = true, deadlineNanos)
+            }
+            try {
+                // Only a refresh takes the cross-process lock. Its flock goes through JNA, which runs
+                // `ldconfig -p` the first time it loads on Linux, and Gradle refuses to store the
+                // configuration cache after a process starts while it configures, as build cache
+                // lookups for compiled build scripts do.
+                val token = tokenCache.getValue(
+                    forceRefresh,
+                    deadlineNanos,
+                    current = { if (forceRefresh) null else validStoredToken() }
+                ) { resolveToken(deadlineNanos) }
+                if (token.isBlank()) throw NotAuthenticatedException(serverURL)
+                token
+            } catch (e: Exception) {
+                // No stored credentials, or a stored session that expired without a refresh token or
+                // whose refresh the server refused: a CI identity signs in instead, as in the CLI and
+                // tuist_ex. Corrupt or rejected credentials fail with another error and are never
+                // replaced. The identity's variables change on every CI job and are read only here,
+                // so they never become configuration inputs of a build signed in another way.
+                val notAuthenticated = e is NotAuthenticatedException ||
+                    (e is ExecutionException && e.cause is NotAuthenticatedException)
+                if (!notAuthenticated || !oidcTokenExchanger.hasWorkloadIdentity()) throw e
+                exchangedToken(forceRefresh, deadlineNanos)
+            }
         } catch (e: TimeoutException) {
             throw InterruptedIOException("Timed out acquiring a Tuist token").apply { initCause(e) }
         }
     }
 
+    private fun exchangedToken(forceRefresh: Boolean, deadlineNanos: Long?): String =
+        exchangedTokenCache.getValue(forceRefresh, deadlineNanos) { oidcTokenExchanger.exchange(serverURL, deadlineNanos) }
+
+    /** `null` only when no credential of any kind is present; a supplied CI identity must authenticate or fail. */
     open fun getOptionalToken(forceRefresh: Boolean = false): String? {
-        if (envProvider("TUIST_TOKEN") == null && credentialStore.readValidated(serverURL) == null) return null
+        if (envProvider("TUIST_TOKEN") == null && credentialStore.readValidated(serverURL) == null &&
+            !oidcTokenExchanger.hasWorkloadIdentity()
+        ) return null
         return getToken(forceRefresh)
     }
 

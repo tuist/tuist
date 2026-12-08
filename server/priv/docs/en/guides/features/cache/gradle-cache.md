@@ -43,7 +43,7 @@ With this setup, local builds benefit from cached artifacts without uploading, w
 
 ## Continuous integration {#continuous-integration}
 
-For CI environments, authenticate using one of the methods in the <.localized_link href="/guides/server/authentication#continuous-integration">Authentication guide</.localized_link>.
+For CI environments, authenticate using one of the methods in the <.localized_link href="/guides/server/authentication#continuous-integration">Authentication guide</.localized_link>. On GitHub Actions, CircleCI, and Bitrise, the plugin exchanges the CI provider's OIDC token itself, so `permissions: id-token: write` on GitHub Actions is enough and no `TUIST_TOKEN` secret or Tuist CLI is needed. See <.localized_link href="/guides/install-gradle-plugin#authenticate">Authenticate your team and continuous integration</.localized_link> for an example workflow.
 See the <.localized_link href="/guides/integrations/continuous-integration">Continuous Integration guide</.localized_link> for provider-specific CI examples.
 
 ### Disabling the local build cache {#disabling-the-local-build-cache}
