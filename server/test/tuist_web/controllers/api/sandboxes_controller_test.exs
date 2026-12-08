@@ -1280,6 +1280,42 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert activation_events(sandbox.id) == [{account.id, "api"}]
     end
 
+    test "a start that waits answers a short command's output and exit, and a long one's offsets", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      path = ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands"
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      # Output can arrive before the exit: the start reads again until the command ended.
+      expect(Nodes, :call, guest_read("running - 6 0 -", "hello\n"))
+      expect(Nodes, :call, guest_read("exited 3 12 0 -", "world\n"))
+
+      assert %{
+               "status" => "exited",
+               "exit_code" => 3,
+               "stdout" => "hello\nworld\n",
+               "stdout_offset" => 12,
+               "stderr_offset" => 0,
+               "complete" => true
+             } = conn |> post(path, %{command: "true", wait_seconds: 5}) |> json_response(:accepted)
+
+      # A command that is still running past the wait answers what it printed and where to continue.
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      expect(Nodes, :call, guest_read("running - 4 0 -", "abc\n"))
+      # The guest's read waits out the second before it answers nothing new.
+      expect(Nodes, :call, fn node, op, args, opts ->
+        Process.sleep(1_000)
+        guest_read("running - 4 0 -", "").(node, op, args, opts)
+      end)
+
+      assert %{"status" => "running", "stdout" => "abc\n", "stdout_offset" => 4, "complete" => false} =
+               conn |> post(path, %{command: "sleep 60", wait_seconds: 1}) |> json_response(:accepted)
+
+      # Without a wait, the start answers at once without reading.
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      refute conn |> post(path, %{command: "true"}) |> json_response(:accepted) |> Map.has_key?("stdout")
+    end
+
     test "failed API commands and successful internal commands do not count as activation", %{
       conn: conn,
       account: account

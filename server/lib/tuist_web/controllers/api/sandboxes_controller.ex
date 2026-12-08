@@ -1128,6 +1128,19 @@ defmodule TuistWeb.API.SandboxesController do
     required: [:id, :command, :stdin, :status, :started_at, :deadline_at]
   }
 
+  @started_command_schema %{
+    @command_schema
+    | title: "SandboxStartedCommand",
+      properties:
+        Map.merge(@command_schema.properties, %{
+          stdout: %Schema{type: :string, description: "With `wait_seconds`: the output so far."},
+          stderr: %Schema{type: :string, description: "With `wait_seconds`: the output so far."},
+          stdout_offset: %Schema{type: :integer, description: "Where `GET .../logs` continues stdout."},
+          stderr_offset: %Schema{type: :integer, description: "Where `GET .../logs` continues stderr."},
+          complete: %Schema{type: :boolean, description: "The command ended and all its output is here."}
+        })
+  }
+
   @command_log_line_schema %Schema{
     title: "SandboxCommandLogLine",
     description:
@@ -1192,6 +1205,13 @@ defmodule TuistWeb.API.SandboxesController do
              format: :uuid,
              description:
                "The command's identifier, chosen by the client. A request sent again with the same `id`, such as after a gateway error, answers the command the first one started instead of starting another."
+           },
+           wait_seconds: %Schema{
+             type: :integer,
+             minimum: 0,
+             maximum: 10,
+             description:
+               "Wait up to this long for the command to end and answer with its output (`stdout`, `stderr` and their offsets), so a short command needs no `GET .../logs`. When `complete` is false, stream the rest from the offsets."
            }
          },
          required: [:command]
@@ -1201,7 +1221,7 @@ defmodule TuistWeb.API.SandboxesController do
       |> Map.merge(@node_error_responses)
       |> Map.merge(%{
         bad_request: {"The parameters are invalid", "application/json", Error},
-        accepted: {"The command started", "application/json", @command_schema},
+        accepted: {"The command started", "application/json", @started_command_schema},
         not_found: {"The sandbox was not found", "application/json", Error}
       })
   )
@@ -1219,12 +1239,32 @@ defmodule TuistWeb.API.SandboxesController do
         |> Map.put(:started_by, TuistWeb.Authentication.authenticated_subject(conn))
         |> Map.put(:track_activation, Sandboxes.member_sandbox?(sandbox))
 
-      case Commands.start(sandbox, params) do
-        {:ok, command} -> conn |> put_status(:accepted) |> json(command)
+      with {:ok, command} <- Commands.start(sandbox, params),
+           {:ok, command} <- with_output(sandbox, command, Map.get(body_params, :wait_seconds)) do
+        conn |> put_status(:accepted) |> json(command)
+      else
         {:error, reason} -> sandbox_error(conn, reason)
       end
     end)
   end
+
+  # The command started either way; a read that fails leaves the output to
+  # `GET .../logs`, as for a client that did not wait.
+  defp with_output(sandbox, command, wait) when is_integer(wait) and wait > 0 do
+    case Commands.collect(sandbox, command.id, wait) do
+      {:ok, read} ->
+        {:ok,
+         Map.merge(
+           command,
+           Map.take(read, [:status, :exit_code, :finished_at, :stdout, :stderr, :stdout_offset, :stderr_offset, :complete])
+         )}
+
+      {:error, _reason} ->
+        {:ok, command}
+    end
+  end
+
+  defp with_output(_sandbox, command, _wait), do: {:ok, command}
 
   operation(:index_commands,
     tags: ["Sandbox commands"],

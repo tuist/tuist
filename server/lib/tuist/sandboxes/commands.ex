@@ -528,6 +528,40 @@ defmodule Tuist.Sandboxes.Commands do
     end
   end
 
+  @max_collect_seconds 10
+
+  @doc """
+  Reads the command's output from the start until it ends, for up to
+  `wait_seconds` (at most #{@max_collect_seconds}) and #{@chunk_bytes} bytes
+  per stream, so a short command's start answers with all of it: from New
+  Zealand a second request cost about 0.3 s. The answer is `read/3`'s, with
+  the output joined; when `complete` is false the caller streams the rest
+  from the offsets.
+  """
+  def collect(%Sandbox{} = sandbox, id, wait_seconds) do
+    deadline = System.monotonic_time(:millisecond) + min(max(wait_seconds, 0), @max_collect_seconds) * 1000
+    collect(sandbox, id, deadline, {"", ""}, {0, 0})
+  end
+
+  defp collect(sandbox, id, deadline, {out, err}, {stdout_offset, stderr_offset}) do
+    left = deadline - System.monotonic_time(:millisecond)
+
+    with {:ok, read} <-
+           read(sandbox, id,
+             stdout_offset: stdout_offset,
+             stderr_offset: stderr_offset,
+             wait_seconds: max(div(left + 999, 1000), 1)
+           ) do
+      read = %{read | stdout: out <> read.stdout, stderr: err <> read.stderr}
+      full? = byte_size(read.stdout) >= @chunk_bytes or byte_size(read.stderr) >= @chunk_bytes
+
+      # A read answers as soon as output arrives, which can be before the exit.
+      if read.complete or full? or System.monotonic_time(:millisecond) >= deadline,
+        do: {:ok, read},
+        else: collect(sandbox, id, deadline, {read.stdout, read.stderr}, {read.stdout_offset, read.stderr_offset})
+    end
+  end
+
   # Offsets past any output make `read/3` wait for the exit alone.
   @past_end 1 <<< 62
 
