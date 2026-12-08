@@ -1,0 +1,71 @@
+name: Mastra Sandbox
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - mastra-sandbox/**
+      - .github/workflows/mastra-sandbox*.yml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - mastra-sandbox/**
+      - .github/workflows/mastra-sandbox*.yml
+  merge_group: {}
+  workflow_call:
+    inputs:
+      source-sha:
+        description: "Immutable source selected by the release workflow"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mastra-sandbox-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    name: Typecheck and pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    defaults:
+      run:
+        working-directory: mastra-sandbox
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          persist-credentials: false
+      - name: Restore Aube Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/aube
+            ~/.cache/aube
+          key: aube-${{ hashFiles('mastra-sandbox/aube-lock.yaml') }}
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "node aube"
+          working-directory: mastra-sandbox
+      - run: aube install --frozen-lockfile
+      - run: aube run typecheck
+      # Packs the published tarball and imports it from a clean project, so a
+      # missing file or a broken export map fails here rather than on npm.
+      - name: Pack and import
+        run: |
+          set -euo pipefail
+          npm pack --pack-destination "$RUNNER_TEMP"
+          consumer="$RUNNER_TEMP/consumer"
+          mkdir -p "$consumer"
+          cd "$consumer"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/tuist-mastra-sandbox-*.tgz
+          node --input-type=module -e "const m = await import('@tuist/mastra-sandbox'); if (typeof m.TuistSandbox !== 'function') process.exit(1)"

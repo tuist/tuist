@@ -285,6 +285,14 @@
       "cliff_config": "ai-sdk-sandbox/cliff.toml",
       "initial_version": "0.1.0",
       "include_paths": ["ai-sdk-sandbox/**/*"]
+    },
+    {
+      "name": "mastra-sandbox",
+      "tag_prefix": "mastra-sandbox@",
+      "tag_regex": "^mastra-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "mastra-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["mastra-sandbox/**/*"]
     }
   ]
 }
