@@ -487,7 +487,11 @@ cancellable and leaves the reserve intact. See
     is recreated at once and takes the next seat a finished job frees, so
     the swap only boots both pools (2026-12-06: on a rack allocated 44 of 44
     slots, the 16 vCPU pool took 43 reservations for 42 jobs in an hour,
-    each retiring two allocated 8 vCPU runners). Unknown demand (no signals
+    each retiring two allocated 8 vCPU runners). That holds only while the
+    spare's own pool has an idle bound runner: with none, no host on a fully
+    allocated rack holds only surplus, the spare never lands and every job
+    starts cold (2026-12-07: about two 16 vCPU spares unplaced for up to 38
+    minutes, queue p90 29 s). Unknown demand (no signals
     client, or a failed fetch) counts as queued.
 
     A timed-out release rests the host for `reservationCooldown` (15m)

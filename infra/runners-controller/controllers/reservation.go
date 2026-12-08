@@ -697,7 +697,20 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	// rack was allocated 44 of 44 slots, and the 16 vCPU pool's replacement
 	// spares emptied a host of two such 8 vCPU runners for nearly every job
 	// it ran: 43 reservations for 42 jobs from 00:00 to 01:00 UTC.
+	//
+	// Only while the pool already has an idle runner on a host, though. A pool
+	// with none starts its next job cold, and on a fully allocated rack no host
+	// holds only surplus runners, so its spare never lands: on 2026-12-07 from
+	// 09:00 the 16 vCPU pool kept about two spares unplaced for up to 38
+	// minutes, often had no idle runner, and its jobs waited for a queued
+	// reservation and a boot (p90 29 s, up to 334 s). At night it kept two to
+	// four idle, so the churn above stays fixed.
 	var surplus map[string]int32
+	idleBound := false
+	for i := range pods {
+		pod := &pods[i]
+		idleBound = idleBound || (isAlive(pod) && pod.Spec.NodeName != "" && isIdle(pod))
+	}
 	if !backed {
 		var pools tuistv1.RunnerPoolList
 		if err := r.List(ctx, &pools, client.InNamespace(pool.Namespace)); err != nil {
@@ -709,7 +722,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 				protected[sibling.Name] = true
 			}
 		}
-		if pool.Spec.OS == "darwin" {
+		if pool.Spec.OS == "darwin" && idleBound {
 			surplus = map[string]int32{}
 			for i := range pools.Items {
 				surplus[pools.Items[i].Name] = -pools.Items[i].Spec.Replicas

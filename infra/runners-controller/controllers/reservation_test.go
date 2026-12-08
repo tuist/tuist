@@ -2096,6 +2096,7 @@ func TestReservation_WarmSpareTakesOnlyAHostThatClearsWithoutCost(t *testing.T) 
 		name          string
 		queued        int32
 		smallReplicas int32
+		ownIdle       bool
 		m4Pod         *corev1.Pod
 		want          bool
 		retired       string
@@ -2107,8 +2108,11 @@ func TestReservation_WarmSpareTakesOnlyAHostThatClearsWithoutCost(t *testing.T) 
 		{name: "spare takes smaller idle runners", m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "small-warm"},
 		// 2026-12-06: a runner within its pool's allocation is recreated at
 		// once and takes the next freed seat, so retiring it for a spare
-		// only swaps which pool boots.
-		{name: "spare leaves smaller idle runners their pool is allocated", smallReplicas: 3, m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour))},
+		// only swaps which pool boots. That holds only while the spare's own
+		// pool has an idle runner: 2026-12-07, a pool with none never placed
+		// its spare on a fully allocated rack and started every job cold.
+		{name: "spare leaves smaller idle runners their pool is allocated", smallReplicas: 3, ownIdle: true, m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour))},
+		{name: "spare with no idle runner takes smaller idle runners their pool is allocated", smallReplicas: 3, want: true, retired: "small-warm", m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour))},
 		{name: "spare takes a smaller idle runner beyond its pool's allocation", smallReplicas: 2, m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "small-warm"},
 		{name: "queued job takes smaller idle runners their pool is allocated", queued: 1, smallReplicas: 3, m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "small-warm"},
 	} {
@@ -2117,10 +2121,17 @@ func TestReservation_WarmSpareTakesOnlyAHostThatClearsWithoutCost(t *testing.T) 
 			starved := pendingPod("large-0", pool.Name, 5*time.Minute)
 			small := smallPool()
 			small.Spec.Replicas = tc.smallReplicas
-			r := reservationReconciler(pool, sibling, small, m4Node("m4-0"), m4Node("m4-1"), starved, tc.m4Pod,
+			objects := []client.Object{pool, sibling, small, m4Node("m4-0"), m4Node("m4-1"), starved, tc.m4Pod,
 				placedPod("small-1", "macos-26-6", "m4-1", "acme"),
 				placedPod("small-2", "macos-26-6", "m4-1", "acme"),
-			)
+			}
+			pods := []corev1.Pod{*starved}
+			if tc.ownIdle {
+				idle := bootedMacOSPod("large-idle", pool.Name, "m4-2", reservationNow.Add(-time.Hour))
+				objects = append(objects, m4Node("m4-2"), idle)
+				pods = append(pods, *idle)
+			}
+			r := reservationReconciler(objects...)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: tc.queued})
 			}))
@@ -2133,7 +2144,7 @@ func TestReservation_WarmSpareTakesOnlyAHostThatClearsWithoutCost(t *testing.T) 
 			r.SignalsClient.TokenPath = token
 
 			for range 2 { // reserve, then clear the held host
-				if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+				if err := r.reconcileReservation(context.Background(), pool, pods); err != nil {
 					t.Fatalf("reconcileReservation: %v", err)
 				}
 			}
