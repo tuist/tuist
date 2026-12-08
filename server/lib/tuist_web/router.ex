@@ -1895,8 +1895,10 @@ defmodule TuistWeb.Router do
   end
 
   # `ssh tuist.run` shows this link for a key no profile holds yet.
+  # require_authenticated_user remembers the link, so signing in (again)
+  # returns to it instead of the dashboard.
   scope "/auth", TuistWeb do
-    pipe_through [:browser_app]
+    pipe_through [:browser_app, :require_authenticated_user]
 
     live_session :ssh_key_link,
       session: {TuistWeb.RemoteIp, :live_session, []},

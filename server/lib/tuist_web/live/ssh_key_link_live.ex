@@ -138,6 +138,7 @@ defmodule TuistWeb.SSHKeyLinkLive do
       <TuistWeb.SSOLinkHTML.reauthentication_notice
         :if={!@fresh_session?}
         return_to={~p"/auth/ssh/#{@code}"}
+        show_explanation={false}
         label={dgettext("dashboard_auth", "Sign in again to add it")}
       />
       <.form

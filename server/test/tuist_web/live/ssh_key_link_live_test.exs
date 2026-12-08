@@ -46,4 +46,21 @@ defmodule TuistWeb.SSHKeyLinkLiveTest do
     {:ok, _view, html} = live(conn, ~p"/auth/ssh/BBBBBBBB")
     assert html =~ "This link has expired"
   end
+
+  test "signing in from a signed-out link returns to the link", %{conn: conn} do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    {:ok, code, _} = SSHKeyRequest.start(@line, nil)
+
+    conn = get(conn, ~p"/auth/ssh/#{code}")
+    assert redirected_to(conn) == "/users/log_in?#{URI.encode_query(%{return_to: "/auth/ssh/#{code}"})}"
+
+    conn =
+      conn
+      |> recycle()
+      |> post(~p"/users/log_in", %{
+        "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
+      })
+
+    assert redirected_to(conn) == "/auth/ssh/#{code}"
+  end
 end
