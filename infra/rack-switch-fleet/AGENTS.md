@@ -405,12 +405,12 @@ render, because a rack grows by editing this data.
 The model expresses a node's links individually rather than as "which ToR", so
 dual-homing is just a second link. The two edges, `ber1-edge-a` and `ber1-edge-b`,
 each have one DAC to each ToR. `ber1-edge-b`'s ToR A DAC is the one bought for
-`ber1-store-b`, lent until that node arrives in November, when a replacement
-has to come with it.
+the planned MS-01 `ber1-store-b`, which `alder-store-a` replaced with a DAC of
+its own.
 
 Everything else is single-homed, by design. The storage pair splits one node per
 ToR, matching the split across opposite ATS chains, so losing a ToR costs one
-storage node and never both. `ber1-store-a` is on ToR A and `ber1-store-b` on
+storage node and never both. `ber1-store-a` is on ToR A and `alder-store-a` on
 ToR B. That is redundancy that looks like an untidiness, so a later edit moving
 them onto one switch would remove it without appearing to remove anything; the
 tests fail if the two storage nodes ever share a ToR. Mac minis follow the same
@@ -419,9 +419,8 @@ The pairs are split the same way on power: the two edges, the two storage nodes
 and the two ToRs each resolve to different transfer switches, and the tests fail
 if a pair ever shares one (see the power section below).
 
-A node carries a `status`. `ber1-store-b` is `planned`: it is the one x86 node
-not yet bought, arriving November, and in the prep bay it is the empty slot in
-racknex #2 beside `ber1-edge-b`. Recording it as planned rather than leaving it
+A node carries a `status`. `alder-store-a` is `planned`: an ASUS RS521A
+ordered to replace `ber1-store-a`, not delivered yet. Recording it as planned rather than leaving it
 out keeps its ToR assignment reviewable before the hardware exists. A link can
 carry a `status` of its own, `planned` while its cable is not in yet on a node
 that is.

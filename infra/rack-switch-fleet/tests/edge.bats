@@ -30,8 +30,8 @@ site_with_vlans_and_lag() {
             .lags = [{id: 1, name: "uplink", ports: [29, 30]}]
             | .ports["29"] = {purpose: "data", peer: "uplink-peer", media: "dac"}
             | .ports["30"] = {purpose: "data", peer: "uplink-peer", media: "dac"}
-            | .ports["11"] = {purpose: "data", peer: "none", media: "dac", vlans: []}
-            | .ports["12"] = {purpose: "data", peer: "none", media: "dac", spanning_tree: false, description: "no stp here"})' \
+            | .ports["13"] = {purpose: "data", peer: "none", media: "dac", vlans: []}
+            | .ports["14"] = {purpose: "data", peer: "none", media: "dac", spanning_tree: false, description: "no stp here"})' \
         "$SITE_FILE" > "$BATS_TEST_TMPDIR/site-vlans.json"
     echo "$BATS_TEST_TMPDIR/site-vlans.json"
 }
@@ -42,10 +42,10 @@ site_with_vlans_and_lag() {
     [ "$status" -eq 0 ]
     [[ "$output" == *$'vlan 20\n name "storage"'* ]]
     run bash -c "source '$FLEET_ROOT/lib/config.sh'; fleet_render '$site' ber1-tor-b | fleet_context | grep -c \$'\\tswitchport general allowed vlan 20 tagged\$'"
-    # 32 ports less port 11, which names no VLANs, and ports 2 to 9, whose runners are on
-    # the machines segment, plus the lag's own interface
-    [ "$output" = "24" ]
-    run bash -c "source '$FLEET_ROOT/lib/config.sh'; fleet_render '$site' ber1-tor-b | fleet_context | grep -c '^interface ten-gigabitEthernet 1/0/11	switchport'"
+    # 32 ports less port 13, which names no VLANs, and ports 2 to 11 and 27, whose runners
+    # and storage node are on the machines segment, plus the lag's own interface
+    [ "$output" = "21" ]
+    run bash -c "source '$FLEET_ROOT/lib/config.sh'; fleet_render '$site' ber1-tor-b | fleet_context | grep -c '^interface ten-gigabitEthernet 1/0/13	switchport'"
     [ "$output" = "0" ]
 }
 
@@ -96,8 +96,8 @@ site_with_isl_lag() {
 }
 
 @test "two lags with one name stop the render, since the controller knows a lag by its name" {
-    site="$(site_with_lag_edit '.ports["27"] = .ports["29"] | .ports["28"] = .ports["29"]
-        | .lags += [{id: 2, name: "uplink", ports: [27, 28]}]')"
+    site="$(site_with_lag_edit '.ports["23"] = .ports["29"] | .ports["28"] = .ports["29"]
+        | .lags += [{id: 2, name: "uplink", ports: [23, 28]}]')"
     run fleet_render "$site" ber1-tor-b
     [ "$status" -ne 0 ]
     [[ "$output" == *"2 lags are named uplink"* ]]
@@ -115,8 +115,8 @@ site_with_isl_lag() {
     jq '(.nodes[] | select(.name == "ber1-edge-b") | .links) |= map(
             if .switch == "ber1-tor-b" and .purpose == "data" then .port = 26 else . end)
         | (.nodes[] | select(.name == "ber1-edge-b") | .links) += [
-            {switch: "ber1-tor-b", port: 27, media: "dac", purpose: "data", nic: "sfp28-1"}]
-        | (.devices[] | select(.name == "ber1-tor-b")) .lags = [{id: 1, name: "edge-b", ports: [26, 27]}]' \
+            {switch: "ber1-tor-b", port: 28, media: "dac", purpose: "data", nic: "sfp28-1"}]
+        | (.devices[] | select(.name == "ber1-tor-b")) .lags = [{id: 1, name: "edge-b", ports: [26, 28]}]' \
         "$SITE_FILE" > "$BATS_TEST_TMPDIR/site.json"
     run fleet_render "$BATS_TEST_TMPDIR/site.json" ber1-tor-b
     [ "$status" -ne 0 ]
@@ -160,9 +160,9 @@ site_with_isl_lag() {
 @test "a port with spanning tree off renders as no spanning-tree, with its own description" {
     site="$(site_with_vlans_and_lag)"
     run bash -c "source '$FLEET_ROOT/lib/config.sh'; fleet_render '$site' ber1-tor-b | fleet_context"
-    [[ "$output" == *$'interface ten-gigabitEthernet 1/0/12\tno spanning-tree'* ]]
-    [[ "$output" == *$'interface ten-gigabitEthernet 1/0/12\tdescription "no stp here"'* ]]
-    [[ "$output" != *$'interface ten-gigabitEthernet 1/0/12\tspanning-tree'* ]]
+    [[ "$output" == *$'interface ten-gigabitEthernet 1/0/14\tno spanning-tree'* ]]
+    [[ "$output" == *$'interface ten-gigabitEthernet 1/0/14\tdescription "no stp here"'* ]]
+    [[ "$output" != *$'interface ten-gigabitEthernet 1/0/14\tspanning-tree'* ]]
 }
 
 @test "a port name the controller would refuse stops the render" {
@@ -176,9 +176,9 @@ site_with_isl_lag() {
 
 @test "the object carries the configuration the reconciler writes, from the same data" {
     site="$(site_with_vlans_and_lag)"
-    run bash -c "source '$FLEET_ROOT/lib/config.sh'; fleet_render_k8s '$site' ber1-tor-b | yq -o=json '.spec' | jq -c '{mac, managedBy, gateway: .config.gateway, vlans: .config.vlans, lags: .config.lags, ports: (.config.ports | length), p11: .config.ports[10].taggedVlans, p12: .config.ports[11], p29: .config.ports[28].description}'"
+    run bash -c "source '$FLEET_ROOT/lib/config.sh'; fleet_render_k8s '$site' ber1-tor-b | yq -o=json '.spec' | jq -c '{mac, managedBy, gateway: .config.gateway, vlans: .config.vlans, lags: .config.lags, ports: (.config.ports | length), p13: .config.ports[12].taggedVlans, p14: .config.ports[13], p29: .config.ports[28].description}'"
     [ "$status" -eq 0 ]
-    [ "$output" = '{"mac":"d4:d6:df:03:d8:b2","managedBy":"controller","gateway":"192.168.0.10","vlans":[{"id":20,"name":"storage"}],"lags":[{"id":1,"name":"uplink","ports":[29,30]}],"ports":32,"p11":[],"p12":{"port":12,"description":"no stp here","spanningTree":false,"nativeVlan":1,"taggedVlans":[20]},"p29":"uplink"}' ]
+    [ "$output" = '{"mac":"d4:d6:df:03:d8:b2","managedBy":"controller","gateway":"192.168.0.10","vlans":[{"id":20,"name":"storage"}],"lags":[{"id":1,"name":"uplink","ports":[29,30]}],"ports":32,"p13":[],"p14":{"port":14,"description":"no stp here","spanningTree":false,"nativeVlan":1,"taggedVlans":[20]},"p29":"uplink"}' ]
 }
 
 @test "a VLAN's controller profile line is the controller's, with or without an address" {
@@ -714,7 +714,7 @@ fi"* ]]
     source "$FLEET_ROOT/lib/edge.sh"
     run fleet_edge_path "$SITE_FILE"
     [ "$status" -eq 0 ]
-    snat='    oifname "wan0" ip saddr { 10.10.0.101, 10.10.0.102, 10.10.0.103, 10.10.0.104, 10.10.0.105, 10.10.0.106, 10.10.0.107, 10.10.0.108, 10.10.0.109, 10.10.0.110, 10.10.0.111, 10.10.0.112, 10.10.0.113, 10.10.0.114, 10.10.0.115, 10.10.0.116 } snat ip to 95.130.119.16-95.130.119.31 persistent'
+    snat='    oifname "wan0" ip saddr { 10.10.0.101, 10.10.0.102, 10.10.0.103, 10.10.0.104, 10.10.0.105, 10.10.0.106, 10.10.0.107, 10.10.0.108, 10.10.0.109, 10.10.0.110, 10.10.0.111, 10.10.0.112, 10.10.0.113, 10.10.0.114, 10.10.0.115, 10.10.0.116, 10.10.0.117, 10.10.0.118, 10.10.0.119, 10.10.0.120, 10.10.0.121 } snat ip to 95.130.119.16-95.130.119.31 persistent'
     machines='    oifname != { "tailscale0", "machines0", "enp87s0" } ip saddr 10.10.0.0/24 masquerade'
     # the minis first, so their translation wins over the segment's
     [[ "$output" == *"$snat"$'\n'"$machines"* ]]
@@ -1229,7 +1229,7 @@ STUB
     [[ "$(tagged_on 10 <<<"$output")" == *"1/0/25, "*"1/0/26, "* ]]
     [ "$(tagged_on 10 <<<"$output")" = "$(tagged_on 4000 <<<"$output")" ]
     # on ToR A the chain A minis and the storage node sit on the segment
-    [ "$(awk '/^interface /{port = $3} /allowed vlan 10 untagged/ {printf "%s, ", port}' <<<"$output")" = "1/0/2, 1/0/3, 1/0/4, 1/0/5, 1/0/6, 1/0/7, 1/0/8, 1/0/9, 1/0/27, " ]
+    [ "$(awk '/^interface /{port = $3} /allowed vlan 10 untagged/ {printf "%s, ", port}' <<<"$output")" = "1/0/2, 1/0/3, 1/0/4, 1/0/5, 1/0/6, 1/0/7, 1/0/8, 1/0/9, 1/0/10, 1/0/11, 1/0/12, 1/0/27, " ]
     run fleet_render "$SITE_FILE" ber1-mgmt
     [[ "$output" != *"vlan 10"* ]]
     run bash -c "source '$FLEET_ROOT/lib/config.sh'; fleet_render_k8s '$SITE_FILE' ber1-tor-b | yq -o=json '.spec.config' | jq -c '[(.ports[] | select(.port == 2) | {nativeVlan, taggedVlans}), ([.vlans[].id])]'"
@@ -1344,9 +1344,9 @@ STUB
     [[ "$output" == *"dhcp-host=38:05:25:3a:de:65,10.10.0.11,ber1-store-a,infinite"* ]]
     values="$BATS_TEST_TMPDIR/values.yaml"
     # its caches move with it
-    yq '(.rackLinuxFleet.hosts[] | select(.hostname == "ber1-store-a")).address = "10.10.0.12" | .rackFleet.vmCacheGatewayCIDRs = ["10.10.0.12/32"]' "$FLEET_RACK_VALUES" > "$values"
+    yq '(.rackLinuxFleet.hosts[] | select(.hostname == "ber1-store-a")).address = "10.10.0.13" | .rackFleet.vmCacheGatewayCIDRs = ["10.10.0.13/32"]' "$FLEET_RACK_VALUES" > "$values"
     FLEET_RACK_VALUES="$values" run fleet_edge_machines_dhcp "$SITE_FILE"
-    [[ "$output" == *"dhcp-host=38:05:25:3a:de:65,10.10.0.12,ber1-store-a,infinite"* ]]
+    [[ "$output" == *"dhcp-host=38:05:25:3a:de:65,10.10.0.13,ber1-store-a,infinite"* ]]
     # a Linux node on the segment needs a declared host with an address
     yq 'del((.rackLinuxFleet.hosts[] | select(.hostname == "ber1-store-a")).address)' "$FLEET_RACK_VALUES" > "$values"
     FLEET_RACK_VALUES="$values" run fleet_edge_check_machines "$SITE_FILE"
@@ -1377,10 +1377,11 @@ STUB
     [[ "$output" == *"the image cache on larch-store-a is at 10.10.0.11, but its RackLinuxHost is at 10.20.0.11"* ]]
     [[ "$output" == *"the image cache on larch-store-a is at 100.128.0.1, but its RackLinuxHost is at 10.20.0.11"* ]]
     # an image cache on something that is not a storage node in the rack
-    yq '.rackFleet.imageCache.nodes = [{"name": "ber1-store-b", "address": "10.10.0.12"}, {"name": "ber1-edge-a", "address": "10.10.0.2"}, {"name": "larch-edge-a", "address": "100.64.0.1"}]' "$FLEET_RACK_VALUES" > "$values"
-    FLEET_RACK_VALUES="$values" run fleet_edge_check_rack_caches "$SITE_FILE"
+    jq '(.nodes[] | select(.name == "alder-store-a")) |= (.status = "planned" | .links |= map(del(.mac)))' "$SITE_FILE" > "$BATS_TEST_TMPDIR/planned.json"
+    yq '.rackFleet.imageCache.nodes = [{"name": "alder-store-a", "address": "10.10.0.12"}, {"name": "ber1-edge-a", "address": "10.10.0.2"}, {"name": "larch-edge-a", "address": "100.64.0.1"}] | .rackFleet.vmCacheGatewayCIDRs -= ["10.10.0.12/32"]' "$FLEET_RACK_VALUES" > "$values"
+    FLEET_RACK_VALUES="$values" run fleet_edge_check_rack_caches "$BATS_TEST_TMPDIR/planned.json"
     [ "$status" -ne 0 ]
-    [[ "$output" == *"the image cache on ber1-store-b is not on a storage node of a rack site that is in the rack"* ]]
+    [[ "$output" == *"the image cache on alder-store-a is not on a storage node of a rack site that is in the rack"* ]]
     [[ "$output" == *"the image cache on ber1-edge-a is not on a storage node of a rack site that is in the rack"* ]]
     [[ "$output" == *"the image cache on larch-edge-a is not on a storage node of a rack site that is in the rack"* ]]
     # a cache gateway that is not a storage node's address
@@ -1428,13 +1429,13 @@ STUB
     [ "$output" = "0" ]
     FAKE_EDGE_ADDRESS=192.168.0.10/24 run routes_advertised "$script"
     [ "$status" -eq 0 ]
-    [ "$output" = "10.10.0.101/32,10.10.0.102/32,10.10.0.103/32,10.10.0.104/32,10.10.0.105/32,10.10.0.106/32,10.10.0.107/32,10.10.0.108/32,10.10.0.109/32,10.10.0.110/32,10.10.0.111/32,10.10.0.112/32,10.10.0.113/32,10.10.0.114/32,10.10.0.115/32,10.10.0.116/32" ]
+    [ "$output" = "10.10.0.101/32,10.10.0.102/32,10.10.0.103/32,10.10.0.104/32,10.10.0.105/32,10.10.0.106/32,10.10.0.107/32,10.10.0.108/32,10.10.0.109/32,10.10.0.110/32,10.10.0.111/32,10.10.0.112/32,10.10.0.113/32,10.10.0.114/32,10.10.0.115/32,10.10.0.116/32,10.10.0.117/32,10.10.0.118/32,10.10.0.119/32,10.10.0.120/32,10.10.0.121/32" ]
     # a mini still planned has no route until it is racked
     jq '.nodes += [{name: "ber1-runner-b10", role: "runner", hardware: "mac-mini", status: "planned", rack_host: "ber1-runner-b01",
-          links: [{switch: "ber1-tor-b", port: 11, media: "copper", nic: "en0", purpose: "data"}]}]' "$BATS_TEST_TMPDIR/nopower.json" > "$BATS_TEST_TMPDIR/planned.json"
+          links: [{switch: "ber1-tor-b", port: 12, media: "copper", nic: "en0", purpose: "data"}]}]' "$BATS_TEST_TMPDIR/nopower.json" > "$BATS_TEST_TMPDIR/planned.json"
     fleet_edge_routes "$BATS_TEST_TMPDIR/planned.json" > "$script"
     run routes_advertised "$script"
-    [ "$output" = "10.10.0.101/32,10.10.0.102/32,10.10.0.103/32,10.10.0.104/32,10.10.0.105/32,10.10.0.106/32,10.10.0.107/32,10.10.0.108/32,10.10.0.109/32,10.10.0.110/32,10.10.0.111/32,10.10.0.112/32,10.10.0.113/32,10.10.0.114/32,10.10.0.115/32,10.10.0.116/32" ]
+    [ "$output" = "10.10.0.101/32,10.10.0.102/32,10.10.0.103/32,10.10.0.104/32,10.10.0.105/32,10.10.0.106/32,10.10.0.107/32,10.10.0.108/32,10.10.0.109/32,10.10.0.110/32,10.10.0.111/32,10.10.0.112/32,10.10.0.113/32,10.10.0.114/32,10.10.0.115/32,10.10.0.116/32,10.10.0.117/32,10.10.0.118/32,10.10.0.119/32,10.10.0.120/32,10.10.0.121/32" ]
     # a site without the segment withdraws whatever an edge advertised
     jq '.management.edge.machines = {vlan: null, gateway: null} | .vlans |= map(select(.id != 10))' "$BATS_TEST_TMPDIR/nopower.json" > "$BATS_TEST_TMPDIR/nomachines.json"
     fleet_edge_routes "$BATS_TEST_TMPDIR/nomachines.json" > "$script"
@@ -1453,14 +1454,14 @@ STUB
     # the master: the machines, and a /32 per installed power device on ber1-mgmt
     FAKE_EDGE_ADDRESS=192.168.0.10/24 run routes_advertised "$script"
     [ "$status" -eq 0 ]
-    [ "$output" = "10.10.0.101/32,10.10.0.102/32,10.10.0.103/32,10.10.0.104/32,10.10.0.105/32,10.10.0.106/32,10.10.0.107/32,10.10.0.108/32,10.10.0.109/32,10.10.0.110/32,10.10.0.111/32,10.10.0.112/32,10.10.0.113/32,10.10.0.114/32,10.10.0.115/32,10.10.0.116/32,192.168.0.14/32,192.168.0.18/32,192.168.0.15/32,192.168.0.16/32,192.168.0.17/32" ]
+    [ "$output" = "10.10.0.101/32,10.10.0.102/32,10.10.0.103/32,10.10.0.104/32,10.10.0.105/32,10.10.0.106/32,10.10.0.107/32,10.10.0.108/32,10.10.0.109/32,10.10.0.110/32,10.10.0.111/32,10.10.0.112/32,10.10.0.113/32,10.10.0.114/32,10.10.0.115/32,10.10.0.116/32,10.10.0.117/32,10.10.0.118/32,10.10.0.119/32,10.10.0.120/32,10.10.0.121/32,192.168.0.14/32,192.168.0.18/32,192.168.0.15/32,192.168.0.16/32,192.168.0.17/32" ]
     # the standby has no route to them, so it advertises the machines alone
     run routes_advertised "$script"
     [ "$status" -eq 0 ]
-    [ "$output" = "10.10.0.101/32,10.10.0.102/32,10.10.0.103/32,10.10.0.104/32,10.10.0.105/32,10.10.0.106/32,10.10.0.107/32,10.10.0.108/32,10.10.0.109/32,10.10.0.110/32,10.10.0.111/32,10.10.0.112/32,10.10.0.113/32,10.10.0.114/32,10.10.0.115/32,10.10.0.116/32" ]
+    [ "$output" = "10.10.0.101/32,10.10.0.102/32,10.10.0.103/32,10.10.0.104/32,10.10.0.105/32,10.10.0.106/32,10.10.0.107/32,10.10.0.108/32,10.10.0.109/32,10.10.0.110/32,10.10.0.111/32,10.10.0.112/32,10.10.0.113/32,10.10.0.114/32,10.10.0.115/32,10.10.0.116/32,10.10.0.117/32,10.10.0.118/32,10.10.0.119/32,10.10.0.120/32,10.10.0.121/32" ]
     # an address that merely starts like the edge's is not it
     FAKE_EDGE_ADDRESS=192.168.0.100/24 run routes_advertised "$script"
-    [ "$output" = "10.10.0.101/32,10.10.0.102/32,10.10.0.103/32,10.10.0.104/32,10.10.0.105/32,10.10.0.106/32,10.10.0.107/32,10.10.0.108/32,10.10.0.109/32,10.10.0.110/32,10.10.0.111/32,10.10.0.112/32,10.10.0.113/32,10.10.0.114/32,10.10.0.115/32,10.10.0.116/32" ]
+    [ "$output" = "10.10.0.101/32,10.10.0.102/32,10.10.0.103/32,10.10.0.104/32,10.10.0.105/32,10.10.0.106/32,10.10.0.107/32,10.10.0.108/32,10.10.0.109/32,10.10.0.110/32,10.10.0.111/32,10.10.0.112/32,10.10.0.113/32,10.10.0.114/32,10.10.0.115/32,10.10.0.116/32,10.10.0.117/32,10.10.0.118/32,10.10.0.119/32,10.10.0.120/32,10.10.0.121/32" ]
     # a planned PDU, and one whose management link is not behind the edge, are not advertised
     jq '(.nodes[] | select(.name == "ber1-pdu-a")) |= (.status = "planned")
         | (.nodes[] | select(.name == "ber1-ats-1") | .links[0].switch) = "ber1-tor-a"' "$SITE_FILE" > "$BATS_TEST_TMPDIR/power.json"

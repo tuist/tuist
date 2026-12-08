@@ -1562,9 +1562,9 @@ ovhFleets:
       item: OVH_FLEET_SSH
 
 # BER1 rack fleet: M5 Pro Mac minis (Z1UD001N2: 18-core CPU, 64 GB, 10GbE,
-# 2 TB) in three-up trays behind the rack's two edges, eight on each chain:
-# b01 to b06, b15 and b16 on chain B (ber1-tor-b and ber1-pdu-b), b07 to b14
-# on chain A (ber1-tor-a and ber1-pdu-a). Declared here because the rack
+# 2 TB) in three-up trays behind the rack's two edges: b01 to b06, b15, b16,
+# b20 and b21 on chain B (ber1-tor-b and ber1-pdu-b), b07 to b14 and b17 to
+# b19 on chain A (ber1-tor-a and ber1-pdu-a). Declared here because the rack
 # is in production (kubernetes.namespace in
 # infra/rack-switch-fleet/sites/ber1.json); no other env may declare it too.
 #
@@ -1595,7 +1595,8 @@ rackFleet:
     - 10.10.0.3/32
   # The storage nodes' Kura gateways on the machines segments: ber1-store-a's
   # and larch-store-a's. One list for every rack host; a host has no route to
-  # the other site's.
+  # the other site's. alder-store-a's 10.10.0.12 joins when ber1.json marks it
+  # installed: the render refuses a gateway on a planned node.
   vmCacheGatewayCIDRs:
     - 10.10.0.11/32
     - 10.20.0.11/32
@@ -1803,8 +1804,61 @@ rackFleet:
       power:
         pdu: ber1-pdu-b
         outlet: "8"
-      # No power cable yet, so it cannot boot. Unpark once it is cabled to
-      # outlet 8 and the outlet reads a load.
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    # The five minis of 9 Dec 2026: b17 to b19 on chain A (ber1-tor-a ports
+    # 10-12, ber1-pdu-a outlets 16-18), b20 and b21 on chain B (ber1-tor-b
+    # ports 10-11, ber1-pdu-b outlets 16-17). b17 and b18 share b16's tray;
+    # b19 to b21 fill the new mount at about U25-U24.
+    - name: alder-runner-b17
+      serial: K1964297PF
+      address: 10.10.0.117
+      rack: prep
+      shelf: tray-b6
+      power:
+        pdu: ber1-pdu-a
+        outlet: "16"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: alder-runner-b18
+      serial: M400J5Q4L2
+      address: 10.10.0.118
+      rack: prep
+      shelf: tray-b6
+      power:
+        pdu: ber1-pdu-a
+        outlet: "17"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: alder-runner-b19
+      serial: KH716RDW7T
+      address: 10.10.0.119
+      rack: prep
+      shelf: tray-b7
+      power:
+        pdu: ber1-pdu-a
+        outlet: "18"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: alder-runner-b20
+      serial: D42FV6R9PL
+      address: 10.10.0.120
+      rack: prep
+      shelf: tray-b7
+      power:
+        pdu: ber1-pdu-b
+        outlet: "16"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: alder-runner-b21
+      serial: MXRT72CP27
+      address: 10.10.0.121
+      rack: prep
+      shelf: tray-b7
+      power:
+        pdu: ber1-pdu-b
+        outlet: "17"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
       parked: true
     # larch's ten M5 Pro minis, five per chain: a01 to a05 on chain A
     # (larch-tor-a ports 1-5, larch-pdu-a outlets 1-5), b01 to b05 on chain B
@@ -2209,6 +2263,21 @@ rackLinuxFleet:
       # Reinstalled so it registers with its pool and machines-address labels.
       reinstallGeneration: 2
       amt: {activate: true}
+    # alder-store-a, the ASUS RS521A that replaces ber1-store-a (primeLine
+    # B 10054287, S/N T9S0CG0002YY, BMC A0:AD:9F:26:84:87, acceptance report
+    # of 1 Dec 2026). Single-homed to ber1-tor-b port 27, beside ber1-store-a,
+    # so the ber1-runners caches move to it without a visit. Declared without
+    # bootMAC so it announces its product and installs resident: / on the
+    # M.2, the Kioxia as /data. It takes publicAddress from ber1-store-a at
+    # the cutover, not before. The data LV is 5120G, like larch-store-a's,
+    # so the rest of the Kioxia can hold a second VM image cache.
+    - uuid: b0ee2f56-27c2-7696-bf02-a0ad9f268485
+      hostname: alder-store-a
+      role: storage
+      tpmCheckCode: 4080-7b11-7c81-c0b9
+      address: 10.10.0.12
+      kuraStorageLayout: lvm-v1
+      kuraDataLVSize: 5120G
     # Rack 2 (larch). The ASUS RS501A benched on 25 Oct 2026 (S/N
     # TAS0CG000177), which holds the production preinstall image (6 Nov
     # handover), racked on 11 Nov. Its check code is the SHA-256 of the TPM

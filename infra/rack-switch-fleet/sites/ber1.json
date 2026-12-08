@@ -320,7 +320,7 @@
     {
       "name": "ber1-edge-b",
       "role": "edge",
-      "note": "The second edge, standby to ber1-edge-a, on chain B through ber1-pdu-b, so the two edges never share a transfer switch. Dual-homed like it: the ToR A DAC is the one bought for ber1-store-b, lent until that node arrives in November, when a replacement has to come with it.",
+      "note": "The second edge, standby to ber1-edge-a, on chain B through ber1-pdu-b, so the two edges never share a transfer switch. Dual-homed like it: the ToR A DAC is the one bought for the planned MS-01 ber1-store-b, which alder-store-a replaced with a DAC of its own.",
       "links": [
         {
           "switch": "ber1-tor-b",
@@ -356,27 +356,27 @@
       "pdu": "ber1-pdu-b"
     },
     {
-      "name": "ber1-store-b",
+      "name": "alder-store-a",
       "role": "storage",
       "status": "planned",
-      "note": "Not bought yet, arriving November, and the only one of the four x86 nodes still to come. Single-homed to ToR B as the other half of the storage pair. Its DAC is lent to ber1-edge-b for ToR A until then, so it needs a new one. In the prep bay it is the empty slot in racknex #2 beside ber1-edge-b.",
+      "note": "ASUS RS521A-E12-RS24U (2U), primeLine order B 10054287, replacing ber1-store-a, which is retired once this node carries the ber1-runners caches. Single-homed to ToR B, so it comes up beside ber1-store-a (ToR A) and the caches move without a visit. Its BMC is on ber1-mgmt port 4. Two PSUs: PSU 2 on ber1-pdu-b outlet 20 (recorded here) and PSU 1 on ber1-pdu-a outlet 20, which a node cannot record. About U21-U20, under the new mini mounts (front photo, 24 Nov). Needs its own 3 m SFP+ DAC up to ToR B. Declared without bootMAC so its install keeps / on the M.2 and gives the Kioxia to /data.",
       "links": [
         {
           "switch": "ber1-tor-b",
-          "port": null,
+          "port": 27,
           "media": "dac",
           "purpose": "data",
-          "nic": "sfp28-1"
+          "nic": "n225p-1"
         },
         {
           "switch": "ber1-mgmt",
-          "port": null,
+          "port": 4,
           "media": "copper",
-          "nic": "i226-lm",
+          "nic": "bmc",
           "purpose": "management"
         }
       ],
-      "hardware": "ms-01",
+      "hardware": "rs521a-e12",
       "pdu": "ber1-pdu-b"
     },
     {
@@ -494,7 +494,7 @@
       "role": "power",
       "hardware": "evmafc20a",
       "status": "installed",
-      "note": "Eaton Rack PDU G4 on chain B, serial HJ40V37004 (part EVMAFC20A). Carries ber1-tor-b, ber1-edge-b, ber1-store-b and the minis cabled to ToR B, so a mini and its ToR always lose power together.",
+      "note": "Eaton Rack PDU G4 on chain B, serial HJ40V37004 (part EVMAFC20A). Carries ber1-tor-b, ber1-edge-b, alder-store-a and the minis cabled to ToR B, so a mini and its ToR always lose power together.",
       "links": [
         {
           "switch": "ber1-mgmt",
@@ -821,15 +821,100 @@
           "mac": "bc:74:ea:bc:1f:b0"
         }
       ]
+    },
+    {
+      "name": "alder-runner-b17",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "alder-runner-b17",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "ber1-tor-a",
+          "port": 10,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:b2:d6:98"
+        }
+      ]
+    },
+    {
+      "name": "alder-runner-b18",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "alder-runner-b18",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "ber1-tor-a",
+          "port": 11,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:dd:41:e0"
+        }
+      ]
+    },
+    {
+      "name": "alder-runner-b19",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "alder-runner-b19",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "ber1-tor-a",
+          "port": 12,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:b9:77:8e"
+        }
+      ]
+    },
+    {
+      "name": "alder-runner-b20",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "alder-runner-b20",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "ber1-tor-b",
+          "port": 10,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:d7:f6:47"
+        }
+      ]
+    },
+    {
+      "name": "alder-runner-b21",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "alder-runner-b21",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "ber1-tor-b",
+          "port": 11,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:ce:3d:5c"
+        }
+      ]
     }
   ],
   "placement": {
     "runner": "A Mac mini has one NIC, so it lands on exactly one ToR. Minis are split A/B across the two ToRs the same way the power feeds are, so losing a ToR costs half the fleet rather than all of it.",
-    "storage": "One storage node per ToR, matching the split across opposite ATS chains. Losing a ToR must cost one storage node, never both, so ber1-store-a is on ToR A and ber1-store-b on ToR B. The fleet tests enforce it.",
+    "storage": "One storage node per ToR, matching the split across opposite ATS chains. Losing a ToR must cost one storage node, never both, so ber1-store-a is on ToR A and alder-store-a, its replacement, on ToR B. The fleet tests enforce it.",
     "management": "Every x86 node's out-of-band path is one specific socket: AMT rides the MS-01's i226-LM and the i226-V beside it has none, so a management link recorded without its NIC is a link that gets patched into the wrong hole. The fleet tests require every management link to land on an interface the node's hardware marks as out-of-band.",
     "power": "Eaton throughout: 3x EATS16N transfer switches and 2x EVMAFC20A PDUs. One ATS is the critical layer and powers its loads directly; each of the other two feeds one PDU, and that pair is a chain. A node names the device its cord goes into, `ats` or `pdu`, never both, and a PDU names its ATS, so every node resolves to exactly one transfer switch. A mini and its ToR must resolve to the same one: chain A minis on ToR A, chain B minis on ToR B. Crossed, any one ATS failure takes the whole fleet, half losing power and the other half its switch. The paired nodes (edges, storage, ToRs) resolve to different ones. The 2026-09-12 choice of APC AP4423A was superseded on 2026-09-21: the EATS16N is the same shape with a faster transfer, and a single vendor across ATS and PDU was the decisive argument.",
     "sensors": "Environmental probes are not on the network. They chain off a PDU's SENSOR port over RS485 and are addressed by Modbus address rather than by switch port, which is why they are nodes with no links.",
-    "ports": "On each ToR, ports 1-23 are for Mac minis, 25-29 are for the x86 nodes, 30 is the WAN optic and 31-32 are the ISL. The WAN ports carry the WAN VLAN untagged and nothing else: ber1-tor-a 30 is the Cogent handoff, ber1-tor-b 30 holds the spare optic so a failover is moving the LC jumper, and ber1-tor-a 24 is a copper WAN port for standing in an upstream on the bench, with nothing plugged into it at the colo. An x86 node takes the same port number on every ToR it reaches: ber1-edge-a 25, ber1-edge-b 26, the storage pair 27 (ber1-store-a on ToR A, ber1-store-b on ToR B). On ber1-mgmt the x86 nodes' i226-LM ports come first, in the same order from port 1, and the edges' i226-V ports come last, ber1-edge-a on 48 and ber1-edge-b on 47. Those serve the segment from whichever edge holds its floating addresses: its DHCP, the netboot and the switches' path to the controller. They are ports of their own because an i226-LM with vPro never puts a DHCP offer it sends on the wire (measured on ber1-edge on 2026-09-24, and a known Intel defect), so an edge cannot serve from the socket that carries its AMT. On ber1-mgmt, ports 41-45 are the power appliances: ber1-ats-1 to ber1-ats-3 on 41-43, ber1-pdu-a on 44 and ber1-pdu-b on 45."
+    "ports": "On each ToR, ports 1-23 are for Mac minis, 25-29 are for the x86 nodes, 30 is the WAN optic and 31-32 are the ISL. The WAN ports carry the WAN VLAN untagged and nothing else: ber1-tor-a 30 is the Cogent handoff, ber1-tor-b 30 holds the spare optic so a failover is moving the LC jumper, and ber1-tor-a 24 is a copper WAN port for standing in an upstream on the bench, with nothing plugged into it at the colo. An x86 node takes the same port number on every ToR it reaches: ber1-edge-a 25, ber1-edge-b 26, the storage pair 27 (ber1-store-a on ToR A, alder-store-a on ToR B). On ber1-mgmt the x86 nodes' i226-LM ports come first, in the same order from port 1, and the edges' i226-V ports come last, ber1-edge-a on 48 and ber1-edge-b on 47. Those serve the segment from whichever edge holds its floating addresses: its DHCP, the netboot and the switches' path to the controller. They are ports of their own because an i226-LM with vPro never puts a DHCP offer it sends on the wire (measured on ber1-edge on 2026-09-24, and a known Intel defect), so an edge cannot serve from the socket that carries its AMT. On ber1-mgmt, ports 41-45 are the power appliances: ber1-ats-1 to ber1-ats-3 on 41-43, ber1-pdu-a on 44 and ber1-pdu-b on 45."
   },
   "kubernetes": {
     "namespace": "tuist"

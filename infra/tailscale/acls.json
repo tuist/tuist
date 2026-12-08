@@ -410,8 +410,8 @@
 		// One /32 per mini, matching exactly what the edges advertise
 		// (infra/helm/rack-edge/sites/ber1/tailnet-routes.sh, rendered from
 		// infra/rack-switch-fleet/sites/ber1.json, and the hosts' addresses
-		// in rackFleet.hosts in values-managed-production.yaml): alder's b01-b16 at
-		// 10.10.0.101-10.10.0.116, and larch's a01-a05 at 10.20.0.101-10.20.0.105 and
+		// in rackFleet.hosts in values-managed-production.yaml): alder's b01-b21 at
+		// 10.10.0.101-10.10.0.121, and larch's a01-a05 at 10.20.0.101-10.20.0.105 and
 		// b01-b05 at 10.20.0.151-10.20.0.155. Not the segment's /24, although the
 		// edges' routes are auto-approved inside it: the segment also holds
 		// the edges (10.10.0.2, .3) and ber1-store-a (10.10.0.11), and a
@@ -437,6 +437,11 @@
 				"10.10.0.114/32",
 				"10.10.0.115/32",
 				"10.10.0.116/32",
+				"10.10.0.117/32",
+				"10.10.0.118/32",
+				"10.10.0.119/32",
+				"10.10.0.120/32",
+				"10.10.0.121/32",
 				"10.20.0.101/32",
 				"10.20.0.102/32",
 				"10.20.0.103/32",
@@ -481,6 +486,11 @@
 				"10.10.0.114/32",
 				"10.10.0.115/32",
 				"10.10.0.116/32",
+				"10.10.0.117/32",
+				"10.10.0.118/32",
+				"10.10.0.119/32",
+				"10.10.0.120/32",
+				"10.10.0.121/32",
 				"10.20.0.101/32",
 				"10.20.0.102/32",
 				"10.20.0.103/32",
@@ -938,6 +948,7 @@
 				"10.10.0.101:5900",
 				"10.10.0.2:22",
 				"10.10.0.11:22",
+				"10.10.0.12:22",
 				"192.168.0.16:443",
 				"tag:tuist-rack-edge:22",
 			],
@@ -1161,10 +1172,11 @@
 				"192.168.0.18:443",
 			],
 			"deny": [
-				// The edges' and ber1-store-a's addresses on the machines
+				// The edges' and the storage nodes' addresses on the machines
 				// segment are not granted, even if an edge advertised them.
 				"10.10.0.2:22",
 				"10.10.0.11:22",
+				"10.10.0.12:22",
 				"10.10.0.101:5900",
 				"10.10.0.117:22",
 				"192.168.0.16:80",

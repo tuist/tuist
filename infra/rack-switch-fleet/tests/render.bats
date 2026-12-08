@@ -75,11 +75,11 @@ load helpers
     run bash -c "diff '$a' '$b' | grep '^<'"
     # the hostname, the address, the copper WAN port tor-b has no twin of, the
     # name of the WAN optic's port (tor-b's holds the spare), the name of
-    # tor-a's ISL lag on its two members and its port-channel, and ber1-store-a's
-    # port on the machines segment, whose pair ber1-store-b is still planned
+    # tor-a's ISL lag on its two members and its port-channel. Port 27 is the
+    # storage pair's on both, on the machines segment. Port 12 is alder-runner-b19's,
+    # a chain A mini with no twin on ToR B
     [ "${#lines[@]}" -eq 14 ]
     [[ "$output" == *'description "wan cogent"'* ]]
-    [[ "$output" == *"switchport pvid 10"* ]]
     [[ "$output" == *'hostname "ber1-tor-a"'* ]]
     [[ "$output" == *"ip address 192.168.0.11"* ]]
     [[ "$output" == *'description "wan copper"'* ]]
@@ -272,9 +272,8 @@ load helpers
 }
 
 @test "a node that is not bought yet is planned, not missing" {
-    run jq -r '.nodes[] | select(.name == "ber1-store-b") | .status' "$SITE_FILE"
-    [ "$output" = "planned" ]
-    run fleet_check_nodes "$SITE_FILE"
+    jq '(.nodes[] | select(.name == "alder-store-a")) |= (.status = "planned" | .links |= map(del(.mac)))' "$SITE_FILE" > "$BATS_TEST_TMPDIR/planned.json"
+    run fleet_check_nodes "$BATS_TEST_TMPDIR/planned.json"
     [ "$status" -eq 0 ]
 }
 
@@ -338,10 +337,10 @@ load helpers
 }
 
 @test "every x86 node reaches the management switch on copper" {
-    run jq -r '[.nodes[] | select(.hardware == "ms-01") |
+    run jq -r '[.nodes[] | select(.hardware == "ms-01" or .hardware == "rs521a-e12") |
         select([.links[] | select(.switch == "ber1-mgmt" and .media == "copper" and .purpose == "management")] | length != 1)] | length' "$SITE_FILE"
     [ "$output" = "0" ]
-    run jq -r '[.nodes[] | select(.hardware == "ms-01")] | length' "$SITE_FILE"
+    run jq -r '[.nodes[] | select(.hardware == "ms-01" or .hardware == "rs521a-e12")] | length' "$SITE_FILE"
     [ "$output" = "4" ]
 }
 
@@ -414,10 +413,10 @@ load helpers
     run fleet_check_power "$site"
     [ "$status" -eq 1 ]
     [[ "$output" == *"ber1-tor-b and ber1-tor-a both resolve to ber1-ats-1"* ]]
-    jq '(.nodes[] | select(.name == "ber1-store-b")) |= (del(.pdu) + {ats: "ber1-ats-1"})' "$SITE_FILE" > "$site"
+    jq '(.nodes[] | select(.name == "alder-store-a")) |= (del(.pdu) + {ats: "ber1-ats-1"})' "$SITE_FILE" > "$site"
     run fleet_check_power "$site"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"ber1-store-a and ber1-store-b both resolve to ber1-ats-1"* ]]
+    [[ "$output" == *"ber1-store-a and alder-store-a both resolve to ber1-ats-1"* ]]
 }
 
 @test "a pair member with no transfer switch is rejected, not skipped" {
@@ -426,10 +425,10 @@ load helpers
     run fleet_check_power "$site"
     [ "$status" -eq 1 ]
     [[ "$output" == *"ber1-edge-b: one of the edge pair, but names no ats, pdu or feeds"* ]]
-    jq '(.nodes[] | select(.name == "ber1-store-b")) |= del(.pdu)' "$SITE_FILE" > "$site"
+    jq '(.nodes[] | select(.name == "alder-store-a")) |= del(.pdu)' "$SITE_FILE" > "$site"
     run fleet_check_power "$site"
     [ "$status" -eq 1 ]
-    [[ "$output" == *"ber1-store-b: one of the storage pair, but names no ats, pdu or feeds"* ]]
+    [[ "$output" == *"alder-store-a: one of the storage pair, but names no ats, pdu or feeds"* ]]
 }
 
 @test "a cord goes into one power device, and a PDU hangs off a transfer switch" {
@@ -638,7 +637,7 @@ mini_referencing() {
 
 @test "the site's mini references its RackHost, and that validates" {
     run jq -r '[.nodes[] | select(.rack_host != null) | .rack_host] | join(" ")' "$SITE_FILE"
-    [ "$output" = "ber1-runner-b01 ber1-runner-b02 ber1-runner-b03 ber1-runner-b04 ber1-runner-b05 ber1-runner-b06 ber1-runner-b07 ber1-runner-b08 ber1-runner-b09 ber1-runner-b10 ber1-runner-b11 ber1-runner-b12 ber1-runner-b13 ber1-runner-b14 ber1-runner-b15 ber1-runner-b16" ]
+    [ "$output" = "ber1-runner-b01 ber1-runner-b02 ber1-runner-b03 ber1-runner-b04 ber1-runner-b05 ber1-runner-b06 ber1-runner-b07 ber1-runner-b08 ber1-runner-b09 ber1-runner-b10 ber1-runner-b11 ber1-runner-b12 ber1-runner-b13 ber1-runner-b14 ber1-runner-b15 ber1-runner-b16 alder-runner-b17 alder-runner-b18 alder-runner-b19 alder-runner-b20 alder-runner-b21" ]
     run fleet_check_rack_hosts "$SITE_FILE"
     [ "$status" -eq 0 ]
 }
