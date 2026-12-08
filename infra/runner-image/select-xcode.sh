@@ -27,8 +27,9 @@
 # (`sudo xcode-select -s`, setup-xcode, fastlane) would silently keep ours.
 #
 # Catalog versions are the image's bundle names (`26.4.1` is
-# `/Applications/Xcode_26.4.1.app`), except a beta channel (`27.3-beta`),
-# whose image holds the exact beta (`Xcode_27.3-beta-2.app`); see
+# `/Applications/Xcode_26.4.1.app`), except a beta or RC channel
+# (`27.3-beta`, `27.3-rc`), whose image holds the exact build
+# (`Xcode_27.3-beta-2.app`, `Xcode_27.3-rc-2.app`); see
 # infra/macos-xcode-image/AGENTS.md.
 set -uo pipefail
 
@@ -67,8 +68,8 @@ xcode_app() {
     printf '%s\n' "${XCODE_APPS_DIR}/Xcode_${version}.app"
     return 0
   fi
-  # A beta channel names the newest numbered beta the image holds.
-  case "${version}" in *-beta) ;; *) return 1 ;; esac
+  # A beta or RC channel names the newest numbered build the image holds.
+  case "${version}" in *-beta | *-rc) ;; *) return 1 ;; esac
   for app in "${XCODE_APPS_DIR}/Xcode_${version}"-*.app; do
     [ -d "${app}" ] || continue
     n=${app##*-}

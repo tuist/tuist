@@ -70,6 +70,17 @@ test_a_beta_channel_selects_the_newest_beta() {
   eq "${XCODE_APPS_DIR}/Xcode_27.3-beta-10.app" "$(cat "${work}/selected")"
 }
 
+test_an_rc_channel_selects_rc_1_or_a_numbered_rc() {
+  setup
+  install_xcode 27.3-rc 27.3
+  select_xcode 27.3-rc >/dev/null || fail "select failed"
+  eq "${XCODE_APPS_DIR}/Xcode_27.3-rc.app" "$(cat "${work}/selected")"
+  setup
+  install_xcode 27.3-rc-2 27.3
+  select_xcode 27.3-rc >/dev/null || fail "select failed"
+  eq "${XCODE_APPS_DIR}/Xcode_27.3-rc-2.app" "$(cat "${work}/selected")"
+}
+
 test_an_xcode_the_image_lacks_changes_nothing() {
   setup
   install_xcode 27.2

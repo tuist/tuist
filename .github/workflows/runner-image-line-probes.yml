@@ -141,9 +141,12 @@ jobs:
             version="$(xcodebuild -version)"
             version="${version%%$'\n'*}"
             echo "${version} at $(xcode-select -p)"
-            # A beta channel (27.3-beta) reports its version without the suffix.
+            # A beta or RC channel (27.3-beta, 27.3-rc) reports its version
+            # without the suffix.
+            release="${xcode%-beta}"
+            release="${release%-rc}"
             case "${version}" in
-              "Xcode ${xcode%-beta}" | "Xcode ${xcode%-beta}."*) ;;
+              "Xcode ${release}" | "Xcode ${release}."*) ;;
               *) echo "::error title=Line ${LINE}::Xcode ${xcode} selected ${version}"; failed=1 ;;
             esac
             if ! xcrun swiftc "${work}/main.swift" -o "${work}/main" || [ "$("${work}/main")" != ok ]; then
