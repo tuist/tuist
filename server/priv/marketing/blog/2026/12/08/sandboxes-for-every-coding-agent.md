@@ -1,27 +1,12 @@
 ---
-title: "Sandboxes for every coding agent"
+title: "Introducing Tuist Sandboxes"
 category: "product"
 tags: ["product", "sandboxes", "ai", "mcp", "linux", "macos"]
 excerpt: "Tuist Sandboxes give coding agents a machine that deeply integrates with your stack, be it Xcode, Gradle, Rust, Elixir, or Bazel."
 author: fortmarek
-og_image_path: /marketing/images/blog/2026/12/01/sandboxes-for-every-coding-agent/og.png
 cta_title: "Give your agents a machine that knows your stack."
 live: true
 ---
-
-<!--
-  BEFORE PUBLISHING, resolve every **[TBD: …]** marker below and in the Sandboxes docs:
-  - Launch date: the folder date (2026/12/01) is a placeholder. Move this file and the image
-    folder to the real date, and update og_image_path.
-  - og.png is a crop of the old simulated demo, not a real capture.
-  - GA blockers (tracked from thread T-01a21880-35ee-7666-b442-95321c42dec0): the macOS create
-    failure rate, and billing (the Stripe meter, and Macs at $0.05/min instead of the Linux rate card).
-  - Rates checked against Tuist.Sandboxes.Pricing on main (1e0137f): $0.048/vCPU-h, $0.006/GiB-h, Mac $0.05/min.
-    Sandbox usage is free early access until sandboxes_billing_starts_at is set; set it for launch.
-  - Prebuilds (ready Macs) are live on production (main db8616de54): `[sandbox.macos] prebuild`/`boot`
-    in tuist.toml, docs at #ready-macs, #prebuilds-from-ci and #prebuild-schedule. The feature is called
-    "Prebuilds" everywhere; don't use the old "snapshot builds" name.
--->
 
 More and more of our development now happens in remote environments, and it changes how we work. A session keeps going when you close your laptop. You can pick an idea up from any device, a teammate can join you in the same session, and you can run as many agents in parallel as the work needs, not as many as one laptop fits. It doesn't matter which agent you pick, either: someone on your team lives in Claude Code, someone else moved to Codex last month, and the environment should work for both.
 

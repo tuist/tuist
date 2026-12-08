@@ -247,13 +247,13 @@ defmodule TuistWeb.Marketing.Components.Posts.Sandboxes.MacSession do
             width="1080"
             height="1320"
             aria-label="Real Claude session: editing the Habits app on Linux, building on a Tuist Mac sidecar, and returning an iPhone simulator screenshot. Normal speed, with idle time removed."
-            poster="/marketing/images/blog/2026/12/01/sandboxes-for-every-coding-agent/mac-sidecar-poster.webp"
+            poster="/marketing/images/blog/2026/12/08/sandboxes-for-every-coding-agent/mac-sidecar-poster.webp"
           >
             <source
-              src="/marketing/images/blog/2026/12/01/sandboxes-for-every-coding-agent/mac-sidecar.mp4"
+              src="/marketing/images/blog/2026/12/08/sandboxes-for-every-coding-agent/mac-sidecar.mp4"
               type="video/mp4"
             />
-            <a href="/marketing/images/blog/2026/12/01/sandboxes-for-every-coding-agent/mac-sidecar.mp4">
+            <a href="/marketing/images/blog/2026/12/08/sandboxes-for-every-coding-agent/mac-sidecar.mp4">
               Watch the Mac sidecar recording
             </a>
           </video>
