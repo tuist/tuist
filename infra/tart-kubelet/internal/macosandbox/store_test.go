@@ -22,6 +22,7 @@ type fakeVolumes struct {
 	passphrase []byte
 	mountedAt  string
 	created    int
+	deleted    int
 	calls      int
 }
 
@@ -41,6 +42,15 @@ func (f *fakeVolumes) Device(context.Context) (string, error) {
 func (f *fakeVolumes) Create(_ context.Context, path string, passphrase []byte) error {
 	f.passphrase, f.mountedAt = bytes.Clone(passphrase), path
 	f.created++
+	return nil
+}
+
+func (f *fakeVolumes) Delete(_ context.Context, device string) error {
+	if device != "disk3s7" {
+		return errors.New("no such volume")
+	}
+	f.passphrase, f.mountedAt = nil, ""
+	f.deleted++
 	return nil
 }
 
@@ -171,6 +181,53 @@ func TestStoreUnlocksAnExistingVolumeWithTheNodeKey(t *testing.T) {
 	done, locked, err := f.service.tryOpenStore(ctx)
 	if done || !locked || err == nil {
 		t.Fatalf("a wrong key opened the store: done=%v locked=%v err=%v", done, locked, err)
+	}
+}
+
+// A volume whose key is gone stays locked until a person annotates the Node
+// for a reset; then the host deletes it, creates a new one with the current
+// key, and removes the annotation.
+func TestStoreResetsAVolumeTheKeyCannotUnlockOnlyWhenAsked(t *testing.T) {
+	f := newStoreFixture(t, StoreEncrypted, true)
+	ctx := context.Background()
+	if done, _, err := f.service.tryOpenStore(ctx); !done || err != nil {
+		t.Fatal(err)
+	}
+	f.key = bytes.Repeat([]byte{0xcd}, 32) // the key row was recreated
+	f.volumes.mountedAt = ""
+	if done, locked, err := f.service.tryOpenStore(ctx); done || !locked || err == nil || f.volumes.deleted != 0 {
+		t.Fatalf("unannotated: done=%v locked=%v err=%v deleted=%d", done, locked, err, f.volumes.deleted)
+	}
+
+	node, err := f.service.Kube.CoreV1().Nodes().Get(ctx, "mac-1", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.Annotations = map[string]string{StoreResetAnnotation: "true"}
+	if _, err := f.service.Kube.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if done, _, err := f.service.tryOpenStore(ctx); !done || err != nil {
+		t.Fatalf("reset: done=%v err=%v", done, err)
+	}
+	if f.volumes.deleted != 1 || f.volumes.created != 2 || f.volumes.mountedAt != f.service.Root {
+		t.Fatalf("deleted %d, created %d, mounted at %q", f.volumes.deleted, f.volumes.created, f.volumes.mountedAt)
+	}
+	if want := hex.EncodeToString(f.key); string(f.volumes.passphrase) != want {
+		t.Fatalf("new volume's passphrase %q, want the current key", f.volumes.passphrase)
+	}
+	if node, err = f.service.Kube.CoreV1().Nodes().Get(ctx, "mac-1", metav1.GetOptions{}); err != nil || node.Annotations[StoreResetAnnotation] != "" {
+		t.Fatalf("reset annotation left on the Node: %v, %v", node.Annotations, err)
+	}
+
+	// A volume the key does unlock is never deleted, annotation or not.
+	node.Annotations = map[string]string{StoreResetAnnotation: "true"}
+	if _, err := f.service.Kube.CoreV1().Nodes().Update(ctx, node, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.volumes.mountedAt = ""
+	if done, _, err := f.service.tryOpenStore(ctx); !done || err != nil || f.volumes.deleted != 1 {
+		t.Fatalf("unlockable volume: done=%v err=%v deleted=%d", done, err, f.volumes.deleted)
 	}
 }
 

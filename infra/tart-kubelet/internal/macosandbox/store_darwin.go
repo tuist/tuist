@@ -119,6 +119,11 @@ func (diskutilVolumes) Unlock(ctx context.Context, device, path string, passphra
 	return own(ctx, path)
 }
 
+func (diskutilVolumes) Delete(ctx context.Context, device string) error {
+	_, err := diskutil(ctx, nil, "apfs", "deleteVolume", device)
+	return err
+}
+
 // own gives the mounted volume to this process's user, as the runner cache
 // volume's bootstrap does: auto-mounted volumes ignore ownership otherwise.
 func own(ctx context.Context, path string) error {

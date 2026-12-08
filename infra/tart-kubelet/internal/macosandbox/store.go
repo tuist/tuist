@@ -17,6 +17,7 @@ import (
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/satoken"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -28,9 +29,14 @@ import (
 const (
 	// StoreLabel is set by hand, so it stays outside tuist.dev/, whose Node
 	// labels the heartbeat prunes unless tart-kubelet advertises them.
-	StoreLabel      = "sandboxes.tuist.dev/macos-store"
-	StoreEncrypted  = "encrypted"
-	storeVolumeName = "TuistSandboxes"
+	StoreLabel     = "sandboxes.tuist.dev/macos-store"
+	StoreEncrypted = "encrypted"
+	// StoreResetAnnotation=true on the Node lets the host delete a store
+	// volume the server's key cannot unlock and create a new one. Such a
+	// volume's data is already unreadable (its key is gone), but deleting it
+	// is still a person's decision. The host removes the annotation after.
+	StoreResetAnnotation = "sandboxes.tuist.dev/macos-store-reset"
+	storeVolumeName      = "TuistSandboxes"
 )
 
 // storeVolumes creates, unlocks and mounts the store's APFS volume
@@ -45,6 +51,8 @@ type storeVolumes interface {
 	Create(ctx context.Context, path string, passphrase []byte) error
 	// Unlock unlocks device and mounts it at path.
 	Unlock(ctx context.Context, device, path string, passphrase []byte) error
+	// Delete deletes the store volume device.
+	Delete(ctx context.Context, device string) error
 }
 
 // Store opens the encrypted sandbox store before the service touches Root.
@@ -66,43 +74,54 @@ type Store struct {
 
 // open makes Root the mounted encrypted volume, creating it on a store with
 // no sandboxes. It returns errStoreNotConvertible when the plain store still
-// holds sandboxes, which keep running there.
-func (s *Store) open(ctx context.Context, control *corev1.Pod, cfg Config) error {
+// holds sandboxes, which keep running there. With reset, a volume the key
+// cannot unlock is deleted and created again, and reset reports it did.
+func (s *Store) open(ctx context.Context, control *corev1.Pod, cfg Config, reset bool) (wasReset bool, err error) {
 	mounted, err := s.Volumes.Mounted(ctx, s.Root)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !mounted {
 		device, err := s.Volumes.Device(ctx)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if device == "" {
 			if err := convertible(s.Root); err != nil {
-				return err
+				return false, err
 			}
 		}
 		key, err := s.Key(ctx, control, cfg)
 		if err != nil {
-			return fmt.Errorf("fetch the sandbox store key: %w", err)
+			return false, fmt.Errorf("fetch the sandbox store key: %w", err)
 		}
 		passphrase := []byte(hex.EncodeToString(key))
 		clear(key)
 		defer clear(passphrase)
+		if device != "" {
+			if err := s.Volumes.Unlock(ctx, device, s.Root, passphrase); err != nil {
+				if !reset {
+					return false, fmt.Errorf("unlock the sandbox store: %w", err)
+				}
+				slog.Warn("deleting the macOS sandbox store volume the node key cannot unlock", "device", device, "error", err)
+				if err := s.Volumes.Delete(ctx, device); err != nil {
+					return false, fmt.Errorf("delete the sandbox store volume: %w", err)
+				}
+				device, wasReset = "", true
+			}
+		}
 		if device == "" {
 			if err := s.create(ctx, passphrase); err != nil {
-				return err
+				return wasReset, err
 			}
-		} else if err := s.Volumes.Unlock(ctx, device, s.Root, passphrase); err != nil {
-			return fmt.Errorf("unlock the sandbox store: %w", err)
 		}
 		if mounted, err = s.Volumes.Mounted(ctx, s.Root); err != nil {
-			return err
+			return wasReset, err
 		} else if !mounted {
-			return errors.New("the sandbox store volume did not mount at the store")
+			return wasReset, errors.New("the sandbox store volume did not mount at the store")
 		}
 	}
-	return s.link()
+	return wasReset, s.link()
 }
 
 var errStoreNotConvertible = errors.New("the plain sandbox store still holds sandboxes")
@@ -323,7 +342,13 @@ func (s *Service) tryOpenStore(ctx context.Context) (done, locked bool, err erro
 	if cfg.KeyServicePublicKey == "" {
 		return false, true, errors.New("the sandbox configuration names no key-service public key")
 	}
-	err = s.Store.open(ctx, control, cfg)
+	reset, err := s.Store.open(ctx, control, cfg, node.Annotations[StoreResetAnnotation] == "true")
+	if reset {
+		patch := []byte(`{"metadata":{"annotations":{"` + StoreResetAnnotation + `":null}}}`)
+		if _, perr := s.Kube.CoreV1().Nodes().Patch(ctx, s.Node, types.MergePatchType, patch, metav1.PatchOptions{}); perr != nil {
+			slog.Warn("remove the macOS sandbox store reset annotation", "error", perr)
+		}
+	}
 	if errors.Is(err, errStoreNotConvertible) {
 		slog.Warn("keeping the plain macOS sandbox store until its sandboxes are archived", "root", s.Root)
 		return true, false, nil

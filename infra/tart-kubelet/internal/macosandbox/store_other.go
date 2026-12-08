@@ -22,3 +22,4 @@ func (unsupportedVolumes) Create(context.Context, string, []byte) error {
 func (unsupportedVolumes) Unlock(context.Context, string, string, []byte) error {
 	return errors.ErrUnsupported
 }
+func (unsupportedVolumes) Delete(context.Context, string) error { return errors.ErrUnsupported }

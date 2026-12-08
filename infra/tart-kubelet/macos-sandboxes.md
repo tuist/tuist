@@ -470,6 +470,11 @@ server releases the key, and deleting the key's row erases the store.
   logs, checkpoints and disk snapshots are on the volume. A standalone image
   would be copied across volumes on every clone, so only enable it on hosts
   that run stacked images.
+- A volume the node key cannot unlock (its key row was deleted, so its data
+  is already unreadable) stays locked. To replace it, annotate the Node
+  `sandboxes.tuist.dev/macos-store-reset=true`: on the next failed unlock the
+  host deletes the volume, creates a new one with the current key and removes
+  the annotation. A volume the key unlocks is never deleted.
 - While the labelled store is locked, CI is admitted: no VM runs from a locked
   store, and sandbox Pods keep their capacity in the scheduler. A host that
   cannot read its Node stays closed, as recovery does.
