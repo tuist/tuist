@@ -87,6 +87,13 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   (`.github/scripts/runner-image-candidates.sh`): a staged release image
   becomes its line's candidate and is promoted by the first deploy 30 minutes
   later, which `runner-image-release.yml` dispatches.
+- `ImageRollouts` is replacing that workflow logic with a Kura-style rollout
+  the server owns: one active rollout at a time, account waves frozen at
+  creation (wave 0 from the flag's actors, then 5% / 25% / rest by recent
+  macOS jobs), 15/5-minute soaks, a 2-hour wave deadline that pauses, and
+  the deploy's `judge()` per line against its control. Keep its thresholds
+  equal to the script's while both exist. Nothing reads its routing or
+  starts a rollout yet.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.

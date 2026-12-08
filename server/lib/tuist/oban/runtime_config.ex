@@ -94,6 +94,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"@hourly", Tuist.Runners.Workers.ExpireAPIJobWorker},
     {"5 * * * *", Tuist.Runners.Workers.EndDueRunnerTrialsWorker},
     {"* * * * *", Tuist.Runners.Workers.StaleClaimsWorker},
+    {"* * * * *", Tuist.Runners.Workers.ImageRolloutsWorker},
     {"* * * * *", Tuist.Runners.Workers.OrphanedRunnersWorker},
     {"* * * * *", Tuist.Runners.Workers.PodReconciliationWorker},
     {"* * * * *", Tuist.Runners.Workers.OrphanedStampedPodsWorker},
