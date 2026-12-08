@@ -1171,7 +1171,10 @@ inside an error.
 `sandboxd_create_seconds`, `sandboxd_resume_seconds`,
 `sandboxd_pause_seconds`, `sandboxd_template_build_seconds{shape}`
 (histograms), `sandboxd_sandboxes{state}`, `sandboxd_workers_running`
-(gauges), `sandboxd_operations_total{op,result}` and
+(gauges), `sandboxd_operations_total{op,result}` (`result` is `ok`,
+`error`, or `refused` for a command the sandbox could not take yet and the
+server retries: disks still loading from an archive, a worker or exec
+running, a pause in progress) and
 `sandboxd_sandbox_deaths_total{cause}` (counters; `cause` is `oom` when the
 VM's cgroup counted an OOM kill, `exited` for any other unexpected exit,
 `unusable` when the daemon gave up on a VM it could not stop or serve).

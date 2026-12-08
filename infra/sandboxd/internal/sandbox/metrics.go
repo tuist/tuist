@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -124,7 +125,15 @@ func (m *Metrics) observe(op string, err error) {
 		return
 	}
 	result := "ok"
-	if err != nil {
+	switch {
+	case err == nil:
+	// The node refuses these until the sandbox can take the command, and the
+	// server retries (a pause of a restore whose lazy disks still load waits
+	// minutes): counting them as errors made the pause error rate follow how
+	// many archive restores ran, not how many pauses failed.
+	case errors.Is(err, ErrDisksLoading), errors.Is(err, ErrBusy), errors.Is(err, ErrPausing):
+		result = "refused"
+	default:
 		result = "error"
 	}
 	m.Operations.WithLabelValues(op, result).Inc()
