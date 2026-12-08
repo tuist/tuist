@@ -21,6 +21,9 @@ defmodule TuistWeb.Internal.RunnerImageReleasesController do
 
       {:error, :invalid, reason} ->
         conn |> put_status(:unprocessable_entity) |> json(%{error: reason})
+
+      {:error, :unavailable, reason} ->
+        conn |> put_status(:service_unavailable) |> json(%{error: reason})
     end
   end
 

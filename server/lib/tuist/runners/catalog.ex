@@ -541,14 +541,18 @@ defmodule Tuist.Runners.Catalog do
   def site_pool_name(_profile), do: nil
 
   @doc """
-  The candidate rack pool of `pool`, `<pool>-candidate`, when the environment
-  declares one (`TUIST_RUNNERS_SITE_POOLS`), else `nil`. The chart renders it
-  for a line whose next runner image is in rollout
-  (`runnersFleet.runnerImageCandidateDigests`), on the line's default shape.
+  The candidate rack pool of `pool`, `<pool>-candidate`, when one exists, else
+  `nil`. A runner image rollout opens it for a line whose next image is in
+  rollout (`Tuist.Runners.ImageRollouts.open_candidate_pool?/1`); the chart
+  still renders one for `runnersFleet.runnerImageCandidateDigests` and
+  declares it in `TUIST_RUNNERS_SITE_POOLS`.
   """
   def candidate_pool_name(pool) when is_binary(pool) do
     candidate = pool <> "-candidate"
-    if Map.has_key?(Tuist.Environment.runners_site_pools(), candidate), do: candidate
+
+    if Map.has_key?(Tuist.Environment.runners_site_pools(), candidate) or
+         Tuist.Runners.ImageRollouts.open_candidate_pool?(candidate),
+       do: candidate
   end
 
   def candidate_pool_name(_pool), do: nil
@@ -618,9 +622,18 @@ defmodule Tuist.Runners.Catalog do
   Node without a site label (`Tuist.Runners.Sites.claim_site/2`).
   """
   def fleet_site(fleet_name) when is_binary(fleet_name) do
-    case Map.fetch(Tuist.Environment.runners_site_pools(), fleet_name) do
-      {:ok, %{site: site}} -> site
-      :error -> nil
+    site_pools = Tuist.Environment.runners_site_pools()
+
+    # A candidate pool a rollout opened is racked where its line is.
+    case Map.fetch(site_pools, fleet_name) do
+      {:ok, %{site: site}} ->
+        site
+
+      :error ->
+        case Map.fetch(site_pools, String.replace_suffix(fleet_name, "-candidate", "")) do
+          {:ok, %{site: site}} -> site
+          :error -> nil
+        end
     end
   end
 

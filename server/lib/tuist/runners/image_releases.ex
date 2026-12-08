@@ -25,6 +25,7 @@ defmodule Tuist.Runners.ImageReleases do
   alias Tuist.Repo
   alias Tuist.Runners.ImageRollout
   alias Tuist.Runners.ImageRollouts
+  alias Tuist.Runners.LineImages
 
   require Logger
 
@@ -37,8 +38,10 @@ defmodule Tuist.Runners.ImageReleases do
   def audience, do: @audience
 
   @doc """
-  `{:ok, rollout, :created | :existing}`, `{:error, :unauthorized}`, or
-  `{:error, :invalid, reason}` for a payload it cannot start a rollout from.
+  `{:ok, rollout, :created | :existing}`, `{:error, :unauthorized}`,
+  `{:error, :invalid, reason}` for a payload it cannot start a rollout from,
+  or `{:error, :unavailable, reason}` when the cluster refused to pin the
+  lines' images.
   """
   def report(token, params) do
     with {:ok, claims} <- verify(token),
@@ -123,12 +126,27 @@ defmodule Tuist.Runners.ImageReleases do
     end
   end
 
+  # The lines are pinned to the images they run before the rollout exists:
+  # the deploy that follows resolves the release's tags, and would otherwise
+  # move every pool at once. A pin the cluster refuses fails the report, and
+  # the workflow's retry pins again.
   defp start(release, lines, mode) do
     opts = [actor: @actor] ++ if(mode, do: [mode: mode], else: [])
+    baselines = for %{line: line, baseline_image: image} <- lines, is_binary(image), into: %{}, do: {line, image}
 
-    case ImageRollouts.start_rollout(release, lines, opts) do
-      {:ok, rollout} -> {:ok, rollout, :created}
-      {:error, %Ecto.Changeset{} = changeset} -> {:error, :invalid, changeset_message(changeset)}
+    with :ok <- pin(baselines) do
+      case ImageRollouts.start_rollout(release, lines, opts) do
+        {:ok, rollout} -> {:ok, rollout, :created}
+        {:error, %Ecto.Changeset{} = changeset} -> {:error, :invalid, changeset_message(changeset)}
+      end
+    end
+  end
+
+  defp pin(baselines) do
+    case LineImages.pin(baselines) do
+      :ok -> :ok
+      {:error, {:invalid_line, line}} -> {:error, :invalid, "#{line} is not <xcode or bundle>.<stacked|standalone>"}
+      {:error, reason} -> {:error, :unavailable, inspect(reason)}
     end
   end
 

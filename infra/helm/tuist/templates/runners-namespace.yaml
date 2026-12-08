@@ -56,10 +56,17 @@ metadata:
 rules:
   - apiGroups: [tuist.dev]
     resources: [runnerpools]
-    # Read-only: the chart renders RunnerPool CRs from
-    # `runnersFleet` values; the server only reads them at dispatch
-    # time to discover the fleet name.
-    verbs: [get, list, watch]
+    # The chart renders RunnerPool CRs from `runnersFleet` values; the
+    # server reads them at dispatch time to discover the fleet name. A
+    # runner image rollout (`Tuist.Runners.LineImages`) creates and
+    # deletes a line's candidate pool, which carries no Helm ownership,
+    # and patches `spec.image` of the line's pools when it promotes it.
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [""]
+    resources: [configmaps]
+    # `tuist-runner-line-images`: the images rollouts promoted, which
+    # the chart renders the lines' pools on (`templates/runner-pool.yaml`).
+    verbs: [get, create, patch]
   - apiGroups: [""]
     resources: [serviceaccounts]
     # `get`/`list` read SA labels (`tuist.dev/runner-pool`) during

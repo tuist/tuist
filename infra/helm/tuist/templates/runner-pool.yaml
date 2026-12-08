@@ -293,6 +293,14 @@ rack's `xcodeOverrides.<bundle>`. A bundle's `pullGiB` renders as
 `tuist.dev/golden-pull-gib`, the disk a host needs to stage its whole image
 when it is bigger than tart-kubelet's 140 GiB default for a bundle.
 */}}
+{{- /*
+The images a runner image rollout promoted (`Tuist.Runners.LineImages`), under
+`<line>.<variant>` in the server's `tuist-runner-line-images` ConfigMap. A
+line's pools render the image recorded there over the digest the values
+resolve, so a deploy leaves a line on the image its rollout reached instead of
+moving every line at once; the server moves the line when its rollout ends.
+*/}}
+{{- $lineImages := dig "data" (dict) (lookup "v1" "ConfigMap" $namespace "tuist-runner-line-images" | default dict) }}
 {{- $poolImages := include "tuist.macosCatalogImages" . | fromJsonArray }}
 {{- range $bundle := (include "tuist.macosBundles" . | fromJsonArray) }}
 {{- $pullGiB := 0 }}
@@ -339,6 +347,11 @@ and pull it before the deploy that moves the pool. A pool whose Xcode pins an
 {{- $imageVariant := ternary "standalone" "stacked" (eq $poolImage $image) }}
 {{- if dig "imageTag" "" $imageOverride }}
 {{- $imageVariant = "" }}
+{{- end }}
+{{- with $imageVariant }}
+{{- with get $lineImages (printf "%s.%s" $xcodeVersion .) }}
+{{- $poolImage = . }}
+{{- end }}
 {{- end }}
 {{- $override := dig $xcodeVersion (dict) $placement.overrides }}
 {{- $site := $placement.site }}

@@ -9,6 +9,7 @@ defmodule Tuist.Runners.ImageRolloutsTest do
   alias Tuist.Runners.ImageRolloutLine
   alias Tuist.Runners.ImageRollouts
   alias Tuist.Runners.ImageRolloutWaveAssignment
+  alias Tuist.Runners.LineImages
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowJob
 
@@ -19,6 +20,9 @@ defmodule Tuist.Runners.ImageRolloutsTest do
   setup do
     tuist = account_fixture()
     stub_flagged([tuist])
+    stub(LineImages, :open_candidate, fn _pool, _image -> :ok end)
+    stub(LineImages, :promote, fn _line, _image -> :ok end)
+    stub(LineImages, :close_candidate, fn _pool -> :ok end)
     %{tuist: tuist}
   end
 
@@ -264,6 +268,88 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       ImageRollouts.sync()
 
       assert reload(rollout).status == :running
+    end
+  end
+
+  describe "candidate pools" do
+    test "wave 0 waits for the candidate pool the cluster refused, and opens it once", %{tuist: tuist} do
+      {:ok, rollout} = ImageRollouts.start_rollout("0.84.0", [line()], mode: :progressive)
+      {:ok, _} = ImageRollouts.record_staged(rollout, "bundle-27.stacked")
+      expect(LineImages, :open_candidate, fn @candidate_pool, _image -> {:error, :forbidden} end)
+
+      ImageRollouts.sync()
+      assert reload(rollout).wave_started_at == nil
+      refute ImageRollouts.open_candidate_pool?(@candidate_pool)
+      assert ImageRollouts.candidate_routing(tuist.id, @candidate_pool) == false
+
+      expect(LineImages, :open_candidate, fn @candidate_pool, _image -> :ok end)
+      ImageRollouts.sync()
+      assert %ImageRollout{wave_started_at: %DateTime{}} = reload(rollout)
+      assert ImageRollouts.open_candidate_pool?(@candidate_pool)
+
+      # Opened lines are not opened again.
+      reject(&LineImages.open_candidate/2)
+      ImageRollouts.sync()
+      assert "candidate_opened" in actions(rollout)
+    end
+
+    test "the rollout completes only once every line's pools moved" do
+      rollout = 3 |> running_wave() |> set(wave_healthy_since: ago(5 * 60))
+      expect(LineImages, :promote, fn "bundle-27.stacked", _image -> {:error, :timeout} end)
+
+      ImageRollouts.sync()
+      assert reload(rollout).status == :running
+      assert [%ImageRolloutLine{promoted_at: nil}] = ImageRollouts.lines(rollout)
+
+      expect(LineImages, :promote, fn "bundle-27.stacked", _image -> :ok end)
+      ImageRollouts.sync()
+      assert reload(rollout).status == :completed
+      assert [%ImageRolloutLine{promoted_at: %DateTime{}}] = ImageRollouts.lines(rollout)
+      assert Enum.count(actions(rollout), &(&1 == "wave_completed")) == 1
+    end
+
+    test "an ended rollout's candidate pool closes once no job is in flight on it", %{tuist: tuist} do
+      rollout = running_wave(0)
+      set_lines(rollout, candidate_opened_at: ago(600))
+      {:ok, _} = ImageRollouts.abort(rollout, "ops@tuist.dev", "bad image")
+
+      job =
+        Repo.insert!(%WorkflowJob{
+          workflow_job_id: System.unique_integer([:positive]),
+          account_id: tuist.id,
+          fleet_name: @candidate_pool,
+          status: "queued",
+          platform: "macos",
+          enqueued_at: DateTime.utc_now()
+        })
+
+      test_pid = self()
+      stub(LineImages, :close_candidate, fn pool -> send(test_pid, {:closed, pool}) && :ok end)
+
+      ImageRollouts.sync()
+      refute_received {:closed, _pool}
+      assert ImageRollouts.open_candidate_pool?(@candidate_pool)
+
+      job |> Ecto.Changeset.change(status: "completed", conclusion: "success") |> Repo.update!()
+      ImageRollouts.sync()
+
+      assert_received {:closed, @candidate_pool}
+      refute ImageRollouts.open_candidate_pool?(@candidate_pool)
+      assert "candidate_closed" in actions(rollout)
+    end
+
+    test "a newer rollout that reopened the pool takes it over instead of closing it" do
+      {:ok, first} = ImageRollouts.start_rollout("0.84.0", [line()], mode: :progressive)
+      set_lines(first, candidate_opened_at: ago(600))
+      {:ok, second} = ImageRollouts.start_rollout("0.84.1", [line()], mode: :progressive)
+      set_lines(second, candidate_opened_at: ago(60))
+
+      reject(&LineImages.close_candidate/1)
+      ImageRollouts.sync()
+
+      assert [%ImageRolloutLine{candidate_closed_at: %DateTime{}}] = ImageRollouts.lines(first)
+      assert [%ImageRolloutLine{candidate_closed_at: nil}] = ImageRollouts.lines(second)
+      assert ImageRollouts.open_candidate_pool?(@candidate_pool)
     end
   end
 

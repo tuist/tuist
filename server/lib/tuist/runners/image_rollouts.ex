@@ -36,6 +36,7 @@ defmodule Tuist.Runners.ImageRollouts do
   alias Tuist.Runners.ImageRolloutEvent
   alias Tuist.Runners.ImageRolloutLine
   alias Tuist.Runners.ImageRolloutWaveAssignment
+  alias Tuist.Runners.LineImages
   alias Tuist.Runners.WorkflowJob
 
   require Logger
@@ -324,6 +325,8 @@ defmodule Tuist.Runners.ImageRollouts do
 
   @doc "Advances the active rollout one tick."
   def sync do
+    close_drained_candidates()
+
     case active_rollout() do
       %ImageRollout{status: :running} = rollout ->
         with_locked_rollout(rollout.id, fn
@@ -342,8 +345,12 @@ defmodule Tuist.Runners.ImageRollouts do
     if Enum.all?(lines, &(&1.staged_at != nil)), do: complete_rollout(rollout, lines), else: :ok
   end
 
+  # Wave 0 opens once every line's hosts hold the target and its candidate
+  # pool exists; a pool the API refuses is tried again next tick.
   defp advance(%ImageRollout{wave_started_at: nil} = rollout, lines) do
-    if Enum.all?(lines, &(&1.staged_at != nil)), do: start_wave(rollout, rollout.current_wave), else: :ok
+    if Enum.all?(lines, &(&1.staged_at != nil)) and open_candidates(rollout, lines) == :ok,
+      do: start_wave(rollout, rollout.current_wave),
+      else: :ok
   end
 
   defp advance(rollout, lines) do
@@ -392,7 +399,6 @@ defmodule Tuist.Runners.ImageRollouts do
   end
 
   defp complete_wave(%ImageRollout{current_wave: @last_wave} = rollout, lines) do
-    record_event(rollout, "wave_completed", @system_actor, nil, %{wave: @last_wave})
     complete_rollout(rollout, lines)
   end
 
@@ -401,13 +407,20 @@ defmodule Tuist.Runners.ImageRollouts do
     start_wave(rollout, rollout.current_wave + 1)
   end
 
+  # The rollout completes only once every line's pools moved; a line the
+  # API refused keeps it running, and the next tick moves the rest.
   defp complete_rollout(rollout, lines) do
-    timestamp = now()
-    line_ids = Enum.map(lines, & &1.id)
+    case promote_lines(rollout, lines) do
+      :ok -> mark_completed(rollout, lines)
+      {:error, _reason} -> :ok
+    end
+  end
 
-    ImageRolloutLine
-    |> where([l], l.id in ^line_ids)
-    |> Repo.update_all(set: [promoted_at: timestamp, updated_at: timestamp])
+  defp mark_completed(rollout, lines) do
+    timestamp = now()
+
+    if rollout.mode == :progressive,
+      do: record_event(rollout, "wave_completed", @system_actor, nil, %{wave: rollout.current_wave})
 
     rollout =
       rollout
@@ -415,6 +428,104 @@ defmodule Tuist.Runners.ImageRollouts do
       |> Repo.update!()
 
     record_event(rollout, "completed", @system_actor, nil, %{lines: Enum.map(lines, & &1.line)})
+  end
+
+  defp open_candidates(rollout, lines) do
+    Enum.reduce_while(lines, :ok, fn
+      %ImageRolloutLine{candidate_opened_at: %DateTime{}}, :ok ->
+        {:cont, :ok}
+
+      line, :ok ->
+        case LineImages.open_candidate(line.candidate_pool, line.target_image) do
+          :ok ->
+            line |> ImageRolloutLine.update_changeset(%{candidate_opened_at: now()}) |> Repo.update!()
+            record_event(rollout, "candidate_opened", @system_actor, nil, %{line: line.line, pool: line.candidate_pool})
+            {:cont, :ok}
+
+          {:error, reason} ->
+            Logger.warning("[Runners.ImageRollouts] could not open #{line.candidate_pool}: #{inspect(reason)}")
+            {:halt, {:error, reason}}
+        end
+    end)
+  end
+
+  defp promote_lines(rollout, lines) do
+    Enum.reduce_while(lines, :ok, fn
+      %ImageRolloutLine{promoted_at: %DateTime{}}, :ok ->
+        {:cont, :ok}
+
+      line, :ok ->
+        case LineImages.promote(line.line, line.target_image) do
+          :ok ->
+            line |> ImageRolloutLine.update_changeset(%{promoted_at: now()}) |> Repo.update!()
+            record_event(rollout, "line_promoted", @system_actor, nil, %{line: line.line, image: line.target_image})
+            {:cont, :ok}
+
+          {:error, reason} ->
+            Logger.warning("[Runners.ImageRollouts] could not promote #{line.line}: #{inspect(reason)}")
+            {:halt, {:error, reason}}
+        end
+    end)
+  end
+
+  @doc """
+  Whether `pool` is a candidate pool a rollout opened and has not closed,
+  so the line's runners claim its jobs and dispatch may route to it.
+  """
+  def open_candidate_pool?(pool) when is_binary(pool) do
+    open_candidate_lines()
+    |> where([l], l.candidate_pool == ^pool)
+    |> Repo.exists?()
+  end
+
+  defp open_candidate_lines do
+    where(ImageRolloutLine, [l], not is_nil(l.candidate_opened_at) and is_nil(l.candidate_closed_at))
+  end
+
+  # A candidate pool outlives its rollout until no job is queued on it or
+  # running from it: the line's own runners take its queued jobs once routing
+  # stops, and deleting the pool earlier would strand them. A newer rollout
+  # that reopened the same pool takes it over instead of losing it.
+  defp close_drained_candidates do
+    open_candidate_lines()
+    |> join(:inner, [l], r in ImageRollout, on: r.id == l.runner_image_rollout_id)
+    |> where([_l, r], r.status in [:completed, :aborted, :superseded])
+    |> Repo.all()
+    |> Enum.each(&close_candidate/1)
+  end
+
+  defp close_candidate(line) do
+    cond do
+      reopened?(line) -> mark_closed(line, %{handed_over: true})
+      not drained?(line.candidate_pool) -> :ok
+      LineImages.close_candidate(line.candidate_pool) == :ok -> mark_closed(line, %{})
+      true -> :ok
+    end
+  end
+
+  defp reopened?(line) do
+    open_candidate_lines()
+    |> join(:inner, [l], r in ImageRollout, on: r.id == l.runner_image_rollout_id)
+    |> where([l, r], l.candidate_pool == ^line.candidate_pool and l.id != ^line.id and r.status in [:running, :paused])
+    |> Repo.exists?()
+  end
+
+  defp drained?(pool) do
+    not (WorkflowJob
+         |> where([j], j.fleet_name == ^pool and j.status in ["queued", "claimed", "running"])
+         |> Repo.exists?())
+  end
+
+  defp mark_closed(line, metadata) do
+    line |> ImageRolloutLine.update_changeset(%{candidate_closed_at: now()}) |> Repo.update!()
+
+    record_event(
+      %ImageRollout{id: line.runner_image_rollout_id, release: ""},
+      "candidate_closed",
+      @system_actor,
+      nil,
+      Map.merge(metadata, %{line: line.line, pool: line.candidate_pool})
+    )
   end
 
   defp pause_rollout(rollout, reason, details) do

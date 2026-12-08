@@ -29,6 +29,8 @@ defmodule Tuist.Runners.ImageRolloutLine do
     field :probed_at, :utc_datetime
     field :skipped_reason, :string
     field :promoted_at, :utc_datetime
+    field :candidate_opened_at, :utc_datetime
+    field :candidate_closed_at, :utc_datetime
 
     belongs_to :rollout, ImageRollout, foreign_key: :runner_image_rollout_id, type: :binary_id
 
@@ -45,6 +47,15 @@ defmodule Tuist.Runners.ImageRolloutLine do
   end
 
   def update_changeset(line, attrs) do
-    cast(line, attrs, [:staged_at, :probe_status, :probe_url, :probed_at, :skipped_reason, :promoted_at])
+    cast(line, attrs, [
+      :staged_at,
+      :probe_status,
+      :probe_url,
+      :probed_at,
+      :skipped_reason,
+      :promoted_at,
+      :candidate_opened_at,
+      :candidate_closed_at
+    ])
   end
 end

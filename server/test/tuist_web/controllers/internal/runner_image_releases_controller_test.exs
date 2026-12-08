@@ -7,6 +7,7 @@ defmodule TuistWeb.Internal.RunnerImageReleasesControllerTest do
   alias Tuist.Repo
   alias Tuist.Runners.ImageRollout
   alias Tuist.Runners.ImageRollouts
+  alias Tuist.Runners.LineImages
 
   @path "/api/internal/runners/image-releases"
   @workflow_ref "tuist/tuist/.github/workflows/runner-image-release.yml@refs/heads/main"
@@ -23,6 +24,7 @@ defmodule TuistWeb.Internal.RunnerImageReleasesControllerTest do
     stub(Environment, :deploy_env_name, fn -> "production" end)
     stub(Environment, :prod?, fn -> true end)
     stub(FunWithFlags, :get_flag, fn _name -> %FunWithFlags.Flag{name: :runner_image_candidate_rollout, gates: []} end)
+    stub(LineImages, :pin, fn _images -> :ok end)
 
     # Only a token minted for the endpoint's audience verifies; its claims are the test's.
     stub(OIDC, :github_actions_claims, fn

@@ -99,8 +99,18 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   one for `runner-image-release.yml` on main, proven by its GitHub OIDC
   token from the server's own `server-k8s-<env>` environment; a re-run with
   the same images returns the existing rollout. The workflow does not call
-  it until the server writes pool images: a rollout nobody stages would
-  starve the candidate the deploy still promotes.
+  it yet.
+- A rollout owns its pools through `LineImages`, not Helm. Reporting a
+  release pins each line to its baseline in the `tuist-runner-line-images`
+  ConfigMap, which the chart renders the line's pools on, so the deploy that
+  resolves the release's tags moves nothing. Wave 0 opens only once the
+  server created every line's `<pool>-candidate` (a copy of the line's pool,
+  `tuist.dev/managed-by: server`, no Helm ownership); completing the rollout
+  records the target there first, then patches `spec.image` on every shape
+  of the line. A candidate pool closes after its rollout ends and no job is
+  queued, claimed or running on it, unless a newer rollout reopened it.
+  `Catalog.candidate_pool_name/1` knows these pools from the database, not
+  `TUIST_RUNNERS_SITE_POOLS`; `Catalog.fleet_site/1` gives one its line's site.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.
