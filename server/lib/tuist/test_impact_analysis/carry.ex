@@ -47,9 +47,7 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   commit's tree), `scopes` (the evidence scopes, `TestEvidence.scope/2`, of
   the commit's runs and its baseline's, whose versions count),
   `validity`, a function from a commit to `:ok` or why its evidence doesn't
-  hold here, and `evidence_until`, when the commit's newest run ran: only
-  evidence recorded by then counts, so a later fold carries from what the
-  first one had.
+  hold here.
   """
   def units(%{repository_id: repository_id}, _skipped) when repository_id in [nil, 0], do: {[], %{}}
 
@@ -238,8 +236,7 @@ defmodule Tuist.TestImpactAnalysis.Carry do
         Enum.map(tests, & &1.test_case_id),
         &head_blobs(context, &1),
         context.scopes,
-        context.validity,
-        until: Map.get(context, :evidence_until)
+        context.validity
       )
 
     baseline_failed = baseline_failures(context, tests)

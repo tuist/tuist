@@ -191,8 +191,7 @@ defmodule Tuist.Tests.Coverage.Reported do
           git_repository_id: fragment("argMax(?, ?)", t.git_repository_id, t.inserted_at),
           skip_test_identifiers: fragment("argMax(?, ?)", t.skip_test_identifiers, t.inserted_at),
           test_impact_run_id: fragment("toString(argMax(?, ?))", t.test_impact_run_id, t.inserted_at),
-          git_dirty: fragment("argMax(?, ?)", t.git_dirty, t.inserted_at),
-          ran_at: max(t.ran_at)
+          git_dirty: fragment("argMax(?, ?)", t.git_dirty, t.inserted_at)
         }
       ),
       settings: [select_sequential_consistency: 1]
@@ -248,8 +247,7 @@ defmodule Tuist.Tests.Coverage.Reported do
         validity: &validity(context, &1),
         blobs_now: &blobs_now(context.repository_id, context.sha, &1),
         impact_runs: impact_runs(context),
-        scopes: evidence_scopes(context),
-        evidence_until: context.scope_runs |> Enum.map(& &1.ran_at) |> Enum.max(NaiveDateTime, fn -> nil end)
+        scopes: evidence_scopes(context)
       })
 
     {units, reasons} = Carry.units(context, skipped)
