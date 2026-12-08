@@ -11033,6 +11033,13 @@ components:
           type: integer
           x-struct:
           x-validate:
+        wait_seconds:
+          description: Wait up to this long for the command to end and answer with its output (`stdout`, `stderr` and their offsets), so a short command needs no `GET .../logs`. When `complete` is false, stream the rest from the offsets.
+          maximum: 10
+          minimum: 0
+          type: integer
+          x-struct:
+          x-validate:
       required:
         - command
       title: StartSandboxCommand
@@ -14298,6 +14305,96 @@ components:
       required:
         - ports
       title: SandboxExposedPorts
+      type: object
+      x-struct:
+      x-validate:
+    SandboxStartedCommand:
+      properties:
+        command:
+          description: The shell script the command runs; argv commands appear quoted.
+          type: string
+          x-struct:
+          x-validate:
+        complete:
+          description: The command ended and all its output is here.
+          type: boolean
+          x-struct:
+          x-validate:
+        cwd:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        deadline_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        exit_code:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        finished_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        started_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        status:
+          description: "`lost` means the command's process is gone without an exit code, such as after the guest restarted."
+          enum:
+            - running
+            - exited
+            - timed_out
+            - cancelled
+            - lost
+          type: string
+          x-struct:
+          x-validate:
+        stderr:
+          description: 'With `wait_seconds`: the output so far.'
+          type: string
+          x-struct:
+          x-validate:
+        stderr_offset:
+          description: Where `GET .../logs` continues stderr.
+          type: integer
+          x-struct:
+          x-validate:
+        stdin:
+          description: Whether stdin stays open for `POST .../stdin`.
+          type: boolean
+          x-struct:
+          x-validate:
+        stdout:
+          description: 'With `wait_seconds`: the output so far.'
+          type: string
+          x-struct:
+          x-validate:
+        stdout_offset:
+          description: Where `GET .../logs` continues stdout.
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - id
+        - command
+        - stdin
+        - status
+        - started_at
+        - deadline_at
+      title: SandboxStartedCommand
       type: object
       x-struct:
       x-validate:
@@ -21671,6 +21768,13 @@ components:
       x-validate:
     RunnerProfile:
       properties:
+        account_image_id:
+          description: "The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image."
+          format: uuid
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
         cache_writer_all_branches:
           description: Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
           type: boolean
@@ -25942,6 +26046,83 @@ paths:
       summary: Create a simulator.
       tags:
         - Sandbox simulators
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel:
+    get:
+      callbacks: {}
+      description: "Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{\"session\": \"new\"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{\"session\": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`."
+      operationId: tunnelSandboxPort
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The guest port.
+          in: path
+          name: port
+          required: true
+          schema:
+            maximum: 65535
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '101':
+          description: The WebSocket carrying the tunnel
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox forwards no ports (`ports_unsupported`)
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox was not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Open a tunnel to a sandbox port.
+      tags:
+        - Sandbox ports
   /api/accounts/{account_handle}/runners/volumes/analytics:
     get:
       callbacks: {}
@@ -27268,7 +27449,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-          description: Build is still active
+          description: Build is still active, or a runner profile uses the image
         '429':
           content:
             application/json:
@@ -29265,6 +29446,13 @@ paths:
                   profiles:
                     items:
                       properties:
+                        account_image_id:
+                          description: "The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image."
+                          format: uuid
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
                         cache_writer_all_branches:
                           description: Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
                           type: boolean
@@ -29417,6 +29605,13 @@ paths:
           application/json:
             schema:
               properties:
+                account_image_id:
+                  description: A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
+                  format: uuid
+                  nullable: true
+                  type: string
+                  x-struct:
+                  x-validate:
                 cache_writer_all_branches:
                   description: Whether every successful job from the repository saves. Defaults to true. When false, only the default branch and the additional branches save.
                   type: boolean
@@ -29484,6 +29679,13 @@ paths:
             application/json:
               schema:
                 properties:
+                  account_image_id:
+                    description: "The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image."
+                    format: uuid
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
                   cache_writer_all_branches:
                     description: Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
                     type: boolean
@@ -40068,6 +40270,13 @@ paths:
                   type: integer
                   x-struct:
                   x-validate:
+                wait_seconds:
+                  description: Wait up to this long for the command to end and answer with its output (`stdout`, `stderr` and their offsets), so a short command needs no `GET .../logs`. When `complete` is false, stream the rest from the offsets.
+                  maximum: 10
+                  minimum: 0
+                  type: integer
+                  x-struct:
+                  x-validate:
               required:
                 - command
               title: StartSandboxCommand
@@ -40085,6 +40294,11 @@ paths:
                   command:
                     description: The shell script the command runs; argv commands appear quoted.
                     type: string
+                    x-struct:
+                    x-validate:
+                  complete:
+                    description: The command ended and all its output is here.
+                    type: boolean
                     x-struct:
                     x-validate:
                   cwd:
@@ -40129,9 +40343,29 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  stderr:
+                    description: 'With `wait_seconds`: the output so far.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                  stderr_offset:
+                    description: Where `GET .../logs` continues stderr.
+                    type: integer
+                    x-struct:
+                    x-validate:
                   stdin:
                     description: Whether stdin stays open for `POST .../stdin`.
                     type: boolean
+                    x-struct:
+                    x-validate:
+                  stdout:
+                    description: 'With `wait_seconds`: the output so far.'
+                    type: string
+                    x-struct:
+                    x-validate:
+                  stdout_offset:
+                    description: Where `GET .../logs` continues stdout.
+                    type: integer
                     x-struct:
                     x-validate:
                 required:
@@ -40141,7 +40375,7 @@ paths:
                   - status
                   - started_at
                   - deadline_at
-                title: SandboxCommand
+                title: SandboxStartedCommand
                 type: object
                 x-struct:
                 x-validate:
@@ -64187,7 +64421,7 @@ paths:
         - Runners
     patch:
       callbacks: {}
-      description: "Changes the profile's machine shape, Xcode version, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows."
+      description: "Changes the profile's machine shape, Xcode version, account image, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows."
       operationId: updateRunnerProfile
       parameters:
         - description: The account handle.
@@ -64211,6 +64445,13 @@ paths:
           application/json:
             schema:
               properties:
+                account_image_id:
+                  description: A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
+                  format: uuid
+                  nullable: true
+                  type: string
+                  x-struct:
+                  x-validate:
                 cache_writer_all_branches:
                   description: Whether every successful job from the repository saves. Defaults to true. When false, only the default branch and the additional branches save.
                   type: boolean
@@ -64261,6 +64502,13 @@ paths:
             application/json:
               schema:
                 properties:
+                  account_image_id:
+                    description: "The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image."
+                    format: uuid
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
                   cache_writer_all_branches:
                     description: Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
                     type: boolean

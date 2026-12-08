@@ -62,7 +62,12 @@
 - `exec`, `sync`, `cp` and `screenshot` go through the commands API (`SandboxRemote`):
   a command starts detached and its ND-JSON log stream resumes from the last
   byte offsets after a drop, a 5xx or a mid-stream `error` line, giving up after
-  15 minutes without progress; a 404 ends it at once. Starting a command and
+  15 minutes without progress; a 404 ends it at once. `exec` starts with
+  `wait_seconds` (`startWaitSeconds`, 5): when the start answers `complete`,
+  its `stdout`, `stderr` and exit are the whole result and no log stream
+  opens, saving a round trip (about 0.3 s from New Zealand); otherwise the
+  stream continues from the offsets it answered. Servers without the field
+  ignore it and answer at once. Starting a command and
   stdin writes wait through 503s while CI holds a shared macOS host, and are sent
   again after a 5xx or transport error: a proxy 502 can hide an answer whose
   effect happened, so each start carries an `id` the CLI picks and each stdin

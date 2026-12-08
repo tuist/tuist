@@ -41,6 +41,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/post(createSimulator)`.
     func createSimulator(_ input: Operations.createSimulator.Input) async throws -> Operations.createSimulator.Output
+    /// Open a tunnel to a sandbox port.
+    ///
+    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)`.
+    func tunnelSandboxPort(_ input: Operations.tunnelSandboxPort.Input) async throws -> Operations.tunnelSandboxPort.Output
     /// Get account or volume storage, activity and trends for a time range.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/volumes/analytics`.
@@ -1340,7 +1347,7 @@ public protocol APIProtocol: Sendable {
     func getProjectCargoCrate(_ input: Operations.getProjectCargoCrate.Input) async throws -> Operations.getProjectCargoCrate.Output
     /// Update a runner profile.
     ///
-    /// Changes the profile's machine shape, Xcode version, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows.
+    /// Changes the profile's machine shape, Xcode version, account image, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/runners/profiles/{profile_name}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/profiles/{profile_name}/patch(updateRunnerProfile)`.
@@ -2074,6 +2081,21 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Open a tunnel to a sandbox port.
+    ///
+    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)`.
+    public func tunnelSandboxPort(
+        path: Operations.tunnelSandboxPort.Input.Path,
+        headers: Operations.tunnelSandboxPort.Input.Headers = .init()
+    ) async throws -> Operations.tunnelSandboxPort.Output {
+        try await tunnelSandboxPort(Operations.tunnelSandboxPort.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Get account or volume storage, activity and trends for a time range.
@@ -5219,7 +5241,7 @@ extension APIProtocol {
     }
     /// Update a runner profile.
     ///
-    /// Changes the profile's machine shape, Xcode version, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows.
+    /// Changes the profile's machine shape, Xcode version, account image, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/runners/profiles/{profile_name}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/profiles/{profile_name}/patch(updateRunnerProfile)`.
@@ -23328,6 +23350,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/StartSandboxCommand/timeout_ms`.
             public var timeout_ms: Swift.Int?
+            /// Wait up to this long for the command to end and answer with its output (`stdout`, `stderr` and their offsets), so a short command needs no `GET .../logs`. When `complete` is false, stream the rest from the offsets.
+            ///
+            /// - Remark: Generated from `#/components/schemas/StartSandboxCommand/wait_seconds`.
+            public var wait_seconds: Swift.Int?
             /// Creates a new `StartSandboxCommand`.
             ///
             /// - Parameters:
@@ -23338,6 +23364,7 @@ public enum Components {
             ///   - id: The command's identifier, chosen by the client. A request sent again with the same `id`, such as after a gateway error, answers the command the first one started instead of starting another.
             ///   - stdin: Keep stdin open for `POST .../stdin`. Otherwise the command reads an empty stdin.
             ///   - timeout_ms: Kill the command after this many milliseconds (default one hour).
+            ///   - wait_seconds: Wait up to this long for the command to end and answer with its output (`stdout`, `stderr` and their offsets), so a short command needs no `GET .../logs`. When `complete` is false, stream the rest from the offsets.
             public init(
                 args: [Swift.String]? = nil,
                 command: Swift.String,
@@ -23345,7 +23372,8 @@ public enum Components {
                 env: Components.Schemas.StartSandboxCommand.envPayload? = nil,
                 id: Swift.String? = nil,
                 stdin: Swift.Bool? = nil,
-                timeout_ms: Swift.Int? = nil
+                timeout_ms: Swift.Int? = nil,
+                wait_seconds: Swift.Int? = nil
             ) {
                 self.args = args
                 self.command = command
@@ -23354,6 +23382,7 @@ public enum Components {
                 self.id = id
                 self.stdin = stdin
                 self.timeout_ms = timeout_ms
+                self.wait_seconds = wait_seconds
             }
             public enum CodingKeys: String, CodingKey {
                 case args
@@ -23363,6 +23392,7 @@ public enum Components {
                 case id
                 case stdin
                 case timeout_ms
+                case wait_seconds
             }
         }
         /// - Remark: Generated from `#/components/schemas/BazelRemoteAction`.
@@ -28411,6 +28441,127 @@ public enum Components {
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "ports"
                 ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand`.
+        public struct SandboxStartedCommand: Codable, Hashable, Sendable {
+            /// The shell script the command runs; argv commands appear quoted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/command`.
+            public var command: Swift.String
+            /// The command ended and all its output is here.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/complete`.
+            public var complete: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/cwd`.
+            public var cwd: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/deadline_at`.
+            public var deadline_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/exit_code`.
+            public var exit_code: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/finished_at`.
+            public var finished_at: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/started_at`.
+            public var started_at: Foundation.Date
+            /// `lost` means the command's process is gone without an exit code, such as after the guest restarted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/status`.
+            @frozen public enum statusPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case running = "running"
+                case exited = "exited"
+                case timed_out = "timed_out"
+                case cancelled = "cancelled"
+                case lost = "lost"
+            }
+            /// `lost` means the command's process is gone without an exit code, such as after the guest restarted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/status`.
+            public var status: Components.Schemas.SandboxStartedCommand.statusPayload
+            /// With `wait_seconds`: the output so far.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/stderr`.
+            public var stderr: Swift.String?
+            /// Where `GET .../logs` continues stderr.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/stderr_offset`.
+            public var stderr_offset: Swift.Int?
+            /// Whether stdin stays open for `POST .../stdin`.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/stdin`.
+            public var stdin: Swift.Bool
+            /// With `wait_seconds`: the output so far.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/stdout`.
+            public var stdout: Swift.String?
+            /// Where `GET .../logs` continues stdout.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxStartedCommand/stdout_offset`.
+            public var stdout_offset: Swift.Int?
+            /// Creates a new `SandboxStartedCommand`.
+            ///
+            /// - Parameters:
+            ///   - command: The shell script the command runs; argv commands appear quoted.
+            ///   - complete: The command ended and all its output is here.
+            ///   - cwd:
+            ///   - deadline_at:
+            ///   - exit_code:
+            ///   - finished_at:
+            ///   - id:
+            ///   - started_at:
+            ///   - status: `lost` means the command's process is gone without an exit code, such as after the guest restarted.
+            ///   - stderr: With `wait_seconds`: the output so far.
+            ///   - stderr_offset: Where `GET .../logs` continues stderr.
+            ///   - stdin: Whether stdin stays open for `POST .../stdin`.
+            ///   - stdout: With `wait_seconds`: the output so far.
+            ///   - stdout_offset: Where `GET .../logs` continues stdout.
+            public init(
+                command: Swift.String,
+                complete: Swift.Bool? = nil,
+                cwd: Swift.String? = nil,
+                deadline_at: Foundation.Date,
+                exit_code: Swift.Int? = nil,
+                finished_at: Foundation.Date? = nil,
+                id: Swift.String,
+                started_at: Foundation.Date,
+                status: Components.Schemas.SandboxStartedCommand.statusPayload,
+                stderr: Swift.String? = nil,
+                stderr_offset: Swift.Int? = nil,
+                stdin: Swift.Bool,
+                stdout: Swift.String? = nil,
+                stdout_offset: Swift.Int? = nil
+            ) {
+                self.command = command
+                self.complete = complete
+                self.cwd = cwd
+                self.deadline_at = deadline_at
+                self.exit_code = exit_code
+                self.finished_at = finished_at
+                self.id = id
+                self.started_at = started_at
+                self.status = status
+                self.stderr = stderr
+                self.stderr_offset = stderr_offset
+                self.stdin = stdin
+                self.stdout = stdout
+                self.stdout_offset = stdout_offset
+            }
+            public enum CodingKeys: String, CodingKey {
+                case command
+                case complete
+                case cwd
+                case deadline_at
+                case exit_code
+                case finished_at
+                case id
+                case started_at
+                case status
+                case stderr
+                case stderr_offset
+                case stdin
+                case stdout
+                case stdout_offset
             }
         }
         /// The page number to return.
@@ -39263,6 +39414,10 @@ public enum Components {
         public typealias SelectiveTestingTestsPage = Swift.Int
         /// - Remark: Generated from `#/components/schemas/RunnerProfile`.
         public struct RunnerProfile: Codable, Hashable, Sendable {
+            /// The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunnerProfile/account_image_id`.
+            public var account_image_id: Swift.String?
             /// Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
             ///
             /// - Remark: Generated from `#/components/schemas/RunnerProfile/cache_writer_all_branches`.
@@ -39309,6 +39464,7 @@ public enum Components {
             /// Creates a new `RunnerProfile`.
             ///
             /// - Parameters:
+            ///   - account_image_id: The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image.
             ///   - cache_writer_all_branches: Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
             ///   - cache_writer_branches: Additional branch names or * patterns whose jobs save custom cache volume changes.
             ///   - cache_writer_default_branch: Whether jobs on each repository's default branch save custom cache volume changes.
@@ -39324,6 +39480,7 @@ public enum Components {
             ///   - vcpus:
             ///   - xcode_version:
             public init(
+                account_image_id: Swift.String? = nil,
                 cache_writer_all_branches: Swift.Bool,
                 cache_writer_branches: [Swift.String],
                 cache_writer_default_branch: Swift.Bool,
@@ -39339,6 +39496,7 @@ public enum Components {
                 vcpus: Swift.Int,
                 xcode_version: Swift.String? = nil
             ) {
+                self.account_image_id = account_image_id
                 self.cache_writer_all_branches = cache_writer_all_branches
                 self.cache_writer_branches = cache_writer_branches
                 self.cache_writer_default_branch = cache_writer_default_branch
@@ -39355,6 +39513,7 @@ public enum Components {
                 self.xcode_version = xcode_version
             }
             public enum CodingKeys: String, CodingKey {
+                case account_image_id
                 case cache_writer_all_branches
                 case cache_writer_branches
                 case cache_writer_default_branch
@@ -47114,6 +47273,372 @@ public enum Operations {
             }
         }
     }
+    /// Open a tunnel to a sandbox port.
+    ///
+    /// Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)`.
+    public enum tunnelSandboxPort {
+        public static let id: Swift.String = "tunnelSandboxPort"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// The account handle.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The sandbox identifier.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/path/sandbox_id`.
+                public var sandbox_id: Swift.String
+                /// The guest port.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/path/port`.
+                public var port: Swift.Int
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle: The account handle.
+                ///   - sandbox_id: The sandbox identifier.
+                ///   - port: The guest port.
+                public init(
+                    account_handle: Swift.String,
+                    sandbox_id: Swift.String,
+                    port: Swift.Int
+                ) {
+                    self.account_handle = account_handle
+                    self.sandbox_id = sandbox_id
+                    self.port = port
+                }
+            }
+            public var path: Operations.tunnelSandboxPort.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.tunnelSandboxPort.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.tunnelSandboxPort.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.tunnelSandboxPort.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.tunnelSandboxPort.Input.Path,
+                headers: Operations.tunnelSandboxPort.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct SwitchingProtocols: Sendable, Hashable {
+                /// Creates a new `SwitchingProtocols`.
+                public init() {}
+            }
+            /// The WebSocket carrying the tunnel
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)/responses/101`.
+            ///
+            /// HTTP response code: `101 switchingProtocols`.
+            case switchingProtocols(Operations.tunnelSandboxPort.Output.SwitchingProtocols)
+            /// The WebSocket carrying the tunnel
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)/responses/101`.
+            ///
+            /// HTTP response code: `101 switchingProtocols`.
+            public static var switchingProtocols: Self {
+                .switchingProtocols(.init())
+            }
+            /// The associated value of the enum case if `self` is `.switchingProtocols`.
+            ///
+            /// - Throws: An error if `self` is not `.switchingProtocols`.
+            /// - SeeAlso: `.switchingProtocols`.
+            public var switchingProtocols: Operations.tunnelSandboxPort.Output.SwitchingProtocols {
+                get throws {
+                    switch self {
+                    case let .switchingProtocols(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "switchingProtocols",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.tunnelSandboxPort.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.tunnelSandboxPort.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox forwards no ports (`ports_unsupported`)
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.tunnelSandboxPort.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.tunnelSandboxPort.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.tunnelSandboxPort.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.tunnelSandboxPort.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.tunnelSandboxPort.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.tunnelSandboxPort.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.tunnelSandboxPort.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.tunnelSandboxPort.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The sandbox was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.tunnelSandboxPort.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.tunnelSandboxPort.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.tunnelSandboxPort.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.tunnelSandboxPort.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.tunnelSandboxPort.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.tunnelSandboxPort.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/tunnel/get(tunnelSandboxPort)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.tunnelSandboxPort.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.tunnelSandboxPort.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Get account or volume storage, activity and trends for a time range.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/volumes/analytics`.
@@ -51046,7 +51571,7 @@ public enum Operations {
                     self.body = body
                 }
             }
-            /// Build is still active
+            /// Build is still active, or a runner profile uses the image
             ///
             /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/images/{image_id}/delete(deleteAccountImage)/responses/409`.
             ///
@@ -58035,6 +58560,10 @@ public enum Operations {
                     public struct jsonPayload: Codable, Hashable, Sendable {
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/GET/responses/200/content/json/profilesPayload`.
                         public struct profilesPayloadPayload: Codable, Hashable, Sendable {
+                            /// The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/GET/responses/200/content/json/profilesPayload/account_image_id`.
+                            public var account_image_id: Swift.String?
                             /// Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/GET/responses/200/content/json/profilesPayload/cache_writer_all_branches`.
@@ -58081,6 +58610,7 @@ public enum Operations {
                             /// Creates a new `profilesPayloadPayload`.
                             ///
                             /// - Parameters:
+                            ///   - account_image_id: The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image.
                             ///   - cache_writer_all_branches: Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
                             ///   - cache_writer_branches: Additional branch names or * patterns whose jobs save custom cache volume changes.
                             ///   - cache_writer_default_branch: Whether jobs on each repository's default branch save custom cache volume changes.
@@ -58096,6 +58626,7 @@ public enum Operations {
                             ///   - vcpus:
                             ///   - xcode_version:
                             public init(
+                                account_image_id: Swift.String? = nil,
                                 cache_writer_all_branches: Swift.Bool,
                                 cache_writer_branches: [Swift.String],
                                 cache_writer_default_branch: Swift.Bool,
@@ -58111,6 +58642,7 @@ public enum Operations {
                                 vcpus: Swift.Int,
                                 xcode_version: Swift.String? = nil
                             ) {
+                                self.account_image_id = account_image_id
                                 self.cache_writer_all_branches = cache_writer_all_branches
                                 self.cache_writer_branches = cache_writer_branches
                                 self.cache_writer_default_branch = cache_writer_default_branch
@@ -58127,6 +58659,7 @@ public enum Operations {
                                 self.xcode_version = xcode_version
                             }
                             public enum CodingKeys: String, CodingKey {
+                                case account_image_id
                                 case cache_writer_all_branches
                                 case cache_writer_branches
                                 case cache_writer_default_branch
@@ -58460,6 +58993,10 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/requestBody/json/account_image_id`.
+                    public var account_image_id: Swift.String?
                     /// Whether every successful job from the repository saves. Defaults to true. When false, only the default branch and the additional branches save.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/requestBody/json/cache_writer_all_branches`.
@@ -58502,6 +59039,7 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
+                    ///   - account_image_id: A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
                     ///   - cache_writer_all_branches: Whether every successful job from the repository saves. Defaults to true. When false, only the default branch and the additional branches save.
                     ///   - cache_writer_branches: Additional branch names or * patterns that save. An empty list removes them.
                     ///   - cache_writer_default_branch: Whether jobs on each repository's default branch save. Defaults to true.
@@ -58512,6 +59050,7 @@ public enum Operations {
                     ///   - vcpus: vCPUs of an available shape for the platform.
                     ///   - xcode_version: An available Xcode version, for example 26.5. Required for macOS profiles.
                     public init(
+                        account_image_id: Swift.String? = nil,
                         cache_writer_all_branches: Swift.Bool? = nil,
                         cache_writer_branches: [Swift.String]? = nil,
                         cache_writer_default_branch: Swift.Bool? = nil,
@@ -58522,6 +59061,7 @@ public enum Operations {
                         vcpus: Swift.Int,
                         xcode_version: Swift.String? = nil
                     ) {
+                        self.account_image_id = account_image_id
                         self.cache_writer_all_branches = cache_writer_all_branches
                         self.cache_writer_branches = cache_writer_branches
                         self.cache_writer_default_branch = cache_writer_default_branch
@@ -58533,6 +59073,7 @@ public enum Operations {
                         self.xcode_version = xcode_version
                     }
                     public enum CodingKeys: String, CodingKey {
+                        case account_image_id
                         case cache_writer_all_branches
                         case cache_writer_branches
                         case cache_writer_default_branch
@@ -58570,6 +59111,10 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/responses/201/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/responses/201/content/json/account_image_id`.
+                        public var account_image_id: Swift.String?
                         /// Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/responses/201/content/json/cache_writer_all_branches`.
@@ -58616,6 +59161,7 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - account_image_id: The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image.
                         ///   - cache_writer_all_branches: Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
                         ///   - cache_writer_branches: Additional branch names or * patterns whose jobs save custom cache volume changes.
                         ///   - cache_writer_default_branch: Whether jobs on each repository's default branch save custom cache volume changes.
@@ -58631,6 +59177,7 @@ public enum Operations {
                         ///   - vcpus:
                         ///   - xcode_version:
                         public init(
+                            account_image_id: Swift.String? = nil,
                             cache_writer_all_branches: Swift.Bool,
                             cache_writer_branches: [Swift.String],
                             cache_writer_default_branch: Swift.Bool,
@@ -58646,6 +59193,7 @@ public enum Operations {
                             vcpus: Swift.Int,
                             xcode_version: Swift.String? = nil
                         ) {
+                            self.account_image_id = account_image_id
                             self.cache_writer_all_branches = cache_writer_all_branches
                             self.cache_writer_branches = cache_writer_branches
                             self.cache_writer_default_branch = cache_writer_default_branch
@@ -58662,6 +59210,7 @@ public enum Operations {
                             self.xcode_version = xcode_version
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case account_image_id
                             case cache_writer_all_branches
                             case cache_writer_branches
                             case cache_writer_default_branch
@@ -90051,6 +90600,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/requestBody/json/timeout_ms`.
                     public var timeout_ms: Swift.Int?
+                    /// Wait up to this long for the command to end and answer with its output (`stdout`, `stderr` and their offsets), so a short command needs no `GET .../logs`. When `complete` is false, stream the rest from the offsets.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/requestBody/json/wait_seconds`.
+                    public var wait_seconds: Swift.Int?
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
@@ -90061,6 +90614,7 @@ public enum Operations {
                     ///   - id: The command's identifier, chosen by the client. A request sent again with the same `id`, such as after a gateway error, answers the command the first one started instead of starting another.
                     ///   - stdin: Keep stdin open for `POST .../stdin`. Otherwise the command reads an empty stdin.
                     ///   - timeout_ms: Kill the command after this many milliseconds (default one hour).
+                    ///   - wait_seconds: Wait up to this long for the command to end and answer with its output (`stdout`, `stderr` and their offsets), so a short command needs no `GET .../logs`. When `complete` is false, stream the rest from the offsets.
                     public init(
                         args: [Swift.String]? = nil,
                         command: Swift.String,
@@ -90068,7 +90622,8 @@ public enum Operations {
                         env: Operations.startSandboxCommand.Input.Body.jsonPayload.envPayload? = nil,
                         id: Swift.String? = nil,
                         stdin: Swift.Bool? = nil,
-                        timeout_ms: Swift.Int? = nil
+                        timeout_ms: Swift.Int? = nil,
+                        wait_seconds: Swift.Int? = nil
                     ) {
                         self.args = args
                         self.command = command
@@ -90077,6 +90632,7 @@ public enum Operations {
                         self.id = id
                         self.stdin = stdin
                         self.timeout_ms = timeout_ms
+                        self.wait_seconds = wait_seconds
                     }
                     public enum CodingKeys: String, CodingKey {
                         case args
@@ -90086,6 +90642,7 @@ public enum Operations {
                         case id
                         case stdin
                         case timeout_ms
+                        case wait_seconds
                     }
                 }
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/requestBody/content/application\/json`.
@@ -90118,6 +90675,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/command`.
                         public var command: Swift.String
+                        /// The command ended and all its output is here.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/complete`.
+                        public var complete: Swift.Bool?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/cwd`.
                         public var cwd: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/deadline_at`.
@@ -90144,14 +90705,31 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/status`.
                         public var status: Operations.startSandboxCommand.Output.Accepted.Body.jsonPayload.statusPayload
+                        /// With `wait_seconds`: the output so far.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/stderr`.
+                        public var stderr: Swift.String?
+                        /// Where `GET .../logs` continues stderr.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/stderr_offset`.
+                        public var stderr_offset: Swift.Int?
                         /// Whether stdin stays open for `POST .../stdin`.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/stdin`.
                         public var stdin: Swift.Bool
+                        /// With `wait_seconds`: the output so far.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/stdout`.
+                        public var stdout: Swift.String?
+                        /// Where `GET .../logs` continues stdout.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/json/stdout_offset`.
+                        public var stdout_offset: Swift.Int?
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
                         ///   - command: The shell script the command runs; argv commands appear quoted.
+                        ///   - complete: The command ended and all its output is here.
                         ///   - cwd:
                         ///   - deadline_at:
                         ///   - exit_code:
@@ -90159,9 +90737,14 @@ public enum Operations {
                         ///   - id:
                         ///   - started_at:
                         ///   - status: `lost` means the command's process is gone without an exit code, such as after the guest restarted.
+                        ///   - stderr: With `wait_seconds`: the output so far.
+                        ///   - stderr_offset: Where `GET .../logs` continues stderr.
                         ///   - stdin: Whether stdin stays open for `POST .../stdin`.
+                        ///   - stdout: With `wait_seconds`: the output so far.
+                        ///   - stdout_offset: Where `GET .../logs` continues stdout.
                         public init(
                             command: Swift.String,
+                            complete: Swift.Bool? = nil,
                             cwd: Swift.String? = nil,
                             deadline_at: Foundation.Date,
                             exit_code: Swift.Int? = nil,
@@ -90169,9 +90752,14 @@ public enum Operations {
                             id: Swift.String,
                             started_at: Foundation.Date,
                             status: Operations.startSandboxCommand.Output.Accepted.Body.jsonPayload.statusPayload,
-                            stdin: Swift.Bool
+                            stderr: Swift.String? = nil,
+                            stderr_offset: Swift.Int? = nil,
+                            stdin: Swift.Bool,
+                            stdout: Swift.String? = nil,
+                            stdout_offset: Swift.Int? = nil
                         ) {
                             self.command = command
+                            self.complete = complete
                             self.cwd = cwd
                             self.deadline_at = deadline_at
                             self.exit_code = exit_code
@@ -90179,10 +90767,15 @@ public enum Operations {
                             self.id = id
                             self.started_at = started_at
                             self.status = status
+                            self.stderr = stderr
+                            self.stderr_offset = stderr_offset
                             self.stdin = stdin
+                            self.stdout = stdout
+                            self.stdout_offset = stdout_offset
                         }
                         public enum CodingKeys: String, CodingKey {
                             case command
+                            case complete
                             case cwd
                             case deadline_at
                             case exit_code
@@ -90190,7 +90783,11 @@ public enum Operations {
                             case id
                             case started_at
                             case status
+                            case stderr
+                            case stderr_offset
                             case stdin
+                            case stdout
+                            case stdout_offset
                         }
                     }
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/POST/responses/202/content/application\/json`.
@@ -157953,7 +158550,7 @@ public enum Operations {
     }
     /// Update a runner profile.
     ///
-    /// Changes the profile's machine shape, Xcode version, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows.
+    /// Changes the profile's machine shape, Xcode version, account image, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/runners/profiles/{profile_name}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/profiles/{profile_name}/patch(updateRunnerProfile)`.
@@ -158000,6 +158597,10 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/requestBody/json/account_image_id`.
+                    public var account_image_id: Swift.String?
                     /// Whether every successful job from the repository saves. Defaults to true. When false, only the default branch and the additional branches save.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/requestBody/json/cache_writer_all_branches`.
@@ -158031,6 +158632,7 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
+                    ///   - account_image_id: A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold.
                     ///   - cache_writer_all_branches: Whether every successful job from the repository saves. Defaults to true. When false, only the default branch and the additional branches save.
                     ///   - cache_writer_branches: Additional branch names or * patterns that save. An empty list removes them.
                     ///   - cache_writer_default_branch: Whether jobs on each repository's default branch save. Defaults to true.
@@ -158039,6 +158641,7 @@ public enum Operations {
                     ///   - vcpus: vCPUs of an available shape for the platform.
                     ///   - xcode_version: An available Xcode version, for example 26.5. Required for macOS profiles.
                     public init(
+                        account_image_id: Swift.String? = nil,
                         cache_writer_all_branches: Swift.Bool? = nil,
                         cache_writer_branches: [Swift.String]? = nil,
                         cache_writer_default_branch: Swift.Bool? = nil,
@@ -158047,6 +158650,7 @@ public enum Operations {
                         vcpus: Swift.Int? = nil,
                         xcode_version: Swift.String? = nil
                     ) {
+                        self.account_image_id = account_image_id
                         self.cache_writer_all_branches = cache_writer_all_branches
                         self.cache_writer_branches = cache_writer_branches
                         self.cache_writer_default_branch = cache_writer_default_branch
@@ -158056,6 +158660,7 @@ public enum Operations {
                         self.xcode_version = xcode_version
                     }
                     public enum CodingKeys: String, CodingKey {
+                        case account_image_id
                         case cache_writer_all_branches
                         case cache_writer_branches
                         case cache_writer_default_branch
@@ -158091,6 +158696,10 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/responses/200/content/json/account_image_id`.
+                        public var account_image_id: Swift.String?
                         /// Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/responses/200/content/json/cache_writer_all_branches`.
@@ -158137,6 +158746,7 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - account_image_id: The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image.
                         ///   - cache_writer_all_branches: Whether every successful job from the repository saves custom cache volume changes. When false, only the default branch and the additional branches save.
                         ///   - cache_writer_branches: Additional branch names or * patterns whose jobs save custom cache volume changes.
                         ///   - cache_writer_default_branch: Whether jobs on each repository's default branch save custom cache volume changes.
@@ -158152,6 +158762,7 @@ public enum Operations {
                         ///   - vcpus:
                         ///   - xcode_version:
                         public init(
+                            account_image_id: Swift.String? = nil,
                             cache_writer_all_branches: Swift.Bool,
                             cache_writer_branches: [Swift.String],
                             cache_writer_default_branch: Swift.Bool,
@@ -158167,6 +158778,7 @@ public enum Operations {
                             vcpus: Swift.Int,
                             xcode_version: Swift.String? = nil
                         ) {
+                            self.account_image_id = account_image_id
                             self.cache_writer_all_branches = cache_writer_all_branches
                             self.cache_writer_branches = cache_writer_branches
                             self.cache_writer_default_branch = cache_writer_default_branch
@@ -158183,6 +158795,7 @@ public enum Operations {
                             self.xcode_version = xcode_version
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case account_image_id
                             case cache_writer_all_branches
                             case cache_writer_branches
                             case cache_writer_default_branch

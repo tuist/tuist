@@ -335,6 +335,9 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     /// it stops following once they have passed and leaves the command running, so an agent whose tool calls have a
     /// time limit comes back to it in its next call: it says how on stderr (or returns `running` with the offsets
     /// in JSON) and exits with 75 (`EX_TEMPFAIL`).
+    /// How long a start waits for the command to end and answers its output (`POST .../commands`'s `wait_seconds`).
+    static let startWaitSeconds = 5
+
     func exec(
         options: SandboxOptions.Values,
         sandboxID: String,
@@ -348,22 +351,42 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     ) async throws {
         let deadline = waitSeconds.map { Date().addingTimeInterval(TimeInterval($0)) }
         let remote = try await remote(options, sandboxID: sandboxID)
-        let commandID = if let attach {
-            attach
-        } else {
-            try await remote.start(command, cwd: cwd, environment: environment, timeoutMs: timeoutMs, until: deadline).id
-        }
-        let signals = Self.onInterrupt { try? await remote.cancel(commandID) }
-        defer { signals.forEach { $0.cancel() } }
         var stdout = ""
         var stderr = ""
         var offsets = offsets
-        let exit = try await remote.follow(commandID, offsets: &offsets, until: deadline) { isStandardError, data in
+        let write: (Bool, String) -> Void = { isStandardError, data in
             if options.json {
                 if isStandardError { stderr += data } else { stdout += data }
-            } else {
+            } else if !data.isEmpty {
                 (isStandardError ? FileHandle.standardError : FileHandle.standardOutput).write(Data(data.utf8))
             }
+        }
+        var started: ServerSandboxCommand?
+        if attach == nil {
+            // A short command's output comes back on the start, which saves a round trip to the server: from New
+            // Zealand, about 0.3 s.
+            let answer = try await remote.start(
+                command,
+                cwd: cwd,
+                environment: environment,
+                timeoutMs: timeoutMs,
+                waitSeconds: min(Self.startWaitSeconds, waitSeconds ?? Self.startWaitSeconds),
+                until: deadline
+            )
+            started = answer
+            if let stdoutOffset = answer.stdout_offset, let stderrOffset = answer.stderr_offset {
+                write(false, answer.stdout ?? "")
+                write(true, answer.stderr ?? "")
+                offsets = .init(stdout: stdoutOffset, stderr: stderrOffset)
+            }
+        }
+        let commandID = attach ?? started!.id
+        let signals = Self.onInterrupt { try? await remote.cancel(commandID) }
+        defer { signals.forEach { $0.cancel() } }
+        let exit: SandboxRemote.Exit? = if let started, started.complete == true {
+            SandboxRemote.Exit(status: started.status.rawValue, exitCode: started.exit_code)
+        } else {
+            try await remote.follow(commandID, offsets: &offsets, until: deadline, output: write)
         }
         if options.json {
             try Noora.current.json(SandboxExecOutput(

@@ -11,7 +11,9 @@ public typealias ServerSandbox = Components.Schemas.Sandbox
 public typealias ServerSandboxPlatform = Operations.createSandbox.Input.Body.jsonPayload.platformPayload
 public typealias SandboxAnalytics = Operations.getSandboxAnalytics.Output.Ok.Body.jsonPayload
 public typealias ServerSandboxSettings = Components.Schemas.SandboxSettings
-public typealias ServerSandboxCommand = Components.Schemas.SandboxCommand
+/// A command as the server answers it. Starting one with `waitSeconds` also carries its output so far; the other
+/// answers leave those fields out.
+public typealias ServerSandboxCommand = Components.Schemas.SandboxStartedCommand
 public typealias ServerSandboxCommandLogLine = Components.Schemas.SandboxCommandLogLine
 public typealias ServerSandboxPort = Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload
 public typealias ServerSandboxPorts = Operations.listSandboxPorts.Output.Ok.Body.jsonPayload
@@ -79,7 +81,8 @@ public protocol SandboxesServicing: Sendable {
     ) async throws -> ServerSandbox
     func deleteSandbox(accountHandle: String, serverURL: URL, sandboxID: String) async throws
     /// Starts a command detached in the sandbox (`POST .../commands`), which outlives any one request. Sent again with the
-    /// same `id`, it answers the command the first request started instead of starting another.
+    /// same `id`, it answers the command the first request started instead of starting another. With `waitSeconds`, the
+    /// server waits that long for the command to end and answers its output; servers without it ignore the field.
     func startSandboxCommand(
         accountHandle: String,
         serverURL: URL,
@@ -89,7 +92,8 @@ public protocol SandboxesServicing: Sendable {
         cwd: String?,
         environment: [String: String],
         stdin: Bool,
-        timeoutMs: Int?
+        timeoutMs: Int?,
+        waitSeconds: Int?
     ) async throws -> ServerSandboxCommand
     /// The command's output from the given byte offsets, line by line as the server streams it. The last line is
     /// `exit` or `error`, unless the server ended a long stream early, which a caller resumes from the last offsets.
@@ -525,7 +529,8 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         cwd: String?,
         environment: [String: String],
         stdin: Bool,
-        timeoutMs: Int?
+        timeoutMs: Int?,
+        waitSeconds: Int?
     ) async throws -> ServerSandboxCommand {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).startSandboxCommand(.init(
@@ -536,7 +541,8 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
                     env: environment.isEmpty ? nil : .init(additionalProperties: environment),
                     id: id,
                     stdin: stdin,
-                    timeout_ms: timeoutMs
+                    timeout_ms: timeoutMs,
+                    wait_seconds: waitSeconds
                 ))
             ))
         }

@@ -763,7 +763,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             cwd: .value("/work"),
             environment: .value(["CI": "1"]),
             stdin: .value(false),
-            timeoutMs: .value(30000)
+            timeoutMs: .value(30000), waitSeconds: .any
         ).willReturn(try Self.decode("""
         {"id":"\(commandID)","command":"make test","stdin":false,"status":"running",
          "started_at":"2026-11-08T10:00:00Z","deadline_at":"2026-11-08T11:00:00Z"}
@@ -797,6 +797,40 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(printed["stdout"] as? String == "ok\n")
         #expect(printed["stderr"] as? String == "1 failure")
         #expect(printed["exit_code"] as? Int == 2)
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func execOfAShortCommandTakesItsOutputFromTheStartWithoutStreamingLogs() async throws {
+        let commandID = "6a1c0d2e-3b4f-4a5b-9c6d-7e8f90a1b2c3"
+        given(sandboxesService).startSandboxCommand(
+            accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .value("swift --version"),
+            cwd: .any, environment: .any, stdin: .any, timeoutMs: .any,
+            waitSeconds: .value(SandboxCommandService.startWaitSeconds)
+        ).willReturn(try Self.decode("""
+        {"id":"\(commandID)","command":"swift --version","stdin":false,"status":"exited","exit_code":3,
+         "stdout":"Swift 6\\n","stderr":"warn","stdout_offset":8,"stderr_offset":4,"complete":true,
+         "started_at":"2026-11-08T10:00:00Z","deadline_at":"2026-11-08T11:00:00Z"}
+        """) as ServerSandboxCommand)
+
+        await #expect(throws: ExitCode(3)) {
+            try await subject().exec(
+                options: Self.values(json: true),
+                sandboxID: Self.id,
+                command: "swift --version",
+                cwd: nil,
+                environment: [:],
+                timeoutMs: nil
+            )
+        }
+        let output = ui()
+        let json = try #require(output.firstIndex(of: "{").map { output[$0...] })
+        let printed = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        #expect(printed["stdout"] as? String == "Swift 6\n")
+        #expect(printed["stderr"] as? String == "warn")
+        #expect(printed["stdout_offset"] as? Int == 8)
+        verify(sandboxesService).streamSandboxCommandLogs(
+            accountHandle: .any, serverURL: .any, sandboxID: .any, commandID: .any, stdoutOffset: .any, stderrOffset: .any
+        ).called(0)
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
@@ -839,7 +873,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
         #expect(printed["exit_code"] == nil)
         verify(sandboxesService).startSandboxCommand(
             accountHandle: .any, serverURL: .any, sandboxID: .any, id: .any, command: .any, cwd: .any,
-            environment: .any, stdin: .any, timeoutMs: .any
+            environment: .any, stdin: .any, timeoutMs: .any, waitSeconds: .any
         ).called(0)
     }
 
@@ -854,7 +888,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             cwd: .value(nil),
             environment: .value(["TUIST_TARGET": "simulator", "TUIST_DEVICE": "booted"]),
             stdin: .value(false),
-            timeoutMs: .any
+            timeoutMs: .any, waitSeconds: .any
         ).willReturn(try Self.decode("""
         {"id":"\(commandID)","command":"","stdin":false,"status":"running",
          "started_at":"2026-11-08T10:00:00Z","deadline_at":"2026-11-08T11:00:00Z"}
