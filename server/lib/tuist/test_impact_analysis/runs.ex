@@ -53,6 +53,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   alias Tuist.TestImpactAnalysis.BuildSystem
   alias Tuist.TestImpactAnalysis.Checkout
   alias Tuist.TestImpactAnalysis.Decision
+  alias Tuist.TestImpactAnalysis.Run
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.Coverage
@@ -140,6 +141,36 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     end
   end
 
+  # A server diff is taken again from Git file state rather than stored, with
+  # the run's uncommitted files over it, which it keeps whole only when the
+  # client sent its uncommitted list (`uncommitted_files`): an older client's
+  # changed files marked `dirty` lose those back to the baseline's content.
+  defp rebuilt_diff?(params) do
+    Map.get(params, :server_diff) == true and
+      (Map.get(params, :dirty) != true or match?([_ | _], Map.get(params, :uncommitted_files)))
+  end
+
+  @doc """
+  The diff a run took from Git file state (`server_diff: true`), taken
+  again: the commits' changed files between its baseline and its commit,
+  with its uncommitted files over them, as it decided from. `nil` when
+  either commit's files are no longer known (their file changes expired) or
+  no baseline of the project holds the repository anymore.
+  """
+  def server_diff(%Run{server_diff: true, baseline_sha: baseline_sha} = run) when baseline_sha not in [nil, ""] do
+    with repository_id when not is_nil(repository_id) <- Baselines.repository_id(run.project_id, baseline_sha),
+         files when is_list(files) <- GitHistory.changed_files(repository_id, baseline_sha, run.commit_sha) do
+      uncommitted = if run.dirty, do: Storage.dirty_files(run.project_id, run.id), else: []
+      uncommitted = Enum.map(uncommitted, &Map.put(&1, :dirty, true))
+      changed_files = with_uncommitted(Enum.map(files, &server_diff_entry/1), files, uncommitted)
+      %{changed_files: changed_files, changed_files_count: length(changed_files)}
+    else
+      _unknown -> nil
+    end
+  end
+
+  def server_diff(%Run{}), do: nil
+
   defp server_diff_entry(%{path: path, from: nil, to: to}), do: %{path: path, status: "A", blob: to, affected_modules: []}
   defp server_diff_entry(%{path: path, to: nil}), do: %{path: path, status: "D", blob: nil, affected_modules: []}
   defp server_diff_entry(%{path: path, to: to}), do: %{path: path, status: "M", blob: to, affected_modules: []}
@@ -216,6 +247,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
       tracked_files: tracked_files(params),
       paths: paths(params),
       dirty_files: dirty_files(params),
+      server_diff: rebuilt_diff?(params),
       rules_version: TestImpactAnalysis.rules_version()
     }
   end
@@ -440,7 +472,8 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   # The client sends the diff only when the baseline request said it isn't
   # stored. `diff_sha` is what it's stored under (`diff_sha/1`). A server
   # diff that couldn't be taken records why the client's files weren't
-  # stored, when it says so.
+  # stored, when it says so; one that was is not stored, since Git file
+  # state gives it again (`server_diff/1`).
   defp changed_files(_project, %{server_diff: :unavailable} = params, _diff_sha, _baseline_sha),
     do: {:diff_fallback, Map.get(params, :fallback_reason) || :diff_unavailable}
 
@@ -461,14 +494,16 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
         count = Map.get(params, :changed_files_count) || length(files)
 
-        :ok =
-          Storage.put_diff(%{
-            project_id: project.id,
-            commit_sha: commit_sha,
-            baseline_sha: baseline_sha,
-            changed_files: files,
-            changed_files_count: count
-          })
+        if not rebuilt_diff?(params) do
+          :ok =
+            Storage.put_diff(%{
+              project_id: project.id,
+              commit_sha: commit_sha,
+              baseline_sha: baseline_sha,
+              changed_files: files,
+              changed_files_count: count
+            })
+        end
 
         {:ok, files, count}
     end

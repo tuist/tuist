@@ -3,7 +3,6 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
   use Mimic
 
   alias Tuist.GitHistory
-  alias Tuist.GitHistory.FileChanges
   alias Tuist.Projects
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests.Workers.PublishCoverageWorker
@@ -116,6 +115,10 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
 
     repository = GitHistory.repository_id(user.account.id, @remote)
     assert %{files_count: 2, truncated: false} = CoverageFixtures.listing(repository, @a)
+
+    # Read once the graph places the commit and its file changes are written.
+    GitHistory.record_commits(repository, "sha1", [CoverageFixtures.commit(@a, [], 0)])
+    CoverageFixtures.write_file_changes(repository, @a)
     assert Enum.map(GitHistory.commit_files(repository, @a), & &1.path) == ["Package.resolved", "Sources/A.swift"]
   end
 
@@ -358,17 +361,18 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
 
   test "reports a diff whose write is queued as pending, neither missing nor known, and writes it on the next upload",
        %{conn: conn, user: user, project: project} do
-    commits = %{
-      repository_url: @remote,
-      object_format: "sha1",
-      commits: [
-        %{sha: @a, parents: [], committed_at: "2026-09-01T00:00:00Z"},
-        %{sha: @b, parents: [@a], committed_at: "2026-09-01T00:01:00Z"}
-      ],
-      branch_heads: [%{branch: "main", sha: @b}]
-    }
+    commits = fn commits, head ->
+      body = %{
+        repository_url: @remote,
+        object_format: "sha1",
+        commits: commits,
+        branch_heads: [%{branch: "main", sha: head}]
+      }
 
-    assert conn |> post(git_history_url(user, project, "/commits"), commits) |> response(:no_content)
+      assert conn |> post(git_history_url(user, project, "/commits"), body) |> response(:no_content)
+    end
+
+    commits.([%{sha: @a, parents: [], committed_at: "2026-09-01T00:00:00Z"}], @a)
     stub(Tuist.Storage, :generate_upload_url, fn key, _account -> "https://storage.test/" <> key end)
     stub(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
 
@@ -391,15 +395,12 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
 
     assert upload.(@a, "100644 blob a1\tSources/A.swift\0", nil) == %{"status" => "written"}
 
-    # Another write holds the repository's lock.
-    stub(FileChanges, :write, fn _repository, _sha -> :busy end)
+    # The graph doesn't place the commit yet.
     assert upload.(@b, ":100644 100644 a1 a2 M\0Sources/A.swift\0", @a) == %{"status" => "queued"}
     assert files_missing.([@b]) == %{"missing" => [], "pending" => [@b]}
 
-    # The job, or an upload meanwhile, writes it.
-    stub(FileChanges, :write, fn repository, sha ->
-      call_original(FileChanges, :write, [repository, sha])
-    end)
+    # The job, or an upload once it is placed, writes it.
+    commits.([%{sha: @b, parents: [@a], committed_at: "2026-09-01T00:01:00Z"}], @b)
 
     stub(PublishCoverageWorker, :download, fn _key, path, _account, _limit ->
       File.write!(path, deflate(""))

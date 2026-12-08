@@ -367,11 +367,11 @@ defmodule Tuist.Tests.Selections do
   """
   def get_diff(%Run{baseline_sha: baseline}) when baseline in [nil, ""], do: nil
 
-  def get_diff(%Run{dirty: true, project_id: project_id, id: id, baseline_sha: baseline_sha} = run) do
+  def get_diff(%Run{dirty: true, project_id: project_id, id: id} = run) do
     uncommitted = Storage.dirty_files(project_id, id)
     paths = MapSet.new(uncommitted, & &1.path)
 
-    case Storage.get_diff(project_id, Runs.diff_sha(run), baseline_sha) do
+    case stored_or_server_diff(run) do
       {:ok, diff} ->
         %{diff | changed_files: Enum.map(diff.changed_files, &Map.put(&1, :dirty, MapSet.member?(paths, &1.path)))}
 
@@ -386,10 +386,21 @@ defmodule Tuist.Tests.Selections do
     end
   end
 
-  def get_diff(%Run{project_id: project_id, baseline_sha: baseline_sha} = run) do
-    case Storage.get_diff(project_id, Runs.diff_sha(run), baseline_sha) do
+  def get_diff(%Run{} = run) do
+    case stored_or_server_diff(run) do
       {:ok, diff} -> diff
       {:error, :not_found} -> nil
+    end
+  end
+
+  # A diff the server took from Git file state isn't stored, unless laid
+  # over a dirty baseline's files; it's taken from there again.
+  defp stored_or_server_diff(%Run{project_id: project_id, baseline_sha: baseline_sha} = run) do
+    with {:error, :not_found} <- Storage.get_diff(project_id, Runs.diff_sha(run), baseline_sha) do
+      case Runs.server_diff(run) do
+        nil -> {:error, :not_found}
+        diff -> {:ok, diff}
+      end
     end
   end
 

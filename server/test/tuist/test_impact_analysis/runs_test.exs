@@ -607,6 +607,12 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       :ok
     end
 
+    # The diff the run's page reads.
+    defp read_diff(project, run) do
+      {:ok, run} = Storage.get_run(project.id, run.id)
+      Selections.get_diff(run)
+    end
+
     defp upload_c2(repository_id, entries), do: GitHistory.record_upload(repository_id, "c2", entries, "c1")
 
     defp resolving(attrs \\ %{}),
@@ -623,11 +629,15 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 2, 3}
       assert {"AppTests", "MathTests", "testAdd()", "impacted", "Sources/Math.swift"} in selected(project, run)
 
-      assert {:ok, %{changed_files: [%{path: "Sources/Math.swift", status: "M", blob: "new"}], changed_files_count: 1}} =
-               Storage.get_diff(project.id, "c2", "c1")
+      # Not stored: the run's page takes it from both commits' files again.
+      assert run.server_diff
+      assert Storage.get_diff(project.id, "c2", "c1") == {:error, :not_found}
+
+      assert %{changed_files: [%{path: "Sources/Math.swift", status: "M", blob: "new"}], changed_files_count: 1} =
+               read_diff(project, run)
     end
 
-    test "decides and stores a diff past 5,000 files whole", %{project: project, repository_id: repository_id} do
+    test "decides a diff past 5,000 files whole", %{project: project, repository_id: repository_id} do
       added =
         for index <- 1..5_001, do: %{path: "Docs/#{index}.md", status: "A", git_blob_id: "d#{index}", mode: 0o100644}
 
@@ -636,7 +646,10 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert {:ok, %{run: run}} = Runs.create(project, resolving())
 
       assert run.outcome == "selected"
-      assert {:ok, %{changed_files_count: 5_001, changed_files: files}} = Storage.get_diff(project.id, "c2", "c1")
+
+      assert %{changed_files_count: 5_001, changed_files: files} =
+               read_diff(project, run)
+
       assert length(files) == 5_001
     end
 
@@ -693,8 +706,13 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
 
         assert {run.outcome, run.reason} == {"selected", ""}
 
-        assert {:ok, %{changed_files: [%{path: "Sources/Strings.swift", blob: "wip"}]}} =
-                 Storage.get_diff(project.id, Runs.diff_sha(run), "c1")
+        # Taken again from both commits' files and the run's uncommitted
+        # ones, which an older client's request doesn't hold whole: its
+        # diff is stored.
+        assert run.server_diff == Map.has_key?(request, :uncommitted_files)
+
+        assert %{changed_files: [%{path: "Sources/Strings.swift", blob: "wip", dirty: true}]} =
+                 read_diff(project, run)
 
         assert {"AppTests", "StringTests", "testUpper()", "impacted", "Sources/Strings.swift"} in selected(project, run)
         refute Enum.any?(selected(project, run), &(elem(&1, 4) == "Sources/Math.swift"))

@@ -21,6 +21,7 @@ defmodule Tuist.TestImpactAnalysis.RunRecord do
     field :baseline_sha, :string
     field :baseline_run_ids, {:array, Ecto.UUID}, default: []
     field :baseline_dirty, :boolean, default: false
+    field :server_diff, :boolean, default: false
     field :git_branch, :string, default: ""
     field :dirty, :boolean, default: false
     field :strategy, :string, default: "coverage"

@@ -773,7 +773,9 @@ defmodule Tuist.GitHistoryTest do
         "Project.swift"
       ]
 
+      seed(repository)
       GitHistory.record_listing(repository, "c", Enum.map(paths, &%{path: &1, git_blob_id: "blob"}))
+      CoverageFixtures.write_file_changes(repository, "c")
 
       assert project |> GitHistory.tracked_files(repository, "c") |> Enum.map(& &1.path) ==
                paths |> Enum.take(7) |> Enum.sort()
@@ -783,6 +785,7 @@ defmodule Tuist.GitHistoryTest do
       project: project,
       repository: repository
     } do
+      seed(repository)
       assert GitHistory.missing_listings(repository, ["c", "d"]) == ["c", "d"]
 
       GitHistory.record_listing(
@@ -796,14 +799,16 @@ defmodule Tuist.GitHistoryTest do
       )
 
       refute GitHistory.listing_complete?(repository, "c")
+      assert GitHistory.missing_listings(repository, ["c"]) == ["c"]
 
-      GitHistory.record_listing(repository, "c", [%{path: "Tests/Fixtures/x.json", git_blob_id: "x1"}], truncated: true)
+      GitHistory.record_listing(repository, "c", [%{path: "Tests/Fixtures/x.json", git_blob_id: "x1"}])
 
-      # Stored, so not asked for again, but a path missing from it may be in
-      # the commit.
-      refute GitHistory.listing_complete?(repository, "c")
+      # Stored, so not asked for again, and read once its file changes are
+      # written.
       assert GitHistory.missing_listings(repository, ["c", "d"]) == ["d"]
-      assert %{files_count: 3, truncated: true} = CoverageFixtures.listing(repository, "c")
+      assert %{files_count: 3, truncated: false} = CoverageFixtures.listing(repository, "c")
+      CoverageFixtures.write_file_changes(repository, "c")
+      assert GitHistory.listing_complete?(repository, "c")
 
       assert Enum.map(GitHistory.commit_files(repository, "c"), & &1.path) ==
                ["Package.resolved", "Sources/A.swift", "Tests/Fixtures/x.json"]
@@ -823,8 +828,17 @@ defmodule Tuist.GitHistoryTest do
              ]
 
       # Repeating the upload changes nothing.
-      GitHistory.record_listing(repository, "c", [%{path: "Sources/A.swift", git_blob_id: "a1"}], files_count: 3)
-      assert %{files_count: 3, truncated: true} = CoverageFixtures.listing(repository, "c")
+      GitHistory.record_listing(repository, "c", [%{path: "Sources/A.swift", git_blob_id: "a2"}], files_count: 1)
+      assert %{files_count: 3} = CoverageFixtures.listing(repository, "c")
+      assert GitHistory.blobs_at(repository, "c", ["Sources/A.swift"]) == %{"Sources/A.swift" => "a1"}
+
+      # A listing cut at the file limit is stored, but a path missing from it
+      # may be in the commit, so it gives no tree.
+      GitHistory.record_listing(repository, "d", [%{path: "Sources/A.swift", git_blob_id: "a1"}], truncated: true)
+      CoverageFixtures.write_file_changes(repository, "d")
+      assert GitHistory.missing_listings(repository, ["d"]) == []
+      assert %{files_count: 1, truncated: true} = CoverageFixtures.listing(repository, "d")
+      refute GitHistory.listing_complete?(repository, "d")
     end
   end
 
@@ -838,10 +852,10 @@ defmodule Tuist.GitHistoryTest do
 
     test "count as missing once the files outlived their retention, and are stored again", %{repository: repository} do
       GitHistory.record_listing(repository, "c", [%{path: "Sources/A.swift", git_blob_id: "a1"}], files_count: 1)
-      assert GitHistory.listing_complete?(repository, "c")
+      assert GitHistory.missing_listings(repository, ["c"]) == []
 
-      # The files are kept two days: no ref owns the commit, so its file
-      # changes were never written from them.
+      # The files are kept two days: the graph doesn't know the commit, so
+      # its file changes were never written from them.
       age_listing(repository, "c", 2)
       refute GitHistory.listing_complete?(repository, "c")
       assert GitHistory.missing_listings(repository, ["c"]) == ["c"]
@@ -853,7 +867,6 @@ defmodule Tuist.GitHistoryTest do
         files_count: 2
       )
 
-      assert GitHistory.listing_complete?(repository, "c")
       assert GitHistory.missing_listings(repository, ["c"]) == []
       assert %{files_count: 2} = CoverageFixtures.listing(repository, "c")
     end

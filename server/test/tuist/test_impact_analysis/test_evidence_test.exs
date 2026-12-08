@@ -51,6 +51,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
       files_count: 3,
       truncated: false
     )
+
+    CoverageFixtures.write_file_changes(CoverageFixtures.repository_id(account), sha)
   end
 
   defp run(project, account, sha, math_blob, add_status \\ "success", opts \\ []) do

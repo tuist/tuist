@@ -599,6 +599,8 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
   test "counts the source files of the commit's listing that no run measured", %{project: project, account: account} do
     repository = CoverageFixtures.repository_id(account)
 
+    CoverageFixtures.seed_history(account, [CoverageFixtures.commit("abc123", [], 0)], branch_heads: [{"main", "abc123"}])
+
     GitHistory.record_listing(repository, "abc123", [
       %{path: "Sources/A.swift", git_blob_id: "a"},
       %{path: "Sources/Untested.swift", git_blob_id: "u"},
@@ -616,14 +618,10 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
     # Only Untested.swift: `README.md` shares no extension with anything
     # measured, the generated file is excluded, the test file was measured,
-    # and the manifests are source no product compiles.
-    assert Commits.summary(project.id, "abc123").unmeasured_files_count == 1
-
-    # The same from the commit's file changes, once they are written.
-    CoverageFixtures.seed_history(account, [CoverageFixtures.commit("abc123", [], 0)], branch_heads: [{"main", "abc123"}])
-    Oban.drain_queue(queue: :coverage_deltas, with_recursion: true, with_safety: false)
+    # and the manifests are source no product compiles. Read from the
+    # commit's file changes, which the run's fold found written.
     assert GitHistory.FileChanges.current(repository, "abc123")
-    assert %{unmeasured_files_count: 1} = Commits.recompute(project, "abc123")
+    assert Commits.summary(project.id, "abc123").unmeasured_files_count == 1
   end
 
   test "a run schedules its commit's fold whether its checkout was dirty or not, and one without a commit none", %{

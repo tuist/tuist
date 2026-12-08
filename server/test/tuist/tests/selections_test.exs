@@ -1,7 +1,6 @@
 defmodule Tuist.Tests.SelectionsTest do
   use TuistTestSupport.Cases.DataCase, async: false
 
-  alias Tuist.IngestRepo
   alias Tuist.Tests.Selections
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
@@ -203,11 +202,10 @@ defmodule Tuist.Tests.SelectionsTest do
       # and test_reset() (coverage).
       assert Selections.skipped_durations(run) == %{"module_hash" => 1000, "coverage" => 700}
 
-      IngestRepo.query!("DELETE FROM test_impact_run_selected WHERE test_impact_run_id = {id:UUID}", %{"id" => run.id})
-
       # The baseline's requested tests the test run didn't execute: not
       # test_load(), which it ran.
-      assert Selections.skipped_durations(run) == %{"module_hash" => 1000, "coverage" => 700}
+      assert Selections.skipped_durations(%{run | decision: nil, selected_tests: nil}) ==
+               %{"module_hash" => 1000, "coverage" => 700}
     end
 
     test "times nothing by coverage for a fallback, and nothing without a baseline", %{project: project} do
