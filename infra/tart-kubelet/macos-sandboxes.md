@@ -290,28 +290,36 @@ turned off in the isolated store so it cannot decide environment retention.
 ### Warm sandbox VMs
 
 `sandboxes.macos.warm.enabled` renders a darwin RunnerPool labelled
-`tuist.dev/macos-sandbox-warm=true` for each size in
-`sandboxes.macos.warm.memoryMB` (8192, 16384 or 24576; 8 vCPU each). Their Pods
-are pre-booted sandbox VMs. The pools share the CI warm-pool budget: the
-runners-controller preempts them and rolls their image like a CI pool's, and
-their idle Pods give up their slot to CI and to sandbox growth. Unlike an idle
-CI runner, a warm VM counts as reclaimable room in sandbox grants immediately,
-without the CI preemption grace. The server never routes a job to the pools, so
-each keeps only `sandboxes.macos.warm.minWarmPoolFloor` VMs (rendered
-explicitly, default 0, since the CRD defaults an absent floor to 1). For that
-floor's place on a full rack, the server reports a pool's use from the macOS
-sandbox creates of its shape (`Tuist.Runners.MacosSandboxWarmPools`, which
-parses the pool name): `hours_with_jobs` ranks it against idle CI pools by the
-hours of the last 14 days with a create, and a create in the last hour marks it
-in use, so its floor is funded with those of the CI pools running jobs. Queued
-CI jobs still take its slot. Production
-keeps one 8 GiB VM on the alder rack: a cold create there took 17 to 19 s on a
-host with room, and a claim skips its clone and boot, leaving the workspace
-volume (`macOS sandbox boot phases` and `claim phases` in the kubelet log time
-each step). 8 GiB is the default of Claude Code, Amp Orbs and the tuist-mac
-plugin; larger shapes are explicit requests and cold-boot. On a 16 vCPU /
-48 GiB rack host every warm VM takes one of the host's two 8 vCPU slots
-whatever its memory, so a larger warm size would cost CI no more, only disk.
+`tuist.dev/macos-sandbox-warm=true` for each image and each size in
+`sandboxes.macos.warm.memoryMB` (8192, 16384 or 24576; 8 vCPU each). The
+images are the default Xcode's (`runner-pool-macos-sandbox-warm[-<GiB>gb]`)
+and those of the bundles in `sandboxes.macos.warm.bundles`
+(`runner-pool-macos-sandbox-warm-<bundle>[-<GiB>gb]`), which boot the bundle's
+stacked image as its templates do. Their Pods are pre-booted sandbox VMs. The
+pools share the CI warm-pool budget: the runners-controller preempts them and
+rolls their image like a CI pool's, and their idle Pods give up their slot to CI
+and to sandbox growth. Unlike an idle CI runner, a warm VM counts as reclaimable
+room in sandbox grants immediately, without the CI preemption grace.
+
+The server never routes a job to the pools. Each keeps
+`sandboxes.macos.warm.minWarmPoolFloor` VMs (rendered explicitly, default 0,
+since the CRD defaults an absent floor to 1), or the floor it learns from its
+use, capped by `maxLearnedWarmPoolFloor`. `Tuist.Runners.MacosSandboxWarmPools`
+parses the pool name and reports its use from the `started` events of the
+macOS sandboxes that booted its image and shape from a template, cold or warm
+(disk snapshot and archive boots never claim a warm VM). The events outlive
+the sandboxes a delete removes. Its `learned_warm_floor` is the burst those
+boots arrive in, as for CI jobs (`Tuist.Runners.LearnedWarmFloors`), so the
+controller keeps that many VMs while the pool had a boot in the last hour, one
+while it had one in the last day, and none after a quiet day. `hours_with_jobs`
+and `cold_jobs` rank its floor against idle CI pools on a full rack. Queued CI
+jobs still take its slot. Production learns a floor of at most 2 for 8, 16 and
+24 GiB on the default image (bundle-26) and bundle-27 on the BER1 rack: a cold
+create there takes 14 to 19 s, and a claim about 1.3 s, skipping the CI slot
+wait, the clone and the boot (`macOS sandbox boot phases` and `claim phases` in
+the kubelet log time each step). On a 16 vCPU / 48 GiB rack host every warm VM
+takes one of the host's two 8 vCPU slots whatever its memory, so a larger warm
+size costs CI no more, only disk.
 
 tart-kubelet's sandbox service, not the CI launch path, boots a warm Pod, and
 only on hosts advertising its size's label: `tuist.dev/macos-sandbox-warm-host=v1`

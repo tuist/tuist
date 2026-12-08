@@ -3194,17 +3194,26 @@ sandboxes:
     bundles: []
     # Empty follows the same released, digest-pinned image as the CI pool.
     image: ""
-    # Pre-booted 8 vCPU sandbox VMs that a create of the same shape claims
-    # instead of cold-booting. Each entry of `memoryMB` (8192, 16384 or 24576)
-    # is a RunnerPool on `fleetSelector` (default: the macOS runner fleet)
-    # sharing its warm-pool budget with CI. With the default floor of 0 no
-    # warm VM is ever booted: nothing routes demand to the pools, so
-    # `minWarmPoolFloor` is how many each keeps.
+    # Pre-booted 8 vCPU sandbox VMs that a create of the same image and shape
+    # claims instead of cold-booting. Each image and entry of `memoryMB`
+    # (8192, 16384 or 24576) is a RunnerPool on `fleetSelector` (default: the
+    # macOS runner fleet) sharing its warm-pool budget with CI. The images are
+    # the default Xcode's and those of the `bundles` listed, which must be
+    # `sandboxes.macos.bundles` other than the default Xcode's and need the
+    # pools on a rack running stacked images.
+    #
+    # Each pool keeps `minWarmPoolFloor` VMs, or more when it learns a floor:
+    # the server reports the burst its image and shape's template boots
+    # arrive in, and the controller keeps that many (at most
+    # `maxLearnedWarmPoolFloor`) while the pool had a boot in the last hour
+    # and one while it had one in the last day. 0 turns learning off.
     warm:
       enabled: false
       fleetSelector: ""
+      bundles: []
       memoryMB: [8192]
       minWarmPoolFloor: 0
+      maxLearnedWarmPoolFloor: 0
       maxReplicas: 1
   namespace: tuist-sandboxes
   # Immutable tags from sandboxd-image.yml and sandbox-image.yml. Managed

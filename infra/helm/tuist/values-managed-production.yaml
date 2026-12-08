@@ -2653,22 +2653,25 @@ sandboxes:
     # every rack host keeps them for sandboxes and CI alike.
     xcodeVersions: []
     bundles: ["bundle-27", "bundle-26"]
-    # A booted 8 vCPU / 8 GiB sandbox VM on the BER1 rack, where macOS
-    # sandboxes run. A create of that shape claims it and only adds its
-    # workspace volume, instead of the clone and boot that took 17 to 19 s on
-    # a host with room (template creates: p50 21 s, p90 27 s). It holds one of
-    # the rack's 26 VM slots and gives it up to CI like an idle warm runner.
+    # Booted 8 vCPU sandbox VMs on the BER1 rack, where macOS sandboxes run.
+    # A create of the same image and shape claims one in about 1.3 s instead
+    # of the 14 to 19 s clone and boot. Each holds one of a rack host's two
+    # 8 vCPU slots and gives it up to CI like an idle warm runner.
+    #
+    # One pool per image (bundle-26, the default's, and bundle-27) and shape.
+    # On 2026-12-08 the one 8 GiB bundle-26 VM served 89 of the 14 days'
+    # 333 8 GiB template boots: every Xcode 27 create boots bundle-27, and 71
+    # 16 and 24 GiB boots had no pool. Each pool now learns its floor from its
+    # own boots: their burst (at most 2) while used in the last hour, one
+    # while used in the last day, none after a quiet day.
     warm:
       enabled: true
       fleetSelector: tuist-tuist-rack-fleet
-      # Only the 8 GiB shape, the default of Claude Code, Amp Orbs and (since
-      # 2026-11-13) the tuist-mac plugin. A create claims only its own shape.
-      # Larger shapes are asked for explicitly, about five independent
-      # creates a day on 2026-11-13; add them here if that grows. On a
-      # 16 vCPU / 48 GiB rack host any warm VM takes one of its two 8 vCPU
-      # slots, so a larger shape costs CI no more, only disk.
-      memoryMB: [8192]
-      minWarmPoolFloor: 1
+      bundles: ["bundle-27"]
+      memoryMB: [8192, 16384, 24576]
+      minWarmPoolFloor: 0
+      maxLearnedWarmPoolFloor: 2
+      maxReplicas: 2
 
 # Kata Containers + QEMU runtime for the Linux runner microVM pool.
 kataContainers:
