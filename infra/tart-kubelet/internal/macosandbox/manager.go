@@ -475,8 +475,10 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 			return err
 		}
 	}
+	received := time.Now()
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
+	gated := time.Now()
 	if !validID(a.SandboxID) || a.VCPUs != 8 || (a.MemoryMB != 8192 && a.MemoryMB != 16384 && a.MemoryMB != 24576) || a.WorkspaceGB < 1 || a.WorkspaceGB > 100 {
 		return errors.New("invalid macOS sandbox shape")
 	}
@@ -540,6 +542,9 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 	if err := m.persist(r); err != nil {
 		return err
 	}
+	// The time before the boot, which its phases leave out: the launch gate
+	// CI shares, then the reservation's API requests.
+	slog.Info("macOS sandbox reserved", "sandbox_id", a.SandboxID, "gate_ms", gated.Sub(received).Milliseconds(), "reserve_ms", time.Since(gated).Milliseconds())
 	err := m.Runtime.Create(ctx, r)
 	if err == nil {
 		r.State = "running"

@@ -442,12 +442,23 @@ func repository(image string) string {
 // a snapshot Mac's workspace phase took 1 to 9 s right after boot
 // (2026-12), while `umount -f` and `mount -t apfs` take about 30 ms each and
 // mount the volume the same way, writable and with owners enabled.
+//
+// The volume is found in the mount table, which Disk Arbitration's boot
+// auto-mount fills seconds before the guest agent answers. `diskutil info`
+// is only the fallback for a volume that is not mounted: it waits on
+// storagekitd, which on a just-booted guest is busy with the login and took
+// 1.2 s of a 3 s workspace phase (production, 2026-12-07).
 const remountWorkspace = `set -eu
-info=$(/usr/sbin/diskutil info -plist TuistSandboxWorkspace)
-dev=$(printf '%s' "$info" | /usr/bin/plutil -extract DeviceIdentifier raw -o - -)
-mounted=$(printf '%s' "$info" | /usr/bin/plutil -extract MountPoint raw -o - - 2>/dev/null || true)
-if [ "$mounted" != /Users/runner/work ]; then
-	[ -z "$mounted" ] || /usr/bin/sudo -n /sbin/umount -f "$mounted"
-	/usr/bin/sudo -n /bin/mkdir -p /Users/runner/work
-	/usr/bin/sudo -n /sbin/mount -t apfs "/dev/$dev" /Users/runner/work
-fi`
+line=$(/sbin/mount | /usr/bin/grep -E '^/dev/disk[0-9s]+ on /(Users/runner/work|Volumes/TuistSandboxWorkspace) \(' | /usr/bin/head -n 1 || true)
+case "$line" in
+*" on /Users/runner/work ("*) exit 0 ;;
+"")
+	info=$(/usr/sbin/diskutil info -plist TuistSandboxWorkspace)
+	dev=/dev/$(printf '%s' "$info" | /usr/bin/plutil -extract DeviceIdentifier raw -o - -)
+	mounted=$(printf '%s' "$info" | /usr/bin/plutil -extract MountPoint raw -o - - 2>/dev/null || true)
+	[ "$mounted" != /Users/runner/work ] || exit 0 ;;
+*)
+	dev=${line%% on *}
+	mounted=/Volumes/TuistSandboxWorkspace ;;
+esac
+/usr/bin/sudo -n /bin/sh -ec '[ -z "$2" ] || /sbin/umount -f "$2"; /bin/mkdir -p /Users/runner/work; /sbin/mount -t apfs "$1" /Users/runner/work' sh "$dev" "$mounted"`
