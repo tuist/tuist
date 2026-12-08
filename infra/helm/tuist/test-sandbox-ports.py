@@ -48,20 +48,13 @@ class SandboxPortsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return documents(result.stdout)
 
-    def test_only_staging_and_canary_run_and_advertise_the_gateway(self):
+    def test_managed_environments_run_and_advertise_the_gateway(self):
         with self.subTest(environment="self-hosted"):
             docs = self.render("self-hosted")
             self.assertFalse(any("sandbox-ports" in doc["metadata"]["name"] for doc in docs))
             self.assertNotIn("TUIST_SANDBOX_PORTS_", json.dumps(docs))
-        with self.subTest(environment="production"):
-            # Production serves HTTPS for verification but does not advertise the domain to users yet.
-            docs = self.render("production")
-            resource(docs, "Deployment", "tuist-tuist-sandbox-ports")
-            ingress = resource(docs, "Ingress", "tuist-tuist-sandbox-ports")
-            self.assertEqual(ingress["spec"]["rules"][0]["host"], "*.ports.tuist.run")
-            resource(docs, "Certificate", "tuist-tuist-sandbox-ports")
-            self.assertNotIn("TUIST_SANDBOX_PORTS_DOMAIN", json.dumps(docs))
-        for environment, domain in (("staging", "ports.staging.tuist.run"), ("canary", "ports.canary.tuist.run")):
+        for environment, domain in (("staging", "ports.staging.tuist.run"), ("canary", "ports.canary.tuist.run"),
+                                    ("production", "ports.tuist.run")):
             with self.subTest(environment=environment):
                 docs = self.render(environment)
                 resource(docs, "Deployment", "tuist-tuist-sandbox-ports")
