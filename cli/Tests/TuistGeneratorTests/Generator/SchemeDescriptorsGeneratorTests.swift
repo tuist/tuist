@@ -593,9 +593,10 @@ final class SchemeDescriptorsGeneratorTests: XCTestCase {
         // Then
         let result = try XCTUnwrap(got)
         let testable = try XCTUnwrap(result.testables.first)
+        // Path should be relative to the .xcworkspace bundle path itself.
         XCTAssertEqual(
             testable.locationScenarioReference?.identifier,
-            "Projects/Project/Resources/TestLocation.gpx"
+            "../Projects/Project/Resources/TestLocation.gpx"
         )
         XCTAssertEqual(testable.locationScenarioReference?.referenceType, "0")
     }
@@ -1506,9 +1507,10 @@ final class SchemeDescriptorsGeneratorTests: XCTestCase {
 
         // Then
         let result = try XCTUnwrap(got)
+        // Path should be relative to the .xcworkspace bundle path itself.
         XCTAssertEqual(
             result.locationScenarioReference?.identifier,
-            "Projects/Project/Resources/MyLocation.gpx"
+            "../Projects/Project/Resources/MyLocation.gpx"
         )
         XCTAssertEqual(result.locationScenarioReference?.referenceType, "0")
     }
