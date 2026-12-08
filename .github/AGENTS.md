@@ -763,24 +763,20 @@ covered only by the production schedule.
   an announcement's age), and the cascade passes the deployed images to the
   probes: Linux checks `EXPECTED_LINUX_IMAGE`, the macOS probe requires its
   `TUIST_RUNNER_IMAGE` to be one of `EXPECTED_MACOS_IMAGES`.
-- Production rolls staged macOS runner images out through candidate pools
-  (`scripts/runner-image-candidates.sh`, tested by its `.test.sh`): a line the
-  deploy would move stays on its image, the release's image runs on the
-  line's `…-candidate` pool for accounts on `runner_image_candidate_rollout`,
-  and the first deploy after a 30-minute soak promotes it when the candidate's
-  failure rate is not above its control's: the same flagged accounts' jobs
-  the line's own runners took (`Tuist.Runners.ImageCandidates`, read through
-  an RPC in a server Pod). A significant regression (one-sided z 2.33, five
-  extra failures) or unreadable outcomes keep it the candidate. With fewer
-  than 30 jobs on either side, a soaked candidate promotes on the line probes
-  alone unless it already failed five jobs; that one soaks up to a day. The
-  `tuist-runner-image-candidates` ConfigMap records each candidate's start;
-  annotating it `tuist.dev/runner-image-candidates-hold=true` holds every
-  promotion, and a release that skips staging promotes at once. The release
-  workflow's `promote` job dispatches that deploy 15 minutes after its first
-  one reached production, so a release promotes in about an hour without waiting for a
-  merge. A rollback
-  of the line's own image soaks like any release unless it skips staging.
+- Production rolls macOS runner image releases out through the server
+  (`Tuist.Runners.ImageRollouts`), not deploys. `runner-image-release.yml`'s
+  `rollout` job lists the lines the release moves
+  (`scripts/runner-image-rollout-lines.sh`, tested by its `.test.sh`) and
+  reports them to `POST /api/internal/runners/image-releases` before it
+  dispatches the deploy; the server first pins each line to the image it runs
+  (the `tuist-runner-line-images` ConfigMap the chart reads), so that deploy
+  moves no production line. If the report fails, the deploy is not
+  dispatched. The server opens each line's `…-candidate` pool once its hosts
+  hold the target, and the `probe` job, which waits on the server, then
+  dispatches `runner-image-line-probes.yml` at the candidates with the
+  release, whose `report` job posts each line's result back. Waves advance on
+  the server's gate and promote by patching the pools. A release that skips
+  staging is expedited and promotes as soon as the server ticks.
 - Linux runner images release from `linux-runner-image-release.yml`, outside the
   cascade, like macOS's `runner-image-release.yml`: build, tag, stage on canary
   and production (up to an hour), then dispatch the deployment.

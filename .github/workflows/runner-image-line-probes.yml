@@ -28,6 +28,10 @@ on:
         description: JSON array of {line, pool, dispatch_label, image, xcodes} from runner-image-line-probes-plan.sh
         type: string
         required: true
+      release:
+        description: The runner image release whose rollout the probes vouch for; set by runner-image-release.yml, which probes the candidate pools
+        required: false
+        default: ""
       correlation_id:
         description: Set by the dispatcher to find the run it started
         required: false
@@ -160,3 +164,50 @@ jobs:
             echo "::endgroup::"
           done
           exit "${failed}"
+
+  # Tells the server's runner image rollout how each line's probe ended
+  # (`POST /api/internal/runners/image-releases/probes`): wave 0 does not
+  # soak until every line's probe passed. Only for a release's probes of its
+  # candidate pools; the deploy cascade's probes report nothing.
+  report:
+    name: Report to the rollout
+    needs: [plan, macos]
+    if: always() && inputs.release != '' && needs.plan.outputs.probe_jobs != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      id-token: write
+    environment:
+      name: server-k8s-${{ inputs.environment }}
+    steps:
+      - name: Report each line's result
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+          LINES: ${{ needs.plan.outputs.lines }}
+          SERVER_URL: ${{ inputs.environment == 'production' && 'https://tuist.dev' || 'https://canary.tuist.dev' }}
+        run: |
+          set -euo pipefail
+          jobs="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}/jobs" \
+            --jq '[.jobs[] | {name, conclusion}]' | jq -cs 'add')"
+          url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          # A line passes only when its job succeeded; a job that was
+          # cancelled or never ran fails it, so an operator looks.
+          body="$(jq -cn --arg release "$RELEASE" --arg url "$url" --argjson lines "$LINES" --argjson jobs "$jobs" '
+            {release: $release,
+             results: [$lines[] | .line as $l
+               | ([$jobs[] | select(.name | startswith("macOS \($l) ("))] | first // {}) as $job
+               | {line: $l, result: (if $job.conclusion == "success" then "passed" else "failed" end), url: $url}]}')"
+          echo "$body" | jq .
+          token="$(curl -fsS -m 10 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=tuist-runner-image-release" | jq -r .value)"
+          for attempt in 1 2 3 4 5; do
+            if curl -fsS -m 30 -X POST "$SERVER_URL/api/internal/runners/image-releases/probes" \
+                -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$body"; then
+              exit 0
+            fi
+            sleep $((attempt * 15))
+          done
+          echo "::error::The server did not record the probes; its rollout's wave deadline will pause it."
+          exit 1

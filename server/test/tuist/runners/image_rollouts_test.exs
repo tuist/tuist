@@ -9,6 +9,7 @@ defmodule Tuist.Runners.ImageRolloutsTest do
   alias Tuist.Runners.ImageRolloutLine
   alias Tuist.Runners.ImageRollouts
   alias Tuist.Runners.ImageRolloutWaveAssignment
+  alias Tuist.Runners.ImageStaging
   alias Tuist.Runners.LineImages
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.WorkflowJob
@@ -23,6 +24,7 @@ defmodule Tuist.Runners.ImageRolloutsTest do
     stub(LineImages, :open_candidate, fn _pool, _image -> :ok end)
     stub(LineImages, :promote, fn _line, _image -> :ok end)
     stub(LineImages, :close_candidate, fn _pool -> :ok end)
+    stub(ImageStaging, :staged?, fn _line, _since -> false end)
     %{tuist: tuist}
   end
 
@@ -268,6 +270,19 @@ defmodule Tuist.Runners.ImageRolloutsTest do
       ImageRollouts.sync()
 
       assert reload(rollout).status == :running
+    end
+  end
+
+  describe "staging" do
+    test "a tick records the lines whose hosts hold the target" do
+      {:ok, rollout} = ImageRollouts.start_rollout("0.84.0", [line("a"), line("b")], mode: :progressive)
+      stub(ImageStaging, :staged?, fn line, _since -> line.line == "a" end)
+
+      ImageRollouts.sync()
+
+      staged = rollout |> ImageRollouts.lines() |> Map.new(&{&1.line, &1.staged_at != nil})
+      assert staged == %{"a" => true, "b" => false}
+      assert reload(rollout).wave_started_at == nil
     end
   end
 

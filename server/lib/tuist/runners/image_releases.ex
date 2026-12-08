@@ -32,10 +32,14 @@ defmodule Tuist.Runners.ImageReleases do
   @audience "tuist-runner-image-release"
   @repository "tuist/tuist"
   @workflow_ref "tuist/tuist/.github/workflows/runner-image-release.yml@refs/heads/main"
+  @probes_workflow_ref "tuist/tuist/.github/workflows/runner-image-line-probes.yml@refs/heads/main"
   @actor "runner-image-release"
   @max_lines 50
 
   def audience, do: @audience
+
+  @doc "The rollout's lines, for the workflow to see which candidates are open."
+  def lines(%ImageRollout{} = rollout), do: ImageRollouts.lines(rollout)
 
   @doc """
   `{:ok, rollout, :created | :existing}`, `{:error, :unauthorized}`,
@@ -44,21 +48,69 @@ defmodule Tuist.Runners.ImageReleases do
   lines' images.
   """
   def report(token, params) do
-    with {:ok, claims} <- verify(token),
+    with {:ok, claims} <- verify(token, @workflow_ref),
          {:ok, release, lines, mode} <- parse(params) do
       Logger.info("[Runners.ImageReleases] #{release} reported by run #{claims["run_id"]}")
       ensure_rollout(release, lines, mode)
     end
   end
 
-  defp verify(token) when is_binary(token) do
+  @doc """
+  Records the line probes' results on the release's rollout, as
+  `runner-image-line-probes.yml` on main reports them from the server's own
+  environment: `{:ok, recorded}`, `{:error, :unauthorized}`, or
+  `{:error, :invalid, reason}`.
+  """
+  def report_probes(token, params) do
+    with {:ok, _claims} <- verify(token, @probes_workflow_ref),
+         {:ok, release, results} <- parse_probes(params),
+         {:ok, rollout} <- active_release_rollout(release) do
+      Enum.reduce_while(results, {:ok, 0}, fn {line, result, url}, {:ok, recorded} ->
+        case ImageRollouts.record_probe(rollout, line, result, url) do
+          {:ok, _line} -> {:cont, {:ok, recorded + 1}}
+          {:error, :unknown_line} -> {:halt, {:error, :invalid, "#{line} is not a line of #{release}"}}
+          {:error, {:not_active, status}} -> {:halt, {:error, :invalid, "#{release} is #{status}"}}
+        end
+      end)
+    end
+  end
+
+  defp parse_probes(%{"release" => release, "results" => [_ | _] = results})
+       when is_binary(release) and length(results) <= @max_lines do
+    results
+    |> Enum.reduce_while({:ok, []}, fn
+      %{"line" => line, "result" => result} = entry, {:ok, acc}
+      when is_binary(line) and result in ["passed", "failed"] ->
+        url = if is_binary(entry["url"]), do: entry["url"]
+        {:cont, {:ok, [{line, String.to_existing_atom(result), url} | acc]}}
+
+      _entry, _acc ->
+        {:halt, {:error, :invalid, "each result needs a line and passed or failed"}}
+    end)
+    |> case do
+      {:ok, results} -> {:ok, release, Enum.reverse(results)}
+      error -> error
+    end
+  end
+
+  defp parse_probes(_params), do: {:error, :invalid, "expected a release and 1 to #{@max_lines} results"}
+
+  defp active_release_rollout(release) do
+    case latest_rollout(release) do
+      %ImageRollout{status: status} = rollout when status in [:running, :paused] -> {:ok, rollout}
+      %ImageRollout{status: status} -> {:error, :invalid, "#{release} is #{status}"}
+      nil -> {:error, :invalid, "no rollout of #{release}"}
+    end
+  end
+
+  defp verify(token, workflow_ref) when is_binary(token) do
     environment = "server-k8s-" <> Environment.deploy_env_name()
 
     case OIDC.github_actions_claims(token, @audience) do
       {:ok,
        %{
          "repository" => @repository,
-         "job_workflow_ref" => @workflow_ref,
+         "job_workflow_ref" => ^workflow_ref,
          "ref" => "refs/heads/main",
          "environment" => ^environment
        } = claims} ->
@@ -76,7 +128,7 @@ defmodule Tuist.Runners.ImageReleases do
     end
   end
 
-  defp verify(_token), do: {:error, :unauthorized}
+  defp verify(_token, _workflow_ref), do: {:error, :unauthorized}
 
   defp parse(%{"release" => release, "lines" => [_ | _] = lines} = params)
        when is_binary(release) and length(lines) <= @max_lines do
@@ -136,8 +188,16 @@ defmodule Tuist.Runners.ImageReleases do
 
     with :ok <- pin(baselines) do
       case ImageRollouts.start_rollout(release, lines, opts) do
-        {:ok, rollout} -> {:ok, rollout, :created}
-        {:error, %Ecto.Changeset{} = changeset} -> {:error, :invalid, changeset_message(changeset)}
+        # A release that skips staging does not wait for the hosts.
+        {:ok, rollout} when mode == :expedited ->
+          Enum.each(lines, &ImageRollouts.record_staged(rollout, &1.line))
+          {:ok, rollout, :created}
+
+        {:ok, rollout} ->
+          {:ok, rollout, :created}
+
+        {:error, %Ecto.Changeset{} = changeset} ->
+          {:error, :invalid, changeset_message(changeset)}
       end
     end
   end

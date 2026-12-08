@@ -141,7 +141,11 @@ func (p *Prewarmer) stage(ctx context.Context) {
 		logger.Error(err, "read the golden budget; staging as without one")
 	}
 	if budgeted {
-		images = budgetImages(rankImageLines(pools, upcoming, p.Fleet, held, p.clock()), budget)
+		lines := rankImageLines(pools, upcoming, p.Fleet, held, p.clock())
+		images = budgetImages(lines, budget)
+		p.recordBudget(keptLines(lines, budget))
+	} else {
+		p.recordBudget(nil)
 	}
 	// Runners go first. Prewarm the next standalone bases even before their
 	// overlays publish, but only for lines this host's budget would stage.

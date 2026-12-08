@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -237,4 +238,37 @@ func (c *Collector) applyBudget(e *expectedSet, vms []tart.VM, now time.Time) {
 			delete(e.successions, previous)
 		}
 	}
+}
+
+// budgetNodeLabelPrefix namespaces the Node labels naming the images this
+// host's golden budget keeps, by the same hash as goldenNodeLabelPrefix. The
+// server's runner image rollouts (`Tuist.Runners.ImageStaging`) read them to
+// leave out of a line's staging the hosts whose budget will never stage its
+// next image. It is not under `tuist.dev/golden-`, which says the host holds
+// the golden; a kept image may not be pulled yet.
+const budgetNodeLabelPrefix = "tuist.dev/budget-golden-"
+
+func (p *Prewarmer) recordBudget(lines []imageLine) {
+	var kept []string
+	for _, line := range lines {
+		kept = append(kept, line.images...)
+	}
+	p.budgetMu.Lock()
+	p.budgetKept = kept
+	p.budgetMu.Unlock()
+}
+
+// BudgetNodeLabels returns a `tuist.dev/budget-golden-<hash>` label for every
+// image the last staging pass's golden budget kept: the next image of each
+// kept line and the images its pools still run. A fleet without a budget, or
+// a host that has not ranked yet, publishes none, and the server counts such
+// a host as staging every line.
+func (p *Prewarmer) BudgetNodeLabels(context.Context) (map[string]string, error) {
+	p.budgetMu.Lock()
+	defer p.budgetMu.Unlock()
+	labels := make(map[string]string, len(p.budgetKept))
+	for _, image := range p.budgetKept {
+		labels[budgetNodeLabelPrefix+strings.TrimPrefix(goldenVMName(image), goldenBaseVMPrefix)] = "true"
+	}
+	return labels, nil
 }

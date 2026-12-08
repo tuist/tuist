@@ -561,7 +561,7 @@ func main() {
 	// disk has never held a runner image; see nodeagent.PrewarmGate.
 	prewarmGate := nodeagent.NewPrewarmGate()
 	prewarmGate.FreshDisk = hostDisk.Fresh
-	if err := mgr.Add(&podagent.Prewarmer{
+	prewarmer := &podagent.Prewarmer{
 		K8s:             mgr.GetAPIReader(),
 		Goldens:         reconciler,
 		Gate:            prewarmGate,
@@ -570,7 +570,8 @@ func main() {
 		RunnerNamespace: customCacheNamespace,
 		StageInterval:   time.Minute,
 		Disk:            func() (hostdisk.Stats, error) { return hostdisk.Root("/") },
-	}); err != nil {
+	}
+	if err := mgr.Add(prewarmer); err != nil {
 		setupLog.Error(err, "add runner image prewarmer")
 		os.Exit(1)
 	}
@@ -602,6 +603,9 @@ func main() {
 		},
 		DynamicLabels: []nodeagent.LabelAdvertisement{
 			{Name: "golden-images", Labels: goldenLabelProvider},
+			// The images this host's golden budget keeps, so a runner image
+			// rollout does not wait for a host to stage a line it never will.
+			{Name: "golden-budget", Labels: prewarmer.BudgetNodeLabels},
 			// Warm sandbox Pods select hosts that can boot one now.
 			{Name: "macos-sandbox-warm-host", Labels: sandboxService.WarmHostLabels},
 			// CI prefers hosts holding no session that can resume only here.

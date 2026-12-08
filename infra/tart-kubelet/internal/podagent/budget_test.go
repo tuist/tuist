@@ -3,6 +3,7 @@ package podagent
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,6 +108,17 @@ func TestStageFillsTheBudgetWithTheTopOfTheRanking(t *testing.T) {
 
 	if want := []string{img270Next, img271}; !reflect.DeepEqual(goldens.pulled, want) {
 		t.Fatalf("staged %v, want %v: the images the top three lines run next that the host lacks, same-day demand by name", goldens.pulled, want)
+	}
+
+	// The kept lines' next and current images are published; the line beyond
+	// the budget is not.
+	labels, _ := p.BudgetNodeLabels(context.Background())
+	label := func(image string) string {
+		return budgetNodeLabelPrefix + strings.TrimPrefix(goldenVMName(image), goldenBaseVMPrefix)
+	}
+	want := map[string]string{label(img266): "true", label(img270Next): "true", label(img270): "true", label(img271): "true"}
+	if !reflect.DeepEqual(labels, want) {
+		t.Fatalf("budget labels %v, want %v", labels, want)
 	}
 }
 

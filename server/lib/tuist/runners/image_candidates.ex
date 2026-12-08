@@ -1,8 +1,8 @@
 defmodule Tuist.Runners.ImageCandidates do
   @moduledoc """
   How the jobs routed to a runner image candidate pool ended, split by the
-  image that ran them, for the production deploy's promotion gate
-  (`.github/scripts/runner-image-candidates.sh`).
+  image that ran them, for the runner image rollouts' gate
+  (`Tuist.Runners.ImageRollouts`).
 
   Jobs routed to `<pool>-candidate` (accounts on
   `runner_image_candidate_rollout`) run on whichever image has a runner free

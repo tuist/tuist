@@ -62,7 +62,11 @@ workflow code runs in the guest. Never expose host credentials or masters.
   them. Staging pulls what the top `budget` lines run next that the host lacks;
   the GC keeps their goldens, reaps the rest of the catalog's goldens and
   cached images unless a Pod on the Node runs them, and follows only releases
-  inside the budget. A pinned image keeps the retention above. Each Xcode's
+  inside the budget. Each staging pass also labels the Node
+  `tuist.dev/budget-golden-<hash>` for every image its kept lines run or run
+  next, so the server's runner image rollouts (`Tuist.Runners.ImageStaging`)
+  do not wait on a host for a line it will never stage. A pinned image keeps
+  the retention above. Each Xcode's
   image has its own base, about 73 GB on a rack host; a release of the same
   Xcode adds about 2 GB. Without a budget, staging and the GC keep the rules
   below. Evidence: from 2026-10-24 to 10-28 every rack runner Pod Pending for

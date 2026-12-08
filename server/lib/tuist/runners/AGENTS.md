@@ -83,23 +83,21 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   on the image every account of the line can use. Removing the entry
   retires the pool and strands the jobs still queued on it, so turn the flag
   off and let them drain first, whether promoting or rolling back.
-  Production deploys set the maps themselves
-  (`.github/scripts/runner-image-candidates.sh`): a staged release image
-  becomes its line's candidate and is promoted by the first deploy 30 minutes
-  later, which `runner-image-release.yml` dispatches.
-- `ImageRollouts` is replacing that workflow logic with a Kura-style rollout
-  the server owns: one active rollout at a time, account waves frozen at
+  Nothing sets those maps anymore; the rollouts below create candidate pools
+  themselves.
+- `ImageRollouts` rolls each release out the way Kura rolls a tag: one active rollout at a time, account waves frozen at
   creation (wave 0 from the flag's actors, then 5% / 25% / rest by recent
   macOS jobs), 15/5-minute soaks, a 2-hour wave deadline that pauses, and
-  the deploy's `judge()` per line against its control. Keep its thresholds
-  equal to the script's while both exist. Dispatch routes a candidate pool
+  a `judge()` per line against its control. Dispatch routes a candidate pool
   by the newest rollout that owns it (`candidate_routing/2`: started waves
   only, nobody once it ended) and by the flag only before any rollout owns
   it. `ImageReleases` (`POST /api/internal/runners/image-releases`) starts
   one for `runner-image-release.yml` on main, proven by its GitHub OIDC
   token from the server's own `server-k8s-<env>` environment; a re-run with
-  the same images returns the existing rollout. The workflow does not call
-  it yet.
+  the same images returns the existing rollout. `ImageStaging` marks a line
+  staged from the Nodes' golden labels, leaving out hosts whose
+  `tuist.dev/budget-golden-*` labels (tart-kubelet) do not keep the target;
+  the line probes report to `.../image-releases/probes`.
 - A rollout owns its pools through `LineImages`, not Helm. Reporting a
   release pins each line to its baseline in the `tuist-runner-line-images`
   ConfigMap, which the chart renders the line's pools on, so the deploy that

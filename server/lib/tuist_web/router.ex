@@ -1664,6 +1664,7 @@ defmodule TuistWeb.Router do
     pipe_through [:non_authenticated_api]
 
     post "/runners/image-releases", RunnerImageReleasesController, :create
+    post "/runners/image-releases/probes", RunnerImageReleasesController, :probes
   end
 
   scope "/sandbox-ports", TuistWeb do

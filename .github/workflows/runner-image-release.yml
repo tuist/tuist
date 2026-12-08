@@ -38,7 +38,7 @@ on:
       - .github/workflows/runner-image-base-announce.yml
       - .github/scripts/runner-image-release-plan*
       - .github/scripts/runner-image-line-probes-plan*
-      - .github/scripts/runner-image-candidates*
+      - .github/scripts/runner-image-rollout-lines*
       - .github/scripts/ghcr-mount-base*
       - .github/actions/reclaim-tart-disk/**
   workflow_dispatch:
@@ -112,7 +112,7 @@ jobs:
       - run: bash .github/scripts/runner-image-base-announce.test.sh
       - run: bash .github/scripts/runner-image-release-plan.test.sh
       - run: bash .github/scripts/runner-image-line-probes-plan.test.sh
-      - run: bash .github/scripts/runner-image-candidates.test.sh
+      - run: bash .github/scripts/runner-image-rollout-lines.test.sh
       - run: bash .github/scripts/ghcr-mount-base.test.sh
 
   plan:
@@ -747,80 +747,163 @@ jobs:
             sleep 60
           done
 
+  rollout:
+    name: Start the production rollout
+    needs: [plan, release, announce]
+    # Like deploy below: release's own skipped needs would skip it, and it
+    # runs even when the hosts are still staging, which the server waits for.
+    if: always() && needs.release.result == 'success'
+    # GitHub-hosted for the OIDC token, as announce.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: server-k8s-production
+    outputs:
+      body: ${{ steps.lines.outputs.body }}
+      probes: ${{ steps.lines.outputs.probes }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl jq yq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-production
+      - name: List the lines the release moves
+        id: lines
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          SKIP_STAGING: ${{ inputs.skip_staging == true }}
+        run: |
+          set -euo pipefail
+          digests='{}'
+          stacked='{}'
+          for xcode in $(jq -r '.[]' infra/runner-image/profiles.json); do
+            tag="macos-${xcode//./-}-${VERSION}"
+            if digest="$(.github/scripts/ghcr-manifest-digest.sh tuist/tuist-runner "$tag" 2>/dev/null)"; then
+              digests="$(jq -c --arg k "$xcode" --arg d "$digest" '. + {($k): $d}' <<< "$digests")"
+            fi
+            if digest="$(.github/scripts/ghcr-manifest-digest.sh tuist/tuist-runner "${tag}-stacked" 2>/dev/null)"; then
+              stacked="$(jq -c --arg k "$xcode" --arg d "$digest" '. + {($k): $d}' <<< "$stacked")"
+            fi
+          done
+          kubectl --request-timeout=30s get runnerpools.tuist.dev -A -o json > "$RUNNER_TEMP/pools.json"
+          # Bundle pools are labelled with the bundle's key, named as
+          # tuist.macosBundles names it (as server-deployment.yml does).
+          chart=infra/helm/tuist
+          yq ea '. as $i ireduce ({}; . * $i) | .runnersFleet.bundles // []' \
+            "$chart/values.yaml" "$chart/values-managed-common.yaml" "$chart/values-managed-production.yaml" -o=json |
+            jq -c 'map({key: (if (.osVersion // "macos-26") == "macos-26" then .name else "\(.name)-\(.osVersion)" end), value: (.xcodeVersions | map(tostring))}) | from_entries' \
+            > "$RUNNER_TEMP/bundles.json"
+          out="$(.github/scripts/runner-image-rollout-lines.sh "$RUNNER_TEMP/pools.json" "$digests" "$stacked" "$RUNNER_TEMP/bundles.json")"
+          echo "Lines: $(jq -c .lines <<< "$out")"
+          body="$(jq -c --arg release "$VERSION" --argjson skip "$SKIP_STAGING" \
+            '{release: $release, skip_staging: $skip, lines: .lines}' <<< "$out")"
+          {
+            echo "count=$(jq '.lines | length' <<< "$out")"
+            echo "body=$body"
+            echo "probes=$(jq -c .probes <<< "$out")"
+          } >> "$GITHUB_OUTPUT"
+      # The server pins each line to the image it runs before this returns,
+      # so the deploy dispatched next moves no production line; the rollout
+      # then moves them, wave by wave (Tuist.Runners.ImageRollouts).
+      - name: Report the release to the server
+        if: steps.lines.outputs.count != '0'
+        env:
+          BODY: ${{ steps.lines.outputs.body }}
+        run: |
+          set -euo pipefail
+          token="$(curl -fsS -m 10 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=tuist-runner-image-release" | jq -r .value)"
+          for attempt in 1 2 3 4 5; do
+            if response="$(curl -fsS -m 30 -X POST https://tuist.dev/api/internal/runners/image-releases \
+                -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$BODY")"; then
+              echo "$response" | jq .
+              exit 0
+            fi
+            sleep $((attempt * 15))
+          done
+          echo "::error::The server did not start the rollout; the deploy would move every production line at once."
+          exit 1
+
   deploy:
     name: Deploy runner image
-    needs: [release, announce]
+    needs: [release, announce, rollout]
     # The implicit success() also requires release's own skipped needs (the
     # re-tag job) to have succeeded, which would skip every deploy of a
     # release that rebuilt all profiles. It waits for `announce`, which waits
-    # for the hosts to stage the images, and runs even if that failed: the
-    # deploy then moves the pools.
-    if: always() && needs.release.result == 'success'
+    # for the hosts to stage the images, and runs even if that failed. It
+    # waits for `rollout` to pin production's lines, and does not run when
+    # that failed: the deploy would then move them all at once.
+    if: always() && needs.release.result == 'success' && needs.rollout.result == 'success'
     runs-on: tuist-linux
     timeout-minutes: 5
     permissions:
       actions: write
-    outputs:
-      dispatched-at: ${{ steps.dispatch.outputs.at }}
     steps:
       - name: Dispatch Server Production Deployment
-        id: dispatch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-          gh workflow run server-production-deployment.yml --repo "${{ github.repository }}" --ref main
-
-  promote:
-    name: Promote runner image candidates
-    needs: [deploy]
-    # Like deploy, an explicit condition: the implicit success() would also
-    # require deploy's skipped or failed needs to have succeeded.
-    if: always() && needs.deploy.result == 'success'
-    # Production's deploy makes the release's images candidates for flagged
-    # accounts, and only a later deploy past their soak
-    # (RUNNER_IMAGE_CANDIDATE_SOAK_SECONDS in runner-image-candidates.sh, 30
-    # minutes) promotes them. Unrelated merges can leave hours between deploys,
-    # so once the dispatched run's production deploy finished, this dispatches
-    # another. That deploy recorded the candidates' start at the latest, and a
-    # dispatch of an already built commit reaches production in about 20
-    # minutes (21 on 2026-12-07), less than the soak, so this waits 15 more
-    # before dispatching: the promoting deploy then judges them past their
-    # soak. A candidate still soaking or held stays one: this only adds a
-    # deploy.
-    runs-on: tuist-linux
-    timeout-minutes: 200
-    permissions:
-      actions: write
-    steps:
-      - name: Wait for the dispatched deploy to reach production
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          DISPATCHED_AT: ${{ needs.deploy.outputs.dispatched-at }}
-        run: |
-          set -euo pipefail
-          deadline=$(( $(date -u +%s) + 170 * 60 ))
-          run_id=""
-          while [ "$(date -u +%s)" -lt "$deadline" ]; do
-            if [ -z "$run_id" ]; then
-              # The oldest dispatched since: a later release dispatches its own.
-              run_id="$(gh run list --repo "$REPO" --workflow server-production-deployment.yml \
-                --event workflow_dispatch --created ">=$DISPATCHED_AT" --limit 20 \
-                --json databaseId --jq 'last.databaseId // empty' || true)"
-            fi
-            if [ -n "$run_id" ] && gh run view "$run_id" --repo "$REPO" --json status,jobs --jq '
-                .status == "completed"
-                or any(.jobs[]; (.name | endswith("Deploy to tuist")) and .status == "completed")' \
-                | grep -qx true; then
-              echo "Run $run_id finished its production deploy; waiting 15 minutes for the candidates' soak."
-              sleep 900
-              exit 0
-            fi
-            sleep 60
-          done
-          echo "::warning::The dispatched deploy did not reach production in time; dispatching the promotion anyway."
-      - name: Dispatch the promoting deploy
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run server-production-deployment.yml --repo "${{ github.repository }}" --ref main
+
+  probe:
+    name: Probe the candidate pools
+    needs: [rollout]
+    if: always() && needs.rollout.result == 'success' && needs.rollout.outputs.probes != '[]' && needs.rollout.outputs.probes != ''
+    # Waits on the server, which opens every line's candidate pool once its
+    # hosts hold the target (up to an hour, then three quarters of them),
+    # then dispatches the line probes at the candidates. The probes report
+    # back to the server themselves, and the rollout's wave 0 does not soak
+    # before every line's probe passed. The server cannot dispatch workflows.
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      actions: write
+      contents: read
+      id-token: write
+    environment:
+      name: server-k8s-production
+    steps:
+      - name: Wait for the candidate pools
+        id: wait
+        env:
+          BODY: ${{ needs.rollout.outputs.body }}
+          PROBES: ${{ needs.rollout.outputs.probes }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date -u +%s) + 170 * 60 ))
+          while [ "$(date -u +%s)" -lt "$deadline" ]; do
+            token="$(curl -fsS -m 10 -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=tuist-runner-image-release" | jq -r .value)"
+            # Reporting the same release again returns its rollout.
+            if rollout="$(curl -fsS -m 30 -X POST https://tuist.dev/api/internal/runners/image-releases \
+                -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data "$BODY")"; then
+              status="$(jq -r .status <<< "$rollout")"
+              if [ "$status" != running ] && [ "$status" != paused ]; then
+                echo "The rollout is $status; nothing to probe."
+                exit 0
+              fi
+              if jq -e '[.lines[] | select(.skipped | not)] | length > 0 and all(.candidate_open)' <<< "$rollout" >/dev/null; then
+                open="$(jq -c '[.lines[] | select(.candidate_open) | .line]' <<< "$rollout")"
+                echo "lines=$(jq -c --argjson open "$open" '[.[] | select(.line as $l | $open | index($l))]' <<< "$PROBES")" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+              echo "Waiting: $(jq -c '[.lines[] | {line, staged, candidate_open, skipped}]' <<< "$rollout")"
+            fi
+            sleep 60
+          done
+          echo "::warning::The candidate pools did not open in time; the rollout's wave deadline decides."
+      - name: Dispatch the line probes
+        if: steps.wait.outputs.lines != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINES: ${{ steps.wait.outputs.lines }}
+          VERSION: ${{ needs.rollout.outputs.body && fromJSON(needs.rollout.outputs.body).release }}
+        run: |
+          gh workflow run runner-image-line-probes.yml --repo "${{ github.repository }}" --ref main \
+            -f environment=production -f lines="$LINES" -f release="$VERSION"

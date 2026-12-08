@@ -21,8 +21,8 @@ defmodule Tuist.Runners.ImageRollouts do
 
   The gate compares each line's candidate against its control: the same
   routed accounts' jobs that the line's own runners took
-  (`ImageCandidates.outcomes/2`), since the line was staged. It mirrors
-  the deploy's `judge()` in `.github/scripts/runner-image-candidates.sh`.
+  (`ImageCandidates.outcomes/2`), since the line was staged: a one-sided z
+  of 2.33, with at least 30 jobs a side and five excess failures.
 
   `:expedited` rollouts (everything outside production, and any rollout an
   operator expedites) skip the waves and promote once every line is staged.
@@ -36,6 +36,7 @@ defmodule Tuist.Runners.ImageRollouts do
   alias Tuist.Runners.ImageRolloutEvent
   alias Tuist.Runners.ImageRolloutLine
   alias Tuist.Runners.ImageRolloutWaveAssignment
+  alias Tuist.Runners.ImageStaging
   alias Tuist.Runners.LineImages
   alias Tuist.Runners.WorkflowJob
 
@@ -329,6 +330,8 @@ defmodule Tuist.Runners.ImageRollouts do
 
     case active_rollout() do
       %ImageRollout{status: :running} = rollout ->
+        record_staging(rollout)
+
         with_locked_rollout(rollout.id, fn
           %ImageRollout{status: :running} = rollout -> advance(rollout, active_lines(rollout))
           _rollout -> :ok
@@ -336,6 +339,15 @@ defmodule Tuist.Runners.ImageRollouts do
 
       _ ->
         :ok
+    end
+  end
+
+  # Read outside the rollout's lock: each line lists the cluster's Nodes.
+  # The hour of staging counts from when the release was reported.
+  defp record_staging(rollout) do
+    for %ImageRolloutLine{staged_at: nil, skipped_reason: nil} = line <- lines(rollout),
+        ImageStaging.staged?(line, rollout.inserted_at) do
+      record_staged(rollout, line.line)
     end
   end
 
