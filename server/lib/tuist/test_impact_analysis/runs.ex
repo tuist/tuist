@@ -141,10 +141,11 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     end
   end
 
-  # A server diff is taken again from Git file state rather than stored, with
-  # the run's uncommitted files over it, which it keeps whole only when the
-  # client sent its uncommitted list (`uncommitted_files`): an older client's
-  # changed files marked `dirty` lose those back to the baseline's content.
+  # A run whose diff the server took, which `server_diff/1` can take again
+  # for a run recorded while such diffs weren't stored. It's whole only when
+  # the client sent its uncommitted list (`uncommitted_files`): an older
+  # client's changed files marked `dirty` lose those back to the baseline's
+  # content.
   defp rebuilt_diff?(params) do
     Map.get(params, :server_diff) == true and
       (Map.get(params, :dirty) != true or match?([_ | _], Map.get(params, :uncommitted_files)))
@@ -472,8 +473,9 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   # The client sends the diff only when the baseline request said it isn't
   # stored. `diff_sha` is what it's stored under (`diff_sha/1`). A server
   # diff that couldn't be taken records why the client's files weren't
-  # stored, when it says so; one that was is not stored, since Git file
-  # state gives it again (`server_diff/1`).
+  # stored, when it says so. One that was is stored like a client's, since
+  # the commits' file changes it came from can be rewritten or expire, and
+  # carry reads the checkout's blobs from stored diffs.
   defp changed_files(_project, %{server_diff: :unavailable} = params, _diff_sha, _baseline_sha),
     do: {:diff_fallback, Map.get(params, :fallback_reason) || :diff_unavailable}
 
@@ -494,16 +496,14 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
         count = Map.get(params, :changed_files_count) || length(files)
 
-        if not rebuilt_diff?(params) do
-          :ok =
-            Storage.put_diff(%{
-              project_id: project.id,
-              commit_sha: commit_sha,
-              baseline_sha: baseline_sha,
-              changed_files: files,
-              changed_files_count: count
-            })
-        end
+        :ok =
+          Storage.put_diff(%{
+            project_id: project.id,
+            commit_sha: commit_sha,
+            baseline_sha: baseline_sha,
+            changed_files: files,
+            changed_files_count: count
+          })
 
         {:ok, files, count}
     end

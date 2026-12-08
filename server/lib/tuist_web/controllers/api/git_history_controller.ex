@@ -470,11 +470,9 @@ defmodule TuistWeb.API.GitHistoryController do
 
       result =
         Upload.with_entries(key, project.account, kind, fn entries ->
-          # A write a job finishes reads the upload again.
-          case GitHistory.record_upload(repository_id, sha, entries, base_sha, key) do
-            :queued -> {:keep, :queued}
-            result -> result
-          end
+          repository_id
+          |> GitHistory.record_upload(sha, entries, base_sha, key)
+          |> keep_upload(repository_id, key)
         end)
 
       case result do
@@ -488,6 +486,16 @@ defmodule TuistWeb.API.GitHistoryController do
   rescue
     error in ArgumentError -> {:invalid, "the upload could not be read: #{Exception.message(error)}"}
   end
+
+  # A write a job finishes reads the upload again, and so does the write of a
+  # commit that moves later: an upload staged for the commit is kept until
+  # the listing retention deletes it.
+  defp keep_upload(:queued, _repository_id, _key), do: {:keep, :queued}
+
+  defp keep_upload(:written, repository_id, key),
+    do: if(GitHistory.upload_staged?(repository_id, key), do: {:keep, :written}, else: :written)
+
+  defp keep_upload(result, _repository_id, _key), do: result
 
   operation(:missing,
     summary: "Find which commits and which commit files the server lacks, in one request.",

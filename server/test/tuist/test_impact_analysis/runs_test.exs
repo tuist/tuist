@@ -5,6 +5,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
   import Ecto.Query
 
   alias Tuist.GitHistory
+  alias Tuist.GitHistory.CommitListing
   alias Tuist.GitHistory.FileChanges
   alias Tuist.Repo
   alias Tuist.Shards
@@ -630,9 +631,16 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 2, 3}
       assert {"AppTests", "MathTests", "testAdd()", "impacted", "Sources/Math.swift"} in selected(project, run)
 
-      # Not stored: the run's page takes it from both commits' files again.
       assert run.server_diff
-      assert Storage.get_diff(project.id, "c2", "c1") == {:error, :not_found}
+      assert {:ok, %{changed_files_count: 1}} = Storage.get_diff(project.id, "c2", "c1")
+
+      # Stored, so the run's page still reads it once the commit's file
+      # changes are gone, as when a ref move retires them.
+      Repo.update_all(from(l in CommitListing, where: l.repository_id == ^repository_id and l.sha == "c2"),
+        set: [changes_ref_id: nil, changes_position: nil, changes_expires_at: nil]
+      )
+
+      assert GitHistory.changed_files(repository_id, "c1", "c2") == :unknown
 
       assert %{changed_files: [%{path: "Sources/Math.swift", status: "M", blob: "new"}], changed_files_count: 1} =
                read_diff(project, run)
@@ -725,10 +733,11 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
 
         assert {run.outcome, run.reason} == {"selected", ""}
 
-        # Taken again from both commits' files and the run's uncommitted
-        # ones, which an older client's request doesn't hold whole: its
-        # diff is stored.
+        # Stored under the run either way; only a current client's request
+        # holds its uncommitted list whole, so only its diff could be taken
+        # again from the commits' files.
         assert run.server_diff == Map.has_key?(request, :uncommitted_files)
+        assert {:ok, %{changed_files_count: 1}} = Storage.get_diff(project.id, Runs.diff_sha(run), "c1")
 
         assert %{changed_files: [%{path: "Sources/Strings.swift", blob: "wip", dirty: true}]} =
                  read_diff(project, run)

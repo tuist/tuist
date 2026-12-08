@@ -1886,6 +1886,15 @@ defmodule Tuist.GitHistory do
       else: FileChanges.record_upload(repository_id, sha, entries, base_sha, storage_key)
   end
 
+  @doc """
+  Whether the upload at `storage_key` is staged for a commit
+  (`Tuist.GitHistory.CommitUpload`): its object is kept until the listing
+  retention, since a commit that moves is written again from it.
+  """
+  def upload_staged?(repository_id, storage_key) do
+    Repo.exists?(from(u in CommitUpload, where: u.repository_id == ^repository_id and u.storage_key == ^storage_key))
+  end
+
   defp known(repository_id, sha) do
     if pending_files(repository_id, [sha]) == [], do: :written, else: write_uploaded(repository_id, sha)
   end

@@ -55,8 +55,9 @@ defmodule Tuist.TestImpactAnalysis.Run do
     # The baseline came from a dirty checkout, so the run's diff was laid over
     # its uncommitted files and stored under the run (`Runs.diff_sha/1`).
     field :baseline_dirty, :boolean, default: false
-    # The diff the server took from Git file state (`resolve_baseline`), read
-    # from there again rather than stored (`Tuist.Tests.Selections.get_diff/1`).
+    # The diff the server took from Git file state (`resolve_baseline`). It's
+    # stored; a run recorded while it wasn't reads it from there again
+    # (`Tuist.Tests.Selections.get_diff/1`).
     field :server_diff, :boolean, default: false
 
     field :requested_count, :integer, default: 0

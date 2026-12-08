@@ -393,8 +393,8 @@ defmodule Tuist.Tests.Selections do
     end
   end
 
-  # A diff the server took from Git file state isn't stored, unless laid
-  # over a dirty baseline's files; it's taken from there again.
+  # A diff the server took from Git file state is stored like a client's,
+  # except by runs recorded while it wasn't; theirs is taken from there again.
   defp stored_or_server_diff(%Run{project_id: project_id, baseline_sha: baseline_sha} = run) do
     with {:error, :not_found} <- Storage.get_diff(project_id, Runs.diff_sha(run), baseline_sha) do
       case Runs.server_diff(run) do

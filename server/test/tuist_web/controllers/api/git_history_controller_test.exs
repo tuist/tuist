@@ -2,8 +2,13 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import Ecto.Query
+
   alias Tuist.GitHistory
+  alias Tuist.GitHistory.CommitListing
+  alias Tuist.GitHistory.FileChanges
   alias Tuist.Projects
+  alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests.Workers.PublishCoverageWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -190,7 +195,8 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
     }
 
     stub(Tuist.Storage, :generate_upload_url, fn key, _account -> "https://storage.test/" <> key end)
-    stub(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
+    # A written commit's uploads are kept, so it can be written again once it moves.
+    reject(&Tuist.Storage.delete_object/2)
 
     missing = fn shas ->
       conn
@@ -226,6 +232,16 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
              %{path: "Sources/A.swift", git_blob_id: "a2"},
              %{path: "run.sh", git_blob_id: "s1"}
            ]
+
+    # Its rows gone, as when it moves up its own ref, it is written again from its upload.
+    stub(PublishCoverageWorker, :download, fn _key, path, _account, _limit -> File.write!(path, uploads.b) end)
+
+    Repo.update_all(from(l in CommitListing, where: l.repository_id == ^repository and l.sha == @b),
+      set: [changes_ref_id: nil, changes_position: nil, changes_expires_at: nil]
+    )
+
+    assert FileChanges.write(repository, @b) == :written
+    assert repository |> GitHistory.commit_files(@b) |> Enum.map(& &1.git_blob_id) == ["r1", "a2", "s1"]
 
     # A released client asking for the listing finds it known.
     assert conn
