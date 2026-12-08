@@ -941,6 +941,19 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   refusals are not `sandbox_limit_refusals` (they must not grow account
   limits). Spend is not limited per member: usage rides the runner meters
   per account.
+- Creator-only access (`Sandboxes.creator_access?/2`, account
+  `sandbox_creator_only_access`, off by default; set with the per-member
+  limit's settings surfaces): while on, only a plain sandbox's creator reaches
+  inside it (exec, commands, uploads, files, ports, SSH, MCP command and device
+  tools), administrators included, refused with `:creator_only` (403
+  `forbidden`). Listing and managing stay with every member (a customer's
+  request, 2026-12). The creator is `created_by_user_id` (a session user, an MCP user,
+  or an OAuth token's `issued_by`), else `created_by_account_token_id`, the
+  shared account token that created it. A sandbox naming neither (older rows,
+  tokens an Orb or a Claude Code session exchanged) is reached by nobody while
+  it is on. Integration sandboxes keep the admin-only rule. The check runs
+  first in `guest_denial/3`, `SandboxTools.guest_access/4` (judging the MCP
+  user like the command tools) and `Ports.authorize/2`, which SSH uses too.
 - Idle Orbs: node reports carry each running VM's `cpu_ms` (on macOS the server reads
   it only for Orbs). A reading more
   than 20 ms per second above `guest_cpu_ms` since `last_active_at`, or

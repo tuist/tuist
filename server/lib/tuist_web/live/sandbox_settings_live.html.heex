@@ -59,4 +59,24 @@
       </div>
     </.form>
   </.card_section>
+  <.card_section data-part="creator-only-card-section" id="sandbox-creator-only-access">
+    <div data-part="header">
+      <div data-part="toggle-row">
+        <.toggle
+          id={"sandbox-creator-only-toggle-#{@creator_only_access?}"}
+          checked={@creator_only_access?}
+          data-on-checked-change="toggle_creator_only_access"
+        />
+        <span data-part="title">
+          {dgettext("dashboard_account", "Limit sandbox access to their creator")}
+        </span>
+      </div>
+      <span data-part="subtitle">
+        {dgettext(
+          "dashboard_account",
+          "Members can't run commands in sandboxes they didn't create."
+        )}
+      </span>
+    </div>
+  </.card_section>
 </div>

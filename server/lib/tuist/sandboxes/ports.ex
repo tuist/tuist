@@ -67,6 +67,9 @@ defmodule Tuist.Sandboxes.Ports do
       Authorization.authorize(:sandboxes_write, subject, account) != :ok ->
         {:error, :forbidden}
 
+      not Sandboxes.creator_access?(subject, sandbox) ->
+        {:error, :creator_only}
+
       not Sandboxes.member_sandbox?(sandbox) and Authorization.authorize(:account_update, subject, account) != :ok ->
         {:error, :integration_sandbox}
 

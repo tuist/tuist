@@ -46,6 +46,15 @@ defmodule TuistWeb.SandboxSettingsLiveTest do
     assert saved.() == {false, 3}
     render_hook(view, "toggle_member_limit", %{"checked" => true})
     assert saved.() == {true, 3}
+
+    # Creator-only access saves on its own and leaves the member limit alone.
+    assert has_element?(view, "#sandbox-creator-only-toggle-false")
+    render_hook(view, "toggle_creator_only_access", %{"checked" => true})
+    assert Tuist.Repo.reload!(account).sandbox_creator_only_access
+    assert has_element?(view, "#sandbox-creator-only-toggle-true")
+    assert saved.() == {true, 3}
+    render_hook(view, "toggle_creator_only_access", %{"checked" => false})
+    refute Tuist.Repo.reload!(account).sandbox_creator_only_access
   end
 
   test "the Sandboxes tab shows on the organization's settings", %{conn: conn, account: account} do

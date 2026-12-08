@@ -1691,6 +1691,88 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       conn |> get(~p"/api/accounts/#{account.name}/sandboxes/agent-environments") |> json_response(:forbidden)
     end
 
+    test "with creator-only access, only a sandbox's creator reaches inside it, while everyone still manages it", %{
+      conn: conn
+    } do
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+      account = organization.account
+      [creator, other] = for _ <- 1..2, do: AccountsFixtures.user_fixture()
+
+      for member <- [creator, other] do
+        :ok = Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+      end
+
+      as = fn user -> Authentication.put_current_user(conn, user) end
+      settings = ~p"/api/accounts/#{account.name}/sandboxes/settings"
+
+      creator |> as.() |> patch(settings, %{creator_only_access: true}) |> json_response(:forbidden)
+
+      assert %{"creator_only_access" => true, "member_limit_enabled" => false} =
+               admin |> as.() |> patch(settings, %{creator_only_access: true}) |> json_response(:ok)
+
+      stub(Capacity, :place, fn _attrs -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+
+      create = fn conn -> conn |> post(~p"/api/accounts/#{account.name}/sandboxes", %{}) |> json_response(:created) end
+      exec = fn conn, id -> post(conn, ~p"/api/accounts/#{account.name}/sandboxes/#{id}/exec", %{command: "true"}) end
+
+      %{"id" => id} = creator |> as.() |> create.()
+      sandbox = Repo.get!(Sandbox, id)
+
+      for user <- [other, admin] do
+        assert_guest_forbidden(as.(user), account, sandbox)
+
+        assert %{"id" => ^id} =
+                 user |> as.() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> json_response(:ok)
+
+        assert {:error, :creator_only} = Tuist.Sandboxes.Ports.authorize(user, sandbox)
+      end
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      assert %{"exit_code" => 0} = creator |> as.() |> exec.(id) |> json_response(:ok)
+
+      # A shared account token is its own creator: the token that made the
+      # sandbox reaches inside, another token of the account does not.
+      [token, other_token] =
+        for _ <- 1..2, do: AccountsFixtures.account_token_fixture(account: account, scopes: ["account:sandboxes:write"])
+
+      token_conn = fn %{id: token_id} ->
+        build_conn()
+        |> assign(:current_subject, %AuthenticatedAccount{
+          account: account,
+          scopes: ["account:sandboxes:write"],
+          token_id: token_id
+        })
+        |> put_req_header("content-type", "application/json")
+      end
+
+      %{"id" => token_sandbox_id} = token |> token_conn.() |> create.()
+
+      assert %Sandbox{created_by_user_id: nil, created_by_account_token_id: token_id} =
+               Repo.get!(Sandbox, token_sandbox_id)
+
+      assert token_id == token.id
+
+      assert %{"code" => "forbidden"} =
+               other_token |> token_conn.() |> exec.(token_sandbox_id) |> json_response(:forbidden)
+
+      assert %{"code" => "forbidden"} = admin |> as.() |> exec.(token_sandbox_id) |> json_response(:forbidden)
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      assert %{"exit_code" => 0} = token |> token_conn.() |> exec.(token_sandbox_id) |> json_response(:ok)
+
+      # Off again, every member reaches inside, as before.
+      admin |> as.() |> patch(settings, %{creator_only_access: false}) |> json_response(:ok)
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      assert %{"exit_code" => 0} = other |> as.() |> exec.(id) |> json_response(:ok)
+
+      # Members and admins still delete what they can't reach inside.
+      admin |> as.() |> patch(settings, %{creator_only_access: true}) |> json_response(:ok)
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:ok, %{}} end)
+      other |> as.() |> delete(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> response(:no_content)
+    end
+
     test "a member creates an upload, which is deleted once its URLs expire", %{conn: conn} do
       {conn, account} = member_conn(conn, :user)
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
@@ -2042,7 +2124,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         scopes: ["account:sandboxes:write"],
         all_projects: false,
         project_ids: [repository_project.id],
-        token_id: Ecto.UUID.generate()
+        token_id: AccountsFixtures.account_token_fixture(account: account).id
       }
 
       {env, log} =
@@ -2188,7 +2270,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         scopes: ["account:sandboxes:write"],
         all_projects: false,
         project_ids: [repository_project.id],
-        token_id: Ecto.UUID.generate()
+        token_id: AccountsFixtures.account_token_fixture(account: account).id
       }
 
       attacker = assign(build_conn(), :current_subject, sandboxes_only)

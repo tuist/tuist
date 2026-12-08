@@ -46,7 +46,8 @@ defmodule Tuist.Sandboxes.Query do
   @creates_per_minute 10
   @settings_fields [
     {"member_limit_enabled", :sandbox_member_limit_enabled},
-    {"running_sandboxes_per_member", :sandbox_member_running_limit}
+    {"running_sandboxes_per_member", :sandbox_member_running_limit},
+    {"creator_only_access", :sandbox_creator_only_access}
   ]
 
   def run(:list_prebuilds, account, params) do
@@ -427,6 +428,8 @@ defmodule Tuist.Sandboxes.Query do
     attrs = Map.put(attrs, :guest_grant, CommandCredentials.creator_grant(boot_subject(params, created_by), account))
     # Whose per-member limit it counts against; never taken from `params`.
     attrs = Map.put(attrs, :created_by_user_id, creator_user_id(created_by))
+    # Who alone reaches inside under creator-only access when no user created it.
+    attrs = Map.put(attrs, :created_by_account_token_id, creator_token_id(created_by))
 
     with :ok <- limit_creates(account),
          {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
@@ -460,6 +463,11 @@ defmodule Tuist.Sandboxes.Query do
   defp creator_user_id(%User{id: id}), do: id
   defp creator_user_id(%AuthenticatedAccount{issued_by: %User{id: id}}), do: id
   defp creator_user_id(_subject), do: nil
+
+  # A shared account token, which names nobody, is still one credential.
+  defp creator_token_id({:mcp_user, subject}), do: creator_token_id(subject)
+  defp creator_token_id(%AuthenticatedAccount{issued_by: nil, token_id: id}), do: id
+  defp creator_token_id(_subject), do: nil
 
   # Every 503 comes after the server already waited for a node or for
   # capacity, so an immediate retry only repeats that wait. The hint is
@@ -566,6 +574,13 @@ defmodule Tuist.Sandboxes.Query do
     do:
       {:forbidden, "forbidden",
        "The sandbox was created with cache access this credential lacks, which its commands may hold. Only account administrators and callers with that access can run commands in it or reach its files."}
+
+  # `forbidden`, as the other access refusals, so released clients that
+  # decode the code as an enum read it.
+  defp describe(:creator_only),
+    do:
+      {:forbidden, "forbidden",
+       "The account limits sandboxes to their creator: only whoever created this sandbox can run commands in it, reach its files and ports or use its devices. Members and administrators can still list, pause, resume and delete it."}
 
   defp describe(:integration_sandbox),
     do:
@@ -1120,7 +1135,8 @@ defmodule Tuist.Sandboxes.Query do
   defp settings(account) do
     %{
       member_limit_enabled: account.sandbox_member_limit_enabled,
-      running_sandboxes_per_member: account.sandbox_member_running_limit
+      running_sandboxes_per_member: account.sandbox_member_running_limit,
+      creator_only_access: account.sandbox_creator_only_access
     }
   end
 

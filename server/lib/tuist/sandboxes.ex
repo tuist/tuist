@@ -14,6 +14,7 @@ defmodule Tuist.Sandboxes do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.Images
   alias Tuist.KeyValueStore
@@ -597,6 +598,37 @@ defmodule Tuist.Sandboxes do
         is_nil(sandbox.provider_environment_id) and sandbox.purpose == :agent
 
   @doc """
+  Whether `subject` may reach inside `sandbox` (commands, files, ports, SSH
+  and devices) as far as creator-only access goes. Off, the account's
+  default, it allows everyone. On (`sandbox_creator_only_access`), only a
+  plain sandbox's creator reaches inside it, administrators included: the
+  user in `created_by_user_id`, through a session, MCP or an OAuth account
+  token they authorized, or, when no user created it, the account token in
+  `created_by_account_token_id`. A sandbox created with a credential that
+  names neither, such as the token an Amp Orb or a Claude Code session
+  exchanges, is then reached by nobody. Members still list and manage every
+  sandbox. Integration sandboxes keep their own rule (`member_sandbox?/1`).
+  """
+  def creator_access?(subject, %Sandbox{} = sandbox) do
+    %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
+    not account.sandbox_creator_only_access or not member_sandbox?(sandbox) or created?(subject, sandbox)
+  end
+
+  defp created?({:mcp_user, subject}, sandbox), do: created?(subject, sandbox)
+  defp created?(%User{id: id}, %Sandbox{created_by_user_id: id}) when not is_nil(id), do: true
+
+  defp created?(%AuthenticatedAccount{issued_by: %User{id: id}}, %Sandbox{created_by_user_id: id}) when not is_nil(id),
+    do: true
+
+  defp created?(%AuthenticatedAccount{issued_by: nil, token_id: id}, %Sandbox{
+         created_by_user_id: nil,
+         created_by_account_token_id: id
+       })
+       when not is_nil(id), do: true
+
+  defp created?(_subject, _sandbox), do: false
+
+  @doc """
   Logs who acted inside a sandbox's guest, through the API's exec and
   commands or the MCP device tools. No row stores the caller, so this line is
   the only record of who ran what kind of action in which sandbox. `kind`
@@ -616,7 +648,7 @@ defmodule Tuist.Sandboxes do
   """
   def guest_actor(%User{id: id}, _bearer), do: "user #{id}"
 
-  def guest_actor(%Tuist.Accounts.AuthenticatedAccount{} = subject, bearer) do
+  def guest_actor(%AuthenticatedAccount{} = subject, bearer) do
     "account token #{subject.token_id || "(exchanged)"} of account #{subject.account.id}" <>
       if(subject.issued_by, do: " issued by user #{subject.issued_by.id}", else: "") <>
       if(subject.agent_registration_id, do: " through registration #{subject.agent_registration_id}", else: "") <>

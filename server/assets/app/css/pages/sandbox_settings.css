@@ -11,7 +11,8 @@
 
   /* The account settings pages' row layout: description on the left, the
      control on the right (see `account_settings.css`). */
-  & > [data-part="member-limits-card-section"] {
+  & > [data-part="member-limits-card-section"],
+  & > [data-part="creator-only-card-section"] {
     display: flex;
     flex-direction: row;
     align-items: center;

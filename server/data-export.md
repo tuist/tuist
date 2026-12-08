@@ -833,9 +833,19 @@ Managed Agents session through Tuist (copied from
 `sandbox_agent_sessions.created_by_user_id`); or, for an Amp Orb, the active
 Tuist member of the account whose verified email matches the signed verified
 email captured in `sandboxes.amp_creator_email`. It is NULL otherwise. It is
-used only for limit admission, never for access. It follows the sandbox row's
-retention, is nilified when the user is deleted, and is exported with
-`SELECT id, created_by_user_id FROM sandboxes WHERE account_id = $1`.
+used for limit admission and, while creator-only access is on, for access. It
+follows the sandbox row's retention, is nilified when the user is deleted, and
+is exported with `SELECT id, created_by_user_id, created_by_account_token_id
+FROM sandboxes WHERE account_id = $1`.
+
+Creator-only access (`accounts.sandbox_creator_only_access`, a boolean, off by
+default) is set by account admins in the same places as the per-member limit
+and is exported, retained and deleted with it. While it is on, only a plain
+sandbox's creator reaches inside it. A sandbox no user created records the
+account token that created it in `sandboxes.created_by_account_token_id` (the
+token's ID, not the token; NULL for user-created sandboxes, exchanged tokens
+and integrations), set server-side at create, nilified when the token is
+deleted and kept with the sandbox row.
 
 Sandbox fleet allocation (`sandbox_nodes`) is operational infrastructure state,
 not account data, and is excluded from account exports. Each row is keyed by

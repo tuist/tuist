@@ -224,13 +224,37 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             accountHandle: .value("resolved-account"),
             serverURL: .value(Self.serverURL),
             memberLimitEnabled: .value(true),
-            runningSandboxesPerMember: .value(nil)
+            runningSandboxesPerMember: .value(nil),
+            creatorOnlyAccess: .value(nil)
         ).willReturn(try Self.decode("{\"member_limit_enabled\":true,\"running_sandboxes_per_member\":2}"))
 
         try await subject().updateSettings(options: Self.values(), memberLimitEnabled: true, runningPerMember: nil)
 
         #expect(ui().contains("Limit running sandboxes per member: on"))
         #expect(ui().contains("Running sandboxes per member: 2"))
+        #expect(!ui().contains("Limit sandbox access to their creator"))
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func turningOnCreatorOnlyAccessSendsItAndShowsIt() async throws {
+        given(sandboxesService).updateSandboxSettings(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            memberLimitEnabled: .value(nil),
+            runningSandboxesPerMember: .value(nil),
+            creatorOnlyAccess: .value(true)
+        ).willReturn(try Self.decode(
+            "{\"member_limit_enabled\":false,\"running_sandboxes_per_member\":null,\"creator_only_access\":true}"
+        ))
+
+        try await subject().updateSettings(
+            options: Self.values(),
+            memberLimitEnabled: nil,
+            runningPerMember: nil,
+            creatorOnlyAccess: true
+        )
+
+        #expect(ui().contains("Limit sandbox access to their creator: on"))
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

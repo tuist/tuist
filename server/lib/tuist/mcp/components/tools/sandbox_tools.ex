@@ -116,6 +116,9 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
       admin? = match?({:ok, _}, MCPTool.authorize_account(conn.assigns, account, :update, :account))
 
       cond do
+        not Sandboxes.creator_access?(command_subject(conn), sandbox) ->
+          {:error, error_text(Query.error(:creator_only))}
+
         not Sandboxes.member_sandbox?(sandbox) and not admin? ->
           {:error, error_text(Query.error(:integration_sandbox))}
 
@@ -362,7 +365,7 @@ defmodule Tuist.MCP.Components.Tools.UpdateSandboxSettings do
   @impl EMCP.Tool
   def description,
     do:
-      "Turn an account's per-member limit on running sandboxes on or off (`member_limit_enabled`) and set it (`running_sandboxes_per_member`, Linux and macOS together). Only the fields given change. Requires an account administrator."
+      "Turn an account's per-member limit on running sandboxes on or off (`member_limit_enabled`) and set it (`running_sandboxes_per_member`, Linux and macOS together), and limit reaching inside a sandbox (commands, files, ports, devices) to its creator (`creator_only_access`). Only the fields given change. Requires an account administrator."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:update_settings, conn, args)
 end

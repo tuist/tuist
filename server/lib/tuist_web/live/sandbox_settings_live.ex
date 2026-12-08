@@ -27,6 +27,9 @@ defmodule TuistWeb.SandboxSettingsLive do
   def handle_event("toggle_member_limit", %{"checked" => checked}, socket),
     do: save(socket, %{"sandbox_member_limit_enabled" => checked})
 
+  def handle_event("toggle_creator_only_access", %{"checked" => checked}, socket),
+    do: save(socket, %{"sandbox_creator_only_access" => checked})
+
   # Rechecked against the account as stored, since mount's check is only
   # as fresh as the socket.
   defp save(socket, params) do
@@ -62,6 +65,7 @@ defmodule TuistWeb.SandboxSettingsLive do
     do:
       assign(socket,
         member_limits_form: to_form(changeset, as: "member_limits"),
-        member_limit_enabled?: Ecto.Changeset.get_field(changeset, :sandbox_member_limit_enabled)
+        member_limit_enabled?: Ecto.Changeset.get_field(changeset, :sandbox_member_limit_enabled),
+        creator_only_access?: Ecto.Changeset.get_field(changeset, :sandbox_creator_only_access)
       )
 end

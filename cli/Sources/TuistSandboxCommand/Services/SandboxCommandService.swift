@@ -206,13 +206,19 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         try output(settings, options: options) { SandboxOutput.settings($0) }
     }
 
-    func updateSettings(options: SandboxOptions.Values, memberLimitEnabled: Bool?, runningPerMember: Int?) async throws {
+    func updateSettings(
+        options: SandboxOptions.Values,
+        memberLimitEnabled: Bool?,
+        runningPerMember: Int?,
+        creatorOnlyAccess: Bool? = nil
+    ) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         let settings = try await sandboxesService.updateSandboxSettings(
             accountHandle: accountHandle,
             serverURL: serverURL,
             memberLimitEnabled: memberLimitEnabled,
-            runningSandboxesPerMember: runningPerMember
+            runningSandboxesPerMember: runningPerMember,
+            creatorOnlyAccess: creatorOnlyAccess
         )
         try output(settings, options: options) { SandboxOutput.settings($0) }
     }

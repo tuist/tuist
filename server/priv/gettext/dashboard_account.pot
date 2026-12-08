@@ -915,7 +915,7 @@ msgstr ""
 #: lib/tuist_web/live/billing_live.ex:20
 #: lib/tuist_web/live/cache_live.ex:19
 #: lib/tuist_web/live/members_live.ex:19
-#: lib/tuist_web/live/sandbox_settings_live.ex:57
+#: lib/tuist_web/live/sandbox_settings_live.ex:60
 #: lib/tuist_web/live/webhook_event_live.ex:22
 #: lib/tuist_web/live/webhook_live.ex:27
 #: lib/tuist_web/live/webhooks_live.ex:16
@@ -3771,4 +3771,14 @@ msgstr ""
 #: lib/tuist_web/live/authentication_settings_live.html.heex:240
 #, elixir-autogen, elixir-format
 msgid "Connect to your sandboxes with ssh %{host}, without the Tuist CLI."
+msgstr ""
+
+#: lib/tuist_web/live/sandbox_settings_live.html.heex:71
+#, elixir-autogen, elixir-format
+msgid "Limit sandbox access to their creator"
+msgstr ""
+
+#: lib/tuist_web/live/sandbox_settings_live.html.heex:75
+#, elixir-autogen, elixir-format
+msgid "Members can't run commands in sandboxes they didn't create."
 msgstr ""

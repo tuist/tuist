@@ -669,6 +669,57 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
     end
   end
 
+  test "with creator-only access, the command and device tools reach inside only the creator's sandbox" do
+    admin = AccountsFixtures.user_fixture()
+    organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+    account = organization.account |> Ecto.Changeset.change(sandbox_creator_only_access: true) |> Repo.update!()
+    creator = AccountsFixtures.user_fixture()
+    :ok = Tuist.Accounts.add_user_to_organization(creator, organization, role: :user)
+
+    mac =
+      sandbox_fixture(account: account, platform: :darwin, template: "macos", created_by_user_id: creator.id)
+
+    args = %{"account_handle" => account.name, "sandbox_id" => mac.id}
+    # How an OAuth client's call arrives: an `mcp` token and the user who granted it.
+    mcp_conn = fn user ->
+      %Plug.Conn{
+        assigns: %{
+          current_subject: %AuthenticatedAccount{account: account, scopes: ["mcp"], all_projects: true, issued_by: user},
+          current_user: user
+        }
+      }
+    end
+
+    test_pid = self()
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      send(test_pid, :guest_reached)
+      {:ok, %{exit_code: 0, stdout: "", stderr: ""}}
+    end)
+
+    reject(Commands, :start, 2)
+
+    for {tool, extra} <- [
+          {ListSandboxDevices, %{}},
+          {GetSandboxScreenshot, %{}},
+          {StartSandboxCommand, %{"command" => "env"}}
+        ] do
+      assert %{"isError" => true, "content" => [%{"text" => "code: forbidden\n" <> text}]} =
+               tool.call(mcp_conn.(admin), Map.merge(args, extra))
+
+      assert text =~ "limits sandboxes to their creator"
+    end
+
+    refute_received :guest_reached
+
+    refute match?(
+             %{"content" => [%{"text" => "code: forbidden" <> _}]},
+             ListSandboxDevices.call(mcp_conn.(creator), args)
+           )
+
+    assert_received :guest_reached
+  end
+
   describe "command tools" do
     setup %{account: account} do
       user = AccountsFixtures.user_fixture()

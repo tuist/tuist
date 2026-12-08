@@ -47,7 +47,8 @@ public protocol SandboxesServicing: Sendable {
         accountHandle: String,
         serverURL: URL,
         memberLimitEnabled: Bool?,
-        runningSandboxesPerMember: Int?
+        runningSandboxesPerMember: Int?,
+        creatorOnlyAccess: Bool?
     ) async throws -> ServerSandboxSettings
     func createSandbox(
         accountHandle: String,
@@ -343,12 +344,14 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         accountHandle: String,
         serverURL: URL,
         memberLimitEnabled: Bool?,
-        runningSandboxesPerMember: Int?
+        runningSandboxesPerMember: Int?,
+        creatorOnlyAccess: Bool?
     ) async throws -> ServerSandboxSettings {
         let response = try await SandboxesServiceError.send {
             try await Client.authenticated(serverURL: serverURL).updateSandboxSettings(.init(
                 path: .init(account_handle: accountHandle),
                 body: .json(.init(
+                    creator_only_access: creatorOnlyAccess,
                     member_limit_enabled: memberLimitEnabled,
                     running_sandboxes_per_member: runningSandboxesPerMember
                 ))

@@ -628,7 +628,8 @@ defmodule TuistWeb.API.SandboxesController do
   operation(:show_settings,
     tags: ["Sandboxes"],
     summary: "Get sandbox settings.",
-    description: "The per-member limit on running sandboxes. Requires an account member.",
+    description:
+      "The per-member limit on running sandboxes and whether only a sandbox's creator reaches inside it. Requires an account member.",
     operation_id: "getSandboxSettings",
     parameters: SandboxSchemas.parameters(:settings),
     responses: Map.put(@error_responses, :ok, {"Sandbox settings", "application/json", SandboxSchemas.settings()})
@@ -641,7 +642,7 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandboxes"],
     summary: "Update sandbox settings.",
     description:
-      "Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.",
+      "Turns the per-member limit on running sandboxes on or off and sets it, and limits reaching inside a sandbox to its creator. Only the fields given change. Requires an account admin.",
     operation_id: "updateSandboxSettings",
     parameters: [account_handle: [in: :path, type: :string, required: true]],
     request_body:
@@ -1769,6 +1770,9 @@ defmodule TuistWeb.API.SandboxesController do
     subject = TuistWeb.Authentication.authenticated_subject(conn)
 
     cond do
+      not Sandboxes.creator_access?(subject, sandbox) ->
+        :creator_only
+
       not Sandboxes.member_sandbox?(sandbox) and Tuist.Authorization.authorize(:account_update, subject, account) != :ok ->
         :integration_sandbox
 

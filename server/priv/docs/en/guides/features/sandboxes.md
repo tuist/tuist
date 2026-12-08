@@ -335,6 +335,16 @@ The limit counts Linux sandboxes and Macs together. Paused and archived sandboxe
 
 The limit caps how many sandboxes each member runs at once. It doesn't cap what they spend in a month, which your organization pays as one account.
 
+## Limit sandbox access to their creator {#creator-only}
+
+By default any member of the organization can run commands in any of its sandboxes. An organization admin can limit that to each sandbox's creator:
+
+- **Dashboard**: Settings → Sandboxes. Turn on **Limit sandbox access to their creator**.
+- **CLI**: `tuist sandbox settings update --creator-only on`.
+- **API and MCP**: `PATCH /api/accounts/{account_handle}/sandboxes/settings` with `creator_only_access`, or the `update_sandbox_settings` tool.
+
+While it's on, only whoever created a sandbox can run commands in it, read and write its files, forward or expose its ports, open a terminal in it and use its simulators, through the CLI, the API and MCP alike. That includes admins: members and admins can still list, see, pause, resume, archive and delete every sandbox, but can't reach inside one someone else created. A sandbox created with an account token can be reached only with that same token. Sandboxes created before the token was recorded, and ones an Amp orb or a Claude Code session created with its own credentials, name no creator, so nobody can reach inside them while the setting is on. Sandboxes that serve an integration keep their own rule: only admins reach inside them. A refused request gets a `forbidden` error.
+
 ## Measure setup time and total cost {#measure-value}
 
 Start with one repository and its normal build or test command. Compare the same commit, toolchain, machine shape and command before and after one change, such as enabling a compatible shared cache or preparing a [ready Mac](#ready-macs). Record these cases separately:
@@ -351,6 +361,6 @@ Compare total charges for the same workload, including running sandbox usage, pr
 ## Security {#security}
 
 - Each sandbox is its own virtual machine. Sandboxes don't share a file system, memory or processes with each other or with CI jobs.
-- Sandboxes belong to an account, and any of its members can use and manage them. Sandboxes that serve an integration, such as an Amp orb or a Claude Code session, hold that session's work and credentials: members can see, pause, resume, archive and delete them, but only administrators can run commands in them or upload files to them. Only administrators connect integrations. Sessions from an integration only reach the sandboxes of the account the integration is connected to.
+- Sandboxes belong to an account, and any of its members can use and manage them, unless an admin [limits access to their creator](#creator-only). Sandboxes that serve an integration, such as an Amp orb or a Claude Code session, hold that session's work and credentials: members can see, pause, resume, archive and delete them, but only administrators can run commands in them or upload files to them. Only administrators connect integrations. Sessions from an integration only reach the sandboxes of the account the integration is connected to.
 - Credentials you give Tuist to connect an integration, such as an Amp provider token or a Claude environment key, are stored encrypted and never shown again.
 - A sandbox can reach the internet. Treat what an agent can access from it the way you would treat a CI job.

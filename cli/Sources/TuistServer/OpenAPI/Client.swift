@@ -388,7 +388,9 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Discover the supported custom metadata budget without sending credentials or build data.
+    /// Get custom metadata limits.
+    ///
+    /// Returns how many custom metadata values build and test reports may send. Needs no credentials and accepts no build data.
     ///
     /// - Remark: HTTP `GET /api/metadata/limits`.
     /// - Remark: Generated from `#/paths//api/metadata/limits/get(getCustomMetadataLimits)`.
@@ -448,7 +450,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// List the account's cloud simulators.
+    /// List simulators.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)`.
@@ -569,7 +571,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Create a cloud simulator.
+    /// Create a simulator.
     ///
     /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
     ///
@@ -1286,7 +1288,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// List the account's sandboxes.
+    /// List sandboxes.
     ///
     /// Newest first by default. Deleted sandboxes are not listed.
     ///
@@ -2114,7 +2116,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Forward a TCP connection to a port in a sandbox.
+    /// Connect to a sandbox port.
     ///
     /// Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.
     ///
@@ -3054,7 +3056,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Dispatch a self-hosted Amp Orb lifecycle job.
+    /// Dispatch an Amp orb lifecycle job.
     ///
     /// Idempotently spawns, pauses or deletes an account's Orb. Uses the installed Firecracker template; arbitrary OCI images are not imported. A pause with `snapshot_id` saves the Orb's disks as a project snapshot, and a spawn of a new Orb with a saved `snapshot_id` starts from it.
     ///
@@ -4278,7 +4280,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Install an app on a cloud simulator.
+    /// Install an app on a simulator.
     ///
     /// Installs an iOS simulator app on the simulator, from a Preview of one of the account's projects (`preview_id`, which you must be able to read) or from an upload (`upload_id`), and with `launch: true` launches it. The simulator's Mac downloads the app from the account's storage.
     ///
@@ -6807,7 +6809,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Stop a sandbox command.
+    /// Stop a command.
     ///
     /// Sends SIGTERM to the command's process group, then SIGKILL after five seconds.
     ///
@@ -7174,7 +7176,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Expose a sandbox HTTP port at a members-only HTTPS URL.
+    /// Expose a port over HTTPS.
     ///
     /// Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
     ///
@@ -7328,7 +7330,9 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Revoke a sandbox port's HTTPS URL and browser sessions.
+    /// Unexpose a port.
+    ///
+    /// Revokes the port's members-only HTTPS URL and its browser sessions.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/delete(unexposeSandboxPort)`.
@@ -9616,7 +9620,9 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// List the account's prebuilds (30-day history). Requires account administration.
+    /// List prebuilds.
+    ///
+    /// Lists the account's prebuilds from the last 30 days. Requires account administration.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)`.
@@ -9773,7 +9779,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Start a repository's prebuild now.
+    /// Start a prebuild.
     ///
     /// Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
     ///
@@ -10458,7 +10464,9 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Get a prebuild and its retained script output. Requires account administration.
+    /// Get a prebuild.
+    ///
+    /// Returns a prebuild and its retained script output. Requires account administration.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)`.
@@ -11273,7 +11281,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Get the account's sandbox analytics for a time range.
+    /// Get sandbox analytics.
     ///
     /// vCPU-hours, sandboxes created, session, setup and time-to-start durations, and peak vCPUs and memory against the account's limits, each with its trend against the range of the same length before it. Defaults to the last 30 days; the maximum range is 90 days.
     ///
@@ -13964,7 +13972,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Get a sandbox command.
+    /// Get a command.
     ///
     /// With `wait_seconds`, waits until the command ends or the time passes.
     ///
@@ -14565,7 +14573,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// List a sandbox's commands.
+    /// List commands.
     ///
     /// The 100 most recent commands, newest first. Finished commands are kept for seven days.
     ///
@@ -14711,7 +14719,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Start a command in a sandbox.
+    /// Start a command.
     ///
     /// Starts the command detached in the sandbox, resuming it first, and answers at once. Stream its output with `GET .../commands/:command_id/logs`. A sandbox runs several commands at once; while any runs, it is not paused for idleness. An agent turn holding the sandbox refuses commands with 409.
     ///
@@ -15567,7 +15575,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Write to a sandbox command's stdin.
+    /// Write to a command's stdin.
     ///
     /// Appends the data to the stdin of a command started with `stdin: true`. With `close`, ends its stdin after the data.
     ///
@@ -18524,7 +18532,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Forward connections from a port in a sandbox back to the caller.
+    /// Listen on a sandbox port.
     ///
     /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
     ///
@@ -19091,7 +19099,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Create an upload for a cloud simulator.
+    /// Create a simulator upload.
     ///
     /// Returns a presigned URL to PUT a simulator .app to, as a zip or gzipped tar with the .app at its root, and the `id` that `installSimulatorApp` takes as `upload_id`. The URL expires at `expires_at`, an hour from now, and the file is deleted soon after.
     ///
@@ -22438,7 +22446,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Extend a sandbox's lifetime.
+    /// Extend a sandbox.
     ///
     /// Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; sandboxes an integration owns have no lifetime and answer 409.
     ///
@@ -22784,7 +22792,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Launch an app on a cloud simulator.
+    /// Launch an app on a simulator.
     ///
     /// Launches the installed app with `app_id`, restarting a running copy. Install it first with `installSimulatorApp`.
     ///
@@ -23838,7 +23846,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Send one input to a cloud simulator.
+    /// Send input to a simulator.
     ///
     /// Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.
     ///
@@ -27149,7 +27157,9 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// List the Anthropic environments connected to the account.
+    /// List agent environments.
+    ///
+    /// Lists the Anthropic self-hosted environments connected to the account.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/agent-environments`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/get(listSandboxAgentEnvironments)`.
@@ -27270,7 +27280,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Connect an Anthropic self-hosted environment to the account.
+    /// Connect an Anthropic environment.
     ///
     /// Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.
     ///
@@ -28203,7 +28213,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Read a cloud simulator's accessibility tree.
+    /// Get a simulator's accessibility tree.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/get(getSimulatorUI)`.
@@ -28457,7 +28467,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Get an agent session with its live status.
+    /// Get an agent session.
     ///
     /// Reads the session back from Anthropic and returns its status, usage and the state of its sandbox.
     ///
@@ -34197,7 +34207,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Update the agent settings of a connected environment.
+    /// Update an agent environment.
     ///
     /// Sets how Tuist authenticates to Anthropic to start agent sessions (an API key, or the four Workload Identity Federation ids, which take precedence), the model, the system prompt, a Claude Code environment's setup scripts and a macOS environment's Xcode. Changing the model or the prompt drops the cached agent so the next session creates a new one.
     ///
@@ -34376,7 +34386,9 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Disconnect an Anthropic environment and delete its sandboxes.
+    /// Disconnect an agent environment.
+    ///
+    /// Disconnects the Anthropic environment from the account and deletes its sandboxes.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/delete(deleteSandboxAgentEnvironment)`.
@@ -34780,7 +34792,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Delete a cloud simulator.
+    /// Delete a simulator.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)`.
@@ -38176,7 +38188,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Stream a sandbox command's output.
+    /// Stream a command's output.
     ///
     /// Streams the command's stdout and stderr as newline-delimited JSON (`application/x-ndjson`) from the given byte offsets until the command ends, then a final `exit` line. The server ends a stream after about 50 minutes without an `exit` line; reconnect with the last offsets to continue.
     ///
@@ -38803,7 +38815,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Run a shell command in a sandbox.
+    /// Run a command.
     ///
     /// Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).
     ///
@@ -41522,7 +41534,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Capture a cloud simulator's screen as a JPEG.
+    /// Capture a simulator screenshot.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot/get(getSimulatorScreenshot)`.
@@ -41935,7 +41947,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// List the account's agent sessions.
+    /// List agent sessions.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/agent-sessions`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-sessions/get(listSandboxAgentSessions)`.
@@ -45102,9 +45114,9 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Get the account's sandbox settings.
+    /// Get sandbox settings.
     ///
-    /// The per-member limit on running sandboxes. Requires an account member.
+    /// The per-member limit on running sandboxes and whether only a sandbox's creator reaches inside it. Requires an account member.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/settings`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)`.
@@ -45225,9 +45237,9 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Update the account's sandbox settings.
+    /// Update sandbox settings.
     ///
-    /// Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.
+    /// Turns the per-member limit on running sandboxes on or off and sets it, and limits reaching inside a sandbox to its creator. Only the fields given change. Requires an account admin.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/settings`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)`.
@@ -48288,7 +48300,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Open a URL or deep link on a cloud simulator.
+    /// Open a URL on a simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url/post(openSimulatorURL)`.
@@ -52377,7 +52389,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// Create an upload for a sandbox.
+    /// Create a sandbox upload.
     ///
     /// Returns presigned URLs to the account's object storage: PUT a file to `upload_url` and have a command in the sandbox GET `download_url`, which moves large files much faster than a command's stdin. Both expire at `expires_at`, an hour from now, and the file is deleted soon after.
     ///
@@ -53151,7 +53163,7 @@ public struct Client: APIProtocol {
             }
         )
     }
-    /// List a sandbox's exposed HTTPS ports.
+    /// List exposed ports.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/get(listSandboxPorts)`.

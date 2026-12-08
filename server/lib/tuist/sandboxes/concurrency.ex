@@ -44,7 +44,7 @@ defmodule Tuist.Sandboxes.Concurrency do
   @busy_wait_ms 3_000
   @busy_poll_ms 50
   @limit_poll_ms 2_000
-  @member_fields [:sandbox_member_limit_enabled, :sandbox_member_running_limit]
+  @member_fields [:sandbox_member_limit_enabled, :sandbox_member_running_limit, :sandbox_creator_only_access]
   @limit_reasons [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit]
 
   # Half a rack host (16 vCPUs, two VMs at most): what the smallest Mac takes.

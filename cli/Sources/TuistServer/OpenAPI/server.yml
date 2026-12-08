@@ -1139,13 +1139,13 @@ components:
           x-struct:
           x-validate:
       required:
-        - end_at
         - page
         - page_size
         - total_count
         - total_pages
-        - has_next_page
         - has_previous_page
+        - has_next_page
+        - end_at
       title: PulsePagination
       type: object
       x-struct:
@@ -5955,12 +5955,18 @@ components:
           type: string
           x-struct:
           x-validate:
+        sandbox_template:
+          description: Template to create a Linux sandbox from this image, set while the image is converted.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
         source:
           type: string
           x-struct:
           x-validate:
         state:
-          description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+          description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
           type: string
           x-struct:
           x-validate:
@@ -6578,6 +6584,11 @@ components:
       additionalProperties: false
       description: The account's sandbox settings.
       properties:
+        creator_only_access:
+          description: Whether only a sandbox's creator can run commands in it, reach its files and ports or use its devices. Members and administrators still list, pause, resume and delete every sandbox. A sandbox an account token created is reached only through that token; one created by an Amp Orb or a Claude Code session by nobody.
+          type: boolean
+          x-struct:
+          x-validate:
         member_limit_enabled:
           description: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
           type: boolean
@@ -7550,8 +7561,8 @@ components:
         - id
         - unit
         - value
-        - previous_value
         - points
+        - previous_value
       title: PulseWidget
       type: object
       x-struct:
@@ -7884,13 +7895,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - end_at
             - page
             - page_size
             - total_count
             - total_pages
-            - has_next_page
             - has_previous_page
+            - has_next_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -8623,8 +8634,8 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - mnemonic
               - status_code
+              - mnemonic
               - execution_path
               - cached_result
               - queued_at
@@ -11136,8 +11147,8 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - mnemonic
         - status_code
+        - mnemonic
         - execution_path
         - cached_result
         - queued_at
@@ -14496,6 +14507,11 @@ components:
     UpdateSandboxSettings:
       additionalProperties: false
       properties:
+        creator_only_access:
+          description: Whether only a sandbox's creator can reach inside it (commands, files, ports, devices). Members and administrators keep listing and deleting every sandbox.
+          type: boolean
+          x-struct:
+          x-validate:
         member_limit_enabled:
           description: Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
           type: boolean
@@ -15743,13 +15759,13 @@ components:
               x-struct:
               x-validate:
           required:
-            - end_at
             - page
             - page_size
             - total_count
             - total_pages
-            - has_next_page
             - has_previous_page
+            - has_next_page
+            - end_at
           title: PulsePagination
           type: object
           x-struct:
@@ -18181,8 +18197,8 @@ components:
               - id
               - unit
               - value
-              - previous_value
               - points
+              - previous_value
             title: PulseWidget
             type: object
             x-struct:
@@ -19889,45 +19905,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - cached_result
-        - configuration_id
-        - status_code
-        - execution_ms
         - errors
-        - output_count
-        - execution_path
-        - timestamps
-        - sandbox_id
-        - input_fetch_ms
-        - tool_name
-        - arguments_truncated
-        - action_digest
-        - worker
-        - stderr_size_bytes
-        - stderr_truncated
-        - timeout_ms
-        - stdout_size_bytes
         - environment
+        - tool_version
+        - stdout_size_bytes
+        - arguments_truncated
+        - status_code
+        - stderr_truncated
+        - queue_ms
+        - tool_name
+        - execution_path
+        - arguments
+        - input_fetch_ms
+        - output_upload_ms
+        - duration_ms
         - platform
         - stderr
-        - queue_ms
-        - do_not_cache
-        - exit_code
-        - working_directory
+        - worker
         - target
+        - execution_ms
+        - configuration_id
         - stdout
-        - duration_ms
-        - output_paths
-        - id
-        - stdout_truncated
+        - sandbox_id
+        - stderr_size_bytes
         - memory_gb
-        - status_message
+        - cached_result
+        - output_count
+        - id
+        - timeout_ms
+        - timestamps
+        - stdout_truncated
         - mnemonic
-        - queued_at
+        - status_message
         - invocation_id
-        - tool_version
-        - arguments
-        - output_upload_ms
+        - queued_at
+        - action_digest
+        - output_paths
+        - do_not_cache
+        - working_directory
+        - exit_code
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -25618,6 +25634,7 @@ paths:
   /api/metadata/limits:
     get:
       callbacks: {}
+      description: Returns how many custom metadata values build and test reports may send. Needs no credentials and accepts no build data.
       operationId: getCustomMetadataLimits
       parameters: []
       responses:
@@ -25636,8 +25653,9 @@ paths:
                 x-struct:
                 x-validate:
           description: Metadata limits
-      summary: Discover the supported custom metadata budget without sending credentials or build data.
-      tags: []
+      summary: Get custom metadata limits.
+      tags:
+        - Builds
   /api/accounts/{account_handle}/sandboxes/simulators:
     get:
       callbacks: {}
@@ -25759,9 +25777,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: List the account's cloud simulators.
+      summary: List simulators.
       tags:
-        - Sandboxes
+        - Sandbox simulators
     post:
       callbacks: {}
       description: Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
@@ -25921,9 +25939,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Create a cloud simulator.
+      summary: Create a simulator.
       tags:
-        - Sandboxes
+        - Sandbox simulators
   /api/accounts/{account_handle}/runners/volumes/analytics:
     get:
       callbacks: {}
@@ -26885,7 +26903,7 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: List the account's sandboxes.
+      summary: List sandboxes.
       tags:
         - Sandboxes
     post:
@@ -27326,12 +27344,18 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  sandbox_template:
+                    description: Template to create a Linux sandbox from this image, set while the image is converted.
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
                   source:
                     type: string
                     x-struct:
                     x-validate:
                   state:
-                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                     type: string
                     x-struct:
                     x-validate:
@@ -27567,9 +27591,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Forward a TCP connection to a port in a sandbox.
+      summary: Connect to a sandbox port.
       tags:
-        - Sandboxes
+        - Sandbox ports
   /api/accounts/{account_handle}/runners/jobs/{workflow_job_id}:
     get:
       callbacks: {}
@@ -28312,9 +28336,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Dispatch a self-hosted Amp Orb lifecycle job.
+      summary: Dispatch an Amp orb lifecycle job.
       tags:
-        - Sandboxes
+        - Sandbox agent environments
   /api/projects/{account_handle}/{project_handle}/previews/{preview_id}:
     delete:
       callbacks: {}
@@ -29216,9 +29240,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Install an app on a cloud simulator.
+      summary: Install an app on a simulator.
       tags:
-        - Sandboxes
+        - Sandbox simulators
   /api/accounts/{account_handle}/runners/profiles:
     get:
       callbacks: {}
@@ -32185,9 +32209,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Stop a sandbox command.
+      summary: Stop a command.
       tags:
-        - Sandboxes
+        - Sandbox commands
   /api/projects/{account_handle}/{project_handle}/tokens/{id}:
     delete:
       callbacks: {}
@@ -32250,6 +32274,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}:
     delete:
       callbacks: {}
+      description: Revokes the port's members-only HTTPS URL and its browser sessions.
       operationId: unexposeSandboxPort
       parameters:
         - description: ''
@@ -32306,9 +32331,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: HTTPS ports are not configured
-      summary: Revoke a sandbox port's HTTPS URL and browser sessions.
+      summary: Unexpose a port.
       tags:
-        - Sandboxes
+        - Sandbox ports
     put:
       callbacks: {}
       description: Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
@@ -32402,9 +32427,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: HTTPS ports are not configured
-      summary: Expose a sandbox HTTP port at a members-only HTTPS URL.
+      summary: Expose a port over HTTPS.
       tags:
-        - Sandboxes
+        - Sandbox ports
   /api/accounts/{account_handle}/ai/models/{id}:
     delete:
       callbacks: {}
@@ -33099,12 +33124,18 @@ paths:
                           type: string
                           x-struct:
                           x-validate:
+                        sandbox_template:
+                          description: Template to create a Linux sandbox from this image, set while the image is converted.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
                         source:
                           type: string
                           x-struct:
                           x-validate:
                         state:
-                          description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                          description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                           type: string
                           x-struct:
                           x-validate:
@@ -33244,12 +33275,18 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  sandbox_template:
+                    description: Template to create a Linux sandbox from this image, set while the image is converted.
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
                   source:
                     type: string
                     x-struct:
                     x-validate:
                   state:
-                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                     type: string
                     x-struct:
                     x-validate:
@@ -34289,6 +34326,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/prebuilds:
     get:
       callbacks: {}
+      description: Lists the account's prebuilds from the last 30 days. Requires account administration.
       operationId: listPrebuilds
       parameters:
         - description: ''
@@ -34535,9 +34573,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: List the account's prebuilds (30-day history). Requires account administration.
+      summary: List prebuilds.
       tags:
-        - Sandboxes
+        - Sandbox prebuilds
     post:
       callbacks: {}
       description: "Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one."
@@ -34767,9 +34805,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Start a repository's prebuild now.
+      summary: Start a prebuild.
       tags:
-        - Sandboxes
+        - Sandbox prebuilds
   /api/projects/{account_handle}/{project_handle}/builds/upload/start:
     post:
       callbacks: {}
@@ -34999,6 +35037,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}:
     get:
       callbacks: {}
+      description: Returns a prebuild and its retained script output. Requires account administration.
       operationId: getPrebuild
       parameters:
         - description: ''
@@ -35194,9 +35233,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Get a prebuild and its retained script output. Requires account administration.
+      summary: Get a prebuild.
       tags:
-        - Sandboxes
+        - Sandbox prebuilds
   /api/accounts/{account_handle}/pulse/{signal}/analytics:
     get:
       callbacks: {}
@@ -35302,8 +35341,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - previous_value
                         - points
+                        - previous_value
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -36850,7 +36889,7 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Get the account's sandbox analytics for a time range.
+      summary: Get sandbox analytics.
       tags:
         - Sandboxes
   /api/organizations/{organization_name}:
@@ -39389,9 +39428,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Get a sandbox command.
+      summary: Get a command.
       tags:
-        - Sandboxes
+        - Sandbox commands
   /api/accounts/{account_handle}/runners/workflows:
     get:
       callbacks: {}
@@ -39953,9 +39992,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: List a sandbox's commands.
+      summary: List commands.
       tags:
-        - Sandboxes
+        - Sandbox commands
     post:
       callbacks: {}
       description: Starts the command detached in the sandbox, resuming it first, and answers at once. Stream its output with `GET .../commands/:command_id/logs`. A sandbox runs several commands at once; while any runs, it is not paused for idleness. An agent turn holding the sandbox refuses commands with 409.
@@ -40170,9 +40209,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Start a command in a sandbox.
+      summary: Start a command.
       tags:
-        - Sandboxes
+        - Sandbox commands
   /api/projects/{account_handle}/{project_handle}/bazel/invocations/{invocation_id}/logs:
     get:
       callbacks: {}
@@ -40867,9 +40906,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Write to a sandbox command's stdin.
+      summary: Write to a command's stdin.
       tags:
-        - Sandboxes
+        - Sandbox commands
   /api/accounts/{account_handle}/sandboxes/{sandbox_id}/resume:
     post:
       callbacks: {}
@@ -43299,8 +43338,7 @@ paths:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
       summary: Read a file in a sandbox.
-      tags:
-        - Sandboxes
+      tags: []
     put:
       callbacks: {}
       description: "Writes the request body, as `application/octet-stream` of at most 50 MiB, to `path` in the sandbox, resuming it first when paused. A `Content-Encoding` other than `identity` is refused, so a compressed body is never written compressed. Missing parent directories are created. The file is replaced atomically, keeping an existing file's owner and mode; a symbolic link is written through, and a file whose owner the sandbox's user cannot keep is rewritten in place, which a failed write can leave partial. A new file belongs to the user `execSandboxCommand` runs as. The bytes travel through the account's storage and the sandbox downloads them with `curl`, which its image must have. Larger files go through `createSandboxUpload`."
@@ -43442,8 +43480,7 @@ paths:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
       summary: Write a file in a sandbox.
-      tags:
-        - Sandboxes
+      tags: []
   /api/projects/{account_handle}/{project_handle}/tests/coverage/commits/{git_commit_sha}/file:
     get:
       callbacks: {}
@@ -44310,13 +44347,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - end_at
                       - page
                       - page_size
                       - total_count
                       - total_pages
-                      - has_next_page
                       - has_previous_page
+                      - has_next_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -44499,9 +44536,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Forward connections from a port in a sandbox back to the caller.
+      summary: Listen on a sandbox port.
       tags:
-        - Sandboxes
+        - Sandbox ports
   /api/projects/{account_handle}/{project_handle}/xcode/builds/{build_id}/cache-tasks:
     get:
       callbacks: {}
@@ -44777,7 +44814,7 @@ paths:
           description: Anthropic rejected the request
       summary: Send a message to an agent session.
       tags:
-        - Sandboxes
+        - Sandbox agent sessions
   /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/uploads:
     post:
       callbacks: {}
@@ -44895,9 +44932,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Create an upload for a cloud simulator.
+      summary: Create a simulator upload.
       tags:
-        - Sandboxes
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/tests/git-history/commits/missing:
     post:
       callbacks: {}
@@ -47017,45 +47054,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - cached_result
-                  - configuration_id
-                  - status_code
-                  - execution_ms
                   - errors
-                  - output_count
-                  - execution_path
-                  - timestamps
-                  - sandbox_id
-                  - input_fetch_ms
-                  - tool_name
-                  - arguments_truncated
-                  - action_digest
-                  - worker
-                  - stderr_size_bytes
-                  - stderr_truncated
-                  - timeout_ms
-                  - stdout_size_bytes
                   - environment
+                  - tool_version
+                  - stdout_size_bytes
+                  - arguments_truncated
+                  - status_code
+                  - stderr_truncated
+                  - queue_ms
+                  - tool_name
+                  - execution_path
+                  - arguments
+                  - input_fetch_ms
+                  - output_upload_ms
+                  - duration_ms
                   - platform
                   - stderr
-                  - queue_ms
-                  - do_not_cache
-                  - exit_code
-                  - working_directory
+                  - worker
                   - target
+                  - execution_ms
+                  - configuration_id
                   - stdout
-                  - duration_ms
-                  - output_paths
-                  - id
-                  - stdout_truncated
+                  - sandbox_id
+                  - stderr_size_bytes
                   - memory_gb
-                  - status_message
+                  - cached_result
+                  - output_count
+                  - id
+                  - timeout_ms
+                  - timestamps
+                  - stdout_truncated
                   - mnemonic
-                  - queued_at
+                  - status_message
                   - invocation_id
-                  - tool_version
-                  - arguments
-                  - output_upload_ms
+                  - queued_at
+                  - action_digest
+                  - output_paths
+                  - do_not_cache
+                  - working_directory
+                  - exit_code
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -48331,7 +48368,7 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Extend a sandbox's lifetime.
+      summary: Extend a sandbox.
       tags:
         - Sandboxes
   /api/projects/{account_handle}/{project_handle}/cache-runs/{cache_run_id}:
@@ -48649,9 +48686,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Launch an app on a cloud simulator.
+      summary: Launch an app on a simulator.
       tags:
-        - Sandboxes
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/tests/test-cases/runs/{test_case_run_id}/attachments:
     get:
       callbacks: {}
@@ -48825,12 +48862,18 @@ paths:
                     type: string
                     x-struct:
                     x-validate:
+                  sandbox_template:
+                    description: Template to create a Linux sandbox from this image, set while the image is converted.
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
                   source:
                     type: string
                     x-struct:
                     x-validate:
                   state:
-                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                    description: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                     type: string
                     x-struct:
                     x-validate:
@@ -49099,8 +49142,8 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - mnemonic
                         - status_code
+                        - mnemonic
                         - execution_path
                         - cached_result
                         - queued_at
@@ -49638,9 +49681,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Send one input to a cloud simulator.
+      summary: Send input to a simulator.
       tags:
-        - Sandboxes
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/xcode/modules/{module_id}/events:
     get:
       callbacks: {}
@@ -53511,6 +53554,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/agent-environments:
     get:
       callbacks: {}
+      description: Lists the Anthropic self-hosted environments connected to the account.
       operationId: listSandboxAgentEnvironments
       parameters:
         - description: The account handle.
@@ -53730,9 +53774,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: List the Anthropic environments connected to the account.
+      summary: List agent environments.
       tags:
-        - Sandboxes
+        - Sandbox agent environments
     post:
       callbacks: {}
       description: Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.
@@ -54100,9 +54144,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Connect an Anthropic self-hosted environment to the account.
+      summary: Connect an Anthropic environment.
       tags:
-        - Sandboxes
+        - Sandbox agent environments
   /api/projects/{account_handle}/{project_handle}/tests/git-history/commits:
     post:
       callbacks: {}
@@ -54666,13 +54710,13 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - end_at
                       - page
                       - page_size
                       - total_count
                       - total_pages
-                      - has_next_page
                       - has_previous_page
+                      - has_next_page
+                      - end_at
                     title: PulsePagination
                     type: object
                     x-struct:
@@ -55042,9 +55086,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Read a cloud simulator's accessibility tree.
+      summary: Get a simulator's accessibility tree.
       tags:
-        - Sandboxes
+        - Sandbox simulators
   /api/accounts/{account_handle}/sandboxes/agent-sessions/{agent_session_id}:
     get:
       callbacks: {}
@@ -55270,9 +55314,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: Anthropic rejected the request
-      summary: Get an agent session with its live status.
+      summary: Get an agent session.
       tags:
-        - Sandboxes
+        - Sandbox agent sessions
   /api/accounts/{account_handle}/sandboxes/agent-sessions/{agent_session_id}/archive:
     post:
       callbacks: {}
@@ -55447,7 +55491,7 @@ paths:
           description: Anthropic rejected the request
       summary: Archive an agent session.
       tags:
-        - Sandboxes
+        - Sandbox agent sessions
   /api/projects/{account_handle}/{project_handle}/gradle/tasks/{task_id}:
     get:
       callbacks: {}
@@ -60854,6 +60898,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}:
     delete:
       callbacks: {}
+      description: Disconnects the Anthropic environment from the account and deletes its sandboxes.
       operationId: deleteSandboxAgentEnvironment
       parameters:
         - description: The account handle.
@@ -60908,9 +60953,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Disconnect an Anthropic environment and delete its sandboxes.
+      summary: Disconnect an agent environment.
       tags:
-        - Sandboxes
+        - Sandbox agent environments
     patch:
       callbacks: {}
       description: "Sets how Tuist authenticates to Anthropic to start agent sessions (an API key, or the four Workload Identity Federation ids, which take precedence), the model, the system prompt, a Claude Code environment's setup scripts and a macOS environment's Xcode. Changing the model or the prompt drops the cached agent so the next session creates a new one."
@@ -61214,9 +61259,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Update the agent settings of a connected environment.
+      summary: Update an agent environment.
       tags:
-        - Sandboxes
+        - Sandbox agent environments
   /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}/events:
     get:
       callbacks: {}
@@ -61543,9 +61588,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Delete a cloud simulator.
+      summary: Delete a simulator.
       tags:
-        - Sandboxes
+        - Sandbox simulators
   /api/accounts/{account_handle}/ai/providers/{id}:
     delete:
       callbacks: {}
@@ -65992,9 +66037,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Stream a sandbox command's output.
+      summary: Stream a command's output.
       tags:
-        - Sandboxes
+        - Sandbox commands
   /api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs:
     post:
       callbacks: {}
@@ -66600,9 +66645,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Run a shell command in a sandbox.
+      summary: Run a command.
       tags:
-        - Sandboxes
+        - Sandbox commands
   /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/test-case-runs:
     get:
       callbacks: {}
@@ -68873,9 +68918,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Capture a cloud simulator's screen as a JPEG.
+      summary: Capture a simulator screenshot.
       tags:
-        - Sandboxes
+        - Sandbox simulators
   /api/runs/{run_id}/complete_artifacts_uploads:
     put:
       callbacks: {}
@@ -69110,9 +69155,9 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: List the account's agent sessions.
+      summary: List agent sessions.
       tags:
-        - Sandboxes
+        - Sandbox agent sessions
     post:
       callbacks: {}
       description: "Creates a Managed Agents session on the account's connected environment with the prompt as its first message. The environment must hold an Anthropic API key or its Workload Identity Federation ids. The agent is created on first use with the environment's model and system prompt and reused afterwards."
@@ -69357,7 +69402,7 @@ paths:
           description: Anthropic rejected the request
       summary: Start an agent session.
       tags:
-        - Sandboxes
+        - Sandbox agent sessions
   /api/projects/{account_handle}/{project_handle}/runs/{run_id}/module-cache-targets:
     get:
       callbacks: {}
@@ -72397,7 +72442,7 @@ paths:
   /api/accounts/{account_handle}/sandboxes/settings:
     get:
       callbacks: {}
-      description: The per-member limit on running sandboxes. Requires an account member.
+      description: The per-member limit on running sandboxes and whether only a sandbox's creator reaches inside it. Requires an account member.
       operationId: getSandboxSettings
       parameters:
         - description: ''
@@ -72417,6 +72462,11 @@ paths:
                 additionalProperties: false
                 description: The account's sandbox settings.
                 properties:
+                  creator_only_access:
+                    description: Whether only a sandbox's creator can run commands in it, reach its files and ports or use its devices. Members and administrators still list, pause, resume and delete every sandbox. A sandbox an account token created is reached only through that token; one created by an Amp Orb or a Claude Code session by nobody.
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   member_limit_enabled:
                     description: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
                     type: boolean
@@ -72463,12 +72513,12 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Get the account's sandbox settings.
+      summary: Get sandbox settings.
       tags:
         - Sandboxes
     patch:
       callbacks: {}
-      description: Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.
+      description: Turns the per-member limit on running sandboxes on or off and sets it, and limits reaching inside a sandbox to its creator. Only the fields given change. Requires an account admin.
       operationId: updateSandboxSettings
       parameters:
         - description: ''
@@ -72485,6 +72535,11 @@ paths:
             schema:
               additionalProperties: false
               properties:
+                creator_only_access:
+                  description: Whether only a sandbox's creator can reach inside it (commands, files, ports, devices). Members and administrators keep listing and deleting every sandbox.
+                  type: boolean
+                  x-struct:
+                  x-validate:
                 member_limit_enabled:
                   description: Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
                   type: boolean
@@ -72511,6 +72566,11 @@ paths:
                 additionalProperties: false
                 description: The account's sandbox settings.
                 properties:
+                  creator_only_access:
+                    description: Whether only a sandbox's creator can run commands in it, reach its files and ports or use its devices. Members and administrators still list, pause, resume and delete every sandbox. A sandbox an account token created is reached only through that token; one created by an Amp Orb or a Claude Code session by nobody.
+                    type: boolean
+                    x-struct:
+                    x-validate:
                   member_limit_enabled:
                     description: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
                     type: boolean
@@ -72563,7 +72623,7 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Update the account's sandbox settings.
+      summary: Update sandbox settings.
       tags:
         - Sandboxes
   /api/projects/{account_handle}/{project_handle}/generations:
@@ -76236,9 +76296,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
-      summary: Open a URL or deep link on a cloud simulator.
+      summary: Open a URL on a simulator.
       tags:
-        - Sandboxes
+        - Sandbox simulators
   /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/modules:
     get:
       callbacks: {}
@@ -78025,7 +78085,7 @@ paths:
           description: Anthropic rejected the request
       summary: List an agent session's events.
       tags:
-        - Sandboxes
+        - Sandbox agent sessions
   /api/projects/{account_handle}/{project_handle}/gradle/builds/metrics/dimensions/{dimension}/values:
     get:
       callbacks: {}
@@ -80681,7 +80741,7 @@ paths:
                 x-struct:
                 x-validate:
               style: simple
-      summary: Create an upload for a sandbox.
+      summary: Create a sandbox upload.
       tags:
         - Sandboxes
   /api/accounts/{account_handle}/pulse/sentry/{service}/api/{project_id}/envelope:
@@ -81477,9 +81537,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/SandboxError'
           description: HTTPS ports are not configured
-      summary: List a sandbox's exposed HTTPS ports.
+      summary: List exposed ports.
       tags:
-        - Sandboxes
+        - Sandbox ports
   /api/projects/{account_handle}/{project_handle}/tests/test-cases/runs/{test_case_run_id}:
     get:
       callbacks: {}

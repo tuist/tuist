@@ -73,9 +73,16 @@ defmodule Tuist.Sandboxes.Schemas do
           nullable: true,
           description:
             "How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account."
+        },
+        creator_only_access: %{
+          boolean()
+          | description:
+              "Whether only a sandbox's creator can run commands in it, reach its files and ports or use its devices. Members and administrators still list, pause, resume and delete every sandbox. A sandbox an account token created is reached only through that token; one created by an Amp Orb or a Claude Code session by nobody."
         }
       })
-      | description: "The account's sandbox settings."
+      | description: "The account's sandbox settings.",
+        # Optional, so clients that know it still read servers that predate it.
+        required: ["member_limit_enabled", "running_sandboxes_per_member"]
     }
   end
 
@@ -547,6 +554,11 @@ defmodule Tuist.Sandboxes.Schemas do
         nullable: true,
         description:
           "How many sandboxes, Linux and macOS together, each member may run at once. null clears it, which needs the limit off. Kept while the limit is off."
+      },
+      creator_only_access: %{
+        boolean()
+        | description:
+            "Whether only a sandbox's creator can reach inside it (commands, files, ports, devices). Members and administrators keep listing and deleting every sandbox."
       }
     }
   end

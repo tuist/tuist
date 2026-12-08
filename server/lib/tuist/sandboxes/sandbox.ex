@@ -158,6 +158,9 @@ defmodule Tuist.Sandboxes.Sandbox do
     # The Tuist user whose per-member limit the sandbox counts against
     # (`Tuist.Sandboxes.Concurrency`); nil when no person can be named.
     belongs_to :created_by_user, Tuist.Accounts.User
+    # The account token that created it when no user did, which alone
+    # reaches inside under creator-only access (`Tuist.Sandboxes.creator_access?/2`).
+    field :created_by_account_token_id, Ecto.UUID
 
     timestamps(type: :utc_datetime)
   end
@@ -258,7 +261,8 @@ defmodule Tuist.Sandboxes.Sandbox do
       :guaranteed_cpu_milli,
       :lifetime_seconds,
       :guest_grant,
-      :created_by_user_id
+      :created_by_user_id,
+      :created_by_account_token_id
     ])
     |> validate_required([:account_id, :template, :vcpus, :memory_mb, :workspace_gb])
     |> validate_lifetime()
@@ -271,6 +275,7 @@ defmodule Tuist.Sandboxes.Sandbox do
     |> unique_constraint([:agent_environment_id, :anthropic_session_id])
     |> unique_constraint([:account_id, :amp_orb_id])
     |> unique_constraint(:provider_environment_id)
+    |> foreign_key_constraint(:created_by_account_token_id)
   end
 
   @doc """

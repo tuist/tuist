@@ -39,7 +39,9 @@ struct SandboxSettingsUpdateCommand: AsyncParsableCommand, NooraReadyCommand {
         abstract: "Change the account's sandbox settings. Requires an account admin.",
         discussion: """
         Only the options given change. For example, `--member-limit on --running-per-member 2` lets each member \
-        run at most two sandboxes at once, Linux and macOS together; paused sandboxes don't count.
+        run at most two sandboxes at once, Linux and macOS together; paused sandboxes don't count. \
+        `--creator-only on` lets only a sandbox's creator run commands in it, reach its files and ports or use its \
+        devices; members and admins still list, pause and delete every sandbox.
         """
     )
 
@@ -51,11 +53,14 @@ struct SandboxSettingsUpdateCommand: AsyncParsableCommand, NooraReadyCommand {
     @Option(name: .long, help: "How many sandboxes each member may run at once while the limit is on.")
     var runningPerMember: Int?
 
+    @Option(name: .long, help: "Limit running commands in a sandbox, and reaching its files, ports and devices, to its creator.")
+    var creatorOnly: Toggle?
+
     var jsonThroughNoora: Bool { true }
 
     func validate() throws {
-        guard memberLimit != nil || runningPerMember != nil else {
-            throw ValidationError("Pass --member-limit, --running-per-member or both.")
+        guard memberLimit != nil || runningPerMember != nil || creatorOnly != nil else {
+            throw ValidationError("Pass --member-limit, --running-per-member, --creator-only or a combination of them.")
         }
         if let runningPerMember, runningPerMember < 1 {
             throw ValidationError("--running-per-member must be at least 1.")
@@ -66,7 +71,8 @@ struct SandboxSettingsUpdateCommand: AsyncParsableCommand, NooraReadyCommand {
         try await SandboxCommandService().updateSettings(
             options: options.values,
             memberLimitEnabled: memberLimit.map { $0 == .on },
-            runningPerMember: runningPerMember
+            runningPerMember: runningPerMember,
+            creatorOnlyAccess: creatorOnly.map { $0 == .on }
         )
     }
 }

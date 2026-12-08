@@ -22,17 +22,19 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/attachments`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/attachments/post(createTestCaseRunAttachment)`.
     func createTestCaseRunAttachment(_ input: Operations.createTestCaseRunAttachment.Input) async throws -> Operations.createTestCaseRunAttachment.Output
-    /// Discover the supported custom metadata budget without sending credentials or build data.
+    /// Get custom metadata limits.
+    ///
+    /// Returns how many custom metadata values build and test reports may send. Needs no credentials and accepts no build data.
     ///
     /// - Remark: HTTP `GET /api/metadata/limits`.
     /// - Remark: Generated from `#/paths//api/metadata/limits/get(getCustomMetadataLimits)`.
     func getCustomMetadataLimits(_ input: Operations.getCustomMetadataLimits.Input) async throws -> Operations.getCustomMetadataLimits.Output
-    /// List the account's cloud simulators.
+    /// List simulators.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)`.
     func listSimulators(_ input: Operations.listSimulators.Input) async throws -> Operations.listSimulators.Output
-    /// Create a cloud simulator.
+    /// Create a simulator.
     ///
     /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
     ///
@@ -56,7 +58,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/coverage/uploads`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/uploads/post(createCoverageUpload)`.
     func createCoverageUpload(_ input: Operations.createCoverageUpload.Input) async throws -> Operations.createCoverageUpload.Output
-    /// List the account's sandboxes.
+    /// List sandboxes.
     ///
     /// Newest first by default. Deleted sandboxes are not listed.
     ///
@@ -88,7 +90,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: Generated from `#/paths//api/cache/endpoints/get(getCacheEndpoints)`.
     @available(*, deprecated)
     func getCacheEndpoints(_ input: Operations.getCacheEndpoints.Input) async throws -> Operations.getCacheEndpoints.Output
-    /// Forward a TCP connection to a port in a sandbox.
+    /// Connect to a sandbox port.
     ///
     /// Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.
     ///
@@ -125,7 +127,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: Generated from `#/paths//api/runs/{run_id}/complete/post(completeAnalyticsArtifactMultipartUpload)`.
     @available(*, deprecated)
     func completeAnalyticsArtifactMultipartUpload(_ input: Operations.completeAnalyticsArtifactMultipartUpload.Input) async throws -> Operations.completeAnalyticsArtifactMultipartUpload.Output
-    /// Dispatch a self-hosted Amp Orb lifecycle job.
+    /// Dispatch an Amp orb lifecycle job.
     ///
     /// Idempotently spawns, pauses or deletes an account's Orb. Uses the installed Firecracker template; arbitrary OCI images are not imported. A pause with `snapshot_id` saves the Orb's disks as a project snapshot, and a spawn of a new Orb with a saved `snapshot_id` starts from it.
     ///
@@ -169,7 +171,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bundles/{bundle_id}/artifacts`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/bundles/{bundle_id}/artifacts/get(getBundleArtifactTree)`.
     func getBundleArtifactTree(_ input: Operations.getBundleArtifactTree.Input) async throws -> Operations.getBundleArtifactTree.Output
-    /// Install an app on a cloud simulator.
+    /// Install an app on a simulator.
     ///
     /// Installs an iOS simulator app on the simulator, from a Preview of one of the account's projects (`preview_id`, which you must be able to read) or from an upload (`upload_id`), and with `launch: true` launches it. The simulator's Mac downloads the app from the account's storage.
     ///
@@ -255,7 +257,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/mix/modules`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/mix/modules/get(listProjectMixCompiledModules)`.
     func listProjectMixCompiledModules(_ input: Operations.listProjectMixCompiledModules.Input) async throws -> Operations.listProjectMixCompiledModules.Output
-    /// Stop a sandbox command.
+    /// Stop a command.
     ///
     /// Sends SIGTERM to the command's process group, then SIGKILL after five seconds.
     ///
@@ -267,14 +269,16 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /api/projects/{account_handle}/{project_handle}/tokens/{id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tokens/{id}/delete(revokeProjectToken)`.
     func revokeProjectToken(_ input: Operations.revokeProjectToken.Input) async throws -> Operations.revokeProjectToken.Output
-    /// Expose a sandbox HTTP port at a members-only HTTPS URL.
+    /// Expose a port over HTTPS.
     ///
     /// Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
     ///
     /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/put(exposeSandboxPort)`.
     func exposeSandboxPort(_ input: Operations.exposeSandboxPort.Input) async throws -> Operations.exposeSandboxPort.Output
-    /// Revoke a sandbox port's HTTPS URL and browser sessions.
+    /// Unexpose a port.
+    ///
+    /// Revokes the port's members-only HTTPS URL and its browser sessions.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/delete(unexposeSandboxPort)`.
@@ -352,12 +356,14 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/bundles`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/bundles/post(createBundle)`.
     func createBundle(_ input: Operations.createBundle.Input) async throws -> Operations.createBundle.Output
-    /// List the account's prebuilds (30-day history). Requires account administration.
+    /// List prebuilds.
+    ///
+    /// Lists the account's prebuilds from the last 30 days. Requires account administration.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)`.
     func listPrebuilds(_ input: Operations.listPrebuilds.Input) async throws -> Operations.listPrebuilds.Output
-    /// Start a repository's prebuild now.
+    /// Start a prebuild.
     ///
     /// Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
     ///
@@ -385,7 +391,9 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /api/organizations/{organization_name}/invitations`.
     /// - Remark: Generated from `#/paths//api/organizations/{organization_name}/invitations/delete(cancelInvitation)`.
     func cancelInvitation(_ input: Operations.cancelInvitation.Input) async throws -> Operations.cancelInvitation.Output
-    /// Get a prebuild and its retained script output. Requires account administration.
+    /// Get a prebuild.
+    ///
+    /// Returns a prebuild and its retained script output. Requires account administration.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)`.
@@ -415,7 +423,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/bazel/invocations/{invocation_id}/remote-actions/{operation_id}/logs/{stream}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/bazel/invocations/{invocation_id}/remote-actions/{operation_id}/logs/{stream}/get(getBazelRemoteActionLog)`.
     func getBazelRemoteActionLog(_ input: Operations.getBazelRemoteActionLog.Input) async throws -> Operations.getBazelRemoteActionLog.Output
-    /// Get the account's sandbox analytics for a time range.
+    /// Get sandbox analytics.
     ///
     /// vCPU-hours, sandboxes created, session, setup and time-to-start durations, and peak vCPUs and memory against the account's limits, each with its trend against the range of the same length before it. Defaults to the last 30 days; the maximum range is 90 days.
     ///
@@ -521,7 +529,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/cargo/crates/{crate_id}/compilations`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/cargo/crates/{crate_id}/compilations/get(listProjectCargoCrateHistory)`.
     func listProjectCargoCrateHistory(_ input: Operations.listProjectCargoCrateHistory.Input) async throws -> Operations.listProjectCargoCrateHistory.Output
-    /// Get a sandbox command.
+    /// Get a command.
     ///
     /// With `wait_seconds`, waits until the command ends or the time passes.
     ///
@@ -540,14 +548,14 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/remote-execution/usage`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/remote-execution/usage/get(getRemoteExecutionUsage)`.
     func getRemoteExecutionUsage(_ input: Operations.getRemoteExecutionUsage.Input) async throws -> Operations.getRemoteExecutionUsage.Output
-    /// List a sandbox's commands.
+    /// List commands.
     ///
     /// The 100 most recent commands, newest first. Finished commands are kept for seven days.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/commands/get(listSandboxCommands)`.
     func listSandboxCommands(_ input: Operations.listSandboxCommands.Input) async throws -> Operations.listSandboxCommands.Output
-    /// Start a command in a sandbox.
+    /// Start a command.
     ///
     /// Starts the command detached in the sandbox, resuming it first, and answers at once. Stream its output with `GET .../commands/:command_id/logs`. A sandbox runs several commands at once; while any runs, it is not paused for idleness. An agent turn holding the sandbox refuses commands with 409.
     ///
@@ -580,7 +588,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/cache/exists`.
     /// - Remark: Generated from `#/paths//api/cache/exists/get(cacheArtifactExists)`.
     func cacheArtifactExists(_ input: Operations.cacheArtifactExists.Input) async throws -> Operations.cacheArtifactExists.Output
-    /// Write to a sandbox command's stdin.
+    /// Write to a command's stdin.
     ///
     /// Appends the data to the stdin of a command started with `stdin: true`. With `close`, ends its stdin after the data.
     ///
@@ -669,7 +677,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/pulse/errors/issues/{fingerprint}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/pulse/errors/issues/{fingerprint}/get(getPulseErrorIssue)`.
     func getPulseErrorIssue(_ input: Operations.getPulseErrorIssue.Input) async throws -> Operations.getPulseErrorIssue.Output
-    /// Forward connections from a port in a sandbox back to the caller.
+    /// Listen on a sandbox port.
     ///
     /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
     ///
@@ -686,7 +694,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/agent-sessions/{agent_session_id}/messages`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-sessions/{agent_session_id}/messages/post(sendSandboxAgentSessionMessage)`.
     func sendSandboxAgentSessionMessage(_ input: Operations.sendSandboxAgentSessionMessage.Input) async throws -> Operations.sendSandboxAgentSessionMessage.Output
-    /// Create an upload for a cloud simulator.
+    /// Create a simulator upload.
     ///
     /// Returns a presigned URL to PUT a simulator .app to, as a zip or gzipped tar with the .app at its root, and the `id` that `installSimulatorApp` takes as `upload_id`. The URL expires at `expires_at`, an hour from now, and the file is deleted soon after.
     ///
@@ -809,7 +817,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/test-cases/runs`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/test-cases/runs/get(listTestCaseRuns)`.
     func listTestCaseRuns(_ input: Operations.listTestCaseRuns.Input) async throws -> Operations.listTestCaseRuns.Output
-    /// Extend a sandbox's lifetime.
+    /// Extend a sandbox.
     ///
     /// Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; sandboxes an integration owns have no lifetime and answer 409.
     ///
@@ -821,7 +829,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/cache-runs/{cache_run_id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/cache-runs/{cache_run_id}/get(getCacheRun)`.
     func getCacheRun(_ input: Operations.getCacheRun.Input) async throws -> Operations.getCacheRun.Output
-    /// Launch an app on a cloud simulator.
+    /// Launch an app on a simulator.
     ///
     /// Launches the installed app with `app_id`, restarting a running copy. Install it first with `installSimulatorApp`.
     ///
@@ -861,7 +869,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/tokens`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/tokens/post(createAccountToken)`.
     func createAccountToken(_ input: Operations.createAccountToken.Input) async throws -> Operations.createAccountToken.Output
-    /// Send one input to a cloud simulator.
+    /// Send input to a simulator.
     ///
     /// Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.
     ///
@@ -974,12 +982,14 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/auth/device_codes`.
     /// - Remark: Generated from `#/paths//api/auth/device_codes/post(createDeviceCode)`.
     func createDeviceCode(_ input: Operations.createDeviceCode.Input) async throws -> Operations.createDeviceCode.Output
-    /// List the Anthropic environments connected to the account.
+    /// List agent environments.
+    ///
+    /// Lists the Anthropic self-hosted environments connected to the account.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/agent-environments`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/get(listSandboxAgentEnvironments)`.
     func listSandboxAgentEnvironments(_ input: Operations.listSandboxAgentEnvironments.Input) async throws -> Operations.listSandboxAgentEnvironments.Output
-    /// Connect an Anthropic self-hosted environment to the account.
+    /// Connect an Anthropic environment.
     ///
     /// Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.
     ///
@@ -1012,12 +1022,12 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/pulse/{signal}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/pulse/{signal}/get(queryPulse)`.
     func queryPulse(_ input: Operations.queryPulse.Input) async throws -> Operations.queryPulse.Output
-    /// Read a cloud simulator's accessibility tree.
+    /// Get a simulator's accessibility tree.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/get(getSimulatorUI)`.
     func getSimulatorUI(_ input: Operations.getSimulatorUI.Input) async throws -> Operations.getSimulatorUI.Output
-    /// Get an agent session with its live status.
+    /// Get an agent session.
     ///
     /// Reads the session back from Anthropic and returns its status, usage and the state of its sandbox.
     ///
@@ -1228,14 +1238,16 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/pause/post(pauseSandbox)`.
     func pauseSandbox(_ input: Operations.pauseSandbox.Input) async throws -> Operations.pauseSandbox.Output
-    /// Update the agent settings of a connected environment.
+    /// Update an agent environment.
     ///
     /// Sets how Tuist authenticates to Anthropic to start agent sessions (an API key, or the four Workload Identity Federation ids, which take precedence), the model, the system prompt, a Claude Code environment's setup scripts and a macOS environment's Xcode. Changing the model or the prompt drops the cached agent so the next session creates a new one.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/patch(updateSandboxAgentEnvironment)`.
     func updateSandboxAgentEnvironment(_ input: Operations.updateSandboxAgentEnvironment.Input) async throws -> Operations.updateSandboxAgentEnvironment.Output
-    /// Disconnect an Anthropic environment and delete its sandboxes.
+    /// Disconnect an agent environment.
+    ///
+    /// Disconnects the Anthropic environment from the account and deletes its sandboxes.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/delete(deleteSandboxAgentEnvironment)`.
@@ -1250,7 +1262,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/webhooks`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/webhooks/get(listWebhookEndpoints)`.
     func listWebhookEndpoints(_ input: Operations.listWebhookEndpoints.Input) async throws -> Operations.listWebhookEndpoints.Output
-    /// Delete a cloud simulator.
+    /// Delete a simulator.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)`.
@@ -1367,7 +1379,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/once/runs`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/once/runs/get(listOnceRuns)`.
     func listOnceRuns(_ input: Operations.listOnceRuns.Input) async throws -> Operations.listOnceRuns.Output
-    /// Stream a sandbox command's output.
+    /// Stream a command's output.
     ///
     /// Streams the command's stdout and stderr as newline-delimited JSON (`application/x-ndjson`) from the given byte offsets until the command ends, then a final `exit` line. The server ends a stream after about 50 minutes without an `exit` line; reconnect with the last offsets to continue.
     ///
@@ -1386,7 +1398,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/shards/upload/complete`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/shards/upload/complete/post(completeShardUpload)`.
     func completeShardUpload(_ input: Operations.completeShardUpload.Input) async throws -> Operations.completeShardUpload.Output
-    /// Run a shell command in a sandbox.
+    /// Run a command.
     ///
     /// Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).
     ///
@@ -1486,7 +1498,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/gradle/{build_id}/tasks`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/builds/gradle/{build_id}/tasks/get(listGradleBuildTasks)`.
     func listGradleBuildTasks(_ input: Operations.listGradleBuildTasks.Input) async throws -> Operations.listGradleBuildTasks.Output
-    /// Capture a cloud simulator's screen as a JPEG.
+    /// Capture a simulator screenshot.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot/get(getSimulatorScreenshot)`.
@@ -1499,7 +1511,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: Generated from `#/paths//api/runs/{run_id}/complete_artifacts_uploads/put(completeAnalyticsArtifactsUploads)`.
     @available(*, deprecated)
     func completeAnalyticsArtifactsUploads(_ input: Operations.completeAnalyticsArtifactsUploads.Input) async throws -> Operations.completeAnalyticsArtifactsUploads.Output
-    /// List the account's agent sessions.
+    /// List agent sessions.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/agent-sessions`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-sessions/get(listSandboxAgentSessions)`.
@@ -1630,16 +1642,16 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/targets`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/targets/get(listTestTargets)`.
     func listTestTargets(_ input: Operations.listTestTargets.Input) async throws -> Operations.listTestTargets.Output
-    /// Get the account's sandbox settings.
+    /// Get sandbox settings.
     ///
-    /// The per-member limit on running sandboxes. Requires an account member.
+    /// The per-member limit on running sandboxes and whether only a sandbox's creator reaches inside it. Requires an account member.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/settings`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)`.
     func getSandboxSettings(_ input: Operations.getSandboxSettings.Input) async throws -> Operations.getSandboxSettings.Output
-    /// Update the account's sandbox settings.
+    /// Update sandbox settings.
     ///
-    /// Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.
+    /// Turns the per-member limit on running sandboxes on or off and sets it, and limits reaching inside a sandbox to its creator. Only the fields given change. Requires an account admin.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/settings`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)`.
@@ -1749,7 +1761,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/builds/upload/complete`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/builds/upload/complete/post(completeBuildsMultipartUpload)`.
     func completeBuildsMultipartUpload(_ input: Operations.completeBuildsMultipartUpload.Input) async throws -> Operations.completeBuildsMultipartUpload.Output
-    /// Open a URL or deep link on a cloud simulator.
+    /// Open a URL on a simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url/post(openSimulatorURL)`.
@@ -1909,7 +1921,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/ai`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/ai/get(getOrganizationAIConfiguration)`.
     func getOrganizationAIConfiguration(_ input: Operations.getOrganizationAIConfiguration.Input) async throws -> Operations.getOrganizationAIConfiguration.Output
-    /// Create an upload for a sandbox.
+    /// Create a sandbox upload.
     ///
     /// Returns presigned URLs to the account's object storage: PUT a file to `upload_url` and have a command in the sandbox GET `download_url`, which moves large files much faster than a command's stdin. Both expire at `expires_at`, an hour from now, and the file is deleted soon after.
     ///
@@ -1937,7 +1949,7 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/mix/files`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/mix/files/get(listProjectMixCompiledFiles)`.
     func listProjectMixCompiledFiles(_ input: Operations.listProjectMixCompiledFiles.Input) async throws -> Operations.listProjectMixCompiledFiles.Output
-    /// List a sandbox's exposed HTTPS ports.
+    /// List exposed ports.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/get(listSandboxPorts)`.
@@ -2025,14 +2037,16 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Discover the supported custom metadata budget without sending credentials or build data.
+    /// Get custom metadata limits.
+    ///
+    /// Returns how many custom metadata values build and test reports may send. Needs no credentials and accepts no build data.
     ///
     /// - Remark: HTTP `GET /api/metadata/limits`.
     /// - Remark: Generated from `#/paths//api/metadata/limits/get(getCustomMetadataLimits)`.
     public func getCustomMetadataLimits(headers: Operations.getCustomMetadataLimits.Input.Headers = .init()) async throws -> Operations.getCustomMetadataLimits.Output {
         try await getCustomMetadataLimits(Operations.getCustomMetadataLimits.Input(headers: headers))
     }
-    /// List the account's cloud simulators.
+    /// List simulators.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)`.
@@ -2045,7 +2059,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Create a cloud simulator.
+    /// Create a simulator.
     ///
     /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
     ///
@@ -2107,7 +2121,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// List the account's sandboxes.
+    /// List sandboxes.
     ///
     /// Newest first by default. Deleted sandboxes are not listed.
     ///
@@ -2183,7 +2197,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Forward a TCP connection to a port in a sandbox.
+    /// Connect to a sandbox port.
     ///
     /// Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.
     ///
@@ -2264,7 +2278,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Dispatch a self-hosted Amp Orb lifecycle job.
+    /// Dispatch an Amp orb lifecycle job.
     ///
     /// Idempotently spawns, pauses or deletes an account's Orb. Uses the installed Firecracker template; arbitrary OCI images are not imported. A pause with `snapshot_id` saves the Orb's disks as a project snapshot, and a spawn of a new Orb with a saved `snapshot_id` starts from it.
     ///
@@ -2368,7 +2382,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Install an app on a cloud simulator.
+    /// Install an app on a simulator.
     ///
     /// Installs an iOS simulator app on the simulator, from a Preview of one of the account's projects (`preview_id`, which you must be able to read) or from an upload (`upload_id`), and with `launch: true` launches it. The simulator's Mac downloads the app from the account's storage.
     ///
@@ -2576,7 +2590,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Stop a sandbox command.
+    /// Stop a command.
     ///
     /// Sends SIGTERM to the command's process group, then SIGKILL after five seconds.
     ///
@@ -2604,7 +2618,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Expose a sandbox HTTP port at a members-only HTTPS URL.
+    /// Expose a port over HTTPS.
     ///
     /// Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
     ///
@@ -2619,7 +2633,9 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Revoke a sandbox port's HTTPS URL and browser sessions.
+    /// Unexpose a port.
+    ///
+    /// Revokes the port's members-only HTTPS URL and its browser sessions.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/delete(unexposeSandboxPort)`.
@@ -2821,7 +2837,9 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// List the account's prebuilds (30-day history). Requires account administration.
+    /// List prebuilds.
+    ///
+    /// Lists the account's prebuilds from the last 30 days. Requires account administration.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)`.
@@ -2836,7 +2854,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Start a repository's prebuild now.
+    /// Start a prebuild.
     ///
     /// Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
     ///
@@ -2904,7 +2922,9 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Get a prebuild and its retained script output. Requires account administration.
+    /// Get a prebuild.
+    ///
+    /// Returns a prebuild and its retained script output. Requires account administration.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)`.
@@ -2982,7 +3002,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Get the account's sandbox analytics for a time range.
+    /// Get sandbox analytics.
     ///
     /// vCPU-hours, sandboxes created, session, setup and time-to-start durations, and peak vCPUs and memory against the account's limits, each with its trend against the range of the same length before it. Defaults to the last 30 days; the maximum range is 90 days.
     ///
@@ -3232,7 +3252,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Get a sandbox command.
+    /// Get a command.
     ///
     /// With `wait_seconds`, waits until the command ends or the time passes.
     ///
@@ -3281,7 +3301,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// List a sandbox's commands.
+    /// List commands.
     ///
     /// The 100 most recent commands, newest first. Finished commands are kept for seven days.
     ///
@@ -3296,7 +3316,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Start a command in a sandbox.
+    /// Start a command.
     ///
     /// Starts the command detached in the sandbox, resuming it first, and answers at once. Stream its output with `GET .../commands/:command_id/logs`. A sandbox runs several commands at once; while any runs, it is not paused for idleness. An agent turn holding the sandbox refuses commands with 409.
     ///
@@ -3367,7 +3387,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Write to a sandbox command's stdin.
+    /// Write to a command's stdin.
     ///
     /// Appends the data to the stdin of a command started with `stdin: true`. With `close`, ends its stdin after the data.
     ///
@@ -3600,7 +3620,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Forward connections from a port in a sandbox back to the caller.
+    /// Listen on a sandbox port.
     ///
     /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
     ///
@@ -3645,7 +3665,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Create an upload for a cloud simulator.
+    /// Create a simulator upload.
     ///
     /// Returns a presigned URL to PUT a simulator .app to, as a zip or gzipped tar with the .app at its root, and the `id` that `installSimulatorApp` takes as `upload_id`. The URL expires at `expires_at`, an hour from now, and the file is deleted soon after.
     ///
@@ -3936,7 +3956,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Extend a sandbox's lifetime.
+    /// Extend a sandbox.
     ///
     /// Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; sandboxes an integration owns have no lifetime and answer 409.
     ///
@@ -3966,7 +3986,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Launch an app on a cloud simulator.
+    /// Launch an app on a simulator.
     ///
     /// Launches the installed app with `app_id`, restarting a running copy. Install it first with `installSimulatorApp`.
     ///
@@ -4062,7 +4082,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Send one input to a cloud simulator.
+    /// Send input to a simulator.
     ///
     /// Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.
     ///
@@ -4333,7 +4353,9 @@ extension APIProtocol {
     public func createDeviceCode(headers: Operations.createDeviceCode.Input.Headers = .init()) async throws -> Operations.createDeviceCode.Output {
         try await createDeviceCode(Operations.createDeviceCode.Input(headers: headers))
     }
-    /// List the Anthropic environments connected to the account.
+    /// List agent environments.
+    ///
+    /// Lists the Anthropic self-hosted environments connected to the account.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/agent-environments`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/get(listSandboxAgentEnvironments)`.
@@ -4346,7 +4368,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Connect an Anthropic self-hosted environment to the account.
+    /// Connect an Anthropic environment.
     ///
     /// Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.
     ///
@@ -4429,7 +4451,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Read a cloud simulator's accessibility tree.
+    /// Get a simulator's accessibility tree.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/get(getSimulatorUI)`.
@@ -4442,7 +4464,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Get an agent session with its live status.
+    /// Get an agent session.
     ///
     /// Reads the session back from Anthropic and returns its status, usage and the state of its sandbox.
     ///
@@ -4951,7 +4973,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Update the agent settings of a connected environment.
+    /// Update an agent environment.
     ///
     /// Sets how Tuist authenticates to Anthropic to start agent sessions (an API key, or the four Workload Identity Federation ids, which take precedence), the model, the system prompt, a Claude Code environment's setup scripts and a macOS environment's Xcode. Changing the model or the prompt drops the cached agent so the next session creates a new one.
     ///
@@ -4968,7 +4990,9 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Disconnect an Anthropic environment and delete its sandboxes.
+    /// Disconnect an agent environment.
+    ///
+    /// Disconnects the Anthropic environment from the account and deletes its sandboxes.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/delete(deleteSandboxAgentEnvironment)`.
@@ -5009,7 +5033,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Delete a cloud simulator.
+    /// Delete a simulator.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)`.
@@ -5300,7 +5324,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Stream a sandbox command's output.
+    /// Stream a command's output.
     ///
     /// Streams the command's stdout and stderr as newline-delimited JSON (`application/x-ndjson`) from the given byte offsets until the command ends, then a final `exit` line. The server ends a stream after about 50 minutes without an `exit` line; reconnect with the last offsets to continue.
     ///
@@ -5349,7 +5373,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Run a shell command in a sandbox.
+    /// Run a command.
     ///
     /// Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).
     ///
@@ -5585,7 +5609,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Capture a cloud simulator's screen as a JPEG.
+    /// Capture a simulator screenshot.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot/get(getSimulatorScreenshot)`.
@@ -5616,7 +5640,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// List the account's agent sessions.
+    /// List agent sessions.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/agent-sessions`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-sessions/get(listSandboxAgentSessions)`.
@@ -5931,9 +5955,9 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Get the account's sandbox settings.
+    /// Get sandbox settings.
     ///
-    /// The per-member limit on running sandboxes. Requires an account member.
+    /// The per-member limit on running sandboxes and whether only a sandbox's creator reaches inside it. Requires an account member.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/settings`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)`.
@@ -5946,9 +5970,9 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Update the account's sandbox settings.
+    /// Update sandbox settings.
     ///
-    /// Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.
+    /// Turns the per-member limit on running sandboxes on or off and sets it, and limits reaching inside a sandbox to its creator. Only the fields given change. Requires an account admin.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/settings`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)`.
@@ -6218,7 +6242,7 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Open a URL or deep link on a cloud simulator.
+    /// Open a URL on a simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url/post(openSimulatorURL)`.
@@ -6600,7 +6624,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Create an upload for a sandbox.
+    /// Create a sandbox upload.
     ///
     /// Returns presigned URLs to the account's object storage: PUT a file to `upload_url` and have a command in the sandbox GET `download_url`, which moves large files much faster than a command's stdin. Both expire at `expires_at`, an hour from now, and the file is deleted soon after.
     ///
@@ -6666,7 +6690,7 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// List a sandbox's exposed HTTPS ports.
+    /// List exposed ports.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/get(listSandboxPorts)`.
@@ -15392,9 +15416,13 @@ public enum Components {
             public var inserted_at: Foundation.Date
             /// - Remark: Generated from `#/components/schemas/AccountImage/name`.
             public var name: Swift.String
+            /// Template to create a Linux sandbox from this image, set while the image is converted.
+            ///
+            /// - Remark: Generated from `#/components/schemas/AccountImage/sandbox_template`.
+            public var sandbox_template: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AccountImage/source`.
             public var source: Swift.String
-            /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+            /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
             ///
             /// - Remark: Generated from `#/components/schemas/AccountImage/state`.
             public var state: Swift.String
@@ -15412,8 +15440,9 @@ public enum Components {
             ///   - id:
             ///   - inserted_at:
             ///   - name:
+            ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
             ///   - source:
-            ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+            ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
             ///   - target_platform: Requested build platform, currently linux/amd64.
             ///   - updated_at:
             public init(
@@ -15422,6 +15451,7 @@ public enum Components {
                 id: Swift.String,
                 inserted_at: Foundation.Date,
                 name: Swift.String,
+                sandbox_template: Swift.String? = nil,
                 source: Swift.String,
                 state: Swift.String,
                 target_platform: Swift.String,
@@ -15432,6 +15462,7 @@ public enum Components {
                 self.id = id
                 self.inserted_at = inserted_at
                 self.name = name
+                self.sandbox_template = sandbox_template
                 self.source = source
                 self.state = state
                 self.target_platform = target_platform
@@ -15443,6 +15474,7 @@ public enum Components {
                 case id
                 case inserted_at
                 case name
+                case sandbox_template
                 case source
                 case state
                 case target_platform
@@ -16394,6 +16426,10 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/SandboxSettings`.
         public struct SandboxSettings: Codable, Hashable, Sendable {
+            /// Whether only a sandbox's creator can run commands in it, reach its files and ports or use its devices. Members and administrators still list, pause, resume and delete every sandbox. A sandbox an account token created is reached only through that token; one created by an Amp Orb or a Claude Code session by nobody.
+            ///
+            /// - Remark: Generated from `#/components/schemas/SandboxSettings/creator_only_access`.
+            public var creator_only_access: Swift.Bool?
             /// Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
             ///
             /// - Remark: Generated from `#/components/schemas/SandboxSettings/member_limit_enabled`.
@@ -16405,21 +16441,29 @@ public enum Components {
             /// Creates a new `SandboxSettings`.
             ///
             /// - Parameters:
+            ///   - creator_only_access: Whether only a sandbox's creator can run commands in it, reach its files and ports or use its devices. Members and administrators still list, pause, resume and delete every sandbox. A sandbox an account token created is reached only through that token; one created by an Amp Orb or a Claude Code session by nobody.
             ///   - member_limit_enabled: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
             ///   - running_sandboxes_per_member: How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
             public init(
+                creator_only_access: Swift.Bool? = nil,
                 member_limit_enabled: Swift.Bool,
                 running_sandboxes_per_member: Swift.Int? = nil
             ) {
+                self.creator_only_access = creator_only_access
                 self.member_limit_enabled = member_limit_enabled
                 self.running_sandboxes_per_member = running_sandboxes_per_member
             }
             public enum CodingKeys: String, CodingKey {
+                case creator_only_access
                 case member_limit_enabled
                 case running_sandboxes_per_member
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.creator_only_access = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .creator_only_access
+                )
                 self.member_limit_enabled = try container.decode(
                     Swift.Bool.self,
                     forKey: .member_limit_enabled
@@ -16429,6 +16473,7 @@ public enum Components {
                     forKey: .running_sandboxes_per_member
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "creator_only_access",
                     "member_limit_enabled",
                     "running_sandboxes_per_member"
                 ])
@@ -28656,6 +28701,10 @@ public enum Components {
         }
         /// - Remark: Generated from `#/components/schemas/UpdateSandboxSettings`.
         public struct UpdateSandboxSettings: Codable, Hashable, Sendable {
+            /// Whether only a sandbox's creator can reach inside it (commands, files, ports, devices). Members and administrators keep listing and deleting every sandbox.
+            ///
+            /// - Remark: Generated from `#/components/schemas/UpdateSandboxSettings/creator_only_access`.
+            public var creator_only_access: Swift.Bool?
             /// Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
             ///
             /// - Remark: Generated from `#/components/schemas/UpdateSandboxSettings/member_limit_enabled`.
@@ -28667,21 +28716,29 @@ public enum Components {
             /// Creates a new `UpdateSandboxSettings`.
             ///
             /// - Parameters:
+            ///   - creator_only_access: Whether only a sandbox's creator can reach inside it (commands, files, ports, devices). Members and administrators keep listing and deleting every sandbox.
             ///   - member_limit_enabled: Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
             ///   - running_sandboxes_per_member: How many sandboxes, Linux and macOS together, each member may run at once. null clears it, which needs the limit off. Kept while the limit is off.
             public init(
+                creator_only_access: Swift.Bool? = nil,
                 member_limit_enabled: Swift.Bool? = nil,
                 running_sandboxes_per_member: Swift.Int? = nil
             ) {
+                self.creator_only_access = creator_only_access
                 self.member_limit_enabled = member_limit_enabled
                 self.running_sandboxes_per_member = running_sandboxes_per_member
             }
             public enum CodingKeys: String, CodingKey {
+                case creator_only_access
                 case member_limit_enabled
                 case running_sandboxes_per_member
             }
             public init(from decoder: any Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.creator_only_access = try container.decodeIfPresent(
+                    Swift.Bool.self,
+                    forKey: .creator_only_access
+                )
                 self.member_limit_enabled = try container.decodeIfPresent(
                     Swift.Bool.self,
                     forKey: .member_limit_enabled
@@ -28691,6 +28748,7 @@ public enum Components {
                     forKey: .running_sandboxes_per_member
                 )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "creator_only_access",
                     "member_limit_enabled",
                     "running_sandboxes_per_member"
                 ])
@@ -45839,7 +45897,9 @@ public enum Operations {
             }
         }
     }
-    /// Discover the supported custom metadata budget without sending credentials or build data.
+    /// Get custom metadata limits.
+    ///
+    /// Returns how many custom metadata values build and test reports may send. Needs no credentials and accepts no build data.
     ///
     /// - Remark: HTTP `GET /api/metadata/limits`.
     /// - Remark: Generated from `#/paths//api/metadata/limits/get(getCustomMetadataLimits)`.
@@ -45964,7 +46024,7 @@ public enum Operations {
             }
         }
     }
-    /// List the account's cloud simulators.
+    /// List simulators.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/get(listSimulators)`.
@@ -46376,7 +46436,7 @@ public enum Operations {
             }
         }
     }
-    /// Create a cloud simulator.
+    /// Create a simulator.
     ///
     /// Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.
     ///
@@ -48808,7 +48868,7 @@ public enum Operations {
             }
         }
     }
-    /// List the account's sandboxes.
+    /// List sandboxes.
     ///
     /// Newest first by default. Deleted sandboxes are not listed.
     ///
@@ -50437,9 +50497,13 @@ public enum Operations {
                         public var inserted_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/name`.
                         public var name: Swift.String
+                        /// Template to create a Linux sandbox from this image, set while the image is converted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/sandbox_template`.
+                        public var sandbox_template: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/source`.
                         public var source: Swift.String
-                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/GET/responses/200/content/json/state`.
                         public var state: Swift.String
@@ -50457,8 +50521,9 @@ public enum Operations {
                         ///   - id:
                         ///   - inserted_at:
                         ///   - name:
+                        ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
                         ///   - source:
-                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                         ///   - target_platform: Requested build platform, currently linux/amd64.
                         ///   - updated_at:
                         public init(
@@ -50467,6 +50532,7 @@ public enum Operations {
                             id: Swift.String,
                             inserted_at: Foundation.Date,
                             name: Swift.String,
+                            sandbox_template: Swift.String? = nil,
                             source: Swift.String,
                             state: Swift.String,
                             target_platform: Swift.String,
@@ -50477,6 +50543,7 @@ public enum Operations {
                             self.id = id
                             self.inserted_at = inserted_at
                             self.name = name
+                            self.sandbox_template = sandbox_template
                             self.source = source
                             self.state = state
                             self.target_platform = target_platform
@@ -50488,6 +50555,7 @@ public enum Operations {
                             case id
                             case inserted_at
                             case name
+                            case sandbox_template
                             case source
                             case state
                             case target_platform
@@ -51344,7 +51412,7 @@ public enum Operations {
             }
         }
     }
-    /// Forward a TCP connection to a port in a sandbox.
+    /// Connect to a sandbox port.
     ///
     /// Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.
     ///
@@ -53812,7 +53880,7 @@ public enum Operations {
             }
         }
     }
-    /// Dispatch a self-hosted Amp Orb lifecycle job.
+    /// Dispatch an Amp orb lifecycle job.
     ///
     /// Idempotently spawns, pauses or deletes an account's Orb. Uses the installed Firecracker template; arbitrary OCI images are not imported. A pause with `snapshot_id` saves the Orb's disks as a project snapshot, and a spawn of a new Orb with a saved `snapshot_id` starts from it.
     ///
@@ -57165,7 +57233,7 @@ public enum Operations {
             }
         }
     }
-    /// Install an app on a cloud simulator.
+    /// Install an app on a simulator.
     ///
     /// Installs an iOS simulator app on the simulator, from a Preview of one of the account's projects (`preview_id`, which you must be able to read) or from an upload (`upload_id`), and with `launch: true` launches it. The simulator's Mac downloads the app from the account's storage.
     ///
@@ -65208,7 +65276,7 @@ public enum Operations {
             }
         }
     }
-    /// Stop a sandbox command.
+    /// Stop a command.
     ///
     /// Sends SIGTERM to the command's process group, then SIGKILL after five seconds.
     ///
@@ -66158,7 +66226,7 @@ public enum Operations {
             }
         }
     }
-    /// Expose a sandbox HTTP port at a members-only HTTPS URL.
+    /// Expose a port over HTTPS.
     ///
     /// Idempotent for one sandbox and port. HTTP and WebSockets are supported. The CLI need not remain running. Viewers must sign in with guest access; URLs are not public share links. Only running macOS sandboxes are reachable. Exposing a port does not start an application or keep the sandbox alive.
     ///
@@ -66572,7 +66640,9 @@ public enum Operations {
             }
         }
     }
-    /// Revoke a sandbox port's HTTPS URL and browser sessions.
+    /// Unexpose a port.
+    ///
+    /// Revokes the port's members-only HTTPS URL and its browser sessions.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/delete(unexposeSandboxPort)`.
@@ -68592,9 +68662,13 @@ public enum Operations {
                             public var inserted_at: Foundation.Date
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/name`.
                             public var name: Swift.String
+                            /// Template to create a Linux sandbox from this image, set while the image is converted.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/sandbox_template`.
+                            public var sandbox_template: Swift.String?
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/source`.
                             public var source: Swift.String
-                            /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                            /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/GET/responses/200/content/json/imagesPayload/state`.
                             public var state: Swift.String
@@ -68612,8 +68686,9 @@ public enum Operations {
                             ///   - id:
                             ///   - inserted_at:
                             ///   - name:
+                            ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
                             ///   - source:
-                            ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                            ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                             ///   - target_platform: Requested build platform, currently linux/amd64.
                             ///   - updated_at:
                             public init(
@@ -68622,6 +68697,7 @@ public enum Operations {
                                 id: Swift.String,
                                 inserted_at: Foundation.Date,
                                 name: Swift.String,
+                                sandbox_template: Swift.String? = nil,
                                 source: Swift.String,
                                 state: Swift.String,
                                 target_platform: Swift.String,
@@ -68632,6 +68708,7 @@ public enum Operations {
                                 self.id = id
                                 self.inserted_at = inserted_at
                                 self.name = name
+                                self.sandbox_template = sandbox_template
                                 self.source = source
                                 self.state = state
                                 self.target_platform = target_platform
@@ -68643,6 +68720,7 @@ public enum Operations {
                                 case id
                                 case inserted_at
                                 case name
+                                case sandbox_template
                                 case source
                                 case state
                                 case target_platform
@@ -69002,9 +69080,13 @@ public enum Operations {
                         public var inserted_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/name`.
                         public var name: Swift.String
+                        /// Template to create a Linux sandbox from this image, set while the image is converted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/sandbox_template`.
+                        public var sandbox_template: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/source`.
                         public var source: Swift.String
-                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/POST/responses/201/content/json/state`.
                         public var state: Swift.String
@@ -69022,8 +69104,9 @@ public enum Operations {
                         ///   - id:
                         ///   - inserted_at:
                         ///   - name:
+                        ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
                         ///   - source:
-                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                         ///   - target_platform: Requested build platform, currently linux/amd64.
                         ///   - updated_at:
                         public init(
@@ -69032,6 +69115,7 @@ public enum Operations {
                             id: Swift.String,
                             inserted_at: Foundation.Date,
                             name: Swift.String,
+                            sandbox_template: Swift.String? = nil,
                             source: Swift.String,
                             state: Swift.String,
                             target_platform: Swift.String,
@@ -69042,6 +69126,7 @@ public enum Operations {
                             self.id = id
                             self.inserted_at = inserted_at
                             self.name = name
+                            self.sandbox_template = sandbox_template
                             self.source = source
                             self.state = state
                             self.target_platform = target_platform
@@ -69053,6 +69138,7 @@ public enum Operations {
                             case id
                             case inserted_at
                             case name
+                            case sandbox_template
                             case source
                             case state
                             case target_platform
@@ -72877,7 +72963,9 @@ public enum Operations {
             }
         }
     }
-    /// List the account's prebuilds (30-day history). Requires account administration.
+    /// List prebuilds.
+    ///
+    /// Lists the account's prebuilds from the last 30 days. Requires account administration.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)`.
@@ -73577,7 +73665,7 @@ public enum Operations {
             }
         }
     }
-    /// Start a repository's prebuild now.
+    /// Start a prebuild.
     ///
     /// Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
     ///
@@ -75445,7 +75533,9 @@ public enum Operations {
             }
         }
     }
-    /// Get a prebuild and its retained script output. Requires account administration.
+    /// Get a prebuild.
+    ///
+    /// Returns a prebuild and its retained script output. Requires account administration.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)`.
@@ -78772,7 +78862,7 @@ public enum Operations {
             }
         }
     }
-    /// Get the account's sandbox analytics for a time range.
+    /// Get sandbox analytics.
     ///
     /// vCPU-hours, sandboxes created, session, setup and time-to-start durations, and peak vCPUs and memory against the account's limits, each with its trend against the range of the same length before it. Defaults to the last 30 days; the maximum range is 90 days.
     ///
@@ -87662,7 +87752,7 @@ public enum Operations {
             }
         }
     }
-    /// Get a sandbox command.
+    /// Get a command.
     ///
     /// With `wait_seconds`, waits until the command ends or the time passes.
     ///
@@ -89442,7 +89532,7 @@ public enum Operations {
             }
         }
     }
-    /// List a sandbox's commands.
+    /// List commands.
     ///
     /// The 100 most recent commands, newest first. Finished commands are kept for seven days.
     ///
@@ -89864,7 +89954,7 @@ public enum Operations {
             }
         }
     }
-    /// Start a command in a sandbox.
+    /// Start a command.
     ///
     /// Starts the command detached in the sandbox, resuming it first, and answers at once. Stream its output with `GET .../commands/:command_id/logs`. A sandbox runs several commands at once; while any runs, it is not paused for idleness. An agent turn holding the sandbox refuses commands with 409.
     ///
@@ -92074,7 +92164,7 @@ public enum Operations {
             }
         }
     }
-    /// Write to a sandbox command's stdin.
+    /// Write to a command's stdin.
     ///
     /// Appends the data to the stdin of a command started with `stdin: true`. With `close`, ends its stdin after the data.
     ///
@@ -102072,7 +102162,7 @@ public enum Operations {
             }
         }
     }
-    /// Forward connections from a port in a sandbox back to the caller.
+    /// Listen on a sandbox port.
     ///
     /// A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.
     ///
@@ -103511,7 +103601,7 @@ public enum Operations {
             }
         }
     }
-    /// Create an upload for a cloud simulator.
+    /// Create a simulator upload.
     ///
     /// Returns a presigned URL to PUT a simulator .app to, as a zip or gzipped tar with the .app at its root, and the `id` that `installSimulatorApp` takes as `upload_id`. The URL expires at `expires_at`, an hour from now, and the file is deleted soon after.
     ///
@@ -113182,7 +113272,7 @@ public enum Operations {
             }
         }
     }
-    /// Extend a sandbox's lifetime.
+    /// Extend a sandbox.
     ///
     /// Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; sandboxes an integration owns have no lifetime and answer 409.
     ///
@@ -114309,7 +114399,7 @@ public enum Operations {
             }
         }
     }
-    /// Launch an app on a cloud simulator.
+    /// Launch an app on a simulator.
     ///
     /// Launches the installed app with `app_id`, restarting a running copy. Install it first with `installSimulatorApp`.
     ///
@@ -115435,9 +115525,13 @@ public enum Operations {
                         public var inserted_at: Foundation.Date
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/name`.
                         public var name: Swift.String
+                        /// Template to create a Linux sandbox from this image, set while the image is converted.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/sandbox_template`.
+                        public var sandbox_template: Swift.String?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/source`.
                         public var source: Swift.String
-                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        /// registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/images/{image_id}/build/POST/responses/202/content/json/state`.
                         public var state: Swift.String
@@ -115455,8 +115549,9 @@ public enum Operations {
                         ///   - id:
                         ///   - inserted_at:
                         ///   - name:
+                        ///   - sandbox_template: Template to create a Linux sandbox from this image, set while the image is converted.
                         ///   - source:
-                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact, not a boot-qualified image. No state enables runner or sandbox selection yet.
+                        ///   - state: registered, queued, building, converted, failed or expired. Converted means a temporary disk artifact that a Linux sandbox can boot through `sandbox_template`; runners cannot select images yet.
                         ///   - target_platform: Requested build platform, currently linux/amd64.
                         ///   - updated_at:
                         public init(
@@ -115465,6 +115560,7 @@ public enum Operations {
                             id: Swift.String,
                             inserted_at: Foundation.Date,
                             name: Swift.String,
+                            sandbox_template: Swift.String? = nil,
                             source: Swift.String,
                             state: Swift.String,
                             target_platform: Swift.String,
@@ -115475,6 +115571,7 @@ public enum Operations {
                             self.id = id
                             self.inserted_at = inserted_at
                             self.name = name
+                            self.sandbox_template = sandbox_template
                             self.source = source
                             self.state = state
                             self.target_platform = target_platform
@@ -115486,6 +115583,7 @@ public enum Operations {
                             case id
                             case inserted_at
                             case name
+                            case sandbox_template
                             case source
                             case state
                             case target_platform
@@ -117245,7 +117343,7 @@ public enum Operations {
             }
         }
     }
-    /// Send one input to a cloud simulator.
+    /// Send input to a simulator.
     ///
     /// Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.
     ///
@@ -128002,7 +128100,9 @@ public enum Operations {
             }
         }
     }
-    /// List the Anthropic environments connected to the account.
+    /// List agent environments.
+    ///
+    /// Lists the Anthropic self-hosted environments connected to the account.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/agent-environments`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/get(listSandboxAgentEnvironments)`.
@@ -128476,7 +128576,7 @@ public enum Operations {
             }
         }
     }
-    /// Connect an Anthropic self-hosted environment to the account.
+    /// Connect an Anthropic environment.
     ///
     /// Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.
     ///
@@ -131708,7 +131808,7 @@ public enum Operations {
             }
         }
     }
-    /// Read a cloud simulator's accessibility tree.
+    /// Get a simulator's accessibility tree.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/ui/get(getSimulatorUI)`.
@@ -132325,7 +132425,7 @@ public enum Operations {
             }
         }
     }
-    /// Get an agent session with its live status.
+    /// Get an agent session.
     ///
     /// Reads the session back from Anthropic and returns its status, usage and the state of its sandbox.
     ///
@@ -149079,7 +149179,7 @@ public enum Operations {
             }
         }
     }
-    /// Update the agent settings of a connected environment.
+    /// Update an agent environment.
     ///
     /// Sets how Tuist authenticates to Anthropic to start agent sessions (an API key, or the four Workload Identity Federation ids, which take precedence), the model, the system prompt, a Claude Code environment's setup scripts and a macOS environment's Xcode. Changing the model or the prompt drops the cached agent so the next session creates a new one.
     ///
@@ -149749,7 +149849,9 @@ public enum Operations {
             }
         }
     }
-    /// Disconnect an Anthropic environment and delete its sandboxes.
+    /// Disconnect an agent environment.
+    ///
+    /// Disconnects the Anthropic environment from the account and deletes its sandboxes.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-environments/{agent_environment_id}/delete(deleteSandboxAgentEnvironment)`.
@@ -150846,7 +150948,7 @@ public enum Operations {
             }
         }
     }
-    /// Delete a cloud simulator.
+    /// Delete a simulator.
     ///
     /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/delete(deleteSimulator)`.
@@ -162114,7 +162216,7 @@ public enum Operations {
             }
         }
     }
-    /// Stream a sandbox command's output.
+    /// Stream a command's output.
     ///
     /// Streams the command's stdout and stderr as newline-delimited JSON (`application/x-ndjson`) from the given byte offsets until the command ends, then a final `exit` line. The server ends a stream after about 50 minutes without an `exit` line; reconnect with the last offsets to continue.
     ///
@@ -164004,7 +164106,7 @@ public enum Operations {
             }
         }
     }
-    /// Run a shell command in a sandbox.
+    /// Run a command.
     ///
     /// Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).
     ///
@@ -171209,7 +171311,7 @@ public enum Operations {
             }
         }
     }
-    /// Capture a cloud simulator's screen as a JPEG.
+    /// Capture a simulator screenshot.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/screenshot/get(getSimulatorScreenshot)`.
@@ -172220,7 +172322,7 @@ public enum Operations {
             }
         }
     }
-    /// List the account's agent sessions.
+    /// List agent sessions.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/agent-sessions`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/agent-sessions/get(listSandboxAgentSessions)`.
@@ -181835,9 +181937,9 @@ public enum Operations {
             }
         }
     }
-    /// Get the account's sandbox settings.
+    /// Get sandbox settings.
     ///
-    /// The per-member limit on running sandboxes. Requires an account member.
+    /// The per-member limit on running sandboxes and whether only a sandbox's creator reaches inside it. Requires an account member.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/settings`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/get(getSandboxSettings)`.
@@ -181892,6 +181994,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Whether only a sandbox's creator can run commands in it, reach its files and ports or use its devices. Members and administrators still list, pause, resume and delete every sandbox. A sandbox an account token created is reached only through that token; one created by an Amp Orb or a Claude Code session by nobody.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/200/content/json/creator_only_access`.
+                        public var creator_only_access: Swift.Bool?
                         /// Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/GET/responses/200/content/json/member_limit_enabled`.
@@ -181903,21 +182009,29 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - creator_only_access: Whether only a sandbox's creator can run commands in it, reach its files and ports or use its devices. Members and administrators still list, pause, resume and delete every sandbox. A sandbox an account token created is reached only through that token; one created by an Amp Orb or a Claude Code session by nobody.
                         ///   - member_limit_enabled: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
                         ///   - running_sandboxes_per_member: How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
                         public init(
+                            creator_only_access: Swift.Bool? = nil,
                             member_limit_enabled: Swift.Bool,
                             running_sandboxes_per_member: Swift.Int? = nil
                         ) {
+                            self.creator_only_access = creator_only_access
                             self.member_limit_enabled = member_limit_enabled
                             self.running_sandboxes_per_member = running_sandboxes_per_member
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case creator_only_access
                             case member_limit_enabled
                             case running_sandboxes_per_member
                         }
                         public init(from decoder: any Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.creator_only_access = try container.decodeIfPresent(
+                                Swift.Bool.self,
+                                forKey: .creator_only_access
+                            )
                             self.member_limit_enabled = try container.decode(
                                 Swift.Bool.self,
                                 forKey: .member_limit_enabled
@@ -181927,6 +182041,7 @@ public enum Operations {
                                 forKey: .running_sandboxes_per_member
                             )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "creator_only_access",
                                 "member_limit_enabled",
                                 "running_sandboxes_per_member"
                             ])
@@ -182143,9 +182258,9 @@ public enum Operations {
             }
         }
     }
-    /// Update the account's sandbox settings.
+    /// Update sandbox settings.
     ///
-    /// Turns the per-member limit on running sandboxes on or off and sets it. Only the fields given change. Requires an account admin.
+    /// Turns the per-member limit on running sandboxes on or off and sets it, and limits reaching inside a sandbox to its creator. Only the fields given change. Requires an account admin.
     ///
     /// - Remark: HTTP `PATCH /api/accounts/{account_handle}/sandboxes/settings`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/settings/patch(updateSandboxSettings)`.
@@ -182183,6 +182298,10 @@ public enum Operations {
             @frozen public enum Body: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/requestBody/json`.
                 public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Whether only a sandbox's creator can reach inside it (commands, files, ports, devices). Members and administrators keep listing and deleting every sandbox.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/requestBody/json/creator_only_access`.
+                    public var creator_only_access: Swift.Bool?
                     /// Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/requestBody/json/member_limit_enabled`.
@@ -182194,21 +182313,29 @@ public enum Operations {
                     /// Creates a new `jsonPayload`.
                     ///
                     /// - Parameters:
+                    ///   - creator_only_access: Whether only a sandbox's creator can reach inside it (commands, files, ports, devices). Members and administrators keep listing and deleting every sandbox.
                     ///   - member_limit_enabled: Whether the per-member limit applies. Turning it on needs `running_sandboxes_per_member`, given now or kept from before.
                     ///   - running_sandboxes_per_member: How many sandboxes, Linux and macOS together, each member may run at once. null clears it, which needs the limit off. Kept while the limit is off.
                     public init(
+                        creator_only_access: Swift.Bool? = nil,
                         member_limit_enabled: Swift.Bool? = nil,
                         running_sandboxes_per_member: Swift.Int? = nil
                     ) {
+                        self.creator_only_access = creator_only_access
                         self.member_limit_enabled = member_limit_enabled
                         self.running_sandboxes_per_member = running_sandboxes_per_member
                     }
                     public enum CodingKeys: String, CodingKey {
+                        case creator_only_access
                         case member_limit_enabled
                         case running_sandboxes_per_member
                     }
                     public init(from decoder: any Decoder) throws {
                         let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.creator_only_access = try container.decodeIfPresent(
+                            Swift.Bool.self,
+                            forKey: .creator_only_access
+                        )
                         self.member_limit_enabled = try container.decodeIfPresent(
                             Swift.Bool.self,
                             forKey: .member_limit_enabled
@@ -182218,6 +182345,7 @@ public enum Operations {
                             forKey: .running_sandboxes_per_member
                         )
                         try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "creator_only_access",
                             "member_limit_enabled",
                             "running_sandboxes_per_member"
                         ])
@@ -182251,6 +182379,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// Whether only a sandbox's creator can run commands in it, reach its files and ports or use its devices. Members and administrators still list, pause, resume and delete every sandbox. A sandbox an account token created is reached only through that token; one created by an Amp Orb or a Claude Code session by nobody.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/200/content/json/creator_only_access`.
+                        public var creator_only_access: Swift.Bool?
                         /// Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/settings/PATCH/responses/200/content/json/member_limit_enabled`.
@@ -182262,21 +182394,29 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - creator_only_access: Whether only a sandbox's creator can run commands in it, reach its files and ports or use its devices. Members and administrators still list, pause, resume and delete every sandbox. A sandbox an account token created is reached only through that token; one created by an Amp Orb or a Claude Code session by nobody.
                         ///   - member_limit_enabled: Whether each member may run at most `running_sandboxes_per_member` sandboxes at once. Off, members are bound only by the account's own limits.
                         ///   - running_sandboxes_per_member: How many sandboxes, Linux and macOS together, each member may run at once while the limit is on. Paused and archived sandboxes do not count. A sandbox counts against the member who created it; one created with an account token or by a Claude Code session counts only against the account.
                         public init(
+                            creator_only_access: Swift.Bool? = nil,
                             member_limit_enabled: Swift.Bool,
                             running_sandboxes_per_member: Swift.Int? = nil
                         ) {
+                            self.creator_only_access = creator_only_access
                             self.member_limit_enabled = member_limit_enabled
                             self.running_sandboxes_per_member = running_sandboxes_per_member
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case creator_only_access
                             case member_limit_enabled
                             case running_sandboxes_per_member
                         }
                         public init(from decoder: any Decoder) throws {
                             let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.creator_only_access = try container.decodeIfPresent(
+                                Swift.Bool.self,
+                                forKey: .creator_only_access
+                            )
                             self.member_limit_enabled = try container.decode(
                                 Swift.Bool.self,
                                 forKey: .member_limit_enabled
@@ -182286,6 +182426,7 @@ public enum Operations {
                                 forKey: .running_sandboxes_per_member
                             )
                             try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "creator_only_access",
                                 "member_limit_enabled",
                                 "running_sandboxes_per_member"
                             ])
@@ -191667,7 +191808,7 @@ public enum Operations {
             }
         }
     }
-    /// Open a URL or deep link on a cloud simulator.
+    /// Open a URL on a simulator.
     ///
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/simulators/{simulator_id}/open-url/post(openSimulatorURL)`.
@@ -204378,7 +204519,7 @@ public enum Operations {
             }
         }
     }
-    /// Create an upload for a sandbox.
+    /// Create a sandbox upload.
     ///
     /// Returns presigned URLs to the account's object storage: PUT a file to `upload_url` and have a command in the sandbox GET `download_url`, which moves large files much faster than a command's stdin. Both expire at `expires_at`, an hour from now, and the file is deleted soon after.
     ///
@@ -206583,7 +206724,7 @@ public enum Operations {
             }
         }
     }
-    /// List a sandbox's exposed HTTPS ports.
+    /// List exposed ports.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/get(listSandboxPorts)`.
