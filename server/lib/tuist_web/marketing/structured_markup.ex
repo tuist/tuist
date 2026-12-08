@@ -221,16 +221,19 @@ defmodule TuistWeb.Marketing.StructuredMarkup do
     |> List.flatten()
   end
 
+  def platform_description do
+    dgettext(
+      "marketing",
+      "Tuist offers managed CI runners, coding agent sandboxes, build caching, and test insights for Xcode, Gradle, Bazel, and more."
+    )
+  end
+
   def get_organization_structured_data do
     %{
       "@context" => "https://schema.org",
       "@type" => "Organization",
       "name" => "Tuist",
-      "description" =>
-        dgettext(
-          "marketing",
-          "Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more."
-        ),
+      "description" => platform_description(),
       "url" => Tuist.Environment.app_url(),
       "logo" => Tuist.Environment.app_url(path: "/images/tuist_social.jpeg"),
       "sameAs" => [
@@ -267,11 +270,7 @@ defmodule TuistWeb.Marketing.StructuredMarkup do
       "applicationCategory" => "DeveloperApplication",
       "applicationSubCategory" => "Build automation",
       "operatingSystem" => "macOS, Linux",
-      "description" =>
-        dgettext(
-          "marketing",
-          "Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more."
-        ),
+      "description" => platform_description(),
       "image" => Tuist.Environment.app_url(path: "/images/open-graph/squared.png"),
       "publisher" => get_organization_structured_data(),
       "isAccessibleForFree" => true,

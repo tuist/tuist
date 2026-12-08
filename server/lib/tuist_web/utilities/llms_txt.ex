@@ -19,7 +19,7 @@ defmodule TuistWeb.Utilities.LlmsTxt do
 
   @locale "en"
 
-  @summary "Tuist is build infrastructure for engineering teams and coding agents. Managed CI runners, shared caching, build and test insights, and app previews connect building, testing, and review across Xcode, Gradle, Bazel, Cargo, Mix, and more, with capabilities and prerequisites that vary by feature."
+  @summary "Tuist is build infrastructure for engineering teams and coding agents using Xcode, Gradle, Bazel, Cargo (Rust), Mix (Elixir), and Struo. It offers managed CI runners, agent sandboxes, shared caching, build and test insights, and app previews. Support and prerequisites differ by feature."
 
   @notes [
     "Every documentation page has a plain-Markdown twin: swap `/docs/` for `/docs-markdown/` in any documentation URL to get the Markdown source instead of the rendered HTML page.",

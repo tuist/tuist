@@ -18,7 +18,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
   alias TuistWeb.Marketing.Localization
   alias TuistWeb.Utilities.MarketingMarkdown
 
-  @home_description "Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more."
+  @home_description "Tuist offers managed CI runners, coding agent sandboxes, build caching, and test insights for Xcode, Gradle, Bazel, and more."
 
   @iphone_user_agent "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
 
@@ -168,6 +168,13 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
 
       assert html =~ "Tuist — Faster builds and reliable tests for every build system"
       assert length(Regex.scan(~r|<h1[\s>]|, html)) == 1
+    end
+
+    test "links directly to runners and the public sandbox guide from the homepage body", %{conn: conn} do
+      document = conn |> get("/") |> html_response(200) |> Floki.parse_document!()
+
+      assert [_] = Floki.find(document, ~s(main a[href="/runners"]))
+      assert [_] = Floki.find(document, ~s(main a[href="/en/docs/guides/features/sandboxes"]))
     end
 
     test "preserves signup and contact actions in the homepage hero", %{conn: conn} do
@@ -657,7 +664,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       title = "About Tuist: build infrastructure"
 
       description =
-        "Tuist is build infrastructure for engineering teams and coding agents."
+        "Learn why Tuist builds CI runners, agent sandboxes, shared caching, and build and test insights for engineering teams."
 
       assert document |> Floki.find("title") |> Floki.text() |> String.trim() == title
       assert Floki.attribute(document, ~s(meta[property="og:title"]), "content") == [title]
@@ -675,7 +682,8 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       markdown = conn |> recycle() |> get("/marketing-markdown/about") |> response(200)
 
       for content <- [copy, markdown] do
-        assert content =~ description
+        assert content =~ "Tuist is build infrastructure for engineering teams and coding agents."
+        assert content =~ "agent sandboxes"
         assert content =~ "shared caching, build and test insights, and app previews"
         assert content =~ "open-source developer toolkit"
         refute content =~ "seconds instead of minutes"

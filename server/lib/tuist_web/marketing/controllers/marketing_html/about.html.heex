@@ -7,7 +7,7 @@
       <p data-part="subtitle">
         {dgettext(
           "marketing",
-          "Tuist is build infrastructure for engineering teams and coding agents. Shared infrastructure connects building, testing, and review so people and agents can work together with reliable feedback."
+          "Tuist is build infrastructure for engineering teams and coding agents. We offer managed CI runners, agent sandboxes, shared caching, and tools to understand builds and tests."
         )}
       </p>
     </header>
@@ -47,6 +47,10 @@
         </h2>
         <% shopify_link =
           ~s(<a href="https://www.shopify.com/" data-part="link" target="_blank" rel="noopener noreferrer">Shopify</a>) %>
+        <% runners_link =
+          ~s(<a href="#{localized_href("/runners")}" data-part="link">#{dgettext("marketing", "CI runners") |> html_escape() |> safe_to_string()}</a>) %>
+        <% sandboxes_link =
+          ~s(<a href="#{~p"/en/docs/guides/features/sandboxes"}" data-part="link">#{dgettext("marketing", "agent sandboxes") |> html_escape() |> safe_to_string()}</a>) %>
         <article data-part="body">
           <p>
             {raw(
@@ -67,6 +71,16 @@
             {dgettext(
               "marketing",
               "Every developer, and every agent working alongside them, needs fast, reliable feedback. We connect shared caching, build and test insights, and app previews to help teams move from a change to something they can test and review, with a stubborn commitment to sparking joy in the people who use it."
+            )}
+          </p>
+          <p>
+            {raw(
+              dgettext(
+                "marketing",
+                "Run jobs from your existing CI provider on managed %{runners}, or give coding agents their own Linux or macOS environments with %{sandboxes}.",
+                runners: runners_link,
+                sandboxes: sandboxes_link
+              )
             )}
           </p>
           <.link_button

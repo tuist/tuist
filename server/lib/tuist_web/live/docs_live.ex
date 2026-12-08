@@ -67,7 +67,7 @@ defmodule TuistWeb.DocsLive do
     root_path = Paths.root_path(locale)
 
     description =
-      "Build, test, and run Xcode, Gradle, Bazel, Elixir, Rust, and Struo projects with Tuist's shared build infrastructure."
+      "Set up CI runners, agent sandboxes, caching, and test insights in Tuist. Find guides for Xcode, Gradle, Bazel, Cargo (Rust), Mix (Elixir), and Struo."
 
     {:noreply,
      socket
@@ -520,6 +520,20 @@ defmodule TuistWeb.DocsLive do
                 <.supported_for systems={~w(apple gradle bazel elixir rust struo)} />
               </div>
             </.link>
+            <.link patch={docs_path("/#{@locale}/guides/features/sandboxes")} data-part="feature-card">
+              <div data-part="image">
+                <span data-part="icon"><.box_model_2 /></span>
+                <span data-part="title">{dgettext("docs", "Sandboxes")}</span>
+              </div>
+              <div data-part="body">
+                <p>
+                  {dgettext(
+                    "docs",
+                    "Run coding agents in Linux or macOS sandboxes that keep your files, tools, and build products when paused."
+                  )}
+                </p>
+              </div>
+            </.link>
           </div>
         </section>
 
@@ -838,6 +852,11 @@ defmodule TuistWeb.DocsLive do
           dgettext(
             "docs",
             "Run continuous integration workflows on managed macOS and Linux runners, with cache infrastructure colocated next to compute for the best results and shared with your developer machines."
+          ),
+        "- #{markdown_link(dgettext("docs", "Sandboxes"), docs_path("/#{locale}/guides/features/sandboxes"))}: " <>
+          dgettext(
+            "docs",
+            "Run coding agents in Linux or macOS sandboxes that keep your files, tools, and build products when paused."
           ),
         ""
       ] ++

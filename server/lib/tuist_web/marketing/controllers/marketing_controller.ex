@@ -32,13 +32,7 @@ defmodule TuistWeb.Marketing.MarketingController do
     |> assign_structured_data(get_website_structured_data())
     |> assign_structured_data(get_software_application_structured_data())
     |> assign(:head_title, dgettext("marketing", "Tuist — Faster builds and reliable tests for every build system"))
-    |> assign(
-      :head_description,
-      dgettext(
-        "marketing",
-        "Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more."
-      )
-    )
+    |> assign(:head_description, platform_description())
     |> assign(
       :head_image,
       SocialCards.image_url("home")
@@ -487,7 +481,7 @@ defmodule TuistWeb.Marketing.MarketingController do
         :head_description,
         dgettext(
           "marketing",
-          "Tuist is build infrastructure for engineering teams and coding agents."
+          "Learn why Tuist builds CI runners, agent sandboxes, shared caching, and build and test insights for engineering teams."
         )
       )
       |> assign(:head_title, dgettext("marketing", "About Tuist: build infrastructure"))

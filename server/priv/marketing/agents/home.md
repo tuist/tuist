@@ -1,8 +1,6 @@
 # Tuist: build infrastructure for engineering teams and coding agents
 
-Tuist provides build infrastructure for engineering teams and coding agents using Xcode, Gradle, Bazel, Cargo, Mix, and more. Run CI on managed macOS and Linux machines, or start with caching on existing CI. Support and prerequisites differ by feature.
-
-Tuist is build infrastructure for engineering teams and coding agents. Managed CI runners, shared caching, build and test insights, and app previews connect building, testing, and review across Xcode, Gradle, Bazel, Cargo, Mix, and more, with capabilities and prerequisites that vary by feature.
+Tuist is build infrastructure for engineering teams and coding agents using Xcode, Gradle, Bazel, Cargo (Rust), Mix (Elixir), and Struo. It offers managed CI runners, agent sandboxes, shared caching, build and test insights, and app previews. Support and prerequisites differ by feature.
 
 ## Problem
 
