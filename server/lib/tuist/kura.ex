@@ -736,7 +736,12 @@ defmodule Tuist.Kura do
         {raised, lowered} =
           changes
           |> Enum.map(fn {server, _candidate, raised?} ->
-            {server |> Server.lifecycle_changeset(%{storage_claim_size: claim_size}) |> Repo.update!(), raised?}
+            # Cleared so the reconciler's next tick takes this row first and
+            # applies the new claim, rather than in turn behind the fleet.
+            {server
+             |> Server.lifecycle_changeset(%{storage_claim_size: claim_size})
+             |> Ecto.Changeset.put_change(:reconciled_at, nil)
+             |> Repo.update!(), raised?}
           end)
           |> Enum.split_with(fn {_server, raised?} -> raised? end)
 
@@ -1752,12 +1757,15 @@ defmodule Tuist.Kura do
     :ok
   end
 
+  # `:destroyed` is reachable only from `:destroying`, so the row passes through
+  # it first; marking a `:provisioning` or `:active` row destroyed directly is
+  # rejected and would abort the account's remaining servers.
   defp destroy_server_in_cluster(%Server{} = server) do
-    case Provisioner.destroy(server) do
-      :ok ->
-        mark_destroyed(server)
-        :ok
-
+    with {:ok, server} <- destroy_server(server),
+         :ok <- Provisioner.destroy(server) do
+      mark_destroyed(server)
+      :ok
+    else
       {:error, reason} ->
         Logger.warning("[Kura] destroy failed for server #{server.id} on account deletion: #{inspect(reason)}")
 
@@ -2589,8 +2597,24 @@ defmodule Tuist.Kura do
     })
   end
 
-  defp update_deployment_status(deployment, attrs) do
-    deployment |> Deployment.status_changeset(attrs) |> Repo.update()
+  # Validates the transition against the row as it is now, not the caller's
+  # copy: the reconciler holds a deployment across Kubernetes calls, and a
+  # drain or a newer image may have closed it in between. A closed row stays
+  # closed: closing it again keeps the first outcome, and reopening it fails.
+  defp update_deployment_status(deployment, %{status: status} = attrs) do
+    Repo.transaction(fn ->
+      current = Repo.one!(from(d in Deployment, where: d.id == ^deployment.id, lock: "FOR UPDATE"))
+
+      if current.status == status or
+           (current.status not in @open_deployment_statuses and status not in @open_deployment_statuses) do
+        current
+      else
+        case current |> Deployment.status_changeset(attrs) |> Repo.update() do
+          {:ok, updated} -> updated
+          {:error, changeset} -> Repo.rollback(changeset)
+        end
+      end
+    end)
   end
 
   defp now_truncated, do: DateTime.truncate(DateTime.utc_now(), :second)

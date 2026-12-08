@@ -210,6 +210,11 @@ func Apply(ctx context.Context, h Host, req Request, opts Options) (Result, erro
 			return a.res, err
 		}
 	}
+	// Before containerd and the kubelet restart, so a configuration that moves
+	// Tailscale has installed it before anything else on the node restarts.
+	if err := a.tailscale(ctx, cfg.Tailscale); err != nil {
+		return a.res, err
+	}
 	if err := a.containerd(ctx, cfg.Containerd); err != nil {
 		return a.res, err
 	}
@@ -466,6 +471,67 @@ func (a *applier) kubelet(ctx context.Context, k infrav1.RackNodeKubelet) error 
 	}
 	_, err = a.h.Run(ctx, nil, "apt-mark", "hold", "kubelet")
 	return err
+}
+
+// tailscale installs exactly the configured Tailscale release, upgrading or
+// downgrading, since pinning back is how a release is rolled back, and holds
+// it. The install's tailnet join added pkgs.tailscale.com's apt source, which
+// keeps every release.
+//
+// The package's own scripts restart tailscaled, which drops an SSH session
+// that reaches the node over the tailnet, as the operator's apply does. So
+// apt runs in a transient systemd unit of its own, which finishes the install
+// when the caller is cut off; the operator's next apply finds the release
+// installed.
+func (a *applier) tailscale(ctx context.Context, t *infrav1.RackNodeTailscale) error {
+	if t == nil {
+		return nil
+	}
+	installed, _ := a.h.Run(ctx, nil, "dpkg-query", "-W", "-f=${Version}", "tailscale")
+	if strings.TrimSpace(string(installed)) != t.Version {
+		published, err := a.tailscalePublished(ctx, t.Version)
+		if err != nil {
+			return err
+		}
+		if !published {
+			if err := a.aptGet(ctx, "update"); err != nil {
+				return err
+			}
+			if published, err = a.tailscalePublished(ctx, t.Version); err != nil {
+				return err
+			}
+		}
+		if !published {
+			return fmt.Errorf("tailscale %s is not published in the node's apt sources", t.Version)
+		}
+		if _, err := a.h.Run(ctx, nil, "systemd-run", "--wait", "--collect", "--quiet", "--unit=tuist-tailscale-install",
+			"--setenv=DEBIAN_FRONTEND=noninteractive",
+			"apt-get", "-o", "DPkg::Lock::Timeout=600", "-y", "-qq", "install",
+			"--allow-downgrades", "--allow-change-held-packages", "tailscale="+t.Version); err != nil {
+			return err
+		}
+		a.res.Changed = append(a.res.Changed, "tailscale="+t.Version)
+	}
+	_, err := a.h.Run(ctx, nil, "apt-mark", "hold", "tailscale")
+	return err
+}
+
+// tailscalePublished reports whether apt knows the Tailscale release.
+func (a *applier) tailscalePublished(ctx context.Context, version string) (bool, error) {
+	out, err := a.h.Run(ctx, nil, "apt-cache", "madison", "tailscale")
+	if err != nil {
+		var exit *ExitError
+		if errors.As(err, &exit) {
+			return false, nil
+		}
+		return false, err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		if fields := strings.Split(line, "|"); len(fields) >= 2 && strings.TrimSpace(fields[1]) == version {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // kubeletPackage is the newest package of the kubelet release apt knows, the

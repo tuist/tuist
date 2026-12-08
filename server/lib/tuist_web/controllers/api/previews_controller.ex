@@ -211,7 +211,7 @@ defmodule TuistWeb.API.PreviewsController do
     binary_id = Map.get(body_params, :binary_id)
     build_version = Map.get(body_params, :build_version)
 
-    case AppBuilds.create_app_build(%{
+    case AppBuilds.start_app_build(%{
            preview_id: preview.id,
            project_id: selected_project.id,
            type: type,
@@ -464,6 +464,7 @@ defmodule TuistWeb.API.PreviewsController do
   end
 
   defp complete_app_build_upload(conn, app_build, account_handle, project_handle, selected_project) do
+    {:ok, _app_build} = AppBuilds.mark_upload_completed(app_build)
     AppBuilds.update_preview_with_app_build(app_build.preview.id, app_build)
     Tuist.Push.notify_new_preview(app_build.preview)
 

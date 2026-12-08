@@ -47,6 +47,21 @@ variable "output_image" {
   default     = "tuist-xcresult-processor"
 }
 
+# Tailscale releases the image carries, under /opt/tuist/tailscale/<version>/.
+# The default is the daemon the image boots with; tailscale-up.sh switches a
+# boot to the other one when the Pod sets TAILSCALE_VERSION
+# (xcresultProcessor.tailscale.version). The default is the release the
+# previous image got from Homebrew, so a rebuild alone moves no VM.
+variable "tailscale_default_version" {
+  type    = string
+  default = "1.104.7"
+}
+
+variable "tailscale_next_version" {
+  type    = string
+  default = "1.106.4"
+}
+
 variable "cpu_count" {
   type    = number
   default = 4
@@ -137,11 +152,14 @@ build {
     ]
   }
 
-  # Install tailscale + tailscaled inside the VM. Homebrew's tailscale
-  # formula builds the open-source variant from upstream Go source (no
-  # GUI app, no .pkg postinstall scripts) — same headless-server shape
-  # the Mac mini host bootstrap uses, just compiled locally in the VM
-  # rather than cross-compiled in the operator image.
+  # Install tailscale + tailscaled inside the VM: the open-source variant
+  # built from upstream Go source at pinned releases (no GUI app, no .pkg
+  # postinstall scripts), the same headless-server shape the Mac mini host
+  # bootstrap uses. It used to come from `brew install tailscale`, which
+  # installs whatever release Homebrew has that day; `go install` at a tag
+  # pins it, and the module checksum database verifies the source. Go is
+  # removed again afterwards, along with the toolchain GOTOOLCHAIN fetches
+  # for a release that needs a newer Go than Homebrew's.
   #
   # tart-cri's vmnet networking gives the VM NAT-style outbound only;
   # without tailscaled inside the VM there is no path from VM userspace
@@ -152,17 +170,22 @@ build {
   # in-cluster Services the same way modulo network: their Kata CNI
   # gives them an overlay identity, ours gives them a tailnet identity.
   #
-  # `install-system-daemon` lays the canonical
-  # /Library/LaunchDaemons/com.tailscale.tailscaled.plist that the
-  # tailscaled binary itself ships and load. tailscale-up.sh (run from
-  # the xcresult-processor plist below) authenticates against the
-  # per-VM auth key the K8s Deployment injects via TAILSCALE_AUTH_KEY.
+  # `install-system-daemon` copies the default release's tailscaled to
+  # /usr/local/bin and lays /Library/LaunchDaemons/com.tailscale.tailscaled.plist.
+  # tailscale-up.sh (run from the xcresult-processor plist below) switches
+  # it when the Pod asks for the other release, then authenticates against
+  # the per-VM auth key the K8s Deployment injects via TAILSCALE_AUTH_KEY.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
-      "/opt/homebrew/bin/brew install tailscale",
-      "echo 'admin' | sudo -S /opt/homebrew/bin/tailscaled install-system-daemon",
-      "/opt/homebrew/bin/tailscale version"
+      "/opt/homebrew/bin/brew install go",
+      "for v in ${var.tailscale_default_version} ${var.tailscale_next_version}; do mkdir -p /opt/tuist/tailscale/$v; GOTOOLCHAIN=auto CGO_ENABLED=0 GOBIN=/opt/tuist/tailscale/$v /opt/homebrew/bin/go install -trimpath -ldflags \"-s -w -X tailscale.com/version.longStamp=$v -X tailscale.com/version.shortStamp=$v\" tailscale.com/cmd/tailscale@v$v tailscale.com/cmd/tailscaled@v$v; [ \"$(/opt/tuist/tailscale/$v/tailscale version | head -1)\" = \"$v\" ]; done",
+      "echo '${var.tailscale_default_version}' > /opt/tuist/tailscale/default",
+      "/opt/homebrew/bin/go clean -cache -modcache",
+      "/opt/homebrew/bin/brew uninstall go",
+      "echo 'admin' | sudo -S /opt/tuist/tailscale/${var.tailscale_default_version}/tailscaled install-system-daemon",
+      "echo 'admin' | sudo -S ln -sf /opt/tuist/tailscale/${var.tailscale_default_version}/tailscale /usr/local/bin/tailscale",
+      "/usr/local/bin/tailscale version"
     ]
   }
 

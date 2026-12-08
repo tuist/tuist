@@ -3,27 +3,30 @@ defmodule Tuist.RunnersTest do
 
   import Mimic
   import TuistTestSupport.Fixtures.AccountsFixtures
-  import TuistTestSupport.Fixtures.SandboxesFixtures, only: [sandbox_fixture: 1]
 
   alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: K8sClient
+  alias Tuist.Repo
   alias Tuist.Runners
+  alias Tuist.Runners.Allowance
+  alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Buildkite
   alias Tuist.Runners.CacheGrant
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.CacheVolumes.Usage
   alias Tuist.Runners.CacheVolumes.Volume
   alias Tuist.Runners.Catalog
+  alias Tuist.Runners.Claim
   alias Tuist.Runners.Claims
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.Dispatch
   alias Tuist.Runners.GitLab
   alias Tuist.Runners.Jobs
+  alias Tuist.Runners.PodDispatch
   alias Tuist.Runners.Profile
   alias Tuist.Runners.RunnerSessions
-  alias Tuist.Runners.Sites
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.VolumeAffinities
   alias Tuist.Runners.VolumeHeads
@@ -31,12 +34,16 @@ defmodule Tuist.RunnersTest do
   alias Tuist.Runners.Workers.AbortVolumeMasterUploadWorker
   alias Tuist.Runners.Workers.PruneVolumeMasterOrphanWorker
   alias Tuist.Runners.Workers.PruneVolumeMasterWorker
-  alias Tuist.Runners.Workers.SiteSpilloverWorker
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
   alias Tuist.VCS
 
   setup :verify_on_exit!
+
+  setup do
+    stub(FeatureFlags, :runner_payload_minimization_enabled?, fn -> true end)
+    :ok
+  end
 
   @volume "macos-" <> String.duplicate("a", 64)
 
@@ -103,6 +110,55 @@ defmodule Tuist.RunnersTest do
       reject(&Claims.attempt/5)
 
       assert {:error, :drain} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    # The controller reports a Pod stopped and then deletes it, while the
+    # guest keeps polling until it halts. A job claimed in that window
+    # waited out PodReconciliationWorker's 15 minutes on 2026-12-04.
+    test "refuses a Pod the controller is deleting before attempting a claim" do
+      pod =
+        "pod-1"
+        |> pod_with_image("ghcr.io/tuist/tuist-runner@sha256:current")
+        |> put_in(["metadata", "deletionTimestamp"], "2026-12-04T21:55:31Z")
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod} end)
+      reject(&Jobs.pick_queued_top_k/5)
+      reject(&Claims.attempt/6)
+
+      assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "an image pool's Pod looks only for jobs of the image it runs, read from the Pod" do
+      fleet = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb-images"
+      image = "ghcr.io/acme/ci@sha256:#{String.duplicate("e5", 32)}"
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", fleet)}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod_with_image("pod-1", image)} end)
+      # Its Pods never run the pool's spec.image, so they are never stale.
+      reject(&K8sClient.get_runner_pool/2)
+      reject(&Jobs.pick_queued_top_k/5)
+      expect(Jobs, :pick_queued_top_k, fn ^fleet, _, _, _, _, [runner_image: ^image] -> {:error, :empty} end)
+
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "refuses a Pod that is already gone before attempting a claim" do
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:error, :not_found} end)
+      reject(&Jobs.pick_queued_top_k/5)
+      reject(&Claims.attempt/6)
+
+      assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
 
     test "returns :drain when Pod is stale and the controller marked it drain-eligible" do
@@ -228,65 +284,142 @@ defmodule Tuist.RunnersTest do
     end
   end
 
-  describe "dispatch_for_sa/2 site exclusivity" do
+  # Threat model: a tenant job runs inside the same Kata guest as the poller,
+  # metrics and shell sidecars, and can reach guest root through the privileged
+  # dind sidecar, so assume it reads the Pod's projected dispatch token. The
+  # token is pool-scoped, so its one cross-tenant use is claiming another
+  # account's queued job. These tests hand the attacker that token and replay
+  # it after its own dispatch, with the Pod's labels kept in an Agent so the
+  # replay sees exactly what the first dispatch wrote to the Pod.
+  describe "dispatch_for_sa/2 replay of a leaked dispatch token" do
     setup do
-      prefix = Tuist.Environment.runners_macos_pool_name_prefix()
-      account = organization_fixture(preload: [:account]).account
-
-      Tuist.Repo.insert!(%Profile{
-        account_id: account.id,
-        name: "site-exclusive",
-        platform: :macos,
-        xcode_version: "26.6",
-        vcpus: Catalog.default_shape(:macos).vcpus,
-        memory_gb: Catalog.default_shape(:macos).memory_gb
-      })
-
-      stub(Tuist.Environment, :runners_site_pools, fn ->
-        %{"#{prefix}-ber1-26-6" => %{site: "ber1", platform: :macos}}
-      end)
-
-      stub(FeatureFlags, :runner_site_enabled?, fn %{id: id} -> id == account.id end)
-
-      %{account: account, prefix: prefix}
+      {:ok, pod_labels} = Agent.start_link(fn -> %{} end)
+      attacker = account_fixture()
+      victim = account_fixture()
+      %{pod_labels: pod_labels, attacker: attacker, victim: victim}
     end
 
-    test "a rented runner claims no job routed to a site that is up", %{account: account, prefix: prefix} do
-      stub(Sites, :available?, fn _site_pool -> true end)
-      stub(Sites, :status, fn _site_pool -> :up end)
+    test "refuses the replay through the account label the first dispatch wrote", %{
+      pod_labels: pod_labels,
+      attacker: attacker,
+      victim: victim
+    } do
+      stub_dispatch_path(attacker, candidate_with_label(attacker, "tuist-default"), self())
+      record_pod_label_patches(pod_labels)
 
-      assert {:ok, target} = Dispatch.resolve_dispatch_target(account, ["tuist-site-exclusive"])
-      assert target.pool_name == "#{prefix}-ber1-26-6"
+      assert {:ok, %{account: %{id: attacker_id}}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      assert attacker_id == attacker.id
+      assert Agent.get(pod_labels, & &1)["tuist.dev/runner-account"] == Integer.to_string(attacker.id)
 
-      :ok =
-        WorkflowJobs.upsert_queued(%{
-          workflow_job_id: 940_001,
-          account_id: account.id,
-          fleet_name: target.pool_name,
-          platform: "macos",
-          vcpus: target.vcpus,
-          memory_gb: target.memory_gb,
-          repository: "tuist/tuist",
-          requested_dispatch_label: target.requested_dispatch_label,
-          enqueued_at: DateTime.add(DateTime.utc_now(), -300, :second)
-        })
-
-      assert :ok = perform_job(SiteSpilloverWorker, %{})
-
-      rented_pool = "#{prefix}-26-6"
-      image = "ghcr.io/tuist/tuist-runner@sha256:current"
+      # The replay: the same SA token, now in the tenant's hands, while a
+      # victim's job is queued on the pool. The Pod is read back with the
+      # labels the first dispatch wrote.
+      test_pid = self()
+      victim_job = candidate_with_label(victim, "tuist-default", workflow_job_id: 90_002)
 
       stub(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
-        {:ok, sa_with_pool_label("pod-1", rented_pool)}
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
       end)
 
-      stub(K8sClient, :get_runner_pool, fn "tuist-runners", ^rented_pool -> {:ok, pool_with_image(image)} end)
-      stub(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod_with_image("pod-1", image)} end)
-      reject(&Claims.attempt/5)
+      stub(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+        {:ok, put_in(pod_with_image("pod-1", "img"), ["metadata", "labels"], Agent.get(pod_labels, & &1))}
+      end)
 
-      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
-      assert Tuist.Repo.get!(WorkflowJob, 940_001).fleet_name == "#{prefix}-ber1-26-6"
+      stub(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+
+      stub(Jobs, :pick_queued_top_k, fn "fleet-a", _, _, _, _ ->
+        send(test_pid, :victim_job_offered)
+        {:ok, [victim_job]}
+      end)
+
+      stub(Claims, :attempt, fn job_id, _account_id, _fleet, _pod, _resources, _site ->
+        send(test_pid, {:claim_attempted, job_id})
+        {:ok, %{claimed_at: DateTime.utc_now()}}
+      end)
+
+      assert {:error, :pod_committed} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      refute_received :victim_job_offered
+      refute_received {:claim_attempted, _}
     end
+
+    test "refuses the replay even when the commit label was never written and the claim is gone", %{
+      attacker: attacker,
+      victim: victim
+    } do
+      # The label is stamped best effort, so an apiserver failure during the
+      # first dispatch leaves the Pod looking uncommitted. stub_dispatch_path/4
+      # stubs Claims.attempt/6, so no claim row is left either: the state once
+      # the attacker's job completed and Claims.complete/1 deleted the claim,
+      # while the Pod's ServiceAccount, and so the token, still exists.
+      stub_dispatch_path(attacker, candidate_with_label(attacker, "tuist-default"), self())
+      stub(K8sClient, :patch_pod, fn _ns, _pod, _patch -> {:error, :unavailable} end)
+
+      assert {:ok, %{account: %{id: attacker_id}}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      assert attacker_id == attacker.id
+      refute Repo.get(Claim, "pod-1")
+
+      test_pid = self()
+      victim_job = candidate_with_label(victim, "tuist-default", workflow_job_id: 90_002)
+
+      stub(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      stub(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod_with_image("pod-1", "img")} end)
+      stub(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+      stub(Jobs, :pick_queued_top_k, fn "fleet-a", _, _, _, _ -> {:ok, [victim_job]} end)
+
+      # The replay reaches the real claim, which decides from Postgres alone.
+      stub(Claims, :attempt, fn job_id, account_id, fleet, pod, resources, site ->
+        Mimic.call_original(Claims, :attempt, [job_id, account_id, fleet, pod, resources, site])
+      end)
+
+      stub(Jobs, :record_claimed, fn candidate, _pod, _claimed_at ->
+        send(test_pid, {:claimed, candidate.workflow_job_id})
+        {:error, :completed}
+      end)
+
+      result = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      refute_received {:claimed, _}
+      assert {:error, :pod_committed} = result
+      refute Repo.get(Claim, "pod-1")
+    end
+
+    test "a dispatch that fails after the mint records nothing, so the Pod can poll again", %{attacker: account} do
+      stub_dispatch_path(account, candidate_with_label(account, "tuist-default"), self(), record_running_raises: true)
+      test_pid = self()
+
+      stub(Claims, :release, fn workflow_job_id, _claimed_at ->
+        send(test_pid, {:released, workflow_job_id})
+        :ok
+      end)
+
+      assert {:error, :record_running_failed} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      assert_received {:released, 90_001}
+      refute Repo.get(PodDispatch, "pod-1")
+    end
+
+    test "withholds the credential and releases the claim when the record cannot be written", %{attacker: account} do
+      stub_dispatch_path(account, candidate_with_label(account, "tuist-default"), self())
+      test_pid = self()
+
+      stub(Claims, :record_dispatch, fn "pod-1", _account_id, 90_001 -> {:error, :pod_dispatch_not_recorded} end)
+
+      stub(Claims, :release, fn workflow_job_id, _claimed_at ->
+        send(test_pid, {:released, workflow_job_id})
+        :ok
+      end)
+
+      assert {:error, :pod_dispatch_not_recorded} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      assert_received {:released, 90_001}
+    end
+  end
+
+  defp record_pod_label_patches(pod_labels) do
+    stub(K8sClient, :patch_pod, fn "tuist-runners", "pod-1", %{"metadata" => %{"labels" => labels}} ->
+      Agent.update(pod_labels, &Map.merge(&1, labels))
+      {:ok, %{}}
+    end)
   end
 
   describe "dispatch_for_sa/2 dispatch-label carry-through" do
@@ -403,6 +536,7 @@ defmodule Tuist.RunnersTest do
       expect(Jobs, :record_running, fn ^workflow_job_id, runner_name ->
         assert String.starts_with?(runner_name, runner_name_prefix)
         assert byte_size(runner_name) <= 64
+        if Keyword.get(opts, :record_running_raises, false), do: raise("ClickHouse unavailable")
         :ok
       end)
     end
@@ -597,6 +731,32 @@ defmodule Tuist.RunnersTest do
 
       assert {:ok, %{cache_signing_grant: "signed-grant"}} =
                Runners.dispatch_for_sa("tuist-runners", "pod-1", %{site: "attacker"})
+    end
+
+    test "stages no grant for a Linux runner that asks for its executed job's grant" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default")
+      stub_dispatch_path(account, candidate, self())
+      stub(Catalog, :fleet_platform, fn _ -> :linux end)
+      stub(Tuist.Environment, :runner_cache_volumes_enabled?, fn :linux -> true end)
+      reject(&CacheGrant.mint/2)
+
+      # GitHub may run another job on this runner, so the claimed job's trust
+      # says nothing about the job the grant would reach.
+      assert {:ok, %{cache_signing_grant: nil}} =
+               Runners.dispatch_for_sa("tuist-runners", "pod-1", %{execution_grant: true})
+    end
+
+    test "still stages the grant where no cache agent could hand one out" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default")
+      stub_dispatch_path(account, candidate, self())
+      stub(Catalog, :fleet_platform, fn _ -> :linux end)
+      stub(Tuist.Environment, :runner_cache_volumes_enabled?, fn :linux -> false end)
+      stub(CacheGrant, :mint, fn _account_id, _opts -> "signed-grant" end)
+
+      assert {:ok, %{cache_signing_grant: "signed-grant"}} =
+               Runners.dispatch_for_sa("tuist-runners", "pod-1", %{execution_grant: true})
     end
 
     test "withholds the cache signing grant from an untrusted fork job" do
@@ -856,7 +1016,7 @@ defmodule Tuist.RunnersTest do
       assert runner_name != pod_name
     end
 
-    test "names a catalog macOS runner after the guest's macOS version, the pool's Xcode version and the shape" do
+    test "names a catalog macOS runner after the guest's macOS version, the pool's Xcode version and the shape, and hands the guest that Xcode" do
       account = account_fixture()
       candidate = candidate_with_label(account, "tuist-default", platform: "macos", vcpus: 6, memory_gb: 14)
       pod_name = "tuist-tuist-runner-pool-macos-ber1-27-0-runner-aea5f25e"
@@ -872,11 +1032,39 @@ defmodule Tuist.RunnersTest do
         }
       )
 
-      assert {:ok, %{runner_name: runner_name}} =
+      assert {:ok, %{runner_name: runner_name, xcode_version: "27.0"}} =
                Runners.dispatch_for_sa("tuist-runners", pod_name, %{os_version: "26.6"})
 
       assert_receive {:jit_runner_name, ^runner_name}
       assert runner_name =~ ~r/\Atuist-macos-26\.6-xcode-27\.0-6vcpu-14gb-[0-9a-f]{12}\z/
+    end
+
+    test "hands the guest the job's profile Xcode, not the pool's, so a pool serving several Xcodes runs each job on its own" do
+      account = account_fixture()
+
+      Repo.insert!(%Profile{
+        account_id: account.id,
+        name: "pinned-27-1",
+        platform: :macos,
+        xcode_version: "27.1",
+        vcpus: 6,
+        memory_gb: 14
+      })
+
+      candidate =
+        candidate_with_label(account, Profile.prefix() <> "pinned-27-1", platform: "macos", vcpus: 6, memory_gb: 14)
+
+      stub_dispatch_path(account, candidate, self(),
+        resources: %{platform: :macos, vcpus: 6, memory_gb: 14},
+        runner_name_prefix: "tuist-macos-xcode-27.2-6vcpu-14gb-",
+        pool_summary: %{
+          dispatch_label: "shape-macos-27-2",
+          runner_labels: ["self-hosted", "macOS", "ARM64"],
+          xcode_version: "27.2"
+        }
+      )
+
+      assert {:ok, %{xcode_version: "27.1"}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
 
     test "leaves the macOS version out of the name when the guest reports none" do
@@ -910,7 +1098,7 @@ defmodule Tuist.RunnersTest do
         }
       )
 
-      assert {:ok, %{runner_name: runner_name}} =
+      assert {:ok, %{runner_name: runner_name, xcode_version: nil}} =
                Runners.dispatch_for_sa("tuist-runners", "pod-1", %{os_version: "26.6"})
 
       assert runner_name =~ ~r/\Apod-1-[0-9a-f]{8}\z/
@@ -1044,6 +1232,11 @@ defmodule Tuist.RunnersTest do
       )
 
       assert {:ok, %{workflow_job_id: 90_102}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      # The failed mint released its claim and the same poll carried on, so the
+      # Pod is recorded for the job whose credential it received, not before.
+      assert %PodDispatch{workflow_job_id: 90_102, account_id: account_id} = Repo.get(PodDispatch, "pod-1")
+      assert account_id == eligible_account.id
     end
 
     test "holds an account whose GitHub App permission prevents minting instead of re-claiming it on the next poll" do
@@ -1086,6 +1279,133 @@ defmodule Tuist.RunnersTest do
       reject(&Claims.attempt/6)
 
       assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-2")
+    end
+
+    # On 26 Nov a job whose runner could not be minted kept the macOS 26.5 pool
+    # without a ready runner for most of a day: every failed mint left its Pod
+    # stamped busy, the orphaned-stamp sweep deleted it, and the still-queued
+    # job kept the pool scaled to replace it.
+    test "parks a job whose account's GitHub App is not installed, counts it as refused and leaves the Pod idle" do
+      failed_account = account_fixture()
+      eligible_account = account_fixture()
+      failed_candidate = candidate_with_label(failed_account, "tuist-default", workflow_job_id: 90_131)
+      eligible_candidate = candidate_with_label(eligible_account, "tuist-default", workflow_job_id: 90_132)
+      :ok = WorkflowJobs.upsert_queued(failed_candidate)
+
+      handler_id = make_ref()
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          Telemetry.event_name_dispatch_refused(),
+          fn _name, measurements, metadata, _ -> send(test_pid, {:refused, measurements, metadata}) end,
+          nil
+        )
+
+      stub_mint_failure_then_success(
+        failed_account,
+        failed_candidate,
+        eligible_account,
+        eligible_candidate,
+        {:error, :not_installed},
+        :account
+      )
+
+      stub(K8sClient, :patch_pod, fn "tuist-runners", "pod-1", %{"metadata" => %{"labels" => labels}} ->
+        if Map.has_key?(labels, "tuist.dev/runner-pool-owner"),
+          do: send(test_pid, {:owner_label, labels["tuist.dev/runner-pool-owner"]})
+
+        {:ok, %{}}
+      end)
+
+      assert {:ok, %{workflow_job_id: 90_132}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      # Stamped for the failed claim, cleared when it was released, stamped
+      # again for the job the Pod actually received.
+      assert_receive {:owner_label, failed_name}
+      assert failed_name == failed_account.name
+      assert_receive {:owner_label, nil}
+      assert_receive {:owner_label, eligible_name}
+      assert eligible_name == eligible_account.name
+
+      assert_receive {:refused, %{count: 1}, %{provider: "github", reason: "account_mint_failed"}}
+
+      held_until = Repo.get!(WorkflowJob, 90_131).dispatch_held_until
+      assert DateTime.diff(held_until, DateTime.utc_now(), :minute) >= 29
+      assert Jobs.queued_count_by_fleet("fleet-a") == 0
+    end
+
+    # A repository a personal GitHub account owns can never get a runner: the
+    # App lacks `administration: write`. Parked, the job was retried every 30
+    # minutes until GitHub cancelled it a day later.
+    test "finishes a job whose repository is not owned by a GitHub organization as refused instead of parking it" do
+      failed_account = account_fixture()
+      eligible_account = account_fixture()
+      failed_candidate = candidate_with_label(failed_account, "tuist-default", workflow_job_id: 90_141)
+      eligible_candidate = candidate_with_label(eligible_account, "tuist-default", workflow_job_id: 90_142)
+      :ok = WorkflowJobs.upsert_queued(failed_candidate)
+
+      handler_id = make_ref()
+      on_exit(fn -> :telemetry.detach(handler_id) end)
+      test_pid = self()
+
+      :ok =
+        :telemetry.attach(
+          handler_id,
+          Telemetry.event_name_dispatch_refused(),
+          fn _name, measurements, metadata, _ -> send(test_pid, {:refused, measurements, metadata}) end,
+          nil
+        )
+
+      stub_mint_failure_then_success(
+        failed_account,
+        failed_candidate,
+        eligible_account,
+        eligible_candidate,
+        {:error, {:repository_administration_permission_required, 403, %{"message" => "Forbidden"}}},
+        :account
+      )
+
+      assert {:ok, %{workflow_job_id: 90_142}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+
+      assert_receive {:refused, %{count: 1}, %{provider: "github", reason: "repository_not_org_owned"}}
+      refute_received {:refused, _, %{reason: "account_mint_failed"}}
+
+      assert %WorkflowJob{status: "completed", conclusion: "refused", dispatch_held_until: nil} =
+               Repo.get!(WorkflowJob, 90_141)
+    end
+
+    test "does not claim a job for an account whose free allowance ran out after it was queued" do
+      # The allowance is also checked when a job is queued, but a free account
+      # can queue far more than it may run while its minutes are unspent.
+      exhausted_account = account_fixture()
+      candidate = candidate_with_label(exhausted_account, "tuist-default", workflow_job_id: 90_121)
+      exhausted_account_id = exhausted_account.id
+
+      stub(Allowance, :exhausted?, fn %{id: id} -> id == exhausted_account_id end)
+
+      stub(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+        {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+      end)
+
+      stub(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      stub(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+
+      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
+
+      expect(Jobs, :pick_queued_top_k, fn "fleet-a", excluded_account_ids, [], [], _k ->
+        assert excluded_account_ids == [exhausted_account_id]
+        {:error, :empty}
+      end)
+
+      reject(&Claims.attempt/6)
+
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
 
     test "skips only the repository whose runner endpoint returns not found" do
@@ -1308,6 +1628,46 @@ defmodule Tuist.RunnersTest do
 
       assert {:ok, %{runner_name: runner_name}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
       assert String.starts_with?(runner_name, "pod-1-")
+    end
+
+    test "returns the job to the queue when the Pod is deleted between its read and the owner-label stamp" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default")
+      claimed_at = DateTime.utc_now()
+      test_pid = self()
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+        {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+      end)
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+      expect(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], [], _k -> {:ok, [candidate]} end)
+
+      expect(Claims, :attempt, fn 90_001, _account_id, "fleet-a", "pod-1", _resources, nil ->
+        {:ok, %{claimed_at: claimed_at}}
+      end)
+
+      expect(Jobs, :record_claimed, fn ^candidate, "pod-1", ^claimed_at -> :ok end)
+
+      expect(Dispatch, :pool_summary_by_name, fn "fleet-a" ->
+        {:ok, %{dispatch_label: "shape-linux-4vcpu-16gb", runner_labels: ["self-hosted", "Linux", "X64"]}}
+      end)
+
+      stub(K8sClient, :patch_pod, fn "tuist-runners", "pod-1", _patch -> {:error, :not_found} end)
+      reject(&GitHubClient.generate_jit_config/3)
+
+      expect(Claims, :release, fn 90_001, ^claimed_at ->
+        send(test_pid, :released)
+        :ok
+      end)
+
+      assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+      assert_received :released
+      refute Repo.get(PodDispatch, "pod-1")
     end
   end
 
@@ -1936,6 +2296,45 @@ defmodule Tuist.RunnersTest do
       assert %{queued: ^headroom, withheld: 2} = Runners.scaling_signals_for_fleet(fleet)
     end
 
+    test "reports an image pool's queued jobs per image, oldest image first" do
+      account = account_fixture()
+      stub(Tuist.Environment, :runner_linux_image_pools?, fn -> true end)
+
+      stub(Catalog, :shapes, fn
+        :linux -> [%{vcpus: 4, memory_gb: 16, key: "4vcpu-16gb", default?: true, pool_dispatch_label: ""}]
+        :macos -> []
+      end)
+
+      fleet = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb-images"
+      assert Catalog.image_pool?(fleet)
+      start = DateTime.add(DateTime.utc_now(), -600, :second)
+
+      for {image, i} <- Enum.with_index(["img-b", "img-a", "img-b"]) do
+        :ok =
+          Jobs.enqueue(%{
+            workflow_job_id: 93_000 + i,
+            account_id: account.id,
+            fleet_name: fleet,
+            platform: "linux",
+            vcpus: 4,
+            memory_gb: 16,
+            repository: "acme/cli",
+            workflow_run_id: 930_000 + i,
+            run_attempt: 1,
+            workflow_name: "CI",
+            job_name: "build",
+            head_branch: "main",
+            head_sha: "deadbeef",
+            requested_dispatch_label: "",
+            runner_image: image,
+            enqueued_at: DateTime.add(start, i, :second)
+          })
+      end
+
+      assert %{queued: 3, images: [%{image: "img-b", queued: 2}, %{image: "img-a", queued: 1}]} =
+               Runners.scaling_signals_for_fleet(fleet)
+    end
+
     # Warm runners past what the pool's accounts can claim hold seats that
     # other pools' bursts need: on 2026-11-18 internal-only pools at their
     # account's limit outranked 27.1 and its customer fan-outs booted cold.
@@ -2031,42 +2430,77 @@ defmodule Tuist.RunnersTest do
       assert %{queued: 1, withheld: 0} = Runners.scaling_signals_for_fleet(fleet)
     end
 
-    # A warm sandbox pool runs no job, so without its shape's creates it
-    # reported no use and the controller gave its slot to idle CI runners.
-    test "reports a warm macOS sandbox pool's use from the creates of its shape" do
-      account = account_fixture()
+    # A warm sandbox pool runs no job, so its use is the template boots of its
+    # image and shape, which `sandbox_events` keeps after the sandbox is
+    # deleted. Each test shape is unique: the events table is shared.
+    test "learns a warm macOS sandbox pool's floor from the boots of its image and shape" do
+      gb = 1_000 + System.unique_integer([:positive])
+      bundle = "bundle-t#{System.unique_integer([:positive])}"
+      pool = "tuist-tuist-runner-pool-macos-sandbox-warm-#{gb}gb"
+      bundle_pool = "tuist-tuist-runner-pool-macos-sandbox-warm-#{bundle}-#{gb}gb"
       now = DateTime.utc_now()
 
-      created = fn platform, memory_mb, minutes_ago ->
-        sandbox_fixture(
-          account: account,
-          platform: platform,
+      stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
+
+      stub(Tuist.Environment, :macos_sandbox_bundles, fn ->
+        [
+          %{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.6"], flagged: false},
+          %{name: bundle, os_version: "macos-27", xcode_versions: ["27.2"], flagged: false}
+        ]
+      end)
+
+      started = fn template, boot_source, gb, seconds_ago ->
+        %{
+          id: UUIDv7.generate(),
+          account_id: 1,
+          sandbox_id: Ecto.UUID.generate(),
+          event: "started",
+          source: "api",
           vcpus: 8,
-          memory_mb: memory_mb,
-          inserted_at: DateTime.add(now, -minutes_ago, :minute)
-        )
+          memory_mb: gb * 1024,
+          workspace_gb: 30,
+          boot_source: boot_source,
+          duration_ms: 0,
+          wait_ms: 0,
+          guaranteed_cpu_milli: 0,
+          error_message: "",
+          node_name: "",
+          template: template,
+          platform: "darwin",
+          inserted_at: now |> DateTime.add(-seconds_ago, :second) |> DateTime.to_naive()
+        }
       end
 
-      created.(:darwin, 8192, 10)
-      created.(:darwin, 8192, 3 * 60)
-      created.(:darwin, 16_384, 2 * 60)
-      # Linux has an 8 x 16384 shape too, and must not count.
-      created.(:linux, 16_384, 5)
-      created.(:darwin, 24_576, 2 * 24 * 60)
+      Tuist.Sandboxes.SandboxEvent.Buffer.insert_all([
+        # The default image: a burst of three 2 h ago (`macos`, the default
+        # Xcode's bundle, and an event from before templates were recorded),
+        # then a warm claim 10 minutes ago.
+        started.("macos", "template", gb, 7_200),
+        started.("macos-bundle-26-xcode-26-6", "template", gb, 7_190),
+        started.("", "template", gb, 7_180),
+        started.("macos", "warm", gb, 600),
+        # Another image's boot counts only toward its own pool.
+        started.("macos-#{bundle}-xcode-27-2", "template", gb, 3 * 3_600),
+        # Snapshot boots never claim a warm VM, and Linux is not a Mac.
+        started.("macos", "disk_snapshot", gb, 300),
+        %{started.("macos", "template", gb, 300) | platform: "linux"},
+        # The last boot of this shape is older than a day.
+        started.("macos", "template", gb + 1, 2 * 86_400)
+      ])
 
-      assert %{hours_with_jobs: 2, cold_jobs: 2, p95_concurrent_last_hour: 1, queued: 0} =
-               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm")
+      # Bursts of 1, 2, 3 and 1: the 90th percentile is 3.
+      assert %{learned_warm_floor: 3, hours_with_jobs: 2, cold_jobs: 4, p95_concurrent_last_hour: 1, queued: 0} =
+               Runners.scaling_signals_for_fleet(pool)
 
-      assert %{hours_with_jobs: 1, cold_jobs: 1, p95_concurrent_last_hour: 0} =
-               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-16gb")
+      assert %{learned_warm_floor: 1, hours_with_jobs: 1, cold_jobs: 1, p95_concurrent_last_hour: 0} =
+               Runners.scaling_signals_for_fleet(bundle_pool)
 
-      # Its last create is older than a day, so it is not in use at all.
-      assert %{hours_with_jobs: 0, cold_jobs: 0, p95_concurrent_last_hour: 0} =
-               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-24gb")
+      assert %{learned_warm_floor: 0, hours_with_jobs: 0, cold_jobs: 0, p95_concurrent_last_hour: 0} =
+               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-#{gb + 1}gb")
     end
 
     # A custom volume an earlier `CI / build` job of acme/cli attached.
-    defp used_volume(account) do
+    defp used_volume(account, opts \\ []) do
       stub(KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)
 
       volume =
@@ -2086,7 +2520,7 @@ defmodule Tuist.RunnersTest do
         workflow_job_id: workflow_job_id,
         workflow_run_id: 1,
         account_id: account.id,
-        fleet_name: "test",
+        fleet_name: Keyword.get(opts, :fleet, "test"),
         status: "completed",
         repository: "acme/cli",
         workflow_name: "CI",
@@ -2101,7 +2535,7 @@ defmodule Tuist.RunnersTest do
         workflow_run_id: 1,
         pod_name: "pod",
         pod_uid: "pod-#{workflow_job_id}",
-        node_name: "mac-01",
+        node_name: Keyword.get(opts, :node, "mac-01"),
         can_publish: true,
         inserted_at: DateTime.utc_now(:second)
       })
@@ -2131,6 +2565,35 @@ defmodule Tuist.RunnersTest do
       queue_job(account, 91_701, fleet, resources)
 
       assert %{preferred_nodes: ["mac-01"]} = Runners.scaling_signals_for_fleet(fleet)
+    end
+
+    test "places warm spares from recent served demand, but never alongside queued preferences" do
+      fleet = "macos-signal-recent-volumes"
+      account = account_fixture()
+      recent = used_volume(account, fleet: fleet)
+      queued_account = account_fixture()
+      queued_volume = used_volume(queued_account, node: "mac-02")
+      label = fn volume -> "tuist.dev/cache-volume-" <> String.slice(CacheVolumes.scope(volume), 0, 48) end
+
+      stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => "rack"}}} end)
+
+      stub(K8sClient, :list_nodes, fn "tuist.dev/fleet=rack" ->
+        {:ok,
+         %{
+           "items" => [
+             %{"metadata" => %{"name" => "mac-01", "labels" => %{label.(recent) => "true"}}},
+             %{"metadata" => %{"name" => "mac-02", "labels" => %{label.(queued_volume) => "true"}}}
+           ]
+         }}
+      end)
+
+      assert %{queued: 0, preferred_nodes: [], recent_preferred_nodes: ["mac-01"]} =
+               Runners.scaling_signals_for_fleet(fleet)
+
+      {:ok, resources} = Catalog.resources_for_fleet(fleet)
+      queue_job(queued_account, 91_703, fleet, resources)
+
+      assert %{preferred_nodes: ["mac-02"], recent_preferred_nodes: []} = Runners.scaling_signals_for_fleet(fleet)
     end
 
     test "prefers no Node for a Linux fleet, whose Pods are placed ahead of demand" do
@@ -2233,6 +2696,80 @@ defmodule Tuist.RunnersTest do
       assert credential.report_token == "report-token"
     end
 
+    defp stub_api_dispatch(account, candidate) do
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+        {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+      end)
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+      stub(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], _excluded, _k -> {:ok, [candidate]} end)
+
+      stub(Claims, :attempt, fn _job_id, _account_id, "fleet-a", "pod-1", _resources, nil ->
+        {:ok, %{claimed_at: DateTime.utc_now()}}
+      end)
+
+      stub(Jobs, :record_claimed, fn ^candidate, "pod-1", _claimed_at -> :ok end)
+
+      stub(Dispatch, :pool_summary_by_name, fn "fleet-a" ->
+        {:ok, %{dispatch_label: "tuist-linux", runner_labels: ["self-hosted", "Linux", "X64"]}}
+      end)
+
+      stub(K8sClient, :patch_pod, fn _ns, _pod, _patch -> {:ok, %{}} end)
+
+      expect(APIJobs, :mint_acquisition, fn account_id, job_id ->
+        assert account_id == account.id
+        assert job_id == candidate.workflow_job_id
+        {:ok, %{"script" => "make test", "secrets" => %{"TOKEN" => "secret"}}}
+      end)
+
+      stub(APIJobs, :dispatch_started, fn _job_id -> :ok end)
+      stub(Claims, :record_execution, fn _runner_name, _job_id, _account_id -> :matched end)
+    end
+
+    test "clears an API job's payload once its dispatch commits" do
+      %{account: account} = organization_fixture(preload: [:account])
+      candidate = %{buildkite_candidate(account) | provider: "api", platform: "linux"}
+      stub_api_dispatch(account, candidate)
+      stub(Claims, :mark_running, fn _job_id, _runner_name, _claimed_at -> :ok end)
+      stub(Jobs, :record_running, fn _job_id, _runner_name -> :ok end)
+
+      expect(APIJobs, :purge_payload, fn job_id ->
+        assert job_id == candidate.workflow_job_id
+        :ok
+      end)
+
+      assert {:ok, %{credential: %{kind: :api}}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "does not discard dispatched secrets before the rollout gate is enabled" do
+      stub(FeatureFlags, :runner_payload_minimization_enabled?, fn -> false end)
+      %{account: account} = organization_fixture(preload: [:account])
+      candidate = %{buildkite_candidate(account) | provider: "api", platform: "linux"}
+      stub_api_dispatch(account, candidate)
+      stub(Claims, :mark_running, fn _job_id, _runner_name, _claimed_at -> :ok end)
+      stub(Jobs, :record_running, fn _job_id, _runner_name -> :ok end)
+      reject(&APIJobs.purge_payload/1)
+      reject(&GitLab.strip_dispatched_payload/1)
+
+      assert {:ok, %{credential: %{kind: :api}}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "keeps an API job's payload when its dispatch fails before committing, so the retry can mint it" do
+      %{account: account} = organization_fixture(preload: [:account])
+      candidate = %{buildkite_candidate(account) | provider: "api", platform: "linux"}
+      stub_api_dispatch(account, candidate)
+      stub(Claims, :mark_running, fn _job_id, _runner_name, _claimed_at -> :ok end)
+      stub(Jobs, :record_running, fn _job_id, _runner_name -> raise "ClickHouse unavailable" end)
+      stub(Claims, :release, fn _job_id, _claimed_at -> :ok end)
+      reject(&APIJobs.purge_payload/1)
+
+      assert {:error, _} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
     test "dispatches the exact GitLab assignment with an execution binding and no cache grant" do
       %{account: account} = organization_fixture(preload: [:account])
       candidate = %{buildkite_candidate(account) | provider: "gitlab"}
@@ -2286,6 +2823,13 @@ defmodule Tuist.RunnersTest do
         assert job_id == candidate.workflow_job_id
         assert account_id == account.id
         :matched
+      end)
+
+      # Only once the dispatch committed: an earlier failure requeues the job,
+      # and the next dispatch mints from the full payload.
+      expect(GitLab, :strip_dispatched_payload, fn job_id ->
+        assert job_id == candidate.workflow_job_id
+        :ok
       end)
 
       assert {:ok, %{credential: credential, cache_signing_grant: nil}} =

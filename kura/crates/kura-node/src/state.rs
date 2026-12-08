@@ -21,7 +21,7 @@ use crate::{
     bazel_test_artifacts::BazelTestArtifactDelivery,
     config::Config,
     io::IoController,
-    memory::MemoryController,
+    memory::{FloorDemandSnapshot, MemoryController},
     metrics::Metrics,
     peer_tls::PeerClientFactory,
     runtime::{DataDirLock, HttpTrafficClass, InflightGuard, RuntimeState, TrafficState},
@@ -409,6 +409,10 @@ pub struct RolloutStatusReport {
     pub http_inflight: usize,
     pub grpc_inflight: usize,
     pub memory_pressure_state: i64,
+    /// The floor-derived transient pool and the foreground demand on it, which
+    /// the orchestrator sizes the floor from.
+    pub floor_pool_capacity_bytes: u64,
+    pub floor_demand: FloorDemandSnapshot,
     pub fd_timeout_count: u64,
     pub peer_connection_failure_count: u64,
     pub ring_fingerprint: String,
@@ -758,13 +762,7 @@ impl AppState {
                 self.config.backfill_ready_ring_percent
             ));
         }
-        let awaiting_exit_resume = self.runtime.authority.awaiting_exit_resume();
-        if awaiting_exit_resume {
-            reasons.push("unclean primary volume awaiting its exit resume".to_string());
-        }
-
-        let ready =
-            writer_lock_owned && !draining && self.runtime.is_serving() && !awaiting_exit_resume;
+        let ready = writer_lock_owned && !draining && self.runtime.is_serving();
         ReadinessReport {
             generation: snapshot.generation,
             ready,
@@ -785,10 +783,7 @@ impl AppState {
         let snapshot = self.readiness_snapshot().await;
         let draining = self.runtime.is_draining();
         let writer_lock_owned = self.runtime.writer_lock_owned();
-        let ready = writer_lock_owned
-            && !draining
-            && self.runtime.is_serving()
-            && !self.runtime.authority.awaiting_exit_resume();
+        let ready = writer_lock_owned && !draining && self.runtime.is_serving();
         let metrics = self.metrics.rollout_metrics_snapshot();
 
         let mut ring: Vec<String> = snapshot.known_peers.clone();
@@ -807,6 +802,8 @@ impl AppState {
             http_inflight: self.runtime.http_inflight(),
             grpc_inflight: self.runtime.grpc_inflight(),
             memory_pressure_state: self.memory.pressure().as_i64(),
+            floor_pool_capacity_bytes: self.memory.transient_capacity_bytes(),
+            floor_demand: self.memory.floor_demand(),
             fd_timeout_count: metrics.fd_timeout_count,
             peer_connection_failure_count: metrics.peer_connection_failure_count,
             backfill,

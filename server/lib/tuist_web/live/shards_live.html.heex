@@ -33,13 +33,6 @@
     >
       <:actions>
         <.button
-          label={dgettext("dashboard_tests", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel", detail: %{id: "shards-date-range-picker"})
-          }
-        />
-        <.button
           label={dgettext("dashboard_tests", "Apply")}
           phx-click={
             JS.dispatch("phx:date-picker-apply", detail: %{id: "shards-date-range-picker"})
@@ -544,12 +537,17 @@
         <.filter_dropdown
           id="sharded-runs-filter-dropdown"
           label={dgettext("dashboard_tests", "Filter")}
+          all_used_label={dgettext("dashboard_tests", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_tests", "Clear filters")}
+        />
       </div>
       <div :if={not Enum.empty?(@sharded_runs)} data-part="sharded-runs-table">
         <.table
@@ -557,8 +555,11 @@
           rows={@sharded_runs}
           row_navigate={
             fn test_run ->
-              url(
-                ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{test_run.id}"
+              TestRunLive.href(
+                @selected_project.account,
+                @selected_project,
+                test_run.id,
+                @current_path_and_query
               )
             end
           }

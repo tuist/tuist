@@ -18,6 +18,7 @@ on:
       - .github/workflows/sandbox-image.yml
       - .github/scripts/sandbox-image-*.sh
       - .github/scripts/sandbox-live-image-tag.sh
+      - .github/scripts/sandbox-rootfs-source.sh
       - .github/scripts/sandboxd-image-version.sh
       - .github/workflows/sandboxd-image.yml
       - .github/scripts/sandbox-deployment.test.mjs
@@ -196,6 +197,15 @@ jobs:
       - name: Exercise guest
         if: steps.existing.outputs.exists != 'true'
         run: bash .github/scripts/sandbox-image-check-guest.sh sandbox-guest:test
+      # sbx-imagebuild turns the guest into rootfs.ext4 without running it
+      # ("Image builder" in infra/sandbox-image/AGENTS.md); the Dockerfile's
+      # final stage packs its output with the kernel and installer.
+      - name: Build template rootfs
+        if: steps.existing.outputs.exists != 'true'
+        run: |
+          set -euo pipefail
+          ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
+            bash infra/sandbox-image/scripts/imagebuild.sh default guest "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-default"
       - uses: docker/build-push-action@v6
         if: steps.existing.outputs.exists != 'true'
         with:
@@ -203,7 +213,61 @@ jobs:
           file: infra/sandbox-image/Dockerfile
           platforms: linux/amd64
           push: true
+          build-contexts: imagebuild-template=${{ runner.temp }}/template-default
+          build-args: TEMPLATE_SOURCE=imagebuild-template
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}
+      # The CI-parity template: the Linux runner image pinned in
+      # ci-guest-image, through the shared guest contract, which
+      # sbx-imagebuild applies without running the image. The pin is part of
+      # the template's source, so bumping it publishes a new tag; a published
+      # tag never changes, since nodes keep a tag they already installed.
+      - name: Reuse published ci template
+        id: existing-ci
+        env:
+          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-ci")
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          echo "guest_image=$(tr -d '[:space:]' < infra/sandbox-image/ci-guest-image)" >> "$GITHUB_OUTPUT"
+      - name: Build ci template rootfs
+        if: steps.existing-ci.outputs.exists != 'true'
+        env:
+          GUEST_IMAGE: ${{ steps.existing-ci.outputs.guest_image }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/template-default"
+          ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
+            bash infra/sandbox-image/scripts/imagebuild.sh ci "$GUEST_IMAGE" "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-ci"
+      - name: Publish ci template
+        if: steps.existing-ci.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-ci
+          build-contexts: imagebuild-template=${{ runner.temp }}/template-ci
+          build-args: TEMPLATE_SOURCE=imagebuild-template
+      - name: Reuse published account image builder
+        id: existing-imagebuild
+        env:
+          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-imagebuild")
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+      - name: Publish account image builder
+        if: steps.existing-imagebuild.outputs.exists != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          target: imagebuild
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-imagebuild
       - name: Reuse published execution gateway
         id: existing-gateway
         env:

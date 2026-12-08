@@ -120,6 +120,11 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
     end
   end
 
+  @doc "Lists every KuraInstance in the cluster that serves `region`, whichever region it belongs to."
+  def list_instances(%Regions{} = region) do
+    Client.list_kura_instances(@namespace, Keyword.put(kubernetes_client_opts(region), :timeout, 5_000))
+  end
+
   @doc "Synchronize only stable DNS intent, independently of image rollouts and archival."
   def sync_stable_endpoint(%Server{} = server, region, claimed \\ nil) do
     name = server.provisioner_node_ref
@@ -400,7 +405,9 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
       self_hosted_peers(account, region, entitlements),
       entitlements,
       effective_egress(account, region, entitlements)
-    ) <> endpoint_identity_revision(account) <> serving_revision(account) <> storage_revision(region, account)
+    ) <>
+      endpoint_identity_revision(account) <>
+      storage_revision(region, account) <> host_spread_revision(region, account)
   end
 
   @doc "The base manifest revision, independent of dynamic per-account inputs."
@@ -451,8 +458,8 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
     revision =
       manifest_revision_string(region, claim, external_peers, entitlements, egress) <>
         endpoint_identity_revision(account) <>
-        serving_revision(account) <>
-        storage_revision(region, account)
+        storage_revision(region, account) <>
+        host_spread_revision(region, account)
 
     annotations = %{@manifest_revision_annotation => revision}
 
@@ -474,7 +481,6 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
         %{
           "accountHandle" => account_handle,
           "tenantID" => account_handle,
-          "servingMode" => if(FeatureFlags.kura_positive_fence_enabled?(account), do: "PositiveFenceV1"),
           "region" => region.id,
           "image" => "ghcr.io/tuist/kura:#{image_tag}",
           # Only the steady-state (`:none`) server publishes the account's
@@ -505,6 +511,7 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
           "egressGuaranteedMbps" => egress.floor_mbps,
           "memoryFloorMib" => entitlements.memory && entitlements.memory.floor_mib,
           "memoryCeilingMib" => entitlements.memory && entitlements.memory.ceiling_mib,
+          "memoryFloorMaxMib" => entitlements.memory_floor_max_mib,
           "cpuCeilingMilli" => entitlements.cpu_ceiling_milli,
           "memoryCeilingBinPacked" => Regions.memory_ceiling_bin_packed?(region),
           "storageClassName" => storage_class(region, account),
@@ -512,6 +519,7 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
           "storageSize" => claim,
           "replicas" => replicas(region),
           "nodeSelector" => instance_node_selector(region, server),
+          "replicaSpreadTopologyKey" => Regions.replica_spread_topology_key(region, account),
           "tolerations" => tolerations(region),
           "extraEnv" => auth_env(region, claim, entitlements)
         }
@@ -540,8 +548,11 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
     if hosts == [], do: nil, else: hosts
   end
 
-  defp serving_revision(account) do
-    if FeatureFlags.kura_positive_fence_enabled?(account), do: "+positive-fence-v1", else: ""
+  # Empty unless the flag alone spreads the account, so a region that spreads
+  # on its own (its `+spread` suffix) and every unflagged account keep their
+  # revision.
+  defp host_spread_revision(region, account) do
+    if Regions.host_spread?(region, account), do: "+host-spread", else: ""
   end
 
   defp endpoint_identity_revision(account) do
@@ -572,22 +583,23 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
 
   defp private_host(_handle, _region), do: nil
 
-  # A rack site's node is published on every other available site's gateway,
-  # so a job at that site whose own node is missing or not serving can read
-  # this one through its local gateway (`Tuist.Kura.runner_cache_endpoint_url/3`).
-  # Only the site gateway's own fields come from the other region; the host and
-  # the limits are this region's, because they describe traffic leaving it.
+  # A rack site's node is published on another site's gateway, so a job at
+  # that site reads it through its local gateway
+  # (`Tuist.Kura.runner_cache_endpoint_url/3`): every site the region declares
+  # an entrance for, or else every other available rack site
+  # (`Regions.entrance_sites/1`). Only the site gateway's own fields come from
+  # the entrance site; the host and the limits are this region's, because they
+  # describe traffic leaving it.
   defp gateway_entrances(handle, %Regions{provisioner_config: %{entrance_host_template: template} = config} = region)
        when is_binary(template) do
     entrances =
-      for other <- entrance_sites(region) do
+      for entrance <- Regions.entrance_sites(region) do
         %{
-          "site" => Regions.site(other),
-          "host" =>
-            template |> String.replace("{site}", Regions.site(other)) |> interpolate_host(dns_handle(handle), config),
-          "ingressClassName" => other.provisioner_config[:ingress_class_name],
-          "clientCIDRs" => other.provisioner_config[:client_cidrs],
-          "nodeSelector" => node_selector(other),
+          "site" => entrance.site,
+          "host" => template |> String.replace("{site}", entrance.site) |> interpolate_host(dns_handle(handle), config),
+          "ingressClassName" => entrance.ingress_class_name,
+          "clientCIDRs" => entrance.client_cidrs,
+          "nodeSelector" => entrance.node_selector,
           "rateLimitKBps" => config[:entrance_rate_limit_kbps],
           "connectionLimit" => config[:entrance_connection_limit]
         }
@@ -600,19 +612,17 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
 
   defp gateway_entrances(_handle, _region), do: nil
 
-  defp entrance_sites(%Regions{} = region) do
-    site = Regions.site(region)
+  # Keyed on the spread and the node selector it spans, and empty for a
+  # co-located region, so the site regions that keep their own pool keep
+  # their revision.
+  defp spread_revision_suffix(region) do
+    case Regions.replica_spread_topology_key(region) do
+      nil ->
+        ""
 
-    if is_binary(site) do
-      Regions.available()
-      |> Enum.filter(fn other ->
-        Regions.private?(other) and Regions.observed_private_endpoint?(other) and
-          Regions.site(other) not in [nil, site] and is_binary(other.provisioner_config[:ingress_class_name]) and
-          (other.provisioner_config[:client_cidrs] || []) != []
-      end)
-      |> Enum.sort_by(&Regions.site/1)
-    else
-      []
+      key ->
+        nodes = Enum.map(node_selector(region) || %{}, fn {label, value} -> "node=#{label}=#{value}" end)
+        "+spread" <> revision_digest(["key=#{key}" | nodes])
     end
   end
 
@@ -713,10 +723,21 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
       allowed_features: allowed_features,
       egress_guaranteed_mbps: egress_guaranteed_mbps,
       memory: memory,
+      memory_floor_max_mib: memory_floor_max_mib(account, memory),
       cpu_ceiling_milli: cpu_ceiling_milli,
       replication_pull: mesh_enabled?(region)
     }
   end
+
+  # Only above the plan floor, so a plan with a fixed floor sends nothing. Off
+  # by default per account: the field reaches a CRD that predates it only as a
+  # pruned unknown, and the flag is how an account opts into restarts on growth.
+  defp memory_floor_max_mib(account, %{floor_mib: floor_mib, floor_max_mib: floor_max_mib})
+       when floor_max_mib > floor_mib do
+    if FeatureFlags.kura_learned_memory_floor_enabled?(account), do: floor_max_mib
+  end
+
+  defp memory_floor_max_mib(_account, _memory), do: nil
 
   defp maybe_request_entitlement(features, true, feature), do: [feature | features]
   defp maybe_request_entitlement(features, false, _feature), do: features
@@ -756,7 +777,18 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
       cpu_revision_suffix(entitlements) <>
       memory_revision_suffix(region, entitlements) <>
       claim_revision_suffix(claim) <>
-      egress_revision_suffix(egress) <> private_endpoint_revision_suffix(region)
+      egress_revision_suffix(egress) <>
+      private_endpoint_revision_suffix(region) <> control_plane_revision_suffix(region)
+  end
+
+  # The control-plane URL reaches existing instances only through a revision
+  # change, and only the move to the internal TLS URL (server.internalTLS.kura)
+  # moves it: every region on its plaintext URL keeps its revision and rolls
+  # nothing. Moving it re-applies each instance, which the controller rolls
+  # behind its primary handoff together with the CA it then mounts.
+  defp control_plane_revision_suffix(region) do
+    tls_url = Environment.kura_tuist_tls_url()
+    if tls_url && tuist_base_url(region) == tls_url, do: "+cptls", else: ""
   end
 
   # Reapply existing private instances when replicas or their entrance changes.
@@ -774,7 +806,9 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
           Enum.map(config[:client_cidrs] || [], &"cidr=#{&1}")
 
       digest = revision_digest(inputs)
-      "+replicas#{replicas(region)}+endpoint#{digest}" <> entrances_revision_suffix(region)
+
+      "+replicas#{replicas(region)}+endpoint#{digest}" <>
+        spread_revision_suffix(region) <> entrances_revision_suffix(region)
     else
       ""
     end
@@ -830,6 +864,13 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
       case entitlements do
         %{memory: %{floor_mib: floor_mib, ceiling_mib: ceiling_mib}} -> "+mem#{floor_mib}-#{ceiling_mib}"
         _ -> ""
+      end
+
+    # Its own marker, so turning the flag on or off re-applies the instance.
+    profile =
+      case entitlements do
+        %{memory_floor_max_mib: max} when is_integer(max) -> profile <> "-max#{max}"
+        _ -> profile
       end
 
     if Regions.memory_ceiling_bin_packed?(region), do: profile <> "+binpack", else: profile

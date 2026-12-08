@@ -79,6 +79,7 @@
       "include_paths": [
         "server/**/*",
         "condukt/**/*",
+        "mldsa/**/*",
         "infra/certificate-trust/policy.json",
         "infra/certificate-trust/pem-store.sh",
         "tuist_common/**/*",
@@ -91,14 +92,6 @@
       ]
     },
     {
-      "name": "cache",
-      "tag_prefix": "cache@",
-      "tag_regex": "^cache@[0-9]+\\.[0-9]+\\.[0-9]+$",
-      "cliff_config": "cache/cliff.toml",
-      "initial_version": "0.1.0",
-      "include_paths": ["cache/**/*", "infra/certificate-trust/policy.json", "infra/certificate-trust/pem-store.sh"]
-    },
-    {
       "name": "atlas",
       "tag_prefix": "atlas@",
       "tag_regex": "^atlas@[0-9]+\\.[0-9]+\\.[0-9]+$",
@@ -107,6 +100,7 @@
       "include_paths": [
         "atlas/**/*",
         "condukt/**/*",
+        "mldsa/**/*",
         "infra/certificate-trust/policy.json",
         "infra/certificate-trust/pem-store.sh",
         "infra/helm/atlas/**/*",
@@ -283,6 +277,14 @@
       "cliff_config": "grafana-datasource/cliff.toml",
       "initial_version": "0.1.0",
       "include_paths": ["grafana-datasource/**/*"]
+    },
+    {
+      "name": "ai-sdk-sandbox",
+      "tag_prefix": "ai-sdk-sandbox@",
+      "tag_regex": "^ai-sdk-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "ai-sdk-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["ai-sdk-sandbox/**/*"]
     }
   ]
 }

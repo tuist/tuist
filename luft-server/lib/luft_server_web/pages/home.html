@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Luft · A new way to work is in the air</title>
+    <meta name="description" content="Luft means air. A shared workspace for people and AI, imagined from the ground up. An exploration by Tuist, in private preview." />
+    <meta property="og:title" content="Luft · A new way to work is in the air" />
+    <meta property="og:description" content="A shared workspace for people and AI. An exploration by Tuist." />
+    <meta property="og:image" content="https://luft.work/brand/birth-of-venus.webp" />
+    <meta name="theme-color" content="#303b32" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" type="image/png" href="/brand/favicon.png" />
+    <link rel="preload" href="/brand/birth-of-venus.webp" as="image" />
+    <style>
+      :root { color-scheme: dark; --cream: #f5edda; --sans: Arial, "Helvetica Neue", Helvetica, sans-serif; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #303b32; color: var(--cream); -webkit-font-smoothing: antialiased; }
+      a { color: inherit; text-underline-offset: 4px; }
+      a:focus-visible, summary:focus-visible, label:has(:focus-visible) { outline: 1px solid currentColor; outline-offset: 6px; }
+      .painting { position: relative; isolation: isolate; width: 100%; height: 100svh; min-height: 480px; overflow: hidden; }
+      .canvas { position: absolute; inset: 0; z-index: -2; overflow: hidden; }
+      .canvas img { width: 100%; height: 100%; object-fit: cover; object-position: center; }
+      .depth-field { position: absolute; inset: 0; z-index: -1; display: none; }
+      .depth-scene { display: none; position: absolute; inset: 0; transform: scale(1.04); pointer-events: none; }
+      .depth-scene img { position: absolute; inset: 0; }
+      .canvas::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, #132b253d, transparent 23%, transparent 65%, #132b25bd), linear-gradient(90deg, #172c2520, transparent 25%, transparent 80%, #172c2520); pointer-events: none; }
+      header { position: absolute; inset: 30px 38px auto; display: flex; align-items: center; justify-content: space-between; }
+      .wordmark { font: 900 72px/.9 var(--sans); text-decoration: none; letter-spacing: -5px; text-shadow: 0 1px 20px #142b2580; }
+      .definition { font: 700 12px var(--sans); text-shadow: 0 1px 12px #142b25; }
+      h1 { position: absolute; left: 38px; bottom: 70px; margin: 0; font: 900 clamp(28px, 3.2vw, 46px)/1.02 var(--sans); letter-spacing: -1.7px; text-shadow: 0 2px 25px #132b25; }
+      .colophon { position: absolute; left: 38px; bottom: 29px; margin: 0; font: 10px/1.5 var(--sans); color: #eee6d3c9; }
+      .controls { position: absolute; right: 38px; bottom: 29px; display: flex; align-items: end; gap: 28px; font: 11px/1.5 var(--sans); }
+      .stillness { position: relative; display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 32px; }
+      .stillness input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+      .stillness::before { content: "Ⅱ"; width: 12px; font-size: 10px; }
+      .stillness:has(:checked)::before { content: "▷"; }
+      .painting:has(#still:checked) .depth-scene { display: none; }
+      summary { list-style: none; cursor: pointer; min-height: 32px; display: flex; align-items: center; gap: 18px; }
+      summary::-webkit-details-marker { display: none; }
+      summary::after { content: "+"; font: 700 18px var(--sans); }
+      details[open] summary::after { content: "−"; }
+      .note { position: absolute; right: 0; bottom: 55px; width: 340px; max-height: calc(100svh - 155px); overflow-y: auto; padding: 30px; background: #efe8d9; color: #313d33; box-shadow: 0 12px 70px #142b2530; }
+      .note h2 { margin: 0 0 20px; font: 900 28px/1.02 var(--sans); letter-spacing: -1px; }
+      .note p { margin: 0 0 17px; font: 14px/1.5 var(--sans); }
+      .note .small { font: 10px/1.7 var(--sans); margin-bottom: 0; }
+      .note hr { border: 0; border-top: 1px solid #313d332b; margin: 23px 0; }
+      @media (max-width: 600px) {
+        header { inset: 24px 24px auto; }
+        .wordmark { font-size: 60px; letter-spacing: -4px; }
+        .definition { font-size: 11px; }
+        h1 { left: 24px; bottom: 112px; font-size: clamp(27px, 7.5vw, 34px); letter-spacing: -1px; }
+        .colophon { left: 24px; bottom: 77px; font-size: 9px; }
+        .controls { left: 24px; right: 24px; bottom: 22px; justify-content: space-between; }
+        .note { width: min(340px, calc(100vw - 48px)); padding: 25px; }
+      }
+      @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+        .painting { --depth-x: 0; --depth-y: 0; }
+        .depth-field { display: grid; grid-template: repeat(7, 1fr) / repeat(7, 1fr); }
+        .depth-scene { display: block; background: #303b32; }
+        .depth-scene img { transform: translate3d(calc(var(--depth-x) * var(--travel-x)), calc(var(--depth-y) * var(--travel-y)), 0); transition: transform 850ms cubic-bezier(.2, .75, .25, 1); will-change: transform; }
+        .landscape { --travel-x: -4px; --travel-y: -3px; }
+        .wind { --travel-x: 12px; --travel-y: 7px; }
+        .venus { --travel-x: 26px; --travel-y: 13px; }
+        .shore { --travel-x: 42px; --travel-y: 18px; }
+        .painting:has(.depth-field > :nth-child(7n + 1):hover) { --depth-x: -1; }
+        .painting:has(.depth-field > :nth-child(7n + 2):hover) { --depth-x: -.67; }
+        .painting:has(.depth-field > :nth-child(7n + 3):hover) { --depth-x: -.33; }
+        .painting:has(.depth-field > :nth-child(7n + 4):hover) { --depth-x: 0; }
+        .painting:has(.depth-field > :nth-child(7n + 5):hover) { --depth-x: .33; }
+        .painting:has(.depth-field > :nth-child(7n + 6):hover) { --depth-x: .67; }
+        .painting:has(.depth-field > :nth-child(7n + 7):hover) { --depth-x: 1; }
+        .painting:has(.depth-field > :nth-child(-n + 7):hover) { --depth-y: -1; }
+        .painting:has(.depth-field > :nth-child(n + 8):nth-child(-n + 14):hover) { --depth-y: -.67; }
+        .painting:has(.depth-field > :nth-child(n + 15):nth-child(-n + 21):hover) { --depth-y: -.33; }
+        .painting:has(.depth-field > :nth-child(n + 22):nth-child(-n + 28):hover) { --depth-y: 0; }
+        .painting:has(.depth-field > :nth-child(n + 29):nth-child(-n + 35):hover) { --depth-y: .33; }
+        .painting:has(.depth-field > :nth-child(n + 36):nth-child(-n + 42):hover) { --depth-y: .67; }
+        .painting:has(.depth-field > :nth-child(n + 43):hover) { --depth-y: 1; }
+      }
+      @media (prefers-reduced-motion: reduce), (hover: none) { .stillness { display: none; } }
+    </style>
+  </head>
+  <body>
+    <main class="painting" aria-labelledby="title">
+      <div class="canvas">
+        <img src="/brand/birth-of-venus.webp" alt="Botticelli’s The Birth of Venus: Zephyr, the west wind, blows Venus toward the shore, with roses carried through the air." width="2600" height="1633" fetchpriority="high" />
+        <div class="depth-scene" aria-hidden="true">
+          <img class="landscape" src="/brand/venus-landscape.webp" alt="" width="1583" height="993" />
+          <img class="wind" src="/brand/venus-wind.webp" alt="" width="1583" height="993" />
+          <img class="venus" src="/brand/venus-figure.webp" alt="" width="1583" height="993" />
+          <img class="shore" src="/brand/venus-shore.webp" alt="" width="1583" height="993" />
+        </div>
+      </div>
+      <div class="depth-field" aria-hidden="true">
+        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
+        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
+        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
+        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
+        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
+        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
+        <div></div><div></div><div></div><div></div><div></div><div></div><div></div>
+      </div>
+      <header><a class="wordmark" href="/" aria-label="Luft home">luft</a><span class="definition">/lʊft/ &nbsp; air.</span></header>
+      <h1 id="title">A new way to work<br />is in the air.</h1>
+      <p class="colophon">An exploration by Tuist. &nbsp; In private preview.</p>
+      <div class="controls">
+        <label class="stillness"><input id="still" type="checkbox" aria-label="Show the still painting" /><span>Stillness</span></label>
+        <details>
+          <summary>A thought on Luft</summary>
+          <div class="note">
+            <h2>A little room<br />to begin again.</h2>
+            <p>In this painting, the west wind carries a new beginning to shore.</p>
+            <p>Luft means air. We’re exploring what work could feel like with more room to think, make, and build together.</p>
+            <p>We’re building a shared workspace for people and AI agents: conversations, connected tools, and decisions made together.</p>
+            <p>Luft is <a href="https://tuist.dev">Tuist’s</a> take on how efficient organizations might operate in the future. Still taking shape.</p>
+            <hr />
+            <p class="small">A layered adaptation of <cite>The Birth of Venus</cite> · Sandro Botticelli, c. 1484–1486.<br />Public-domain original; digitally separated figures and reconstructed landscape. Stillness shows the original. <a href="https://commons.wikimedia.org/wiki/File:Sandro_Botticelli_-_La_nascita_di_Venere_-_Google_Art_Project_-_edited.jpg">View the original painting</a>.</p>
+          </div>
+        </details>
+      </div>
+    </main>
+  </body>
+</html>

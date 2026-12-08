@@ -15,27 +15,26 @@ defmodule Tuist.Shards.Storage do
   # `public_storage?` is false unless the uploading client spreads multipart parts
   # over separate connections; older CLIs multiplex every part onto one HTTP/2
   # connection to a public store and upload several times slower than to Tigris.
+  # A Mac's runner entrance is such a store too, so it takes the same gate.
   def select(project, account, grant, public_storage? \\ false) do
     with true <- routable?(project),
          false <- Account.custom_s3_storage_configured?(account) do
-      select_private(project, account, grant) || (public_storage? && select_public(account)) || ""
+      select_private(project, account, grant, public_storage?) || (public_storage? && select_public(account)) || ""
     else
       _ -> ""
     end
   end
 
-  defp select_private(project, account, grant) do
-    with true <- project.build_system in [:mix, :cargo],
-         true <- FeatureFlags.runner_shard_storage_enabled?(account),
-         {:ok, site} <- CacheGrant.linux_site(grant, account.id) do
+  defp select_private(project, account, grant, public_storage?) do
+    with true <- FeatureFlags.runner_shard_storage_enabled?(account),
+         {:ok, platform, site} <- CacheGrant.runner_site(grant, account.id),
+         true <- (platform == :macos and public_storage?) or project.build_system in [:mix, :cargo] do
       Environment.shard_storage_targets()
       |> Enum.sort_by(&elem(&1, 0))
       |> Enum.find_value(fn {id, config} ->
         with true <- is_map(config),
-             true <- Map.get(config, "access", "private") == "private" or is_binary(config["private_endpoint"]),
-             true <- config["enabled"] == true and config["private_network_ready"] == true,
-             true <- config["site"] == site,
-             {:ok, target} <- in_cluster_target(id, config),
+             true <- config["enabled"] == true and site in placement_sites(platform, config),
+             {:ok, target} <- placement_target(platform, id, config, site),
              true <- Storage.available?(target) do
           id
         else
@@ -44,6 +43,42 @@ defmodule Tuist.Shards.Storage do
       end)
     else
       _ -> nil
+    end
+  end
+
+  # A Linux runner reaches its site's store over the private network once the
+  # provider attests its routes; a Mac only through its site's gateway entrance.
+  defp placement_target(:linux, id, config, _site) do
+    if (Map.get(config, "access", "private") == "private" or is_binary(config["private_endpoint"])) and
+         config["private_network_ready"] == true,
+       do: in_cluster_target(id, config),
+       else: {:error, :shard_storage_unavailable}
+  end
+
+  defp placement_target(:macos, id, config, site), do: runner_entrance_target(id, config, site)
+
+  # A Linux runner places only at the store's own site. A Mac may also place
+  # from each site in `placement_sites`, through that site's entrance.
+  defp placement_sites(:linux, config), do: [config["site"]]
+
+  defp placement_sites(:macos, config) do
+    case config["placement_sites"] do
+      sites when is_list(sites) -> sites
+      _ -> [config["site"]]
+    end
+  end
+
+  @doc """
+  The metric tags of every private placement the configuration allows, so the
+  plans counter publishes each series at zero before its first plan.
+  """
+  def placement_tags do
+    for {id, %{"enabled" => true} = config} <- Environment.shard_storage_targets(),
+        platform <- [:linux, :macos],
+        site <- placement_sites(platform, config),
+        is_binary(site),
+        match?({:ok, _}, placement_target(platform, id, config, site)) do
+      %{store: id, platform: Atom.to_string(platform), site: site}
     end
   end
 
@@ -63,6 +98,21 @@ defmodule Tuist.Shards.Storage do
     end
   end
 
+  @doc """
+  Metric tags for a plan's store and the verified runner placing or uploading
+  it: `store` is the target ID or `default`, and `platform` and `site` are
+  `none` without a valid runner grant. All bounded by configuration.
+  """
+  def telemetry_tags(storage_target, account, grant) do
+    {platform, site} =
+      case CacheGrant.runner_site(grant, account.id) do
+        {:ok, platform, site} -> {Atom.to_string(platform), site}
+        _ -> {"none", "none"}
+      end
+
+    %{store: if(storage_target in [nil, ""], do: "default", else: storage_target), platform: platform, site: site}
+  end
+
   def resolve(%{storage_target: id}, account) when id in [nil, ""], do: {:ok, account}
 
   def resolve(%{storage_target: id}, _account) do
@@ -73,7 +123,9 @@ defmodule Tuist.Shards.Storage do
   end
 
   # Private targets still require the original site. Public targets may select
-  # a same-store private endpoint only for a verified same-site Linux runner.
+  # a same-store private endpoint only for a verified same-site Linux runner. A
+  # Mac at a site the store publishes a gateway entrance for (`runner_endpoints`)
+  # reaches it there, whichever site the plan was placed at.
   # Cleanup uses resolve/2 and remains independent of short-lived job grants.
   def resolve_for_request(%{storage_target: id} = plan, account, grant) do
     with {:ok, actor} <- resolve(plan, account) do
@@ -88,18 +140,39 @@ defmodule Tuist.Shards.Storage do
   defp resolve_target_for_request(id, config, actor, account, grant) do
     site = config["site"]
 
-    case {config["access"], CacheGrant.linux_site(grant, account.id)} do
-      {"public", {:ok, ^site}} ->
+    case {config["access"], CacheGrant.runner_site(grant, account.id)} do
+      {access, {:ok, :macos, runner_site}} ->
+        with {:error, _} <- runner_entrance_target(id, config, runner_site) do
+          if access == "public", do: {:ok, actor}, else: {:error, :shard_storage_unavailable}
+        end
+
+      {"public", {:ok, :linux, ^site}} ->
         if config["private_network_ready"] == true, do: in_cluster_target(id, config), else: {:ok, actor}
 
       {"public", _} ->
         {:ok, actor}
 
-      {_, {:ok, ^site}} ->
+      {_, {:ok, :linux, ^site}} ->
         {:ok, actor}
 
       _ ->
         {:error, :shard_storage_unavailable}
+    end
+  end
+
+  @doc """
+  The target a Mac at `site` reaches the store `id` through: the server's own
+  calls stay on the in-cluster endpoint, and the URLs the Mac follows are
+  signed for its site's entrance (`runner_endpoints`), which must be HTTPS.
+  """
+  def runner_entrance_target(id, config, site) do
+    with %{^site => endpoint} when is_binary(endpoint) <- config["runner_endpoints"],
+         {:ok, target} <- in_cluster_target(id, config),
+         {:ok, %S3Target{config: presign_config}} <-
+           s3_target(id, Map.merge(config, %{"endpoint" => endpoint, "access" => "public"})) do
+      {:ok, %{target | presign_config: presign_config}}
+    else
+      _ -> {:error, :shard_storage_unavailable}
     end
   end
 

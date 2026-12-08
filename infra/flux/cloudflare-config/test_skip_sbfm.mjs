@@ -44,8 +44,14 @@ function evaluate(source, request) {
   if (source === 'http.response.headers["x-tuist-public"][0] eq "1"') return request.publicHeader === '1';
 
   let match;
-  if ((match = source.match(/^http\.request\.uri\.path matches r"([^"]+)"$/))) {
-    return new RegExp(match[1]).test(request[field]);
+  if ((match = source.match(/^(http\.[\w.]+) matches r"([^"]+)"$/))) {
+    // Cloudflare's Rust regex takes a leading inline (?i); JavaScript needs the flag.
+    const [, name, pattern] = match;
+    const insensitive = pattern.startsWith('(?i)');
+    return new RegExp(insensitive ? pattern.slice(4) : pattern, insensitive ? 'i' : '').test(request[name] ?? '');
+  }
+  if ((match = source.match(/^http\.host contains "([^"]+)"$/))) {
+    return request['http.host'].includes(match[1]);
   }
   if ((match = source.match(/^(http\.[\w.]+) in \{(.*?)\}$/s))) {
     assert.ok(Object.hasOwn(request, match[1]));
@@ -149,7 +155,7 @@ test('federation issuer discovery and keys are readable by Anthropic', () => {
 test('marketing route shapes across locales and guide roots', () => {
   const pages = ['/blog', '/blog/2026/09/09/bazel', '/blog/2026/09/09/bazel/iframe.html',
     '/changelog', '/changelog/2026.09.05-bazel-build-insights', '/customers', '/cache', '/previews', '/pricing',
-    '/compute', '/tests', '/about', '/brand', '/download', '/newsletter', '/newsletter/issues/12', '/privacy',
+    '/compute', '/runners', '/tests', '/about', '/brand', '/download', '/newsletter', '/newsletter/issues/12', '/privacy',
     '/data-processing-addendum', '/trademark-guidelines'];
   checkPaths([...pages, '/', '/customers/acme', '/blog/rss.xml', '/blog/atom.xml',
     '/changelog/rss.xml', '/changelog/atom.xml', '/rss.xml',
@@ -169,6 +175,7 @@ test('combined rules protect deeper dashboards, auth and case-variant account pa
     '/acme/blog/builds', '/sitemaps/other/1.xml', '/users/log_in', '/auth/callback', '/ops/og-gallery',
     '/blogs/acme/builds', '/changelogs/acme/builds', '/globe', '/en', '/xx/blog/2026/09/09/bazel',
     '/blog/acme/builds', '/Blog/acme/builds', '/changelog/acme/builds', '/Changelog/acme/builds',
+    '/runners/acme/builds', '/es/runners/builds', '/Runners/acme/builds',
     '/newsletter/issues/builds', '/Newsletter/issues/builds', '/es/Customers/builds',
     '/blog/2026/09/09/bazel/builds', '/blog/2026/09/09/bazel%2Fbuilds',
     '/es/blog/2026/09/09/bazel/iframe.html/builds', '/newsletter/issues/12/builds'], either, false, methods);
@@ -183,8 +190,42 @@ test('combined rules protect deeper dashboards, auth and case-variant account pa
 });
 
 test('marketing rule permits only reads on dashboard host', () => {
-  checkPaths(['/pricing', '/newsletter'], (p, m) => exempt(marketingRule, p, m), false, writes);
+  checkPaths(['/pricing', '/newsletter', '/runners'], (p, m) => exempt(marketingRule, p, m), false, writes);
   assert.equal(exempt(marketingRule, '/pricing', 'GET', 'search.tuist.dev'), false);
+});
+
+test('marketing HTML trailing slashes are exempt and counted without opening other paths', () => {
+  const localized = ['/blog/', '/blog/2024/02/07/unveiling-tuist-4-and-tuist-cloud/',
+    '/cache/', '/runners/', '/pricing/', '/changelog/release/', '/customers/example/', '/newsletter/issues/12/'];
+  const paths = [...localized, '/compare/', '/build-systems/', '/case-studies/example/'];
+  for (const locale of locales.filter((value) => value !== 'en')) {
+    paths.push(`/${locale}/`, ...localized.map((path) => `/${locale}${path}`));
+  }
+  const protectedPaths = ['/tuist/tuist/', '/tuist/tuist/builds/', '/blog/acme/', '/Blog/',
+    '/blog/2024/02/07/example/builds/', '/blog/2024/02/07/example%2Fbuilds/',
+    '/blog//', '/cache//', '/customers/example/builds/', '/newsletter/verify/',
+    '/newsletter/issues/builds/', '/es/Customers/example/', '/xx/blog/',
+    '/users/register/', '/auth/callback/', '/globe/', '/sitemaps/projects/1.xml/',
+    '/blog/bazel/timeline.json/', '/blog/rss.xml/', '/rss.xml/',
+    '/changelog/rss.xml/', '/changelog/atom.xml/',
+    '/blog/2024/02/07/example/iframe.html/', '/es/blog/2024/02/07/example/iframe.html/'];
+  checkPaths(paths, (p, m) => exempt(marketingRule, p, m), true, methods);
+  checkPaths(paths, either, false, writes);
+  checkPaths(protectedPaths, either, false, methods);
+  for (const [index, file] of ['public-pages-rate-limit.yaml', 'verified-crawlers-rate-limit.yaml'].entries()) {
+    const counter = expression(file, 'countingExpression');
+    for (const path of paths) for (const method of methods) {
+      const request = { [field]: path, 'http.request.method': method, 'http.host': 'tuist.dev',
+        'cf.client.bot': index === 1 };
+      assert.equal(evaluate(counter, request), true, `${file}: ${method} ${path}`);
+      assert.equal(evaluate(counter, { ...request, 'cf.client.bot': index !== 1 }), false);
+      assert.equal(exempt(marketingRule, path, method, 'search.tuist.dev'), false);
+    }
+    for (const path of protectedPaths) {
+      assert.equal(evaluate(counter, { [field]: path, 'http.request.method': 'GET',
+        'http.host': 'tuist.dev', 'cf.client.bot': index === 1 }), false, `${file}: ${path}`);
+    }
+  }
 });
 
 test('Bazel timeline JSON is an exact public read route with crawler-class counters', () => {
@@ -230,7 +271,7 @@ test('both crawler classes count header-free public reads and retain existing pu
       request['http.request.method'] = method;
       assert.equal(evaluate(rule, request), true, `${file}: ${method}`);
       for (const path of ['/pricing', '/blog/2026/11/06/continuous-localization', '/es/customers/acme',
-        '/newsletter/issues/12', '/robots.txt',
+        '/newsletter/issues/12', '/robots.txt', '/runners', '/es/runners',
         '/llms-full.txt', '/marketing-markdown/missing', '/en/docs/guides/install-tuist', '/ar/docs-markdown/']) {
         request[field] = path;
         assert.equal(evaluate(counts[index], request), true, `${file}: ${method} ${path}`);
@@ -257,9 +298,88 @@ test('both crawler classes count header-free public reads and retain existing pu
   }
 });
 
+const artexRule = expression('artex-fingerprints.yaml');
+
+function artex(path, userAgent = 'Mozilla/5.0', host = 'tuist.dev', method = 'GET') {
+  return evaluate(artexRule, { [field]: path, 'http.user_agent': userAgent, 'http.host': host, 'http.request.method': method });
+}
+
+test('ARTEX rule matches the published user agents, canary paths and probe host', () => {
+  for (const userAgent of ['pentest-probe-i5938/1.0', 'Mozilla/5.0 (compatible; authorized-pentest/bitrise-readonly)',
+    'Mozilla/5.0 (compatible; authorized-pentest/tuist-readonly)', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) research-readonly',
+    'Mozilla/5.0 (research; read-only; pentest)', 'Mozilla/5.0 (compatible; authorized-security-research)',
+    'tuist-pentest-probe/1.0 (authorized read-only)', 'pentest-probe-readonly/1.0 (authorized read-only baseline)',
+    'PENTEST-PROBE-I1/1.0']) {
+    assert.equal(artex('/', userAgent), true, userAgent);
+  }
+  for (const path of ['/_i6084_probe_missing', '/_i871_probe_x', '/api/_i12345_probe_ok', '/nope-1774', '/x/nope-123/']) {
+    assert.equal(artex(path), true, path);
+  }
+  assert.equal(artex('/', 'curl/7.88.1', 'zzq-random-nonexist-9182.tuist.dev'), true);
+});
+
+test('ARTEX rule leaves ordinary, agent and census traffic alone', () => {
+  // norma/0.4 is deliberately alerted on at the origin, not challenged: other agents share it.
+  for (const userAgent of ['norma/0.4', 'curl/7.88.1', 'Go-http-client/2.0', 'python-requests/2.34.2',
+    'Fuzz Faster U Fool v2.3.0', 'git/2.39.5', 'tuist/4.120.0', 'Tuist/4.120.0 (Darwin; arm64)',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+    'EveryMCP-Probe/1.0 (+https://everymcp.ai/probe)', 'agent-world-probe/py-0.95 (research; MCP census)',
+    'alalanet-prober/1.0 (+https://alalanet.com/prober)', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)']) {
+    assert.equal(artex('/tuist/tuist', userAgent), false, userAgent);
+  }
+  for (const path of ['/api/auth/oidc/token', '/mcp', '/threads/socket/websocket', '/en/docs/guides/install-tuist',
+    '/tuist/tuist', '/tuist/i871-probe', '/i3694canary', '/tuist/tuist/previews/nope-1774x', '/blog/nope-12',
+    '/_i12_probe_x', '/marketing-markdown/cache', '/pricing']) {
+    assert.equal(artex(path), false, path);
+  }
+  assert.equal(artex('/', 'curl/7.88.1', 'search.tuist.dev'), false);
+});
+
+test('ARTEX rule is a non-skip custom rule that SBFM skips cannot bypass', () => {
+  const content = readFileSync(new URL('artex-fingerprints.yaml', import.meta.url), 'utf8');
+  assert.match(content, /^ {2}action: managed_challenge$/m);
+  assert.match(content, /^ {2}mode: read_only$/m);
+  // The skip rules must only skip SBFM, never the custom-rule phase this rule runs in.
+  for (const file of ['skip-sbfm-api-paths.yaml', 'skip-sbfm-marketing-pages.yaml']) {
+    const skip = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.match(skip, /phases:\n\s+- http_request_sbfm\n(?!\s+- )/, file);
+    assert.doesNotMatch(skip, /\b(ruleset|phase): /, file);
+  }
+  // An attacker label on a skip-exempt machine path is still matched.
+  assert.equal(exempt(apiRule, '/api/projects', 'GET'), true);
+  assert.equal(artex('/api/projects', 'pentest-probe-i5938/1.0'), true);
+});
+
 test('all expressions fit Cloudflare limits', () => {
-  for (const rule of [apiRule, marketingRule, ...['public-pages-rate-limit.yaml', 'verified-crawlers-rate-limit.yaml']
+  for (const rule of [apiRule, marketingRule, artexRule, ...['public-pages-rate-limit.yaml', 'verified-crawlers-rate-limit.yaml']
     .flatMap((file) => [expression(file), expression(file, 'countingExpression')])]) {
     assert.ok(Buffer.byteLength(rule) <= 4096);
   }
+});
+
+const sandboxRule = expression('skip-managed-waf-sandbox-commands.yaml');
+
+function sandboxExempt(path, method = 'POST') {
+  return evaluate(sandboxRule, { [field]: path, 'http.request.method': method, 'http.host': 'tuist.dev' });
+}
+
+test('sandbox command endpoints alone skip the managed WAF', () => {
+  const base = '/api/accounts/trademe/sandboxes/0193c3b2-7c1e-7a51-b2f4-1a2b3c4d5e6f';
+  for (const path of [`${base}/exec`, `${base}/commands`, `${base}/commands/0193c3b2-0000-7000-8000-000000000001/stdin`]) {
+    assert.equal(sandboxExempt(path), true, path);
+    for (const method of ['GET', 'HEAD', 'PUT', 'PATCH', 'DELETE']) assert.equal(sandboxExempt(path, method), false, `${method} ${path}`);
+  }
+  for (const path of [`${base}`, `${base}/uploads`, `${base}/pause`, `${base}/commands/x/cancel`, `${base}/commands/x/logs`,
+    `${base}/commands/x`, `${base}/exec/`, `${base}/exec/extra`, `${base}/commands/x/stdin/extra`,
+    '/api/accounts/trademe/sandboxes', '/api/accounts/trademe/sandboxes/amp-orbs/orb-1',
+    '/api/accounts/trademe/sandboxes/agent-sessions/x/messages', '/api/accounts/trademe/sandboxes//exec',
+    '/api/accounts//sandboxes/x/exec', '/api/accounts/a/b/sandboxes/x/exec', '/api/projects/a/b/sandboxes/x/exec',
+    '/trademe/sandboxes/x/exec', '/api/auth/oidc/token', '/mcp', '/webhooks/github']) {
+    assert.equal(sandboxExempt(path), false, path);
+  }
+  // The request behind Ray ID a6399f1adb3b80f2.
+  assert.equal(sandboxExempt('/api/accounts/trade-me/sandboxes/b73de404-0ddd-4a44-b29f-7f72cb74815c/commands'), true);
+  const content = readFileSync(new URL('skip-managed-waf-sandbox-commands.yaml', import.meta.url), 'utf8');
+  assert.match(content, /phases:\n\s+- http_request_firewall_managed\n(?!\s+- )/);
+  assert.ok(Buffer.byteLength(sandboxRule) <= 4096);
 });

@@ -62,9 +62,11 @@ use crate::{
     memory::{MemoryController, MemoryPressure, MmapRegion},
     mmap::{map_file_region, mapped_span_bytes},
     multipart::{error::MultipartError, part::MultipartPart, upload::MultipartUpload},
-    reapi::chunking::{canonical_blob_key, is_recipe_key, recipe_referenced_blob_keys},
+    reapi::chunking::{canonical_blob_key, is_recipe_key, recipe_key, recipe_referenced_blob_keys},
     segment::{
-        generation::SegmentGeneration, reader::SegmentReader, reference::SegmentReference,
+        generation::SegmentGeneration,
+        reader::{FileChunk, SegmentReader, read_resident},
+        reference::SegmentReference,
         state::SegmentState,
     },
     startup::RecoveryError,
@@ -95,8 +97,6 @@ const MAX_MULTIPART_PARTS: usize = 10_000;
 const MAX_MULTIPART_RECORD_BYTES: usize = 8 << 20;
 const MULTIPART_RECONCILE_DELETE_BATCH: usize = 256;
 const ACTION_CACHE_STALE_DELETE_BATCH: usize = 1_024;
-// Bytes a handover compaction copies under one segment fsync and one commit.
-const HANDOVER_COMPACTION_CHUNK_BYTES: u64 = 64 << 20;
 // Flush threshold for stale backfill-index row retirement collected across
 // one bodies request (same shape as ACTION_CACHE_STALE_DELETE_BATCH).
 pub const BACKFILL_STALE_RETIRE_BATCH: usize = 1_024;
@@ -119,10 +119,20 @@ pub const EXISTENCE_CACHE_CAPACITY: usize = 65_536;
 const EXISTENCE_CACHE_TTL: Duration = Duration::from_secs(30);
 pub const SEGMENT_COPY_BUFFER_BYTES: usize = 256 * 1024;
 const SEGMENT_POSITIONED_WRITE_SLOTS: usize = 32;
-// Two commit threads keep one long RocksDB write (a large namespace-delete
-// batch, a write stall) from queueing every other commit behind it; more would bring back the write
-// group handoffs a pool of concurrent writers pays for.
-const METADATA_COMMIT_THREADS: usize = 2;
+/// Metadata commit threads for a runtime of `runtime_workers` threads.
+///
+/// Two keep one long RocksDB write (a large namespace-delete batch, a write
+/// stall) from queueing every other commit behind it. Four commit more under
+/// concurrent writers once there are cores to run them on; with fewer they
+/// bring back the write group handoffs a pool of concurrent writers pays for.
+///
+/// The runtime's worker count stands in for those cores: it is how the node
+/// is told what CPU it has (`KURA_TOKIO_WORKER_THREADS`, or else the cores
+/// its affinity and CPU limit allow). A container with a CPU request and no
+/// limit looks like its whole host by either measure.
+fn metadata_commit_threads(runtime_workers: usize) -> usize {
+    if runtime_workers >= 8 { 4 } else { 2 }
+}
 const METADATA_COMMIT_QUEUE_DEPTH: usize = 64;
 const MULTIPART_CAPACITY_ERROR: &str = "multipart capacity exhausted";
 // The production backfill averaged thousands of reverse rows per action-cache
@@ -184,16 +194,6 @@ pub struct StorageSnapshotData {
 }
 
 pub struct Store {
-    pub handover_hold: Arc<StdMutex<Option<String>>>,
-    // Published by the blocking eviction commit while holding handover_hold.
-    // A repair walk must revisit rows checked before a later eviction.
-    pub handover_eviction_generation: Arc<AtomicU64>,
-    // A named handover sets the oldest version its source retains. Every
-    // capacity or pressure eviction of a segment that may hold a record at or
-    // after it is counted: it may have dropped data the barrier requires.
-    retained_loss_frontier_ms: AtomicU64,
-    retained_loss_evictions: AtomicU64,
-    handover_enabled: bool,
     startup_recovery: Option<Arc<crate::startup::Recovery>>,
     db: Arc<DB>,
     io: IoController,
@@ -350,6 +350,9 @@ pub struct Store {
     // Whether evicting a blob cascades to the action-cache entries referencing
     // it. Operator-controlled (see `action_cache_cascade_active`).
     action_cache_eviction_cascade_enabled: bool,
+    // Whether the cascade leaves entries written in another region to the
+    // read-time presence gate, which backfills them on demand from that region.
+    action_cache_on_demand_backfill_enabled: bool,
     // Set once the one-time startup backfill has rebuilt the blob-refs reverse
     // map from the entries already on disk. This widens cascade coverage to
     // entries that predate the reverse map; it does not gate the cascade, which
@@ -458,9 +461,6 @@ pub enum RefreshTrigger {
     ActionCache,
     /// A `FindMissingBlobs` that reported the blob present.
     FindMissing,
-    /// A named handover destination compacting a sealed segment so it can
-    /// reclaim the space the source no longer retains.
-    Handover,
 }
 
 impl RefreshTrigger {
@@ -470,7 +470,6 @@ impl RefreshTrigger {
             Self::Sibling => "sibling",
             Self::ActionCache => "action_cache",
             Self::FindMissing => "find_missing",
-            Self::Handover => "handover",
         }
     }
 
@@ -483,16 +482,7 @@ impl RefreshTrigger {
     /// Whether siblings are told about this refresh. A refresh that mirrors a
     /// sibling's is never echoed back.
     fn hints_siblings(self) -> bool {
-        !matches!(self, Self::Sibling | Self::Handover)
-    }
-
-    /// Whether this refresh may copy out of `generation`. Lifetime extension
-    /// only rescues Old data; compaction empties any sealed segment.
-    fn copies_from(self, generation: Option<SegmentGeneration>) -> bool {
-        match self {
-            Self::Handover => generation.is_some(),
-            _ => generation == Some(SegmentGeneration::Old),
-        }
+        self != Self::Sibling
     }
 }
 
@@ -537,7 +527,67 @@ pub enum ArtifactReader {
     FileRange(SegmentReader),
 }
 
+/// One chunk of an artifact on its way into a response frame: bytes already
+/// in memory, or a file range the framer reads itself.
+pub enum ArtifactChunk {
+    Owned(Vec<u8>),
+    File(FileChunk),
+}
+
+impl ArtifactChunk {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Owned(bytes) => bytes.len(),
+            Self::File(chunk) => chunk.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Appends the chunk's bytes to `dst`, reading a file range straight
+    /// into it. `dst` needs [`ArtifactChunk::len`] bytes of spare capacity
+    /// for that read to skip the intermediate copy.
+    pub fn write_into(&self, dst: &mut impl bytes::BufMut) -> std::io::Result<()> {
+        match self {
+            Self::Owned(bytes) => {
+                dst.put_slice(bytes);
+                Ok(())
+            }
+            Self::File(chunk) => chunk.read_into(dst),
+        }
+    }
+
+    pub fn into_bytes(self) -> std::io::Result<Vec<u8>> {
+        match self {
+            Self::Owned(bytes) => Ok(bytes),
+            Self::File(chunk) => {
+                let mut bytes = Vec::with_capacity(chunk.len());
+                chunk.read_into(&mut bytes)?;
+                Ok(bytes)
+            }
+        }
+    }
+}
+
 impl ArtifactReader {
+    /// The next chunk of at most `max_bytes`, or `None` at the end. Unlike
+    /// [`ArtifactReader::read_chunk_owned`], a file-backed chunk is left for
+    /// the caller to read into the buffer it is filling.
+    pub async fn next_chunk(&mut self, max_bytes: usize) -> std::io::Result<Option<ArtifactChunk>> {
+        match self {
+            Self::Inline { .. } => {
+                let bytes = self.read_chunk_owned(max_bytes).await?;
+                Ok((!bytes.is_empty()).then_some(ArtifactChunk::Owned(bytes)))
+            }
+            Self::FileRange(reader) => Ok(reader
+                .next_file_chunk(max_bytes)
+                .await?
+                .map(ArtifactChunk::File)),
+        }
+    }
+
     pub async fn read_chunk_owned(&mut self, max_bytes: usize) -> std::io::Result<Vec<u8>> {
         if max_bytes == 0 {
             return Err(std::io::Error::new(
@@ -1585,7 +1635,12 @@ impl Store {
                 .map(Duration::from_millis),
             relaxed_unsynced_segment_bytes: AtomicU64::new(0),
             commit_threads: CommitThreads::new(
-                METADATA_COMMIT_THREADS,
+                // The store opens on the runtime that will serve it. Opened
+                // outside one, it takes the smaller count.
+                metadata_commit_threads(
+                    tokio::runtime::Handle::try_current()
+                        .map_or(0, |runtime| runtime.metrics().num_workers()),
+                ),
                 METADATA_COMMIT_QUEUE_DEPTH,
             )
             .map_err(|error| format!("failed to start metadata commit threads: {error}"))?,
@@ -1608,17 +1663,13 @@ impl Store {
             promotion_queue: StdMutex::new(PromotionQueue::default()),
             promotion_notify: Notify::new(),
             action_cache_eviction_cascade_enabled: config.action_cache_eviction_cascade_enabled,
+            action_cache_on_demand_backfill_enabled: config.action_cache_on_demand_backfill_enabled,
             action_cache_blob_refs_ready: AtomicBool::new(false),
             backfill_index_built: AtomicBool::new(false),
             region: config.region.clone(),
             newest_listed_version_ms: AtomicU64::new(0),
             newest_listed_version_seeded: AtomicBool::new(false),
             sync_feed: Arc::new(sync_feed),
-            handover_hold: Arc::new(StdMutex::new(None)),
-            handover_eviction_generation: Arc::new(AtomicU64::new(0)),
-            retained_loss_frontier_ms: AtomicU64::new(u64::MAX),
-            retained_loss_evictions: AtomicU64::new(0),
-            handover_enabled: config.serving_authority.is_some(),
             sync_feed_stale_consumer: Duration::from_secs(config.sync_feed_stale_peer_secs),
             wal_writers_ahead_of_durability: Arc::new(DurabilityWriters::default()),
             wal_pending_seq: Arc::new(AtomicU64::new(0)),
@@ -2439,6 +2490,32 @@ impl Store {
         Ok(None)
     }
 
+    /// Runs `read` over an inline artifact's bytes where RocksDB holds them,
+    /// for a caller that only decodes them: [`Store::read_artifact_bytes`]
+    /// copies them into a vector first. `manifest` must be inline.
+    pub async fn read_inline_artifact_with<T>(
+        &self,
+        manifest: &ArtifactManifest,
+        read: impl FnOnce(&[u8]) -> T,
+    ) -> Result<T, String> {
+        debug_assert!(manifest.inline, "only inline artifacts live in RocksDB");
+        let value = {
+            let bytes = self
+                .db
+                .get_pinned_cf(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    manifest.artifact_id.as_bytes(),
+                )
+                .map_err(|error| format!("failed to read inline artifact bytes: {error}"))?
+                .ok_or_else(|| "inline artifact bytes are missing".to_string())?;
+            read(&bytes)
+        };
+        self.hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
+            .await?;
+        self.note_artifact_exists(&manifest.artifact_id);
+        Ok(value)
+    }
+
     pub async fn read_artifact_bytes(
         &self,
         manifest: &ArtifactManifest,
@@ -2458,11 +2535,7 @@ impl Store {
                 .segment_offset
                 .ok_or_else(|| "segment-backed manifest is missing segment offset".to_string())?;
             let handle = self.segment_handle(segment_id).await?;
-            let size = manifest.size;
-            let bytes =
-                tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), offset, size))
-                    .await
-                    .map_err(|error| format!("failed to join segment read task: {error}"))??;
+            let bytes = read_file_range(handle, offset, manifest.size).await?;
             self.hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
                 .await?;
             self.note_artifact_exists(&manifest.artifact_id);
@@ -2471,11 +2544,7 @@ impl Store {
 
         if let Some(blob_path) = &manifest.blob_path {
             let handle = self.blob_handle(blob_path).await?;
-            let size = manifest.size;
-            let bytes =
-                tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), 0, size))
-                    .await
-                    .map_err(|error| format!("failed to join blob read task: {error}"))??;
+            let bytes = read_file_range(handle, 0, manifest.size).await?;
             self.hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
                 .await?;
             self.note_artifact_exists(&manifest.artifact_id);
@@ -2515,9 +2584,10 @@ impl Store {
     }
 
     /// Reads several artifacts with at most one blocking-pool task, returning
-    /// one result per manifest in order. A small batch read otherwise pays a
-    /// blocking-pool hand-off (a futex wake of an idle thread) per blob, which
-    /// costs far more than a page-cache `pread` of a few KiB. Errors are per
+    /// one result per manifest in order. Small blobs that are in the page
+    /// cache are copied out on the calling thread; the rest share
+    /// one blocking-pool task, since a hand-off (a futex wake of an idle
+    /// thread) per blob costs far more than a `pread` of a few KiB. Errors are per
     /// manifest and not promotion-tolerant: callers retry a failed item through
     /// [`Store::read_artifact_bytes_tolerating_promotion`].
     pub async fn read_artifacts_bytes(
@@ -2542,12 +2612,19 @@ impl Store {
             } else {
                 Err("manifest does not have a readable storage location".to_string())
             };
-            match target {
-                Ok((handle, offset)) => {
+            let (handle, offset) = match target {
+                Ok(target) => target,
+                Err(error) => {
+                    results.push(Some(Err(error)));
+                    continue;
+                }
+            };
+            match read_resident(&handle, offset, manifest.size).await {
+                Some(bytes) => results.push(Some(Ok(bytes))),
+                None => {
                     results.push(None);
                     reads.push((index, handle, offset, manifest.size));
                 }
-                Err(error) => results.push(Some(Err(error))),
             }
         }
         if !reads.is_empty() {
@@ -2818,13 +2895,9 @@ impl Store {
     }
 
     /// Queues this node's copy of `artifact_id` for promotion when it holds
-    /// `version_ms` or newer in an Old segment: the counterpart of a
-    /// sibling's promotion hint.
+    /// `version_ms` or newer outside the active segment: the counterpart of a
+    /// sibling's promotion hint (see [`Store::refresh_copies_from`]).
     pub fn refresh_from_sibling_hint(&self, artifact_id: &str, version_ms: u64) {
-        let segment_state = self.segment_state_snapshot();
-        if segment_state.state.old.is_empty() {
-            return;
-        }
         let Ok(Some(manifest)) = self.manifest(artifact_id) else {
             return;
         };
@@ -2834,8 +2907,29 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return;
         };
-        if segment_state.generations.get(segment_id).copied() == Some(SegmentGeneration::Old) {
+        if self.refresh_copies_from(RefreshTrigger::Sibling, segment_id) {
             self.enqueue_promotion(artifact_id, RefreshTrigger::Sibling);
+        }
+    }
+
+    /// Whether a `trigger` refresh may copy an artifact out of `segment_id`.
+    /// Lifetime extension only rescues Old data. A sibling's hint means its
+    /// copy just became the newest; this node's copy was written at another
+    /// time and may sit in a younger band, and the sibling hints again only
+    /// once its copy is Old again, after this one would be evicted. So a hint
+    /// moves any copy outside the active segment.
+    fn refresh_copies_from(&self, trigger: RefreshTrigger, segment_id: &str) -> bool {
+        let segment_state = self.segment_state_snapshot();
+        match segment_state.generations.get(segment_id) {
+            Some(SegmentGeneration::Old) => true,
+            Some(_) => {
+                trigger == RefreshTrigger::Sibling
+                    && segment_state
+                        .state
+                        .active()
+                        .is_none_or(|active| active.segment_id != segment_id)
+            }
+            None => false,
         }
     }
 
@@ -2925,13 +3019,8 @@ impl Store {
         let pending: Vec<usize> = if self.segment_ring_is_aging() {
             (0..keys.len()).collect()
         } else {
-            (0..keys.len())
-                .filter(|&index| {
-                    let cached = self.existence_cache_contains(id(index));
-                    present[index] = cached;
-                    !cached
-                })
-                .collect()
+            self.existence_cache.contains_many(id, &mut present);
+            (0..keys.len()).filter(|&index| !present[index]).collect()
         };
 
         let manifests = self.manifests_retained_batch(pending.iter().map(|&index| id(index)))?;
@@ -2992,11 +3081,63 @@ impl Store {
             .collect()
     }
 
+    /// Batched [`Store::fetch_artifact_for_serving`] for `BatchReadBlobs`,
+    /// answering the same per key: one manifest-cache lock and one RocksDB
+    /// multi-get resolve the batch, and one segment-state snapshot queues the
+    /// promotion of every blob served from an Old segment.
+    ///
+    /// Unlike the presence scan, rows read from RocksDB are admitted to the
+    /// manifest cache, as the per-key path admits them: these are the blobs a
+    /// client is reading.
+    pub fn fetch_artifacts_for_serving(
+        &self,
+        producer: ArtifactProducer,
+        namespace_id: &str,
+        keys: &[&str],
+    ) -> Result<Vec<Option<Arc<ArtifactManifest>>>, String> {
+        let ids: Vec<[u8; 64]> = keys
+            .iter()
+            .map(|key| {
+                let mut id = [0_u8; 64];
+                artifact_storage_id_in(&mut id, producer, &self.tenant_id, namespace_id, key);
+                id
+            })
+            .collect();
+        let manifests = self.manifests_retained_batch_with(
+            ids.iter().map(artifact_id_str),
+            ManifestBatchAdmission::Admit,
+        )?;
+        let segment_state = self.segment_state_snapshot();
+        for manifest in manifests.iter().flatten() {
+            if let Some(segment_id) = manifest.segment_id.as_deref()
+                && segment_state.generations.get(segment_id) == Some(&SegmentGeneration::Old)
+            {
+                self.enqueue_promotion(&manifest.artifact_id, RefreshTrigger::Serve);
+            }
+        }
+        Ok(manifests)
+    }
+
     /// [`Store::manifest_retained`] for many ids under one manifest-cache lock
     /// and one RocksDB multi-get, without admitting the rows it reads.
     fn manifests_retained_batch<'a>(
         &self,
         artifact_ids: impl ExactSizeIterator<Item = &'a str>,
+    ) -> Result<Vec<Option<Arc<ArtifactManifest>>>, String> {
+        self.manifests_retained_batch_with(artifact_ids, ManifestBatchAdmission::Skip)
+    }
+
+    /// Resolves many manifests under one manifest-cache lock and one RocksDB
+    /// multi-get, in request order.
+    ///
+    /// Counts each id the cache could not answer as one miss, repeats of an
+    /// id included, but reads and admits a repeated id once. Nothing is
+    /// admitted when the read fails, and an admitting lookup counts nothing
+    /// either, so its caller's per-key retry does not count the batch twice.
+    fn manifests_retained_batch_with<'a>(
+        &self,
+        artifact_ids: impl ExactSizeIterator<Item = &'a str>,
+        admission: ManifestBatchAdmission,
     ) -> Result<Vec<Option<Arc<ArtifactManifest>>>, String> {
         let mut manifests = Vec::with_capacity(artifact_ids.len());
         let mut misses = Vec::new();
@@ -3013,24 +3154,79 @@ impl Store {
                 manifests.push(manifest);
             }
         }
-        let metrics = self.io.metrics();
-        metrics.record_manifest_cache_lookups("hit", (manifests.len() - misses.len()) as u64);
-        metrics.record_manifest_cache_lookups("miss", misses.len() as u64);
+        let (hits, missed) = (manifests.len() - misses.len(), misses.len());
+        let record_lookups = || {
+            let metrics = self.io.metrics();
+            metrics.record_manifest_cache_lookups("hit", hits as u64);
+            metrics.record_manifest_cache_lookups("miss", missed as u64);
+        };
         if misses.is_empty() {
+            record_lookups();
             return Ok(manifests);
         }
 
+        // Repeats of a missed id take the first occurrence's row.
+        let mut first_miss = HashMap::with_capacity_and_hasher(misses.len(), ArtifactIdBuildHasher);
+        let mut repeats = Vec::new();
+        misses.retain(
+            |&(index, artifact_id)| match first_miss.entry(artifact_id) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(index);
+                    true
+                }
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    repeats.push((index, *entry.get()));
+                    false
+                }
+            },
+        );
         let rows = self.db.batched_multi_get_cf(
             self.cf(ROCKSDB_CF_MANIFESTS),
             misses.iter().map(|(_, artifact_id)| artifact_id.as_bytes()),
             false,
         );
-        for ((index, artifact_id), row) in misses.into_iter().zip(rows) {
-            let row =
-                row.map_err(|error| format!("failed to read manifest from RocksDB: {error}"))?;
-            if let Some(bytes) = row {
-                manifests[index] = Some(Arc::new(decode_manifest_record(artifact_id, &bytes)?));
+        let mut read = Vec::new();
+        let decoded = misses.into_iter().zip(rows).try_for_each(
+            |((index, artifact_id), row)| -> Result<(), String> {
+                let row =
+                    row.map_err(|error| format!("failed to read manifest from RocksDB: {error}"))?;
+                if let Some(bytes) = row {
+                    manifests[index] = Some(Arc::new(decode_manifest_record(artifact_id, &bytes)?));
+                    read.push(index);
+                }
+                Ok(())
+            },
+        );
+        if let Err(error) = decoded {
+            // A presence scan fails as a whole, so its lookups are counted
+            // here. A serving lookup is retried per key, which counts them.
+            if admission == ManifestBatchAdmission::Skip {
+                record_lookups();
             }
+            return Err(error);
+        }
+        for (index, first) in repeats {
+            manifests[index] = manifests[first].clone();
+        }
+        record_lookups();
+        if admission == ManifestBatchAdmission::Admit && !read.is_empty() {
+            if !self.memory.allow_manifest_cache_admission() {
+                for _ in &read {
+                    self.record_manifest_cache_pressure_skip();
+                }
+                return Ok(manifests);
+            }
+            let mut cache = self
+                .manifest_cache
+                .lock()
+                .expect("manifest cache lock poisoned");
+            for index in read {
+                if let Some(manifest) = &manifests[index] {
+                    let result = cache.insert_retained(manifest.clone());
+                    self.record_manifest_cache_insert(result);
+                }
+            }
+            self.record_manifest_cache_state(&cache);
         }
         Ok(manifests)
     }
@@ -3100,9 +3296,10 @@ impl Store {
         }
     }
 
-    /// Promotes one artifact out of an Old segment, re-validating that the
-    /// manifest still exists and still lives in an Old segment (it may have
-    /// been promoted by a writer, replaced, or reclaimed since it was queued).
+    /// Promotes one artifact out of an Old segment (or, for a sibling hint,
+    /// any segment but the active one), re-validating that the manifest still
+    /// exists and still lives where `trigger` may copy from (it may have been
+    /// promoted by a writer, replaced, or reclaimed since it was queued).
     async fn promote_artifact(
         &self,
         artifact_id: &str,
@@ -3114,7 +3311,7 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return Ok(());
         };
-        if self.segment_generation(segment_id)? != Some(SegmentGeneration::Old) {
+        if !self.refresh_copies_from(trigger, segment_id) {
             return Ok(());
         }
         self.maybe_refresh_manifest(manifest, trigger)
@@ -3144,7 +3341,7 @@ impl Store {
         let Some(segment_id) = manifest.segment_id.as_deref() else {
             return Ok(Some(manifest));
         };
-        if !trigger.copies_from(self.segment_generation(segment_id)?) {
+        if !self.refresh_copies_from(trigger, segment_id) {
             return Ok(Some(manifest));
         }
 
@@ -3156,7 +3353,7 @@ impl Store {
         let Some(current_segment_id) = current.segment_id.as_deref() else {
             return Ok(Some(current));
         };
-        if !trigger.copies_from(self.segment_generation(current_segment_id)?) {
+        if !self.refresh_copies_from(trigger, current_segment_id) {
             return Ok(Some(current));
         }
         if !self.storage_exists(&current).await? {
@@ -3239,120 +3436,6 @@ impl Store {
         Ok(Some(refreshed))
     }
 
-    /// Copies `manifests`, all from sealed `segment_id`, into the active
-    /// segment for a handover compaction: the appends share one segment fsync
-    /// and the manifest moves one synced metadata commit. Like a `Handover`
-    /// refresh it hints no sibling. Returns the bytes copied and how many of
-    /// them are still in `segment_id`.
-    async fn refresh_handover_manifests(
-        &self,
-        segment_id: &str,
-        manifests: Vec<ArtifactManifest>,
-    ) -> Result<(u64, u64), String> {
-        if manifests.is_empty() {
-            return Ok((0, 0));
-        }
-        if !self.memory.allow_segment_refresh() {
-            self.io
-                .metrics()
-                .record_memory_action("segment_refresh_skipped");
-            for manifest in &manifests {
-                self.io.metrics().record_segment_refresh_skipped(
-                    manifest.producer,
-                    RefreshTrigger::Handover.as_str(),
-                );
-            }
-            return Ok((0, manifests.len() as u64));
-        }
-        let refresh_started = std::time::Instant::now();
-        let _guard = self.segment_refresh_lock.lock().await;
-        if !RefreshTrigger::Handover.copies_from(self.segment_generation(segment_id)?) {
-            return Ok((0, manifests.len() as u64));
-        }
-        let mut pins = vec![self.pin_segment(segment_id)];
-        let (mut staged, mut retired, mut durability_seq) = (Vec::new(), Vec::new(), 0);
-        for manifest in manifests {
-            let Some(current) = self.manifest(&manifest.artifact_id)? else {
-                continue;
-            };
-            if current.segment_id.as_deref() != Some(segment_id)
-                || !self.storage_exists(&current).await?
-            {
-                continue;
-            }
-            let mut reader = self.open_manifest_reader(&current).await?;
-            let (location, evicted, seq) = self
-                .append_reader_to_segment(
-                    &mut reader,
-                    current.size,
-                    None,
-                    FileCachePolicy::Adaptive,
-                    ApplyDurability::DeferredBatch,
-                )
-                .await?;
-            durability_seq = durability_seq.max(seq);
-            pins.push(location.pin.clone());
-            retired.push(evicted);
-            staged.push((current, location));
-        }
-        if !staged.is_empty() {
-            self.ensure_segment_durable(durability_seq).await?;
-        }
-        let mut batch = WriteBatch::default();
-        let mut refreshed = Vec::with_capacity(staged.len());
-        for (current, location) in staged {
-            let mut moved = current.clone();
-            moved.inline = false;
-            moved.blob_path = None;
-            moved.segment_id = Some(location.segment_id.clone());
-            moved.segment_offset = Some(location.offset);
-            batch.put_cf(
-                self.cf(ROCKSDB_CF_MANIFESTS),
-                moved.artifact_id.as_bytes(),
-                encode_manifest_record(&moved)?,
-            );
-            batch.delete_cf(
-                self.cf(ROCKSDB_CF_SEGMENT_ARTIFACTS),
-                segment_artifact_index_key(segment_id, &current.artifact_id).as_bytes(),
-            );
-            batch.put_cf(
-                self.cf(ROCKSDB_CF_SEGMENT_ARTIFACTS),
-                segment_artifact_index_key(&location.segment_id, &current.artifact_id).as_bytes(),
-                [],
-            );
-            refreshed.push(moved);
-        }
-        if !refreshed.is_empty() {
-            self.write_batch_with_segment_pins(
-                batch,
-                "refreshed manifests",
-                ApplyDurability::Sync,
-                pins,
-            )
-            .await?;
-        }
-        let mut copied = 0u64;
-        for moved in &refreshed {
-            if let Some(segment) = moved.segment_id.as_deref() {
-                self.note_segment_version(segment, manifest_version_ms(moved))
-                    .await?;
-            }
-            self.maybe_cache_manifest_copy(moved);
-            self.io.metrics().record_segment_refresh(
-                moved.producer,
-                "ok",
-                RefreshTrigger::Handover.as_str(),
-                moved.size,
-                refresh_started.elapsed(),
-            );
-            copied = copied.saturating_add(moved.size);
-        }
-        for evicted in retired {
-            self.evict_segments(evicted).await?;
-        }
-        Ok((copied, 0))
-    }
-
     /// Presence answer for the "is it there?" paths (FindMissingBlobs, write
     /// short-circuits, HEAD), which run once per digest and can be asked about
     /// thousands of blobs per request. A segment-backed blob is present while
@@ -3416,7 +3499,10 @@ impl Store {
         let _write_guard = self.artifact_write_locks[stripe].lock().await;
         let durability = self.acknowledgement_durability(spec.server_stamped);
 
-        let existing = match self.inline_apply_precheck(&artifact_id, &spec).await? {
+        let existing = match self
+            .inline_apply_precheck(&artifact_id, &spec, bytes)
+            .await?
+        {
             InlineApplyPrecheck::Ignored { outcome } => {
                 // The row that decided this may belong to a writer that has
                 // released the locks and is still waiting for its WAL flush;
@@ -3486,6 +3572,7 @@ impl Store {
         &self,
         artifact_id: &str,
         spec: &PersistArtifactSpec<'_>,
+        bytes: &[u8],
     ) -> Result<InlineApplyPrecheck, String> {
         let existing = self.manifest_from_db(artifact_id)?;
         // Widens the read-to-commit window a racing writer would have to hit.
@@ -3494,13 +3581,44 @@ impl Store {
         let version_ms = spec.precheck_version_ms();
         if let Some(existing_manifest) = &existing
             && existing_manifest.inline
-            && self.inline_bytes(artifact_id)?.is_some()
-            && (manifest_version_ms(existing_manifest) >= version_ms || version_ms == 0)
+            && let Some(existing_bytes) = self.inline_bytes(artifact_id)?
         {
-            self.note_artifact_exists(artifact_id);
-            return Ok(InlineApplyPrecheck::Ignored {
-                outcome: PersistArtifactOutcome::ignored(existing_manifest.clone(), version_ms),
-            });
+            if manifest_version_ms(existing_manifest) >= version_ms || version_ms == 0 {
+                self.note_artifact_exists(artifact_id);
+                return Ok(InlineApplyPrecheck::Ignored {
+                    outcome: PersistArtifactOutcome::ignored(existing_manifest.clone(), version_ms),
+                });
+            }
+            // A newer action result from another region loses to the local
+            // one when this node lacks a blob it references while it holds
+            // everything the local one references. Both regions rebuild the
+            // same action, so the results differ blob for blob, and the
+            // region link brings an entry without the blobs it points to:
+            // applied, it is a miss on every read until the presence gate
+            // deletes it, and it replaced a result this node could serve.
+            // The sibling link (no feed row) and client writes keep plain
+            // last-writer-wins.
+            if spec.sync_feed_row
+                && !spec.server_stamped
+                && spec.producer == ArtifactProducer::Reapi
+                && action_cache_manifest_hash(spec.key).is_some()
+                && !self.action_result_outputs_present(spec.namespace_id, bytes)?
+                && self.action_result_outputs_present(spec.namespace_id, &existing_bytes)?
+            {
+                self.note_artifact_exists(artifact_id);
+                self.io
+                    .metrics()
+                    .record_action_cache_unservable_replica_declined();
+                tracing::info!(
+                    namespace_id = spec.namespace_id,
+                    key = spec.key,
+                    origin_region = spec.origin_region,
+                    "kept the local action-cache entry: a replicated one references blobs this node lacks"
+                );
+                return Ok(InlineApplyPrecheck::Ignored {
+                    outcome: PersistArtifactOutcome::ignored(existing_manifest.clone(), version_ms),
+                });
+            }
         }
         if self.namespace_tombstone_blocks(spec.namespace_id, version_ms)? {
             return Ok(InlineApplyPrecheck::Ignored {
@@ -3508,6 +3626,34 @@ impl Store {
             });
         }
         Ok(InlineApplyPrecheck::Proceed { existing })
+    }
+
+    /// Whether this node holds a manifest for every blob an action result
+    /// references directly, a chunked blob counting by its recipe. Metadata
+    /// only, and shallower than the serve path's presence gate: tree leaves
+    /// and recipe chunks are not walked, so a `false` means a blob is surely
+    /// missing while a `true` can still be a dead entry.
+    fn action_result_outputs_present(
+        &self,
+        namespace_id: &str,
+        action_result: &[u8],
+    ) -> Result<bool, String> {
+        for key in referenced_blob_keys(action_result) {
+            if self.artifact_manifest_exists(ArtifactProducer::Reapi, namespace_id, &key)? {
+                continue;
+            }
+            let Some(raw_key) = key.strip_prefix("blob/") else {
+                continue;
+            };
+            if !self.artifact_manifest_exists(
+                ArtifactProducer::Reapi,
+                namespace_id,
+                &recipe_key(raw_key),
+            )? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Stages the manifest/bytes/index mutations of an inline apply into
@@ -4647,174 +4793,6 @@ impl Store {
         SegmentRingLimits::with_total(self.disk_pressure_segment_limit.load(Ordering::Acquire))
     }
 
-    pub async fn handover_reclaim_candidates(&self) -> Result<HashSet<String>, String> {
-        let mut recovery = self.disk_pressure_reclamation.lock().await;
-        self.finish_segment_retirement(&mut recovery, true).await?;
-        let _refresh = self.segment_refresh_lock.lock().await;
-        let _exclusive = self.segment_write_barrier.write().await;
-        let _writer = self.segment_write_lock.lock().await;
-        let snapshot = self.segment_state_snapshot();
-        Ok(snapshot
-            .generations
-            .keys()
-            .filter(|id| !self.is_active_segment(id) && !self.segment_is_pinned(id))
-            .cloned()
-            .collect())
-    }
-
-    /// Counts, from now on, capacity and pressure evictions of segments that
-    /// may hold a record at or after `frontier_ms`, the oldest version a named
-    /// handover source retains. Destination-only reclaims are never counted.
-    pub fn watch_retained_evictions(&self, frontier_ms: u64) {
-        self.retained_loss_frontier_ms
-            .store(frontier_ms, Ordering::Release);
-    }
-
-    /// Extends the watch to segments that may hold `version_ms`, before a
-    /// record that old is checked as held, so its later eviction is counted.
-    pub fn lower_retained_watch(&self, version_ms: u64) -> u64 {
-        self.retained_loss_frontier_ms
-            .fetch_min(version_ms, Ordering::AcqRel)
-            .min(version_ms)
-    }
-
-    pub fn retained_loss_evictions(&self) -> u64 {
-        self.retained_loss_evictions.load(Ordering::Acquire)
-    }
-
-    /// Bytes this store can still write before rotation or disk pressure
-    /// evicts a segment that may hold a record at or after `frontier_ms`:
-    /// free ring slots and the active segment's remainder, bounded by disk
-    /// headroom, plus the next evictees whose newest record is older.
-    pub fn handover_admissible_bytes(&self, frontier_ms: u64) -> u64 {
-        let snapshot = self.segment_state_snapshot();
-        let state = &snapshot.state;
-        let segments = state.old.len() + state.current.len() + state.new.len();
-        let free_slots = self
-            .effective_segment_ring_limits()
-            .total_segments()
-            .saturating_sub(segments) as u64;
-        let active_remainder = state.active().map_or(0, |active| {
-            MAX_SEGMENT_BYTES.saturating_sub(
-                try_path_size_bytes(&self.segment_path(&active.segment_id))
-                    .unwrap_or(MAX_SEGMENT_BYTES),
-            )
-        });
-        let mut free = free_slots
-            .saturating_mul(MAX_SEGMENT_BYTES)
-            .saturating_add(active_remainder);
-        if let Some(available) = self.available_segment_disk_bytes() {
-            free = free.min(available.saturating_sub(
-                segment_rotation_required_bytes(0).saturating_add(2 * MAX_SEGMENT_BYTES),
-            ));
-        }
-        let sealed = state.new.len().saturating_sub(1);
-        let evictable = state
-            .old
-            .iter()
-            .chain(&state.current)
-            .chain(state.new.iter().take(sealed))
-            .take_while(|segment| segment.max_version_ms.is_some_and(|max| max < frontier_ms))
-            .count() as u64;
-        free.saturating_add(evictable.saturating_mul(MAX_SEGMENT_BYTES))
-    }
-
-    // Called only after a complete named-source walk excluded every locally
-    // retained source record from this sealed segment. Rotation still uses its
-    // normal FIFO policy and unchanged capacity; this removes destination-only
-    // segments first instead of repairing the shared corpus that FIFO evicts.
-    /// Copies every artifact of sealed `segment_id` that `keep` selects into
-    /// the active segment, without hinting siblings, so a named handover can
-    /// reclaim the rest. Returns the bytes copied and the selected artifacts
-    /// still in the segment; reclaim it only when none are left.
-    pub async fn compact_handover_segment(
-        &self,
-        segment_id: &str,
-        keep: impl Fn(&str) -> bool,
-    ) -> Result<(u64, u64), String> {
-        if self.is_active_segment(segment_id) || self.segment_generation(segment_id)?.is_none() {
-            return Ok((0, u64::MAX));
-        }
-        let prefix = segment_artifact_index_prefix(segment_id);
-        let (mut copied, mut left) = (0u64, 0u64);
-        let mut cursor: Option<Vec<u8>> = None;
-        loop {
-            let page = self
-                .eviction_index_page(ROCKSDB_CF_SEGMENT_ARTIFACTS, &prefix, cursor.as_deref())
-                .await
-                .map_err(|error| error.to_string())?;
-            let Some(last) = page.last().cloned() else {
-                break;
-            };
-            cursor = Some(last);
-            let (mut chunk, mut chunk_bytes) = (Vec::new(), 0u64);
-            for index_key in page {
-                let artifact_id = std::str::from_utf8(&index_key[prefix.len()..])
-                    .map_err(|error| format!("invalid segment index key: {error}"))?;
-                if !keep(artifact_id) {
-                    continue;
-                }
-                let Some(manifest) = self.manifest(artifact_id)? else {
-                    continue;
-                };
-                if manifest.segment_id.as_deref() != Some(segment_id) {
-                    continue;
-                }
-                chunk_bytes = chunk_bytes.saturating_add(manifest.size);
-                chunk.push(manifest);
-                if chunk_bytes >= HANDOVER_COMPACTION_CHUNK_BYTES {
-                    let (moved, still) = self
-                        .refresh_handover_manifests(segment_id, std::mem::take(&mut chunk))
-                        .await?;
-                    (copied, left) = (copied.saturating_add(moved), left.saturating_add(still));
-                    chunk_bytes = 0;
-                }
-            }
-            let (moved, still) = self.refresh_handover_manifests(segment_id, chunk).await?;
-            (copied, left) = (copied.saturating_add(moved), left.saturating_add(still));
-        }
-        Ok((copied, left))
-    }
-
-    pub async fn reclaim_handover_segment(&self, segment_id: &str) -> Result<(), String> {
-        let mut recovery = self.disk_pressure_reclamation.lock().await;
-        self.finish_segment_retirement(&mut recovery, true).await?;
-        {
-            let _refresh = self.segment_refresh_lock.lock().await;
-            let _exclusive = self.segment_write_barrier.write().await;
-            let _writer = self.segment_write_lock.lock().await;
-            let snapshot = self.segment_state_snapshot();
-            let Some(segment) = snapshot
-                .state
-                .old
-                .iter()
-                .chain(&snapshot.state.current)
-                .chain(&snapshot.state.new)
-                .find(|segment| segment.segment_id == segment_id)
-                .cloned()
-            else {
-                return Ok(());
-            };
-            if self.is_active_segment(segment_id) || self.segment_is_pinned(segment_id) {
-                return Ok(());
-            }
-            let bytes = try_path_size_bytes(&self.segment_path(segment_id)).unwrap_or(0);
-            self.mutate_segment_state(|state| state.remove_segment(segment_id))
-                .await?;
-            recovery.pending = Some(PressureRetirement {
-                segment,
-                bytes,
-                available_before: self.available_segment_disk_bytes().unwrap_or(0),
-                reason: "handover",
-            });
-            // Retirement is durable. The supervised worker must finish its
-            // bounded metadata/file cleanup even if the authority deadline
-            // cancels this waiter before the last chunk commits.
-            self.disk_pressure_notify.notify_one();
-        }
-        self.finish_segment_retirement(&mut recovery, true).await
-    }
-
     // Rotation only admits allocation and wakes the worker. It must never wait
     // for reclamation while holding the writer barrier (or a promotion pin).
     fn check_segment_headroom(&self, incoming_size: u64) -> Result<(), String> {
@@ -4933,8 +4911,7 @@ impl Store {
                             );
                         }
                         // Pace retries: rotations keep notifying this worker,
-                        // and a refused retirement (a handover hold) must not
-                        // retry at write rate.
+                        // and a failed retirement must not retry at write rate.
                         drop(recovery);
                         tokio::time::sleep(Duration::from_secs(1)).await;
                         break;
@@ -5075,10 +5052,6 @@ impl Store {
             .await
             .map_err(|error| error.to_string())?;
         self.record_segment_eviction(&pending.segment, artifacts, pending.bytes, pending.reason);
-        if pending.reason == "handover" {
-            tracing::info!(segment_id=%pending.segment.segment_id, bytes=pending.bytes, artifacts,
-                "Reclaimed destination-only segment before retained repair");
-        }
         let available = self.available_segment_disk_bytes();
         if pending.reason == "disk_pressure"
             && available.is_none_or(|available| available <= pending.available_before)
@@ -5366,13 +5339,8 @@ impl Store {
         }
     }
 
-    // A planned handover refuses eviction commits, so a deferred retirement
-    // waits for the hold to clear rather than failing once per pass.
     fn adopt_deferred_capacity_retirement(&self, recovery: &mut PressureReclamation) {
-        if recovery.pending.is_some()
-            || self.handover_hold_active()
-            || self.segment_reclamation_quiesced.load(Ordering::Acquire)
-        {
+        if recovery.pending.is_some() || self.segment_reclamation_quiesced.load(Ordering::Acquire) {
             return;
         }
         recovery.pending = self
@@ -5380,14 +5348,6 @@ impl Store {
             .lock()
             .expect("deferred capacity retirements poisoned")
             .pop_front();
-    }
-
-    fn handover_hold_active(&self) -> bool {
-        self.handover_enabled
-            && self
-                .handover_hold
-                .lock()
-                .map_or(true, |hold| hold.is_some())
     }
 
     fn record_capacity_eviction(
@@ -5408,13 +5368,6 @@ impl Store {
     ) {
         let evicted_at_ms = now_ms();
         let newest_content_at_ms = segment.effective_max_version_ms();
-        if reason != "handover"
-            && segment
-                .max_version_ms
-                .is_none_or(|max| max >= self.retained_loss_frontier_ms.load(Ordering::Acquire))
-        {
-            self.retained_loss_evictions.fetch_add(1, Ordering::AcqRel);
-        }
         if reason == "capacity" {
             self.io.metrics().record_segment_shed_age(
                 evicted_at_ms.saturating_sub(newest_content_at_ms) as f64 / 1_000.0,
@@ -5967,9 +5920,6 @@ impl Store {
         // and nothing would record them again once the commit removed them.
         let removals = std::mem::take(&mut cascade.removals);
         let removal_log = Arc::clone(&self.action_cache_removals);
-        let handover_hold = self.handover_hold.clone();
-        let eviction_generation = self.handover_eviction_generation.clone();
-        let handover_enabled = self.handover_enabled;
         let pressure_write_guards: Vec<_> =
             cascade.pressure_write_guards.values().cloned().collect();
         #[cfg(test)]
@@ -5996,18 +5946,8 @@ impl Store {
                     hook();
                 }
             }
-            let hold = handover_enabled
-                .then(|| handover_hold.lock())
-                .transpose()
-                .map_err(|_| "handover hold poisoned".to_string())?;
-            if hold.as_deref().is_some_and(|hold| hold.is_some()) {
-                return Err("retained corpus frozen for planned handover".into());
-            }
             let result = db.write(batch).map_err(|error| error.to_string());
             if result.is_ok() {
-                // Keep this in the worker: a disconnected repair request can
-                // cancel its waiter while the removal still commits.
-                eviction_generation.fetch_add(1, Ordering::Release);
                 let mut log = removal_log
                     .lock()
                     .expect("action-cache removal log lock poisoned");
@@ -6147,6 +6087,14 @@ impl Store {
                 if !still_references {
                     // Stale pair from a re-publish that moved the entry off this
                     // blob; deleting the pair above is enough, leave the live entry.
+                    continue;
+                }
+                if self.backfills_on_demand(&entry_manifest) {
+                    // Another region wrote this entry and may still hold the
+                    // blob: its clients keep it alive there, never here, and
+                    // its warmer sees it present and never re-uploads. Leave
+                    // the entry for the read-time gate, which pulls the blob
+                    // back from that region or deletes the entry.
                     continue;
                 }
                 self.stage_action_cache_entry_delete(batch, &entry_manifest, &entry_bytes);
@@ -7187,8 +7135,9 @@ impl Store {
         let artifact_id = artifact_storage_id(producer, &self.tenant_id, namespace_id, key);
         {
             let _write_guard = self.artifact_write_lock_for(&artifact_id).lock().await;
-            if let InlineApplyPrecheck::Ignored { .. } =
-                self.inline_apply_precheck(&artifact_id, &spec).await?
+            if let InlineApplyPrecheck::Ignored { .. } = self
+                .inline_apply_precheck(&artifact_id, &spec, bytes)
+                .await?
             {
                 return Ok(BackfillStageOutcome::Converged);
             }
@@ -7494,7 +7443,7 @@ impl Store {
                 StagedBackfillApply::Inline(staged) => {
                     let spec = staged.spec(feed_rows);
                     match self
-                        .inline_apply_precheck(&staged.artifact_id, &spec)
+                        .inline_apply_precheck(&staged.artifact_id, &spec, &staged.bytes)
                         .await?
                     {
                         InlineApplyPrecheck::Ignored { .. } => {}
@@ -9421,6 +9370,17 @@ impl Store {
         self.action_cache_eviction_cascade_enabled
     }
 
+    /// Whether an entry another region wrote is backfilled on read instead of
+    /// cascaded with its blob. An entry with no recorded origin, or one this
+    /// region wrote, cascades as before: its writer is local.
+    fn backfills_on_demand(&self, entry: &ArtifactManifest) -> bool {
+        self.action_cache_on_demand_backfill_enabled
+            && entry
+                .origin_region
+                .as_deref()
+                .is_some_and(|origin| !origin.is_empty() && origin != self.region)
+    }
+
     /// One-time startup migration: rebuild the blob-refs reverse map from the
     /// action-cache entries already on disk, so the eviction cascade also covers
     /// entries that predate the reverse map. The cascade does not wait on this;
@@ -10162,22 +10122,6 @@ impl Store {
         Ok(rows)
     }
 
-    /// This node's forward cursor against a sibling, if it holds one.
-    pub async fn persist_handover_receipt(&self, receipt: &[u8]) -> Result<(), String> {
-        let mut batch = WriteBatch::default();
-        batch.put_cf(
-            self.cf(ROCKSDB_CF_KEY_VALUE),
-            b"handover/last-receipt",
-            receipt,
-        );
-        self.write_batch_with_durability_off_runtime(
-            batch,
-            "handover receipt",
-            ApplyDurability::Sync,
-        )
-        .await
-    }
-
     pub fn sync_cursor(&self, peer: &str) -> Result<Option<SyncPosition>, String> {
         self.db
             .get_cf(
@@ -10319,16 +10263,21 @@ impl Store {
         // Every key with version >= from sorts below prefix ++ !(from - 1),
         // i.e. below prefix ++ (!from + 1); `from == 0` wants the whole
         // keyspace.
+        let from_start = match (!from_version_ms).checked_add(1) {
+            Some(bound) => {
+                let mut key = prefix.to_vec();
+                key.extend_from_slice(&bound.to_be_bytes());
+                key
+            }
+            None => backfill_index_prefix_upper_bound(),
+        };
+        // Resume from whichever of the cursor and `from` is further along:
+        // the requester's watermark can pass its cursor (a sibling's
+        // watermark row lands between pages), and starting at the stale
+        // cursor would stop on its first row below `from` and list nothing.
         let start = match after {
-            Some(after) => after.to_vec(),
-            None => match (!from_version_ms).checked_add(1) {
-                Some(bound) => {
-                    let mut key = prefix.to_vec();
-                    key.extend_from_slice(&bound.to_be_bytes());
-                    key
-                }
-                None => backfill_index_prefix_upper_bound(),
-            },
+            Some(after) if after < from_start.as_slice() => after.to_vec(),
+            _ => from_start,
         };
         let mut read_options = ReadOptions::default();
         read_options.fill_cache(false);
@@ -10965,23 +10914,9 @@ impl Store {
         {
             observer(std::thread::current().id());
         }
-        crate::serving_authority::publish(
-            crate::serving_authority::current_permit().as_ref(),
-            || {
-                let hold = self
-                    .handover_enabled
-                    .then(|| self.handover_hold.lock())
-                    .transpose()
-                    .map_err(|_| "handover hold poisoned")?;
-                if hold.as_deref().is_some_and(|hold| hold.is_some()) && label != "handover receipt"
-                {
-                    return Err("retained corpus frozen for planned handover".into());
-                }
-                self.db
-                    .write_opt(batch, &write_options)
-                    .map_err(|error| format!("failed to write {label}: {error}"))
-            },
-        )?;
+        self.db
+            .write_opt(batch, &write_options)
+            .map_err(|error| format!("failed to write {label}: {error}"))?;
         self.sync_feed.notify_commit();
         Ok(())
     }
@@ -11061,9 +10996,6 @@ impl Store {
             .lock()
             .expect("write observer lock should not be poisoned")
             .clone();
-        let permit = crate::serving_authority::current_permit();
-        let handover_hold = self.handover_hold.clone();
-        let handover_enabled = self.handover_enabled;
         #[cfg(any(test, feature = "test-support"))]
         let commit_observer = self.write_commit_observer.lock().unwrap().clone();
         let durability_seq = self
@@ -11073,23 +11005,12 @@ impl Store {
                 if let Some(observer) = observer {
                     observer(std::thread::current().id());
                 }
-                let result = crate::serving_authority::publish(permit.as_ref(), || {
-                    let hold = handover_enabled
-                        .then(|| handover_hold.lock())
-                        .transpose()
-                        .map_err(|_| "handover hold poisoned")?;
-                    if hold.as_deref().is_some_and(|hold| hold.is_some())
-                        && label != "handover receipt"
-                    {
-                        return Err("retained corpus frozen for planned handover".into());
-                    }
-                    db.write_opt(batch, &write_options)
-                        .map(|()| {
-                            publishes_sequence
-                                .then(|| pending_seq.fetch_add(1, Ordering::AcqRel) + 1)
-                        })
-                        .map_err(|error| error.to_string())
-                });
+                let result = db
+                    .write_opt(batch, &write_options)
+                    .map(|()| {
+                        publishes_sequence.then(|| pending_seq.fetch_add(1, Ordering::AcqRel) + 1)
+                    })
+                    .map_err(|error| error.to_string());
                 // The worker owns both publication and enrollment, even if its
                 // caller is cancelled after the row becomes visible.
                 drop(pending_writer);
@@ -11936,24 +11857,8 @@ impl LinkedAccessOrder {
 
     fn touch(&mut self, key: Arc<str>, previous: Option<u64>) -> u64 {
         if let Some(id) = previous {
-            let tail = self.tail;
-            let entry = self.node_mut(id);
-            entry.key = Some(key);
-            if id == tail {
-                return id;
-            }
-            let previous = entry.previous;
-            let next = entry.next;
-            entry.previous = tail;
-            entry.next = 0;
-            if previous == 0 {
-                self.head = next;
-            } else {
-                self.node_mut(previous).next = next;
-            }
-            self.node_mut(next).previous = previous;
-            self.node_mut(self.tail).next = id;
-            self.tail = id;
+            self.node_mut(id).key = Some(key);
+            self.touch_existing(id);
             return id;
         }
         let id = self.allocate(key);
@@ -11964,6 +11869,28 @@ impl LinkedAccessOrder {
         }
         self.tail = id;
         id
+    }
+
+    /// Marks a linked node as most recently used without replacing its key,
+    /// so a cache hit neither clones nor drops the shared key.
+    fn touch_existing(&mut self, id: u64) {
+        let tail = self.tail;
+        if id == tail {
+            return;
+        }
+        let entry = self.node_mut(id);
+        let previous = entry.previous;
+        let next = entry.next;
+        entry.previous = tail;
+        entry.next = 0;
+        if previous == 0 {
+            self.head = next;
+        } else {
+            self.node_mut(previous).next = next;
+        }
+        self.node_mut(next).previous = previous;
+        self.node_mut(tail).next = id;
+        self.tail = id;
     }
 
     fn unlink(&mut self, id: u64) -> Option<Arc<str>> {
@@ -12103,7 +12030,7 @@ mod linked_access_order_tests {
 }
 
 struct ManifestCache {
-    entries: HashMap<Arc<str>, CachedManifest>,
+    entries: HashMap<Arc<str>, CachedManifest, SeededArtifactIdBuildHasher>,
     total_bytes: usize,
     access: LinkedAccessOrder,
     max_bytes: usize,
@@ -12128,8 +12055,35 @@ impl ShardedExistenceCache {
         }
     }
 
+    fn shard_index(artifact_id: &str) -> usize {
+        // The map inside a shard indexes with the low bits and tags with the
+        // top seven, so the shard takes bits from neither.
+        ((artifact_id_hash(artifact_id) >> 40) % EXISTENCE_CACHE_SHARDS as u64) as usize
+    }
+
     fn shard(&self, artifact_id: &str) -> &StdMutex<ExistenceCache> {
-        &self.shards[(stripe_hash(artifact_id) % EXISTENCE_CACHE_SHARDS as u64) as usize]
+        &self.shards[Self::shard_index(artifact_id)]
+    }
+
+    /// [`ShardedExistenceCache::contains`] for a batch: `present[index]`
+    /// receives the answer for `id(index)`. A batch spreads over every shard,
+    /// so answering it id by id moved each shard's lock between cores once per
+    /// id; this takes each shard's lock once and answers that shard's ids in
+    /// request order, which leaves every shard's recency order as it was.
+    fn contains_many<'a>(&self, id: impl Fn(usize) -> &'a str, present: &mut [bool]) {
+        let mut by_shard: Vec<(usize, usize)> = (0..present.len())
+            .map(|index| (Self::shard_index(id(index)), index))
+            .collect();
+        by_shard.sort_unstable();
+        let now = Instant::now();
+        for shard_ids in by_shard.chunk_by(|left, right| left.0 == right.0) {
+            let mut shard = self.shards[shard_ids[0].0]
+                .lock()
+                .expect("existence cache lock poisoned");
+            for &(_, index) in shard_ids {
+                present[index] = shard.contains_at(id(index), now);
+            }
+        }
     }
 
     fn contains(&self, artifact_id: &str) -> bool {
@@ -12169,10 +12123,81 @@ impl ShardedExistenceCache {
 }
 
 struct ExistenceCache {
-    entries: HashMap<Arc<str>, CachedExistence>,
-    access: AccessOrder,
+    entries: HashMap<Arc<str>, CachedExistence, ArtifactIdBuildHasher>,
+    access: LinkedAccessOrder,
     capacity: usize,
     ttl: Duration,
+}
+
+/// Hashes artifact storage ids eight bytes at a time, without a key. Every id
+/// is the hex of a SHA-256 over the producer, this node's tenant, the
+/// namespace and the key (`artifact_storage_id`), so ids spread evenly on
+/// their own and the keyed SipHash the default hasher runs over all 64 bytes
+/// cost more than the lookup it protected. A writer can still search offline
+/// for keys whose ids share a bucket; what that buys is slower lookups in one
+/// shard, whose size the cache's capacity bounds.
+#[derive(Clone, Copy, Default)]
+struct ArtifactIdBuildHasher;
+
+impl std::hash::BuildHasher for ArtifactIdBuildHasher {
+    type Hasher = ArtifactIdHasher;
+
+    fn build_hasher(&self) -> ArtifactIdHasher {
+        ArtifactIdHasher(0)
+    }
+}
+
+struct ArtifactIdHasher(u64);
+
+impl std::hash::Hasher for ArtifactIdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let word = u64::from_le_bytes(chunk.try_into().expect("chunk is eight bytes"));
+            self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+        for &byte in chunks.remainder() {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+
+    // Multiplication only carries upwards, so fold the high half down for the
+    // low bits the map indexes with.
+
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
+/// [`ArtifactIdBuildHasher`] started from a state drawn when the map is
+/// created, for the manifest cache. That cache is one map behind one lock, so
+/// keys chosen to share a bucket would slow every lookup, not one shard's;
+/// without the seed nobody can choose them ahead of time.
+#[derive(Clone, Copy)]
+struct SeededArtifactIdBuildHasher(u64);
+
+impl Default for SeededArtifactIdBuildHasher {
+    fn default() -> Self {
+        use std::hash::{BuildHasher as _, Hasher as _};
+
+        Self(std::hash::RandomState::new().build_hasher().finish())
+    }
+}
+
+impl std::hash::BuildHasher for SeededArtifactIdBuildHasher {
+    type Hasher = ArtifactIdHasher;
+
+    fn build_hasher(&self) -> ArtifactIdHasher {
+        ArtifactIdHasher(self.0)
+    }
+}
+
+fn artifact_id_hash(artifact_id: &str) -> u64 {
+    use std::hash::Hasher as _;
+
+    let mut hasher = ArtifactIdHasher(0);
+    hasher.write(artifact_id.as_bytes());
+    hasher.finish()
 }
 
 struct CachedExistence {
@@ -12186,6 +12211,14 @@ struct CachedManifest {
     access_order: u64,
 }
 
+/// Whether a batched manifest lookup admits the rows it read from RocksDB to
+/// the manifest cache.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManifestBatchAdmission {
+    Admit,
+    Skip,
+}
+
 enum ManifestCacheInsertResult {
     Admitted { evicted: usize },
     Updated { evicted: usize },
@@ -12195,7 +12228,7 @@ enum ManifestCacheInsertResult {
 impl ManifestCache {
     fn new(max_bytes: usize) -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: HashMap::default(),
             total_bytes: 0,
             access: LinkedAccessOrder::new(),
             max_bytes,
@@ -12210,14 +12243,12 @@ impl ManifestCache {
         self.total_bytes
     }
 
+    /// A hit is one map lookup and a relink of the row's recency node, which
+    /// already holds the row's key: every serving read runs this under the
+    /// cache's one lock.
     fn get(&mut self, artifact_id: &str) -> Option<Arc<ArtifactManifest>> {
-        let (key, previous_order) = self
-            .entries
-            .get_key_value(artifact_id)
-            .map(|(key, cached)| (key.clone(), cached.access_order))?;
-        let access_order = self.access.touch(key, Some(previous_order));
-        let cached = self.entries.get_mut(artifact_id)?;
-        cached.access_order = access_order;
+        let cached = self.entries.get(artifact_id)?;
+        self.access.touch_existing(cached.access_order);
         Some(cached.manifest.clone())
     }
 
@@ -12328,44 +12359,44 @@ fn row_budget_bytes(limit_bytes: usize) -> usize {
 impl ExistenceCache {
     fn new(capacity: usize, ttl: Duration) -> Self {
         Self {
-            entries: HashMap::new(),
-            access: AccessOrder::new(),
+            entries: HashMap::default(),
+            access: LinkedAccessOrder::new(),
             capacity,
             ttl,
         }
     }
 
     fn contains(&mut self, artifact_id: &str) -> bool {
-        let Some((key, inserted_at, previous_order)) = self
-            .entries
-            .get_key_value(artifact_id)
-            .map(|(key, entry)| (key.clone(), entry.inserted_at, entry.access_order))
-        else {
+        self.contains_at(artifact_id, Instant::now())
+    }
+
+    fn contains_at(&mut self, artifact_id: &str, now: Instant) -> bool {
+        let Some(entry) = self.entries.get(artifact_id) else {
             return false;
         };
-        if Instant::now().duration_since(inserted_at) > self.ttl {
+        let access_order = entry.access_order;
+        if now.saturating_duration_since(entry.inserted_at) > self.ttl {
             self.entries.remove(artifact_id);
-            self.access.forget(previous_order);
+            self.access.forget(access_order);
             return false;
         }
-        let access_order = self.access.touch(key, Some(previous_order));
-        if let Some(entry) = self.entries.get_mut(artifact_id) {
-            entry.access_order = access_order;
-        }
+        self.access.touch_existing(access_order);
         true
     }
 
     fn insert(&mut self, artifact_id: &str) {
-        let (key, previous_order) = self
-            .entries
-            .get_key_value(artifact_id)
-            .map(|(key, entry)| (key.clone(), Some(entry.access_order)))
-            .unwrap_or_else(|| (Arc::from(artifact_id), None));
-        let access_order = self.access.touch(key.clone(), previous_order);
+        let inserted_at = Instant::now();
+        if let Some(entry) = self.entries.get_mut(artifact_id) {
+            entry.inserted_at = inserted_at;
+            self.access.touch_existing(entry.access_order);
+            return;
+        }
+        let key: Arc<str> = Arc::from(artifact_id);
+        let access_order = self.access.touch(key.clone(), None);
         self.entries.insert(
             key,
             CachedExistence {
-                inserted_at: Instant::now(),
+                inserted_at,
                 access_order,
             },
         );
@@ -12987,6 +13018,21 @@ where
     }
     bytes.truncate(size);
     Ok(bytes)
+}
+
+/// Reads `size` bytes at `offset` of a segment or blob file: on the calling
+/// thread when [`read_resident`] can, in a blocking-pool task otherwise.
+async fn read_file_range(
+    handle: Arc<PersistentFile>,
+    offset: u64,
+    size: u64,
+) -> Result<Vec<u8>, String> {
+    if let Some(bytes) = read_resident(&handle, offset, size).await {
+        return Ok(bytes);
+    }
+    tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), offset, size))
+        .await
+        .map_err(|error| format!("failed to join artifact read task: {error}"))?
 }
 
 fn read_bytes_at(file: &std::fs::File, offset: u64, size: u64) -> Result<Vec<u8>, String> {
@@ -14163,7 +14209,6 @@ mod tests {
     {
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let mut config = Config {
-            serving_authority: None,
             port: 0,
             internal_port: 7443,
             tenant_id: "test-tenant".into(),
@@ -14189,6 +14234,7 @@ mod tests {
                 chunk_bytes: 1024 * 1024,
             },
             action_cache_eviction_cascade_enabled: true,
+            action_cache_on_demand_backfill_enabled: true,
             file_descriptor_pool_size: 32,
             file_descriptor_acquire_timeout_ms: 5_000,
             drain_completion_timeout_ms: 240_000,
@@ -14234,6 +14280,7 @@ mod tests {
             otel_deployment_environment: "test".into(),
             sentry_dsn: None,
             sentry_pulse_dsn: None,
+            sentry_pulse_ca_pem: None,
             request_log_sample_rate: 0.0,
             slow_request_threshold_ms: 30_000,
             warning_log_interval_ms: 60_000,
@@ -15751,6 +15798,94 @@ mod tests {
         }
     }
 
+    // A batch answers, and refreshes recency, exactly as its ids looked up
+    // one at a time would.
+    #[test]
+    fn existence_cache_batch_lookup_matches_per_id_lookups() {
+        let ids: Vec<String> = (0..256)
+            .map(|index| {
+                artifact_storage_id(
+                    ArtifactProducer::Reapi,
+                    "tenant",
+                    "ios",
+                    &format!("blob/{index}"),
+                )
+            })
+            .collect();
+        let caches = [(); 2].map(|()| {
+            ShardedExistenceCache::new(EXISTENCE_CACHE_SHARDS * 3, Duration::from_secs(60))
+        });
+        let [batched, per_id] = &caches;
+        for cache in &caches {
+            for id in ids.iter().step_by(2) {
+                cache.insert(id);
+            }
+        }
+
+        // Every id, present or not, then some of them again.
+        let lookups: Vec<&str> = ids.iter().chain(&ids[..40]).map(String::as_str).collect();
+        let mut present = vec![false; lookups.len()];
+        batched.contains_many(|index| lookups[index], &mut present);
+        let expected: Vec<bool> = lookups.iter().map(|id| per_id.contains(id)).collect();
+        assert_eq!(present, expected);
+        assert!(present.contains(&true) && present.contains(&false));
+
+        // The lookups left both caches evicting in the same order.
+        for cache in &caches {
+            for id in ids.iter().skip(1).step_by(2).take(96) {
+                cache.insert(id);
+            }
+        }
+        // Entries past their lifetime are dropped by a batch as they are by
+        // a lookup, and nothing else is.
+        for cache in &caches {
+            for id in ids.iter().step_by(3) {
+                let mut shard = cache.shard(id).lock().expect("existence cache lock");
+                if let Some(entry) = shard.entries.get_mut(id.as_str()) {
+                    entry.inserted_at = entry
+                        .inserted_at
+                        .checked_sub(Duration::from_secs(120))
+                        .expect("the monotonic clock is older than two lifetimes");
+                }
+            }
+        }
+        let lookups: Vec<&str> = ids.iter().step_by(5).map(String::as_str).collect();
+        let mut present = vec![false; lookups.len()];
+        batched.contains_many(|index| lookups[index], &mut present);
+        let expected: Vec<bool> = lookups.iter().map(|id| per_id.contains(id)).collect();
+        assert_eq!(present, expected);
+        for id in &ids {
+            assert_eq!(batched.contains(id), per_id.contains(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn existence_cache_reinsert_refreshes_recency_and_ttl() {
+        let ttl = Duration::from_secs(1);
+        let mut cache = ExistenceCache::new(3, ttl);
+        for id in ["a", "b", "c"] {
+            cache.insert(id);
+        }
+        // Age every entry past its lifetime without sleeping.
+        for entry in cache.entries.values_mut() {
+            entry.inserted_at = entry
+                .inserted_at
+                .checked_sub(ttl * 2)
+                .expect("the monotonic clock is older than two lifetimes");
+        }
+        // Noting "a" again makes "b" the least recently used and restarts
+        // "a"'s lifetime.
+        cache.insert("a");
+        cache.insert("d");
+        assert!(!cache.contains("b"), "LRU entry should have been evicted");
+        assert!(
+            cache.contains("a"),
+            "a re-noted entry outlives its first TTL"
+        );
+        assert!(!cache.contains("c"), "an entry noted once still expires");
+        assert_eq!(cache.access.len, cache.entries.len());
+    }
+
     #[test]
     #[ignore = "performance benchmark run manually"]
     fn existence_cache_shared_key_benchmark() {
@@ -15836,7 +15971,7 @@ mod tests {
         }
         assert_eq!(cache.entries.len(), capacity);
         assert_eq!(
-            cache.access.order.len(),
+            cache.access.len,
             cache.entries.len(),
             "access-order index must mirror the entry map exactly"
         );
@@ -18536,6 +18671,93 @@ mod tests {
         );
     }
 
+    // A group read copies what it can out of the page cache and reads the
+    // rest in one blocking task: blobs too long to copy on the worker, and blobs whose
+    // pages are not resident. Each result has to land on its own manifest
+    // whichever way it was read.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn grouped_reads_return_each_blob_whether_its_pages_are_resident_or_not() {
+        let (_temp_dir, _config, store) = temp_store();
+        let body = |seed: usize, len: usize| -> Vec<u8> {
+            (0..len)
+                .map(|index| ((index + seed) * 31 % 251) as u8)
+                .collect()
+        };
+        let bodies = [
+            body(1, 10_000),
+            body(2, 700 * 1_024),
+            body(3, 3_000),
+            body(4, 300 * 1_024),
+        ];
+        let items: Vec<(String, &[u8])> = bodies
+            .iter()
+            .enumerate()
+            .map(|(index, body)| (format!("blob-{index}"), body.as_slice()))
+            .collect();
+        let items: Vec<(&str, &[u8])> = items
+            .iter()
+            .map(|(key, body)| (key.as_str(), *body))
+            .collect();
+        let manifests: Vec<ArtifactManifest> = store
+            .persist_artifacts_from_bytes_and_replicate(
+                ArtifactProducer::Reapi,
+                "ios",
+                "application/octet-stream",
+                &items,
+            )
+            .await
+            .into_iter()
+            .map(|persisted| persisted.expect("grouped persist should succeed").manifest)
+            .collect();
+        let unreadable = ArtifactManifest {
+            segment_offset: None,
+            ..manifests[0].clone()
+        };
+        let group: Vec<&ArtifactManifest> = manifests[..2]
+            .iter()
+            .chain([&unreadable])
+            .chain(&manifests[2..])
+            .collect();
+        let assert_group_reads = |reads: Vec<Result<Vec<u8>, String>>| {
+            let mut reads = reads.into_iter();
+            for body in &bodies[..2] {
+                assert_eq!(&reads.next().unwrap().expect("readable"), body);
+            }
+            reads
+                .next()
+                .unwrap()
+                .expect_err("a manifest without an offset");
+            for body in &bodies[2..] {
+                assert_eq!(&reads.next().unwrap().expect("readable"), body);
+            }
+            assert!(reads.next().is_none());
+        };
+
+        assert_group_reads(store.read_artifacts_bytes(&group).await);
+
+        // Drop the middle of the segment from the page cache, so the group
+        // holds resident and cold blobs side by side where the kernel obliges.
+        let segment_id = manifests[0].segment_id.as_deref().expect("segment-backed");
+        let segment = std::fs::File::open(store.segment_path(segment_id)).expect("segment exists");
+        rustix::fs::fsync(&segment).expect("sync segment");
+        rustix::fs::fadvise(
+            &segment,
+            manifests[1].segment_offset.expect("segment offset"),
+            std::num::NonZeroU64::new((bodies[1].len() + bodies[2].len()) as u64),
+            rustix::fs::Advice::DontNeed,
+        )
+        .expect("drop cached pages");
+
+        assert_group_reads(store.read_artifacts_bytes(&group).await);
+        for (manifest, body) in manifests.iter().zip(&bodies) {
+            assert_eq!(
+                &store.read_artifact_bytes(manifest).await.expect("readable"),
+                body
+            );
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn grouped_persist_stores_a_repeated_key_once_and_reports_later_copies_present() {
         let (_temp_dir, _config, store) = temp_store();
@@ -18862,80 +19084,6 @@ mod tests {
         assert!(matches!(error, RecoveryError::Interrupted));
         assert_eq!(store.db.latest_sequence_number(), stamped);
         assert!(store.segment_path(&segment_id).exists());
-    }
-
-    #[tokio::test]
-    async fn capacity_eviction_refused_by_handover_hold_is_reclaimed_after_release() {
-        let (_temp_dir, _config, store) = temp_store_with(|config| {
-            config.serving_authority = Some(crate::serving_authority::AuthorityConfig {
-                instance: "test".into(),
-                namespace: "test".into(),
-                instance_uid: "test".into(),
-                pod_uid: "test".into(),
-                host: "test".into(),
-            });
-        });
-        let store = Arc::new(store);
-        let manifest = store
-            .persist_artifact_from_bytes(
-                ArtifactProducer::Xcode,
-                "ios",
-                "artifact-1",
-                "application/octet-stream",
-                b"hello",
-            )
-            .await
-            .unwrap();
-        let segment_id = manifest.segment_id.clone().unwrap();
-        let reference = SegmentReference::new(segment_id.clone(), 1_000);
-        // Rotation has already dropped the segment from the durable ring.
-        store
-            .save_segment_state(&SegmentState {
-                old: Vec::new(),
-                current: Vec::new(),
-                new: vec![SegmentReference::new("fresh-segment".into(), 3_000)],
-            })
-            .unwrap();
-        *store.handover_hold.lock().unwrap() = Some("intent".into());
-
-        let error = store
-            .evict_segments(RetiredSegments::new(&store, vec![reference]))
-            .await
-            .unwrap_err();
-        assert!(error.contains("frozen for planned handover"), "{error}");
-        assert!(store.segment_path(&segment_id).exists());
-        assert!(store.manifest(&manifest.artifact_id).unwrap().is_some());
-
-        let worker = tokio::spawn({
-            let store = store.clone();
-            async move { store.run_segment_reclamation_worker().await }
-        });
-        tokio::time::sleep(Duration::from_millis(1_500)).await;
-        assert!(
-            store.segment_path(&segment_id).exists(),
-            "the held corpus must not be evicted"
-        );
-
-        *store.handover_hold.lock().unwrap() = None;
-        // Wait for the report, not the unlink: the worker still commits the
-        // ring state after removing the file, and records the eviction last.
-        let reports = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let reports = store.take_pending_capacity_evictions();
-                if !reports.is_empty() {
-                    break reports;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("released hold must let the worker reclaim the retired segment");
-        worker.abort();
-        assert!(!store.segment_path(&segment_id).exists());
-        assert!(store.manifest(&manifest.artifact_id).unwrap().is_none());
-        assert_eq!(reports.len(), 1);
-        assert_eq!(reports[0].segment_id, segment_id);
-        assert_eq!(reports[0].artifact_count, 1);
     }
 
     #[tokio::test]
@@ -19316,7 +19464,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_hint_queues_only_a_copy_held_in_an_old_segment() {
+    async fn a_hint_queues_only_a_copy_held_outside_the_active_segment() {
         let (_temp_dir, _config, store) = temp_store();
         let aged_id = store_with_one_aged_blob(&store).await;
         let aged_version = manifest_version_ms(&store.manifest(&aged_id).unwrap().unwrap());
@@ -19347,6 +19495,58 @@ mod tests {
         );
         assert_eq!(store.pending_promotion(&live.artifact_id), None);
         assert_eq!(store.pending_promotion("absent"), None);
+    }
+
+    // A sibling promotes its copy when it reads it from an Old segment, and
+    // hints this node then. Both rings fill at about the same rate but were
+    // written at different times, so this node's copy can sit in a younger
+    // band at that moment. The sibling's next hint comes only once its fresh
+    // copy is Old again, four fifths of a ring later, by when this node has
+    // evicted its own copy along with every action-cache entry referencing it.
+    #[tokio::test]
+    async fn a_hint_promotes_a_copy_held_outside_the_active_segment() {
+        let (_temp_dir, _config, store) = temp_store();
+        let held = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-held",
+                "application/octet-stream",
+                b"held",
+            )
+            .await
+            .expect("failed to persist artifact");
+        let held_segment = held
+            .segment_id
+            .clone()
+            .expect("segment-backed artifact should have a segment id");
+        store
+            .save_segment_state(&SegmentState {
+                old: Vec::new(),
+                current: vec![SegmentReference::new(held_segment.clone(), 1)],
+                new: vec![SegmentReference::new("fresh-segment".into(), 2)],
+            })
+            .expect("failed to seed segment state");
+
+        store.refresh_from_sibling_hint(&held.artifact_id, manifest_version_ms(&held));
+        assert_eq!(
+            store.pending_promotion(&held.artifact_id),
+            Some(RefreshTrigger::Sibling)
+        );
+
+        store
+            .promote_artifact(&held.artifact_id, RefreshTrigger::Sibling)
+            .await
+            .unwrap();
+        assert_ne!(
+            store
+                .manifest(&held.artifact_id)
+                .unwrap()
+                .unwrap()
+                .segment_id,
+            Some(held_segment),
+            "the copy leaves the band the sibling's copy just left"
+        );
     }
 
     #[tokio::test]
@@ -19668,6 +19868,179 @@ mod tests {
             vec![false],
             "a blob whose segment left the ring must not be vouched for"
         );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_matches_the_per_key_answer() {
+        let (_temp_dir, _config, store) = temp_store();
+        store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/segment",
+                "application/octet-stream",
+                b"segment",
+            )
+            .await
+            .expect("failed to persist artifact");
+        store
+            .persist_inline_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/inline",
+                "application/octet-stream",
+                b"inline",
+            )
+            .await
+            .expect("failed to persist inline artifact");
+        let keys = [
+            "blob/segment",
+            "blob/absent",
+            "blob/inline",
+            "blob/segment",
+            "blob/absent",
+        ];
+
+        for manifest_cache_is_warm in [false, true] {
+            if !manifest_cache_is_warm {
+                store.trim_manifest_cache_to(0, "test");
+            }
+            let batched = store
+                .fetch_artifacts_for_serving(ArtifactProducer::Reapi, "ios", &keys)
+                .expect("batched lookup should succeed");
+            let mut per_key = Vec::new();
+            for key in keys {
+                per_key.push(
+                    store
+                        .fetch_artifact_for_serving_retained(ArtifactProducer::Reapi, "ios", key)
+                        .await
+                        .expect("per-key lookup should succeed"),
+                );
+            }
+            assert_eq!(
+                batched
+                    .iter()
+                    .map(|manifest| manifest.is_some())
+                    .collect::<Vec<_>>(),
+                vec![true, false, true, true, false]
+            );
+            assert_eq!(batched, per_key);
+        }
+        assert!(
+            store
+                .fetch_artifacts_for_serving(ArtifactProducer::Reapi, "android", &keys)
+                .expect("batched lookup should succeed")
+                .iter()
+                .all(Option::is_none),
+            "another namespace's keys must not resolve"
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_admits_the_manifests_it_reads() {
+        let (_temp_dir, _config, store) = temp_store();
+        let manifest = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/served",
+                "application/octet-stream",
+                b"served",
+            )
+            .await
+            .expect("failed to persist artifact");
+        store.trim_manifest_cache_to(0, "test");
+
+        let served = store
+            .fetch_artifacts_for_serving(
+                ArtifactProducer::Reapi,
+                "ios",
+                &["blob/served", "blob/served"],
+            )
+            .expect("batched lookup should succeed");
+
+        assert!(
+            Arc::ptr_eq(
+                served[0].as_ref().expect("first occurrence"),
+                served[1].as_ref().expect("repeat")
+            ),
+            "a repeated digest is read once"
+        );
+        assert_eq!(
+            store.manifest_cache_get(&manifest.artifact_id),
+            Some(manifest),
+            "a served manifest is cached, as the per-key serving lookup caches it"
+        );
+        let metrics = store.io.metrics().render();
+        assert!(
+            !metrics.lines().any(|line| {
+                line.starts_with("kura_manifest_cache_admissions")
+                    && line.contains("result=\"updated\"")
+            }),
+            "a repeated digest is admitted once, not admitted and then replaced"
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_skips_admission_under_memory_pressure() {
+        let (_temp_dir, _config, store) =
+            temp_store_at_pressure(crate::memory::MemoryPressure::Constrained);
+        let manifest = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/served",
+                "application/octet-stream",
+                b"served",
+            )
+            .await
+            .expect("failed to persist artifact");
+        store.trim_manifest_cache_to(0, "test");
+
+        let served = store
+            .fetch_artifacts_for_serving(ArtifactProducer::Reapi, "ios", &["blob/served"])
+            .expect("batched lookup should succeed");
+
+        assert_eq!(served[0].as_deref(), Some(&manifest));
+        assert!(
+            store.manifest_cache_get(&manifest.artifact_id).is_none(),
+            "a node under memory pressure answers without growing the manifest cache"
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_queues_the_promotion_of_aged_blobs() {
+        let (_temp_dir, _config, store) = temp_store();
+        let aged_id = store_with_one_aged_blob(&store).await;
+        store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-live",
+                "application/octet-stream",
+                b"live",
+            )
+            .await
+            .expect("failed to persist artifact");
+
+        let served = store
+            .fetch_artifacts_for_serving(
+                ArtifactProducer::Reapi,
+                "ios",
+                &["blob-aged", "blob-absent", "blob-live", "blob-aged"],
+            )
+            .expect("batched lookup should succeed");
+
+        assert_eq!(
+            served
+                .iter()
+                .map(|manifest| manifest.is_some())
+                .collect::<Vec<_>>(),
+            vec![true, false, true, true]
+        );
+        let queue = store.promotion_queue.lock().expect("queue lock");
+        assert_eq!(queue.depth(), 1, "only the aged blob is queued, once");
+        assert_eq!(queue.pending.get(&aged_id), Some(&RefreshTrigger::Serve));
     }
 
     #[tokio::test]
@@ -20295,221 +20668,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn handover_compaction_copies_kept_artifacts_out_before_the_segment_is_reclaimed() {
-        let (_temp_dir, _config, store) = temp_store();
-        store.sync_feed_activate().await.unwrap();
-        let mut manifests = Vec::new();
-        for key in ["retained", "destination-only"] {
-            manifests.push(
-                store
-                    .persist_artifact_from_bytes(
-                        ArtifactProducer::Gradle,
-                        "ios",
-                        key,
-                        "application/octet-stream",
-                        key.as_bytes(),
-                    )
-                    .await
-                    .unwrap(),
-            );
-        }
-        let segment = manifests[0].segment_id.clone().unwrap();
-        assert_eq!(manifests[1].segment_id.as_deref(), Some(segment.as_str()));
-        assert_eq!(
-            store
-                .compact_handover_segment(&segment, |_| true)
-                .await
-                .unwrap(),
-            (0, u64::MAX),
-            "the active segment is never compacted"
-        );
-        store.age_every_segment_for_test();
-        let retained = manifests[0].artifact_id.clone();
-        let feed_head = store.sync_feed().head();
-
-        let (copied, left) = store
-            .compact_handover_segment(&segment, |id| id == retained)
-            .await
-            .unwrap();
-
-        assert_eq!((copied, left), (manifests[0].size, 0));
-        let moved = store.manifest(&retained).unwrap().unwrap();
-        assert_ne!(moved.segment_id.as_deref(), Some(segment.as_str()));
-        assert!(
-            store.pending_promotion_for_test(&retained).is_none()
-                && store.sync_feed().head() == feed_head,
-            "compaction neither queues a promotion nor hints the source"
-        );
-        store.reclaim_handover_segment(&segment).await.unwrap();
-        assert_eq!(
-            store.read_artifact_bytes(&moved).await.unwrap(),
-            b"retained".to_vec()
-        );
-        assert!(store.manifest(&manifests[1].artifact_id).unwrap().is_none());
-    }
-
-    #[tokio::test]
-    async fn handover_compaction_syncs_once_per_page_not_once_per_artifact() {
-        let (_temp_dir, _config, store) = temp_store();
-        let mut manifests = Vec::new();
-        for index in 0..64 {
-            manifests.push(
-                store
-                    .persist_artifact_from_bytes(
-                        ArtifactProducer::Gradle,
-                        "ios",
-                        &format!("small-{index}"),
-                        "application/octet-stream",
-                        &[index as u8; 4096],
-                    )
-                    .await
-                    .unwrap(),
-            );
-        }
-        let segment = manifests[0].segment_id.clone().unwrap();
-        assert!(
-            manifests
-                .iter()
-                .all(|manifest| manifest.segment_id.as_deref() == Some(segment.as_str()))
-        );
-        store.age_every_segment_for_test();
-        let fsyncs = store.segment_fsync_count.load(Ordering::Relaxed);
-
-        let (copied, left) = store
-            .compact_handover_segment(&segment, |_| true)
-            .await
-            .unwrap();
-
-        assert_eq!((copied, left), (64 * 4096, 0));
-        assert!(
-            store.segment_fsync_count.load(Ordering::Relaxed) - fsyncs <= 2,
-            "compaction fsynced {} times for one page",
-            store.segment_fsync_count.load(Ordering::Relaxed) - fsyncs
-        );
-        for (index, manifest) in manifests.iter().enumerate() {
-            let moved = store.manifest(&manifest.artifact_id).unwrap().unwrap();
-            assert_ne!(moved.segment_id.as_deref(), Some(segment.as_str()));
-            assert_eq!(
-                store.read_artifact_bytes(&moved).await.unwrap(),
-                vec![index as u8; 4096]
-            );
-        }
-        store.reclaim_handover_segment(&segment).await.unwrap();
-        for manifest in &manifests {
-            assert!(store.manifest(&manifest.artifact_id).unwrap().is_some());
-        }
-    }
-
-    #[tokio::test]
-    async fn cancelled_handover_reclamation_respects_pins_and_finishes_retirement() {
-        let (_temp_dir, _config, store) = temp_store();
-        let store = Arc::new(store);
-        let manifest = store
-            .persist_artifact_from_bytes(
-                ArtifactProducer::Gradle,
-                "ios",
-                "extra",
-                "application/octet-stream",
-                b"extra",
-            )
-            .await
-            .unwrap();
-        let segment = manifest.segment_id.unwrap();
-        assert!(
-            !store
-                .handover_reclaim_candidates()
-                .await
-                .unwrap()
-                .contains(&segment)
-        );
-        store.age_every_segment_for_test();
-        let pin = store.pin_segment(&segment);
-        assert!(
-            !store
-                .handover_reclaim_candidates()
-                .await
-                .unwrap()
-                .contains(&segment)
-        );
-        store.reclaim_handover_segment(&segment).await.unwrap();
-        assert!(store.manifest(&manifest.artifact_id).unwrap().is_some());
-        drop(pin);
-        assert!(
-            store
-                .handover_reclaim_candidates()
-                .await
-                .unwrap()
-                .contains(&segment)
-        );
-
-        let entered = Arc::new(tokio::sync::Notify::new());
-        let finished = Arc::new(tokio::sync::Notify::new());
-        let (release, receiver) = std::sync::mpsc::channel();
-        {
-            let entered = entered.clone();
-            let receiver = StdMutex::new(receiver);
-            let mut hooks = store.eviction_commits.lock().unwrap();
-            hooks.before_commit = Some(Arc::new(move || {
-                entered.notify_one();
-                receiver
-                    .lock()
-                    .unwrap()
-                    .recv_timeout(Duration::from_secs(10))
-                    .unwrap();
-            }));
-            let finished = finished.clone();
-            hooks.after_commit = Some(Arc::new(move || finished.notify_one()));
-        }
-        let task = tokio::spawn({
-            let store = store.clone();
-            let segment = segment.clone();
-            async move { store.reclaim_handover_segment(&segment).await }
-        });
-        tokio::time::timeout(Duration::from_secs(5), entered.notified())
-            .await
-            .unwrap();
-        task.abort();
-        assert!(task.await.unwrap_err().is_cancelled());
-        assert!(
-            store
-                .disk_pressure_reclamation
-                .lock()
-                .await
-                .pending
-                .is_some()
-        );
-        release.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), finished.notified())
-            .await
-            .unwrap();
-        {
-            let mut hooks = store.eviction_commits.lock().unwrap();
-            hooks.before_commit = None;
-            hooks.after_commit = None;
-        }
-        let worker = tokio::spawn({
-            let store = store.clone();
-            async move { store.run_segment_reclamation_worker().await }
-        });
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while store
-                .disk_pressure_reclamation
-                .lock()
-                .await
-                .pending
-                .is_some()
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-        assert!(store.manifest(&manifest.artifact_id).unwrap().is_none());
-        assert!(!store.segment_path(&segment).exists());
-        worker.abort();
-    }
-
-    #[tokio::test]
     async fn a_cancelled_eviction_still_drops_the_caches_for_what_it_committed() {
         // Review finding (#12587): `spawn_blocking` work is never cancelled,
         // but the future awaiting it can be dropped — and eviction runs on the
@@ -20566,7 +20724,6 @@ mod tests {
 
         let commit_started = Arc::new(tokio::sync::Notify::new());
         let commit_finished = Arc::new(tokio::sync::Notify::new());
-        let eviction_generation = store.handover_eviction_generation.load(Ordering::Acquire);
         let (release_commit, wait_for_release) = std::sync::mpsc::channel();
         {
             let mut commits = store.eviction_commits.lock().unwrap();
@@ -20594,10 +20751,6 @@ mod tests {
         .await
         .expect("eviction must reach its first blocking commit");
         drop(eviction);
-        assert_eq!(
-            store.handover_eviction_generation.load(Ordering::Acquire),
-            eviction_generation
-        );
         assert!(
             artifact_ids
                 .iter()
@@ -20608,7 +20761,6 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(60), commit_finished.notified())
             .await
             .expect("the detached commit must finish after its waiter is dropped");
-        assert!(store.handover_eviction_generation.load(Ordering::Acquire) > eviction_generation);
 
         let evicted: Vec<_> = artifact_ids
             .iter()
@@ -21076,6 +21228,84 @@ mod tests {
                 .push(String::from_utf8(key[prefix.len()..].to_vec()).expect("utf8 recipe id"));
         }
         recipe_ids
+    }
+
+    #[tokio::test]
+    async fn replicated_action_result_without_its_blobs_keeps_the_servable_local_one() {
+        let (_temp_dir, _config, store) = temp_store();
+        let local_blob = reapi_digest(0x11, 5);
+        let present_blob = reapi_digest(0x22, 5);
+        let missing_blob = reapi_digest(0x33, 5);
+        persist_reapi_blob(&store, "acme", &local_blob, b"local").await;
+        persist_reapi_blob(&store, "acme", &present_blob, b"there").await;
+        let local_result = action_result_referencing(&[&local_blob]);
+        let local = persist_action_cache_entry(&store, "acme", 0x01, &local_result, 1_000).await;
+        let key = local.key.clone();
+        let apply = |bytes: Vec<u8>, version_ms: u64| {
+            let store = &store;
+            let key = key.clone();
+            async move {
+                store
+                    .apply_replicated_inline_artifact_from_bytes(
+                        ArtifactProducer::Reapi,
+                        "acme",
+                        &key,
+                        "application/octet-stream",
+                        &bytes,
+                        version_ms,
+                        None,
+                        None,
+                    )
+                    .await
+                    .expect("apply should succeed")
+            }
+        };
+
+        // A newer copy whose blob never arrived loses to the servable local one.
+        assert_eq!(
+            apply(action_result_referencing(&[&missing_blob]), 2_000).await,
+            ArtifactApplyOutcome::IgnoredStale
+        );
+        assert_eq!(
+            store.inline_bytes(&local.artifact_id).unwrap(),
+            Some(local_result.clone())
+        );
+
+        // A newer copy whose blobs are present still wins.
+        let present_result = action_result_referencing(&[&present_blob]);
+        assert_eq!(
+            apply(present_result.clone(), 3_000).await,
+            ArtifactApplyOutcome::Applied
+        );
+        assert_eq!(
+            store.inline_bytes(&local.artifact_id).unwrap(),
+            Some(present_result)
+        );
+
+        // When the local copy is unservable too, last-writer-wins decides.
+        let orphan_key = crate::utils::action_cache_key(&format!("{}/0", "02".repeat(32)));
+        let orphan_result = action_result_referencing(&[&reapi_digest(0x44, 5)]);
+        for (bytes, version_ms) in [
+            (orphan_result, 1_000),
+            (action_result_referencing(&[&missing_blob]), 2_000),
+        ] {
+            assert_eq!(
+                store
+                    .apply_replicated_inline_artifact_from_bytes(
+                        ArtifactProducer::Reapi,
+                        "acme",
+                        &orphan_key,
+                        "application/octet-stream",
+                        &bytes,
+                        version_ms,
+                        None,
+                        None,
+                    )
+                    .await
+                    .expect("apply should succeed"),
+                ArtifactApplyOutcome::Applied
+            );
+        }
     }
 
     #[tokio::test]
@@ -21679,6 +21909,54 @@ mod tests {
             "the entry stranded by the evicted blob should be cascaded away"
         );
         assert!(blob_ref_entry_ids(&store, &blob.artifact_id).is_empty());
+    }
+
+    #[tokio::test]
+    async fn eviction_leaves_an_entry_another_region_wrote_for_on_demand_backfill() {
+        async fn evict_blob_under_remote_entry(backfill: bool) -> bool {
+            let (_temp_dir, _config, store) =
+                temp_store_with(|config| config.action_cache_on_demand_backfill_enabled = backfill);
+            let digest = reapi_digest(0xaa, 5);
+            let blob = persist_reapi_blob(&store, "acme", &digest, b"hello").await;
+            let key = crate::utils::action_cache_key(&format!("{}/0", "bb".repeat(32)));
+            store
+                .apply_replicated_inline_artifact_from_bytes_with(
+                    ApplyProvenance {
+                        origin_region: Some("us-east"),
+                        content_sha256: None,
+                        sync_feed_row: false,
+                    },
+                    ArtifactProducer::Reapi,
+                    "acme",
+                    &key,
+                    "application/octet-stream",
+                    &action_result_referencing(&[&digest]),
+                    1,
+                    None,
+                    None,
+                )
+                .await
+                .expect("failed to persist the replicated entry");
+            store
+                .backfill_action_cache_blob_refs()
+                .expect("backfill failed");
+            store
+                .evict_segment(blob.segment_id.as_deref().expect("segment-backed blob"))
+                .await
+                .expect("failed to evict segment");
+            store
+                .artifact_manifest_exists(ArtifactProducer::Reapi, "acme", &key)
+                .expect("existence check failed")
+        }
+
+        assert!(
+            evict_blob_under_remote_entry(true).await,
+            "an entry us-east wrote stays for the read-time gate to backfill from us-east"
+        );
+        assert!(
+            !evict_blob_under_remote_entry(false).await,
+            "with on-demand backfill off the entry cascades with its blob as before"
+        );
     }
 
     #[tokio::test]
@@ -24333,7 +24611,7 @@ mod tests {
         relaxed
             .write_batch_with_segment_pins(
                 WriteBatch::default(),
-                "handover receipt",
+                "metadata",
                 ApplyDurability::Sync,
                 Vec::new(),
             )
@@ -25219,81 +25497,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn held_promotion_rotation_hands_retired_segments_to_the_worker() {
-        let (_temp, _config, store) = temp_store_with(|config| {
-            config.cas_capacity_bytes = Some(10 * MAX_SEGMENT_BYTES);
-            config.serving_authority = Some(crate::serving_authority::AuthorityConfig {
-                instance: "test".into(),
-                namespace: "test".into(),
-                instance_uid: "test".into(),
-                pod_uid: "test".into(),
-                host: "test".into(),
-            });
-        });
-        let store = Arc::new(store);
-        let manifests = seed_pressure_segments(&store, 10).await;
-        let victim = manifests[0].clone();
-        let victim_segment = victim.segment_id.clone().unwrap();
-        let source = manifests[1].clone();
-        let ring = store.segment_state_snapshot();
-        assert_eq!(ring.state.old[0].segment_id, victim_segment);
-        assert_eq!(
-            store
-                .segment_generation(source.segment_id.as_ref().unwrap())
-                .unwrap(),
-            Some(SegmentGeneration::Old)
-        );
-        *store.handover_hold.lock().unwrap() = Some("intent".into());
-        store.segment_write_lock.lock().await.len = MAX_SEGMENT_BYTES;
-
-        let error = store
-            .maybe_refresh_manifest(source.clone(), RefreshTrigger::Serve)
-            .await
-            .unwrap_err();
-        assert!(error.contains("frozen for planned handover"), "{error}");
-        assert!(
-            !store
-                .segment_state_snapshot()
-                .generations
-                .contains_key(&victim_segment),
-            "the promotion's rotation must have retired the oldest segment"
-        );
-        assert!(store.segment_path(&victim_segment).exists());
-        assert!(store.manifest(&victim.artifact_id).unwrap().is_some());
-
-        let worker = tokio::spawn({
-            let store = store.clone();
-            async move { store.run_segment_reclamation_worker().await }
-        });
-        tokio::time::sleep(Duration::from_millis(1_500)).await;
-        assert!(
-            store.segment_path(&victim_segment).exists(),
-            "the held corpus must not be evicted"
-        );
-
-        *store.handover_hold.lock().unwrap() = None;
-        // Wait for the report, not the unlink: the worker still commits the
-        // ring state after removing the file, and records the eviction last.
-        let reports = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let reports = store.take_pending_capacity_evictions();
-                if !reports.is_empty() {
-                    break reports;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("released hold must let the worker reclaim the retired segment");
-        worker.abort();
-        assert!(!store.segment_path(&victim_segment).exists());
-        assert!(store.manifest(&victim.artifact_id).unwrap().is_none());
-        assert!(store.manifest(&source.artifact_id).unwrap().is_some());
-        assert_eq!(reports.len(), 1);
-        assert_eq!(reports[0].segment_id, victim_segment);
-    }
-
-    #[tokio::test]
     async fn disk_pressure_rotation_does_not_resurrect_a_promoted_manifest() {
         let (_temp, _config, mut store) = temp_store_with(|config| {
             config.cas_capacity_bytes = Some(12 * MAX_SEGMENT_BYTES);
@@ -25871,80 +26074,6 @@ mod tests {
             .expect("eviction should succeed");
 
         assert_eq!(store.segment_generation(&segment_id).expect("lookup"), None);
-    }
-
-    fn aged_segment(segment_id: &str, max_version_ms: Option<u64>) -> SegmentReference {
-        let mut segment = SegmentReference::new(segment_id.into(), 1);
-        segment.max_version_ms = max_version_ms;
-        segment
-    }
-
-    #[tokio::test]
-    async fn handover_admissible_bytes_counts_free_slots_and_evictees_older_than_the_source() {
-        let (_temp_dir, _config, mut store) = temp_store();
-        store.disk_available_override = Some(Arc::new(|| u64::MAX));
-        let limit = store.effective_segment_ring_limits().total_segments();
-        assert!(limit >= 5);
-        let full = SegmentState {
-            old: vec![
-                aged_segment("oldest", Some(10)),
-                aged_segment("older", Some(20)),
-                aged_segment("unsealed-stat", None),
-            ],
-            current: (0..limit - 4)
-                .map(|index| aged_segment(&format!("current-{index}"), Some(5)))
-                .collect(),
-            new: vec![aged_segment("active", Some(100))],
-        };
-        store
-            .mutate_segment_state(|state| *state = full.clone())
-            .await
-            .unwrap();
-        let active = store.segment_path("active");
-        std::fs::create_dir_all(active.parent().unwrap()).unwrap();
-        std::fs::File::create(&active)
-            .unwrap()
-            .set_len(MAX_SEGMENT_BYTES)
-            .unwrap();
-        // A full ring with an active segment that has no room left: only
-        // evictees whose newest record predates the source's oldest count,
-        // and a segment without an age stat stops the run.
-        assert_eq!(store.handover_admissible_bytes(5), 0);
-        assert_eq!(store.handover_admissible_bytes(15), MAX_SEGMENT_BYTES);
-        assert_eq!(
-            store.handover_admissible_bytes(u64::MAX),
-            2 * MAX_SEGMENT_BYTES
-        );
-
-        store
-            .mutate_segment_state(|state| {
-                state.current.pop();
-            })
-            .await
-            .unwrap();
-        assert_eq!(store.handover_admissible_bytes(5), MAX_SEGMENT_BYTES);
-
-        let reserve = segment_rotation_required_bytes(0) + 2 * MAX_SEGMENT_BYTES;
-        store.disk_available_override = Some(Arc::new(move || reserve + 7));
-        assert_eq!(store.handover_admissible_bytes(5), 7);
-        assert_eq!(store.handover_admissible_bytes(15), 7 + MAX_SEGMENT_BYTES);
-    }
-
-    #[tokio::test]
-    async fn retained_loss_evictions_count_segments_that_may_hold_the_source_corpus() {
-        let (_temp_dir, _config, store) = temp_store();
-        store.watch_retained_evictions(50);
-        store.record_segment_eviction(&aged_segment("predates", Some(49)), 1, 1, "capacity");
-        assert_eq!(store.retained_loss_evictions(), 0);
-        store.record_segment_eviction(&aged_segment("frontier", Some(50)), 1, 1, "capacity");
-        store.record_segment_eviction(&aged_segment("unknown", None), 1, 1, "disk_pressure");
-        store.record_segment_eviction(
-            &aged_segment("destination-only", Some(90)),
-            1,
-            1,
-            "handover",
-        );
-        assert_eq!(store.retained_loss_evictions(), 2);
     }
 
     #[cfg(unix)]

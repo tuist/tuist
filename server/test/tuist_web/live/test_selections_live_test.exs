@@ -57,7 +57,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
               %{test_case_id: refresh, module_name: "AuthTests", suite_name: "SessionTests", name: "test_refresh()"}
             ]
           ],
-          attrs
+          Keyword.delete(attrs, :load_status)
         )
       )
 
@@ -78,7 +78,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
         module_name: "SearchTests",
         suite_name: "SearchViewModelTests",
         name: "test_load()",
-        status: 0
+        status: Keyword.get(attrs, :load_status, 0)
       )
 
     TestSelectionFixtures.diff_fixture(
@@ -86,13 +86,14 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       commit_sha: @sha,
       changed_files: [
         %{path: "Sources/Search/SearchViewModel.swift"},
+        %{path: "Sources/Search/SearchFilter.swift", status: "A"},
         %{path: "App/Project.swift"}
       ]
     )
 
     RunSelections.record(project.id, [test_run.id])
 
-    %{run: run, test_run: test_run, load_run: load_run}
+    %{run: run, test_run: test_run, load_run: load_run, refresh: refresh}
   end
 
   describe "the Test Selection page" do
@@ -106,9 +107,11 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-selection")
       render_async(lv)
 
-      assert has_element?(lv, "#widget-selected", "1")
-      assert has_element?(lv, "#widget-skipped", "3")
+      refute has_element?(lv, "#widget-selected")
+      refute has_element?(lv, "#widget-skipped")
       assert has_element?(lv, "#widget-skip-rate", "75.0%")
+      # Hashing skipped modules too, so the description splits the rate.
+      assert render(lv) =~ "Skipped by coverage: 25.0%. Skipped by module hash: 50.0%."
       assert has_element?(lv, "#test-selection-runs-table", "1 / 4")
       assert has_element?(lv, "#test-selection-runs-table", "a1b2c3d")
       assert has_element?(lv, "#test-selection-runs-table", "feature/search")
@@ -155,12 +158,15 @@ defmodule TuistWeb.TestSelectionsLiveTest do
     } do
       %{test_run: test_run} = selection(project)
 
-      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-selection")
+      path = ~p"/#{organization.account.name}/#{project.name}/tests/test-selection"
+      {:ok, lv, _html} = live(conn, path)
 
-      assert has_element?(
-               lv,
-               "#test-selection-runs-table a[href$='/tests/test-runs/#{test_run.id}?tab=test-optimizations']"
-             )
+      # The test run's back button returns to this page.
+      run_href =
+        ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}" <>
+          "?tab=test-optimizations&from=" <> URI.encode_www_form(path)
+
+      assert has_element?(lv, "#test-selection-runs-table a[href='#{run_href}']")
     end
 
     test "counts modules for a fallback to selective testing that found no baseline", %{
@@ -197,12 +203,52 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       end
     end
 
-    test "is not found for a project that isn't an Xcode one", %{
+    test "shows a Mix project's runs, named by their command as the Test Runs page names them", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      project |> Ecto.Changeset.change(build_system: :mix) |> Tuist.Repo.update!()
+
+      %{test_run: test_run} =
+        selection(project, build_system: "mix", build_context: %{"app" => "my_app", "scheme" => "postgres"})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-selection")
+
+      assert has_element?(lv, "#test-selection-runs-table", "mix test · postgres")
+      refute has_element?(lv, "#test-selection-runs-table", "my_app")
+
+      assert has_element?(
+               lv,
+               "#test-selection-runs-table a[href*='/tests/test-runs/#{test_run.id}?tab=test-optimizations&from=']"
+             )
+    end
+
+    test "shows a Gradle project's runs, named by their root project", %{
       conn: conn,
       organization: organization,
       project: project
     } do
       project |> Ecto.Changeset.change(build_system: :gradle) |> Tuist.Repo.update!()
+
+      %{test_run: test_run} = selection(project, build_system: "gradle", build_context: %{"scheme" => "jadx"})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-selection")
+
+      assert has_element?(lv, "#test-selection-runs-table", "jadx")
+
+      assert has_element?(
+               lv,
+               "#test-selection-runs-table a[href*='/tests/test-runs/#{test_run.id}?tab=test-optimizations&from=']"
+             )
+    end
+
+    test "is not found for a project whose build system doesn't select", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      project |> Ecto.Changeset.change(build_system: :bazel) |> Tuist.Repo.update!()
 
       assert_raise NotFoundError, fn ->
         live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-selection")
@@ -216,7 +262,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       organization: organization,
       project: project
     } do
-      %{test_run: test_run, load_run: load_run} = selection(project)
+      %{test_run: test_run, load_run: load_run, refresh: refresh} = selection(project)
       path = ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}"
 
       {:ok, lv, _html} = live(conn, path <> "?tab=test-optimizations")
@@ -244,6 +290,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       assert first =~ "test_load()"
       assert first =~ "Selected"
       refute first =~ "Passed"
+      refute first =~ "Skipped in code"
       assert second =~ "test_refresh()"
       assert second =~ "No executed file changed"
       assert third =~ "test_total()"
@@ -251,11 +298,55 @@ defmodule TuistWeb.TestSelectionsLiveTest do
 
       assert has_element?(
                lv,
-               "#selection-tests-table a[href$='/tests/test-cases/runs/#{load_run.id}?tab=selective-testing']"
+               "#selection-tests-table a[href*='/tests/test-cases/runs/#{load_run.id}?tab=selective-testing&from=']"
+             )
+
+      # A skipped test never ran in the test run, and opens its part in it.
+      assert has_element?(
+               lv,
+               "#selection-tests-table a[href*='/tests/test-runs/#{test_run.id}/test-cases/#{refresh}?from=']"
              )
     end
 
-    test "shows the modules, changed files, shards and debug tabs", %{
+    test "badges a selected test the run reported skipped as skipped in code", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      # The decision selected test_load(); the run reported it skipped, so the
+      # test skipped itself, and its reason stays the rule that selected it.
+      %{test_run: test_run} = selection(project, load_status: 2)
+      path = ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}"
+
+      {:ok, lv, _html} = live(conn, path <> "?tab=test-optimizations")
+
+      badged =
+        lv
+        |> element("#selection-tests-table")
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.find("tbody tr")
+        |> Enum.map(&Floki.text/1)
+        |> Enum.filter(&(&1 =~ "Skipped in code"))
+
+      # Only the selected test is badged, not the one coverage skipped.
+      assert [row] = badged
+      assert row =~ "test_load()"
+    end
+
+    test "searches the selection's tests", %{conn: conn, organization: organization, project: project} do
+      %{test_run: test_run} = selection(project)
+      path = ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}"
+      {:ok, lv, _html} = live(conn, path <> "?tab=test-optimizations")
+
+      lv |> form("#search-selection-tests-form", %{search: "test_load"}) |> render_change()
+
+      assert assert_patch(lv) =~ path <> "?"
+      assert has_element?(lv, "#selection-tests-table", "test_load()")
+      refute has_element?(lv, "#selection-tests-table", "test_refresh()")
+    end
+
+    test "shows the modules, changed files, config and debug tabs", %{
       conn: conn,
       organization: organization,
       project: project
@@ -284,17 +375,26 @@ defmodule TuistWeb.TestSelectionsLiveTest do
         |> Floki.find("a")
         |> Enum.map(&Floki.text/1)
         |> Enum.map(&String.trim/1)
-        |> Enum.filter(&(&1 =~ ~r/^(Tests|Modules|Changed files|Shards) \(|^Debug$/))
+        |> Enum.filter(&(&1 =~ ~r/^(Tests|Modules|Changed files|Shards) \(|^(Config|Debug)$/))
 
-      assert [tests, modules, files, debug] = tabs
+      assert [tests, modules, files, config, debug] = tabs
       assert tests == "Tests (4)"
       assert modules =~ "Modules"
       assert files =~ "Changed files"
+      assert config == "Config"
       assert debug == "Debug"
 
       {:ok, lv, _html} = live(conn, path <> "&selection-tab=files")
       assert has_element?(lv, "#selection-files-table", "SearchViewModel.swift")
       assert has_element?(lv, "#selection-files-table", "Tracked")
+      # The diff stores the letter `git diff --raw` reports.
+      assert has_element?(lv, "#selection-files-table tr", "SearchFilter.swift")
+      assert lv |> element("#selection-files-table tr", "SearchFilter.swift") |> render() =~ "Added"
+      assert lv |> element("#selection-files-table tr", "SearchViewModel.swift") |> render() =~ "Modified"
+
+      {:ok, lv, _html} = live(conn, path <> "&selection-tab=config")
+      assert has_element?(lv, "#selection-tracked-files-table tr", "**/Package.resolved")
+      assert lv |> element("#selection-tracked-files-table tr", "**/Package.resolved") |> render() =~ "Tuist default"
 
       {:ok, lv, _html} = live(conn, path <> "&selection-tab=modules")
       assert has_element?(lv, "#selection-modules-table", "AuthTests")
@@ -305,7 +405,6 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       refute has_element?(lv, "[data-part='selection-debug-card']", "Rules version")
       assert has_element?(lv, "#selection-rule-trace-table", "unaffected")
       assert has_element?(lv, "#selection-rule-trace-table", "done")
-      assert has_element?(lv, "#selection-tracked-files", "**/Package.resolved")
       refute has_element?(lv, "#selection-reason")
     end
 
@@ -471,6 +570,110 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       refute has_element?(lv, "#selection-tests-table", "Project.swift")
     end
 
+    test "shows a dirty checkout's fallback, and why it has no changed files", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      %{test_run: test_run} =
+        selection(project, outcome: "fallback", reason: "dirty_checkout", dirty: true, selected: [])
+
+      path =
+        ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=test-optimizations"
+
+      {:ok, lv, _html} = live(conn, path)
+      assert has_element?(lv, "#selection-tests-table", "Uncommitted changes")
+      assert has_element?(lv, "[data-part='coverage-selection'] a", ~r/^\s*Changed files\s*$/)
+
+      {:ok, lv, _html} = live(conn, path <> "&selection-tab=files")
+      assert has_element?(lv, "[data-part='empty-selection-files']", "Uncommitted changes")
+      assert has_element?(lv, "[data-part='empty-selection-files']", "didn't mark which files they are")
+      refute has_element?(lv, "[data-part='empty-selection-files']", "No baseline")
+
+      # A newer client's uncommitted changes are listed, and said to be only those.
+      %{test_run: test_run} =
+        selection(project,
+          commit_sha: "e0e0e0e0",
+          outcome: "fallback",
+          reason: "dirty_checkout",
+          dirty: true,
+          selected: [],
+          dirty_files: [%{path: "Sources/Search/SearchCache.swift", status: "M", blob: "b1"}]
+        )
+
+      {:ok, lv, _html} =
+        live(
+          conn,
+          ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=test-optimizations&selection-tab=files"
+        )
+
+      assert has_element?(lv, "#selection-files-table", "SearchCache.swift")
+      refute has_element?(lv, "#selection-files-table", "SearchViewModel.swift")
+
+      assert lv |> element("#selection-files-table [data-part='selection-file-change']") |> render() =~
+               "working-tree contents"
+
+      assert has_element?(lv, "#selection-files-dirty", "Only the checkout's uncommitted changes are listed")
+      assert has_element?(lv, "[data-part='coverage-selection'] a", "Changed files (1)")
+
+      # A clean run whose diff is past retention says so instead.
+      %{test_run: test_run} = selection(project, commit_sha: "f0f0f0f0", outcome: "fallback", reason: "diff_unavailable")
+
+      {:ok, lv, _html} =
+        live(
+          conn,
+          ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=test-optimizations&selection-tab=files"
+        )
+
+      assert has_element?(lv, "[data-part='empty-selection-files']", "The changed files expired")
+    end
+
+    test "lists the tracked-file patterns in Config a page at a time, the matched one first", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      fixtures = for index <- 1..25, do: "Tests/Fixtures/#{index}/**"
+
+      %{test_run: test_run} =
+        selection(project,
+          outcome: "fallback",
+          reason: "tracked_file_changed",
+          matched_path: "Tests/Fixtures/25/user.json",
+          matched_pattern: "Tests/Fixtures/25/**",
+          tracked_files: fixtures ++ ["!docs/**"],
+          paths: ["app/**", "!app/generated/**"],
+          selected: []
+        )
+
+      path =
+        ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}?tab=test-optimizations&selection-tab=config"
+
+      {:ok, lv, _html} = live(conn, path)
+
+      refute has_element?(lv, "#test-selection-fallback")
+
+      assert lv |> element("#selection-coverage-paths-table tr", "app/**") |> render() =~ "Includes"
+      assert lv |> element("#selection-coverage-paths-table tr", "!app/generated/**") |> render() =~ "Excludes"
+
+      assert has_element?(
+               lv,
+               "[data-part='selection-config-card'] a[href='https://tuist.dev/en/docs/guides/features/selective-testing/generated-xcode-project#tracked-files']"
+             )
+
+      matched = lv |> element("#selection-tracked-files-table tr", "Tests/Fixtures/25/**") |> render()
+      assert matched =~ "Tuist.swift"
+      assert matched =~ "Matched Tests/Fixtures/25/user.json"
+      assert lv |> element("#selection-tracked-files-table tr", "**/Project.swift") |> render() =~ "Tuist default"
+      # 12 defaults, 25 project patterns and an exclude: 38 rows, 20 a page.
+      assert has_element?(lv, ".noora-pagination-group")
+      refute has_element?(lv, "#selection-tracked-files-table tr", "!docs/**")
+
+      {:ok, lv, _html} = live(conn, path <> "&selection-page=2")
+      assert lv |> element("#selection-tracked-files-table tr", "!docs/**") |> render() =~ "Tuist.swift"
+      refute has_element?(lv, "#selection-tracked-files-table tr", "**/Project.swift")
+    end
+
     test "shows no Debug card for a fallback without a baseline", %{
       conn: conn,
       organization: organization,
@@ -485,6 +688,8 @@ defmodule TuistWeb.TestSelectionsLiveTest do
         )
 
       assert has_element?(lv, "#test-selection-fallback", "Coverage not applied: No baseline")
+      refute has_element?(lv, "#selection-coverage-paths-table")
+      assert render(lv) =~ "No coverage paths were configured"
       refute has_element?(lv, "[data-part='selection-debug-card']")
       refute has_element?(lv, "[data-part='selection-details-section']")
     end
@@ -582,6 +787,50 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       assert has_element?(lv, "#test-selection-test-reason", "SearchViewModel.swift")
       assert has_element?(lv, "#selection-executed-files-table", "SearchViewModel.swift")
       assert has_element?(lv, "#selection-executed-files-table", "APIClient.swift")
+    end
+
+    test "searches the files the test executed, on both of its pages", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      %{test_run: test_run, load_run: load_run, refresh: refresh} = selection(project)
+      base = ~p"/#{organization.account.name}/#{project.name}/tests"
+
+      search = fn path ->
+        {:ok, lv, _html} = live(conn, path <> "?tab=selective-testing")
+        lv |> form("#search-selection-files-form", %{search: "APIClient"}) |> render_change()
+        assert assert_patch(lv) =~ path <> "?"
+        lv
+      end
+
+      lv = search.("#{base}/test-cases/runs/#{load_run.id}")
+      assert has_element?(lv, "#selection-executed-files-table", "APIClient.swift")
+      refute has_element?(lv, "#selection-executed-files-table", "SearchViewModel.swift")
+
+      # The skipped test executed no file here; its page only has to survive the search.
+      search.("#{base}/test-runs/#{test_run.id}/test-cases/#{refresh}")
+    end
+
+    test "explains, scoped to the test run, why a test that never ran was skipped", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      %{test_run: test_run, load_run: load_run, refresh: refresh} = selection(project)
+      base = ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}"
+
+      {:ok, lv, _html} = live(conn, "#{base}/test-cases/#{refresh}")
+
+      assert has_element?(lv, "h1", "test_refresh()")
+      assert has_element?(lv, "#test-selection-test-reason", "Skipped: No executed file changed")
+      assert has_element?(lv, "[data-part='back-button'][href$='/tests/test-runs/#{test_run.id}?tab=test-optimizations']")
+
+      # A test that ran has its test case run's page.
+      assert {:error, {:redirect, %{to: to}}} = live(conn, "#{base}/test-cases/#{load_run.test_case_id}")
+      assert to =~ "/tests/test-cases/runs/#{load_run.id}?tab=selective-testing"
+
+      assert_raise NotFoundError, fn -> live(conn, "#{base}/test-cases/#{UUIDv7.generate()}") end
     end
 
     test "is absent for a test run without a selection", %{conn: conn, organization: organization, project: project} do

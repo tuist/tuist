@@ -816,7 +816,7 @@ func TestEgressServiceIsShapedLikeTheScalewayKinds(t *testing.T) {
 	for _, p := range svc.Spec.Ports {
 		ports = append(ports, p.Name)
 	}
-	for _, want := range []string{"node-exporter", "tart-kubelet", "pod-metrics", "vnc-relay", "ssh"} {
+	for _, want := range []string{"node-exporter", "tart-kubelet", "pod-metrics", "vnc-relay", "sandbox-ports", "ssh"} {
 		if !containsString(ports, want) {
 			t.Errorf("port %q missing from %v", want, ports)
 		}
@@ -1077,25 +1077,18 @@ func TestDeleteLeavesTheHostServiceOfItsCurrentMachine(t *testing.T) {
 // host.Spec.Address passed it. The host would then be dialled at an address
 // the operator has no route to, and every bootstrap would time out.
 //
-// The credential machinery is real here rather than stubbed; the token Secret
-// is pre-seeded so EnsureNodeIdentity returns without waiting for a controller
-// that does not exist in a fake client.
+// The credential machinery is real here rather than stubbed; the fake client
+// answers the token request.
 func TestPerHostConfigDialsTheEgressServiceNotTheAddress(t *testing.T) {
 	machine := rackMachine("ber1-0")
 	host := rackHost("mini-01")
-	tokenSecret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "tart-kubelet-ber1-0-token",
-			Namespace: testNamespace,
-		},
-		Data: map[string][]byte{"token": []byte("tok"), "ca.crt": []byte("ca")},
-	}
 	tailscaleSecret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "ts", Namespace: testNamespace},
 		Data:       map[string][]byte{"auth-key": []byte("tskey-abc")},
 	}
-	r := withEgress(newRackReconciler(t, host, machine, tokenSecret, tailscaleSecret))
+	r := withEgress(newRackReconciler(t, host, machine, tailscaleSecret))
 	r.CredentialsManager.NodeIdentityClusterRole = "tart-kubelet"
+	r.CredentialsManager.ClusterCA = []byte("ca")
 	r.CredentialsManager.TailscaleAuthKeySecretName = "ts"
 	r.Kubeconfig = &kubeconfig.Builder{APIServerURL: "https://api.staging.example:6443"}
 
@@ -1154,5 +1147,40 @@ func TestQuarantineRevokesTheNodeIdentityAndDropsTheStaleNode(t *testing.T) {
 	}
 	if err := r.Get(ctx, types.NamespacedName{Namespace: testNamespace, Name: "tart-kubelet-ber1-0"}, &corev1.ServiceAccount{}); !apierrors.IsNotFound(err) {
 		t.Error("the node identity survived quarantine; the quarantined host keeps working credentials")
+	}
+}
+
+// The password reset is off unless the operator's ConfigMap says "true", and
+// anything it cannot read as a switch stops the bootstrap instead of guessing.
+func TestResetUserPasswordReadsTheOperatorConfigMap(t *testing.T) {
+	overrides := func(ns, value string) *corev1.ConfigMap {
+		return &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: MacOSBootstrapOverridesConfigMap},
+			Data:       map[string]string{ResetUserPasswordKey: value},
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		objs    []runtime.Object
+		want    bool
+		wantErr bool
+	}{
+		{name: "no ConfigMap"},
+		{name: "false", objs: []runtime.Object{overrides(testNamespace, "false")}},
+		{name: "true", objs: []runtime.Object{overrides(testNamespace, "true")}, want: true},
+		{name: "true in another namespace", objs: []runtime.Object{overrides("elsewhere", "true")}},
+		{name: "a typo", objs: []runtime.Object{overrides(testNamespace, "yes")}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRackReconciler(t, tc.objs...)
+			r.APIReader = r.Client
+			got, err := r.resetUserPassword(context.Background())
+			if (err != nil) != tc.wantErr || got != tc.want {
+				t.Fatalf("resetUserPassword = %v, %v; want %v, error %v", got, err, tc.want, tc.wantErr)
+			}
+		})
+	}
+	if got, err := newRackReconciler(t, overrides(testNamespace, "true")).resetUserPassword(context.Background()); got || err != nil {
+		t.Fatalf("without an APIReader: %v, %v; want off", got, err)
 	}
 }

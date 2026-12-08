@@ -6,6 +6,7 @@ defmodule Tuist.Tests.Coverage.HistoryTest do
   alias Tuist.GitHistory
   alias Tuist.Repo
   alias Tuist.Tests.Coverage.Commits
+  alias Tuist.Tests.Coverage.GapReasons
   alias Tuist.Tests.Coverage.History
   alias Tuist.Tests.CoverageCommit
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -509,6 +510,50 @@ defmodule Tuist.Tests.Coverage.HistoryTest do
       assert History.commit_cursor_page(project, "main", status: "not-measured").commits == []
       # The branch page describes its newest listed commit, as it does any incomplete one.
       assert History.head_commit(project, "main").git_commit_sha == "c1"
+    end
+
+    test "leave out a commit whose runs selective testing skipped whole without carrying its tests, so the branch's head keeps its targets and files",
+         %{project: project, account: account} do
+      CoverageFixtures.seed_history(
+        account,
+        [CoverageFixtures.commit("c0", [], 0), CoverageFixtures.commit("c1", ["c0"], 1)],
+        branch_heads: [{"main", "c1"}]
+      )
+
+      run(project, account, %{git_commit_sha: "c0"}, [1, 1, 0, 0])
+      Commits.signal_complete(project, "c0")
+
+      # Selective testing skipped every test of c1 and their evidence couldn't
+      # carry them: no run of c1 measured a line, and its published figure is a
+      # lower bound with nothing to list, as main's head was on production.
+      now = DateTime.utc_now()
+
+      Repo.insert!(%CoverageCommit{
+        project_id: project.id,
+        git_commit_sha: "c1",
+        git_branch: "main",
+        committed_at: now,
+        ran_at: DateTime.add(now, 60),
+        complete: true,
+        reported_kind: "partial",
+        reported_executable_lines: 4,
+        skipped_tests_count: 2,
+        gap_reasons: GapReasons.encode([:no_evidence, :not_linked]),
+        inserted_at: DateTime.truncate(now, :second),
+        updated_at: DateTime.truncate(now, :second)
+      })
+
+      head = History.head_commit(project, "main")
+      assert head.git_commit_sha == "c0"
+      assert Commits.targets(project.id, head.git_commit_sha) != []
+
+      assert Enum.map(branch_commits(project, "main"), &{&1.git_commit_sha, Commits.status(&1)}) == [
+               {"c1", :not_measured},
+               {"c0", :complete}
+             ]
+
+      assert Enum.map(History.commit_cursor_page(project, "main", status: "incomplete").commits, & &1.git_commit_sha) ==
+               []
     end
   end
 

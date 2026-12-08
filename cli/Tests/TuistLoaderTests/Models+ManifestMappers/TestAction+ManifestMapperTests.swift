@@ -7,8 +7,10 @@ import TuistAlert
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistLoader
 
+@Suite(.coverageAttribution)
 struct TestActionManifestMapperTests {
     private let fileSystem = FileSystem()
 

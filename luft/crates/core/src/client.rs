@@ -8,12 +8,12 @@ use tuist_oauth::{LUFT_CLIENT_ID, Pkce, Provider, authorization_url, endpoint};
 use url::Url;
 use web_time::{SystemTime, UNIX_EPOCH};
 
+use crate::request::{BUSY, NOT_FOUND, Result, Transport, is_uuid, segment, successful, text};
 use crate::store::{self, OFFLINE, Store};
-use crate::threads::{Threads, Transport};
+use crate::threads::Threads;
 use crate::updates;
 
 const CALLBACK: &str = "luft://oauth-callback";
-pub(crate) type Result<T> = std::result::Result<T, &'static str>;
 
 /// Called synchronously, on the caller's background thread, never reentrantly.
 /// Errors are deliberately opaque; host/server text must not leak credentials.
@@ -58,11 +58,35 @@ struct Attempt {
     server: Url,
     client_id: String,
     pkce: Pkce,
+    /// Connecting a provider to a saved profile: the identity that must come back.
+    identity: Option<String>,
+    /// Connecting GitHub to this profile (its ID): the callback carries a
+    /// short-lived code Tuist saves the connection for, not a sign-in.
+    github_connection: Option<String>,
 }
 
-/// Independent instances support regression tests; the ABI uses one serialized instance.
+struct RecordContext {
+    generation: u64,
+    thread: String,
+    message: String,
+    surface: String,
+    module: String,
+}
+
+mod releases;
+pub use releases::ReleaseReviews;
+mod reads;
+mod resources;
+
+/// Independent instances support regression tests; the ABI shares one state-locked instance.
 #[derive(Default)]
 pub struct MobileClient {
+    builder_preview: crate::builder_preview::BuilderPreview,
+    workspace: crate::workspace::Workspace,
+    record_workspace: crate::workspace::Workspace,
+    record_context: Option<RecordContext>,
+    resources: resources::Resources,
+    releases: releases::Releases,
     vault: Vault,
     loaded: bool,
     dirty: bool,
@@ -75,10 +99,14 @@ pub struct MobileClient {
     live: crate::live::Live,
     /// The open local store and the profile it belongs to.
     store: Option<(String, Store)>,
+    prefetch: crate::sync::Engine,
     /// The newer preview `preview_update` last suggested installing, so edges prompt once per build.
     suggested_preview: Option<String>,
     /// The last `lounges` answer and the generation it belongs to, which `palette` searches.
     palette_lounges: Option<(u64, Value)>,
+    /// The profile and list (`None` for the person's own) of the MCP server
+    /// sign-in `authorize_mcp_server` started, until `complete_mcp_server`.
+    mcp_authorization: Option<(String, Option<String>)>,
 }
 
 impl MobileClient {
@@ -86,7 +114,56 @@ impl MobileClient {
         Self::default()
     }
 
+    /// Register shared read/cache/prefetch behavior at Rust application startup.
+    pub fn register_sync_feature(
+        &mut self,
+        feature: std::sync::Arc<dyn crate::sync::Feature>,
+    ) -> Result<()> {
+        self.prefetch.register(feature)
+    }
+
     pub fn call(&mut self, input: &str, host: &mut dyn Host) -> String {
+        // The scripted builder rehearsal cannot load identities or call a host.
+        if let Ok(request) = serde_json::from_str::<Value>(input)
+            && request["operation"] == "builder_preview"
+        {
+            return self.builder_preview.call(&request["args"]).to_string();
+        }
+        // Explicit local connections never load, migrate, or consult the identity vault.
+        if let Ok(request) = serde_json::from_str::<Value>(input)
+            && request["operation"]
+                .as_str()
+                .is_some_and(|op| op.starts_with("workspace_"))
+        {
+            return self.workspace.call(&request, host).to_string();
+        }
+        if let Some(batch) = self.prepare_prefetch(input, host) {
+            return match batch {
+                Ok(batch) => {
+                    let warmed = batch.job.run(|_, request| {
+                        let Some(Ok(read)) =
+                            self.prefetch_read(request, batch.generation, batch.revision, host)
+                        else {
+                            return false;
+                        };
+                        let result = read.execute(host);
+                        let available = result.is_ok();
+                        self.apply_read(read, result, host).is_ok() && available
+                    });
+                    self.prefetch_response(warmed)
+                }
+                Err(error) => self.read_error(error),
+            };
+        }
+        if let Some(read) = self.prepare_read(input, host) {
+            return match read {
+                Ok(read) => {
+                    let result = read.execute(host);
+                    self.finish_read(read, result, host)
+                }
+                Err(error) => self.read_error(error),
+            };
+        }
         let result = self.run(input, host).and_then(|data| {
             if let Some(profile) = self.vault.profiles.iter().find(|p| {
                 Some(&p.id) == self.vault.active_profile_id.as_ref()
@@ -97,6 +174,10 @@ impl MobileClient {
             }
             Ok(data)
         });
+        self.response(result)
+    }
+
+    fn response(&self, result: Result<Value>) -> String {
         let (data, error) = match result {
             Ok(data) => (data, None),
             Err(error) => (Value::Null, Some(error)),
@@ -116,7 +197,7 @@ impl MobileClient {
             .collect();
         let mut response = json!({"view":{
             "profiles":profiles, "accounts":self.accounts(),
-            "active_profile_id":self.vault.active_profile_id,
+            "active_profile_id":self.active().ok().map(|index| &self.vault.profiles[index].id),
             "generation":self.vault.generation,
             "navigation":self.navigation,
         },"data":data});
@@ -221,24 +302,99 @@ impl MobileClient {
                 Ok(Value::Null)
             }
             "sign_out" => {
-                self.presence.disconnect(&mut HostSocket { host });
-                let push_unregister_failed = !self.push_unregister(host);
-                let profile = self.vault.active_profile_id.clone();
-                self.remove_active(host)?;
-                if let Some(profile) = profile {
-                    self.clear_store(&profile, host)?;
+                let index = match args.get("profile_id") {
+                    None => self
+                        .vault
+                        .profiles
+                        .iter()
+                        .position(|p| Some(&p.id) == self.vault.active_profile_id.as_ref()),
+                    Some(_) => Some(self.profile(args)?),
+                };
+                let Some(index) = index else {
+                    return Ok(json!({"push_unregister_failed":false}));
+                };
+                let profile = self.vault.profiles[index].id.clone();
+                if self.vault.active_profile_id.as_ref() == Some(&profile) {
+                    self.presence.disconnect(&mut HostSocket { host });
                 }
+                let push_unregister_failed = !self.push_unregister(index, host);
+                self.remove_profile(&profile, host)?;
+                self.clear_store(&profile, host)?;
                 Ok(json!({"push_unregister_failed":push_unregister_failed}))
             }
             "organizations" => self.organizations(host),
+            op @ ("home" | "refresh_home") => {
+                if args.get("if_generation").and_then(Value::as_u64) != Some(self.vault.generation)
+                {
+                    return Err("The account changed. Reopen Home.");
+                }
+                let Ok(index) = self.active() else {
+                    return Ok(crate::home::sign_in_required());
+                };
+                let server = server_url(&self.vault.profiles[index].server)?;
+                let handle = self.account(index).to_owned();
+                crate::home::call(
+                    &server,
+                    &handle,
+                    op == "refresh_home",
+                    now()?,
+                    &mut Authorized {
+                        client: self,
+                        index,
+                        host,
+                    },
+                )
+            }
             "projects" => self.projects(host),
+            op @ ("releases" | "release_open" | "release_approve" | "release_merge"
+            | "release_activate" | "release_close") => self.release_operation(op, args, host),
+            op @ ("record_open" | "record_query" | "record_action" | "record_retry"
+            | "record_refresh" | "record_close") => self.record_operation(op, args, host),
+            op if op.starts_with("native_record_") => self.native_record_operation(op, args, host),
+            op @ ("collections" | "collection_open" | "collection_query" | "collection_action"
+            | "collection_retry" | "collection_refresh" | "collection_close") => {
+                self.collection_operation(op, args, host)
+            }
             op @ ("threads" | "start_thread" | "thread" | "send_message" | "answer_question"
-            | "snooze_thread" | "archive_thread" | "reauthorize_thread") => {
+            | "snooze_thread" | "archive_thread" | "reauthorize_thread"
+            | "retry_workspace" | "ship_prompt" | "ship_thread" | "reconcile_ship") => {
                 let mut view = self.threads_operation(op, args, host)?;
                 crate::threads::present_stored(&mut view, now()?);
                 Ok(view)
             }
+            "ship_preview" => {
+                if args["generation"].as_u64() != Some(self.vault.generation) {
+                    return Err("The Ship session changed. Open Ship again.");
+                }
+                let index = self.active()?;
+                let account = self.account(index).to_string();
+                self.thread_call(index, &account, "ship_preview", args, host)
+            }
             // Answer from the store without the network, so screens render at once.
+            "cached" => {
+                if args
+                    .get("if_generation")
+                    .is_some_and(|v| v.as_u64() != Some(self.vault.generation))
+                {
+                    return Err("The account changed. Load again.");
+                }
+                let operation = text(args, "operation")?;
+                let feature = self
+                    .prefetch
+                    .feature(operation)
+                    .ok_or("Unknown sync read")?;
+                let index = self.active()?;
+                let account = self.account(index).to_owned();
+                feature.cached(
+                    self.store(index, host)?,
+                    &account,
+                    &crate::sync::Request {
+                        operation: operation.into(),
+                        args: args["args"].clone(),
+                    },
+                    now()?,
+                )
+            }
             op @ ("cached_threads" | "cached_thread") => {
                 let index = self.active()?;
                 let account = self.account(index).to_string();
@@ -246,10 +402,29 @@ impl MobileClient {
                 let mut view = if op == "cached_threads" {
                     store.inbox(&account)?
                 } else {
-                    store.conversation(text(args, "id")?)?
+                    let id = text(args, "id")?;
+                    let mut view = store.conversation(id)?;
+                    // Its live socket stores every change as it happens.
+                    let resolved = store.resolve(id)?;
+                    if self.live.synced(&resolved) {
+                        view["freshness"] = json!({"state": "live"});
+                    }
+                    view
                 };
                 crate::threads::present_stored(&mut view, now()?);
                 Ok(view)
+            }
+            "cancel_prefetch" => {
+                if args["if_generation"].as_u64() != Some(self.vault.generation) {
+                    return Err("The account changed. Load again.");
+                }
+                if args
+                    .get("if_revision")
+                    .is_none_or(|v| v.as_u64() == Some(self.navigation.revision))
+                {
+                    self.prefetch.cancel();
+                }
+                Ok(Value::Null)
             }
             "snooze_options" => Ok(crate::threads::snooze_options(
                 now()?,
@@ -262,37 +437,85 @@ impl MobileClient {
                     .unwrap_or(false),
             )),
             "flush_outbox" => self.flush_outbox(host),
+            // Background refresh warms the same store screens read on return, without
+            // changing selection, replaying writes or persisting the private briefing.
+            "sync" => {
+                if args["if_generation"].as_u64() != Some(self.vault.generation) {
+                    return Err("The account changed. Sync again.");
+                }
+                let inbox = self.threads_operation("threads", &json!({}), host)?;
+                let mut fresh = inbox["freshness"]["state"] == "live";
+                if let Some(id) = self.navigation.thread_id.clone() {
+                    let thread = self.threads_operation("thread", &json!({"id": id}), host)?;
+                    fresh &= thread["freshness"]["state"] == "live";
+                }
+                Ok(json!({"fresh": fresh}))
+            }
             // Pure; edges may also call `tuist_app_compose` to skip the client lock.
             "compose" => Ok(crate::compose::compose(args)),
             // The live sockets of the threads screens show (`crate::live`),
             // by a handle the edge picks for each. Opening one refreshes the
             // bearer first, which the edge needs to open it.
             "live_connect" => {
-                let index = self.active()?;
+                let index = self.profile(args)?;
                 let id = text(args, "id")?;
                 // `inbox` follows the whole inbox: the server pushes when any
                 // of the person's threads in the account changes.
-                if id != crate::live::INBOX && !is_uuid(id) {
+                if id != crate::live::INBOX && id != crate::live::AI_SUBSCRIPTIONS && !is_uuid(id) {
                     return Err("Invalid thread ID");
                 }
                 self.refresh(index, host)?;
                 let server = server_url(&self.vault.profiles[index].server)?;
                 let account = self.account(index).to_string();
                 let access = self.vault.profiles[index].access.clone();
+                // A thread syncs from the revision the store has, so the
+                // server sends only what changed since; without a store it
+                // reloads on each change, as before.
+                // Only a thread has a stored revision. `inbox` and
+                // `ai_subscriptions` must not open a store: there is one open
+                // store, so opening another profile's closes the active one
+                // and supersedes its in-flight reads.
+                let sync = match is_uuid(id).then(|| self.store(index, host)) {
+                    Some(Ok(store)) => Some(store.revision(id)?),
+                    _ => None,
+                };
                 self.live
-                    .connect(text(args, "socket")?, &server, &account, id, &access)
+                    .connect(text(args, "socket")?, &server, &account, id, &access, sync)
             }
             "live_wait" => Ok(json!({"delay_ms": self.live.wait(text(args, "socket")?)})),
             "live_tick" => Ok(self.live.tick(text(args, "socket")?)),
+            // A `diff` is stored here and never reaches the edge: `changed`
+            // says the stored thread changed, so the edge reads it again.
             "live_receive" => {
-                let index = self.active()?;
+                let index = self.profile(args)?;
                 let account = self.account(index).to_string();
-                self.live.receive(
+                let mut out = self.live.receive(
                     text(args, "socket")?,
                     &account,
                     text(args, "id")?,
                     text(args, "message")?,
-                )
+                )?;
+                let diff = out
+                    .as_object_mut()
+                    .and_then(|o| o.remove("diff"))
+                    .unwrap_or_default();
+                let mut changed = false;
+                if !diff.is_null() {
+                    match self
+                        .store(index, host)
+                        .and_then(|store| store.apply_diff(&diff, now()?))
+                    {
+                        Ok(applied) => changed = applied,
+                        // The server moved past a diff the store doesn't
+                        // have: joining again resends from what it does.
+                        Err(error) => {
+                            log(host, &format!("store: {error}"));
+                            out["reconnect"] = json!(true);
+                        }
+                    }
+                }
+                out["changed"] = json!(changed);
+                Ok(out)
             }
             "live_close" => {
                 self.live.close(text(args, "socket")?);
@@ -376,6 +599,7 @@ impl MobileClient {
                 )
             }
             "presence_disconnect" => {
+                self.releases = Default::default();
                 self.presence.disconnect(&mut HostSocket { host });
                 Ok(Value::Null)
             }
@@ -445,6 +669,52 @@ impl MobileClient {
             "preview_update" => self.preview_update(args, host),
             "push_register" => self.push_register(args, host),
             op @ ("runners" | "register_runner" | "remove_runner") => self.runners(op, args, host),
+            op @ ("ai_subscriptions"
+            | "connect_claude"
+            | "start_chatgpt_login"
+            | "poll_chatgpt_login"
+            | "cancel_chatgpt_login"
+            | "disconnect_ai_subscription") => self.ai_subscriptions(op, args, host),
+            op @ ("github_connection" | "disconnect_github") => {
+                let index = self.profile(args)?;
+                let server = server_url(&self.vault.profiles[index].server)?;
+                let url = endpoint(&server, "api/me/github-connection");
+                let method = if op == "github_connection" {
+                    "GET"
+                } else {
+                    "DELETE"
+                };
+                match self.send(index, method, url, None, host)? {
+                    (404, _) => Err("GitHub connections are not available on this server."),
+                    response => successful(response),
+                }
+            }
+            op @ ("mcp_servers"
+            | "add_mcp_server"
+            | "remove_mcp_server"
+            | "authorize_mcp_server"
+            | "complete_mcp_server") => self.mcp_servers(op, args, host),
+            "prompt_draft" => crate::prompts::draft(args),
+            op @ ("prompts" | "prompt" | "save_prompt" | "delete_prompt") => {
+                if args
+                    .get("if_generation")
+                    .is_some_and(|generation| generation.as_u64() != Some(self.vault.generation))
+                {
+                    return Err("The account changed. Reopen Saved Prompts.");
+                }
+                let index = self.profile(args)?;
+                let server = server_url(&self.vault.profiles[index].server)?;
+                crate::prompts::call(
+                    &server,
+                    op,
+                    args,
+                    &mut Authorized {
+                        client: self,
+                        index,
+                        host,
+                    },
+                )
+            }
             "push_enable" => self.push_enable(args, host),
             "live_activity_register" => self.live_activity_register(args, host),
             "live_activity_unregister" => self.live_activity_unregister(args, host),
@@ -452,7 +722,8 @@ impl MobileClient {
             "live_activity_starter_unregister" => self.live_activity_starter_unregister(args, host),
             "open_notification" => self.open_notification(args, host),
             "delete_account" => {
-                let index = self.active()?;
+                let index = self.profile(args)?;
+                let profile = self.vault.profiles[index].id.clone();
                 let handle = &self.vault.profiles[index].handle;
                 if !segment(handle) {
                     return Err("Invalid account");
@@ -462,11 +733,116 @@ impl MobileClient {
                     &format!("api/accounts/{handle}"),
                 );
                 self.api(index, "DELETE", url, host)?;
-                self.remove_active(host)?;
+                self.remove_profile(&profile, host)?;
                 Ok(Value::Null)
             }
             _ => Err("Unknown operation"),
         }
+    }
+
+    /// Business surfaces are bound to this profile generation and a persisted
+    /// thread message, never an origin, database or actor supplied by module JS.
+    fn record_operation(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
+        let index = self.active()?;
+        let thread = text(args, "thread")?;
+        let message = text(args, "message")?;
+        let surface = text(args, "surface")?;
+        if !is_uuid(thread) || !is_uuid(message) || !is_uuid(surface) {
+            return Err("Invalid record reference");
+        }
+        if args["generation"].as_u64() != Some(self.vault.generation) {
+            return Err("The record session changed. Open the record again.");
+        }
+        let server = server_url(&self.vault.profiles[index].server)?;
+        let account = self.account(index);
+        if !segment(account) {
+            return Err("Invalid account");
+        }
+        let base = endpoint(
+            &server,
+            &format!("api/accounts/{account}/threads/{thread}/records/{message}/"),
+        );
+        if op == "record_open" {
+            let same_reference = self.record_context.as_ref().is_some_and(|context| {
+                context.generation == self.vault.generation
+                    && context.thread == thread
+                    && context.message == message
+            });
+            if same_reference {
+                self.record_workspace.suspend();
+            } else {
+                self.record_context = None;
+                self.record_workspace = Default::default();
+            }
+            let response = self.send(
+                index,
+                "GET",
+                Url::parse(base.as_str().trim_end_matches('/'))
+                    .map_err(|_| "Invalid record reference")?,
+                None,
+                host,
+            )?;
+            if matches!(response.0, 401 | 403) {
+                self.record_context = None;
+                self.record_workspace = Default::default();
+            }
+            let entry = successful(response)?;
+            let module = text(&entry, "module")?.to_owned();
+            self.record_workspace
+                .attach(entry["workspace"].clone(), &module)?;
+            self.record_context = Some(RecordContext {
+                generation: self.vault.generation,
+                thread: thread.into(),
+                message: message.into(),
+                surface: surface.into(),
+                module,
+            });
+            let mut open = args.clone();
+            open["model"] = entry["reference"]["model"].clone();
+            open["id"] = entry["reference"]["id"].clone();
+            let mut result = self.record_operation("record_refresh", &open, host)?;
+            result["entry"] = entry["reference"].clone();
+            return Ok(result);
+        }
+        let context = self
+            .record_context
+            .as_ref()
+            .filter(|context| {
+                context.generation == self.vault.generation
+                    && context.thread == thread
+                    && context.message == message
+                    && context.surface == surface
+            })
+            .ok_or("The record session changed. Open the record again.")?;
+        let module = context.module.clone();
+        if op == "record_close" {
+            self.record_workspace.suspend();
+            return Ok(Value::Null);
+        }
+        let operation = match op {
+            "record_refresh" => "workspace_open",
+            "record_query" => "workspace_query",
+            "record_action" => "workspace_action",
+            "record_retry" => "workspace_retry",
+            _ => return Err("Unknown record operation"),
+        };
+        let mut input = args.clone();
+        input["module"] = json!(module);
+        let mut workspace = std::mem::take(&mut self.record_workspace);
+        let result = workspace.call(
+            &json!({"operation":operation,"args":input}),
+            &mut RecordHost {
+                transport: &mut Authorized {
+                    client: self,
+                    index,
+                    host,
+                },
+                base,
+                module: &module,
+            },
+        );
+        self.record_workspace = workspace;
+        Ok(result)
     }
 
     fn thread_call(
@@ -497,8 +873,18 @@ impl MobileClient {
     /// Runs a thread operation against the server and records it in the
     /// local store, which answers instead when the server can't be reached.
     fn threads_operation(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
+        if matches!(op, "ship_prompt" | "ship_thread" | "reconcile_ship")
+            && args["generation"].as_u64() != Some(self.vault.generation)
+        {
+            return Err("The Ship session changed. Open Ship again.");
+        }
         let index = self.active()?;
         let account = self.account(index).to_string();
+        let inbox_read = if op == "threads" {
+            self.store(index, host).ok().map(Store::begin_inbox_read)
+        } else {
+            None
+        };
         let mut args = args.clone();
         let mut unsent = false;
         if let Some(id) = args.get("id").and_then(Value::as_str)
@@ -517,9 +903,7 @@ impl MobileClient {
         {
             return Err("The owner must authorize future messages with their current sign-in");
         }
-        if matches!(op, "start_thread" | "send_message" | "answer_question")
-            && args.get("request_id").is_none()
-        {
+        if crate::threads::keyed_write(op) && args.get("request_id").is_none() {
             let server = server_url(&self.vault.profiles[index].server)?;
             args["request_id"] = json!(self.threads.request_key(&server, &account, op, &args)?);
         }
@@ -549,14 +933,14 @@ impl MobileClient {
         }
         let now = now()?;
         let recorded = match self.store(index, host) {
-            Ok(store) => store::record(store, op, &account, &args, result.clone(), now),
+            Ok(store) => store::record(store, op, &account, &args, result.clone(), now, inbox_read),
             Err(error) => Err(error),
         };
         match (recorded, result) {
             (Ok(view), _) => {
                 // Polls must not forget a lost answer's retry key while the
                 // person is still looking at the pending question.
-                if matches!(op, "start_thread" | "send_message" | "answer_question") {
+                if crate::threads::keyed_write(op) {
                     self.threads.settle();
                 }
                 Ok(view)
@@ -565,7 +949,7 @@ impl MobileClient {
             // disk, a database from a newer build) mustn't turn that into an error.
             (Err(error), Ok(mut data)) => {
                 log(host, &format!("store: {error}"));
-                if matches!(op, "start_thread" | "send_message" | "answer_question") {
+                if crate::threads::keyed_write(op) {
                     self.threads.settle();
                 }
                 data["freshness"] = json!({"state": "live"});
@@ -676,6 +1060,17 @@ impl MobileClient {
         }
         candidate.generation = self.vault.generation + 1;
         write(host, &candidate)?;
+        self.prefetch.cancel();
+        self.record_context = None;
+        self.record_workspace = Default::default();
+        self.releases = Default::default();
+        if resources::owner(&self.vault).is_some()
+            && resources::owner(&self.vault) == resources::owner(&candidate)
+        {
+            self.resources.suspend();
+        } else {
+            self.resources = Default::default();
+        }
         // Metadata refresh and same-profile reauthentication retain navigation.
         // Only a change to an existing active account/server/organization resets it.
         if self.vault.active_profile_id.is_some()
@@ -698,16 +1093,31 @@ impl MobileClient {
         Ok(())
     }
 
-    fn remove_active(&mut self, host: &mut dyn Host) -> Result<()> {
+    fn remove_profile(&mut self, profile: &str, host: &mut dyn Host) -> Result<()> {
         let mut next = self.vault.clone();
-        next.profiles
-            .retain(|p| Some(&p.id) != next.active_profile_id.as_ref());
-        next.active_profile_id = next
-            .profiles
-            .iter()
-            .find(|p| !p.rejected && !p.memberships_rejected)
-            .map(|p| p.id.clone());
+        next.profiles.retain(|p| p.id != profile);
+        if next.active_profile_id.as_deref() == Some(profile) {
+            next.active_profile_id = next
+                .profiles
+                .iter()
+                .find(|p| !p.rejected && !p.memberships_rejected)
+                .map(|p| p.id.clone());
+        }
         self.commit(next, host)
+    }
+
+    /// Settings may target a saved account without selecting it as the workspace.
+    fn profile(&self, args: &Value) -> Result<usize> {
+        match args.get("profile_id") {
+            None => self.active(),
+            Some(Value::String(id)) => self
+                .vault
+                .profiles
+                .iter()
+                .position(|p| p.id == *id)
+                .ok_or("Unknown profile"),
+            Some(_) => Err("Invalid profile"),
+        }
     }
 
     fn active(&self) -> Result<usize> {
@@ -765,7 +1175,15 @@ impl MobileClient {
 
     fn begin(&mut self, args: &Value, host: &mut dyn Host) -> Result<Value> {
         self.attempt = None;
-        let server = server_url(text(args, "server")?)?;
+        // With a profile, this connects the provider to that profile's account
+        // (Tuist links the provider's identity on sign-in) instead of adding one.
+        let (server, identity) = match args.get("profile_id") {
+            Some(_) => {
+                let profile = &self.vault.profiles[self.profile(args)?];
+                (server_url(&profile.server)?, Some(profile.identity.clone()))
+            }
+            None => (server_url(text(args, "server")?)?, None),
+        };
         let provider = match args
             .get("provider")
             .and_then(Value::as_str)
@@ -777,6 +1195,9 @@ impl MobileClient {
             "apple" => Provider::Apple,
             _ => return Err("Unknown provider"),
         };
+        if identity.is_some() && matches!(provider, Provider::GitHub) {
+            return self.begin_github_connection(args, server, host);
+        }
         // Luft is a first-party app with the same client on every server that
         // has it. Servers from before it would fail in the browser, so ask first.
         let discovery = http(
@@ -805,8 +1226,68 @@ impl MobileClient {
             server,
             client_id,
             pkce,
+            identity,
+            github_connection: None,
         });
         Ok(json!({"url":url.as_str(), "callback_scheme":"luft"}))
+    }
+
+    /// Connects a GitHub account to the profile's Tuist user, which can be the
+    /// GitHub account another Tuist user signs in with: Tuist keeps the
+    /// connection apart from sign-in identities, so it never looks an account
+    /// up by email or creates one. The profile's session starts it with this
+    /// attempt's PKCE challenge, so only this app can finish it.
+    fn begin_github_connection(
+        &mut self,
+        args: &Value,
+        server: Url,
+        host: &mut dyn Host,
+    ) -> Result<Value> {
+        let index = self.profile(args)?;
+        let pkce = Pkce::generate();
+        let body = json!({"code_challenge": pkce.challenge, "redirect_uri": CALLBACK, "state": pkce.state});
+        let attempts = endpoint(&server, "api/me/github-connection/attempts");
+        let data = successful(self.send(index, "POST", attempts, Some(body), host)?)?;
+        let url = data["url"]
+            .as_str()
+            .and_then(|url| Url::parse(url).ok())
+            .filter(|url| url.scheme() == "https" || server.scheme() == "http")
+            .ok_or("GitHub connection unavailable")?;
+        self.attempt = Some(Attempt {
+            server,
+            client_id: String::new(),
+            pkce,
+            identity: None,
+            github_connection: Some(self.vault.profiles[index].id.clone()),
+        });
+        Ok(json!({"url":url.as_str(), "callback_scheme":"luft"}))
+    }
+
+    fn finish_github_connection(
+        &mut self,
+        profile: &str,
+        code: &str,
+        verifier: &str,
+        host: &mut dyn Host,
+    ) -> Result<Value> {
+        let index = self
+            .vault
+            .profiles
+            .iter()
+            .position(|p| p.id == profile)
+            .ok_or("Unknown profile")?;
+        let server = server_url(&self.vault.profiles[index].server)?;
+        let body = json!({"code": code, "code_verifier": verifier});
+        match self.send(
+            index,
+            "POST",
+            endpoint(&server, "api/me/github-connection"),
+            Some(body),
+            host,
+        )? {
+            (422, _) => Err(GITHUB_CONNECTION_EXPIRED),
+            response => successful(response).map(|github| json!({"github": github})),
+        }
     }
 
     fn finish(&mut self, args: &Value, host: &mut dyn Host) -> Result<Value> {
@@ -835,6 +1316,9 @@ impl MobileClient {
             return Err("Sign-in response rejected");
         }
         let code = unique("code")?;
+        if let Some(profile) = &attempt.github_connection {
+            return self.finish_github_connection(profile, &code, &attempt.pkce.verifier, host);
+        }
         let body = form(&[
             ("grant_type", "authorization_code"),
             ("code", &code),
@@ -850,6 +1334,14 @@ impl MobileClient {
             Some(body),
         )?)?;
         let (identity, handle, email) = identify(&access)?;
+        if attempt
+            .identity
+            .as_ref()
+            .is_some_and(|expected| *expected != identity)
+        {
+            // Never add or switch to another account while connecting one.
+            return Err(CONNECTED_OTHER_ACCOUNT);
+        }
         let mut next = self.vault.clone();
         let server = attempt.server.to_string();
         let existing = next.profiles.iter().position(|p| {
@@ -879,7 +1371,10 @@ impl MobileClient {
             push_installation: old.as_ref().and_then(|p| p.push_installation.clone()),
             push_enabled: old.as_ref().is_some_and(|p| p.push_enabled),
         });
-        next.active_profile_id = Some(id);
+        // Connecting a provider to a saved profile leaves the active one as it was.
+        if attempt.identity.is_none() {
+            next.active_profile_id = Some(id);
+        }
         self.commit(next, host)?;
         Ok(Value::Null)
     }
@@ -905,25 +1400,37 @@ impl MobileClient {
             json!({"Content-Type":"application/x-www-form-urlencoded"}),
             Some(body),
         )?;
+        let status = response.0;
         match token_pair(response) {
             Ok((access, refresh)) => {
-                let valid_identity = Claims::parse(&access)
-                    .is_ok_and(|claims| claims.identity().as_deref() == Some(&p.identity));
-                self.vault.profiles[index].access = access;
-                self.vault.profiles[index].refresh = refresh;
-                self.vault.profiles[index].rejected = !valid_identity;
-                // The spent pair must never return, even if native persistence fails.
+                let rejection = match Claims::parse(&access) {
+                    Ok(claims) if claims.identity().as_deref() == Some(&p.identity) => None,
+                    Ok(_) => Some("identity_mismatch"),
+                    Err(_) => Some("invalid_access_token"),
+                };
+                if let Some(reason) = rejection {
+                    self.reject_session(index, reason, host);
+                } else {
+                    self.vault.profiles[index].access = access;
+                    self.vault.profiles[index].refresh = refresh;
+                }
+                // Never reuse the spent pair, even if native persistence fails.
                 self.dirty = true;
                 write(host, &self.vault)?;
                 self.dirty = false;
-                if valid_identity {
+                if rejection.is_none() {
                     Ok(())
                 } else {
                     Err("Credentials rejected")
                 }
             }
             Err("Credentials rejected") => {
-                self.vault.profiles[index].rejected = true;
+                let reason = match status {
+                    400 => "invalid_grant",
+                    401 => "unauthorized",
+                    _ => "incomplete_token_response",
+                };
+                self.reject_session(index, reason, host);
                 self.dirty = true;
                 write(host, &self.vault)?;
                 self.dirty = false;
@@ -931,6 +1438,16 @@ impl MobileClient {
             }
             Err(error) => Err(error),
         }
+    }
+
+    fn reject_session(&mut self, index: usize, reason: &str, host: &mut dyn Host) {
+        let profile = &mut self.vault.profiles[index];
+        profile.rejected = true;
+        if self.vault.active_profile_id.as_ref() == Some(&profile.id) {
+            // Older in-flight results must not restore the signed-in workspace.
+            self.vault.generation += 1;
+        }
+        log(host, &format!("session: refresh rejected reason={reason}"));
     }
 
     fn api(&mut self, index: usize, method: &str, url: Url, host: &mut dyn Host) -> Result<Value> {
@@ -1071,6 +1588,53 @@ impl MobileClient {
                 successful(self.send(index, "DELETE", url, None, host)?).map(|_| Value::Null)
             }
         }
+    }
+
+    /// The person's AI subscriptions (`crate::ai_subscriptions`) with the
+    /// selected settings profile's session (the active one by default).
+    fn ai_subscriptions(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
+        let index = self.profile(args)?;
+        let server = server_url(&self.vault.profiles[index].server)?;
+        crate::ai_subscriptions::call(
+            &server,
+            op,
+            args,
+            &mut Authorized {
+                client: self,
+                index,
+                host,
+            },
+        )
+    }
+
+    /// MCP servers (`crate::mcp_servers`) with the selected profile's session. A
+    /// sign-in started in another profile can't complete in this one, and
+    /// stays pending for that profile unless this one starts its own.
+    fn mcp_servers(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
+        let index = self.profile(args)?;
+        let profile = self.vault.profiles[index].id.clone();
+        let server = server_url(&self.vault.profiles[index].server)?;
+        let mine = matches!(&self.mcp_authorization, Some((owner, _)) if *owner == profile);
+        let mut pending = if mine {
+            self.mcp_authorization.take().map(|(_, list)| list)
+        } else {
+            None
+        };
+        let result = crate::mcp_servers::call(
+            &server,
+            op,
+            args,
+            &mut pending,
+            &mut Authorized {
+                client: self,
+                index,
+                host,
+            },
+        );
+        if mine || pending.is_some() {
+            self.mcp_authorization = pending.map(|list| (profile, list));
+        }
+        result
     }
 
     /// Registers this device's push token for the active profile at
@@ -1317,10 +1881,7 @@ impl MobileClient {
     /// registration the server wasn't told about stays live for as long as the
     /// grant could be refreshed. Returns whether this device is unregistered,
     /// so the edge can invalidate its device token when it isn't.
-    fn push_unregister(&mut self, host: &mut dyn Host) -> bool {
-        let Ok(index) = self.active() else {
-            return true;
-        };
+    fn push_unregister(&mut self, index: usize, host: &mut dyn Host) -> bool {
         let Some(installation) = self.vault.profiles[index].push_installation.clone() else {
             return true;
         };
@@ -1468,6 +2029,40 @@ struct Authorized<'a> {
 impl Transport for Authorized<'_> {
     fn send(&mut self, method: &str, url: Url, body: Option<Value>) -> Result<(u64, Value)> {
         self.client.send(self.index, method, url, body, self.host)
+    }
+}
+
+/// Reuses native authenticated transport, including refresh and secret scrubbing.
+/// Workspace code can request only the two data routes under its bound message.
+struct RecordHost<'a> {
+    transport: &'a mut dyn Transport,
+    base: Url,
+    module: &'a str,
+}
+
+impl Host for RecordHost<'_> {
+    fn perform(&mut self, action: Value) -> std::result::Result<Value, String> {
+        let path = action["path"]
+            .as_str()
+            .filter(|p| matches!(*p, "query" | "action"))
+            .ok_or("Invalid record operation")?;
+        if action["type"] != "record_request" {
+            return Err("Invalid record operation".into());
+        }
+        let mut body = action["body"].clone();
+        body["module"] = json!(self.module);
+        let response = self.transport.send(
+            "POST",
+            self.base
+                .join(path)
+                .map_err(|_| "Invalid record operation")?,
+            Some(body),
+        );
+        if response == Err(OFFLINE) {
+            return Ok(json!({"error":"offline"}));
+        }
+        let (status, value) = response.map_err(str::to_owned)?;
+        Ok(json!({"status":status,"body":value.to_string()}))
     }
 }
 
@@ -1626,22 +2221,12 @@ fn http(
     Ok((status, data))
 }
 
-pub(crate) const NOT_FOUND: &str = "Resource not found or server unsupported";
 const UNSUPPORTED_SERVER: &str =
     "This server doesn't support signing in from Luft; ask your administrator to update it";
-const BUSY: &str = "The thread is busy; try again when it finishes";
-const REFUSED: &str = "The server refused the request";
 const RUNNER_NEEDS_NETWORK: &str = "Connect to the internet to start a thread on a runner";
-pub(crate) fn successful((status, data): (u64, Value)) -> Result<Value> {
-    match status {
-        200..=299 => Ok(data),
-        400 | 422 => Err(REFUSED),
-        401 | 403 => Err("Access denied"),
-        404 => Err(NOT_FOUND),
-        409 => Err(BUSY),
-        _ => Err("Server request failed"),
-    }
-}
+const CONNECTED_OTHER_ACCOUNT: &str =
+    "Connecting returned a different account. Your Luft session was not replaced.";
+const GITHUB_CONNECTION_EXPIRED: &str = "This GitHub connection expired. Connect GitHub again.";
 
 /// Whether a queued write that failed with `error` may succeed later, so the
 /// flush stops and keeps it, rather than marking it failed. Only answers that
@@ -1685,30 +2270,6 @@ fn form(pairs: &[(&str, &str)]) -> String {
         .extend_pairs(pairs.iter().copied())
         .finish()
 }
-pub(crate) fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .filter(|v| !v.trim().is_empty())
-        .ok_or("Missing required argument")
-}
-/// A lowercase hyphenated UUID, as the server's installation IDs are.
-fn is_uuid(v: &str) -> bool {
-    v.len() == 36
-        && v.bytes().enumerate().all(|(i, b)| {
-            if [8, 13, 18, 23].contains(&i) {
-                b == b'-'
-            } else {
-                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
-            }
-        })
-}
-pub(crate) fn segment(v: &str) -> bool {
-    !v.is_empty()
-        && v != "."
-        && v != ".."
-        && v.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-}
 
 fn validate_filters(data: &Value, args: &Value) -> Result<()> {
     let previews = data["previews"].as_array().ok_or("Invalid previews")?;
@@ -1750,11 +2311,12 @@ fn validate_filters(data: &Value, args: &Value) -> Result<()> {
 fn scrub(value: &mut Value, profiles: &[Profile]) {
     match value {
         Value::Object(map) => {
-            map.retain(|k, _| {
-                !matches!(
-                    k.as_str(),
-                    "access_token" | "refresh_token" | "access" | "refresh" | "code_verifier"
-                )
+            map.retain(|k, v| match k.as_str() {
+                "access_token" | "refresh_token" | "access" | "code_verifier" => false,
+                // A credential is a string; `live_receive`'s boolean
+                // `refresh` asks the edge to reload and must reach it.
+                "refresh" => v.is_boolean(),
+                _ => true,
             });
             for value in map.values_mut() {
                 scrub(value, profiles);

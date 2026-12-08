@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -18,6 +19,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,6 +33,10 @@ type request struct {
 	Env       map[string]string `json:"env"`
 	Cwd       string            `json:"cwd"`
 	TimeoutMS int64             `json:"timeout_ms"`
+	// Port is the guest loopback port the connect op dials, or the listen
+	// and take ops of a reverse forward listen on; take names its
+	// connection in ID.
+	Port int `json:"port"`
 }
 type response struct {
 	Type     string `json:"type,omitempty"`
@@ -46,6 +52,9 @@ type response struct {
 }
 
 var outputMu sync.Mutex
+
+// stdinRest is stdin after the request.
+var stdinRest io.Reader = os.Stdin
 
 func emit(r response) {
 	outputMu.Lock()
@@ -64,10 +73,14 @@ func main() {
 		return
 	}
 	var req request
-	if err := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&req); err != nil {
+	decoder := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20))
+	if err := decoder.Decode(&req); err != nil {
 		emit(response{Error: "invalid request"})
 		os.Exit(1)
 	}
+	// The decoder reads ahead: what it buffered past the request line belongs
+	// to the stream a connect op splices. The line's own newline does not.
+	stdinRest = io.MultiReader(afterRequestLine(decoder.Buffered()), os.Stdin)
 	if len(os.Args) == 2 && strings.HasPrefix(os.Args[1], "--worker=") {
 		if req.ID != strings.TrimPrefix(os.Args[1], "--worker=") {
 			os.Exit(1)
@@ -127,19 +140,82 @@ func status() (response, error) {
 	}
 	return r, nil
 }
+
+// maxExecMarkerAge bounds how long an exec marker can stand for a running
+// exec: the longest exec timeout plus the group fence and some slack.
+const maxExecMarkerAge = time.Hour + 2*time.Minute
+
+// busy reports whether an exec or the worker still runs. Each exec marker
+// holds the PID of the bridge that wrote it, and only counts while that bridge
+// lives: a bridge that dies mid-exec (killed, or SIGPIPE once the host's
+// `tart exec` is gone) never removes its marker, and one such marker kept a
+// production sandbox past its lifetime for five days (2026-12-01). A marker
+// without a PID, from an older bridge, counts until no exec could still run.
 func busy() (bool, error) {
 	entries, err := os.ReadDir(root())
 	if err != nil {
 		return true, err
 	}
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "exec-") {
+		if !strings.HasPrefix(entry.Name(), "exec-") {
+			continue
+		}
+		path := filepath.Join(root(), entry.Name())
+		if execMarkerLive(path) {
 			return true, nil
 		}
+		_ = os.Remove(path)
 	}
 	s, err := status()
 	return s.Running, err
 }
+
+func execMarkerLive(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		// Gone already, or unreadable: an unreadable one counts as live.
+		return !os.IsNotExist(err)
+	}
+	if !info.Mode().IsRegular() {
+		return true
+	}
+	if time.Since(info.ModTime()) > maxExecMarkerAge {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return true
+	}
+	text := strings.TrimSpace(string(data))
+	if text == "" {
+		// Written by an older bridge, or this one between create and write.
+		return true
+	}
+	pid, err := strconv.Atoi(text)
+	if err != nil || pid < 1 {
+		return true
+	}
+	return bridgeAlive(pid)
+}
+
+// bridgeAlive reports whether pid is still a running copy of this binary, so
+// a reused PID does not keep a dead bridge's marker live.
+var bridgeAlive = func(pid int) bool {
+	if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+		return false
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return true
+	}
+	out, err := exec.Command("/bin/ps", "-p", strconv.Itoa(pid), "-o", "comm=").Output()
+	if err != nil {
+		// ps exits 1 for a PID that is gone.
+		return len(bytes.TrimSpace(out)) > 0
+	}
+	return filepath.Base(strings.TrimSpace(string(out))) == filepath.Base(executable)
+}
+
 func validID(id string) bool {
 	if len(id) < 1 || len(id) > 255 {
 		return false
@@ -186,7 +262,14 @@ func dispatch(req request) error {
 		if err != nil {
 			return err
 		}
-		marker.Close()
+		_, err = marker.WriteString(strconv.Itoa(os.Getpid()))
+		if closeErr := marker.Close(); err == nil {
+			err = closeErr
+		}
+		if err != nil {
+			_ = os.Remove(marker.Name())
+			return err
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(req.TimeoutMS)*time.Millisecond)
 		defer cancel()
 		cmd.Stdout = &streamWriter{kind: "stdout"}
@@ -303,9 +386,48 @@ func dispatch(req request) error {
 		}
 		emit(current)
 		return nil
+	case "connect":
+		return connect(req.Port, stdinRest, os.Stdout)
+	case "listen":
+		return listenReverse(req.Port, stdinRest, os.Stdout)
+	case "take":
+		return take(req.Port, req.ID, stdinRest, os.Stdout)
 	default:
 		return errors.New("unknown operation")
 	}
+}
+
+// afterRequestLine drops the newline that ends the JSON request from what the
+// decoder buffered after it. A newline still unread on stdin cannot be told
+// apart from stream bytes, so the host sends the request and its newline in
+// one write before any stream bytes.
+func afterRequestLine(buffered io.Reader) io.Reader {
+	data, _ := io.ReadAll(buffered)
+	data = bytes.TrimPrefix(data, []byte("\r"))
+	return bytes.NewReader(bytes.TrimPrefix(data, []byte("\n")))
+}
+
+// connect splices the bridge's stdin and stdout with a TCP port on the
+// guest's loopback, for a host port forward. It never dials another address,
+// so a forward cannot reach past the guest. After a "connected" line the rest
+// of stdout is the port's raw bytes; a dial failure is an ordinary error line.
+func connect(port int, in io.Reader, out io.Writer) error {
+	if port < 1 || port > 65535 {
+		return errors.New("invalid port")
+	}
+	var conn net.Conn
+	var err error
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		conn, err = net.DialTimeout("tcp", net.JoinHostPort(host, fmt.Sprint(port)), 5*time.Second)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return errors.New("nothing is listening on the port")
+	}
+	defer conn.Close()
+	return spliceStdio(conn, in, out, 0)
 }
 
 // waitNetwork waits for the guest's default route. A guest restored from a

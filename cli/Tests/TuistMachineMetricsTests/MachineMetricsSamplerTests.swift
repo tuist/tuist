@@ -8,11 +8,12 @@
     import TuistEnvironmentTesting
     import TuistTesting
 
+    import TestCoverageAttribution
     @testable import TuistMachineMetrics
 
     /// Integration tests that run the real sampler daemon loop. Sleeps are required
     /// because the sampler collects metrics via actual macOS system calls.
-    @Suite
+    @Suite(.coverageAttribution)
     struct MachineMetricsSamplerTests {
         private let fileSystem = FileSystem()
 

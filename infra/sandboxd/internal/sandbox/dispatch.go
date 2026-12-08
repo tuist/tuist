@@ -23,6 +23,7 @@ type Operations interface {
 	Resume(ctx context.Context, id string) (protocol.ResumeResult, error)
 	PauseWith(ctx context.Context, args protocol.PauseArgs) (protocol.PauseResult, error)
 	Delete(ctx context.Context, id string) error
+	RecoverSandbox(ctx context.Context, id string) error
 	Exec(ctx context.Context, args protocol.ExecArgs, out vsock.OutputFunc) (protocol.ExecResult, error)
 	StartWorker(ctx context.Context, args protocol.StartWorkerArgs) (protocol.StartWorkerResult, error)
 	StopWorker(ctx context.Context, id string) error
@@ -46,6 +47,9 @@ const (
 	// An archive streams up to the sandbox's full disk ceiling to object
 	// storage.
 	archiveTimeout = 30 * time.Minute
+	// An install pulls a template image of several GiB (the ci template's
+	// rootfs layer is 2.2 GB compressed, 140 s from ghcr.io on staging).
+	installTimeout = 30 * time.Minute
 
 	maxExecStreamBytes = 2 << 20
 )
@@ -69,6 +73,13 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 	}
 	detached := func(timeout time.Duration) (context.Context, context.CancelFunc) {
 		return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	}
+	// An upload ends with its connection: the server drops the result of a
+	// command whose connection ended and aborts its multipart upload, so
+	// the parts still to come would only answer 404. Stopping leaves the
+	// sandbox paused and the snapshot in place for the next attempt.
+	withConnection := func(timeout time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, timeout)
 	}
 	switch cmd.Op {
 	case protocol.OpCreate:
@@ -115,6 +126,15 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 		opCtx, cancel := detached(deleteTimeout)
 		defer cancel()
 		if err := ops.Delete(opCtx, args.SandboxID); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		return protocol.OKResult(cmd.ID, map[string]any{})
+	case protocol.OpRecover:
+		var args protocol.SandboxArgs
+		if err := decode(&args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		if err := ops.RecoverSandbox(ctx, args.SandboxID); err != nil {
 			return protocol.ErrorResult(cmd.ID, err)
 		}
 		return protocol.OKResult(cmd.ID, map[string]any{})
@@ -202,7 +222,7 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 		if err := decode(&args); err != nil {
 			return protocol.ErrorResult(cmd.ID, err)
 		}
-		opCtx, cancel := detached(archiveTimeout)
+		opCtx, cancel := withConnection(archiveTimeout)
 		defer cancel()
 		res, err := ops.Archive(opCtx, args)
 		if err != nil {
@@ -214,7 +234,7 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 		if err := decode(&args); err != nil {
 			return protocol.ErrorResult(cmd.ID, err)
 		}
-		opCtx, cancel := detached(archiveTimeout)
+		opCtx, cancel := withConnection(archiveTimeout)
 		defer cancel()
 		res, err := ops.ArchiveDisks(opCtx, args)
 		if err != nil {
@@ -233,6 +253,39 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 			return protocol.ErrorResult(cmd.ID, err)
 		}
 		return protocol.OKResult(cmd.ID, res)
+	case protocol.OpInstallTemplate:
+		var args protocol.InstallTemplateArgs
+		if err := decode(&args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		installer, ok := ops.(interface {
+			InstallTemplate(context.Context, protocol.InstallTemplateArgs) (protocol.InstallTemplateResult, error)
+		})
+		if !ok {
+			return protocol.ErrorResult(cmd.ID, fmt.Errorf("unknown op %q", cmd.Op))
+		}
+		opCtx, cancel := detached(installTimeout)
+		defer cancel()
+		res, err := installer.InstallTemplate(opCtx, args)
+		if err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		return protocol.OKResult(cmd.ID, res)
+	case protocol.OpOpenPTY:
+		var args protocol.OpenPTYArgs
+		if err := decode(&args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		admitter, ok := ops.(interface {
+			AdmitPTY(protocol.OpenPTYArgs) error
+		})
+		if !ok {
+			return protocol.ErrorResult(cmd.ID, fmt.Errorf("unknown op %q", cmd.Op))
+		}
+		if err := admitter.AdmitPTY(args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		return protocol.OKResult(cmd.ID, struct{}{})
 	case protocol.OpReclaim:
 		var args protocol.ReclaimArgs
 		if err := decode(&args); err != nil {
@@ -265,6 +318,11 @@ func claimedExec(ctx context.Context, ops Operations, id string, args protocol.E
 	}
 	if !claimed {
 		return protocol.OKResult(id, protocol.ExecResult{Unclaimed: true})
+	}
+	if claimedScopeMismatch(args, offer.value) {
+		err := errors.New("exec: the claimed request is outside the scope the server authorized")
+		offer.outcome <- ClaimOutcome{Err: err}
+		return protocol.ErrorResult(id, err)
 	}
 	env := make(map[string]string, len(args.Env)+1)
 	maps.Copy(env, args.Env)

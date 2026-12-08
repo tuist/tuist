@@ -57,7 +57,7 @@ stamp() (
 )
 
 optimize_graph() (
-    local root=$1 temp id
+    local root=$1 temp id source destination
     temp=$(mktemp -d)
     trap 'rm -rf "$temp"' EXIT
     query "$root" schema cargo_dependencies | jq -e '.attrs | any(.name == "dep_rustc_flags")' >/dev/null || fail 'Struo optimization schema changed'
@@ -67,11 +67,21 @@ optimize_graph() (
     jq -e --arg binary "$BINARY" 'any(.[]; .label.id == $binary)' "$temp/targets" >/dev/null || fail 'Struo did not declare the desktop binary'
     yq -p toml -o json '.' "$root/struo.toml" > "$temp/seed"
     (cd "$root"; cargo vendor --locked --versioned-dirs third_party/rust/vendor > /dev/null)
+    # Cargo vendor omits local path patches. cargo_dependencies expects every
+    # non-workspace crate in vendor_dir, including Luft's patched GPUI crates.
+    (cd "$root"; cargo metadata --locked --format-version 1) |
+        jq -br '. as $metadata | .packages[] |
+          select(.source == null and (.id as $id | $metadata.workspace_members | index($id) | not)) |
+          [(.manifest_path | gsub("\\\\"; "/") | rtrimstr("/Cargo.toml")), (.name + "-" + .version)] | @tsv' > "$temp/paths"
+    while IFS=$'\t' read -r source destination; do
+        mkdir -p "$root/third_party/rust/vendor/$destination"
+        cp -R "$source/." "$root/third_party/rust/vendor/$destination/"
+    done < "$temp/paths"
     jq -n --slurpfile seed "$temp/seed" --slurpfile targets "$temp/targets" --argjson flags "$FLAGS" '
       {workspace:{include:["struo.toml"],exclude:["**/Cargo.toml"]}, infrastructure:{cache:{provider:"local"}},
        target: ([{name:"DesktopDependencies",kind:"cargo_dependencies",srcs:$seed[0].target[0].srcs,
          attrs:($seed[0].target[0].attrs + {dep_rustc_flags:$flags,vendor_dir:"third_party/rust/vendor"})}] +
-         [$targets[0][] | {name:.label.name,kind,srcs,deps,attrs:(.attrs + {rustc_flags:$flags})}])}' |
+         [$targets[0][] | {name:.label.name,kind,srcs,deps:(.deps // []),attrs:(.attrs + {rustc_flags:$flags})}])}' |
       toml > "$root/struo.toml"
     query "$root" validate-workspace | jq -e '.valid' >/dev/null || fail 'Invalid optimized Struo graph'
     while IFS= read -r id; do
@@ -137,6 +147,24 @@ sign() {
     verify "$1" "$2"
 }
 
+# cargo-packager 0.11.7 downloads AppRun into its tool cache with mode 0764 and
+# copies it into the AppDir as is, while the appimagetool it pulls from the
+# plugin's `continuous` release rejects AppDir executables that others cannot
+# run (since build 370). It skips tools that already exist, so seed a verified
+# AppRun with mode 0755 at the path it would download to.
+apprun() {
+    local cache=${XDG_CACHE_HOME:-}
+    [[ $cache == /* ]] || cache=$HOME/.cache
+    local path=$cache/.cargo-packager/AppImage/AppRun-x86_64
+    mkdir -p "$(dirname "$path")"
+    if ! echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $path" | sha256sum -c --status - 2>/dev/null; then
+        curl -fsSL --retry 3 -o "$path.tmp" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+        echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $path.tmp" | sha256sum -c --status - || fail 'AppRun checksum mismatch'
+        mv "$path.tmp" "$path"
+    fi
+    chmod 0755 "$path"
+}
+
 check_tools() {
     local expected actual
     expected=$(yq -p toml -r '.tools."github:tuist/struo"' "$ROOT/mise.toml")
@@ -158,7 +186,9 @@ build() (
     root=$stage/source
     mkdir "$root"
     cp "$ROOT/Cargo.toml" "$ROOT/Cargo.lock" "$root/"
-    cp -R "$ROOT/gpui" "$ROOT/crates" "$root/"
+    # Every workspace member and [patch] path must exist, or Cargo resolution fails.
+    # Core tests read the app definitions in apps/ with include_str!.
+    cp -R "$ROOT/gpui" "$ROOT/gpui-web" "$ROOT/crates" "$ROOT/vendor" "$ROOT/apps" "$root/"
     # Packaging needs only the Cargo graph, not native frontend rules or prepared SDK dependencies.
     yq -p toml -o json '.' "$ROOT/struo.toml" |
         jq '.workspace.include = ["struo.toml"] | del(.modules) | .target |= map(select(.name == "LuftDesktop"))' |
@@ -204,6 +234,7 @@ build() (
     cp "$ROOT/gpui/resources/icon.png" "$stage/icon.png"
     icon "$stage/icon.png" "$stage/icon.ico"
     printf 'nsis\n' > "$stage/tuist-installation"
+    test "$fmt" != appimage || apprun
     (
         while IFS= read -r name; do unset "$name"; done < <(compgen -A variable CARGO_PACKAGER_SIGN_)
         cargo-packager --config "$stage/packager.json"

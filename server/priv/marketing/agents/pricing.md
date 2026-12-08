@@ -1,6 +1,6 @@
 # Tuist pricing
 
-Hosted Tuist is priced by feature usage, not seats by default. This guide explains the plan structure and how to estimate cost; the live [pricing table](/pricing) is the only source for current allowances and rates.
+Hosted Tuist is priced by feature usage, not seats by default. This guide includes the published allowances and rates from the same source as the [HTML pricing table](/pricing). Prices are in US dollars (USD).
 
 ## Plans
 
@@ -12,13 +12,22 @@ Seat-based plans, annual billing discounts, and discounts for non-profits and op
 
 ## What is metered and what is included
 
-Tuist is rolling out a new billing model, so accounts can be on different models and the pricing page can show different tables. This guide deliberately does not duplicate numeric rates or allowances.
+The tables below show standard public pricing, not an account-specific quote. Existing contracts, legacy billing arrangements and discounts can differ; check your account's billing settings for the terms that apply to you.
 
-- **Newer usage-based model**: meters cache egress and cache requests (downloads across the module, Xcode, Gradle, and Bazel caches; uploads and storage are free) and passing test cases reported to Test Insights. Usage from Tuist Runners is counted differently. Selective testing is listed as unlimited.
-- **Older model**: meters module cache and selective testing by CLI interactions with the server.
+- **Feature usage**: meters cache egress and cache requests (downloads across the module, Xcode, Gradle, and Bazel caches, measured as the bytes sent over the network, so compressed downloads count at their compressed size; uploads and storage are free) and passing test cases reported to Test Insights. Usage from Tuist Runners is counted differently. Selective testing is listed as unlimited.
 - **Compute**: one [compute rate table](/pricing#compute) covers runners and remote execution, with the same Linux rates for equivalent CPU and memory. macOS rates apply to runners only. Runners are billed per minute of CI job time.
 - **Remote execution**: uses the shared [Linux compute rates](/pricing#compute) and the same project cache. The account Usage page keeps remote execution and runner usage separate.
 - **Listed as included without metering**: generated projects, previews, the Swift package registry, build insights, and bundle insights.
+
+## Published allowances and rates
+
+{{pricing_tables}}
+
+## Cache placement and total build cost
+
+Hosted [Tuist Cache](/marketing-markdown/cache) serves outputs from the closest cache region and replicates them between nodes with eventual consistency. Your existing machines can use it without moving jobs. [Tuist Runners](/marketing-markdown/runners) access the shared cache on the same private network, reducing network overhead for lookups and restores. Their cache egress and requests count at half; runner compute is billed separately at the rates above.
+
+Compare lookup and restore time alongside traffic charges and compute minutes for representative builds. A lower traffic rate alone does not establish a lower total build cost. Enterprise teams can also place [self-hosted cache nodes](/en/docs-markdown/guides/features/cache/self-hosting) near their own compute; include the cost of operating those nodes.
 
 ## How to estimate cost
 

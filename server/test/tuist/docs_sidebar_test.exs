@@ -121,7 +121,8 @@ defmodule Tuist.Docs.SidebarTest do
                "/en/guides/features/test-insights/rust",
                "/en/guides/features/test-insights/flaky-tests/rust",
                "/en/guides/features/test-sharding/rust",
-               "/en/guides/features/test-code-coverage/rust"
+               "/en/guides/features/test-code-coverage/rust",
+               "/en/guides/features/selective-testing/rust"
              ])
   end
 
@@ -219,16 +220,16 @@ defmodule Tuist.Docs.SidebarTest do
   end
 
   @tag :locale
-  test "localized Struo navigation preserves existing Once translations" do
+  test "localized Struo navigation prefers current translations while keeping Once pages accessible" do
     paths = [
-      "get-started/once-project",
-      "features/cache/once",
-      "features/build-insights/once",
-      "features/test-insights/once",
-      "features/test-insights/flaky-tests/once",
-      "features/test-sharding/once",
-      "features/runners/once",
-      "features/previews/once"
+      "get-started/struo-project",
+      "features/cache/struo",
+      "features/build-insights/struo",
+      "features/test-insights/struo",
+      "features/test-insights/flaky-tests/struo",
+      "features/test-sharding/struo",
+      "features/runners/struo",
+      "features/previews/struo"
     ]
 
     for locale <- ~w(ja es) do
@@ -238,6 +239,10 @@ defmodule Tuist.Docs.SidebarTest do
         slug = "/#{locale}/guides/#{path}"
         assert slug in slugs
         assert %{slug: ^slug} = Docs.get_page(slug)
+
+        legacy_slug = String.replace(slug, "struo", "once")
+        refute legacy_slug in slugs
+        assert %{slug: ^legacy_slug} = Docs.get_page(legacy_slug)
       end
     end
 

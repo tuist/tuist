@@ -28,9 +28,11 @@ pub fn palette(query: &str, labels: &Value, threads: &Value, lounges: &Value) ->
         .map(|tab| {
             let fallback = match tab {
                 Tab::Threads => "Threads",
+                Tab::Home => "Home",
                 Tab::Lounges => "Lounges",
                 Tab::Dms => "DMs",
                 Tab::Profile => "Profile",
+                Tab::Ops => "Ops",
             };
             json!({"kind":"destination","id":tab.id(),"title":label(tab.id(), fallback),
                    "url":format!("/{}", tab.id())})
@@ -149,6 +151,8 @@ mod tests {
                 "lounges",
                 "dms",
                 "profile",
+                "ops",
+                "home",
                 "new_conversation",
                 "a",
                 "b",
@@ -156,7 +160,7 @@ mod tests {
                 "d"
             ]
         );
-        assert_eq!(result["items"][4]["url"], "/threads/new");
+        assert_eq!(result["items"][6]["url"], "/threads/new");
         assert_eq!(result["items"][3]["url"], "/profile");
     }
 

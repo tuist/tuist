@@ -72,6 +72,21 @@ defmodule Symptoms.StoreTest do
     windows |> Enum.map(& &1.statistic) |> Enum.sort()
   end
 
+  test "entity lookup prefers the canonical key and scopes cross-service aliases" do
+    canonical = %{@route | service: "canonical", key: "shared"}
+    owner = %{@route | service: "owner", key: "owner"}
+    Store.resolve_entities([canonical, owner], @at)
+    canonical_id = Store.entity_id(canonical)
+    owner_id = Store.entity_id(owner)
+    Store.put_aliases(owner, ["shared", "alias-only"])
+
+    assert Store.entity_id(canonical) == canonical_id
+    assert Store.entity_id(%{@route | key: "alias-only"}) == owner_id
+    assert Store.entity_id(Map.put(%{@route | key: "alias-only"}, :environment, "staging")) == nil
+    assert Store.entity_id(%{@route | kind: "resource", key: "alias-only"}) == nil
+    assert Store.entity_id(%{@route | key: "absent"}) == nil
+  end
+
   test "the null history leaves out only runs labelled bad or still open at board tier or above" do
     id = entity_id()
     put_windows(id, 0..9)
@@ -141,6 +156,36 @@ defmodule Symptoms.StoreTest do
 
     %{^id => windows} = Store.history([id], @source, 60, at, 0)
     assert windows |> Enum.map(& &1.window_start) |> Enum.sort(DateTime) == expected
+
+    # The observed fallback uses the same clipped hours, but excludes open
+    # windows and nil observations, and must keep samples of any window size.
+    Repo.update_all(
+      from(w in Store.StreamWindow, update: [set: [observed: fragment("extract(epoch from ?)", w.window_start)]]),
+      []
+    )
+
+    [oldest, second | _] = expected
+    Repo.update_all(from(w in Store.StreamWindow, where: w.window_start == ^oldest), set: [open_symptom: true])
+    Repo.update_all(from(w in Store.StreamWindow, where: w.window_start == ^second), set: [observed: nil])
+
+    Store.insert_windows([
+      %{
+        entity_id: id,
+        source: @source,
+        phenomenon: "request_errors",
+        window_seconds: 300,
+        window_start: ~U[2026-11-09 10:30:00.000000Z],
+        statistic: 7.5,
+        observed: 7.5,
+        e: 1.0,
+        inserted_at: at
+      }
+    ])
+
+    baseline = Symptoms.Baselines.lookup("fake", at)
+    expected_observed = Enum.map(Enum.drop(expected, 2), &(DateTime.to_unix(&1) * 1.0))
+    assert Enum.sort(baseline.(@source, @route)) == [7.5 | expected_observed]
+    assert baseline.("missing", @route) == nil
   end
 
   test "the null history query reads only the matching hour ranges through the index" do

@@ -119,10 +119,16 @@ func TestDesiredReplicas(t *testing.T) {
 			want:    30,
 		},
 		{
-			name:    "an idle pool keeps its learned burst warm",
-			signals: Signals{LearnedWarmFloor: 3},
+			name:    "a pool with a job in the last hour keeps its learned burst warm",
+			signals: Signals{P95ConcurrentLastHour: 1, LearnedWarmFloor: 3},
 			knobs:   PolicyKnobs{MinWarmPoolFloor: 0, MaxLearnedWarmPoolFloor: 3, MaxReplicas: 30},
 			want:    3,
+		},
+		{
+			name:    "a quiet pool keeps one learned runner, not its burst",
+			signals: Signals{LearnedWarmFloor: 8},
+			knobs:   PolicyKnobs{MinWarmPoolFloor: 0, MaxLearnedWarmPoolFloor: 8, MaxReplicas: 30},
+			want:    1,
 		},
 		{
 			name:    "the learned burst is kept above current load",
@@ -135,6 +141,36 @@ func TestDesiredReplicas(t *testing.T) {
 			signals: Signals{LearnedWarmFloor: 17},
 			knobs:   PolicyKnobs{MinWarmPoolFloor: 0, MaxLearnedWarmPoolFloor: 1, MaxReplicas: 32},
 			want:    1,
+		},
+		{
+			name:    "minLearnedWarmPoolFloor raises the learned burst while the pool is in use",
+			signals: Signals{Claimed: 1, Occupied: 1, P95ConcurrentLastHour: 2, LearnedWarmFloor: 4},
+			knobs:   PolicyKnobs{MaxLearnedWarmPoolFloor: 6, MinLearnedWarmPoolFloor: 6, MaxReplicas: 26},
+			want:    7, // load 1 + spare max(4, 6)
+		},
+		{
+			name:    "minLearnedWarmPoolFloor stays under maxLearnedWarmPoolFloor",
+			signals: Signals{P95ConcurrentLastHour: 1, LearnedWarmFloor: 2},
+			knobs:   PolicyKnobs{MaxLearnedWarmPoolFloor: 3, MinLearnedWarmPoolFloor: 6, MaxReplicas: 26},
+			want:    3,
+		},
+		{
+			name:    "a quiet pool keeps one runner despite minLearnedWarmPoolFloor",
+			signals: Signals{LearnedWarmFloor: 4},
+			knobs:   PolicyKnobs{MaxLearnedWarmPoolFloor: 6, MinLearnedWarmPoolFloor: 6, MaxReplicas: 26},
+			want:    1,
+		},
+		{
+			name:    "HoldLearnedSpare keeps the whole learned burst on a quiet pool",
+			signals: Signals{LearnedWarmFloor: 5},
+			knobs:   PolicyKnobs{MinWarmPoolFloor: 2, MaxLearnedWarmPoolFloor: 5, MaxReplicas: 10, HoldLearnedSpare: true},
+			want:    5,
+		},
+		{
+			name:    "minLearnedWarmPoolFloor keeps nothing when the server learned nothing",
+			signals: Signals{P95ConcurrentLastHour: 1},
+			knobs:   PolicyKnobs{MaxLearnedWarmPoolFloor: 6, MinLearnedWarmPoolFloor: 6, MaxReplicas: 26, IgnoreRecentPeak: true},
+			want:    0,
 		},
 		{
 			name:    "a zero cap turns the learned floor off",

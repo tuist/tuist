@@ -55,6 +55,7 @@
       "server-api": { "text": "Server API" },
       "single-sign-on": { "text": "Single Sign-On" },
       "supported-types": { "text": "Supported types" },
+      "vercel-ai-sdk": { "text": "Vercel AI SDK" },
       "webhooks": { "text": "Webhooks" },
       "xcodegen-project": { "text": "XcodeGen project" },
       "xcodeproj-integration": { "text": "Xcodeproj integration" },

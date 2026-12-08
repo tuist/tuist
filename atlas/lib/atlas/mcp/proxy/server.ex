@@ -15,6 +15,7 @@ defmodule Atlas.MCP.Proxy.Server do
     client_id: nil,
     client_secret: nil,
     scopes: [],
+    max_scopes: [],
     authorization_params: %{},
     token_headers: [],
     shared_oauth: false,

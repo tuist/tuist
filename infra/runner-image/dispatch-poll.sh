@@ -16,8 +16,10 @@
 #       plus `buildkite_job_uuid`, and the agent launched below is chosen
 #       on which is present.
 #     200 with body { encoded_jit_config: "...", pool: "...", owner: "...",
-#                      cache_endpoint_url?: "...", cache_signing_grant?: "..." }
-#       -> export TUIST_CACHE_ENDPOINT when cache_endpoint_url is present,
+#                      cache_endpoint_url?: "...", cache_signing_grant?: "...",
+#                      xcode_version?: "..." }
+#       -> select xcode_version (select-xcode.sh) when present,
+#          export TUIST_CACHE_ENDPOINT when cache_endpoint_url is present,
 #          export TUIST_CACHE_SIGNING_GRANT when cache_signing_grant is present,
 #          then exec ./run.sh --jitconfig <jit> --disableupdate
 #     204  -> no work yet, keep polling
@@ -315,8 +317,53 @@ check_tcc_approvals() {
   return 0
 }
 
+# grow_disk_container claims, before the first poll, the space the host
+# added to the VM's disk (tart-kubelet's `tart set --disk-size`, for pools
+# with `podDiskGB`). The image's container already fills the image's
+# disk, so on every other VM nothing is unclaimed and this returns at
+# once. Same judgement as the image build's resize in runner.pkr.hcl: the
+# live resize intermittently fails with -69606 and rolls itself back, so
+# each attempt is judged by the sizes afterwards, and space outside the
+# container up to 10 GB (the macOS 27 base keeps about 5.9 GB there) is
+# not worth claiming. Best-effort: a VM that cannot grow still serves its
+# job on the image's disk, so this never stops the poll loop.
+grow_disk_container() {
+  local store disk unclaimed attempt i sum s
+  store=$(diskutil info / 2>/dev/null | awk -F': *' '/APFS Physical Store/ { print $2 }')
+  [ -n "${store}" ] || return 0
+  disk="${store%s*}"
+  disk_size() { diskutil info -plist "$1" | plutil -extract TotalSize raw - 2>/dev/null; }
+  partitioned() {
+    i=0
+    sum=0
+    while s=$(diskutil list -plist "${disk}" | plutil -extract "AllDisksAndPartitions.0.Partitions.${i}.Size" raw - 2>/dev/null); do
+      sum=$((sum + s))
+      i=$((i + 1))
+    done
+    echo "${sum}"
+  }
+  unclaimed=$(($(disk_size "${disk}") - $(partitioned)))
+  [ "${unclaimed}" -gt 10000000000 ] || return 0
+  echo "$(date -u +%FT%TZ) dispatch-poll: disk: ${unclaimed} bytes of ${disk} are outside the APFS container, growing it"
+  # The host grew the disk while the VM was stopped, so the GPT's backup
+  # header still sits at the old end; repairDisk moves it there.
+  printf 'y\n' | sudo diskutil repairDisk "${disk}" >/dev/null 2>&1 || true
+  for attempt in 1 2 3 4 5; do
+    sudo diskutil apfs resizeContainer "${store}" 0 >/dev/null 2>&1 || true
+    unclaimed=$(($(disk_size "${disk}") - $(partitioned)))
+    if [ "${unclaimed}" -le 10000000000 ]; then
+      echo "$(date -u +%FT%TZ) dispatch-poll: disk: container is $(disk_size "${store}") bytes after attempt ${attempt}"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "$(date -u +%FT%TZ) dispatch-poll: WARNING disk: ${unclaimed} bytes of ${disk} are still outside the APFS container; the job keeps the image's disk"
+  return 0
+}
+
 stream_tcc_log
 check_tcc_approvals
+grow_disk_container
 
 # In-VM cluster DNS for the runner-cache path. When the
 # runners-controller staged TUIST_CLUSTER_DNS_IP (macOS pools in
@@ -1026,6 +1073,12 @@ fi
 LOGD_WEDGED_MARKER=/tmp/tuist-logd-wedged
 [ -d "${STATUS_SHARE}" ] && LOGD_WEDGED_MARKER="${STATUS_SHARE}/logd-wedged"
 
+# Selects the claimed job's Xcode and warms the image's Xcodes while idle
+# (select-xcode.sh). TUIST_RUNNER_WARM_XCODE, from the Pod env, names the Xcode
+# an image with more than three should warm besides its default.
+XCODE_TOOL=/opt/tuist/select-xcode.sh
+xcode_warmed=0
+
 while true; do
   attempt=$((attempt + 1))
   if [ -e "${LOGD_WEDGED_MARKER}" ]; then
@@ -1111,6 +1164,18 @@ while true; do
       # so the loop stops beating here by design and the state — not the
       # age — is what tells the host this Pod is no longer warm.
       report_heartbeat "${HEARTBEAT_CLAIMED}"
+      # The runner profile's Xcode, selected system-wide before any agent
+      # starts, so every provider's job runs on it. On a single-Xcode image
+      # it is the one installed and the switch is a no-op. A pool on a
+      # hand-picked image sends none and keeps the image's selection.
+      xcode_version=$("${JQ}" -r '.xcode_version // empty' /tmp/dispatch.json 2>/dev/null)
+      if [ -n "${xcode_version}" ] && [ -x "${XCODE_TOOL}" ]; then
+        # The outcome goes into the status share for tart-kubelet to count
+        # per pool; without a share there is nowhere to report it.
+        selection_report=""
+        [ -d "${STATUS_SHARE:-}" ] && selection_report="${STATUS_SHARE}/xcode-selection"
+        XCODE_SELECTION_REPORT="${selection_report}" "${XCODE_TOOL}" select "${xcode_version}" || true
+      fi
       # Optional: route the job's Tuist cache at the account's private
       # runner-cache Kura node (in-cluster, near this runner) when the
       # server includes it. Exported here so the GitHub Actions runner —
@@ -1579,6 +1644,13 @@ AGENT_CONFIG
       if [ "${clock_checked}" = "0" ]; then
         step_clock_to_server "${DISPATCH_HEADERS}"
         clock_checked=1
+      fi
+      # Warm the image's Xcodes once the runner is idle, never ahead of a job
+      # the first poll already found. A claim stops it before its next Xcode
+      # (the claim marker), and it never changes the selection.
+      if [ "${xcode_warmed}" = "0" ] && [ -x "${XCODE_TOOL}" ]; then
+        XCODE_WARM_STOP_FILE="${SHELL_CLAIM_MARKER}" "${XCODE_TOOL}" warm "${TUIST_RUNNER_WARM_XCODE:-}" &
+        xcode_warmed=1
       fi
       sleep "${interval}"
       ;;

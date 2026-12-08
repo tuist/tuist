@@ -2,6 +2,7 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import Synchronization
+import TestCoverageAttribution
 import Testing
 @testable import TuistProcess
 #if canImport(Darwin)
@@ -12,7 +13,7 @@ import Testing
     import Musl
 #endif
 
-@Suite(.serialized) struct CommandRunnerTests {
+@Suite(.serialized, .coverageAttribution) struct CommandRunnerTests {
     #if os(macOS)
         @Test(arguments: ["--jobserver-auth", "--jobserver-fds"])
         func preservesCargoJobserverDescriptors(flag: String) async throws {
@@ -235,6 +236,18 @@ import Testing
                 return false
             })
         }
+    }
+
+    /// `git ls-files -z` output is read in pipe chunks, and one can end inside a path's multi-byte character.
+    @Test func concatenatesCharactersSplitAcrossChunks() async throws {
+        let micro = Array("µ".utf8)
+        let stream = AsyncThrowingStream<ProcessEvent, Error> { continuation in
+            continuation.yield(.standardOutput(Array("a/".utf8) + [micro[0]]))
+            continuation.yield(.standardError(Array("ignored".utf8)))
+            continuation.yield(.standardOutput([micro[1]] + Array("Feature\0b".utf8)))
+            continuation.finish()
+        }
+        #expect(try await stream.concatenatedString(including: [.standardOutput]) == "a/µFeature\0b")
     }
 
     @Test func finishesWhenCommandsWriteOutputAndExitImmediately() async throws {

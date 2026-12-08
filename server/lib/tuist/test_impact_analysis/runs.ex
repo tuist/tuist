@@ -3,12 +3,20 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   Creates impact runs and derives what they skip.
 
   `create/2` is the runs request: with a baseline it stores or reuses the
-  diff, finds the baseline's checkpoint (`Tuist.TestImpactAnalysis.Baselines`),
-  decides the tests of the modules left to decide from snapshots
-  (`Tuist.TestImpactAnalysis.Decision`), stores that decision as bitmaps and
-  records the run. Without a baseline, or when selection can't happen (no
-  diff, a diff too large, a changed tracked file), it records a fallback
-  with the reason, after which the client runs default selective testing.
+  diff, finds the baseline's runs (`Tuist.TestImpactAnalysis.Baselines`),
+  decides the tests of the modules left to decide from content-addressed
+  evidence (`Tuist.TestImpactAnalysis.Decision`), stores the selected tests
+  and records the run. Without a baseline, or when selection can't happen (no
+  diff, a diff too large, a changed tracked file), it records a fallback with
+  the reason, after which the client runs default selective testing.
+
+  A dirty checkout selects like a clean one: evidence is matched by blob, so
+  its uncommitted changes, with their working-tree blobs, are changed files
+  like the committed ones, tracked-file rules included. Its diff is the
+  checkout's, not the commit's, so it's stored under the run (`diff_sha/1`),
+  where no clean run of the commit reuses it, and never written as the
+  commit's file changes. The files it changed are kept on the run
+  (`dirty_files`).
   When hashing skipped every module, it records a selection of nothing,
   without a diff, so a run never runs more than hashing left.
 
@@ -23,15 +31,16 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
   The request lists every test module in scope, each `skipped` or not, and
   the counts cover all of them: once the baseline is confirmed, the
-  checkpoint's tests in skipped modules count as requested and skipped, and
+  baseline runs' tests in skipped modules count as requested and skipped, and
   a fallback counts the tests of the modules left as selected. Runs that end
   before the baseline is confirmed record zeros and no `baseline_sha`, with
   the reason there's none, even a selection of nothing.
 
-  The decision is stored before the run, so a run's skip lists, shard plans
-  and coverage carry read it (`Decision.stored/2`). A test the decision
-  would skip but whose name `test_cases` doesn't hold can't be listed, so
-  it's selected as `undecided`.
+  The decision is stored with the run, in one PostgreSQL row
+  (`Tuist.TestImpactAnalysis.Storage`), so a run's skip lists, shard plans
+  and coverage carry read it whole (`Decision.stored/2`). A test the decision
+  would skip but that has no name can't be listed, so it's selected as
+  `undecided`.
   """
   import Ecto.Query
 
@@ -41,11 +50,14 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   alias Tuist.Projects.Project
   alias Tuist.TestImpactAnalysis
   alias Tuist.TestImpactAnalysis.Baselines
+  alias Tuist.TestImpactAnalysis.BuildSystem
+  alias Tuist.TestImpactAnalysis.Checkout
   alias Tuist.TestImpactAnalysis.Decision
-  alias Tuist.TestImpactAnalysis.Snapshot
-  alias Tuist.TestImpactAnalysis.Snapshots
+  alias Tuist.TestImpactAnalysis.Run
   alias Tuist.TestImpactAnalysis.Storage
+  alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.Coverage
+  alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.TestCase
 
   require Logger
@@ -56,13 +68,22 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   @doc """
   Decides and records an impact run for the runs request's `params` (the
   `CreateTestImpactRunParams` fields, atom keys). Returns `{:ok, %{run:,
-  skipped_tests:}}`, `skipped_tests` being nil on a fallback.
+  skipped_tests:}}`, `skipped_tests` being nil on a fallback. When the
+  server was to diff the stored files (`resolve_baseline`) and can't, either
+  commit's files not being stored, it records a fallback with the reason the
+  client gave for its files (`fallback_reason`) or `diff_unavailable`.
   """
   def create(%Project{} = project, params) do
     commit_sha = Map.get(params, :commit_sha) || params.head_sha
+    params = server_diff(project, params, commit_sha)
     {decided, skipped} = split_modules(params)
-    params = Map.merge(params, %{decided_modules: decided, skipped_modules: skipped})
-    attrs = Map.put(run_attrs(project, params, commit_sha), :id, UUIDv7.generate())
+    create_run(project, params, commit_sha, decided, skipped)
+  end
+
+  defp create_run(project, params, commit_sha, decided, skipped) do
+    id = UUIDv7.generate()
+    params = Map.merge(params, %{decided_modules: decided, skipped_modules: skipped, run_id: id})
+    attrs = Map.put(run_attrs(project, params, commit_sha), :id, id)
 
     case decide(project, params, commit_sha) do
       {:nothing_left, extra} ->
@@ -80,9 +101,130 @@ defmodule Tuist.TestImpactAnalysis.Runs do
         end
 
       {:selected, baseline, decisions, skipped_modules} ->
-        record_selection(project, Map.put(attrs, :skipped_modules, skipped_modules), baseline, decisions)
+        record_selection(Map.put(attrs, :skipped_modules, skipped_modules), baseline, decisions)
     end
   end
+
+  # A client that asks the server to resolve the baseline (`resolve_baseline`)
+  # sends no diff: the server takes it from both commits' stored files
+  # (`Tuist.GitHistory.changed_files/4`), whole, once the walk found the
+  # baseline. Without the checkout's files the run records
+  # `diff_unavailable`. A dirty checkout's client sends only its uncommitted
+  # changes, which go over the commit's (`with_uncommitted/3`).
+  defp server_diff(project, params, commit_sha) do
+    if Map.get(params, :resolve_baseline) == true and is_nil(Map.get(params, :baseline_sha)) do
+      case Baselines.resolve(project, scope(params, commit_sha)) do
+        {:ok, baseline} ->
+          params
+          |> Map.put(:baseline_sha, baseline.sha)
+          |> put_server_diff(baseline, commit_sha)
+
+        {:error, reason} ->
+          Map.put(params, :fallback_reason, reason)
+      end
+    else
+      params
+    end
+  end
+
+  defp put_server_diff(params, baseline, commit_sha) do
+    case GitHistory.changed_files(baseline.repository_id, baseline.sha, commit_sha) do
+      :unknown ->
+        params |> Map.put(:changed_files, nil) |> Map.put(:server_diff, :unavailable)
+
+      files ->
+        changed_files = with_uncommitted(Enum.map(files, &server_diff_entry/1), files, uncommitted(params))
+
+        params
+        |> Map.merge(%{changed_files: changed_files, changed_files_count: length(changed_files)})
+        |> Map.put(:server_diff, true)
+    end
+  end
+
+  # A run whose diff the server took, which `server_diff/1` can take again
+  # for a run recorded while such diffs weren't stored. It's whole only when
+  # the client sent its uncommitted list (`uncommitted_files`): an older
+  # client's changed files marked `dirty` lose those back to the baseline's
+  # content.
+  defp rebuilt_diff?(params) do
+    Map.get(params, :server_diff) == true and
+      (Map.get(params, :dirty) != true or match?([_ | _], Map.get(params, :uncommitted_files)))
+  end
+
+  @doc """
+  The diff a run took from Git file state (`server_diff: true`), taken
+  again: the commits' changed files between its baseline and its commit,
+  with its uncommitted files over them, as it decided from. `nil` when
+  either commit's files are no longer known (their file changes expired) or
+  no baseline of the project holds the repository anymore.
+  """
+  def server_diff(%Run{server_diff: true, baseline_sha: baseline_sha} = run) when baseline_sha not in [nil, ""] do
+    with repository_id when not is_nil(repository_id) <- Baselines.repository_id(run.project_id, baseline_sha),
+         files when is_list(files) <- GitHistory.changed_files(repository_id, baseline_sha, run.commit_sha) do
+      uncommitted = if run.dirty, do: Storage.dirty_files(run.project_id, run.id), else: []
+      uncommitted = Enum.map(uncommitted, &Map.put(&1, :dirty, true))
+      changed_files = with_uncommitted(Enum.map(files, &server_diff_entry/1), files, uncommitted)
+      %{changed_files: changed_files, changed_files_count: length(changed_files)}
+    else
+      _unknown -> nil
+    end
+  end
+
+  def server_diff(%Run{}), do: nil
+
+  defp server_diff_entry(%{path: path, from: nil, to: to}), do: %{path: path, status: "A", blob: to, affected_modules: []}
+  defp server_diff_entry(%{path: path, to: nil}), do: %{path: path, status: "D", blob: nil, affected_modules: []}
+  defp server_diff_entry(%{path: path, to: to}), do: %{path: path, status: "M", blob: to, affected_modules: []}
+
+  # A dirty checkout's uncommitted changes against the checked-out commit:
+  # its whole list (`uncommitted_files`), or, from an older client, the
+  # changed files it marked `dirty`.
+  defp uncommitted(%{uncommitted_files: [_ | _] = files}),
+    do: Enum.map(files, &%{path: &1.path, status: &1.status, blob: Map.get(&1, :blob), dirty: true})
+
+  defp uncommitted(params),
+    do: params |> Map.get(:changed_files) |> List.wrap() |> Enum.filter(&(Map.get(&1, :dirty) == true))
+
+  # The uncommitted changes a client sent against the checked-out commit,
+  # each replacing its path's committed change and compared with the
+  # baseline's blob (`from`, or the commit's, the same, for a path the commits
+  # didn't change): a file back to the baseline's content drops out.
+  defp with_uncommitted(entries, _files, []), do: entries
+
+  defp with_uncommitted(entries, files, uncommitted) do
+    baseline_blobs = Map.new(files, &{&1.path, &1.from})
+    overlay = Map.new(uncommitted, &{&1.path, uncommitted_entry(&1, baseline_blobs)})
+
+    entries
+    |> Enum.reject(&Map.has_key?(overlay, &1.path))
+    |> Kernel.++(overlay |> Map.values() |> Enum.reject(&is_nil/1))
+    |> Enum.sort_by(& &1.path)
+  end
+
+  # Nil when the file's working-tree blob is the baseline's.
+  defp uncommitted_entry(file, baseline_blobs) do
+    blob = if file.status == "D", do: nil, else: Map.get(file, :blob)
+    base = baseline_blob(file, baseline_blobs)
+
+    if blob != base do
+      status = if(is_nil(base), do: "A", else: if(is_nil(blob), do: "D", else: "M"))
+
+      %{
+        path: file.path,
+        status: status,
+        blob: blob,
+        affected_modules: Map.get(file, :affected_modules) || [],
+        dirty: true
+      }
+    end
+  end
+
+  # The path's blob at the baseline: the commits' change's source, or, for a
+  # path they didn't change, the commit's (`:commit`, never a working-tree
+  # blob), absent for a file the working tree added.
+  defp baseline_blob(%{path: path}, baseline_blobs) when is_map_key(baseline_blobs, path), do: baseline_blobs[path]
+  defp baseline_blob(%{status: "A"}, _baseline_blobs), do: nil
+  defp baseline_blob(_file, _baseline_blobs), do: :commit
 
   defp split_modules(params) do
     {skipped, decided} = params |> Map.get(:modules, []) |> Enum.split_with(&Map.get(&1, :skipped, false))
@@ -100,15 +242,54 @@ defmodule Tuist.TestImpactAnalysis.Runs do
       strategy: "coverage",
       build_system: params.build_system,
       platform: Map.get(params, :platform) || "",
-      build_context:
-        (Map.get(params, :xcode) || %{})
-        |> Map.put(:scheme, TestImpactAnalysis.scope(params))
-        |> Map.put(:coverage_policy, Map.get(params, :coverage_policy)),
+      build_context: BuildSystem.context(params),
       requested_modules: params.decided_modules,
       skipped_modules: Map.new(params.skipped_modules, &{&1, 0}),
+      tracked_files: tracked_files(params),
+      paths: paths(params),
+      dirty_files: dirty_files(params),
+      server_diff: rebuilt_diff?(params),
       rules_version: TestImpactAnalysis.rules_version()
     }
   end
+
+  # The run's uncommitted files: the complete list a client sends as
+  # `uncommitted_files`, with each path's committed blob, which lets the run
+  # become a baseline (`Tuist.TestImpactAnalysis.Checkout`); else, from older
+  # clients, the changed files marked `dirty`, kept only to show them.
+  defp dirty_files(params) do
+    cond do
+      Map.get(params, :dirty) != true ->
+        []
+
+      is_list(Map.get(params, :uncommitted_files)) and params.uncommitted_files != [] ->
+        Enum.map(params.uncommitted_files, fn file ->
+          %{
+            path: file.path,
+            status: file.status,
+            blob: Map.get(file, :blob) || "",
+            head_blob: Map.get(file, :head_blob) || "",
+            complete: true
+          }
+        end)
+
+      true ->
+        uncommitted(params)
+    end
+  end
+
+  @doc """
+  The checked-out commit the impact run's diff is stored under in
+  `test_impact_diffs`: its commit's, or one of its own when the diff isn't
+  the commit's, its checkout or its baseline having uncommitted changes, so
+  clean runs of the commit never reuse it.
+  """
+  def diff_sha(%{baseline_dirty: true, commit_sha: commit_sha, id: id}), do: "#{commit_sha}:#{id}:overlay"
+  def diff_sha(%{dirty: true, commit_sha: commit_sha, id: id}), do: "#{commit_sha}:#{id}"
+  def diff_sha(%{commit_sha: commit_sha}), do: commit_sha
+
+  defp tracked_files(params), do: params |> Map.get(:tracked_files) |> List.wrap() |> Enum.uniq()
+  defp paths(params), do: params |> Map.get(:paths) |> Scope.patterns()
 
   defp decide(project, params, commit_sha) do
     baseline_sha = Map.get(params, :baseline_sha)
@@ -148,10 +329,10 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     end
   end
 
-  # The checkpoint's tests in each module the client skipped because its
+  # The baseline runs' tests in each module the client skipped because its
   # hash matched. No rule decides them, so they're counted, never listed.
   defp skipped_modules(project, params, baseline) do
-    Decision.module_counts(project.id, baseline.checkpoint, params.skipped_modules)
+    Decision.module_counts(project.id, baseline.record, params.skipped_modules)
   end
 
   defp total(skipped_modules), do: skipped_modules |> Map.values() |> Enum.sum()
@@ -162,41 +343,67 @@ defmodule Tuist.TestImpactAnalysis.Runs do
       parent_shas: Map.get(params, :parent_shas) || [],
       ancestor_shas: Map.get(params, :ancestor_shas) || [],
       platform: Map.get(params, :platform),
-      scheme: TestImpactAnalysis.scope(params)
+      scheme: BuildSystem.scheme(params)
     }
   end
 
   defp select(project, params, commit_sha, baseline_sha) do
-    with {:ok, changed_files, changed_files_count} <- changed_files(project, params, commit_sha, baseline_sha),
-         :ok <- within_diff_limit(changed_files_count),
+    dirty? = Map.get(params, :dirty) == true
+    diff_sha = diff_sha(%{dirty: dirty?, commit_sha: commit_sha, id: params.run_id})
+
+    with {:ok, committed_files, changed_files_count} <- changed_files(project, params, diff_sha, baseline_sha),
+         :ok <- within_diff_limit(changed_files_count, Map.get(params, :server_diff) == true),
          {:ok, baseline} <- resolve(project, scope(params, commit_sha), baseline_sha) do
-      if !Map.get(params, :dirty) do
-        write_file_changes(project, baseline.repository_id, commit_sha, baseline_sha, changed_files, changed_files_count)
-      end
+      {changed_files, _diff_sha, baseline_checkout} =
+        over_baseline_checkout(project, params, baseline, committed_files, changed_files_count, diff_sha)
+
+      # A dirty checkout's diff isn't the commit's files.
+      if not dirty?,
+        do:
+          write_file_changes(
+            project,
+            baseline.repository_id,
+            commit_sha,
+            baseline_sha,
+            committed_files,
+            changed_files_count
+          )
 
       skipped_modules = skipped_modules(project, params, baseline)
 
-      case Decision.tracked_path(project, changed_files) do
+      # Changed files outside the project's coverage paths neither fall back
+      # nor select a test. The diff the decision matches against stays whole:
+      # evidence outside the paths was never stored, so no file set holds them.
+      diff = changed_files
+      changed_files = Scope.filter(Scope.new(paths(params)), changed_files)
+
+      case Decision.tracked_path(project, changed_files, tracked_files(params), paths(params)) do
         nil ->
           request = %{
             commit_sha: commit_sha,
+            diff: diff,
+            baseline_tracked_digest: baseline_checkout.tracked_digest,
             git_branch: Map.get(params, :git_branch) || "",
-            scheme: TestImpactAnalysis.scope(params),
+            scheme: BuildSystem.scheme(params),
             platform: Map.get(params, :platform) || "",
             requested_modules: params.decided_modules,
-            coverage_policy: if(!Map.get(params, :dirty), do: Map.get(params, :coverage_policy)),
+            tracked_files: tracked_files(params),
+            paths: paths(params),
             before: DateTime.utc_now()
           }
 
-          {:selected, baseline, Decision.decide(project, request, baseline.checkpoint, changed_files), skipped_modules}
+          {:selected, Map.put(baseline, :dirty, baseline_checkout.dirty),
+           Decision.decide(project, request, baseline.record, changed_files), skipped_modules}
 
         # Default selective testing runs every test of the modules left.
-        path ->
+        %{path: path, pattern: pattern} ->
           extra =
             project
             |> fallback_counts(params, baseline, skipped_modules)
             |> Map.merge(%{
+              baseline_dirty: baseline_checkout.dirty,
               matched_path: path,
+              matched_pattern: pattern,
               rules_version: TestImpactAnalysis.rules_version(),
               rule_trace: TestImpactAnalysis.tracked_trace()
             })
@@ -206,6 +413,38 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     else
       {:diff_fallback, reason} -> {:fallback, reason, diff_fallback_attrs(project, params, commit_sha, baseline_sha)}
       fallback -> fallback
+    end
+  end
+
+  # A baseline whose runs came from a dirty checkout: its uncommitted files
+  # are laid over the diff from its commit (`Checkout.overlay/2`), and the
+  # result, which isn't the commit's diff, is stored under the run, apart
+  # from the diff from the commit a dirty checkout already stored there,
+  # since a diff is read by key alone. Its tracked digest is what
+  # confirmations must match (`TestEvidence`).
+  defp over_baseline_checkout(project, params, baseline, changed_files, count, diff_sha) do
+    with id when is_binary(id) <- Map.get(baseline.record, :dirty_impact_run_id),
+         %{complete: true, files: files, tracked_files: patterns, paths: paths} <-
+           Map.get(Storage.checkouts(project.id, [id]), id) do
+      overlaid = Checkout.overlay(changed_files, files)
+
+      run_sha =
+        diff_sha(%{baseline_dirty: true, commit_sha: Map.get(params, :commit_sha) || params.head_sha, id: params.run_id})
+
+      matcher = TrackedFiles.matcher(project, patterns, paths)
+
+      :ok =
+        Storage.put_diff(%{
+          project_id: project.id,
+          commit_sha: run_sha,
+          baseline_sha: baseline.sha,
+          changed_files: overlaid,
+          changed_files_count: count - length(changed_files) + length(overlaid)
+        })
+
+      {overlaid, run_sha, %{dirty: true, tracked_digest: Checkout.tracked_digest(files, matcher)}}
+    else
+      _ -> {changed_files, diff_sha, %{dirty: false, tracked_digest: ""}}
     end
   end
 
@@ -220,7 +459,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
   defp fallback_counts(project, params, baseline, skipped_modules) do
     module_skipped = total(skipped_modules)
-    requested = project.id |> Decision.module_counts(baseline.checkpoint, params.decided_modules) |> total()
+    requested = project.id |> Decision.module_counts(baseline.record, params.decided_modules) |> total()
 
     %{
       baseline_run_ids: baseline.run_ids,
@@ -232,15 +471,20 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   end
 
   # The client sends the diff only when the baseline request said it isn't
-  # stored, and always for a dirty checkout, whose diff is never stored.
+  # stored. `diff_sha` is what it's stored under (`diff_sha/1`). A server
+  # diff that couldn't be taken records why the client's files weren't
+  # stored, when it says so. One that was is stored like a client's, since
+  # the commits' file changes it came from can be rewritten or expire, and
+  # carry reads the checkout's blobs from stored diffs.
+  defp changed_files(_project, %{server_diff: :unavailable} = params, _diff_sha, _baseline_sha),
+    do: {:diff_fallback, Map.get(params, :fallback_reason) || :diff_unavailable}
+
   defp changed_files(project, params, commit_sha, baseline_sha) do
     case Map.get(params, :changed_files) do
       nil ->
-        with false <- Map.get(params, :dirty) || false,
-             {:ok, diff} <- Storage.get_diff(project.id, commit_sha, baseline_sha) do
-          {:ok, diff.changed_files, diff.changed_files_count}
-        else
-          _ -> {:diff_fallback, :diff_unavailable}
+        case Storage.get_diff(project.id, commit_sha, baseline_sha) do
+          {:ok, diff} -> {:ok, diff.changed_files, diff.changed_files_count}
+          {:error, :not_found} -> {:diff_fallback, :diff_unavailable}
         end
 
       files ->
@@ -252,23 +496,23 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
         count = Map.get(params, :changed_files_count) || length(files)
 
-        if !Map.get(params, :dirty) do
-          :ok =
-            Storage.put_diff(%{
-              project_id: project.id,
-              commit_sha: commit_sha,
-              baseline_sha: baseline_sha,
-              changed_files: files,
-              changed_files_count: count
-            })
-        end
+        :ok =
+          Storage.put_diff(%{
+            project_id: project.id,
+            commit_sha: commit_sha,
+            baseline_sha: baseline_sha,
+            changed_files: files,
+            changed_files_count: count
+          })
 
         {:ok, files, count}
     end
   end
 
-  defp within_diff_limit(count) when count > @changed_files_limit, do: {:diff_fallback, :diff_too_large}
-  defp within_diff_limit(_count), do: :ok
+  # Only a client's inline diff is capped: released clients send at most the
+  # first 5,000 files. The server's own diff is stored and decided whole.
+  defp within_diff_limit(count, false) when count > @changed_files_limit, do: {:diff_fallback, :diff_too_large}
+  defp within_diff_limit(_count, _server_diff?), do: :ok
 
   @doc """
   Writes the file changes of those of `shas` that have a stored diff from
@@ -324,17 +568,19 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     end
   end
 
-  defp record_selection(project, attrs, baseline, decisions) do
-    {decisions, names} = with_names(project.id, baseline.checkpoint, decisions)
-    :ok = Decision.store(project.id, attrs.id, baseline.checkpoint, decisions)
+  defp record_selection(attrs, baseline, decisions) do
+    decisions = with_names(decisions)
 
     module_skipped = total(attrs.skipped_modules)
     {selected, skipped} = decisions |> Map.values() |> Enum.split_with(&(&1.decision == :selected))
 
     attrs =
-      Map.merge(attrs, %{
+      attrs
+      |> Map.merge(Decision.encode(decisions))
+      |> Map.merge(%{
         outcome: "selected",
         baseline_run_ids: baseline.run_ids,
+        baseline_dirty: Map.get(baseline, :dirty, false),
         rule_trace: TestImpactAnalysis.rule_trace(decisions),
         requested_count: map_size(decisions) + module_skipped,
         selected_count: length(selected),
@@ -342,34 +588,26 @@ defmodule Tuist.TestImpactAnalysis.Runs do
       })
 
     with {:ok, run} <- Storage.create_run(attrs) do
-      tests = Enum.map(selected ++ skipped, &Map.put(&1, :name, get_in(names, [&1.idx, :name])))
-      {:ok, %{run: run, skipped_tests: skip_entries(tests, MapSet.new(selected, & &1.test_case_id))}}
+      {:ok, %{run: run, skipped_tests: skip_entries(selected ++ skipped, MapSet.new(selected, & &1.test_case_id))}}
     end
   end
 
-  # The names of the tests the decision skips. One `test_cases` doesn't name
-  # can't go on a skip list, so it runs.
-  defp with_names(project_id, checkpoint, decisions) do
-    skipped = for {_id, %{decision: :skipped} = test} <- decisions, do: test.idx
-    names = Snapshots.names(project_id, %{checkpoint: checkpoint, overlay: nil}, skipped)
+  # A skipped test without a name can't go on a skip list, so it runs.
+  defp with_names(decisions) do
+    Map.new(decisions, fn
+      {id, %{decision: :skipped, name: name} = test} when name in [nil, ""] ->
+        {id, %{test | decision: :selected, reason: :undecided, matched_path: nil}}
 
-    decisions =
-      Map.new(decisions, fn
-        {id, %{decision: :skipped} = test} when not is_map_key(names, test.idx) ->
-          {id, %{test | decision: :selected, reason: :undecided, matched_path: nil}}
-
-        entry ->
-          entry
-      end)
-
-    {decisions, names}
+      entry ->
+        entry
+    end)
   end
 
   @doc """
   The skip list of an unsharded run: the tests in scope not selected, as
   `%{module, suite, name}`, or one `%{module}` for a module none of whose
-  tests is selected. A test the baseline didn't run isn't in scope, so it's
-  never on the list and runs.
+  tests is selected and that gained no file. A test the baseline didn't run
+  isn't in scope, so it's never on the list and runs.
   """
   def skip_entries(tests, selected_ids) do
     tests
@@ -380,7 +618,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
       cond do
         skipped == [] -> []
-        selected == [] -> [%{module: module}]
+        selected == [] and not added?(skipped) -> [%{module: module}]
         true -> test_entries(skipped)
       end
     end)
@@ -400,14 +638,8 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   Nil when the run doesn't exist or isn't a selection.
   """
   def shard_skip(project_id, run_id, own_suites, other_suites \\ nil) do
-    case stored(project_id, run_id) do
-      %{tests: tests} = decision ->
-        skipped = for %{decision: :skipped} = test <- tests, do: test.idx
-        names = Snapshots.names(project_id, %{checkpoint: %Snapshot{id: decision.snapshot_id}, overlay: nil}, skipped)
-        # A skipped test without a name can't be listed, so it runs.
-        tests = Enum.map(tests, &named(&1, names))
-        selected_ids = for %{decision: :selected} = test <- tests, into: MapSet.new(), do: test.test_case_id
-
+    case named_decision(project_id, run_id) do
+      {tests, selected_ids} ->
         case other_suites do
           nil ->
             tests
@@ -424,14 +656,34 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     end
   end
 
-  defp named(%{decision: :selected} = test, _names), do: test
-
-  defp named(test, names) do
-    case Map.get(names, test.idx) do
-      nil -> %{test | decision: :selected}
-      %{name: name} -> Map.put(test, :name, name)
+  @doc """
+  The skip list of the impact run `run_id`, as the runs request returned it
+  (`skip_entries/2`): what a shard of a plan that distributes the selection
+  by module reads, keeping the entries of the tests it runs. Nil when the run
+  doesn't exist or isn't a selection.
+  """
+  def skipped_tests(project_id, run_id) do
+    case named_decision(project_id, run_id) do
+      {tests, selected_ids} -> skip_entries(tests, selected_ids)
+      nil -> nil
     end
   end
+
+  # The stored decision's tests, the skipped ones named, and the ids of the
+  # selected ones. A skipped test without a name can't be listed, so it runs.
+  defp named_decision(project_id, run_id) do
+    case stored(project_id, run_id) do
+      %{tests: tests} ->
+        tests = Enum.map(tests, &named/1)
+        {tests, for(%{decision: :selected} = test <- tests, into: MapSet.new(), do: test.test_case_id)}
+
+      nil ->
+        nil
+    end
+  end
+
+  defp named(%{decision: :skipped, name: name} = test) when name in [nil, ""], do: %{test | decision: :selected}
+  defp named(test), do: test
 
   # A selection's stored decision; nil for a run that doesn't exist, fell
   # back or has none.
@@ -449,7 +701,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     |> Enum.flat_map(fn {module, tests} ->
       {selected, skipped} = Enum.split_with(tests, &MapSet.member?(selected_ids, &1.test_case_id))
 
-      if selected == [] do
+      if selected == [] and not added?(skipped) do
         if skipped == [], do: [], else: [%{module: module}]
       else
         suites =
@@ -459,6 +711,11 @@ defmodule Tuist.TestImpactAnalysis.Runs do
       end
     end)
   end
+
+  # A skipped test with a matched path is in a module that gained a file
+  # (`Decision.decide/4`): the module is never skipped whole, so a test the
+  # file adds runs.
+  defp added?(skipped), do: Enum.any?(skipped, &(Map.get(&1, :matched_path) not in [nil, ""]))
 
   defp test_entries(tests) do
     tests
@@ -470,11 +727,36 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   What a shard plan for the impact run `run_id` balances: its suites with
   selected tests, as `Module/Suite`, each priced at its selected tests'
   average durations (`test_cases.avg_duration`; a test without one counts as
-  the median of those with one). `{:ok, %{run_id, durations}}`, or
-  `{:error, :not_selected}` when the run doesn't exist or fell back.
+  the median of those with one). `{:ok, %{run_id, granularity: "suite",
+  durations}}`, or `{:error, :not_selected}` when the run stored no decision
+  (a fallback, or nothing left to select). `{:error, :unavailable}` when the
+  run, or the decision of a run that selected tests, can't be read: the id
+  names no run of the project, or the run's baseline tests expired. A build system
+  whose plans distribute a selection by module
+  (`BuildSystem.shard_granularity/1`) gets `{:ok, %{run_id, granularity:
+  "module"}}` for any run that exists, whatever its outcome: its
+  plan balances the modules the client sends, as without a selection, and
+  its shards, which learn the run only from the plan, report it.
   """
   def shard_units(project_id, run_id) do
-    case stored(project_id, run_id) do
+    case Storage.get_run(project_id, run_id) do
+      {:ok, %{build_system: build_system} = run} ->
+        case BuildSystem.shard_granularity(build_system) do
+          "module" -> {:ok, %{run_id: run_id, granularity: "module"}}
+          "suite" -> suite_units(project_id, run)
+        end
+
+      {:error, :not_found} ->
+        {:error, :unavailable}
+    end
+  end
+
+  # `Decision.stored/2` is nil for a run without a decision, and for one
+  # whose universe changed since.
+  defp suite_units(project_id, %{id: run_id} = run) do
+    decided? = match?(%{outcome: "selected", baseline_run_ids: [_ | _], requested_modules: [_ | _]}, run)
+
+    case Decision.stored(project_id, run_id) do
       %{tests: tests} ->
         tests = Enum.filter(tests, &(&1.decision == :selected and &1.suite_name != ""))
         known = test_durations(project_id, Enum.map(tests, & &1.test_case_id))
@@ -485,7 +767,10 @@ defmodule Tuist.TestImpactAnalysis.Runs do
           |> Enum.group_by(&"#{&1.module_name}/#{&1.suite_name}", &Map.get(known, &1.test_case_id, default))
           |> Map.new(fn {unit, durations} -> {unit, Enum.sum(durations)} end)
 
-        {:ok, %{run_id: run_id, durations: durations}}
+        {:ok, %{run_id: run_id, granularity: "suite", durations: durations}}
+
+      nil when decided? ->
+        {:error, :unavailable}
 
       nil ->
         {:error, :not_selected}

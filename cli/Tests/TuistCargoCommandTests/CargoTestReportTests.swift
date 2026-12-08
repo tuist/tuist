@@ -1,11 +1,13 @@
 import FileSystem
 import FileSystemTesting
 import Foundation
+import TestCoverageAttribution
 import Testing
 import TuistProcess
 import TuistTestSupport
 @testable import TuistCargoCommand
 
+@Suite(.coverageAttribution)
 struct CargoTestReportTests {
     private let targets = [
         CargoTestTarget(
@@ -186,6 +188,102 @@ struct CargoTestReportTests {
         let output = summary("test src/lib.rs - store (line 2) ... \u{1B}[32mok\u{1B}[0m", passed: 1)
         let report = try #require(read(output, "\u{1B}[32m   Doc-tests\u{1B}[0m store"))
         #expect(report.modules[0]["name"] as? String == "store::doctest/store")
+    }
+
+    @Test func readsFailuresWhoseCapturedOutputHoldsTheBinarysOwnChildRun() throws {
+        // A test that reruns its own binary as a child (`--exact`) and fails prints the child's libtest run in its
+        // captured output, before the binary's own summary.
+        let child = """
+        running 1 test
+        test tests::spawns ... FAILED
+
+        failures:
+
+        failures:
+            tests::spawns
+
+        test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+        """
+        let lib = """
+        running 2 tests
+        test tests::passes ... ok
+        test tests::spawns ... FAILED
+
+        failures:
+
+        ---- tests::spawns stdout ----
+        \(child)
+
+        failures:
+            tests::spawns
+
+        test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
+        """
+        let headings = """
+        Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)
+        Running tests/api.rs (target/debug/deps/api-0123456789abcdef)
+        """
+        let report = try #require(read(lib + summary("test reads ... ok", passed: 1), headings))
+        #expect(report.modules.map { $0["name"] as? String } == ["store", "store::api"])
+        let cases = try #require(report.modules[0]["test_cases"] as? [[String: Any]])
+        #expect(cases.map { $0["name"] as? String } == ["passes", "spawns"])
+        #expect(cases.map { $0["status"] as? String } == ["success", "failure"])
+        #expect(report.duration == 750)
+        // Without the binary's own summary, the child's never stands in for it.
+        let ownTail = try #require(lib.range(of: "\nfailures:\n    tests::spawns\n\ntest result: FAILED. 1"))
+        let truncated = String(lib[..<ownTail.lowerBound])
+        #expect(read(truncated, headings) == nil)
+    }
+
+    @Test func readsBinariesWhoseTestsLetAChildRunThroughWhileListing() throws {
+        let heading = "Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)"
+        // A passing test's child run, inherited by the runner's replay: libtest flushes the child's `test <name> ... `
+        // only with its result, so the runner took that line as the test's own and passed the rest through.
+        let replayed = summary("""
+        test tests::passes ... ok
+
+        running 1 test
+        ok
+
+        test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s
+
+        test tests::spawns ... ok
+        """, passed: 2)
+        // Plain libtest: the child's whole run, among the binary's own lines.
+        let interleaved = summary("""
+        test tests::passes ... ok
+
+        running 1 test
+        test tests::spawns ... ok
+
+        test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s
+
+        test tests::spawns ... ok
+        """, passed: 2)
+        for output in [replayed, interleaved] {
+            let report = try #require(read(output, heading))
+            let cases = try #require(report.modules[0]["test_cases"] as? [[String: Any]])
+            #expect(cases.map { $0["name"] as? String } == ["passes", "spawns"])
+            #expect(cases.map { $0["status"] as? String } == ["success", "success"])
+            #expect(report.duration == 250)
+        }
+
+        let headings = heading + "\nRunning tests/api.rs (target/debug/deps/api-0123456789abcdef)"
+        // A binary that stopped before its summary, followed by the next binary's run.
+        #expect(read("running 2 tests\ntest tests::passes ... ok\n" + summary("test reads ... ok", passed: 1), headings) == nil)
+        // A line of the binary's own printed inside the child's run is never counted, so its summary doesn't match.
+        #expect(read(summary("""
+        test tests::passes ... ok
+
+        running 1 test
+        test tests::other ... ok
+        test tests::spawns ... ok
+
+        test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s
+
+        test tests::spawns ... ok
+        """, passed: 3), heading) == nil)
     }
 
     @Test func rejectsIncompleteMismatchedAndDuplicateResults() {

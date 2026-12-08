@@ -35,6 +35,11 @@ defmodule Tuist.Runners.Catalog do
 
   @platforms [:linux, :macos]
 
+  # The macOS release whose images and pools carry no OS suffix; see
+  # `macos_os_versions/0`.
+  @macos_unsuffixed_os_version "macos-26"
+  @macos_release_names %{26 => "Tahoe", 27 => "Golden Gate"}
+
   @doc """
   True when `platform` is a known runner platform and `vcpus`/`memory_gb`
   are positive integers. Shared by the billing and session-tracking paths
@@ -66,6 +71,8 @@ defmodule Tuist.Runners.Catalog do
   # already lives. A single global unit would force one Price to fix both
   # platforms' rates at a hardcoded ratio, and would prevent scoping a
   # credit grant, discount, or contract to one platform.
+  # Suffix of a shape's shared account-image pool (`image_pool?/1`).
+  @image_pool_suffix "-images"
   @compute_unit_bp 10_000
   @vcpu_weight 8
   @platform_baseline_units %{linux: 8 * 2 + 8, macos: 8 * 8 + 24}
@@ -159,6 +166,18 @@ defmodule Tuist.Runners.Catalog do
   end
 
   @doc """
+  Whether `fleet_name` is a shape's shared account-image pool: its runner
+  Pods each run one queued job's account image (`runner_workflow_jobs.runner_image`)
+  instead of a Tuist runner image, so a Pod takes only jobs of its image.
+  """
+  def image_pool?(fleet_name) when is_binary(fleet_name) do
+    String.starts_with?(fleet_name, Tuist.Environment.runners_linux_pool_name_prefix() <> "-") and
+      String.ends_with?(fleet_name, @image_pool_suffix)
+  end
+
+  def image_pool?(_fleet_name), do: false
+
+  @doc """
   Exact Linux fleet names and their configured whole-vCPU and GiB
   resources. Partial units round up so admission never understates a
   runner's reservation.
@@ -185,7 +204,22 @@ defmodule Tuist.Runners.Catalog do
         }
       end)
 
-    shape_resources ++ pool_resources
+    image_pool_resources =
+      if Tuist.Environment.runner_linux_image_pools?() do
+        for shape <- shapes(:linux) do
+          %{
+            fleet_name:
+              pool_name(%{platform: :linux, vcpus: shape.vcpus, memory_gb: shape.memory_gb, account_image_id: true}),
+            platform: :linux,
+            vcpus: shape.vcpus,
+            memory_gb: shape.memory_gb
+          }
+        end
+      else
+        []
+      end
+
+    shape_resources ++ pool_resources ++ image_pool_resources
   end
 
   @doc """
@@ -225,6 +259,69 @@ defmodule Tuist.Runners.Catalog do
   """
   def default_xcode_version do
     Enum.find(xcode_versions(), & &1.default?)
+  end
+
+  @doc """
+  The macOS releases macOS profiles can run on, newest first, from
+  `:runner_macos_os_versions`. Each entry carries the `os_version`
+  profiles store (`macos-27`), the display `label`, the release's name
+  (`Golden Gate`), its `version_label` (`macOS 27.2` from the entry's
+  `product_version`, the point release its images run, else `macOS 27`), the `xcode_versions` built for it (`nil` for every Xcode in
+  the catalog), and `default?`, which is the release new profiles get.
+
+  Every Xcode image is built once per macOS release, and a profile
+  picks both. `macos-26` (Tahoe) is the release every image ran on
+  before profiles could pick one: its pools and images carry no OS
+  suffix, and a profile without an OS (every row written before the
+  choice existed) runs on it, whichever release is the default. Every
+  other release suffixes them with its `os_version`
+  (`tuist-runner-pool-macos-27-2-macos-27`, image `macos-27-2-macos-27-<semver>`).
+  """
+  def macos_os_versions do
+    raw =
+      case Application.get_env(:tuist, :runner_macos_os_versions, []) do
+        list when is_list(list) -> list
+        _ -> []
+      end
+
+    raw
+    |> Enum.map(&normalize_macos_os_version/1)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.uniq_by(& &1.os_version)
+    |> Enum.sort_by(& &1.release, :desc)
+  end
+
+  @doc """
+  Look up a macOS release in the catalog. `nil` resolves to the
+  release unsuffixed images run (`macos-26`). Returns `nil` if absent.
+  """
+  def find_macos_os_version(nil), do: find_macos_os_version(@macos_unsuffixed_os_version)
+
+  def find_macos_os_version(os_version) when is_binary(os_version) do
+    Enum.find(macos_os_versions(), &(&1.os_version == os_version))
+  end
+
+  def find_macos_os_version(_), do: nil
+
+  @doc """
+  The macOS release tagged `default: true`: what new macOS profiles
+  get. Returns `nil` if none.
+  """
+  def default_macos_os_version do
+    Enum.find(macos_os_versions(), & &1.default?)
+  end
+
+  @doc """
+  The Xcode catalog entries built for a macOS release (`nil` is
+  Tahoe), in `xcode_versions/0` order. `[]` for a release the catalog
+  does not list.
+  """
+  def xcode_versions_for_macos(os_version) do
+    case find_macos_os_version(os_version) do
+      nil -> []
+      %{xcode_versions: nil} -> xcode_versions()
+      %{xcode_versions: built} -> Enum.filter(xcode_versions(), &(&1.xcode_version in built))
+    end
   end
 
   @doc """
@@ -286,15 +383,28 @@ defmodule Tuist.Runners.Catalog do
       when is_integer(vcpus) and is_integer(memory_gb) do
     base = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-#{vcpus}vcpu-#{memory_gb}gb"
 
-    case linux_os_suffix(Map.get(profile, :os_version)) do
-      nil -> base
-      suffix -> "#{base}-#{suffix}"
+    # An account image runs on the shape's shared image pool, whatever the
+    # profile's OS: the image is the OS.
+    if is_nil(Map.get(profile, :account_image_id)) do
+      case linux_os_suffix(Map.get(profile, :os_version)) do
+        nil -> base
+        suffix -> "#{base}-#{suffix}"
+      end
+    else
+      base <> @image_pool_suffix
     end
   end
 
   def pool_name(%{platform: :macos, xcode_version: xcode_version} = profile)
       when is_binary(xcode_version) and xcode_version != "" do
-    base = "#{Tuist.Environment.runners_macos_pool_name_prefix()}-#{xcode_version_tag(xcode_version)}"
+    base =
+      case macos_os_suffix(Map.get(profile, :os_version)) do
+        "" ->
+          "#{Tuist.Environment.runners_macos_pool_name_prefix()}-#{xcode_version_tag(xcode_version)}"
+
+        os_suffix ->
+          "#{Tuist.Environment.runners_macos_pool_name_prefix()}-#{macos_release_xcode_tag(xcode_version)}#{os_suffix}"
+      end
 
     case macos_shape_suffix(profile) do
       nil -> base
@@ -321,6 +431,27 @@ defmodule Tuist.Runners.Catalog do
 
   defp macos_shape_suffix(_), do: nil
 
+  # The OS comes between the Xcode and the shape, so the shape suffix
+  # stays last, which `resources_for_fleet/1` matches on. Tahoe keeps the
+  # names every macOS pool had before profiles could pick an OS
+  # (`macos_os_versions/0`), and `templates/runner-pool.yaml` renders
+  # pool names by the same rule.
+  defp macos_os_suffix(os_version) when is_binary(os_version) and os_version != @macos_unsuffixed_os_version,
+    do: "-#{os_version}"
+
+  defp macos_os_suffix(_), do: ""
+
+  # A beta channel's tag shortens to `-b` in front of a macOS release
+  # (`27-3-b-macos-27`): with the site and the largest shape,
+  # `tuist-tuist-runner-pool-macos-ber1-27-3-beta-macos-27-16vcpu-48gb` is
+  # 65 characters, over the 63 a Kubernetes label value takes, so Helm
+  # could not create the pool. Tahoe pools keep `-beta`, the names queued
+  # rows already carry. `tuist.macosPoolTag` in the chart applies the same
+  # rule. A bundle shortens `bundle-` to `b` the same way (`b27-macos-27`).
+  defp macos_release_xcode_tag(version) do
+    version |> xcode_version_tag() |> String.replace(~r/-beta$/, "-b") |> String.replace(~r/^bundle-/, "b")
+  end
+
   # Same rule for the Linux OS dimension: the default OS version's pools
   # keep the shape-only names every Linux pool had before profiles could
   # pick an OS, and `templates/runner-pool.yaml` suffixes every other OS
@@ -339,6 +470,39 @@ defmodule Tuist.Runners.Catalog do
     case os_versions() do
       [] -> [nil]
       os_versions -> Enum.map(os_versions, & &1.os_version)
+    end
+  end
+
+  @doc """
+  The Xcode bundle (`Tuist.Environment.runner_macos_bundles/0`) holding a macOS
+  profile's Xcode on the profile's macOS release, as
+  `%{name:, os_version:}` (`bundle-27` on `macos-26`, `bundle-27-macos-27` on
+  `macos-27`), or `nil`.
+  """
+  def macos_bundle(%{platform: :macos, xcode_version: xcode_version} = profile) when is_binary(xcode_version) do
+    os_version = Map.get(profile, :os_version) || @macos_unsuffixed_os_version
+
+    Enum.find(Tuist.Environment.runner_macos_bundles(), fn bundle ->
+      bundle.os_version == os_version and xcode_version in bundle.xcode_versions
+    end)
+  end
+
+  def macos_bundle(_profile), do: nil
+
+  @doc """
+  Name of the rack `RunnerPool` of a macOS profile's bundle
+  (`macos_bundle/1`), or `nil` when the rack runs none: the bundle stands in
+  for the Xcode in `site_pool_name/1`. A bundle of a release other than Tahoe
+  is keyed `<bundle>-<release>`, and its pools are named like that release's
+  images (`…-b27-macos-27`, `macos_release_xcode_tag/1`).
+  """
+  def bundle_site_pool_name(%{platform: :macos} = profile) do
+    case macos_bundle(profile) do
+      %{name: name, os_version: os_version} ->
+        site_pool_name(%{profile | xcode_version: String.replace_suffix(name, "-" <> os_version, "")})
+
+      nil ->
+        nil
     end
   end
 
@@ -377,23 +541,33 @@ defmodule Tuist.Runners.Catalog do
   def site_pool_name(_profile), do: nil
 
   @doc """
-  The rented pool a site's catalog pool backs onto: the same Xcode and shape
-  without the site (`tuist-runner-pool-macos-ber1-26-6` →
-  `tuist-runner-pool-macos-26-6`). `nil` for a fleet that is not a site's
-  catalog pool, such as an explicit pool racked at a site.
+  The candidate rack pool of `pool`, `<pool>-candidate`, when one exists, else
+  `nil`. A runner image rollout opens it for a line whose next image is in
+  rollout (`Tuist.Runners.ImageRollouts.open_candidate_pool?/1`); the chart
+  still renders one for `runnersFleet.runnerImageCandidateDigests` and
+  declares it in `TUIST_RUNNERS_SITE_POOLS`.
   """
-  def rented_pool_name(fleet_name) when is_binary(fleet_name) do
-    prefix = Tuist.Environment.runners_macos_pool_name_prefix() <> "-"
+  def candidate_pool_name(pool) when is_binary(pool) do
+    candidate = pool <> "-candidate"
 
-    with %{site: site, platform: :macos} <- Map.get(Tuist.Environment.runners_site_pools(), fleet_name),
-         true <- String.starts_with?(fleet_name, "#{prefix}#{site}-") do
-      String.replace_prefix(fleet_name, "#{prefix}#{site}-", prefix)
-    else
-      _ -> nil
-    end
+    if Map.has_key?(Tuist.Environment.runners_site_pools(), candidate) or
+         Tuist.Runners.ImageRollouts.open_candidate_pool?(candidate),
+       do: candidate
   end
 
-  def rented_pool_name(_fleet_name), do: nil
+  def candidate_pool_name(_pool), do: nil
+
+  @doc """
+  The pools whose queued jobs a runner of `fleet_name` takes: its own, and,
+  for a line's own pool, its candidate pool's. Jobs routed to a candidate then
+  run on whichever image has a runner free first, so trying a release never
+  makes a job wait for a candidate runner while its line has a warm one.
+  Explicit `shape-macos-…` pool labels stay pinned to their requested pool;
+  the queue query excludes them when claiming another pool's jobs.
+  """
+  def claimable_fleet_names(fleet_name) when is_binary(fleet_name) do
+    [fleet_name | List.wrap(candidate_pool_name(fleet_name))]
+  end
 
   @doc """
   `fleet_name` prefixes that identify `platform` jobs in
@@ -448,9 +622,18 @@ defmodule Tuist.Runners.Catalog do
   Node without a site label (`Tuist.Runners.Sites.claim_site/2`).
   """
   def fleet_site(fleet_name) when is_binary(fleet_name) do
-    case Map.fetch(Tuist.Environment.runners_site_pools(), fleet_name) do
-      {:ok, %{site: site}} -> site
-      :error -> nil
+    site_pools = Tuist.Environment.runners_site_pools()
+
+    # A candidate pool a rollout opened is racked where its line is.
+    case Map.fetch(site_pools, fleet_name) do
+      {:ok, %{site: site}} ->
+        site
+
+      :error ->
+        case Map.fetch(site_pools, String.replace_suffix(fleet_name, "-candidate", "")) do
+          {:ok, %{site: site}} -> site
+          :error -> nil
+        end
     end
   end
 
@@ -642,6 +825,38 @@ defmodule Tuist.Runners.Catalog do
 
   def parse_os_versions_json(_), do: :error
 
+  @doc """
+  Decode the JSON wire form of the macOS OS catalog into the
+  `:runner_macos_os_versions` config shape (`osVersion` →
+  `:os_version`, `xcodeVersions` → `:xcode_versions`), which Helm
+  renders from `runnersFleet.macosVersions`.
+  """
+  def parse_macos_os_versions_json(json) when is_binary(json) do
+    case JSON.decode(json) do
+      {:ok, list} when is_list(list) ->
+        Enum.map(list, fn entry ->
+          base = %{os_version: entry["osVersion"]}
+          base = if entry["default"] == true, do: Map.put(base, :default, true), else: base
+
+          base =
+            case entry["productVersion"] do
+              version when is_binary(version) and version != "" -> Map.put(base, :product_version, version)
+              _ -> base
+            end
+
+          case entry["xcodeVersions"] do
+            versions when is_list(versions) -> Map.put(base, :xcode_versions, versions)
+            _ -> base
+          end
+        end)
+
+      _ ->
+        :error
+    end
+  end
+
+  def parse_macos_os_versions_json(_), do: :error
+
   defp shapes_config_key(:linux), do: :runner_linux_shapes
   defp shapes_config_key(:macos), do: :runner_macos_shapes
 
@@ -693,6 +908,27 @@ defmodule Tuist.Runners.Catalog do
   end
 
   defp normalize_os_version(_), do: nil
+
+  defp normalize_macos_os_version(%{os_version: os_version} = entry) when is_binary(os_version) do
+    case Regex.run(~r/^macos-(\d+)$/, os_version) do
+      [_, major] ->
+        release = String.to_integer(major)
+
+        %{
+          os_version: os_version,
+          label: Map.get(@macos_release_names, release, "macOS #{release}"),
+          version_label: "macOS #{Map.get(entry, :product_version) || release}",
+          release: release,
+          xcode_versions: Map.get(entry, :xcode_versions),
+          default?: Map.get(entry, :default, false)
+        }
+
+      nil ->
+        nil
+    end
+  end
+
+  defp normalize_macos_os_version(_), do: nil
 
   # `ubuntu-22.04` → `ubuntu-22-04`, the suffix on its pool names and on
   # the `ghcr.io/tuist/tuist-linux-runner:<semver>-<tag>` image tags.

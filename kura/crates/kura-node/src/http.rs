@@ -162,10 +162,6 @@ pub fn internal_router(state: SharedState) -> Router {
     internal_routes()
         .layer(middleware::from_fn_with_state(
             state.clone(),
-            reject_uncertain_primary_peer_requests,
-        ))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
             reject_overloaded_internal_writes,
         ))
         .layer(middleware::from_fn_with_state(
@@ -174,20 +170,6 @@ pub fn internal_router(state: SharedState) -> Router {
         ))
         .layer(middleware::map_response(guard_response_stream_transport))
         .with_state(state)
-}
-
-async fn reject_uncertain_primary_peer_requests(
-    State(state): State<SharedState>,
-    req: Request,
-    next: Next,
-) -> Response {
-    if !state.runtime.authority.peer_safe() {
-        return error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "expired primary volume requires positive fencing and quarantine",
-        );
-    }
-    next.run(req).await
 }
 
 #[cfg(test)]
@@ -328,15 +310,6 @@ fn internal_routes() -> Router<SharedState> {
             post(crate::migration::rebind),
         )
         .route("/_internal/migration/abort", post(crate::migration::abort))
-        .route("/_internal/handover/verify", post(crate::handover::verify))
-        .route(
-            "/_internal/handover/descriptors",
-            post(crate::handover::descriptors),
-        )
-        .route(
-            "/_internal/handover/verify-descriptors",
-            post(crate::handover::verify_descriptors),
-        )
         .route(
             ROUTE_INTERNAL_BACKFILL_ENTRIES,
             get(internal_backfill_entries),
@@ -1331,27 +1304,12 @@ async fn reject_draining_public_requests(
         return draining_response(version);
     }
 
-    let permit = if is_probe_route(&route) {
-        None
-    } else {
-        match state
-            .runtime
-            .authority
-            .admit_request(is_write_method(req.method()))
-        {
-            Ok(permit) => permit,
-            Err(_) => return draining_response(version),
-        }
-    };
     let mutation = is_write_method(req.method());
-    let mut response = crate::serving_authority::scope(permit.clone(), next.run(req)).await;
+    let mut response = next.run(req).await;
     if mutation
         && response.status().is_success()
         && crate::migration::acknowledge(&state).await.is_err()
     {
-        return draining_response(version);
-    }
-    if permit.as_ref().is_some_and(|p| p.check().is_err()) {
         return draining_response(version);
     }
 
@@ -1968,7 +1926,6 @@ async fn rollout_status(State(state): State<SharedState>) -> impl IntoResponse {
     // `backfill_initial_cycle` is the catch-up gate contract consumers
     // (gate.sh, the kura-controller) read: pending | complete | degraded.
     Json(serde_json::json!({
-        "serving_authority": state.runtime.authority.report(),
         "generation": status.generation,
         "ready": status.ready,
         "state": status.state.as_str(),
@@ -1979,6 +1936,10 @@ async fn rollout_status(State(state): State<SharedState>) -> impl IntoResponse {
         "http_inflight_requests": status.http_inflight,
         "grpc_inflight_requests": status.grpc_inflight,
         "memory_pressure_state": status.memory_pressure_state,
+        "floor_pool_capacity_bytes": status.floor_pool_capacity_bytes,
+        "floor_pool_recent_peak_demand_bytes": status.floor_demand.recent_peak_bytes,
+        "floor_pool_admission_waits_total": status.floor_demand.waits,
+        "floor_pool_admission_timeouts_total": status.floor_demand.timeouts,
         "fd_timeout_count": status.fd_timeout_count,
         "peer_connection_failure_count": status.peer_connection_failure_count,
         "backfill_initial_cycle": status.backfill.initial_cycle.as_str(),
@@ -4478,6 +4439,15 @@ async fn serve_file(
     } else {
         tracing::Span::none()
     };
+    // A mapping costs a map, a residency probe and an unmap, all under the
+    // process-wide mapping lock, before it saves a copy. Below one mapped
+    // chunk the reader's copy out of the page cache is the cheaper of the
+    // two, and it reads only the requested range of a larger artifact.
+    if range.length < MMAP_RESPONSE_CHUNK_BYTES as u64 {
+        open_span.record("kura.store.serving_path", "reader");
+        open_span.record("kura.store.result", "ok");
+        return serve_file_reader(state, manifest, range, attribution).await;
+    }
     let mmap_result = state
         .store
         .try_mmap_artifact_bytes(manifest)
@@ -5862,6 +5832,12 @@ mod tests {
             .metrics
             .record_file_descriptor_wait("timeout", Duration::from_millis(5));
         context.state.metrics.note_peer_connection_failure();
+        let _materialized = context
+            .state
+            .memory
+            .try_acquire_response_materialization(4096)
+            .expect("an empty pool admits the response")
+            .expect("non-zero reservation should return a permit");
         context.state.enter_draining();
 
         let response = public_router(context.state.clone())
@@ -5881,6 +5857,13 @@ mod tests {
         assert_eq!(body["ready"], false);
         assert_eq!(body["ring_members"], 2);
         assert_eq!(body["memory_pressure_state"], 0);
+        assert_eq!(
+            body["floor_pool_capacity_bytes"],
+            context.state.memory.transient_capacity_bytes()
+        );
+        assert_eq!(body["floor_pool_recent_peak_demand_bytes"], 2 * 4096);
+        assert_eq!(body["floor_pool_admission_waits_total"], 0);
+        assert_eq!(body["floor_pool_admission_timeouts_total"], 0);
         assert_eq!(body["fd_timeout_count"], 1);
         assert_eq!(body["peer_connection_failure_count"], 1);
         let fingerprint = body["ring_fingerprint"]
@@ -7769,7 +7752,8 @@ mod tests {
                     request_timeout: Duration::from_millis(50),
                     verifier: Some(crate::auth::tuist::JwtVerifier {
                         algorithm: jsonwebtoken::Algorithm::HS256,
-                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET),
+                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET)
+                            .expect("a usable secret"),
                         issuer: None,
                         audiences: Vec::new(),
                     }),
@@ -7790,7 +7774,7 @@ mod tests {
                 "cache_origin": "NL",
                 "exp": 4_102_444_800_u64,
             }),
-            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()).expect("a usable secret"),
         )
         .expect("mint a policy token");
         let context = crate::test_support::test_context_with_auth(
@@ -7858,7 +7842,8 @@ mod tests {
                     request_timeout: Duration::from_millis(50),
                     verifier: Some(crate::auth::tuist::JwtVerifier {
                         algorithm: jsonwebtoken::Algorithm::HS256,
-                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET),
+                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET)
+                            .expect("a usable secret"),
                         issuer: None,
                         audiences: Vec::new(),
                     }),
@@ -7881,7 +7866,7 @@ mod tests {
                 } },
                 "exp": 4_102_444_800_u64,
             }),
-            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()).expect("a usable secret"),
         )
         .expect("mint a policy token");
         let context = crate::test_support::test_context_with_auth(|_| {}, Some(auth)).await;
@@ -8417,6 +8402,78 @@ mod tests {
         assert!(metrics.contains("producer=\"xcode\""));
         assert!(metrics.contains("result=\"ok\""));
         assert!(metrics.contains(&format!("{}", payload.len() * 2)));
+    }
+
+    // Mapping pays off only once a body spans a mapped chunk: anything
+    // shorter, including a short range of a large artifact, is read.
+    #[tokio::test]
+    async fn artifact_get_reads_bodies_shorter_than_a_mapped_chunk() {
+        let context = test_context(|_| {}).await;
+        let app = router(context.state.clone());
+        let payload: Vec<u8> = (0..MMAP_RESPONSE_CHUNK_BYTES * 2)
+            .map(|index| (index % 239) as u8)
+            .collect();
+        let small = &payload[..MMAP_RESPONSE_CHUNK_BYTES - 1];
+
+        for (id, body) in [("small", small), ("large", payload.as_slice())] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!(
+                            "/api/cache/cas/{id}?tenant_id=acme&namespace_id=ios"
+                        ))
+                        .header("content-type", "application/octet-stream")
+                        .body(Body::from(body.to_vec()))
+                        .expect("failed to build put request"),
+                )
+                .await
+                .expect("put request failed");
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        }
+
+        let get = |id: &str, range: Option<&str>| {
+            let mut request = Request::builder().uri(format!(
+                "/api/cache/cas/{id}?tenant_id=acme&namespace_id=ios"
+            ));
+            if let Some(range) = range {
+                request = request.header("range", range);
+            }
+            app.clone()
+                .oneshot(request.body(Body::empty()).expect("failed to build get"))
+        };
+        let whole = get("small", None).await.expect("get request failed");
+        assert_eq!(whole.status(), StatusCode::OK);
+        let whole = whole.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(whole.as_ref(), small);
+
+        let ranged = get("large", Some("bytes=1048000-1049999"))
+            .await
+            .expect("ranged get request failed");
+        assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+        let ranged = ranged.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(ranged.as_ref(), &payload[1_048_000..1_050_000]);
+
+        let metrics = context.state.metrics.render();
+        assert!(metrics.contains("path=\"streaming\""));
+        assert!(
+            !metrics.contains("path=\"mmap\""),
+            "bodies shorter than a mapped chunk must not map the artifact"
+        );
+
+        // The control: a resident body that spans a mapped chunk still maps.
+        // The first read makes it resident where the upload left it cold.
+        for _ in 0..2 {
+            let large = get("large", None).await.expect("get request failed");
+            assert_eq!(large.status(), StatusCode::OK);
+            let large = large.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(large.as_ref(), payload.as_slice());
+        }
+        assert!(
+            context.state.metrics.render().contains("path=\"mmap\""),
+            "a resident body of at least one mapped chunk is served from the mapping"
+        );
     }
 
     #[tokio::test]

@@ -1,0 +1,219 @@
+{{- /* `ssh tuist.run` (infra/sandbox-ssh): an SSH gateway that names members by
+the keys on their profile and opens terminals in their sandboxes. Phoenix
+decides everything per call; the gateway carries bytes. */}}
+{{- $ssh := .Values.sandboxSsh }}
+{{- if $ssh.enabled }}
+{{- if not .Values.server.enabled }}{{ fail "sandboxSsh requires server.enabled" }}{{ end }}
+{{- $hostKey := required "sandboxSsh.hostKeySecretName is required: a Secret whose `ssh_host_ed25519_key` holds the gateway's host key" $ssh.hostKeySecretName }}
+{{- $image := required "sandboxSsh requires a matching image tag" ($ssh.image.tag | default .Values.server.image.tag) }}
+{{- $name := include "tuist.componentName" (dict "root" . "component" "sandbox-ssh") }}
+{{- $server := include "tuist.componentName" (dict "root" . "component" "server") }}
+{{- $labels := include "tuist.componentLabels" (dict "root" . "component" "sandbox-ssh") }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  replicas: {{ $ssh.replicaCount }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  selector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $labels | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      # On SIGTERM the gateway stops taking connections and lets open
+      # sessions finish for up to 10 minutes (a link request's lifetime).
+      # New Pods take traffic meanwhile, so this doesn't slow a rollout.
+      terminationGracePeriodSeconds: 630
+      {{- $scheduling := include "tuist.podScheduling" . | fromYaml }}
+      {{- $_ := set $scheduling "nodeSelector" (mergeOverwrite (deepCopy .Values.global.nodeSelector) $ssh.nodeSelector) }}
+      {{- toYaml $scheduling | nindent 6 }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: sandbox-ssh
+          image: "{{ $ssh.image.repository }}:{{ $image }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: ssh, containerPort: 2222}
+          env:
+            - {name: APP_URL, value: {{ .Values.server.appUrl | quote }}}
+            - {name: SSH_HOST, value: {{ required "sandboxSsh.host is required" $ssh.host | quote }}}
+            - name: CONTROL_URL
+              value: {{ printf "http://%s.%s.svc.cluster.local:%v/_internal/sandboxes/ssh" $server .Release.Namespace .Values.server.service.port | quote }}
+            - {name: SERVICE_ACCOUNT_TOKEN_FILE, value: /var/run/secrets/sandbox-ssh/token}
+            - {name: HOST_KEY_FILE, value: /etc/sandbox-ssh/ssh_host_ed25519_key}
+            - {name: PROXY_PROTOCOL, value: {{ $ssh.proxyProtocol | toString | quote }}}
+          readinessProbe:
+            tcpSocket: {port: ssh}
+          livenessProbe:
+            tcpSocket: {port: ssh}
+          resources:
+            {{- toYaml $ssh.resources | nindent 12 }}
+          volumeMounts:
+            - {name: identity, mountPath: /var/run/secrets/sandbox-ssh, readOnly: true}
+            - {name: host-key, mountPath: /etc/sandbox-ssh, readOnly: true}
+      volumes:
+        - name: identity
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: tuist-sandbox-ssh
+                  expirationSeconds: 3600
+                  path: token
+        # Every replica presents the same host key, so clients' known_hosts
+        # holds across Pods and rollouts.
+        - name: host-key
+          secret:
+            secretName: {{ $hostKey }}
+            defaultMode: 0440
+            items: [{key: ssh_host_ed25519_key, path: ssh_host_ed25519_key}]
+{{- if $ssh.hostKeyGenerated }}
+---
+# The cluster generates the host key once; it never leaves the cluster and no
+# person handles it. Both objects outlive rollbacks and uninstalls, and the
+# Secret outlives its ExternalSecret, so the key stays the same until someone
+# deletes the Secret on purpose.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: SSHKey
+metadata:
+  name: {{ $hostKey }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  keyType: ed25519
+  comment: {{ $ssh.host | default "sandbox-ssh" }}
+---
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $hostKey }}
+  labels:
+    {{- $labels | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  refreshPolicy: CreatedOnce
+  target:
+    name: {{ $hostKey }}
+    creationPolicy: Orphan
+    template:
+      data:
+        ssh_host_ed25519_key: "{{ `{{ .privateKey }}` }}"
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: SSHKey
+          name: {{ $hostKey }}
+{{- end }}
+{{- with $ssh.hostKeyExternalSecret }}
+{{- if .enabled }}
+---
+# The host key lives in 1Password so it survives a cluster rebuild; clients
+# warn on every connection after it changes.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $hostKey }}
+  labels:
+    {{- $labels | nindent 4 }}
+spec:
+  refreshInterval: {{ .refreshInterval | default "1h" }}
+  secretStoreRef:
+    name: {{ .storeRef.name | default "onepassword" }}
+    kind: {{ .storeRef.kind | default "ClusterSecretStore" }}
+  target:
+    name: {{ $hostKey }}
+    creationPolicy: Owner
+  data:
+    - secretKey: ssh_host_ed25519_key
+      remoteRef:
+        key: "{{ required "sandboxSsh.hostKeyExternalSecret.item is required" .item }}/{{ .field | default "private key" }}"
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  {{- with $ssh.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $ssh.service.type }}
+  {{- if eq $ssh.service.type "LoadBalancer" }}
+  # Keep the client address for the server's per-address rate limit and logs.
+  externalTrafficPolicy: Local
+  {{- end }}
+  selector:
+    {{- $labels | nindent 4 }}
+  ports:
+    - {name: ssh, port: 22, targetPort: ssh}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Members connect from anywhere; the key check is the gate.
+    - ports: [{protocol: TCP, port: 2222}]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "server") | nindent 14 }}
+      ports: [{protocol: TCP, port: {{ .Values.server.service.targetPort }}}]
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ssh.networkPolicy.dnsNamespace | quote }}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    # Linux: sandboxd's direct endpoint, where the ticket opens a terminal.
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels: {tuist.dev/sandboxd: "true"}
+      ports: [{protocol: TCP, port: {{ $ssh.ptyPort }}}]
+    # macOS: the host relay to the guest's sshd, as sandboxPorts reaches it.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $ssh.networkPolicy.relayNamespace | quote }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $ssh.networkPolicy.relayPodLabels | nindent 14 }}
+{{- end }}

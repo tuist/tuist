@@ -18,14 +18,12 @@ on:
       - .xcode-version-releases
       # Components with their own release workflows (extracted from this
       # pipeline) so a change to them alone does not spin up the monorepo run.
-      - cache/**
       - gradle/**
       - skills/**
       - infra/hetzner-robot-controller/**
       - infra/mdm/**
       - infra/helm/mdm/**
       - infra/runner-image/**
-      - .github/workflows/cache-release.yml
       - .github/workflows/gradle-release.yml
       - .github/workflows/noora-release.yml
       - .github/workflows/skills-release.yml
@@ -68,23 +66,18 @@ permissions:
   statuses: write
   packages: write
 
-concurrency:
-  # Serialize release runs (the group): check-releases derives each next
-  # version from the latest tag, so two runs in flight would compute the
-  # same version and collide.
-  #
-  # Queue rather than cancel: a run pushes component tags, publishes GitHub
-  # Releases, and runs the production deploy as side effects, so each must
-  # complete atomically — cancelling mid-run could tear a release or a
-  # helm --atomic deploy. GitHub keeps only the latest pending run, so a
-  # burst of merges collapses into one run that covers them all via
-  # cumulative check-releases.
-  group: release-workflow-${{ github.ref }}
-  cancel-in-progress: false
+# No workflow-level concurrency: consecutive runs overlap. Three stage locks
+# serialize only what must be: the release stage (versions come from the
+# latest tags, so two runs computing them at once would collide), the canary
+# stage (a newer run must not deploy canary under another run's gates), and
+# the production stage (one run at a time touches production). Each lock
+# queues rather than cancels, and GitHub keeps one pending job per lock, so a
+# burst of merges still collapses into one deploy at each stage. A run that
+# reaches canary or production after a newer one skips it (cascade-order-guard.sh).
 
 env:
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
-  GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+  GITHUB_TOKEN: ${{ github.token }}
   TUIST_ENABLE_CACHING: "true"
   MISE_GITHUB_ATTESTATIONS: 0
   # Skip mise's SLSA provenance verification for github-backend tools only.
@@ -118,12 +111,6 @@ jobs:
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "0"
     outputs:
-      cli-should-release: ${{ steps.check.outputs.cli-should-release }}
-      cli-next-version: ${{ steps.check.outputs.cli-next-version }}
-      cli-next-version-number: ${{ steps.check.outputs.cli-next-version-number }}
-      app-should-release: ${{ steps.check.outputs.app-should-release }}
-      app-next-version: ${{ steps.check.outputs.app-next-version }}
-      app-next-version-number: ${{ steps.check.outputs.app-next-version-number }}
       # Server and Kura releases moved out of this pipeline into
       # server-{release,rc,promote}.yml and kura-{release,rc,promote}.yml,
       # which publish canary / RC / stable image tags on their own weekly
@@ -152,7 +139,11 @@ jobs:
       platform-changed: ${{ steps.deployable.outputs.platform-changed }}
       observability-changed: ${{ steps.deployable.outputs.observability-changed }}
       tailscale-operator-changed: ${{ steps.deployable.outputs.tailscale-operator-changed }}
+      docker-cache-changed: ${{ steps.deployable.outputs.docker-cache-changed }}
       kura-changed: ${{ steps.kura.outputs.kura-changed }}
+      server-debian-suites: ${{ steps.server-suites.outputs.suites }}
+      server-required-suites: ${{ steps.server-suites.outputs.required }}
+      server-required-suites-hotfix: ${{ steps.server-suites.outputs.required-hotfix }}
       # Single source of truth for hotfix routing. "(hotfix)" in the commit
       # subject ships straight to production via the production-hotfix leg and
       # skips the canary cascade. The deploy-tail jobs (canary, production,
@@ -160,22 +151,97 @@ jobs:
       # lives in exactly one place instead of three inline contains() checks
       # with inverted logic.
       is-hotfix: ${{ contains(github.event.head_commit.message, '(hotfix)') }}
+      superseded: ${{ steps.supersede.outputs.superseded }}
     steps:
+      # Without a workflow-level lock every push starts a run. A push whose run
+      # a newer push's already follows stops here instead of building images:
+      # the newer run's deployable diff starts from production's last deploy,
+      # so it carries this push's changes. Dispatches (a runner image rolling
+      # out) always run, since their change is not in the diff.
+      - id: supersede
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          newer=0
+          if [ "$EVENT_NAME" = "push" ]; then
+            newer="$(gh api "repos/$REPO/actions/workflows/server-production-deployment.yml/runs?branch=main&event=push&per_page=20" \
+              --jq "[.workflow_runs[] | select(.id > $RUN_ID and .conclusion != \"cancelled\")] | length")" || newer=0
+          fi
+          if [ "${newer:-0}" -gt 0 ]; then
+            echo "::notice title=Superseded::A newer push's run follows this one and deploys its changes."
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "superseded=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.supersede.outputs.superseded != 'true'
         with:
           fetch-depth: 0
+          # Blobless, like every full-history checkout on the deploy path:
+          # they read history, tags, and paths, not old file contents, and a
+          # full-history fetch costs ~60s on the warm runner workspace against
+          # ~7s blobless.
+          filter: blob:none
       # Every deploy leg needs this job, so a version collision from two
       # PRs merged independently stops before canary migrates.
       - name: Check migration versions are unique
+        if: steps.supersede.outputs.superseded != 'true'
         run: .github/scripts/server-migration-versions.sh
+      # git-cliff diffs every commit since each component's last tag to find
+      # the commits touching its paths, and caches each commit's changed files
+      # in .git/git-cliff-core. A fresh checkout recomputes them back to the
+      # oldest tag, ~2 min on the critical path of every run; with the cache
+      # only the commits since it was saved are diffed, in seconds. A commit's
+      # changed files never change, so an old cache is never wrong; the key
+      # carries the git-cliff version in case its cache format does. One
+      # entry a day keeps the cache from churning out others.
       - uses: ./.github/actions/mise
+        if: steps.supersede.outputs.superseded != 'true'
         with:
-          install_args: "--locked git-cliff jq"
+          install_args: "--locked git-cliff jq yq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      # Every run builds both Debian suites of the server image, so an
+      # operator can flip canary or production to the other one without a
+      # deploy (infra/helm/tuist/scripts/server-debian-suite-switch.sh) and
+      # later deploys find the image the runtime switch names. Only the
+      # suites canary's and production's overlays name (production's alone for
+      # a hotfix) are required; a failure of the other one doesn't block the
+      # cascade. Temporary: back
+      # to one suite once every environment is on trixie.
+      - id: server-suites
+        if: steps.supersede.outputs.superseded != 'true'
+        run: |
+          echo 'suites=["bookworm","trixie"]' >> "$GITHUB_OUTPUT"
+          echo "required=$(.github/scripts/server-debian-suite.sh canary production | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+          echo "required-hotfix=$(.github/scripts/server-debian-suite.sh production | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+      - id: cliff-cache
+        if: steps.supersede.outputs.superseded != 'true'
+        run: |
+          echo "prefix=git-cliff-changed-files-$(git-cliff --version | tr ' ' '-')-" >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: steps.supersede.outputs.superseded != 'true'
+        with:
+          path: .git/git-cliff-core
+          key: ${{ steps.cliff-cache.outputs.prefix }}${{ steps.cliff-cache.outputs.day }}
+          restore-keys: |
+            ${{ steps.cliff-cache.outputs.prefix }}
+      # Only the components this workflow releases: the others' releases run
+      # in their own workflows, and the oldest of their tags would set how far
+      # back git-cliff has to diff. Computed without the release lock, so a
+      # previous run may still be about to tag a component; these outputs only
+      # decide whether to build, and can only overstate. The release stage
+      # computes the versions it releases again inside its lock.
       - id: check
-        run: mise run release:check
+        if: steps.supersede.outputs.superseded != 'true'
+        run: mise run release:check helm capi-scaleway xcresult-processor-image runners-controller stable-egress-controller egress-tree-agent
       - id: deployable
+        if: steps.supersede.outputs.superseded != 'true'
         # A change to any of these paths deploys the server; the build gate
         # of the production cascade ORs this with the fleet/runtime
         # image-release flags. infra/helm/platform/ is included so platform
@@ -216,6 +282,11 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           }
           charts_changed true true true
+          # Whether runners acceptance runs canary's Docker cache chain. It
+          # tests one feature (a job's Docker cache restored into the next
+          # job), so only that feature's code can break it; other changes
+          # leave it to the next run that touches it. Without a base, it runs.
+          echo "docker-cache-changed=true" >> "$GITHUB_OUTPUT"
           # A dispatch redeploys main's head (e.g. runner-image-release.yml
           # rolling the fleet onto a new image).
           if [ "$EVENT_NAME" != "push" ]; then
@@ -275,11 +346,17 @@ jobs:
           observability="$(chart_changed 'infra/helm/k8s-monitoring/' observability-install)"
           tailscale_operator="$(chart_changed 'infra/helm/tailscale-operator/' tailscale-operator-install)"
           charts_changed "$platform" "$observability" "$tailscale_operator"
+          docker_cache=false
+          if grep -qE '^(infra/runner-cache/|infra/linux-runner-image/|infra/helm/tuist/templates/runner-cache-volumes\.yaml$|infra/helm/tuist/values-managed-canary\.yaml$|server/lib/tuist/runners/cache_volumes|server/lib/tuist_web/controllers/runner_cache_volumes_controller\.ex$|\.github/actions/setup-docker-builder/|\.github/scripts/docker-build-cache-benchmark\.sh$|\.github/scripts/runners-acceptance/|\.github/workflows/runners-(acceptance|docker-cache-probe)\.yml$)' <<< "$changed"; then
+            docker_cache=true
+          fi
+          echo "docker-cache-changed=$docker_cache" >> "$GITHUB_OUTPUT"
+          echo "Docker cache paths changed since $base: $docker_cache"
           echo "Cluster charts changed since $base: platform=$platform observability=$observability tailscale-operator=$tailscale_operator"
           # Docs under k8s-monitoring are in paths-ignore and never deploy.
           deployable_paths="$(printf '%s\n' "$changed" \
             | grep -vE '^infra/helm/k8s-monitoring/.*\.md$' \
-            | grep -E '^(server/|codebase-search/|registry/|tuist_common/|noora/|condukt/|infra/certificate-trust/(policy\.json|pem-store\.sh)$|infra/kura-controller/|infra/sandbox-image/|infra/amp-orbs/|infra/claude-code-runners/|infra/sandboxd/|infra/runner-cache/(sparse/|go\.mod$)|\.github/scripts/sandbox-(image-version|image-exists|live-image-tag)\.sh$|\.github/scripts/sandboxd-image-version\.sh$|infra/helm/tuist/|infra/helm/platform/|infra/helm/k8s-monitoring/|\.github/workflows/(server-deployment|server-production-deployment|sandbox-image|sandboxd-image)\.yml)' \
+            | grep -E '^(server/|codebase-search/|registry/|tuist_common/|noora/|condukt/|infra/certificate-trust/(policy\.json|pem-store\.sh)$|infra/kura-controller/|infra/sandbox-ports/|infra/sandbox-ssh/|infra/sandbox-image/|infra/amp-orbs/|infra/claude-code-runners/|infra/sandboxd/|infra/runner-cache/(sparse/|go\.mod$)|\.github/scripts/sandbox-(image-version|image-exists|live-image-tag)\.sh$|\.github/scripts/sandboxd-image-version\.sh$|infra/helm/tuist/|infra/helm/platform/|infra/helm/k8s-monitoring/|\.github/workflows/(server-deployment|server-production-deployment|sandbox-image|sandboxd-image)\.yml)' \
             || true)"
           if [ -n "$deployable_paths" ]; then
             echo "Deployable paths changed since $base:"
@@ -288,6 +365,7 @@ jobs:
           fi
           deployable false
       - id: kura
+        if: steps.supersede.outputs.superseded != 'true'
         # Compared against the newest canary rather than the previous push:
         # queued runs of this workflow collapse, and a Kura change in a
         # replaced run must still be released and deployed.
@@ -302,856 +380,39 @@ jobs:
             echo "kura-changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-  release-helm:
-    name: Release Helm Chart
-    # Kura runtime releases now come from kura-promote.yml on its own weekly
-    # train, so the helm chart no longer waits on a co-tenant kura image
-    # build. The kura appVersion stamped into the chart below is resolved
-    # from the newest existing kura@ git tag at run time, so the pinned
-    # image is always one that has actually shipped.
-    needs: [check-releases]
-    if: needs.check-releases.outputs.helm-should-release == 'true'
-    runs-on: tuist-linux
-    timeout-minutes: 30
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    outputs:
-      artifacts-uploaded: ${{ steps.upload.outputs.uploaded }}
-      release-notes: ${{ steps.release-notes.outputs.RELEASE_NOTES }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked git-cliff helm"
-          cache: "false"
-          github_token: ${{ env.MISE_GITHUB_TOKEN }}
-
-      - name: Get release notes
-        id: release-notes
-        run: |
-          # Get the latest helm version tag
-          LATEST_VERSION=$(git tag -l | grep -E "^helm@[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n1)
-
-          echo "RELEASE_NOTES<<EOF" >> "$GITHUB_OUTPUT"
-          if [ -n "$LATEST_VERSION" ]; then
-            git cliff --include-path "infra/helm/**/*" --include-path "kura/ops/helm/kura/**/*" --config infra/helm/cliff.toml --repository "." 2>/dev/null -- ${LATEST_VERSION}..HEAD | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          else
-            git cliff --include-path "infra/helm/**/*" --include-path "kura/ops/helm/kura/**/*" --config infra/helm/cliff.toml --repository "." 2>/dev/null | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          fi
-          echo "EOF" >> "$GITHUB_OUTPUT"
-
-      - name: Update Chart.yaml version
-        run: |
-          set -euo pipefail
-          sed -i 's/^version: .*/version: ${{ needs.check-releases.outputs.helm-next-version-number }}/' infra/helm/tuist/Chart.yaml
-          sed -i 's/^appVersion: .*/appVersion: "${{ needs.check-releases.outputs.helm-next-version-number }}"/' infra/helm/tuist/Chart.yaml
-          sed -i 's/^version: .*/version: ${{ needs.check-releases.outputs.helm-next-version-number }}/' kura/ops/helm/kura/Chart.yaml
-          # The kura chart's appVersion is the runtime image tag the chart
-          # defaults to (the StatefulSet falls back to .Chart.AppVersion), so
-          # it is stamped with the KURA runtime version, not the chart
-          # version. Kura's release cadence is now the weekly kura-promote
-          # train, decoupled from every helm cut, so the appVersion is
-          # resolved from the newest existing kura@ semver tag rather than
-          # from a check-releases output that no longer exists. The repo
-          # tree keeps appVersion "latest" so in-tree installs track the
-          # newest release.
-          KURA_APPVERSION=$(git tag -l 'kura@[0-9]*' \
-            | sed 's|^kura@||' \
-            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
-            | sort -V | tail -n1)
-          if [ -z "$KURA_APPVERSION" ]; then
-            echo "::error::No stable kura@ tag found; the kura chart cannot pin appVersion."
-            exit 1
-          fi
-          sed -i 's/^appVersion: .*/appVersion: "'"$KURA_APPVERSION"'"/' kura/ops/helm/kura/Chart.yaml
-
-      - name: Login to GitHub Container Registry
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
-
-      - name: Package Helm charts
-        run: |
-          helm package infra/helm/tuist
-          helm package kura/ops/helm/kura
-
-      - name: Push Helm charts
-        run: |
-          helm push tuist-${{ needs.check-releases.outputs.helm-next-version-number }}.tgz oci://ghcr.io/tuist/charts
-          helm push kura-${{ needs.check-releases.outputs.helm-next-version-number }}.tgz oci://ghcr.io/tuist/charts
-
-      - name: Upload Helm artifacts
-        id: upload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: helm-artifacts
-          path: |
-            infra/helm/tuist/Chart.yaml
-            kura/ops/helm/kura/Chart.yaml
-          retention-days: 1
-
-  release-capi-scaleway:
-    name: Release CAPI operator
-    needs: check-releases
-    if: needs.check-releases.outputs.capi-scaleway-should-release == 'true'
-    runs-on: tuist-linux
-    timeout-minutes: 30
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    outputs:
-      release-notes: ${{ steps.release-notes.outputs.RELEASE_NOTES }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked git-cliff"
-          cache: "false"
-          github_token: ${{ env.MISE_GITHUB_TOKEN }}
-
-      - name: Get release notes
-        id: release-notes
-        run: |
-          LATEST_VERSION=$(git tag -l | grep -E "^capi-scaleway@[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n1)
-
-          INCLUDE_PATHS=(
-            --include-path "infra/cluster-api-provider-tuist/**/*"
-            --include-path "infra/macos-host-bootstrap/**/*"
-            --include-path "infra/macos-log-shipper/**/*"
-            --include-path "infra/tart-kubelet/**/*"
-          )
-
-          echo "RELEASE_NOTES<<EOF" >> "$GITHUB_OUTPUT"
-          if [ -n "$LATEST_VERSION" ]; then
-            git cliff "${INCLUDE_PATHS[@]}" --config infra/cluster-api-provider-tuist/cliff.toml --repository "." 2>/dev/null -- ${LATEST_VERSION}..HEAD | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          else
-            git cliff "${INCLUDE_PATHS[@]}" --config infra/cluster-api-provider-tuist/cliff.toml --repository "." 2>/dev/null | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          fi
-          echo "EOF" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Retried once on failure, like the build-images job explains.
-      - id: build-push
-        name: Build and push
-        continue-on-error: true
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: infra/cluster-api-provider-tuist/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/tuist/capi-provider-scaleway-applesilicon:${{ needs.check-releases.outputs.capi-scaleway-next-version-number }}
-            ghcr.io/tuist/capi-provider-scaleway-applesilicon:latest
-      - name: Wait before retrying build and push
-        if: steps.build-push.outcome == 'failure'
-        run: sleep 30
-      - name: Retry build and push
-        if: steps.build-push.outcome == 'failure'
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: infra/cluster-api-provider-tuist/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/tuist/capi-provider-scaleway-applesilicon:${{ needs.check-releases.outputs.capi-scaleway-next-version-number }}
-            ghcr.io/tuist/capi-provider-scaleway-applesilicon:latest
-
-  release-runners-controller:
-    name: Release runners-controller
-    needs: check-releases
-    if: needs.check-releases.outputs.runners-controller-should-release == 'true'
-    runs-on: tuist-linux
-    timeout-minutes: 30
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    outputs:
-      release-notes: ${{ steps.release-notes.outputs.RELEASE_NOTES }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked git-cliff"
-          cache: "true"
-          github_token: ${{ env.MISE_GITHUB_TOKEN }}
-
-      - name: Get release notes
-        id: release-notes
-        run: |
-          LATEST_VERSION=$(git tag -l | grep -E "^runners-controller@[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n1)
-
-          INCLUDE_PATHS=(
-            --include-path "infra/runners-controller/**/*"
-            --include-path "infra/certificate-trust/policy.json"
-            --include-path "infra/certificate-trust/pem-store.sh"
-          )
-
-          echo "RELEASE_NOTES<<EOF" >> "$GITHUB_OUTPUT"
-          if [ -n "$LATEST_VERSION" ]; then
-            git cliff "${INCLUDE_PATHS[@]}" --config infra/runners-controller/cliff.toml --repository "." 2>/dev/null -- ${LATEST_VERSION}..HEAD | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          else
-            git cliff "${INCLUDE_PATHS[@]}" --config infra/runners-controller/cliff.toml --repository "." 2>/dev/null | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          fi
-          echo "EOF" >> "$GITHUB_OUTPUT"
-
-      # The cache-volumes stage runs apt-get for linux/arm64, which needs
-      # emulation on the amd64 runner.
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Retried once on failure, like the build-images job explains.
-      - id: build-push
-        name: Build and push
-        continue-on-error: true
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: infra/runners-controller/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/tuist/tuist-runners-controller:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
-            ghcr.io/tuist/tuist-runners-controller:latest
-          # Same scopes as runners-controller-image.yml, which builds these
-          # images on main, so releases reuse its layers.
-          cache-from: type=gha,scope=runners-controller
-          cache-to: type=gha,mode=max,scope=runners-controller
-      - name: Wait before retrying build and push
-        if: steps.build-push.outcome == 'failure'
-        run: sleep 30
-      - name: Retry build and push
-        if: steps.build-push.outcome == 'failure'
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: infra/runners-controller/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/tuist/tuist-runners-controller:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
-            ghcr.io/tuist/tuist-runners-controller:latest
-          cache-from: type=gha,scope=runners-controller
-          cache-to: type=gha,mode=max,scope=runners-controller
-
-      # Retried once on failure, like the build-images job explains.
-      - id: build-push-cache-volumes
-        name: Build and push cache volume agent
-        continue-on-error: true
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: infra/runners-controller/Dockerfile
-          target: cache-volumes
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/tuist/tuist-runner-cache-volumes:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
-            ghcr.io/tuist/tuist-runner-cache-volumes:latest
-          cache-from: type=gha,scope=runner-cache-volumes
-          cache-to: type=gha,mode=max,scope=runner-cache-volumes
-      - name: Wait before retrying build and push cache volume agent
-        if: steps.build-push-cache-volumes.outcome == 'failure'
-        run: sleep 30
-      - name: Retry build and push cache volume agent
-        if: steps.build-push-cache-volumes.outcome == 'failure'
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: infra/runners-controller/Dockerfile
-          target: cache-volumes
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/tuist/tuist-runner-cache-volumes:${{ needs.check-releases.outputs.runners-controller-next-version-number }}
-            ghcr.io/tuist/tuist-runner-cache-volumes:latest
-          cache-from: type=gha,scope=runner-cache-volumes
-          cache-to: type=gha,mode=max,scope=runner-cache-volumes
-
-  release-stable-egress-controller:
-    name: Release stable-egress-controller
-    needs: check-releases
-    if: needs.check-releases.outputs.stable-egress-controller-should-release == 'true'
-    runs-on: tuist-linux
-    timeout-minutes: 30
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    outputs:
-      release-notes: ${{ steps.release-notes.outputs.RELEASE_NOTES }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked git-cliff"
-          cache: "true"
-          github_token: ${{ env.MISE_GITHUB_TOKEN }}
-
-      - name: Get release notes
-        id: release-notes
-        run: |
-          LATEST_VERSION=$(git tag -l | grep -E "^stable-egress-controller@[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n1)
-
-          INCLUDE_PATHS=(
-            --include-path "infra/stable-egress-controller/**/*"
-          )
-
-          echo "RELEASE_NOTES<<EOF" >> "$GITHUB_OUTPUT"
-          if [ -n "$LATEST_VERSION" ]; then
-            git cliff "${INCLUDE_PATHS[@]}" --config infra/stable-egress-controller/cliff.toml --repository "." 2>/dev/null -- ${LATEST_VERSION}..HEAD | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          else
-            git cliff "${INCLUDE_PATHS[@]}" --config infra/stable-egress-controller/cliff.toml --repository "." 2>/dev/null | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          fi
-          echo "EOF" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Retried once on failure, like the build-images job explains.
-      - id: build-push
-        name: Build and push
-        continue-on-error: true
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: infra/stable-egress-controller/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/tuist/tuist-stable-egress-controller:${{ needs.check-releases.outputs.stable-egress-controller-next-version-number }}
-            ghcr.io/tuist/tuist-stable-egress-controller:latest
-      - name: Wait before retrying build and push
-        if: steps.build-push.outcome == 'failure'
-        run: sleep 30
-      - name: Retry build and push
-        if: steps.build-push.outcome == 'failure'
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: infra/stable-egress-controller/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/tuist/tuist-stable-egress-controller:${{ needs.check-releases.outputs.stable-egress-controller-next-version-number }}
-            ghcr.io/tuist/tuist-stable-egress-controller:latest
-
-  release-egress-tree-agent:
-    name: Release egress-tree-agent
-    needs: check-releases
-    if: needs.check-releases.outputs.egress-tree-agent-should-release == 'true'
-    runs-on: tuist-linux
-    timeout-minutes: 30
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    outputs:
-      release-notes: ${{ steps.release-notes.outputs.RELEASE_NOTES }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked git-cliff"
-          cache: "true"
-          github_token: ${{ env.MISE_GITHUB_TOKEN }}
-
-      - name: Get release notes
-        id: release-notes
-        run: |
-          LATEST_VERSION=$(git tag -l | grep -E "^egress-tree-agent@[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n1)
-
-          INCLUDE_PATHS=(
-            --include-path "infra/egress-tree-agent/**/*"
-          )
-
-          echo "RELEASE_NOTES<<EOF" >> "$GITHUB_OUTPUT"
-          if [ -n "$LATEST_VERSION" ]; then
-            git cliff "${INCLUDE_PATHS[@]}" --config infra/egress-tree-agent/cliff.toml --repository "." 2>/dev/null -- ${LATEST_VERSION}..HEAD | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          else
-            git cliff "${INCLUDE_PATHS[@]}" --config infra/egress-tree-agent/cliff.toml --repository "." 2>/dev/null | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          fi
-          echo "EOF" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Retried once on failure, like the build-images job explains.
-      - id: build-push
-        name: Build and push
-        continue-on-error: true
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: infra/egress-tree-agent/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/tuist/egress-tree-agent:${{ needs.check-releases.outputs.egress-tree-agent-next-version-number }}
-            ghcr.io/tuist/egress-tree-agent:latest
-      - name: Wait before retrying build and push
-        if: steps.build-push.outcome == 'failure'
-        run: sleep 30
-      - name: Retry build and push
-        if: steps.build-push.outcome == 'failure'
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: infra/egress-tree-agent/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/tuist/egress-tree-agent:${{ needs.check-releases.outputs.egress-tree-agent-next-version-number }}
-            ghcr.io/tuist/egress-tree-agent:latest
-
-  release-xcresult-processor-image:
-    name: Release xcresult processor image
-    needs: check-releases
-    if: needs.check-releases.outputs.xcresult-processor-image-should-release == 'true'
-    runs-on: [self-hosted, macos, bare-metal, vm-image-builder]
-    timeout-minutes: 150
-    env:
-      PATH: /opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
-      MISE_GITHUB_TOKEN: ${{ github.token }}
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      # Job-level, matching runner-image-release.yml's build: Tart reads
-      # these for both the clone of the base and the push at the end.
-      TART_REGISTRY_HOSTNAME: ghcr.io
-      TART_REGISTRY_USERNAME: tuist-bot
-      TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
-    outputs:
-      release-notes: ${{ steps.release-notes.outputs.RELEASE_NOTES }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-
-      - uses: ./.github/actions/mise-install
-        with:
-          install: "git-cliff"
-
-      - name: Get release notes
-        id: release-notes
-        run: |
-          LATEST_VERSION=$(git tag -l | grep -E "^xcresult-processor-image@[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n1)
-
-          INCLUDE_PATHS=(
-            --include-path "infra/xcresult-processor-image/**/*"
-            --include-path "infra/certificate-trust/policy.json"
-            --include-path "infra/certificate-trust/pem-store.sh"
-            --include-path "infra/certificate-trust/controls/**/*"
-          )
-
-          echo "RELEASE_NOTES<<EOF" >> "$GITHUB_OUTPUT"
-          if [ -n "$LATEST_VERSION" ]; then
-            git cliff "${INCLUDE_PATHS[@]}" --config infra/xcresult-processor-image/cliff.toml --repository "." 2>/dev/null -- ${LATEST_VERSION}..HEAD | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          else
-            git cliff "${INCLUDE_PATHS[@]}" --config infra/xcresult-processor-image/cliff.toml --repository "." 2>/dev/null | sed -n '/<!-- RELEASE NOTES START -->/,$p' | tail -n +2 >> "$GITHUB_OUTPUT"
-          fi
-          echo "EOF" >> "$GITHUB_OUTPUT"
-
-      # Log in BEFORE Packer build so Tart's clone of the
-      # macos-tahoe-xcode base (a private ghcr.io/tuist/* image)
-      # authenticates with the tuist-bot token. crane writes creds
-      # to ~/.docker/config.json, which Tart reads via the Docker
-      # credential-helper protocol for both the pull (this build's
-      # clone of the base) and the push at the end. See
-      # runner-image.yml's matching step for the long explanation.
-      - name: Log in to GHCR (crane)
-        run: |
-          set -euo pipefail
-          echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login --username tuist-bot --password-stdin ghcr.io
-
-      - name: Initialize Packer
-        working-directory: infra/xcresult-processor-image
-        run: packer init -upgrade xcresult-processor.pkr.hcl
-
-      - uses: ./.github/actions/reclaim-tart-disk
-
-      # The processor parses .xcresult bundles from *all* customer runner
-      # profiles, so `xcode-version` tracks the newest stable Xcode rather
-      # than following beta or RC profiles onto a prerelease toolchain.
-      - name: Build image
-        working-directory: infra/xcresult-processor-image
-        run: |
-          set -euo pipefail
-          XCODE_VERSION="$(tr -d '[:space:]' < xcode-version)"
-          BASE_IMAGE="ghcr.io/tuist/macos-tahoe-xcode:${XCODE_VERSION//./-}"
-          echo "Base image: ${BASE_IMAGE}"
-          env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
-            -var "base_image=${BASE_IMAGE}" \
-            -var "output_image=tuist-xcresult-processor" \
-            xcresult-processor.pkr.hcl
-
-      # Overrides the action's default of 4. A release of this image sits on
-      # the production cascade's critical path and the push is most of its
-      # wall clock, and it uploads alone, so it has the whole rate-limit
-      # budget to itself.
-      # Push throughput measured close to linear in this value from 1 to 4
-      # with no GHCR throttling; if that stops holding, lower it back
-      # rather than reaching for a larger chunk size.
-      - name: Push image to GHCR
-        timeout-minutes: 90
-        uses: ./.github/actions/tart-push
-        with:
-          local-name: tuist-xcresult-processor
-          concurrency: "8"
-          remote-names: |
-            ghcr.io/tuist/tuist-xcresult-processor:${{ needs.check-releases.outputs.xcresult-processor-image-next-version-number }}
-            ghcr.io/tuist/tuist-xcresult-processor:latest
-
-      - name: Cleanup
-        if: always()
-        run: |
-          tart delete tuist-xcresult-processor 2>/dev/null || true
-
-  publish-releases:
-    # Publishes the GitHub Releases (which create the component tags via the
-    # API) for the components released here: Helm and the infrastructure
-    # images. Other components have dedicated workflows — Server and Kura
-    # publish their own GitHub Releases from server-build-publish.yml and
-    # kura-build-publish.yml, on the weekly canary / RC / promote trains,
-    # and are no longer built here. Version files are stamped into the
-    # build artifacts by each release job, image versions are resolved at
-    # deploy time from tags, and in-source consumer pins land via Renovate
-    # PRs, so this job writes nothing back to a branch.
-    name: Publish releases
-    needs:
-      [
-        check-releases,
-        release-helm,
-        release-capi-scaleway,
-        release-runners-controller,
-        release-stable-egress-controller,
-        release-egress-tree-agent,
-        release-xcresult-processor-image,
-        tag-infra-releases,
-      ]
-    if: |
-      always() &&
-      (
-        needs.check-releases.outputs.helm-should-release == 'true' ||
-        needs.check-releases.outputs.capi-scaleway-should-release == 'true' ||
-        needs.check-releases.outputs.runners-controller-should-release == 'true' ||
-        needs.check-releases.outputs.stable-egress-controller-should-release == 'true' ||
-        needs.check-releases.outputs.egress-tree-agent-should-release == 'true' ||
-        needs.check-releases.outputs.xcresult-processor-image-should-release == 'true'
-      )
-    runs-on: tuist-linux
-    timeout-minutes: 30
+  # Release stage: fleet/runtime component releases, tags and GitHub Releases
+  # (server-release-stage.yml), under the release-lane lock. Builds run beside
+  # it. It runs whenever check-releases did: its own check decides what to
+  # release, and the deploy legs need its tags. It waits for
+  # build-capi-operator before taking the lock, so the lock covers tagging
+  # that image, not its 5-12 minute build; a failed or skipped build only
+  # means the stage builds the image itself.
+  release:
+    name: Release
+    needs: [check-releases, build-capi-operator]
+    if: >-
+      !cancelled() &&
+      needs.check-releases.result == 'success' &&
+      needs.check-releases.outputs.superseded != 'true'
     concurrency:
-      group: publish-releases-${{ github.run_id }}
+      group: release-workflow-main-release
       cancel-in-progress: false
-    env:
-      GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+      statuses: write
+      packages: write
+    uses: ./.github/workflows/server-release-stage.yml
+    secrets: inherit
 
-      - uses: ./.github/actions/mise
-        with:
-          install_args: "--locked git-cliff"
-          cache: "false"
-          github_token: ${{ env.MISE_GITHUB_TOKEN }}
-
-      - name: Download Helm artifacts
-        if: needs.check-releases.outputs.helm-should-release == 'true' && needs.release-helm.result == 'success'
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: helm-artifacts
-          path: infra/helm
-
-      # Component git tags are created by softprops/action-gh-release below
-      # (via tag_name, through the GitHub API) for the published components,
-      # by gradle's own job, and by tag-infra-releases for the fleet/runtime
-      # images. The release path writes only tags and releases, never a
-      # branch.
-
-      # Server + Kura GitHub Releases are minted by server-build-publish.yml
-      # and kura-build-publish.yml, called from their component-specific
-      # canary / RC / promote workflows. Every fleet/runtime component below
-      # pins `target_commitish` to `github.sha` so the tag lands on this
-      # run's commit rather than the default branch's HEAD.
-
-      - name: Create Helm GitHub Release
-        if: needs.check-releases.outputs.helm-should-release == 'true' && needs.release-helm.result == 'success'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          draft: false
-          repository: tuist/tuist
-          target_commitish: ${{ github.sha }}
-          name: Helm Chart ${{ needs.check-releases.outputs.helm-next-version-number }}
-          tag_name: ${{ needs.check-releases.outputs.helm-next-version }}
-          body: |
-            OCI registries:
-            - `oci://ghcr.io/tuist/charts/tuist:${{ needs.check-releases.outputs.helm-next-version-number }}`
-            - `oci://ghcr.io/tuist/charts/kura:${{ needs.check-releases.outputs.helm-next-version-number }}`
-
-            ${{ needs.release-helm.outputs.release-notes }}
-
-      - name: Create CAPI Scaleway GitHub Release
-        if: needs.tag-infra-releases.outputs.capi-scaleway-tagged == 'true'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          draft: false
-          repository: tuist/tuist
-          target_commitish: ${{ github.sha }}
-          name: CAPI Scaleway ${{ needs.check-releases.outputs.capi-scaleway-next-version-number }}
-          tag_name: ${{ needs.check-releases.outputs.capi-scaleway-next-version }}
-          body: |
-            Docker image: `ghcr.io/tuist/capi-provider-scaleway-applesilicon:${{ needs.check-releases.outputs.capi-scaleway-next-version-number }}`
-
-            ${{ needs.release-capi-scaleway.outputs.release-notes }}
-
-      - name: Create runners-controller GitHub Release
-        if: needs.tag-infra-releases.outputs.runners-controller-tagged == 'true'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          draft: false
-          repository: tuist/tuist
-          target_commitish: ${{ github.sha }}
-          name: Runners Controller ${{ needs.check-releases.outputs.runners-controller-next-version-number }}
-          tag_name: ${{ needs.check-releases.outputs.runners-controller-next-version }}
-          body: |
-            Docker image: `ghcr.io/tuist/tuist-runners-controller:${{ needs.check-releases.outputs.runners-controller-next-version-number }}`
-
-            ${{ needs.release-runners-controller.outputs.release-notes }}
-
-      - name: Create stable-egress-controller GitHub Release
-        if: needs.tag-infra-releases.outputs.stable-egress-controller-tagged == 'true'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          draft: false
-          repository: tuist/tuist
-          target_commitish: ${{ github.sha }}
-          name: Stable Egress Controller ${{ needs.check-releases.outputs.stable-egress-controller-next-version-number }}
-          tag_name: ${{ needs.check-releases.outputs.stable-egress-controller-next-version }}
-          body: |
-            Docker image: `ghcr.io/tuist/tuist-stable-egress-controller:${{ needs.check-releases.outputs.stable-egress-controller-next-version-number }}`
-
-            ${{ needs.release-stable-egress-controller.outputs.release-notes }}
-
-      - name: Create egress-tree-agent GitHub Release
-        if: needs.tag-infra-releases.outputs.egress-tree-agent-tagged == 'true'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          draft: false
-          repository: tuist/tuist
-          target_commitish: ${{ github.sha }}
-          name: Egress Tree Agent ${{ needs.check-releases.outputs.egress-tree-agent-next-version-number }}
-          tag_name: ${{ needs.check-releases.outputs.egress-tree-agent-next-version }}
-          body: |
-            Docker image: `ghcr.io/tuist/egress-tree-agent:${{ needs.check-releases.outputs.egress-tree-agent-next-version-number }}`
-
-            ${{ needs.release-egress-tree-agent.outputs.release-notes }}
-
-      - name: Create xcresult-processor-image GitHub Release
-        if: needs.tag-infra-releases.outputs.xcresult-processor-image-tagged == 'true'
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          draft: false
-          repository: tuist/tuist
-          target_commitish: ${{ github.sha }}
-          name: xcresult Processor ${{ needs.check-releases.outputs.xcresult-processor-image-next-version-number }}
-          tag_name: ${{ needs.check-releases.outputs.xcresult-processor-image-next-version }}
-          body: |
-            Tart image: `ghcr.io/tuist/tuist-xcresult-processor:${{ needs.check-releases.outputs.xcresult-processor-image-next-version-number }}`
-
-            ${{ needs.release-xcresult-processor-image.outputs.release-notes }}
-
-      # Nothing is committed to a branch here. Build artifacts embed their
-      # version (each release job stamps it before building), release notes
-      # live in the GitHub Releases above, image versions are resolved at
-      # deploy time from the `<component>@<semver>` tags, and the in-source
-      # consumer pins (mise.toml CLI version, the CLI gradlePluginVersion
-      # constant, android's dev.tuist version, the hetzner-robot-controller
-      # mgmt manifest image) land via Renovate PRs — see renovate.json.
-
-      # Kura GitHub Releases are minted by kura-build-publish.yml on the
-      # weekly canary / RC / promote trains; they no longer piggyback on
-      # this monorepo run.
-
-  # --------------------------------------------------------------------------
-  # Deploy orchestration. This pipeline tags every fleet/runtime image it
-  # builds and then runs the production deploy cascade in-sequence (the build →
-  # canary → tests → production jobs below), which resolves those tags at
-  # deploy time — one build-then-deploy pass on this workflow's serialized
-  # concurrency lane, with no cross-workflow dispatch.
-  #
-  # tag-infra-releases pushes the image tags; the cascade's build job needs it
-  # so a freshly built image ships with the server. The deploy fires when a
-  # deployable path changed OR any fleet/runtime image released this run.
-  # --------------------------------------------------------------------------
-  tag-infra-releases:
-    name: Tag fleet and runtime image releases
-    needs:
-      [
-        check-releases,
-        release-capi-scaleway,
-        release-runners-controller,
-        release-stable-egress-controller,
-        release-egress-tree-agent,
-        release-xcresult-processor-image,
-      ]
-    # Runs whenever the gate computed, regardless of which (if any) image
-    # released; tag_release no-ops the components that didn't. Kura's tag
-    # is created by kura-build-publish.yml on the weekly canary / RC /
-    # promote trains, so it is no longer tagged here.
-    if: always() && needs.check-releases.result == 'success'
-    runs-on: tuist-linux
-    timeout-minutes: 10
-    # `publish-releases` gates its GitHub Release steps on these so it can
-    # never create, through `action-gh-release`'s `tag_name`, a tag this job
-    # refused to push.
-    outputs:
-      capi-scaleway-tagged: ${{ steps.tag.outputs.capi-scaleway-tagged }}
-      runners-controller-tagged: ${{ steps.tag.outputs.runners-controller-tagged }}
-      stable-egress-controller-tagged: ${{ steps.tag.outputs.stable-egress-controller-tagged }}
-      egress-tree-agent-tagged: ${{ steps.tag.outputs.egress-tree-agent-tagged }}
-      xcresult-processor-image-tagged: ${{ steps.tag.outputs.xcresult-processor-image-tagged }}
-    env:
-      GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
-      - name: Create and push fleet/runtime component tags
-        id: tag
-        # server-deployment.yml resolves each image version from these
-        # tags at deploy time, so they must exist on origin before the
-        # deploy is dispatched. Idempotent: skip a tag that already exists.
-        #
-        # A job result of `success` proves the release job ran, not that the
-        # image reached the registry the chart pulls from, so every tag is
-        # gated on the image being there. The check MUST target the chart's
-        # address rather than wherever the release job pushed: a job that
-        # publishes to some other registry succeeds, and verifying its own
-        # push would confirm nothing. An untagged component simply stays on
-        # its previous version, which is the correct reading of a release
-        # that never published.
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions"
-          git config user.email "github-actions@github.com"
-
-          image_missing() {
-            ! .github/scripts/ghcr-image-published.sh "$1" "$2"
-          }
-
-          tag_release() {
-            # $1 output key, $2 should-release flag, $3 job result, $4 tag,
-            # $5 GHCR repository the chart pulls the component from,
-            # $6... the image tags that release must have published
-            # (defaults to the version carried by the tag).
-            key="$1"; should="$2"; result="$3"; tag="$4"; repository="$5"
-            shift 5
-            image_tags=("$@")
-            [ "${#image_tags[@]}" -gt 0 ] || image_tags=("${tag##*@}")
-
-            tagged=false
-            if [ "$should" != "true" ]; then
-              echo "${key}-tagged=${tagged}" >> "$GITHUB_OUTPUT"
-              return 0
-            fi
-            if [ "$result" != "success" ]; then
-              echo "Skipping $tag (release job result: $result)"
-              echo "${key}-tagged=${tagged}" >> "$GITHUB_OUTPUT"
-              return 0
-            fi
-            for image_tag in "${image_tags[@]}"; do
-              if image_missing "$repository" "$image_tag"; then
-                echo "::error::Refusing to tag ${tag}: ghcr.io/${repository}:${image_tag} is not published. The release job reported success, so it published somewhere the chart does not read. ${key} stays on its previous version."
-                echo "${key}-tagged=${tagged}" >> "$GITHUB_OUTPUT"
-                return 0
-              fi
-            done
-            if [ "$key" = runners-controller ] && image_missing tuist/tuist-runner-cache-volumes "${tag##*@}"; then
-              echo "::error::Refusing to tag ${tag}: the matching cache volume agent image is not published."
-              echo "${key}-tagged=false" >> "$GITHUB_OUTPUT"
-              return 0
-            fi
-
-            if git ls-remote --tags --exit-code origin "refs/tags/$tag" >/dev/null 2>&1; then
-              echo "Tag $tag already exists on origin"
-            else
-              git tag "$tag"
-              git push origin "refs/tags/$tag"
-              echo "Pushed $tag"
-            fi
-            tagged=true
-            echo "${key}-tagged=${tagged}" >> "$GITHUB_OUTPUT"
-          }
-
-          tag_release capi-scaleway \
-            "${{ needs.check-releases.outputs.capi-scaleway-should-release }}" \
-            "${{ needs.release-capi-scaleway.result }}" \
-            "${{ needs.check-releases.outputs.capi-scaleway-next-version }}" \
-            tuist/capi-provider-scaleway-applesilicon
-          tag_release runners-controller \
-            "${{ needs.check-releases.outputs.runners-controller-should-release }}" \
-            "${{ needs.release-runners-controller.result }}" \
-            "${{ needs.check-releases.outputs.runners-controller-next-version }}" \
-            tuist/tuist-runners-controller
-          tag_release stable-egress-controller \
-            "${{ needs.check-releases.outputs.stable-egress-controller-should-release }}" \
-            "${{ needs.release-stable-egress-controller.result }}" \
-            "${{ needs.check-releases.outputs.stable-egress-controller-next-version }}" \
-            tuist/tuist-stable-egress-controller
-          tag_release egress-tree-agent \
-            "${{ needs.check-releases.outputs.egress-tree-agent-should-release }}" \
-            "${{ needs.release-egress-tree-agent.result }}" \
-            "${{ needs.check-releases.outputs.egress-tree-agent-next-version }}" \
-            tuist/egress-tree-agent
-          tag_release xcresult-processor-image \
-            "${{ needs.check-releases.outputs.xcresult-processor-image-should-release }}" \
-            "${{ needs.release-xcresult-processor-image.result }}" \
-            "${{ needs.check-releases.outputs.xcresult-processor-image-next-version }}" \
-            tuist/tuist-xcresult-processor
 
   # Publishes the Kura canary that the deploy legs below resolve (hosted Kura
-  # runs the newest canary in the deployed commit). It runs inside this
-  # serialized workflow so the tag exists before any leg resolves it, and no
-  # release can land mid-cascade. The legs wait for it without requiring
-  # success: a failed Kura release must not hold back server changes.
+  # runs the newest canary in the deployed commit). The legs wait for it so
+  # the tag exists before they resolve it, without requiring success: a
+  # failed Kura release must not hold back server changes. Its own lock
+  # (kura-canary-publish) orders it against other runs' releases, and a leg
+  # only resolves canaries its own commit contains.
   kura-release:
     name: Kura canary release
     needs: [check-releases]
@@ -1166,9 +427,9 @@ jobs:
     secrets: inherit
 
   # --------------------------------------------------------------------------
-  # Production deploy cascade - build → canary → acceptance tests → production,
-  # run in-sequence after the fleet/runtime images are built + tagged so a
-  # freshly released image ships with the server in this same pass. The `build`
+  # Production deploy cascade - build → canary → acceptance tests → production.
+  # The legs wait for the release stage's tags so a freshly released image
+  # ships with the server in this same pass. The `build`
   # gate fires when a deployable path changed OR any fleet/runtime image
   # released this run; the rest of the cascade follows via `needs: build`.
   # "(hotfix)" in the commit subject ships straight to production via the
@@ -1240,6 +501,14 @@ jobs:
     # docker_build job.
     runs-on: tuist-linux-large
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        debian_suite: ${{ fromJSON(needs.check-releases.outputs.server-debian-suites || '["bookworm"]') }}
+    # A suite no target environment runs can fail without failing the build.
+    continue-on-error: ${{ !contains(fromJSON((needs.check-releases.outputs.is-hotfix == 'true' && needs.check-releases.outputs.server-required-suites-hotfix) || needs.check-releases.outputs.server-required-suites || '["bookworm"]'), matrix.debian_suite) }}
+    # Both legs report the same plain tag: the chart appends `-trixie` for a
+    # trixie environment.
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
       codebase_search_image_tag: ${{ steps.tag.outputs.image_tag }}
@@ -1252,7 +521,16 @@ jobs:
       - id: tag
         env:
           DEPLOY_SHA: ${{ github.sha }}
-        run: echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
+          DEBIAN_SUITE: ${{ matrix.debian_suite }}
+        run: |
+          echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
+          if [ "$DEBIAN_SUITE" = trixie ]; then suffix=-trixie; else suffix=; fi
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          echo "push_tag=sha-${DEPLOY_SHA:0:12}$suffix" >> "$GITHUB_OUTPUT"
+          # The ISO week: the first build each week reruns the runtime apt
+          # layer's `apt-get upgrade`, so Debian security fixes reach
+          # production within a week while that week's deploys share the layer.
+          echo "apt_cache_bust=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - id: buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -1265,7 +543,7 @@ jobs:
         continue-on-error: true
         uses: tuist/cache-volume@v1
         with:
-          key: server-image-prod-hosted-amd64-projects-v1
+          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v1
           path: ~/.cache/tuist-server-docker-mix
       - name: Prepare the production Mix build context
         id: project-cache
@@ -1311,15 +589,15 @@ jobs:
           build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
           # Shared registry layer cache. This workflow runs on every push to
           # main, so it keeps `buildcache:server` warm merge to merge;
           # server-deployment.yml reads and writes the same ref. `mode=max`
           # caches every stage (deps.compile, builder, og-images).
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server,mode=max
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }}
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }},mode=max
           # TUIST_VERSION is baked into the image as the value Sentry reports as
           # `release`. The Dockerfile default is `0.0.0`, so without this line
           # every hosted-server event lands in Atlas without a release tag.
@@ -1328,6 +606,8 @@ jobs:
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
+            APT_CACHE_BUST=${{ steps.tag.outputs.apt_cache_bust }}
+            DEBIAN_SUITE=${{ matrix.debian_suite }}
             MIX_ENV=prod
       - name: Wait before retrying build and push server image
         if: steps.build-push.outcome == 'failure'
@@ -1342,14 +622,16 @@ jobs:
           build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server,mode=max
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }}
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }},mode=max
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
+            APT_CACHE_BUST=${{ steps.tag.outputs.apt_cache_bust }}
+            DEBIAN_SUITE=${{ matrix.debian_suite }}
             MIX_ENV=prod
       - name: Export production project builds
         id: project-export
@@ -1369,6 +651,7 @@ jobs:
           secrets: github_token=${{ secrets.GITHUB_TOKEN }}
           build-args: |
             TUIST_HOSTED=1
+            DEBIAN_SUITE=${{ matrix.debian_suite }}
             MIX_ENV=prod
       - name: Retain the production project snapshot
         if: always() && steps.project-cache.outcome == 'success'
@@ -1416,6 +699,14 @@ jobs:
             context: .
             file: ./registry/Dockerfile
             build-args: MIX_ENV=prod
+          - name: Sandbox HTTPS ports
+            image: tuist/sandbox-ports
+            context: .
+            file: ./infra/sandbox-ports/Dockerfile
+          - name: Sandbox SSH gateway
+            image: tuist/sandbox-ssh
+            context: .
+            file: ./infra/sandbox-ssh/Dockerfile
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -1465,14 +756,80 @@ jobs:
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
           cache-to: ${{ matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
 
+  # The CAPI operator image a release of it would ship, built by commit
+  # outside the release-lane lock. The release stage gives it its version
+  # tags. Unlocked check-releases can only see older tags than the stage's
+  # own check, so it never misses a release the stage makes; it may build an
+  # image the stage then skips.
+  build-capi-operator:
+    name: Build CAPI operator image
+    needs: [check-releases]
+    if: >-
+      needs.check-releases.outputs.superseded != 'true' &&
+      needs.check-releases.outputs.capi-scaleway-should-release == 'true'
+    runs-on: tuist-linux-large
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/tuist/capi-provider-scaleway-applesilicon
+      # Reused layers include OpenSSH and Tailscale, built from source.
+      CACHE: ghcr.io/tuist/capi-provider-scaleway-applesilicon-buildcache:main
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          submodules: false
+      - id: tag
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+        run: echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The OpenSSH sources come from Launchpad, which has answered 502.
+      # Retried once like build-images; the cache keeps finished layers.
+      - id: build-push
+        name: Build and push CAPI operator image
+        continue-on-error: true
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: infra/cluster-api-provider-tuist/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.image_tag }}
+          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-to: type=registry,ref=${{ env.CACHE }},mode=max,ignore-error=true
+      - name: Wait before retrying build and push CAPI operator image
+        if: steps.build-push.outcome == 'failure'
+        run: sleep 30
+      - name: Retry build and push CAPI operator image
+        if: steps.build-push.outcome == 'failure'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: infra/cluster-api-provider-tuist/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.image_tag }}
+          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-to: type=registry,ref=${{ env.CACHE }},mode=max,ignore-error=true
+
   # Builds the macOS server release the xcresult processor boots and publishes
   # it to GHCR as an OCI artifact tagged like the server image. The processor's
   # Tart image downloads it at boot, so a server change no longer needs a new
   # image; the deploy pins the release by the digest it resolves from that tag.
-  build-xcresult-processor-release:
-    name: Build xcresult processor release
+  # The xcresult processor boots a macOS release of the whole server, so a
+  # release is only reusable when none of its inputs changed: the server,
+  # its path dependencies, the toolchain pins, and the actions that build it.
+  # Git tree ids of those paths key the release; a release already tagged
+  # with the key is tagged for this commit too and reused, and only a miss
+  # builds on macOS (about 58% of builds had unchanged inputs).
+  xcresult-processor-release-key:
+    name: Look up xcresult processor release
     needs: [check-releases]
-    # Same gate as `build`: the release is deployed alongside the server image.
     if: >-
       always() &&
       needs.check-releases.result == 'success' &&
@@ -1485,6 +842,84 @@ jobs:
         needs.check-releases.outputs.xcresult-processor-image-should-release == 'true' ||
         needs.check-releases.outputs.kura-changed == 'true'
       )
+    runs-on: tuist-linux
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      reuse_digest: ${{ steps.lookup.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          submodules: false
+      - id: key
+        name: Hash the release inputs
+        run: |
+          set -euo pipefail
+          key="$(.github/scripts/xcresult-processor-release-key.sh HEAD)"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "xcresult processor release inputs key: $key"
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "oras jq"
+      - id: lookup
+        name: Reuse a release built from the same inputs
+        env:
+          KEY: ${{ steps.key.outputs.key }}
+          GH_TOKEN: ${{ github.token }}
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          repository=tuist/tuist-xcresult-processor-release
+          lookup() { .github/scripts/ghcr-artifact-layer-digest.sh "$repository" "inputs-${KEY}" 2>/dev/null; }
+
+          # Pushes minutes apart often have the same inputs, and the later
+          # run looked up before the earlier one had pushed its release, so
+          # both built it. Wait for an earlier, still running deploy whose
+          # commit has the same key instead; a cancelled or failed one ends
+          # the wait, and so do eight minutes.
+          earlier_running() {
+            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/server-production-deployment.yml/runs?branch=main&status=in_progress&per_page=20" \
+              --jq ".workflow_runs[] | select(.run_number < ${GITHUB_RUN_NUMBER}) | .head_sha" | sort -u |
+              while read -r sha; do
+                git cat-file -e "${sha}^{commit}" 2>/dev/null || git fetch --quiet --depth=1 origin "$sha" || continue
+                if [ "$(.github/scripts/xcresult-processor-release-key.sh "$sha")" = "$KEY" ]; then
+                  echo "$sha"
+                fi
+              done
+          }
+
+          digest="$(lookup)" || digest=""
+          deadline=$((SECONDS + 480))
+          while [ -z "$digest" ] && [ "$SECONDS" -lt "$deadline" ]; do
+            building="$(earlier_running)" || building=""
+            if [ -z "$building" ]; then
+              break
+            fi
+            echo "Waiting for the release of an earlier deploy with the same inputs ($(echo $building | tr '\n' ' '))"
+            sleep 20
+            digest="$(lookup)" || digest=""
+          done
+          if [ -z "$digest" ]; then
+            echo "No release for inputs-${KEY}; building one on macOS."
+            exit 0
+          fi
+          # Manual redeploys resolve the release by the commit's tag.
+          echo "$REGISTRY_TOKEN" | oras login ghcr.io --username "$REGISTRY_USERNAME" --password-stdin
+          oras tag "ghcr.io/${repository}:inputs-${KEY}" "sha-${GITHUB_SHA:0:12}"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Reusing ghcr.io/${repository}:inputs-${KEY} (${digest}), tagged sha-${GITHUB_SHA:0:12}." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  build-xcresult-processor-release:
+    name: Build xcresult processor release
+    needs: [xcresult-processor-release-key]
+    # The key job carries `build`'s gate; this builds only when no release
+    # with the same inputs exists.
+    if: needs.xcresult-processor-release-key.outputs.reuse_digest == ''
     # The pool the acceptance tests already need, so this job adds no runner
     # dependency to the run: a queued job does not count toward
     # `timeout-minutes` and would hold the release concurrency group.
@@ -1504,337 +939,158 @@ jobs:
         uses: ./.github/actions/xcresult-processor-release
         with:
           revision: ${{ github.sha }}
+          inputs-key: ${{ needs.xcresult-processor-release-key.outputs.key }}
           registry-username: ${{ github.actor }}
           registry-token: ${{ secrets.GITHUB_TOKEN }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+  # The release the deploy legs pin: the reused one or the one just built.
+  xcresult-processor-release:
+    name: Resolve xcresult processor release
+    needs: [xcresult-processor-release-key, build-xcresult-processor-release]
+    if: >-
+      always() &&
+      needs.xcresult-processor-release-key.result == 'success' &&
+      (
+        needs.xcresult-processor-release-key.outputs.reuse_digest != '' ||
+        needs.build-xcresult-processor-release.result == 'success'
+      )
+    runs-on: tuist-linux
+    outputs:
+      tarball_digest: ${{ steps.resolve.outputs.tarball_digest }}
+    steps:
+      - id: resolve
+        env:
+          REUSED: ${{ needs.xcresult-processor-release-key.outputs.reuse_digest }}
+          BUILT: ${{ needs.build-xcresult-processor-release.outputs.tarball_digest }}
+        run: |
+          set -euo pipefail
+          digest="${REUSED:-$BUILT}"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "::error::No xcresult processor release digest"; exit 1; }
+          echo "tarball_digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "xcresult processor release: $digest"
+
   # --------------------------------------------------------------------------
-  # Canary leg - deploys the pre-built image. Skipped on a hotfix: the
-  # fast-path ships straight to production without waiting on the canary
-  # cascade.
-  canary:
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, build-xcresult-processor-release, tag-infra-releases, kura-release]
-    # `build` runs under `if: always()` so it survives the many skipped sibling
-    # release jobs. A plain-`if` dependent of an `always()`-guarded job gets
-    # caught by skip-propagation and is itself skipped even when `build`
-    # succeeded, so the whole deploy tail must re-assert success explicitly.
-    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.build-xcresult-processor-release.result == 'success' && needs.tag-infra-releases.result == 'success' && needs.check-releases.outputs.is-hotfix != 'true' }}
-    # server-deployment.yml's build-kura-runtime job requests id-token: write;
-    # a reusable workflow's permissions are validated against the caller at
-    # startup, so this leg must grant the callee's full permission union.
+  # Canary stage - deploys the pre-built images to canary and runs every gate
+  # production promotion needs (server-canary-stage.yml), under the canary
+  # lock: no newer run deploys canary until this run's gates finish. Skipped
+  # on a hotfix: the fast-path ships straight to production.
+  #
+  # `build` runs under `if: always()` so it survives the many skipped sibling
+  # jobs. A plain-`if` dependent of an `always()`-guarded job gets caught by
+  # skip-propagation and is itself skipped even when `build` succeeded, so the
+  # whole deploy tail must re-assert success explicitly. The legs wait for the
+  # release stage's tags, not its result: a failed component release leaves
+  # that component on its previous version.
+  # --------------------------------------------------------------------------
+  # GitHub keeps one pending job per lock, and the last to arrive replaces it,
+  # not the newest commit. A run whose builds were slower would push a newer
+  # run out of the canary queue, so it stops here instead when a newer run is
+  # already waiting for or in the canary stage (cascade-queue-guard.sh).
+  canary-queue:
+    name: Queue for canary
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, kura-release]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && needs.check-releases.outputs.is-hotfix != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
+      actions: read
+      contents: read
+    outputs:
+      proceed: ${{ steps.guard.outputs.proceed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: bash .github/scripts/cascade-queue-guard.sh "Canary / "
+
+  canary:
+    name: Canary
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, kura-release, canary-queue]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && needs.check-releases.outputs.is-hotfix != 'true' && needs.canary-queue.outputs.proceed == 'true' }}
+    concurrency:
+      group: release-workflow-main-canary
+      cancel-in-progress: false
+    # The callee's full permission union: server-deployment.yml's
+    # build-kura-runtime and the acceptance jobs request id-token: write, and
+    # runners acceptance dispatches its probe run.
+    permissions:
+      actions: write
       contents: read
       packages: write
       id-token: write
-    uses: ./.github/workflows/server-deployment.yml
+    uses: ./.github/workflows/server-canary-stage.yml
     with:
-      environment: canary
       commit_sha: ${{ github.sha }}
       image_tag: ${{ needs.build.outputs.image_tag }}
-      kura_controller_image_tag: ${{ needs.build.outputs.image_tag }}
       codebase_search_image_tag: ${{ needs.build.outputs.codebase_search_image_tag }}
       registry_image_tag: ${{ needs.build.outputs.registry_image_tag }}
       sandbox_template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
       sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
-      xcresult_processor_release_digest: ${{ needs.build-xcresult-processor-release.outputs.tarball_digest }}
+      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release.outputs.tarball_digest }}
+      install_platform: ${{ needs.check-releases.outputs.platform-changed != 'false' }}
+      install_observability: ${{ needs.check-releases.outputs.observability-changed != 'false' }}
+      install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}
+      docker_cache: ${{ needs.check-releases.outputs.docker-cache-changed != 'false' }}
+    secrets: inherit
+
+  # Production stage - standard path: canary deployed by this run and every
+  # gate green. Promotes the same image bytes the gates ran against. The
+  # production lock (shared with the hotfix leg) spans the server deploy and
+  # remote execution. Skipped on a hotfix, and when a newer run already
+  # deployed canary: that run carries this one's changes.
+  production:
+    name: Production
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, canary]
+    if: >-
+      always() &&
+      needs.build.result == 'success' &&
+      needs.build-images.result == 'success' &&
+      needs.build-sandbox-template.result == 'success' &&
+      needs.build-sandboxd.result == 'success' &&
+      needs.xcresult-processor-release.result == 'success' &&
+      needs.release.outputs.infra-tagged == 'true' &&
+      needs.canary.result == 'success' &&
+      needs.canary.outputs.deployed == 'true' &&
+      needs.check-releases.outputs.is-hotfix != 'true'
+    concurrency:
+      group: release-workflow-main-production
+      cancel-in-progress: false
+    # Grant the callee's full permission union (server-deployment.yml's
+    # build-kura-runtime requests id-token: write; the order guard reads runs).
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/server-production-stage.yml
+    with:
+      commit_sha: ${{ github.sha }}
+      image_tag: ${{ needs.build.outputs.image_tag }}
+      codebase_search_image_tag: ${{ needs.build.outputs.codebase_search_image_tag }}
+      registry_image_tag: ${{ needs.build.outputs.registry_image_tag }}
+      sandbox_template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
+      sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
+      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release.outputs.tarball_digest }}
       install_platform: ${{ needs.check-releases.outputs.platform-changed != 'false' }}
       install_observability: ${{ needs.check-releases.outputs.observability-changed != 'false' }}
       install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}
     secrets: inherit
 
-  acceptance-tests:
-    name: Acceptance Tests
-    needs: canary
-    if: ${{ always() && needs.canary.result == 'success' }}
-    runs-on: tuist-macos
-    # A degraded remote cache can force a correct cold build, which must still
-    # have enough time to complete before production promotion.
-    timeout-minutes: 45
-    environment: server-k8s-canary
-    permissions:
-      contents: read
-      id-token: write
-    # A fixed instance keeps the development settings mise derives from it, and
-    # with them the manifest fingerprints on the dependency volume, stable.
-    env:
-      TUIST_DEV_INSTANCE: "1"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.sha }}
-          token: ${{ secrets.TUIST_DEPLOY_GITHUB_TOKEN }}
-          submodules: recursive
-      - uses: tuist/xcode-cache@v1
-      - uses: tuist/module-cache@v1
-      # mise's data directory and the Rust toolchain share one volume: mise
-      # records an installed Rust as a link to ~/.cargo/bin, so the two are only
-      # consistent when they are restored together.
-      - uses: tuist/cache-volume@v1
-        with:
-          key: server-deploy-acceptance-tools
-          path: |
-            ~/.local/share/mise
-            ~/.rustup
-            ~/.cargo/bin
-      # The job needs only Tuist and, below, Rust. The tasks run with
-      # --skip-tools so mise does not install the rest of the root toolset.
-      - uses: ./.github/actions/mise
-        with:
-          github_token: ${{ secrets.TUIST_DEPLOY_GITHUB_TOKEN || github.token }}
-          install_args: "--locked tuist"
-          cache: "false"
-      # Every Tuist pin bump would otherwise leave another release on the
-      # volume. Prune keeps the versions of configs mise has seen in this job;
-      # the install restores the pinned one if it was not among them.
-      - name: Remove superseded Tuist installs
-        run: |
-          mise prune --yes tuist
-          mise install --locked tuist
-      - name: Authenticate with Tuist
-        run: tuist auth login
-      - name: Setup Tuist
-        run: tuist setup
-      - name: Install Tuist dependencies
-        uses: tuist/install@v1
-        with:
-          cache-key: server-deploy-acceptance-workspace
-      - name: Initialize TuistCacheEE submodule
-        env:
-          TUIST_GITHUB_TOKEN: ${{ secrets.TUIST_DEPLOY_GITHUB_TOKEN }}
-        run: mise run --skip-tools cli:ee
-      # The Xcode compilation-cache acceptance test loads the cas-plugin dylib
-      # inside xcodebuild's compilers and routes it to the proxy over a unix
-      # socket. Build both from source and hand their paths to the test via the
-      # TUIST_CAS_PLUGIN_PATH / TUIST_CAS_PROXY_PATH overrides ResourceLocator
-      # honours.
-      - uses: ./.github/actions/mise
-        with:
-          github_token: ${{ secrets.TUIST_DEPLOY_GITHUB_TOKEN || github.token }}
-          install_args: rust
-          working_directory: cas-plugin
-          cache: "false"
-      # ~/.cargo/bin is on the tools volume above.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: cas-plugin-rust-${{ runner.os }}
-          cache-bin: "false"
-          workspaces: |
-            cas-plugin -> target
-      - name: Build the cas-plugin
-        working-directory: cas-plugin
-        run: |
-          mise run --skip-tools build
-          echo "TUIST_CAS_PLUGIN_PATH=$(pwd)/target/release/libtuist_cas_plugin.dylib" >> "$GITHUB_ENV"
-          echo "TUIST_CAS_PROXY_PATH=$(pwd)/target/release/tuist-cas-proxy" >> "$GITHUB_ENV"
-      # TuistServerProductionDeployAcceptanceTests is this workflow's own plan
-      # (see Project.swift): the EE suite this job has always run, which covers
-      # caching, module cache and selective testing against canary, plus
-      # TuistServerAcceptanceTests, which covers build and test result ingestion
-      # and a sharded Xcode build (plan, upload, then a shard run from the upload).
-      # Ingestion had no coverage here at all, which is how a change that killed
-      # 100% of build ingestion promoted to production green on 2026-09-09, and
-      # one that killed 100% of xcresult processing on 2026-09-23.
-      #
-      # The worker cap matches tuist-project-tests.yml. It is not load-bearing while the plan
-      # holds two targets, since xcodebuild hands out one worker per target, but
-      # it keeps the ceiling where it is if a third target is ever added here.
-      - name: Test
-        env:
-          TUIST_EE: 1
-        run: |
-          tuist test TuistServerProductionDeployAcceptanceTests --no-selective-testing -- \
-            -maximum-parallel-testing-workers 2 \
-            -retry-tests-on-failure -test-iterations 2
-
-  # --------------------------------------------------------------------------
-  # Backward-compatibility acceptance - runs an OLD CLI against the freshly-
-  # deployed canary to catch server changes that break still-supported CLIs.
-  # The acceptance-tests job above always uses the CLI built from HEAD, so it
-  # can never catch this; this job gates production alongside it.
-  #
-  # The support window's source of truth is
-  # Tuist.CLIVersions.minimum_supported_version/0 in server/lib/tuist/cli_versions.ex
-  # (it drives the deprecation warning and the docs Compatibility page). This job
-  # would normally test that exact floor, but it builds on a macOS runner with
-  # Xcode 26, and CLIs older than 4.154.2 cannot `tuist cache` under Xcode 26
-  # (XCLogParser/build-log handling, fixed in CLI 4.154.2) - a client-side Xcode
-  # gap, not a server-contract break. Since this gate guards the server contract,
-  # it tests the oldest supported CLI that can actually build on this runner:
-  # max(minimum_supported_version, the Xcode-26 build floor below). Keeping the
-  # declared minimum lower (e.g. for a customer pinned to an older release) does
-  # not weaken the contract check.
-  # --------------------------------------------------------------------------
-  backward-compatibility-acceptance:
-    name: Backward-Compatibility Acceptance
-    needs: canary
-    if: ${{ always() && needs.canary.result == 'success' }}
-    # Any Xcode 26 works for the build floor below. 26.6 keeps a warm runner;
-    # the other Xcode 26 pools start cold. Pinned rather than `tuist-macos`,
-    # which follows the newest Xcode (.github/AGENTS.md, "Runner profiles").
-    runs-on: tuist-macos-26-6
-    timeout-minutes: 15
-    environment: server-k8s-canary
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      MISE_TASK_RUN_AUTO_INSTALL: 0
-      TUIST_URL: https://canary.tuist.dev
-      # Pin the cache to canary's PUBLIC endpoint instead of resolving it via
-      # /api/cache/endpoints. This job runs on the scw-fr-par macOS runner fleet,
-      # and the server routes that fleet to the regional Kura cache - an in-cluster
-      # Private Network NodePort (e.g. http://172.16.0.2:3xxxx) meant for the
-      # dispatched-runner cache data plane, which a plain `tuist cache` here can't
-      # reach (every download/upload times out). A real external customer resolves
-      # the public endpoint; pinning makes this gate use it too. Verified on the
-      # runner: with the pin the store+fetch round-trip succeeds; without it the
-      # CLI picks the PN NodePort and stalls.
-      TUIST_CACHE_ENDPOINT: https://cache-eu-central-canary.tuist.dev
-      # Public canary test account, same as the HEAD acceptance scheme (Project.swift).
-      TUIST_AUTH_EMAIL: tuistrocks@tuist.dev
-      TUIST_AUTH_PASSWORD: tuistrocks
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.sha }}
-          submodules: false
-      # No tuist/module-cache: the suite must pull its binary from canary, so a
-      # module cache that outlives the job would only hold throwaway artifacts.
-      - uses: tuist/xcode-cache@v1
-      - name: Resolve backward-compatibility CLI version
-        # Test the oldest supported CLI that can build on this runner's Xcode:
-        # max(minimum_supported_version, the Xcode-26 build floor). See the
-        # comment block above the job for why the floor exists.
-        run: |
-          file=server/lib/tuist/cli_versions.ex
-          min_version="$(grep -E '@minimum_supported_version' "$file" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
-          if [ -z "$min_version" ]; then
-            echo "Could not resolve @minimum_supported_version from $file" >&2
-            exit 1
-          fi
-          # Oldest CLI that can `tuist cache` under the runner's Xcode 26 (CLI 4.154.2).
-          xcode_build_floor=4.154.2
-          version="$(printf '%s\n%s\n' "$min_version" "$xcode_build_floor" | sort -V | tail -n1)"
-          echo "BACKWARD_COMPAT_TUIST_VERSION=$version" >> "$GITHUB_ENV"
-          echo "Minimum supported CLI: ${min_version}; testing backward-compat with: ${version}"
-      - uses: ./.github/actions/mise
-        with:
-          github_token: ${{ secrets.TUIST_DEPLOY_GITHUB_TOKEN || github.token }}
-          install_args: "--locked bats"
-      - name: Install backward-compatibility tuist
-        run: mise install "tuist@${BACKWARD_COMPAT_TUIST_VERSION}"
-      - name: Resolve backward-compatibility tuist binary
-        id: oldtuist
-        run: |
-          install_dir="$(mise where "tuist@${BACKWARD_COMPAT_TUIST_VERSION}")"
-          bin="$(find "$install_dir" -type f -name tuist | head -n1)"
-          if [ -z "$bin" ]; then
-            echo "Could not locate the tuist binary under $install_dir" >&2
-            exit 1
-          fi
-          echo "tuist_bin=$bin" >> "$GITHUB_OUTPUT"
-          # Run outside the checkout: the CLI loads the nearest Tuist.swift, and the
-          # repository's own manifest may use APIs newer than this CLI.
-          (cd "$RUNNER_TEMP" && "$bin" version)
-      - name: Run backward-compatibility acceptance test
-        env:
-          TUIST_EXECUTABLE: ${{ steps.oldtuist.outputs.tuist_bin }}
-        run: mise run --no-deps e2e module_cache_backward_compat
-
-  # Kura promotion gate - production's wave 0 never starts on an image the
-  # canary environment has not actually converged on (spec #79). The canary
-  # environment's rollout runs expedited, so completion is minutes; a
-  # paused, aborted, or superseded canary rollout blocks promotion. When
-  # rollout orchestration is disabled on canary (flag off) the gate passes
-  # with a notice, so enabling the machinery stays an ops action rather
-  # than a deploy-order dependency.
-  kura-canary-rollout-gate:
-    name: Kura canary rollout gate
-    needs: [check-releases, build, canary]
-    if: ${{ always() && needs.canary.result == 'success' && needs.check-releases.outputs.is-hotfix != 'true' }}
-    runs-on: tuist-linux
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ github.sha }}
-          # Full history + tags to resolve the same kura@ canary tag the
-          # canary deploy pinned.
-          fetch-depth: 0
-      - name: Wait for the canary Kura rollout to complete
-        run: |
-          set -euo pipefail
-          # Mirrors server-deployment.yml's resolver: the newest canary this
-          # commit contains, else (commits predating canaries) the newest
-          # stable tag.
-          kura_tag="$(git tag --list 'kura@*' --merged "${{ github.sha }}" \
-            | sed 's|^kura@||' \
-            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$' \
-            | sort -V | tail -n1 || true)"
-          if [ -z "$kura_tag" ]; then
-            kura_tag="$(git tag --list 'kura@*' \
-              | sed 's|^kura@||' \
-              | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
-              | sort -V | tail -n1 || true)"
-          fi
-          if [ -z "$kura_tag" ]; then
-            echo "No kura@ release tag reachable from this commit; nothing to gate."
-            exit 0
-          fi
-          echo "Gating production promotion on the canary rollout of kura ${kura_tag}"
-          deadline=$((SECONDS + 25 * 60))
-          while (( SECONDS < deadline )); do
-            response="$(curl -fsS "https://canary.tuist.dev/api/kura/rollout-status?image_tag=${kura_tag}" || true)"
-            if [ -z "$response" ]; then
-              echo "Rollout status endpoint unreachable; retrying..."
-              sleep 30
-              continue
-            fi
-            enabled="$(jq -r '.enabled // false' <<<"$response")"
-            status="$(jq -r '.rollout.status // empty' <<<"$response")"
-            if [ "$enabled" != "true" ]; then
-              echo "Rollout orchestration is disabled on canary; skipping the gate."
-              exit 0
-            fi
-            case "$status" in
-              completed)
-                echo "Canary rollout of kura ${kura_tag} completed."
-                exit 0
-                ;;
-              paused|aborted|superseded)
-                echo "Canary rollout of kura ${kura_tag} is ${status}; blocking production promotion." >&2
-                exit 1
-                ;;
-              running)
-                echo "Canary rollout of kura ${kura_tag} is running; waiting..."
-                ;;
-              *)
-                echo "No rollout recorded for kura ${kura_tag} yet; waiting..."
-                ;;
-            esac
-            sleep 30
-          done
-          echo "Timed out waiting for the canary rollout of kura ${kura_tag} to complete." >&2
-          exit 1
-
-  # Runners gate - a canary deploy that breaks Tuist Runners or the cache their
-  # jobs build against fails here instead of reaching production. Runs the
-  # Runners Acceptance workflow against canary's own runners, the only fleets
-  # that run this commit before production does: a job is dispatched onto a
-  # runner, round-trips a blob through the cache endpoint dispatch handed it
-  # with a token minted from its OIDC identity, and rebuilds a fixture from an
-  # empty local CAS, which must be served entirely from the remote cache.
-  # Production's own fleets, the alder rack among them, are covered by the
-  # workflow's hourly schedule, since a check of them here would test the
-  # release production is still on rather than this one.
-  #
-  # The probe is its own workflow run so its dispatch watchdog can cancel a job
-  # no runner picks up without cancelling this run. Runs on a GitHub-hosted
-  # runner so a broken Tuist runner fleet cannot keep the gate from reporting.
-  runners-acceptance:
-    name: Runners acceptance (macOS + Linux)
-    needs: [check-releases, canary]
-    if: ${{ always() && needs.canary.result == 'success' && needs.check-releases.outputs.is-hotfix != 'true' }}
+  # Runs one job on each macOS catalog line the production deploy moved to a
+  # new runner image (runner-image-line-probes.yml), so a release that broke
+  # one Xcode fails here, named by its line, rather than in customers' jobs.
+  # It reports only: nothing needs it, and the deploy is already done.
+  runner-image-line-probes:
+    name: Runner image line probes (production)
+    needs: production
+    if: ${{ always() && needs.production.result == 'success' && needs.production.outputs.macos_line_probes != '' && needs.production.outputs.macos_line_probes != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -1845,145 +1101,44 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-          sparse-checkout: .github/scripts/runners-acceptance
-      - name: Require macOS and Linux native/container acceptance on canary
+          sparse-checkout: .github/scripts
+      - name: Probe each moved line
         env:
           GH_TOKEN: ${{ github.token }}
-          ENVIRONMENT: canary
+          ENVIRONMENT: production
           REF: ${{ github.ref_name }}
-          GATE_MINUTES: 55
-          EXPECTED_LINUX_IMAGE: ${{ needs.canary.outputs.linux_runner_image }}
-          EXPECTED_MACOS_IMAGES: ${{ needs.canary.outputs.macos_runner_images }}
-        run: .github/scripts/runners-acceptance/gate.sh
-
-  # Remote execution on canary - installs the RE release with this run's
-  # template and sandboxd images after the canary server and runners
-  # controller, and replaces canary's workers (OnDelete) so they run those
-  # images. Production waits on it, so an RE chart or image that cannot start
-  # stops here rather than in production.
-  remote-execution-canary:
-    name: Remote execution (canary)
-    needs: [check-releases, build-sandbox-template, build-sandboxd, canary]
-    if: ${{ always() && needs.canary.result == 'success' && needs.check-releases.outputs.is-hotfix != 'true' }}
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/remote-execution-deployment.yml
-    with:
-      environment: canary
-      commit_sha: ${{ github.sha }}
-      template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
-      sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
-      replace_workers: true
-    secrets: inherit
-
-  # Production leg - standard path: canary ready + tests green. Promotes the
-  # same image bytes tests ran against. Skipped on a hotfix. The
-  # `always() && needs.*.result == 'success'` guard is required for the
-  # skip-propagation reason documented on `canary` above.
-  production:
-    # `canary` is listed explicitly (not just relied on transitively through the
-    # acceptance jobs) so the "canary must be green before prod" invariant is
-    # encoded in this job's own gate, not in the acceptance jobs' needs.
-    needs:
-      [
-        check-releases,
-        build,
-        build-images,
-        build-sandbox-template,
-        build-sandboxd,
-        build-xcresult-processor-release,
-        canary,
-        acceptance-tests,
-        backward-compatibility-acceptance,
-        kura-canary-rollout-gate,
-        runners-acceptance,
-        remote-execution-canary,
-        tag-infra-releases,
-      ]
-    if: >-
-      always() &&
-      needs.build.result == 'success' &&
-      needs.build-images.result == 'success' &&
-      needs.build-sandbox-template.result == 'success' &&
-      needs.build-sandboxd.result == 'success' &&
-      needs.build-xcresult-processor-release.result == 'success' &&
-      needs.tag-infra-releases.result == 'success' &&
-      needs.canary.result == 'success' &&
-      needs.acceptance-tests.result == 'success' &&
-      needs.backward-compatibility-acceptance.result == 'success' &&
-      needs.kura-canary-rollout-gate.result == 'success' &&
-      needs.runners-acceptance.result == 'success' &&
-      needs.remote-execution-canary.result == 'success' &&
-      needs.check-releases.outputs.is-hotfix != 'true'
-    # See `canary` above: grant the callee's full permission union.
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    uses: ./.github/workflows/server-deployment.yml
-    with:
-      environment: production
-      commit_sha: ${{ github.sha }}
-      image_tag: ${{ needs.build.outputs.image_tag }}
-      kura_controller_image_tag: ${{ needs.build.outputs.image_tag }}
-      codebase_search_image_tag: ${{ needs.build.outputs.codebase_search_image_tag }}
-      registry_image_tag: ${{ needs.build.outputs.registry_image_tag }}
-      sandbox_template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
-      sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
-      xcresult_processor_release_digest: ${{ needs.build-xcresult-processor-release.outputs.tarball_digest }}
-      install_platform: ${{ needs.check-releases.outputs.platform-changed != 'false' }}
-      install_observability: ${{ needs.check-releases.outputs.observability-changed != 'false' }}
-      install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}
-    secrets: inherit
+          PROBE_MINUTES: 55
+          LINES: ${{ needs.production.outputs.macos_line_probes }}
+        run: .github/scripts/runner-image-line-probes.sh
 
   # Hotfix fast-path: "(hotfix)" in the commit subject ships production without
   # waiting for canary + acceptance tests. Kept independent of the cascade so a
-  # flaky acceptance test can't block an urgent fix; canary is skipped above on
-  # hotfix so the fast-path is the only deploy in flight. The
-  # `always() && needs.build.result == 'success'` guard mirrors `canary`
-  # (see its comment) so this leg is not skip-propagated away.
+  # flaky acceptance test can't block an urgent fix. It takes the same
+  # production lock as the standard leg.
   production-hotfix:
-    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, build-xcresult-processor-release, tag-infra-releases, kura-release]
-    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.build-xcresult-processor-release.result == 'success' && needs.tag-infra-releases.result == 'success' && needs.check-releases.outputs.is-hotfix == 'true' }}
-    # See `canary` above: grant the callee's full permission union.
+    name: Production hotfix
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, xcresult-processor-release, release, kura-release]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && needs.check-releases.outputs.is-hotfix == 'true' }}
+    concurrency:
+      group: release-workflow-main-production
+      cancel-in-progress: false
+    # Grant the callee's full permission union (server-deployment.yml's
+    # build-kura-runtime requests id-token: write; the order guard reads runs).
     permissions:
+      actions: read
       contents: read
       packages: write
       id-token: write
-    uses: ./.github/workflows/server-deployment.yml
+    uses: ./.github/workflows/server-production-stage.yml
     with:
-      environment: production
       commit_sha: ${{ github.sha }}
       image_tag: ${{ needs.build.outputs.image_tag }}
-      kura_controller_image_tag: ${{ needs.build.outputs.image_tag }}
       codebase_search_image_tag: ${{ needs.build.outputs.codebase_search_image_tag }}
       registry_image_tag: ${{ needs.build.outputs.registry_image_tag }}
       sandbox_template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
       sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
-      xcresult_processor_release_digest: ${{ needs.build-xcresult-processor-release.outputs.tarball_digest }}
+      xcresult_processor_release_digest: ${{ needs.xcresult-processor-release.outputs.tarball_digest }}
       install_platform: ${{ needs.check-releases.outputs.platform-changed != 'false' }}
       install_observability: ${{ needs.check-releases.outputs.observability-changed != 'false' }}
       install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}
-    secrets: inherit
-
-  # Remote execution is its own Helm release. It runs after production so the
-  # runners controller that recognises its workers is already deployed, and
-  # reuses the template and sandboxd images that deploy published. It is a
-  # no-op while values-managed-production.yaml says `enabled: false`.
-  remote-execution:
-    name: Remote execution (production)
-    needs: [build-sandbox-template, build-sandboxd, production, production-hotfix]
-    if: >-
-      always() &&
-      (needs.production.result == 'success' || needs.production-hotfix.result == 'success')
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/remote-execution-deployment.yml
-    with:
-      environment: production
-      commit_sha: ${{ github.sha }}
-      template_image_tag: ${{ needs.build-sandbox-template.outputs.image_tag }}
-      sandboxd_image_tag: ${{ needs.build-sandboxd.outputs.image_tag }}
     secrets: inherit

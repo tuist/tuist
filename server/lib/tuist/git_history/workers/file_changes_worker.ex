@@ -9,13 +9,11 @@ defmodule Tuist.GitHistory.Workers.FileChangesWorker do
   read may predate it. A commit that moved comes back after the commits below
   it that are queued to move.
 
-  A write is not given up while it can still be done. A listing whose files
-  have not all reached the replica the write reads (`:unavailable`) brings the
-  job back, half a minute later at first and then less and less often, up to
-  once an hour, until they add up or the listing expires. A write fails while
-  a ClickHouse replica is away (its inserts wait for every replica), so the
-  attempts span about an hour; one that failed them all, or whose job was
-  lost, is queued again by the daily
+  A write is not given up while it can still be done. A listing whose staged
+  files don't add up to its count yet (`:unavailable`) brings the job back,
+  half a minute later at first and then less and less often, up to once an
+  hour, until they add up or the listing expires. A write that failed every
+  attempt, or whose job was lost, is queued again by the daily
   `Tuist.GitHistory.FileChanges.enqueue_unwritten/0`.
 
   A repository's writes take turns under its ref lock,
@@ -57,8 +55,8 @@ defmodule Tuist.GitHistory.Workers.FileChangesWorker do
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"repository_id" => repository_id, "sha" => sha}, attempt: attempt}) do
     case FileChanges.write(repository_id, sha) do
-      # The listing's files have not all reached this replica yet. Once the
-      # listing expired the write answers `:skipped`, which ends the job.
+      # The listing's staged files don't add up yet. Once the listing
+      # expired the write answers `:skipped`, which ends the job.
       :unavailable ->
         {:snooze, unavailable_seconds(attempt)}
 

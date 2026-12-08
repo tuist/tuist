@@ -5,6 +5,7 @@ import TuistHTTP
 import TuistTesting
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistServer
 
 final class RetryProviderTests: TuistUnitTestCase {
@@ -135,6 +136,7 @@ private actor OperationCounter {
     }
 }
 
+@Suite(.coverageAttribution)
 struct RetryProviderErrorClassificationTests {
     private let subject: RetryProviding
 

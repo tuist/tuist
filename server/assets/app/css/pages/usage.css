@@ -78,6 +78,12 @@
       grid-template-columns: minmax(0, 1fr);
     }
 
+    /* No runner ran, but the prepaid credit still pays for remote
+       execution or sandboxes, so its receipt stands alone. */
+    &[data-kind="prepaid-only"] {
+      grid-template-columns: minmax(0, 320px);
+    }
+
     @media (max-width: 1024px) {
       & {
         grid-template-columns: minmax(0, 1fr);

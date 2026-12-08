@@ -368,17 +368,30 @@ defmodule Tuist.Runners.Jobs do
   Like `pick_queued_top_k/4`, while also excluding queued candidates
   whose latest repository is in `excluded_repositories`.
   """
-  def pick_queued_top_k(fleet_name, ineligible_account_ids, excluded_repositories, excluded_workflow_job_ids, k)
+  def pick_queued_top_k(
+        fleet_name,
+        ineligible_account_ids,
+        excluded_repositories,
+        excluded_workflow_job_ids,
+        k,
+        opts \\ []
+      )
       when is_binary(fleet_name) and is_list(ineligible_account_ids) and is_list(excluded_repositories) and
              is_list(excluded_workflow_job_ids) and is_integer(k) and k > 0 do
     WorkflowJobs.pick_queued_top_k(
-      fleet_name,
+      Catalog.claimable_fleet_names(fleet_name),
       ineligible_account_ids,
       excluded_repositories,
       excluded_workflow_job_ids,
       k,
-      queued_lookback_floor()
+      queued_lookback_floor(),
+      opts
     )
+  end
+
+  @doc "The `-images` pool's dispatchable queued jobs as `{account_id, runner_image}` (`WorkflowJobs.queued_images/3`)."
+  def queued_images(fleet_name, limit) when is_binary(fleet_name) do
+    WorkflowJobs.queued_images(fleet_name, queued_lookback_floor(), limit)
   end
 
   @doc """

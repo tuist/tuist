@@ -816,7 +816,7 @@ public struct TestService { // swiftlint:disable:this type_body_length
                         requestedTestIdentifiers: testTargets,
                         skipUpload: shardSkipUpload,
                         archivePath: shardArchivePath,
-                        testImpactRunId: testImpactSkipList == nil ? nil : testImpactOutcome?.runID
+                        testImpactRunId: testImpactOutcome?.runID
                     )
                 }
             }
@@ -885,7 +885,9 @@ public struct TestService { // swiftlint:disable:this type_body_length
                 destination: destination,
                 platform: platform.flatMap { try? XcodeGraph.Platform.from(commandLineValue: $0) }
                     ?? resolvedDestination.flatMap(XcodeGraph.Platform.init(xcodebuildDestination:)),
-                coverage: UploadResultBundleService.uploadsCoverage(config: config)
+                coverage: UploadResultBundleService.uploadsCoverage(config: config),
+                trackedFiles: config.testInsights.selectiveTesting?.trackedFiles ?? [],
+                coveragePaths: config.testInsights.coverage.paths
             ),
             gitController: gitController,
             resolveBaselineService: resolveTestImpactBaselineService,

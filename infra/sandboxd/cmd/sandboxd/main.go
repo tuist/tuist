@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -49,7 +51,7 @@ func main() {
 	// Deploy-varying configuration, LOG_LEVEL included, comes from a mounted
 	// ConfigMap, so a change to it does not change the Pod's spec; the Pod's
 	// own variables win.
-	configErr := envfile.Load(os.Getenv("SANDBOXD_CONFIG"))
+	configSum, configErr := envfile.Load(os.Getenv("SANDBOXD_CONFIG"))
 	level, levelErr := levelEnv("LOG_LEVEL", slog.LevelInfo)
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	if configErr != nil {
@@ -67,6 +69,12 @@ func main() {
 	dataDir := envOr("DATA_DIR", "/data/sandboxes")
 	templateName := envOr("TEMPLATE_NAME", "default")
 	templateTag := os.Getenv("TEMPLATE_TAG")
+	templateImageRepository := os.Getenv("TEMPLATE_IMAGE_REPOSITORY")
+	installables, err := template.ParseInstallables(os.Getenv("INSTALLABLE_TEMPLATES"))
+	if err != nil {
+		logger.Error("invalid INSTALLABLE_TEMPLATES", "error", err)
+		os.Exit(1)
+	}
 	firecrackerBin := envOr("FIRECRACKER_BIN", "/usr/local/bin/firecracker")
 	jailerBin := envOr("JAILER_BIN", "/usr/local/bin/jailer")
 	jailerEnabled := boolEnv(logger, "JAILER_ENABLED", true)
@@ -104,16 +112,17 @@ func main() {
 	// which the server resizes, instead of this container's.
 	vmmSocket := os.Getenv("VMM_SOCKET")
 	var vmmGone <-chan struct{}
+	var vmmInfo vm.VMMInfo
 	if vmmSocket != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		var base string
 		var err error
-		base, vmmGone, err = vm.VMMCgroup(ctx, vmmSocket)
+		vmmInfo, vmmGone, err = vm.VMMHello(ctx, vmmSocket)
 		cancel()
 		if err != nil {
 			logger.Error("reaching the vmm container", "error", err)
 			os.Exit(1)
 		}
+		base := vmmInfo.Cgroup
 		if vmCgroups, err = hostinfo.AdoptVMCgroups(base); err != nil {
 			logger.Warn("per-VM cgroups are off; every VM shares the vmm container's", "error", err)
 			vmCgroups = nil
@@ -204,28 +213,48 @@ func main() {
 	// Startup discards template shapes and memory images another version
 	// wrote, so a daemon that cannot tell its own version must not start:
 	// guessing would throw away every snapshot on the node.
-	fcVersion, err := firecracker.BinaryVersion(context.Background(), firecrackerBin)
-	if err != nil {
-		logger.Error("reading the firecracker version", "bin", firecrackerBin, "error", err)
-		os.Exit(1)
+	// The VMs run vmm's Firecracker when it names one, not this image's.
+	fcVersion := vmmInfo.FirecrackerVersion
+	if fcVersion == "" {
+		fcVersion, err = firecracker.BinaryVersion(context.Background(), firecrackerBin)
+		if err != nil {
+			logger.Error("reading the firecracker version", "bin", firecrackerBin, "error", err)
+			os.Exit(1)
+		}
 	}
 	snapshotCompat := hostinfo.SnapshotCompat(fcVersion)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	// A vmm that stopped took its VMs along, and a restarted one has another
 	// cgroup: stop as on SIGTERM and let the kubelet restart the daemon.
+	var vmmStopped atomic.Bool
 	go func() {
 		select {
 		case <-vmmGone:
 			logger.Error("the vmm container stopped; restarting the daemon")
+			vmmStopped.Store(true)
 			stop()
 		case <-ctx.Done():
 		}
 	}()
+	// Only VMs the vmm container holds can outlive this process.
+	var handover *handoverArm
+	if vmmSocket != "" {
+		handover = newHandoverArm(logger, os.Getenv("HANDOVER_FILE"), os.Getenv("SANDBOXD_CONFIG"))
+	}
+	if handover != nil {
+		go handover.watch(ctx)
+	}
 	defer stop()
 
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector())
+	// The configuration this process runs with: the in-place updater
+	// restarts the daemon when the ConfigMap moved on (step 2b).
+	registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "sandboxd_config_info", Help: "SHA-256 of the configuration file the daemon loaded at startup.",
+		ConstLabels: prometheus.Labels{"sha256": configSum},
+	}, func() float64 { return 1 }))
 	metrics := sandbox.NewMetrics(registry)
 	var blobs *blobcache.Cache
 	if blobCacheGiB > 0 {
@@ -252,6 +281,12 @@ func main() {
 			os.Exit(1)
 		}
 		netManager.DaemonOnlyEndpoints = endpoints
+	}
+	// The Kubernetes API is the daemon Pod's alone (the encrypted-data init
+	// container mints its token there). The kubelet names its Service in
+	// every container; guests reach nothing there legitimately.
+	if endpoint, ok := kubeAPIServiceEndpoint(); ok && !boolEnv(logger, "GUESTS_REACH_KUBE_API", false) {
+		netManager.DaemonOnlyEndpoints = append(netManager.DaemonOnlyEndpoints, endpoint)
 	}
 	switch backend := os.Getenv("NETWORK_BACKEND"); backend {
 	case "", "iproute2":
@@ -283,18 +318,28 @@ func main() {
 	// return the memory they free. Changing it rebuilds shape snapshots the
 	// same way.
 	balloon := os.Getenv("BALLOON_FREE_PAGE_REPORTING") == "true"
+	// Experimental: new sandboxes of a template that carries an initramfs and
+	// a tools drive boot through them, running the guest binaries from the
+	// drive. Changing it rebuilds those templates' shape snapshots; existing
+	// sandboxes keep how they were created.
+	toolsDrive := os.Getenv("TOOLS_DRIVE") == "true"
+	// Experimental too, with TOOLS_DRIVE: the drive is a read-only
+	// virtio-pmem device the guest mounts with DAX, for templates whose
+	// initramfs takes one. Changing it rebuilds those shape snapshots.
+	toolsPmem := toolsDrive && os.Getenv("TOOLS_PMEM") == "true"
 	store := &template.Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon); err != nil {
+	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive, toolsPmem); err != nil {
 		logger.Error("cleaning partial template builds", "error", err)
 		os.Exit(1)
 	}
-	templates, err := store.List()
+	// A Pod on a freshly provisioned data filesystem can start before the
+	// template installer DaemonSet has seeded it. Exiting then crash-looped
+	// the daemon under the kubelet's back-off (11 production Pods, Dec 5-7).
+	waitCtx, stopWait := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	_, err = waitForTemplates(waitCtx, logger, store, templateWaitTimeout, templateWaitInterval)
+	stopWait()
 	if err != nil {
-		logger.Error("listing templates", "error", err)
-		os.Exit(1)
-	}
-	if len(templates) == 0 {
-		logger.Error("no templates under data dir; the init container must seed vmlinux and rootfs.ext4", "dir", store.Dir)
+		logger.Error("waiting for templates under data dir; the template installer must seed vmlinux and rootfs.ext4", "dir", store.Dir, "error", err)
 		os.Exit(1)
 	}
 	// With TEMPLATE_TAG set the daemon runs that tag until it restarts.
@@ -350,11 +395,18 @@ func main() {
 		BootTimeout: templateBootTimeout, Log: logger, Events: events,
 		CacheDrive: cacheDriveInTemplate,
 		Balloon:    balloon,
+		ToolsDrive: toolsDrive,
+		ToolsPmem:  toolsPmem,
 		Observe: func(shape template.Shape, elapsed time.Duration, err error) {
 			if err == nil {
 				metrics.TemplateBuild.WithLabelValues(shape.String()).Observe(elapsed.Seconds())
 			}
 		},
+	}
+	// Each build gets its own capped cgroup, so a build the container has
+	// no room for fails alone instead of OOMing every VM with it.
+	if vmCgroups != nil {
+		builder.Cgroups = vmCgroups
 	}
 	// The node's runner-cache agent seeds workers' repositories from its
 	// checkout masters and takes their exports. It authorizes this Pod by
@@ -393,19 +445,75 @@ func main() {
 			}
 		}()
 	}
+	// Templates other than the default can be installed on demand from this
+	// repository (OpInstallTemplate) instead of by the installer DaemonSet on
+	// every node.
+	// With ACCOUNT_IMAGES, also templates from converted account images
+	// (protocol.InstallTemplateArgs.Artifact).
+	var installer *template.Installer
+	accountImages := os.Getenv("ACCOUNT_IMAGES") == "true"
+	if (templateImageRepository != "" && len(installables) > 0) || accountImages {
+		installer = &template.Installer{
+			Store: store, StagingDir: filepath.Join(dataDir, "template-staging"),
+			HTTP: &http.Client{Transport: http.DefaultTransport}, Repository: templateImageRepository, Names: map[string]bool{},
+			AccountImages: accountImages,
+			Installed: func() {
+				if serverClient != nil {
+					serverClient.ReportNow()
+				}
+			},
+		}
+	}
+	for _, t := range installables {
+		if installer != nil {
+			installer.Names[t.Name] = true
+		}
+	}
 	manager := sandbox.New(sandbox.Config{
 		JailBase: jailBase, FirecrackerBin: firecrackerBin, JailerBin: jailerBin, JailerEnabled: jailerEnabled,
-		UIDBase: uidBase, DNS: dns, DefaultTemplate: templateName, DefaultTemplateTag: defaultTemplate.Tag, BootTimeout: bootTimeout,
+		UIDBase: uidBase, DNS: dns, DefaultTemplate: templateName, DefaultTemplateTag: defaultTemplate.Tag, ToolsDrive: toolsDrive, BootTimeout: bootTimeout,
 		AllowedShapes: allowedShapes,
 		SnapshotDir:   snapshotDir, FirecrackerVersion: fcVersion, SnapshotCompat: snapshotCompat,
 		// Cache images must share the data filesystem so attaching one is a reflink.
 		CacheImageDir: os.Getenv("CACHE_IMAGE_DIR"), CacheImagesBytes: int64(cacheImagesGiB) << 30,
 		CacheImagesTTL: durationEnv(logger, "CACHE_IMAGES_TTL", 24*time.Hour),
+		DiffSnapshots:  os.Getenv("DIFF_SNAPSHOTS") == "true",
+		UffdResumes:    os.Getenv("UFFD_RESUMES") == "true",
+		// 17 GiB, a median Orb archive, in about three minutes.
+		BackgroundArchiveBytesPerSecond: int64(intEnv(logger, "BACKGROUND_ARCHIVE_MIB_PER_SECOND", 100)) << 20,
 	}, sandbox.Deps{
 		Store: store, Builder: builder, Launcher: launcher, Network: netManager, Slots: slots, Agent: agent,
 		Metrics: metrics, Events: events, Log: logger,
-		Blobs: blobs, Checkouts: checkouts, Workspaces: workspaces, CacheImages: cacheImages, Cgroups: vmCgroups,
+		Blobs: blobs, Checkouts: checkouts, Workspaces: workspaces, CacheImages: cacheImages, Cgroups: vmCgroups, Installer: installer,
 	})
+	// installable names the on-demand templates at the default template's
+	// current tag, which their images share with a suffix.
+	installable := func() []protocol.InstallTemplateArgs {
+		if installer == nil {
+			return nil
+		}
+		tag := manager.DefaultTemplateTag()
+		out := make([]protocol.InstallTemplateArgs, 0, len(installables))
+		for _, t := range installables {
+			out = append(out, protocol.InstallTemplateArgs{
+				Name: t.Name, Tag: tag, Image: templateImageRepository + ":" + tag + t.TagSuffix, RootfsBytes: t.RootfsBytes,
+			})
+		}
+		return out
+	}
+	// The in-place updater waits for both to reach zero before it restarts
+	// the daemon: restores whose disks or memory still arrive pause. Daemons
+	// that served a warm restore's memory for its VM's whole life reported
+	// it as memory_served, which the updater does not wait on.
+	for reason, count := range map[string]func(lazy, loading int) int{
+		"lazy_disks":     func(lazy, _ int) int { return lazy },
+		"memory_loading": func(_, loading int) int { return loading },
+	} {
+		registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "sandboxd_handover_blocked", Help: "Running sandboxes an in-place daemon upgrade would pause, by reason.",
+			ConstLabels: prometheus.Labels{"reason": reason},
+		}, func() float64 { return float64(count(manager.HandoverBlocked())) }))
+	}
 	if err := manager.Recover(ctx); err != nil {
 		logger.Error("recovering sandboxes", "error", err)
 		os.Exit(1)
@@ -423,16 +531,16 @@ func main() {
 	// with, so a node that dropped it during an OnDelete rollout would take
 	// no work until most nodes rolled. Older tags serve nothing; keeping
 	// every one filled runner disks past the blob cache's free-space floor.
-	pruneTemplateTags := func(current string) {
+	pruneTemplateTags := func(name, current string) {
 		if current == "" {
 			return
 		}
 		inUse := map[string]bool{}
-		if executionSlots > 0 {
-			previous, err := store.PreviousTag(templateName, current)
+		if executionSlots > 0 && name == templateName {
+			previous, err := store.PreviousTag(name, current)
 			if err != nil {
 				// Keep every tag rather than drop the one a rollout still needs.
-				logger.Warn("finding the previous template tag", "template", templateName, "error", err)
+				logger.Warn("finding the previous template tag", "template", name, "error", err)
 				return
 			}
 			if previous != "" {
@@ -440,34 +548,74 @@ func main() {
 			}
 		}
 		for _, sb := range manager.List() {
-			if sb.Template == templateName {
+			if sb.Template == name {
 				inUse[sb.TemplateTag] = true
 			}
 		}
 		for _, snap := range manager.DiskSnapshots() {
-			if snap.Template == templateName {
+			if snap.Template == name {
 				inUse[snap.TemplateTag] = true
 			}
 		}
-		removed, err := store.RemoveStaleTags(templateName, current, func(tag string) bool { return inUse[tag] })
+		// An on-demand install renames its tag into place before it names
+		// it in the current file.
+		installing := func(tag string) bool { return installer != nil && installer.Installing(name, tag) }
+		removed, err := store.RemoveStaleTags(name, current, func(tag string) bool { return inUse[tag] || installing(tag) })
 		if err != nil {
-			logger.Warn("removing stale template tags", "template", templateName, "removed", removed, "error", err)
+			logger.Warn("removing stale template tags", "template", name, "removed", removed, "error", err)
 		} else if len(removed) > 0 {
-			logger.Info("removed stale template tags", "template", templateName, "tags", removed)
+			logger.Info("removed stale template tags", "template", name, "tags", removed)
 		}
 	}
-	pruneTemplateTags(keepTag)
-
-	go func() {
-		for _, shape := range prebuild {
-			if ctx.Err() != nil {
-				return
-			}
-			if _, err := builder.Ensure(ctx, defaultTemplate, shape); err != nil {
-				logger.Error("prebuilding template shape", "shape", shape.String(), "error", err)
-			}
+	pruneTemplateTags(templateName, keepTag)
+	// Templates other than the default (the CI-parity `ci` template) are
+	// installed beside it by the same installer, which names each one's
+	// current tag. Creates that name one without a tag get that tag
+	// (template.Store.Resolve), so its older tags serve only the sandboxes
+	// and disk snapshots that still record them. A template no installer
+	// manages (no current file) is left alone.
+	pruneOtherTemplates := func() {
+		templates, err := store.List()
+		if err != nil {
+			logger.Warn("listing templates", "error", err)
+			return
 		}
-	}()
+		seen := map[string]bool{templateName: true}
+		for _, tmpl := range templates {
+			if seen[tmpl.Name] {
+				continue
+			}
+			seen[tmpl.Name] = true
+			current, err := store.CurrentTag(tmpl.Name)
+			if err != nil {
+				logger.Warn("reading the current template tag", "template", tmpl.Name, "error", err)
+				continue
+			}
+			// An on-demand template whose tag the default has moved past is
+			// installed again by the next create that needs it, so every tag
+			// nothing on the node uses goes now: a node that stopped running
+			// the template gives its disk back.
+			if installer != nil && installer.Names[tmpl.Name] && current != "" && current != manager.DefaultTemplateTag() &&
+				!installer.Installing(tmpl.Name, current) {
+				pruneTemplateTags(tmpl.Name, manager.DefaultTemplateTag())
+				if _, err := store.Get(tmpl.Name, current); err != nil {
+					if err := store.ClearCurrent(tmpl.Name, current); err != nil {
+						logger.Warn("clearing a stale template's current tag", "template", tmpl.Name, "error", err)
+					}
+				}
+				continue
+			}
+			pruneTemplateTags(tmpl.Name, current)
+		}
+	}
+	pruneOtherTemplates()
+
+	// memoryGrew wakes prebuildTemplate when the server grows the VMs'
+	// container, so shapes it had no room for are built then.
+	memoryGrew := make(chan struct{}, 1)
+	go prebuildTemplate(ctx, logger, builder, prebuild, memoryGrew, func() (template.Template, error) {
+		return store.Get(templateName, manager.DefaultTemplateTag())
+	})
 
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
@@ -496,7 +644,7 @@ func main() {
 	directExecEndpoint := ""
 	if directExecAddr != "" {
 		directExecEndpoint = "http://" + directExecAddr
-		directExecServer = &http.Server{Addr: directExecAddr, Handler: direct.NewHandler(manager.Claims()), ReadHeaderTimeout: 5 * time.Second}
+		directExecServer = &http.Server{Addr: directExecAddr, Handler: direct.NewHandler(manager.Claims(), manager), ReadHeaderTimeout: 5 * time.Second}
 		go func() {
 			logger.Info("direct exec claims listening", "addr", directExecAddr)
 			if err := directExecServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -539,17 +687,21 @@ func main() {
 				sandboxes := manager.List()
 				disk := diskReport()
 				return protocol.Hello{
-					ExecutionDeadlines:   true,
-					ExecutionSlots:       executionSlots,
-					DirectExecEndpoint:   directExecEndpoint,
-					SnapshotCompat:       snapshotCompat,
-					LazyDisks:            true,
-					CPUGuarantees:        vmCgroups != nil,
-					CacheGrants:          cacheImages != nil,
-					CacheDriveInTemplate: cacheDriveInTemplate,
-					DefaultTemplate:      templateName,
-					DefaultTemplateTag:   manager.DefaultTemplateTag(),
-					DaemonVersion:        version, FirecrackerVersion: fcVersion, Capacity: hostinfo.Capacity(), Elastic: elastic, Disk: disk,
+					ExecutionDeadlines:     true,
+					ExecutionSlots:         executionSlots,
+					DirectExecEndpoint:     directExecEndpoint,
+					SnapshotCompat:         snapshotCompat,
+					LazyDisks:              true,
+					SealedArchives:         true,
+					CPUGuarantees:          vmCgroups != nil,
+					CacheGrants:            cacheImages != nil,
+					CacheDriveInTemplate:   cacheDriveInTemplate,
+					CacheGrantsFromArchive: cacheImages != nil,
+					InstallableTemplates:   installable(),
+					AccountImages:          accountImages,
+					DefaultTemplate:        templateName,
+					DefaultTemplateTag:     manager.DefaultTemplateTag(),
+					DaemonVersion:          version, FirecrackerVersion: fcVersion, Capacity: hostinfo.Capacity(), Elastic: elastic, Disk: disk,
 					Templates: manager.Templates(), Sandboxes: withDisk(sandboxes, disk), DiskSnapshots: manager.DiskSnapshots(),
 				}
 			},
@@ -562,7 +714,9 @@ func main() {
 				metrics.DiskAvailableBytes.Set(float64(report.AvailableBytes))
 				metrics.ObserveVMs(sandboxes)
 				out := protocol.Report{Capacity: hostinfo.Capacity(), Sandboxes: withDisk(sandboxes, report), DiskSnapshots: manager.DiskSnapshots(), Memory: protocol.MemoryReport{UsedBytes: used}, Disk: report}
-				if followCurrent {
+				// Installs add templates between hellos.
+				out.InstallableTemplates = installable()
+				if followCurrent || installer != nil {
 					out.Templates = manager.Templates()
 					out.DefaultTemplate = templateName
 					out.DefaultTemplateTag = manager.DefaultTemplateTag()
@@ -577,28 +731,68 @@ func main() {
 			serverClient.Run(ctx)
 			close(serverDone)
 		}()
+		lastLimit := capacity.MemoryBytes
 		go watchMemoryLimit(ctx, capacity.MemoryBytes, func(limit uint64) {
 			metrics.MemoryBudgetBytes.Set(float64(limit))
 			logger.Info("memory limit changed", "memory_bytes", limit)
 			serverClient.ReportNow()
+			if limit > lastLimit {
+				select {
+				case memoryGrew <- struct{}{}:
+				default:
+				}
+			}
+			lastLimit = limit
 		})
 	} else {
 		close(serverDone)
 		logger.Info("SERVER_URL not set; running admin-only")
 	}
 
+	// A burst short of memory reports its use now, so the server grows the
+	// carve-out within seconds instead of at the next report.
+	burstPressed := throttle(2*time.Second, func() {
+		if serverClient != nil {
+			serverClient.ReportNow()
+		}
+	})
+	go manager.HoldBalloons(ctx, burstPressed)
+	go manager.CapBursts(ctx, burstPressed)
 	if followCurrent {
-		go followTemplate(ctx, logger, store, builder, manager, templateName, prebuild, keepTag != "", pruneTemplateTags, func() {
+		go followTemplate(ctx, logger, store, builder, manager, templateName, prebuild, keepTag != "", func(current string) { pruneTemplateTags(templateName, current) }, func() {
 			if serverClient != nil {
 				serverClient.ReportNow()
 			}
 		})
+		// The other templates' installers upgrade them on their own; the
+		// 30 s report carries their new tags to the server.
+		go func() {
+			ticker := time.NewTicker(templateFollowInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					pruneOtherTemplates()
+				}
+			}
+		}()
 	}
 
 	logger.Info("sandboxd started", "version", version, "node", nodeName, "firecracker", fcVersion, "jailer", jailerEnabled, "data_dir", dataDir, "dns", dns)
 	<-ctx.Done()
 	stop()
-	logger.Info("shutting down: pausing idle sandboxes", "timeout", shutdownTimeout)
+	var marker handoverMarker
+	handingOver := false
+	if handover != nil && !vmmStopped.Load() {
+		marker, handingOver = handover.armed()
+	}
+	if handingOver {
+		logger.Info("shutting down: handing the running sandboxes over to the next daemon", "nonce", marker.Nonce, "timeout", shutdownTimeout)
+	} else {
+		logger.Info("shutting down: pausing idle sandboxes", "timeout", shutdownTimeout)
+	}
 	// Stop taking commands first: the server connection closes and its
 	// in-flight lifecycle ops finish on their own detached contexts.
 	<-serverDone
@@ -610,7 +804,11 @@ func main() {
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	manager.Shutdown(shutdownCtx)
+	if handingOver {
+		manager.Handover(shutdownCtx)
+	} else {
+		manager.Shutdown(shutdownCtx)
+	}
 	_ = metricsServer.Close()
 	logger.Info("sandboxd stopped")
 }
@@ -662,6 +860,20 @@ func tcpPortsEnv(logger *slog.Logger, key string) []int {
 		ports = append(ports, port)
 	}
 	return ports
+}
+
+// kubeAPIServiceEndpoint is the kubernetes Service's address, which the
+// kubelet sets in every container as KUBERNETES_SERVICE_HOST and _PORT.
+func kubeAPIServiceEndpoint() (netip.AddrPort, bool) {
+	addr, err := netip.ParseAddr(os.Getenv("KUBERNETES_SERVICE_HOST"))
+	if err != nil || !addr.Is4() {
+		return netip.AddrPort{}, false
+	}
+	port, err := strconv.Atoi(os.Getenv("KUBERNETES_SERVICE_PORT"))
+	if err != nil || port < 1 || port > 65535 {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(addr, uint16(port)), true
 }
 
 // serviceEndpoints resolves a URL's host to its IPv4 addresses and port.
@@ -751,6 +963,37 @@ func watchMemoryLimit(ctx context.Context, initial uint64, changed func(uint64))
 	}
 }
 
+// prebuildTemplate builds the default template's prebuilt shapes
+// (PREBUILD_SHAPES) at startup, and again each time grew fires. A shape the
+// VMs' container has no room for (Builder.Prebuild) is skipped and tried
+// again on the next growth: a remote execution worker without floor slots
+// starts at 1 GiB and builds its shapes once the server grows it for warm
+// slots, rather than in the first action that needs one. Shapes already
+// built are skipped without a build.
+func prebuildTemplate(ctx context.Context, logger *slog.Logger, builder *template.Builder, shapes []template.Shape,
+	grew <-chan struct{}, current func() (template.Template, error),
+) {
+	for {
+		tmpl, err := current()
+		if err != nil {
+			logger.Warn("resolving the default template to prebuild", "error", err)
+		}
+		for _, shape := range shapes {
+			if err != nil || ctx.Err() != nil {
+				break
+			}
+			if _, buildErr := builder.Prebuild(ctx, tmpl, shape); buildErr != nil {
+				logger.Error("prebuilding template shape", "shape", shape.String(), "error", buildErr)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-grew:
+		}
+	}
+}
+
 // templateFollowInterval is how often a daemon without TEMPLATE_TAG checks
 // its template's current file, and templateRetryAfter how long it waits
 // before building a tag whose shapes failed to build again.
@@ -763,7 +1006,9 @@ var (
 // installer completed last. The prebuilt shapes are built first, so the
 // first sandbox on the new tag does not wait for a template boot, and the
 // switch happens only once they are ready; until then creates keep using the
-// previous tag. Sandboxes already created keep their own tag. Tags nothing
+// previous tag. A shape the VMs' container has no room to build
+// (Builder.Prebuild) does not hold the switch back: the first create that
+// needs it builds it. Sandboxes already created keep their own tag. Tags nothing
 // uses any longer are removed after each switch, and report announces the
 // new default to the server.
 func followTemplate(ctx context.Context, logger *slog.Logger, store *template.Store, builder *template.Builder, manager *sandbox.Manager,
@@ -801,7 +1046,9 @@ func followTemplate(ctx context.Context, logger *slog.Logger, store *template.St
 		tmpl, err := store.Get(name, tag)
 		if err == nil {
 			for _, shape := range prebuild {
-				if _, err = builder.Ensure(ctx, tmpl, shape); err != nil {
+				// A shape the container has no room for is left to its
+				// first create on the new tag.
+				if _, err = builder.Prebuild(ctx, tmpl, shape); err != nil {
 					break
 				}
 			}
@@ -819,5 +1066,22 @@ func followTemplate(ctx context.Context, logger *slog.Logger, store *template.St
 		prune(tag)
 		pruned = true
 		report()
+	}
+}
+
+// throttle returns fn run at most once per interval; calls in between are
+// dropped.
+func throttle(interval time.Duration, fn func()) func() {
+	var mu sync.Mutex
+	var last time.Time
+	return func() {
+		mu.Lock()
+		if time.Since(last) < interval {
+			mu.Unlock()
+			return
+		}
+		last = time.Now()
+		mu.Unlock()
+		fn()
 	}
 }

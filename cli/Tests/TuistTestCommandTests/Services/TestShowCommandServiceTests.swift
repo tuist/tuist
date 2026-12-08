@@ -8,8 +8,10 @@ import TuistEnvironmentTesting
 import TuistNooraTesting
 import TuistServer
 
+import TestCoverageAttribution
 @testable import TuistTestCommand
 
+@Suite(.coverageAttribution)
 struct TestShowCommandServiceTests {
     private let getTestRunService = MockGetTestRunServicing()
     private let serverEnvironmentService = MockServerEnvironmentServicing()

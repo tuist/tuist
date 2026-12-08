@@ -46,7 +46,7 @@ defmodule LuftServer.Notifications.Delegation do
     title = title |> to_string() |> String.trim()
 
     if title == "" or title == String.trim(String.slice(to_string(goal), 0, 80)),
-      do: "Your thread",
+      do: "Untitled thread",
       else: String.slice(title, 0, 100)
   end
 end

@@ -276,6 +276,12 @@ config :logger, :console,
     # Explicit sign-in outcome. Every outcome redirects, so the response status
     # cannot distinguish a failure from a success.
     :auth_outcome,
+    # Keyed pseudonym of the sign-in email: counts distinct usernames tried
+    # per client_address without logging addresses (Tuist.ThreatIndicators).
+    :auth_principal,
+    # Attack-tool fingerprint kind and the account/project it was seen on.
+    :threat_indicator,
+    :threat_subject,
     :selected_account_id,
     :selected_account_handle,
     :selected_project_id,
@@ -327,6 +333,7 @@ config :logger, :console,
     :labels,
     :installation_id,
     :requested_labels,
+    :sender,
     # Tuist.Runners.Buildkite structured fields
     :queue,
     :job_uuid,
@@ -375,6 +382,7 @@ config :logger, :console,
     :observed_pods,
     :claims,
     :sessions,
+    :dispatched_pods,
     :pods,
     :missing,
     :newly_marked,
@@ -440,6 +448,8 @@ config :logger, :console,
     :preferred_node,
     :cache_offered,
     :cache_attached,
+    :cache_volume_id,
+    :cache_generation,
     :checkout_nodes,
     :placement_path,
     # Why each node holding a disk snapshot refused a sandbox
@@ -590,6 +600,19 @@ config :tuist, :runner_linux_shapes, [
   %{vcpus: 16, memory_gb: 64}
 ]
 
+# macOS OS catalog: the macOS releases a macOS profile can run on, each
+# with every Xcode above built for it unless `xcode_versions` lists the
+# ones that are. Managed deploys override it at boot from
+# `TUIST_RUNNER_MACOS_OS_VERSIONS`, which Helm renders from
+# `runnersFleet.macosVersions`. `default: true` is the release new
+# profiles get; `product_version` is the point release the images run,
+# shown under the release's name. `macos-26` profiles, and macOS rows without an OS, keep
+# the pools without an OS suffix (`Tuist.Runners.Catalog.macos_os_versions/0`).
+config :tuist, :runner_macos_os_versions, [
+  %{os_version: "macos-27", product_version: "27.2"},
+  %{os_version: "macos-26", product_version: "26.6.2", default: true}
+]
+
 # macOS shape catalog. Same role as `:runner_linux_shapes`. Managed
 # deploys override at boot from `TUIST_RUNNER_MACOS_SHAPES` (Helm
 # injects from `runnersFleet.shapes`).
@@ -624,6 +647,32 @@ config :tuist, :runner_macos_xcode_versions, [
   %{xcode_version: "26.1.1"},
   %{xcode_version: "26.0.1"}
 ]
+
+# Log-only detection rules. Add {label, regex_or_lowercase_exact_values} to
+# any field without changing the detector or generic Pulse alert. Labels must
+# use lowercase letters/underscores. Regexes use E so release configuration can
+# serialize them. Runtime overrides must be applied consistently to all replicas.
+# Initial indicators: https://bitrise.io/artex-incident-report (Nov 19, 2026).
+config :tuist, :threat_indicator_rules,
+  user_agent: [
+    {"pentest_label",
+     ~r/pentest-probe|authorized-pentest|authorized-security-research|research-readonly|research; read-only; pentest|\(authorized read-only/iE},
+    # Other agents use the same SDK, so this is a weaker, separate signal.
+    {"norma", ~r{\bnorma/0\.4\b}iE}
+  ],
+  path: [{"canary", ~r"/_i\d{3,5}_probe_[a-z_]+|/nope-\d{3,5}(?:/|$)"E}],
+  address: [{"actor", ["74.211.97.67", "118.100.234.120", "95.40.73.129"]}],
+  name: [
+    {"actor", ["auwiqns"]},
+    # Require a suffix letter, retain numbered suffixes (i1170den2), and
+    # exclude bare i7000/email-derived i123 and x86 names like i686-linux.
+    {"intent_id", ~r/^(?!i[3-6]86(?:-|$))i\d{3,5}-?[a-z][a-z0-9-]{0,11}$/iE},
+    {"probe", ~r/^(pentest-?prob|idor-probe)|^(pqprobe|pqp|probe)\d{6,10}$/iE}
+  ],
+  email: [
+    {"actor", ["wanyyj999@gmail.com"]},
+    {"probe", ~r/^pentest-?prob[a-z0-9-]*@/iE}
+  ]
 
 config :tuist, :urls,
   production: "https://tuist.dev",

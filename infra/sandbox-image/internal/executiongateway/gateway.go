@@ -50,6 +50,9 @@ type Gateway struct {
 	conns        map[string]*grpc.ClientConn
 	// Each project's cache endpoint, learned from capability checks.
 	endpoints map[string]endpoint
+	// Each project's size keys that automatic sizing runs in more than a
+	// default VM, which a lease cannot hold (see sized).
+	sized map[string]map[string]bool
 	// Cache endpoints that answered GetTree with Unimplemented.
 	noTree map[string]bool
 	// Direct claims a leased VM's exec on its node; it has no timeout of
@@ -68,7 +71,7 @@ type Gateway struct {
 	logs       *logCopier
 }
 
-const maxStreams = 128
+const maxStreams = 512
 
 type endpoint struct {
 	url     string
@@ -82,7 +85,7 @@ func New(serverURL string) *Gateway {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = maxStreams
 	registry := prometheus.NewRegistry()
-	return &Gateway{Registry: registry, metrics: newMetrics(registry), URL: strings.TrimRight(serverURL, "/"), Client: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, Dial: worker.Dial, ActionReadBudget: 2 * time.Minute, slots: make(chan struct{}, maxStreams), publications: make(chan struct{}, 256), conns: map[string]*grpc.ClientConn{}, endpoints: map[string]endpoint{}, noTree: map[string]bool{}, Direct: &http.Client{Transport: transport.Clone()}, projects: map[string]*projectLeases{}, authorizations: map[[32]byte]time.Time{}, recorder: newRecorder(), LogUploads: &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, logs: newLogCopier()}
+	return &Gateway{Registry: registry, metrics: newMetrics(registry), URL: strings.TrimRight(serverURL, "/"), Client: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, Dial: worker.Dial, ActionReadBudget: 2 * time.Minute, slots: make(chan struct{}, maxStreams), publications: make(chan struct{}, 256), conns: map[string]*grpc.ClientConn{}, endpoints: map[string]endpoint{}, sized: map[string]map[string]bool{}, noTree: map[string]bool{}, Direct: &http.Client{Transport: transport.Clone()}, projects: map[string]*projectLeases{}, authorizations: map[[32]byte]time.Time{}, recorder: newRecorder(), LogUploads: &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone(), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, logs: newLogCopier()}
 }
 func (g *Gateway) Register(s *grpc.Server) {
 	re.RegisterExecutionServer(s, g)
@@ -127,6 +130,10 @@ func requestMetadata(ctx context.Context) map[string]string {
 
 const maxMetadataBytes = 1024
 
+// The project's sized keys can run to 2,000 entries, so only the gateway asks
+// for them: Struo clients read the same capabilities and cap their size.
+const capabilitiesSuffix = "/capabilities?sized_keys=1"
+
 type operation struct {
 	QueuedAtUnixUS int64 `json:"queued_at_unix_us"`
 	// What the control plane waited on while the action was queued, in ms by
@@ -145,6 +152,8 @@ type operation struct {
 	ActionSize  int64  `json:"action_size"`
 	CASEndpoint string `json:"cas_endpoint"`
 	Leases      bool   `json:"leases"`
+	// Capabilities: the size keys the server sizes above a default VM.
+	SizedKeys []string `json:"sized_keys"`
 	// The VM that ran the action, for its record.
 	SandboxID string `json:"sandbox_id"`
 }
@@ -194,7 +203,7 @@ func (g *Gateway) call(ctx context.Context, method, account, project, suffix, au
 }
 
 func (g *Gateway) GetCapabilities(ctx context.Context, r *re.GetCapabilitiesRequest) (*re.ServerCapabilities, error) {
-	release, err := g.admit()
+	release, err := g.admit(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -203,26 +212,30 @@ func (g *Gateway) GetCapabilities(ctx context.Context, r *re.GetCapabilitiesRequ
 	if err != nil {
 		return nil, err
 	}
-	op, err := g.call(ctx, http.MethodGet, account, r.InstanceName, "/capabilities", auth, nil)
+	op, err := g.call(ctx, http.MethodGet, account, r.InstanceName, capabilitiesSuffix, auth, nil)
 	if err != nil {
 		return nil, err
 	}
 	g.remember(account, r.InstanceName, op.CASEndpoint, op.Leases)
+	g.setSized(account, r.InstanceName, op.SizedKeys)
 	return &re.ServerCapabilities{LowApiVersion: &semver.SemVer{Major: 2}, HighApiVersion: &semver.SemVer{Major: 2, Minor: 3}, ExecutionCapabilities: &re.ExecutionCapabilities{ExecEnabled: true, DigestFunction: re.DigestFunction_SHA256, DigestFunctions: []re.DigestFunction_Value{re.DigestFunction_SHA256}}}, nil
 }
 
-func (g *Gateway) admit() (func(), error) {
+// admit waits for one of the gateway's stream slots until the client gives
+// up: a rejected Execute fails the Bazel build, while a waiting one only
+// queues like an action the control plane has not started yet.
+func (g *Gateway) admit(ctx context.Context) (func(), error) {
 	select {
 	case g.slots <- struct{}{}:
 		g.metrics.streams.Inc()
 		return func() { g.metrics.streams.Dec(); <-g.slots }, nil
-	default:
-		return nil, status.Error(codes.ResourceExhausted, "too many execution streams")
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
 	}
 }
 
 func (g *Gateway) Execute(r *re.ExecuteRequest, s grpc.ServerStreamingServer[lro.Operation]) (err error) {
-	release, err := g.admit()
+	release, err := g.admit(s.Context())
 	if err != nil {
 		return err
 	}
@@ -249,14 +262,34 @@ func (g *Gateway) Execute(r *re.ExecuteRequest, s grpc.ServerStreamingServer[lro
 		return err
 	}
 	inputs, action := g.prefetch(s.Context(), account, r.InstanceName, auth, r.ActionDigest)
-	memory, err := g.memory(s.Context(), account, r.InstanceName, auth, r.ActionDigest, action)
+	memory, explicit, err := g.memory(s.Context(), account, r.InstanceName, auth, r.ActionDigest, action)
 	if err != nil {
 		return err
 	}
 	record := newRecording(s.Context(), account, r.InstanceName, auth, r.ActionDigest, action, inputs, memory)
-	// Leases hold VMs of the default size.
-	if memory == worker.DefaultMemoryGB {
-		if op, ok := g.direct(s.Context(), account, r.InstanceName, auth, r, inputs); ok {
+	// The server sizes the action from its earlier runs under this key.
+	// Without the prefetched command there is none, and it runs at the size
+	// it asks for.
+	sizing := "auto"
+	if action != nil {
+		platform := action.Platform
+		command := prefetchedCommand(inputs, action.CommandDigest)
+		if platform == nil && command != nil {
+			platform = command.Platform
+		}
+		if command != nil {
+			record.sizeKey = worker.SizeKey(command, platform)
+		}
+		for _, p := range platform.GetProperties() {
+			if p.Name == worker.SizingProperty {
+				sizing = p.Value
+			}
+		}
+	}
+	// Leases hold VMs of the account's default size; take checks the action
+	// fits one.
+	if !g.isSized(account, r.InstanceName, record.sizeKey) {
+		if op, ok := g.direct(s.Context(), account, r.InstanceName, auth, r, inputs, memory, explicit); ok {
 			path, record.path = "lease", "lease"
 			code, err = g.stream(s, account, r.InstanceName, auth, op, record)
 			return err
@@ -270,6 +303,15 @@ func (g *Gateway) Execute(r *re.ExecuteRequest, s grpc.ServerStreamingServer[lro
 	// Always sent, so the size does not depend on the server's default
 	// matching this gateway's while either is rolled out.
 	body["memory_gb"] = memory
+	// Without tuist-memory-gb the server picks the size, which task sizing
+	// can take below memory_gb.
+	body["memory_explicit"] = explicit
+	if record.sizeKey != "" {
+		body["size_key"] = record.sizeKey
+	}
+	if sizing == "off" {
+		body["task_sizing"] = false
+	}
 	for key, value := range requestMetadata(s.Context()) {
 		body[key] = value
 	}
@@ -283,7 +325,7 @@ func (g *Gateway) Execute(r *re.ExecuteRequest, s grpc.ServerStreamingServer[lro
 }
 
 func (g *Gateway) WaitExecution(r *re.WaitExecutionRequest, s grpc.ServerStreamingServer[lro.Operation]) error {
-	release, err := g.admit()
+	release, err := g.admit(s.Context())
 	if err != nil {
 		return err
 	}
@@ -359,8 +401,22 @@ func (g *Gateway) stream(s grpc.ServerStreamingServer[lro.Operation], account, p
 				if record != nil && !response.CachedResult && response.Result != nil {
 					g.metrics.observePhases(response.Result.ExecutionMetadata, op.QueueWaitsMS)
 				}
+				// The operation itself succeeded, so the Execute call counts
+				// as OK; only the response says the executor gave up on it.
+				if response.Status.GetCode() == int32(codes.DeadlineExceeded) && response.Result == nil {
+					g.metrics.deadlines.Inc()
+				}
 				// Diagnostics only: neither the client nor the action cache keeps them.
 				stripCASReads(response.GetResult().GetExecutionMetadata())
+				// The usage sizes the action's next run; it goes to the server
+				// with the action's record, never to the client.
+				if usage, ok := worker.ReadUsage(response.GetResult().GetExecutionMetadata()); ok && record != nil {
+					record.usage = &usage
+					if usage.OOMKills > 0 && record.sizeKey != "" {
+						g.markSized(account, project, record.sizeKey)
+					}
+				}
+				worker.StripUsage(response.GetResult().GetExecutionMetadata())
 				payload, _ := anypb.New(response)
 				message.Result = &lro.Operation_Response{Response: payload}
 				finished = response

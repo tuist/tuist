@@ -2,6 +2,7 @@ defmodule Tuist.Kura.ClaimSizingTest do
   use ExUnit.Case, async: true
 
   alias Tuist.Kura.ClaimSizing
+  alias Tuist.Kura.Regions
 
   @gibibyte 1024 * 1024 * 1024
   @today ~D[2026-08-25]
@@ -11,9 +12,12 @@ defmodule Tuist.Kura.ClaimSizingTest do
   # shrink steps) are tested against a fixed 3-day floor, so recalibrating the
   # production floor does not rewrite their fixtures. Its middle rungs read
   # 0.34 of that floor, the same 24.5 hours the default's 0.68 of 1.5 days
-  # reads. The production calibration has its own describe block.
+  # reads. The production calibration has its own describe block. Fast growth
+  # is off, so the step bounds these fixtures measure bind at every size; it
+  # has its own test.
   @reference_policy ClaimSizing.default_policy()
                     |> Map.put(:retention_floor_days, 3)
+                    |> Map.put(:fast_growth_until, "1Gi")
                     |> Map.update!(:grow_windows, fn rungs ->
                       Enum.map(rungs, fn
                         %{shed_age_under: {:floor_fraction, 0.68}} = rung ->
@@ -211,7 +215,7 @@ defmodule Tuist.Kura.ClaimSizingTest do
                evaluate(context(rollups: List.replace_at(streak, 8, idle)))
 
       assert evaluate(context(rollups: List.replace_at(streak, 8, fitting))) == :none
-      assert {:shrink, "10Gi", _evidence} = evaluate(context(rollups: fitting_days(30, @today)))
+      assert {:shrink, "10Gi", _evidence} = evaluate(context(plan: :air, rollups: fitting_days(30, @today)))
     end
 
     test "ordinary days of a right-sized ring break the window rather than being passed over" do
@@ -321,6 +325,52 @@ defmodule Tuist.Kura.ClaimSizingTest do
 
       assert {:grow, "64Gi", %{"window_days" => 2}} =
                evaluate(context(rollups: [quiet.(earlier), busy.(later)]))
+    end
+
+    test "a day cycling two rings under 24.5 hours grows on its own when idle days hide its neighbours" do
+      # An instance's first busy weekday: the day before it was idle, the
+      # account had no telemetry before that, and today has evicted nothing
+      # yet. No multi-day window can form, so the volume carries the reading.
+      ring_bytes = 13 * @gibibyte
+
+      busy = fn turnover ->
+        1
+        |> churn_at(Date.add(@today, -1), 17 * 3_600, 18 * 3_600)
+        |> Enum.map(
+          &Map.merge(&1, %{evicted_bytes: round(turnover * ring_bytes), snapshot_count: 96, max_occupancy_percent: 93})
+        )
+      end
+
+      live = rollup(@today, snapshot_count: 30, max_occupancy_percent: 93, last_ring_budget_bytes: ring_bytes)
+      rollups = fn turnover -> idle_days(1, Date.add(@today, -2)) ++ busy.(turnover) ++ [live] end
+
+      assert {:grow, "32Gi", evidence} = evaluate(context(rollups: rollups.(2.2)))
+      assert evidence["window_days"] == 1
+      assert evidence["qualifying_threshold_seconds"] == 88_128
+
+      assert evaluate(context(rollups: rollups.(1.5))) == :none
+    end
+
+    test "today's live row with nothing evicted yet does not make yesterday's quiet day idle" do
+      # Just after midnight today has written nothing. Read as a blank day it
+      # would pass over yesterday's light shedding as a weekend's edge and
+      # leave the day before it without a partner.
+      ring_bytes = 13 * @gibibyte
+      full = %{snapshot_count: 96, max_occupancy_percent: 98}
+
+      [busy] =
+        1
+        |> churn_at(Date.add(@today, -2), 17 * 3_600, 18 * 3_600)
+        |> Enum.map(&Map.merge(&1, Map.put(full, :evicted_bytes, round(1.9 * ring_bytes))))
+
+      [quiet] =
+        1
+        |> churn_at(Date.add(@today, -1), 30 * 3_600, 31 * 3_600)
+        |> Enum.map(&Map.merge(&1, Map.merge(full, %{eviction_count: 5, evicted_bytes: round(0.2 * ring_bytes)})))
+
+      live = rollup(@today, snapshot_count: 4, max_occupancy_percent: 98, last_ring_budget_bytes: ring_bytes)
+
+      assert {:grow, _claim, %{"window_days" => 2}} = evaluate(context(rollups: [busy, quiet, live]))
     end
 
     test "an account that stops building keeps its streak only as long as the longest window" do
@@ -484,7 +534,7 @@ defmodule Tuist.Kura.ClaimSizingTest do
       # from its starting constant.
       rollups = severe_churn(2, @today)
 
-      assert evaluate(context(plan: :air, current_claim_size: "64Gi", rollups: rollups)) == :none
+      assert {:clamped, _wanted, _evidence} = evaluate(context(plan: :air, current_claim_size: "64Gi", rollups: rollups))
 
       for plan <- [:pro, :enterprise] do
         assert {:grow, "256Gi", _evidence} =
@@ -493,7 +543,8 @@ defmodule Tuist.Kura.ClaimSizingTest do
         assert {:grow, "256Gi", _evidence} =
                  evaluate(context(plan: plan, current_claim_size: "128Gi", rollups: rollups))
 
-        assert evaluate(context(plan: plan, current_claim_size: "256Gi", rollups: rollups)) == :none
+        assert {:clamped, _wanted, _evidence} =
+                 evaluate(context(plan: plan, current_claim_size: "256Gi", rollups: rollups))
       end
     end
 
@@ -552,6 +603,28 @@ defmodule Tuist.Kura.ClaimSizingTest do
       assert {:grow, "64Gi", %{"window_days" => 2}} = evaluate(context(rollups: severe_churn(2, @today)))
     end
 
+    test "a small claim reaches the fast-growth size in one step, and the step bound applies past it" do
+      # A starting claim one heavy warm overruns must not climb 6, 12, 24, 48
+      # one rebuild at a time: under 64Gi a step goes where its projection
+      # lands, up to 64Gi. Past 64Gi the one-day doubling is back.
+      policy = %{@reference_policy | fast_growth_until: ClaimSizing.default_policy().fast_growth_until}
+      evaluate = &ClaimSizing.evaluate(&1, policy)
+      one_day = 1 |> severe_churn(@today) |> Enum.map(&Map.put(&1, :evicted_bytes, 33 * @gibibyte))
+
+      assert {:grow, "64Gi", %{"window_days" => 1}} =
+               evaluate.(context(plan: :air, current_claim_size: "6Gi", rollups: one_day))
+
+      assert {:grow, "128Gi", %{"window_days" => 1}} =
+               evaluate.(context(plan: :pro, current_claim_size: "64Gi", rollups: one_day))
+
+      # The allowance lifts the bound, not the target: 8Gi holding half the
+      # floor projects 20Gi, which is where it lands.
+      modest = Enum.map(one_day, &Map.put(&1, :median_ring_span_seconds, div(3 * @day_seconds, 2)))
+
+      assert {:grow, "20Gi", %{"window_days" => 1}} =
+               evaluate.(context(plan: :air, current_claim_size: "8Gi", rollups: modest))
+    end
+
     test "moderate shedding waits out the middle tier" do
       # A sixth of the floor: past the severe tier's threshold, so two days
       # cannot carry it, but it does not serve the full fortnight either.
@@ -586,15 +659,44 @@ defmodule Tuist.Kura.ClaimSizingTest do
         assert {:grow, ^expected, _evidence} = evaluate(context)
       end
 
-      assert evaluate(context(plan: :air, current_claim_size: "64Gi", rollups: rollups)) == :none
+      assert {:clamped, _wanted, _evidence} = evaluate(context(plan: :air, current_claim_size: "64Gi", rollups: rollups))
     end
 
-    test "an account already at its plan ceiling gets no proposal" do
+    test "an account already at its plan ceiling is reported clamped rather than fitting" do
+      # No change can be recommended, but the ring is still short: the verdict
+      # names what it asked for and the region that asked, so the sweep can
+      # report the clamp instead of reading it as an account that fits.
       for {plan, ceiling} <- [{:air, "64Gi"}, {:pro, "256Gi"}, {:enterprise, "256Gi"}] do
         context = context(plan: plan, current_claim_size: ceiling, rollups: severe_churn(14, @today))
 
-        assert evaluate(context) == :none
+        assert {:clamped, wanted, %{"region" => region, "signal" => "shed_age_below_retention_floor"}} =
+                 evaluate(context)
+
+        assert {:ok, wanted_bytes} = Regions.parse_storage_quantity(wanted)
+        assert {:ok, ceiling_bytes} = Regions.parse_storage_quantity(ceiling)
+        assert wanted_bytes > ceiling_bytes
+        assert region == "us-east"
       end
+    end
+
+    test "an account's own ceiling replaces its plan's, in both directions" do
+      rollups = severe_churn(14, @today)
+
+      assert {:grow, "512Gi", _evidence} =
+               evaluate(context(plan: :enterprise, current_claim_size: "256Gi", ceiling: "512Gi", rollups: rollups))
+
+      assert {:clamped, _wanted, _evidence} =
+               evaluate(context(plan: :enterprise, current_claim_size: "512Gi", ceiling: "512Gi", rollups: rollups))
+
+      # Below the plan's ceiling it holds the account under it, too.
+      assert {:clamped, _wanted, _evidence} =
+               evaluate(context(plan: :enterprise, current_claim_size: "128Gi", ceiling: "128Gi", rollups: rollups))
+    end
+
+    test "a ring that fits at the ceiling is not reported clamped" do
+      context = context(plan: :pro, current_claim_size: "256Gi", rollups: fitting_days(30, @today))
+
+      refute match?({:clamped, _wanted, _evidence}, evaluate(context))
     end
 
     test "days at or before the last resize cannot qualify a window" do
@@ -1004,7 +1106,7 @@ defmodule Tuist.Kura.ClaimSizingTest do
   describe "evaluate/2 shrinking" do
     test "proposes shrinking after a long window of low occupancy" do
       # 6Gi peak at the 60% occupancy target asks for 10Gi.
-      context = context(current_claim_size: "16Gi", rollups: fitting_days(30, @today))
+      context = context(plan: :air, current_claim_size: "16Gi", rollups: fitting_days(30, @today))
 
       assert {:shrink, "10Gi", evidence} = evaluate(context)
       assert evidence["region"] == "us-east"
@@ -1066,7 +1168,7 @@ defmodule Tuist.Kura.ClaimSizingTest do
     test "one step never less than halves the claim" do
       rollups = fitting_days(30, @today, max_live_segment_bytes: 2 * @gibibyte)
 
-      assert {:shrink, "8Gi", _evidence} = evaluate(context(rollups: rollups))
+      assert {:shrink, "8Gi", _evidence} = evaluate(context(plan: :air, rollups: rollups))
     end
 
     test "never shrinks under the validated minimum claim" do
@@ -1128,11 +1230,21 @@ defmodule Tuist.Kura.ClaimSizingTest do
     test "a shrink needs its whole window after the last resize" do
       rollups = fitting_days(30, @today)
 
-      recent = context(rollups: rollups, last_resized_at: DateTime.new!(Date.add(@today, -10), ~T[12:00:00], "Etc/UTC"))
+      recent =
+        context(
+          plan: :air,
+          rollups: rollups,
+          last_resized_at: DateTime.new!(Date.add(@today, -10), ~T[12:00:00], "Etc/UTC")
+        )
+
       assert evaluate(recent) == :none
 
       settled =
-        context(rollups: rollups, last_resized_at: DateTime.new!(Date.add(@today, -31), ~T[12:00:00], "Etc/UTC"))
+        context(
+          plan: :air,
+          rollups: rollups,
+          last_resized_at: DateTime.new!(Date.add(@today, -31), ~T[12:00:00], "Etc/UTC")
+        )
 
       assert {:shrink, "10Gi", _evidence} = evaluate(settled)
     end
@@ -1226,8 +1338,11 @@ defmodule Tuist.Kura.ClaimSizingTest do
 
       assert evaluate(retention_context(current_claim_size: "16Gi", rollups: rollups)) == :none
 
+      assert {:shrink, "16Gi", _evidence} =
+               evaluate(retention_context(plan: :pro, current_claim_size: "20Gi", rollups: rollups))
+
       assert {:shrink, "6Gi", _evidence} =
-               evaluate(retention_context(plan: :pro, current_claim_size: "10Gi", rollups: rollups))
+               evaluate(retention_context(plan: :air, current_claim_size: "10Gi", rollups: rollups))
     end
 
     test "a day under three floors of retention breaks the window" do

@@ -1,0 +1,300 @@
+defmodule Tuist.Sandboxes.Simulators do
+  @moduledoc """
+  Cloud simulators: an agent asks for a simulator and gets one device on a
+  Mac of its own account, without holding the Mac itself.
+
+  A simulator is a device `Tuist.Sandboxes.Devices.create/3` clones into the
+  device set named by the simulator's own `id`, which the agent passes as
+  `session` to the device tools. Up to `max_per_host/0` simulators of one
+  account share a Mac (a measured 8 vCPU / 24 GiB VM ran six warm iPhones);
+  a create past that boots another Mac for the account. Macs never hold two
+  accounts' simulators: simulators are processes of the VM's macOS, and the
+  VM is the only boundary between accounts.
+
+  The Macs are ordinary sandboxes of the account (`purpose: :agent`), so they
+  count against its macOS limit and are billed like any Mac. A simulator idle
+  for `idle_seconds/0` is deleted (`reap/0`), and a Mac left with no
+  simulator is deleted with its last one.
+  """
+  import Ecto.Query
+
+  alias Tuist.Accounts.Account
+  alias Tuist.AppBuilds
+  alias Tuist.AppBuilds.AppBuild
+  alias Tuist.Authorization
+  alias Tuist.Repo
+  alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.Events
+  alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.Uploads
+  alias Tuist.Storage
+
+  require Logger
+
+  @max_per_host 6
+  @idle_seconds 900
+  # A simulator still `creating` after this lost its caller.
+  @stuck_seconds 300
+  @host_shape %{platform: :darwin, vcpus: 8, memory_mb: 24_576}
+  @host_states [:creating, :running, :resuming, :paused]
+  # Every create looks for a host under this lock, so two creates do not
+  # both take the last slot of a Mac. Booting a new Mac happens outside it.
+  @lock_namespace 7304
+  @capacity_wait_ms 25_000
+
+  def max_per_host, do: @max_per_host
+  def idle_seconds, do: @idle_seconds
+
+  @doc """
+  Creates a simulator of `device_type` (such as `iPhone 18 Pro`) on one of the
+  account's simulator Macs with a free slot, or on a new one, and boots it.
+  """
+  def create(%Account{} = account, device_type, opts \\ []) do
+    with {:ok, simulator} <- reserve(account, device_type, opts) do
+      host = Repo.get!(Sandbox, simulator.sandbox_id)
+
+      case Devices.create(host, device_type, simulator.id) do
+        {:ok, device} ->
+          simulator
+          |> Ecto.Changeset.change(
+            device_id: device.id,
+            runtime: device.runtime,
+            state: :ready,
+            last_active_at: now()
+          )
+          |> Repo.update()
+
+        {:error, _reason} = error ->
+          remove(simulator)
+          error
+      end
+    end
+  end
+
+  @doc "The account's simulators, newest first."
+  def list(%Account{id: account_id}) do
+    Repo.all(from(s in Simulator, where: s.account_id == ^account_id, order_by: [desc: s.inserted_at, desc: s.id]))
+  end
+
+  def get(%Account{id: account_id}, id) do
+    with {:ok, uuid} <- Ecto.UUID.cast(id),
+         %Simulator{} = simulator <- Repo.get_by(Simulator, id: uuid, account_id: account_id) do
+      {:ok, simulator}
+    else
+      _ -> {:error, :simulator_not_found}
+    end
+  end
+
+  @doc "Deletes the simulator's device, its row, and its Mac when no simulator is left on it."
+  def delete(%Simulator{} = simulator) do
+    remove(simulator)
+    {:ok, simulator}
+  end
+
+  @doc """
+  Installs an app on the simulator, and launches it with `launch: true`.
+  `source` is `{:preview, id}`, a Preview of one of the account's projects
+  that `subject` may read, whose simulator build it takes, or
+  `{:upload, id}`, a zipped .app the caller PUT to an `upload/1` URL. Either
+  way the Mac downloads from a URL the server signs for it.
+  """
+  def install(%Simulator{} = simulator, source, opts \\ []) do
+    account = Repo.get!(Account, simulator.account_id)
+    host = Repo.get!(Sandbox, simulator.sandbox_id)
+
+    with :ok <- ready(simulator),
+         {:ok, url} <- source_url(account, host, source, opts[:subject]) do
+      touch(host, simulator.id)
+      Devices.install(host, url, device: simulator.device_id, session: simulator.id, launch: opts[:launch] == true)
+    end
+  end
+
+  @doc "A presigned URL to PUT a zipped .app to, and the `id` `install/3` takes as `{:upload, id}`."
+  def upload(%Simulator{} = simulator) do
+    account = Repo.get!(Account, simulator.account_id)
+    {:ok, Uploads.create(account, Repo.get!(Sandbox, simulator.sandbox_id))}
+  end
+
+  defp ready(%Simulator{state: :ready}), do: :ok
+  defp ready(%Simulator{state: state}), do: {:error, {:invalid_state, state}}
+
+  defp source_url(account, host, {:upload, id}, _subject), do: Uploads.download_url(account, host, id)
+
+  # A Preview of another account, or one the subject may not read, is not
+  # found, so its existence does not leak.
+  defp source_url(%Account{id: account_id}, _host, {:preview, id}, subject) do
+    with {:ok, preview} <- AppBuilds.preview_by_id(id, preload: [:app_builds, project: :account]),
+         true <- preview.project.account_id == account_id,
+         :ok <- Authorization.authorize(:preview_read, subject, preview.project),
+         {:ok, build} <- simulator_build(preview) do
+      key =
+        AppBuilds.storage_key(%{
+          account_handle: preview.project.account.name,
+          project_handle: preview.project.name,
+          app_build: build
+        })
+
+      {:ok, Storage.generate_download_url(key, preview.project.account, expires_in: 10 * 60)}
+    else
+      {:error, :preview_not_runnable} = error -> error
+      _ -> {:error, :preview_not_found}
+    end
+  end
+
+  defp simulator_build(preview) do
+    case Enum.find(preview.app_builds, &(&1.type == :app_bundle and :ios_simulator in &1.supported_platforms)) do
+      %AppBuild{} = build -> {:ok, build}
+      nil -> {:error, :preview_not_runnable}
+    end
+  end
+
+  @doc """
+  Records activity on the simulator a device action named as its `session`
+  on `sandbox`, which keeps it from `reap/0`. Any other session is left alone.
+  """
+  def touch(%Sandbox{id: sandbox_id}, session) when is_binary(session) do
+    case Ecto.UUID.cast(session) do
+      {:ok, id} ->
+        Repo.update_all(from(s in Simulator, where: s.id == ^id and s.sandbox_id == ^sandbox_id),
+          set: [last_active_at: now()]
+        )
+
+        :ok
+
+      :error ->
+        :ok
+    end
+  end
+
+  def touch(_sandbox, _session), do: :ok
+
+  @doc "Records a completed app launch in a registered cloud simulator's device set."
+  def record_app_launch(%Sandbox{id: sandbox_id, account_id: account_id} = sandbox, session) do
+    # The guest uses the exact session string as its device-set name.
+    with {:ok, ^session} <- Ecto.UUID.cast(session),
+         true <-
+           Repo.exists?(
+             from(s in Simulator,
+               where:
+                 s.id == ^session and s.sandbox_id == ^sandbox_id and s.account_id == ^account_id and s.state == :ready
+             )
+           ) do
+      Events.record(sandbox, "simulator_app_launched")
+    else
+      _ -> :ok
+    end
+  end
+
+  @doc """
+  Deletes simulators idle for `idle_seconds/0` and ones whose create never
+  finished, and the Macs they leave empty. Runs every minute
+  (`Tuist.Sandboxes.Workers.ReapSimulatorsWorker`).
+  """
+  def reap do
+    idle = DateTime.add(now(), -@idle_seconds, :second)
+    stuck = DateTime.add(now(), -@stuck_seconds, :second)
+
+    from(s in Simulator,
+      where: (s.state == :ready and s.last_active_at < ^idle) or (s.state == :creating and s.inserted_at < ^stuck)
+    )
+    |> Repo.all()
+    |> Enum.each(&remove/1)
+  end
+
+  # Takes a slot on a Mac of the account that has one, else boots a new Mac
+  # and takes a slot there.
+  defp reserve(account, device_type, opts) do
+    case take_slot(account, device_type, nil) do
+      {:ok, simulator} ->
+        {:ok, simulator}
+
+      {:error, :no_slot} ->
+        attrs = Map.put(@host_shape, :lifetime_seconds, Sandbox.max_lifetime_seconds())
+        wait = Keyword.get(opts, :capacity_wait_ms, @capacity_wait_ms)
+
+        with {:ok, host} <- Sandboxes.create_sandbox(account, attrs, capacity_wait_ms: wait) do
+          take_slot(account, device_type, host)
+        end
+    end
+  end
+
+  defp take_slot(%Account{id: account_id}, device_type, new_host) do
+    Repo.transaction(fn ->
+      Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, account_id])
+
+      host_id = (new_host && new_host.id) || host_with_slot(account_id)
+      if is_nil(host_id), do: Repo.rollback(:no_slot)
+
+      Repo.insert!(%Simulator{
+        account_id: account_id,
+        sandbox_id: host_id,
+        device_type: device_type,
+        last_active_at: now()
+      })
+    end)
+  end
+
+  # A Mac booted for one simulator takes the others of its account until full.
+  defp host_with_slot(account_id) do
+    Repo.one(
+      from(s in Simulator,
+        join: h in Sandbox,
+        on: h.id == s.sandbox_id,
+        where: s.account_id == ^account_id and h.state in ^@host_states and is_nil(h.delete_requested_at),
+        group_by: s.sandbox_id,
+        having: count(s.id) < ^@max_per_host,
+        order_by: [desc: count(s.id)],
+        limit: 1,
+        select: s.sandbox_id
+      )
+    )
+  end
+
+  defp remove(%Simulator{} = simulator) do
+    host = Repo.get(Sandbox, simulator.sandbox_id)
+
+    if host && simulator.device_id && host.state in @host_states do
+      case Devices.delete(host, simulator.device_id, simulator.id) do
+        {:ok, _} ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning("sandboxes: simulator device not deleted (#{simulator.id})",
+            sandbox_id: simulator.sandbox_id,
+            reason: inspect(reason)
+          )
+      end
+    end
+
+    Repo.delete_all(from(s in Simulator, where: s.id == ^simulator.id))
+    if host, do: delete_empty_host(host)
+  end
+
+  # The Mac's last simulator takes the Mac with it. Checked and marked under
+  # the create lock, so a create taking a slot on it either comes first and
+  # keeps the Mac, or comes after and boots a new one.
+  defp delete_empty_host(%Sandbox{} = host) do
+    {:ok, empty?} =
+      Repo.transaction(fn ->
+        Repo.query!("SELECT pg_advisory_xact_lock($1, $2::integer)", [@lock_namespace, host.account_id])
+        empty? = not Repo.exists?(from(s in Simulator, where: s.sandbox_id == ^host.id))
+        # `host_with_slot/1` passes over a Mac whose delete was asked for.
+        if empty?, do: Repo.update_all(from(s in Sandbox, where: s.id == ^host.id), set: [delete_requested_at: now()])
+        empty?
+      end)
+
+    if empty? do
+      case Sandboxes.delete(host) do
+        {:ok, _} ->
+          :ok
+
+        {:error, reason} ->
+          Logger.warning("sandboxes: simulator Mac not deleted", sandbox_id: host.id, reason: inspect(reason))
+      end
+    end
+  end
+
+  defp now, do: DateTime.utc_now(:second)
+end

@@ -3,7 +3,6 @@
 package guest
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/tuist/tuist/infra/sandbox-image/internal/toolsdrive"
 )
 
 // EnsureCache mounts the cache drive at mount and binds each `~/` path its
@@ -39,7 +40,8 @@ func EnsureCache(log *slog.Logger, dev, mount, owner string) {
 		log.Warn("cache drive not mounted", "error", err)
 		return
 	}
-	if ok, err := isExt4(dev); err != nil || !ok {
+	// Without a cache drive, the read-only tools drive is the next disk.
+	if label, ok, err := toolsdrive.Ext4Label(dev); err != nil || !ok || label == toolsdrive.Label {
 		if err != nil {
 			log.Warn("cache drive not mounted", "error", err)
 		}
@@ -211,19 +213,4 @@ func chownTree(root string, uid, gid int) error {
 		}
 		return os.Lchown(path, uid, gid)
 	})
-}
-
-// isExt4 reports whether dev starts with an ext2/3/4 superblock (magic 0xEF53
-// at byte 1080). The blank placeholder reads as zeros.
-func isExt4(dev string) (bool, error) {
-	f, err := os.Open(dev)
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	var magic [2]byte
-	if _, err := f.ReadAt(magic[:], 1024+56); err != nil {
-		return false, fmt.Errorf("read superblock of %s: %w", dev, err)
-	}
-	return binary.LittleEndian.Uint16(magic[:]) == 0xEF53, nil
 }

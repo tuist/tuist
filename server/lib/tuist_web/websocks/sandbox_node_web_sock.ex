@@ -51,10 +51,13 @@ defmodule TuistWeb.SandboxNodeWebSock do
       firecracker_version: nil,
       snapshot_compat: nil,
       lazy_disks: false,
+      sealed_archives: false,
       archives: false,
       cpu_guarantees: false,
       cache_grants: false,
-      cache_drive_in_template: false
+      cache_drive_in_template: false,
+      cache_grants_from_archive: false,
+      account_images: false
     }
   end
 
@@ -245,12 +248,26 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:firecracker_version, frame["firecracker_version"], & &1)
     |> maybe_merge(:snapshot_compat, frame["snapshot_compat"], &string/1)
     |> maybe_merge(:lazy_disks, frame["lazy_disks"], &(&1 == true))
+    |> maybe_merge(:sealed_archives, frame["sealed_archives"], &(&1 == true))
     |> maybe_merge(:archives, frame["archives"], &(&1 == true))
     |> maybe_merge(:cpu_guarantees, frame["cpu_guarantees"], &(&1 == true))
     |> maybe_merge(:cache_grants, frame["cache_grants"], &(&1 == true))
     |> maybe_merge(:cache_drive_in_template, frame["cache_drive_in_template"], &(&1 == true))
+    |> maybe_merge(:cache_grants_from_archive, frame["cache_grants_from_archive"], &(&1 == true))
+    |> maybe_merge(:account_images, frame["account_images"], &(&1 == true))
     |> maybe_merge(:direct_exec_endpoint, frame["direct_exec_endpoint"], &direct_exec_endpoint/1)
+    |> maybe_merge(:installable_templates, frame["installable_templates"], &installable_templates/1)
   end
+
+  # The templates the node installs on demand, with the exact args
+  # `install_template` takes (sandboxd's `InstallTemplateArgs`).
+  defp installable_templates(templates) when is_list(templates) do
+    for %{"name" => name, "tag" => tag, "image" => image, "rootfs_bytes" => bytes} <- templates,
+        is_binary(name) and is_binary(tag) and is_binary(image) and is_integer(bytes),
+        do: %{name: name, tag: tag, image: image, rootfs_bytes: bytes}
+  end
+
+  defp installable_templates(_templates), do: []
 
   defp direct_exec_endpoint("http://" <> _ = endpoint), do: endpoint
   defp direct_exec_endpoint(_endpoint), do: nil
@@ -299,6 +316,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
         tag: template["tag"],
         ready: template["ready"] == true,
         rootfs_bytes: template["rootfs_bytes"],
+        rootfs_source: if(is_binary(template["rootfs_source"]), do: template["rootfs_source"]),
         warm: for(shape <- List.wrap(template["warm"]), is_binary(shape), do: shape)
       }
     end

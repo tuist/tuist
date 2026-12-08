@@ -84,8 +84,7 @@ func (r *KuraInstanceReconciler) templateDiskReservation(ctx context.Context, in
 	if err != nil || retained.Cmp(declared) <= 0 {
 		return declared, err
 	}
-	image, _ := heldRuntimeImage(instance)
-	if sts.ResourceVersion == "" || podKuraImage(&corev1.Pod{Spec: sts.Spec.Template.Spec}) != image {
+	if sts.ResourceVersion == "" || podKuraImage(&corev1.Pod{Spec: sts.Spec.Template.Spec}) != instance.Spec.Image {
 		return retained, nil
 	}
 	current := kuraDiskRequest(sts.Spec.Template.Spec, kuraDiskResource)

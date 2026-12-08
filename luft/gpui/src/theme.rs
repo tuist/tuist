@@ -5,6 +5,9 @@ use tuist_app_core::theme as catalog;
 pub mod palette;
 pub use palette::Palette;
 
+/// Compact desktop navigation uses one type size for destinations and their items.
+pub const SIDEBAR_FONT_SIZE: gpui::Rems = gpui::rems(13. / 16.);
+
 /// The choice that follows the desktop's Omarchy theme, offered only while one is active.
 pub const OMARCHY: &str = "omarchy";
 

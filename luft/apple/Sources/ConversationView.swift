@@ -15,6 +15,10 @@ struct AppMessage: Decodable, Identifiable {
     /// Who wrote a prompt, in a thread someone was looped into.
     var author: LoungePerson?
     var attachments: [PromptAttachment]?
+    /// A reply the server doesn't have yet: `offline` until the core sends
+    /// it, or `failed` once the server refused it.
+    var send_state: String?
+    var request_id: String?
 
     var createdDate: Date? {
         guard let createdAt else { return nil }
@@ -30,6 +34,12 @@ struct AppMessage: Decodable, Identifiable {
     /// A card the model wrote, sized by the Rust core; `content` is its text.
     var ui: AppCard?
     var decision: AppDecision?
+    /// A server-persisted reference, not an executable card or a data snapshot.
+    var record_reference: RecordReference?
+    #if os(iOS) && targetEnvironment(simulator)
+        /// A local rehearsal link, never emitted by production threads.
+        var builder_preview: Bool?
+    #endif
     /// The plan the agent shares with `update_progress`, counted by the Rust core;
     /// `content` is the plan as a checklist.
     var progress: AppProgress?
@@ -37,6 +47,11 @@ struct AppMessage: Decodable, Identifiable {
     /// `content` says it in words.
     var build: AppBuild?
     var toolResult: AppToolResult?
+}
+
+struct RecordReference: Decodable {
+    let model: String
+    let id: String
 }
 
 struct AppToolResult: Decodable {
@@ -51,6 +66,33 @@ struct AppToolResult: Decodable {
     let preview: String
     let raw: String
     let testCases: [TestCase]?
+    var checkout: CheckoutReceipt? = nil
+}
+
+struct CheckoutReceipt: Decodable {
+    let state: String
+    var repository: String?
+    var branch: String?
+
+    var title: LocalizedStringKey {
+        switch state {
+        case "running": "Preparing checkout…"
+        case "succeeded": "Repository ready"
+        case "attached": "Checkout incomplete"
+        case "unknown": "Checkout outcome not confirmed"
+        default: "Checkout blocked"
+        }
+    }
+
+    var detail: LocalizedStringKey {
+        switch state {
+        case "missing_identity": "The thread owner needs to connect GitHub before retrying."
+        case "access_denied": "The thread owner’s GitHub account needs read access before retrying."
+        case "access_unavailable": "Luft couldn’t verify GitHub access. Try again in a moment."
+        case "attached": "The repository is linked. The next run will retry checkout."
+        default: "See the tool result for more information."
+        }
+    }
 }
 
 struct AppBuild: Decodable {
@@ -108,12 +150,18 @@ struct AppConversation: Decodable {
     let messages: [AppMessage]
     var reauthorization_required: Bool?
     var can_reauthorize: Bool?
+    var can_archive: Bool?
+    var can_ship: Bool?
+    var ship_request_id: String?
+    var ship_status: String?
     /// Set while the person snoozed it, decided by the Rust core.
     var snooze: AppSnooze?
     /// The current step of the answering run's plan, when it shared one.
     var activity: AppActivity?
     /// The core exposes this only for a live, ready sandbox residency.
     var workspace_ready_id: String?
+    var workspace_retry_run_id: String?
+    var can_retry_workspace: Bool?
     /// The thread's owner and the people looped into it by a mention.
     var owner: LoungePerson?
     var participants: [LoungePerson]?
@@ -144,6 +192,52 @@ extension AppClient {
     }
 }
 
+/// A workspace pause is service status, separate from the assistant's transcript.
+struct WorkspaceRecoveryStrip: View {
+    let retrying: Bool
+    let canRetry: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            explanation
+            Spacer(minLength: 8)
+            retryButton.fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Noora.backgroundSecondary, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityIdentifier("workspace-recovery")
+    }
+
+    private var explanation: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if retrying {
+                ProgressView().controlSize(.small).accessibilityLabel("Resuming workspace")
+            } else {
+                Image(systemName: "pause.circle").foregroundStyle(Noora.labelSecondary).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(retrying ? "Resuming workspace…" : "Workspace unavailable")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Noora.labelPrimary)
+                Text(retrying ? "Checking for available capacity." : "Your message is saved. Workspace capacity is temporarily unavailable.")
+                    .font(.caption).foregroundStyle(Noora.labelSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private var retryButton: some View {
+        Button("Try Again", action: retry)
+            .font(.subheadline.weight(.medium))
+            .frame(minHeight: 44)
+            .disabled(retrying || !canRetry)
+            .accessibilityIdentifier("retry-workspace")
+            .accessibilityHint("Retry your saved request without sending another message")
+    }
+}
+
 /// One of the person's own machines a conversation can run on.
 struct AppRunner: Decodable, Identifiable, Hashable {
     let id: String
@@ -168,6 +262,7 @@ struct StartConversationView: View {
     @State private var content = ""
     @State private var attachments: [PromptAttachment] = []
     @State private var starting = false
+    @State private var outgoing: OutgoingMessage?
     @State private var error: String?
     @State private var request: Task<Void, Never>?
     @FocusState private var focused: Bool
@@ -212,11 +307,16 @@ struct StartConversationView: View {
         /// The iPhone's default chat screen: nothing is open yet, and sending starts a conversation.
         private var layout: some View {
             VStack(spacing: 12) {
-                Image("TuistRoundedIcon").resizable().frame(width: 56, height: 56).accessibilityHidden(true)
-                Text("Big things start here").font(.title2.weight(.semibold)).foregroundStyle(Noora.labelPrimary)
-                Text("Ask a question, explore an idea, or solve a problem with Tuist.")
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(Noora.labelSecondary)
+                if let outgoing, let message = outgoing.decode(AppMessage.self) {
+                    MessageRow(message: message) { _ in }
+                    OutgoingMessageStatus(failed: outgoing.failed) { request = Task { await start(retry: true) } }
+                } else {
+                    Image("TuistRoundedIcon").resizable().frame(width: 56, height: 56).accessibilityHidden(true)
+                    Text("Big things start here").font(.title2.weight(.semibold)).foregroundStyle(Noora.labelPrimary)
+                    Text("Ask a question, explore an idea, or solve a problem with Tuist.")
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Noora.labelSecondary)
+                }
             }
             .padding(32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -233,8 +333,8 @@ struct StartConversationView: View {
                             .padding(.horizontal, 12)
                     }
                     ReplyComposer(
-                        reply: $content, disabled: false, sending: starting, voice: voice, mentions: mentions,
-                        placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments
+                        reply: $content, disabled: outgoing != nil, sending: starting, voice: voice, mentions: mentions,
+                        placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments, promptClient: client
                     ) { request = Task { await start() } }
                 }
                 .padding(.horizontal)
@@ -257,11 +357,47 @@ struct StartConversationView: View {
         }
     #else
         private var layout: some View {
+            Group {
+                if let outgoing, let message = outgoing.decode(AppMessage.self) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 12) {
+                                MessageRow(message: message) { _ in }
+                                OutgoingMessageStatus(failed: outgoing.failed) { request = Task { await start(retry: true) } }
+                            }
+                            .padding()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        if let error {
+                            Text(verbatim: error).font(.caption).foregroundStyle(Noora.labelDestructive).padding(.horizontal)
+                        }
+                        ReplyComposer(
+                            reply: $content, disabled: true, sending: starting, voice: voice, mentions: mentions,
+                            focus: $focused, attachments: $attachments
+                        ) {}
+                        .padding()
+                    }
+                    .frame(width: 640, height: 480)
+                    .background(Noora.backgroundPrimary)
+                } else {
+                    composeForm
+                }
+            }
+            .navigationTitle(outgoing == nil ? String(localized: "New conversation") : String(localized: "Conversation"))
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.disabled(starting)
+                }
+            }
+            .interactiveDismissDisabled(starting)
+        }
+
+        private var composeForm: some View {
             Form {
                 Section {
                     ReplyComposer(
-                        reply: $content, disabled: false, sending: starting, voice: voice, mentions: mentions,
-                        placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments
+                        reply: $content, disabled: outgoing != nil, sending: starting, voice: voice, mentions: mentions,
+                        placeholder: "What do you want to talk about?", focus: $focused, attachments: $attachments, promptClient: client
                     ) { request = Task { await start() } }
                 } footer: {
                     if mentionHint { Text("Type @ to loop someone in.") }
@@ -276,13 +412,6 @@ struct StartConversationView: View {
             }
             .formStyle(.grouped)
             .frame(width: 480, height: 320)
-            .navigationTitle("New conversation")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.disabled(starting)
-                }
-            }
-            .interactiveDismissDisabled(starting)
         }
     #endif
 
@@ -308,16 +437,24 @@ struct StartConversationView: View {
         voice.begin()
     }
 
-    private func start() async {
+    private func start(retry: Bool = false) async {
         guard !starting, !voice.busy,
-              !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
+              retry || (outgoing == nil && (!content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)) else { return }
         starting = true
         defer { starting = false }
         let generation = client.view.generation
         let revision = client.view.navigation.revision
         do {
-            var args: [String: Any] = ["content": content, "attachments": attachments.map(\.payload)]
-            if let runner { args["runner_id"] = runner }
+            if !retry {
+                var args: [String: Any] = ["content": content, "attachments": attachments.map(\.payload)]
+                if let runner { args["runner_id"] = runner }
+                outgoing = try OutgoingMessage(args)
+                content = ""
+                attachments = []
+            }
+            guard let args = outgoing?.args else { return }
+            outgoing?.failed = false
+            error = nil
             let thread = try await client.conversation("start_thread", args)
             guard !Task.isCancelled, generation == client.view.generation,
                   revision == client.view.navigation.revision else { return }
@@ -329,6 +466,7 @@ struct StartConversationView: View {
             dismiss()
         } catch {
             guard !Task.isCancelled else { return }
+            outgoing?.failed = true
             self.error = error.localizedDescription
         }
     }
@@ -338,6 +476,9 @@ struct StartConversationView: View {
 struct ConversationView: View {
     let client: AppClient
     let id: String
+    #if os(iOS) && targetEnvironment(simulator)
+        var openBuilderPreview: (() -> Void)?
+    #endif
     @State private var thread: AppConversation?
     /// Pages loaded before the latest messages, oldest first.
     @State private var older: [AppMessage] = []
@@ -347,8 +488,10 @@ struct ConversationView: View {
     @State private var attachments: [PromptAttachment] = []
     @FocusState private var replyFocused: Bool
     @State private var sending = false
+    @State private var outgoing: OutgoingMessage?
     @State private var error: String?
     @State private var showingPrompts = false
+    @State private var retryingWorkspace = false
     @State private var chosenPrompt: String?
     @State private var pendingJump: String?
     @State private var snoozeChoices = SnoozeChoices()
@@ -361,6 +504,10 @@ struct ConversationView: View {
     @State private var live = false
     /// Whether the end of the conversation is on screen; new messages only scroll while it is.
     @State private var atLatest = true
+    /// Sending scrolls to the person's message wherever they were reading.
+    @State private var followSent = false
+    /// Messages or work arrived while the end was off screen.
+    @State private var unseenActivity = false
     // Not observed here: only the composer redraws as dictation levels change.
     @State private var voice = VoiceInput()
     @State private var mentions = Mentions(context: "thread")
@@ -374,7 +521,28 @@ struct ConversationView: View {
     private var messages: [AppMessage] {
         let latest = thread?.messages ?? []
         let ids = Set(latest.map(\.id))
-        return older.filter { !ids.contains($0.id) } + latest
+        var all = older.filter { !ids.contains($0.id) } + latest
+        if let outgoing, let message = outgoing.decode(AppMessage.self),
+           !all.contains(where: { $0.request_id == message.request_id || $0.id == message.id }) {
+            all.append(message)
+        }
+        return all
+    }
+
+    /// The title pill's second line: the repository and the run's state, like Amp's folder and model.
+    private func titleDetail(_ thread: AppConversation) -> String? {
+        let state: String? = switch thread.state {
+        case "queued": String(localized: "Queued")
+        case "running": String(localized: "Running")
+        case "completed": String(localized: "Ready to review")
+        case "failed": String(localized: "Needs attention")
+        case "workspace_unavailable": String(localized: "Workspace unavailable")
+        case "resuming_workspace": String(localized: "Resuming workspace")
+        case "outcome_unknown": String(localized: "Outcome unknown")
+        default: nil
+        }
+        let parts = [thread.repository, thread.model, state].compactMap { $0?.isEmpty == false ? $0 : nil }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var hasOlder: Bool {
@@ -397,13 +565,43 @@ struct ConversationView: View {
                         // A card can call `reply` without a tap (on mount, from a timer),
                         // so its text goes to the composer and the person sends it.
                         case let .message(message):
-                            MessageRow(message: message, showAuthor: shared, answering: sending || thread?.reauthorization_required == true, answer: { option in
-                                Task { await answer(message, option: option) }
-                            }) { text in reply = text }.id(message.id)
-                        case let .tools(tools): ToolActivity(tools: tools).id(tools[0].id)
+                            if message.record_reference != nil {
+                                NavigationLink {
+                                    SessionRecordView(
+                                        client: client,
+                                        thread: id,
+                                        message: message.id,
+                                        generation: client.view.generation
+                                    )
+                                } label: {
+                                    Label("Open record", systemImage: "doc.text.magnifyingglass")
+                                        .frame(minHeight: 44)
+                                }
+                                .id(message.id)
+                            } else {
+                                MessageRow(
+                                    message: message,
+                                    showAuthor: shared,
+                                    answering: sending || thread?.reauthorization_required == true,
+                                    answer: { option in
+                                        Task { await answer(message, option: option) }
+                                    }
+                                ) { text in reply = text }.id(message.id)
+                                #if os(iOS) && targetEnvironment(simulator)
+                                    if message.builder_preview == true, let openBuilderPreview {
+                                        Button("Open space", systemImage: "square.grid.2x2", action: openBuilderPreview)
+                                            .buttonStyle(.bordered)
+                                            .accessibilityIdentifier("open-module")
+                                    }
+                                #endif
+                            }
+                        case let .tools(tools):
+                            ToolActivity(tools: tools, profileID: client.view.active_profile_id).id(tools[0].id)
                         }
                     }
-                    if thread?.working == true {
+                    if thread?.working == true && !messages.contains(where: {
+                        $0.toolResult?.checkout?.state == "running"
+                    }) {
                         HStack(spacing: 8) {
                             WorkingIndicator()
                             if let activity = thread?.activity {
@@ -420,17 +618,42 @@ struct ConversationView: View {
                         Text(verbatim: error).font(.callout).foregroundStyle(Noora.labelDestructive)
                     }
                     Color.clear.frame(height: 1).id("latest")
-                        .onAppear { atLatest = true }
+                        .onAppear { atLatest = true; unseenActivity = false }
                         .onDisappear { atLatest = false }
                 }
                 .padding()
             }
             .scrollDismissesKeyboard(.interactively)
+            .openingAtLatest()
+            .overlay(alignment: .bottom) {
+                if !atLatest, thread != nil {
+                    JumpToLatestButton(unseen: unseenActivity) {
+                        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
+                    }
+                    .padding(.bottom, 8)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: atLatest)
+            .onChange(of: outgoing?.args["request_id"] as? String) { _, id in
+                guard id != nil else { return }
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
+            }
             .onChange(of: thread?.messages.last?.id) { previous, _ in
-                // Someone reading earlier history, or who jumped to a prompt, stays where they are.
-                guard atLatest else { return }
-                // The first messages open at the end; only later ones animate in.
+                // The first messages open at the end through the scroll view's initial offset:
+                // scrolling the lazy stack before it has measured its rows left it at a stale offset.
+                if previous == nil, #available(iOS 18, macOS 15, *) { return }
+                // Someone reading earlier history, or who jumped to a prompt, stays where they are,
+                // unless they just sent a message: then they see it.
+                guard atLatest || followSent else {
+                    unseenActivity = true
+                    return
+                }
+                followSent = false
                 withAnimation(previous == nil || reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
+            }
+            .onChange(of: thread?.working) { _, working in
+                if working == true, !atLatest { unseenActivity = true }
             }
             .onChange(of: pendingJump) { _, target in
                 guard let target else { return }
@@ -454,6 +677,18 @@ struct ConversationView: View {
         .overlay { if thread == nil, error == nil { ProgressView() } }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .trailing, spacing: 8) {
+                if let status = thread?.ship_status {
+                    ShipStatusView(status: status, busy: sending, canArchive: thread?.can_archive == true,
+                                   archive: { confirmingArchive = true },
+                                   reconcile: thread?.ship_request_id == nil ? nil : { Task { await ship(reconcile: true) } })
+                }
+                if thread?.state == "workspace_unavailable" || thread?.state == "resuming_workspace" {
+                    WorkspaceRecoveryStrip(
+                        retrying: retryingWorkspace || thread?.state == "resuming_workspace",
+                        canRetry: thread?.can_retry_workspace == true,
+                        retry: { Task { await retryWorkspace() } }
+                    )
+                }
                 if thread?.reauthorization_required == true {
                     Text("The owner must authorize future messages with their current sign-in. This does not resume previous work.")
                         .font(.callout).foregroundStyle(Noora.labelSecondary)
@@ -473,46 +708,33 @@ struct ConversationView: View {
                     }
                 #endif
                 HStack(spacing: 8) {
+                    if !sending, !voice.busy, !messages.contains(where: { $0.decision?.status == "pending" }) {
+                        SavedPromptPickerButton(client: client, text: $reply) { replyFocused = true }
+                    }
                     if reply.isEmpty, !sending, !voice.busy, let suggestions = thread?.suggestions, !suggestions.isEmpty {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 8) {
-                                ForEach(Array(suggestions.enumerated()), id: \.offset) { _, suggestion in
-                                    Button {
-                                        reply = suggestion
-                                        replyFocused = true
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            if let icon = thread?.suggestion_icons?[suggestion],
-                                               let symbol = ["investigate": "magnifyingglass", "test": "checkmark.circle", "explain": "text.bubble", "retry": "arrow.clockwise"][icon] {
-                                                Image(systemName: symbol).accessibilityHidden(true)
-                                            }
-                                            Text(verbatim: suggestion).lineLimit(1)
-                                        }
-                                        .font(.subheadline)
-                                        .padding(.horizontal, 14)
-                                        .frame(minHeight: 44)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .foregroundStyle(Noora.labelPrimary)
-                                    .interactiveGlass(in: Capsule())
-                                }
-                            }
-                            .padding(4)
+                        SuggestedReplies(suggestions: suggestions, icons: thread?.suggestion_icons ?? [:]) { suggestion in
+                            reply = suggestion
+                            replyFocused = true
                         }
-                        .scrollIndicators(.hidden)
+                    } else {
+                        Spacer(minLength: 0)
                     }
                     #if os(iOS)
                         // Floats over the messages, right above Send, so it is in reach of the thumb.
-                        Spacer(minLength: 0)
                         promptsButton
                             .labelStyle(.iconOnly)
                             .font(.system(size: 17, weight: .medium))
+                            .glassButtonStyle()
+                            .controlSize(.large)
+                            .buttonBorderShape(.circle)
                             .frame(width: 44, height: 44)
-                            .interactiveGlass(in: Circle())
                             .padding(.trailing, 4)
                     #endif
                 }
-                ReplyComposer(reply: $reply, disabled: thread?.working != false || thread?.reauthorization_required == true, sending: sending, voice: voice, mentions: mentions, focus: $replyFocused, attachments: $attachments) {
+                if let outgoing {
+                    OutgoingMessageStatus(failed: outgoing.failed) { Task { await send(retry: true) } }
+                }
+                ReplyComposer(reply: $reply, disabled: outgoing != nil || thread?.working != false || thread?.reauthorization_required == true || retryingWorkspace, sending: sending, voice: voice, mentions: mentions, focus: $replyFocused, attachments: $attachments) {
                     Task { await send() }
                 }
             }
@@ -530,9 +752,16 @@ struct ConversationView: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
             .toolbar {
+                if thread?.can_ship == true {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Ship", systemImage: "arrow.up.circle") { Task { await ship() } }
+                            .disabled(sending)
+                            .help("Run the organization's Ship prompt")
+                            .accessibilityIdentifier("ship-thread")
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("Session details", systemImage: "info.circle") { showingDetails = true }
                         if thread?.section != "archived" {
                             Menu {
                                 SnoozeButtons(
@@ -581,19 +810,40 @@ struct ConversationView: View {
                     }
                 )
             }
-            .task(id: id) { await follow() }
+            .task(id: scenePhase == .active ? id : nil) {
+                guard scenePhase == .active else { return }
+                await follow()
+            }
             .task { await mentions.load(client) }
             .toolbar {
-                // Shared threads list who is in them under the title, like a group chat.
-                if shared, let thread {
+                if let thread {
                     ToolbarItem(placement: .principal) {
-                        VStack(spacing: 1) {
-                            Text(verbatim: thread.title ?? thread.goal ?? "")
-                                .font(.headline).lineLimit(1)
-                            ParticipantsLabel(owner: thread.owner, participants: thread.participants ?? [])
+                        Button { showingDetails = true } label: {
+                            VStack(spacing: 1) {
+                                Text(verbatim: thread.title ?? thread.goal ?? "")
+                                    .font(.headline).lineLimit(1)
+                                if shared {
+                                    ParticipantsLabel(owner: thread.owner, participants: thread.participants ?? [])
+                                } else if let detail = titleDetail(thread) {
+                                    Text(verbatim: detail).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(1)
+                                }
+                            }
+                            .foregroundStyle(Noora.labelPrimary)
+                            #if os(macOS)
+                                .frame(maxWidth: 360)
+                                .fixedSize(horizontal: false, vertical: true)
+                            #endif
+                            #if os(iOS)
+                            .padding(.horizontal, 20).padding(.vertical, 6)
+                            .frame(minHeight: 44)
+                            .titlePill()
+                            #endif
                         }
-                        .accessibilityElement(children: .combine)
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Session details")
+                        .accessibilityIdentifier("session-details")
                     }
+                    .sharedBackgroundHidden()
                 }
             }
             .task { await snoozeChoices.follow(client) }
@@ -634,7 +884,10 @@ struct ConversationView: View {
                     : "You can find it under Archived.")
             }
             // The live socket: server changes and the agent's calls to this app's tools.
-            .task(id: id) { await client.live(id) { await reload() } }
+            .task(id: scenePhase == .active ? id : nil) {
+                guard scenePhase == .active else { return }
+                await client.live(id, changed: { await reloadStored() }) { await reload() }
+            }
             // Unaccepted dictation never survives leaving the conversation or the app.
             .onChange(of: scenePhase) { _, phase in
                 // Permission alerts briefly deactivate the scene before their callbacks return.
@@ -668,10 +921,14 @@ struct ConversationView: View {
 
     /// Loads the conversation, then polls while the server is answering.
     private func follow() async {
-        thread = try? await client.conversation("cached_thread", ["id": id])
+        // Seed only the first presentation. Resuming must not replace the visible
+        // conversation with an older cache snapshot, or clear it when the cache fails.
+        if thread == nil { await reloadStored() }
         while !Task.isCancelled {
             do {
-                show(try await client.conversation("thread", ["id": id]))
+                let latest = try await client.conversation("thread", ["id": id])
+                guard !Task.isCancelled else { return }
+                show(latest)
                 live = true
                 error = nil
             } catch {
@@ -706,6 +963,19 @@ struct ConversationView: View {
         }
     }
 
+    private func retryWorkspace() async {
+        guard !retryingWorkspace, !sending, thread?.can_retry_workspace == true,
+              let run = thread?.workspace_retry_run_id else { return }
+        retryingWorkspace = true
+        defer { retryingWorkspace = false }
+        do {
+            show(try await client.conversation("retry_workspace", ["id": id, "run_id": run]))
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     private func archive(_ archived: Bool) async {
         guard !updatingArchive else { return }
         updatingArchive = true
@@ -727,6 +997,12 @@ struct ConversationView: View {
     /// Loads the conversation again when the server says it changed.
     private func reload() async {
         if let latest = try? await client.conversation("thread", ["id": id]) { show(latest) }
+    }
+
+    /// Shows the conversation as the core stored it from the live socket's
+    /// latest diff, without asking the server.
+    private func reloadStored() async {
+        if let latest = try? await client.conversation("cached_thread", ["id": id]) { show(latest) }
     }
 
     /// Loads the page before the earliest message shown. Only the latest page is kept offline.
@@ -766,21 +1042,78 @@ struct ConversationView: View {
         }
     }
 
-    /// Sends the composer's text.
-    private func send() async {
-        let text = reply
-        guard !sending, !voice.busy, thread?.working == false,
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
+    private func ship(reconcile: Bool = false) async {
+        guard !sending else { return }
         sending = true
         defer { sending = false }
+        var args: [String: Any] = ["id": id, "generation": client.view.generation]
+        if reconcile { args["request_id"] = thread?.ship_request_id }
         do {
-            show(try await client.conversation("send_message", ["id": id, "content": text, "attachments": attachments.map(\.payload)]))
-            reply = ""
-            attachments = []
+            show(try await client.conversation(reconcile ? "reconcile_ship" : "ship_prompt", args))
             error = nil
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Sends the composer's text.
+    private func send(retry: Bool = false) async {
+        let text = reply
+        guard !sending, !voice.busy, thread?.working == false,
+              retry || (outgoing == nil && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)) else { return }
+        sending = true
+        defer { sending = false }
+        followSent = true
+        let generation = client.view.generation
+        do {
+            if !retry {
+                outgoing = try OutgoingMessage(["id": id, "content": text, "attachments": attachments.map(\.payload)])
+                reply = ""
+                attachments = []
+            }
+            guard let args = outgoing?.args else { return }
+            outgoing?.failed = false
+            error = nil
+            let result = try await client.conversation("send_message", args)
+            guard generation == client.view.generation else { return }
+            outgoing = nil
+            show(result)
+            error = nil
+        } catch {
+            guard generation == client.view.generation else { return }
+            outgoing?.failed = true
+            followSent = false
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// Floats over the end of a conversation the person scrolled away from; its dot means
+/// messages or work arrived meanwhile.
+private struct JumpToLatestButton: View {
+    let unseen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Noora.labelPrimary)
+                .frame(width: 40, height: 40)
+                .interactiveGlass(in: Circle())
+                .overlay(alignment: .topTrailing) {
+                    if unseen {
+                        Circle().fill(Noora.primary)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(Noora.backgroundPrimary, lineWidth: 2))
+                            .offset(x: 1, y: -1)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(unseen ? Text("Jump to latest, new activity") : Text("Jump to latest"))
     }
 }
 
@@ -864,14 +1197,25 @@ private struct PromptIndex: View {
 
 /// Tool calls as expandable evidence: a summary that says whether they are
 /// still running, and each call's name, state and result on request.
-private struct ToolActivity: View {
+struct ToolActivity: View {
     let tools: [AppMessage]
+    var profileID: String? = nil
     @State private var expanded = false
 
     private var running: Bool { tools.contains { $0.toolStatus == "running" } }
 
     var body: some View {
-        if tools.count == 1 {
+        if tools.contains(where: { $0.toolResult?.checkout != nil }) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(tools) { tool in
+                    if let receipt = tool.toolResult?.checkout {
+                        CheckoutActivity(tool: tool, receipt: receipt, profileID: profileID)
+                    } else {
+                        ToolCallRow(tool: tool)
+                    }
+                }
+            }
+        } else if tools.count == 1 {
             ToolCallRow(tool: tools[0])
         } else {
             DisclosureGroup(isExpanded: $expanded) {
@@ -893,12 +1237,70 @@ private struct ToolActivity: View {
     }
 }
 
+private struct CheckoutActivity: View {
+    let tool: AppMessage
+    let receipt: CheckoutReceipt
+    @AppStorage private var technicalDetails: Bool
+
+    init(tool: AppMessage, receipt: CheckoutReceipt, profileID: String?) {
+        self.tool = tool
+        self.receipt = receipt
+        _technicalDetails = AppStorage(wrappedValue: false, ActivityDetailsSetting.key(profileID))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if receipt.state == "running" {
+                    WorkingIndicator()
+                } else {
+                    Image(systemName: receipt.state == "succeeded" ? "checkmark" : "exclamationmark.circle")
+                        .frame(width: 26)
+                        .foregroundStyle(Noora.labelSecondary)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(receipt.title).font(.subheadline.weight(.semibold)).foregroundStyle(Noora.labelPrimary)
+                    if let repository = receipt.repository {
+                        Text(verbatim: technicalDetails ? [repository, receipt.branch, "/workspace/repository"]
+                            .compactMap { $0 }.joined(separator: " · ") : repository)
+                            .font(.footnote).foregroundStyle(Noora.labelSecondary)
+                    } else if receipt.state != "running" {
+                        Text(receipt.detail).font(.footnote).foregroundStyle(Noora.labelSecondary)
+                    }
+                }
+            }
+            .accessibilityElement(children: .combine)
+            if receipt.state == "missing_identity" {
+                Button("Connect GitHub") {
+                    Task { await AppClient.shared.perform("navigate", ["url": "/profile/github"]) }
+                }
+                .font(.footnote.weight(.medium))
+                .padding(.leading, 34)
+            }
+            if receipt.state != "running" {
+                ToolCallRow(tool: tool, receiptDetails: true, expanded: technicalDetails)
+                    .padding(.leading, 34)
+                    .id(technicalDetails)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 struct ToolCallRow: View {
     let tool: AppMessage
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var expanded = false
     @State private var showAll = false
     @State private var showRaw = false
+    private let receiptDetails: Bool
+
+    init(tool: AppMessage, receiptDetails: Bool = false, expanded: Bool = false) {
+        self.tool = tool
+        self.receiptDetails = receiptDetails
+        _expanded = State(initialValue: expanded)
+    }
 
     private var running: Bool { tool.toolStatus == "running" }
 
@@ -906,18 +1308,22 @@ struct ToolCallRow: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { expanded.toggle() } label: {
                 HStack(spacing: 8) {
-                    if !dynamicTypeSize.isAccessibilitySize {
+                    if !receiptDetails && !dynamicTypeSize.isAccessibilitySize {
                         ToolStatusIcon(running: running)
                     }
                     let layout = dynamicTypeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                         : AnyLayout(HStackLayout(spacing: 8))
                     layout {
-                        Text(verbatim: tool.toolName ?? String(localized: "Tool"))
-                            .font(.subheadline.weight(.medium)).foregroundStyle(Noora.labelPrimary)
-                        Text(running ? LocalizedStringKey("Running") : LocalizedStringKey("Done"))
-                            .font(.caption).foregroundStyle(Noora.labelSecondary)
-                            .fixedSize(horizontal: true, vertical: true)
+                        if receiptDetails {
+                            Text("Tool details").font(.footnote).foregroundStyle(Noora.labelSecondary)
+                        } else {
+                            Text(verbatim: tool.toolName ?? String(localized: "Tool"))
+                                .font(.subheadline.weight(.medium)).foregroundStyle(Noora.labelPrimary)
+                            Text(running ? LocalizedStringKey("Running") : LocalizedStringKey("Done"))
+                                .font(.caption).foregroundStyle(Noora.labelSecondary)
+                                .fixedSize(horizontal: true, vertical: true)
+                        }
                     }
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1161,21 +1567,24 @@ struct MessageRow: View {
                             .background(Noora.neutralHover, in: RoundedRectangle(cornerRadius: 12))
                             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Noora.border, lineWidth: 1))
                     }
+                    switch message.send_state {
+                    case "offline":
+                        Label("Not sent. Sends when you're back online.", systemImage: "wifi.slash")
+                            .font(.caption).foregroundStyle(Noora.labelSecondary)
+                    case "failed":
+                        Label("Couldn't send", systemImage: "exclamationmark.circle")
+                            .font(.caption).foregroundStyle(Noora.labelDestructive)
+                    default:
+                        EmptyView()
+                    }
                 }
                 .accessibilityElement(children: message.attachments?.isEmpty == false ? .contain : .combine)
             }
         case "assistant":
-            Text(markdown(message.content)).textSelection(.enabled).foregroundStyle(Noora.labelPrimary)
+            MarkdownText(message.content)
         default:
             Text(verbatim: message.content).font(.caption).foregroundStyle(Noora.labelSecondary)
         }
-    }
-
-    private func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(text)
     }
 }
 

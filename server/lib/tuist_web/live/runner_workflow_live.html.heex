@@ -268,6 +268,7 @@
         <.filter_dropdown
           id="workflow-jobs-filter-dropdown"
           label={dgettext("dashboard_runners", "Filter")}
+          all_used_label={dgettext("dashboard_runners", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
@@ -276,34 +277,32 @@
           label={TuistWeb.RunnerWorkflowLive.sort_by_label(@sort_by)}
           secondary_text={dgettext("dashboard_runners", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="enqueued"
             label={dgettext("dashboard_runners", "Enqueued at")}
             patch={TuistWeb.RunnerWorkflowLive.column_sort_patch(assigns, "enqueued")}
-            data-selected={@sort_by == "enqueued"}
-          >
-            <:right_icon :if={@sort_by == "enqueued"}><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@sort_by == "enqueued"}
+          />
+          <.menu_item
             value="job"
             label={dgettext("dashboard_runners", "Job")}
             patch={TuistWeb.RunnerWorkflowLive.column_sort_patch(assigns, "job")}
-            data-selected={@sort_by == "job"}
-          >
-            <:right_icon :if={@sort_by == "job"}><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@sort_by == "job"}
+          />
+          <.menu_item
             value="duration"
             label={dgettext("dashboard_runners", "Duration")}
             patch={TuistWeb.RunnerWorkflowLive.column_sort_patch(assigns, "duration")}
-            data-selected={@sort_by == "duration"}
-          >
-            <:right_icon :if={@sort_by == "duration"}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@sort_by == "duration"}
+          />
         </.dropdown>
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_runners", "Clear filters")}
+        />
       </div>
       <div :if={not Enum.empty?(@jobs)} data-part="runner-jobs-table">
         <.table

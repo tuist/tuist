@@ -33,6 +33,28 @@ target:
   # placements, so shard plans, Actions cache entries and sandbox archives
   # recorded under it keep resolving. Needs privateNetwork.
   aliases: []
+  # Publishes runnerEntrances to the server as the store's runner_endpoints,
+  # all at once, once every entrance answers from its site's runners. Until
+  # then no Mac is given this store.
+  runnerEntrancesReady: false
+  # Other rack sites whose Macs also place plans here, each through its own
+  # runnerEntrances entry; empty places only from target.site's Macs. Linux
+  # runners place only at target.site.
+  placementSites: []
+# Rack sites' gateways that publish the store to their Macs, which reach no
+# cluster network: each gets an Ingress on that site's gateway class, a DNS
+# record at the gateway's address and a certificate. Macs at the store's own
+# site (target.site) place plans here; every listed site reads them, since a
+# plan's shard jobs run at whichever site claims them. Needs privateNetwork.
+#   - site: larch
+#     host: s3-larch.example.com
+#     ingressClassName: kura-larch-runners
+#     address: 10.20.0.11
+#     clientCIDRs: [10.20.0.0/24]
+runnerEntrances: []
+runnerEntranceTLS:
+  # DNS-01 issuer: the entrance names resolve to private addresses.
+  clusterIssuer: ""
 # In-cluster S3 (<release>-s3:9000) for callers on the private network, which
 # reach every bucket the service user may use, unlike the public gateway.
 # sandboxd must keep its guests off port 9000 (DAEMON_ONLY_TCP_PORTS), since
@@ -51,6 +73,19 @@ archiveBudgetGiB: 100
 actionsCache:
   bucket: ""
   maxGB: 0
+# Snapshot images rack Macs upload (Tuist.Snapshots.RackStorage), capped by a
+# hard RustFS quota of maxGB (decimal). A cache in front of the account's
+# storage: the server copies every image there after the verdict and deletes
+# what no current baseline uses after a week, so nothing expires here.
+snapshots:
+  bucket: ""
+  maxGB: 0
+  # Keep the quota with RustFS's sharded reservation protocol (v2), whose
+  # small uploads commit about three times faster than the classic one's.
+  # Needs an image with infra/rustfs-image's quota patch: stock 1.0.6 rejects
+  # concurrent first uploads under it. Switching an existing bucket is a
+  # one-time step (README).
+  shardedQuota: false
 # Bucket for the main chart's Docker Hub pull-through cache (registryCache),
 # capped by a hard RustFS quota of maxGB (decimal). It gets its own user, whose
 # credentials are copied to Secret <release>-docker-mirror in serverNamespace;
@@ -76,6 +111,16 @@ tolerations: []
 # capacity (rustfs_cluster_drive_*), which back the capacity alerts. Empty
 # exports nothing. Traces, logs and profiles are never exported.
 metricsEndpoint: ""
+# RustFS audit records for every S3 request, including in-cluster callers that
+# bypass the gateway. A sidecar receives them on loopback and prints one
+# scrubbed JSON line per request (files/audit_receiver.py), which Alloy ships
+# to Pulse. Delivery never blocks S3: RustFS queues up to queueLimit records
+# (one small file each) on an emptyDir while the receiver is down and drops
+# beyond that.
+audit:
+  enabled: true
+  image: python:3.13.9-alpine3.22@sha256:e5fa639e49b85986c4481e28faa2564b45aa8021413f31026c3856e5911618b1
+  queueLimit: 10000
 resources:
   requests:
     cpu: 500m

@@ -19,7 +19,39 @@ const (
 	OpWriteFile = "write_file"
 	OpExec      = "exec"
 	OpKill      = "kill"
+	// OpPTY runs Cmd (a login shell when empty) on a new terminal of Rows by
+	// Cols with TERM from Env, as the guest's `user` in /workspace. After a
+	// started frame the connection stops carrying JSON and carries PTY
+	// frames both ways (see PTYFrame): sandboxd splices it to the `ssh
+	// tuist.run` gateway.
+	OpPTY = "pty"
 )
+
+// PTY frames are a type byte, a big-endian uint32 payload length and the
+// payload. Towards the guest: PTYData (terminal input), PTYResize (uint16
+// rows, uint16 cols), PTYEOF (no more input) and PTYSignal (one byte, the
+// signal number). From the guest: PTYData (terminal output) and PTYExit
+// (int32 exit code, the last frame).
+const (
+	PTYData   byte = 0
+	PTYResize byte = 1
+	PTYEOF    byte = 2
+	PTYSignal byte = 3
+	PTYExit   byte = 4
+	// MaxPTYFrame bounds one frame's payload.
+	MaxPTYFrame = 1 << 20
+)
+
+// ProtocolVersion is what this agent answers a ping with. Raise it when the
+// agent gains an op, a request field or a reply sandboxd depends on, so the
+// daemon can tell an older agent (a paused or archived sandbox keeps the
+// agent it booted with) from a current one. Agents that predate the field
+// answer without it, which reads as 0.
+//
+//	0  ping, set_time, configure (format_workspace), write_file, exec, kill
+//	1  the same ops; first agent to report its protocol version
+//	2  pty
+const ProtocolVersion = 2
 
 const (
 	TypePong    = "pong"
@@ -64,6 +96,10 @@ type Request struct {
 	// kill
 	Target string `json:"target,omitempty"`
 	Signal int    `json:"signal,omitempty"`
+
+	// pty
+	Rows uint16 `json:"rows,omitempty"`
+	Cols uint16 `json:"cols,omitempty"`
 }
 
 // Response is the union of every response frame; Type selects the shape.
@@ -73,10 +109,12 @@ type Response struct {
 	Type         string  `json:"type"`
 	UptimeS      float64 `json:"uptime_s,omitempty"`
 	AgentVersion string  `json:"agent_version,omitempty"`
-	ExecID       string  `json:"exec_id,omitempty"`
-	DataB64      string  `json:"data_b64,omitempty"`
-	Code         *int    `json:"code,omitempty"`
-	Message      string  `json:"message,omitempty"`
+	// ProtocolVersion is set on pong frames only.
+	ProtocolVersion int    `json:"protocol_version,omitempty"`
+	ExecID          string `json:"exec_id,omitempty"`
+	DataB64         string `json:"data_b64,omitempty"`
+	Code            *int   `json:"code,omitempty"`
+	Message         string `json:"message,omitempty"`
 }
 
 // Data decodes the frame's base64 payload.
@@ -85,7 +123,7 @@ func (r Response) Data() ([]byte, error) {
 }
 
 func Pong(id string, uptimeSeconds float64, version string) Response {
-	return Response{ID: id, Type: TypePong, UptimeS: uptimeSeconds, AgentVersion: version}
+	return Response{ID: id, Type: TypePong, UptimeS: uptimeSeconds, AgentVersion: version, ProtocolVersion: ProtocolVersion}
 }
 
 func OK(id string) Response {

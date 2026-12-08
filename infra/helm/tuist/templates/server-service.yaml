@@ -21,6 +21,11 @@ spec:
     - name: http
       port: {{ .Values.server.service.port }}
       targetPort: {{ .Values.server.service.targetPort }}
+    {{- if ne (include "tuist.internalTLSMode" .) "off" }}
+    - name: https-internal
+      port: 443
+      targetPort: https-internal
+    {{- end }}
     - name: metrics
       port: 9091
       targetPort: 9091

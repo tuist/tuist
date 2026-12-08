@@ -7,6 +7,7 @@ const WRONG_SERVER: &str = "This link belongs to a different Luft server";
 
 /// The complete addressable screen catalog. Adding a screen starts here.
 pub const ROUTES: &[&str] = &[
+    "/home",
     "/threads",
     "/threads/new",
     "/threads/new/dictation",
@@ -17,6 +18,8 @@ pub const ROUTES: &[&str] = &[
     "/dms",
     "/dms/{id}",
     "/profile",
+    "/profile/github",
+    "/ops",
 ];
 
 /// The tabs that hold a stack of one conversation, in catalog order.
@@ -34,6 +37,11 @@ pub enum Destination {
         dictate: bool,
     },
     Profile,
+    /// Profile with Connect GitHub offered over it; the person confirms before the browser opens.
+    ConnectGitHub,
+    Home,
+    /// Collections and Releases.
+    Ops,
 }
 
 impl Destination {
@@ -41,18 +49,24 @@ impl Destination {
 
     pub fn path(&self) -> String {
         match self {
+            Self::Home => "/home".into(),
             Self::List(tab) => format!("/{tab}"),
             Self::Conversation(tab, id) => format!("/{tab}/{id}"),
             Self::Snooze(id) => format!("/threads/{id}/snooze"),
             Self::NewThread { dictate: false } => "/threads/new".into(),
             Self::NewThread { dictate: true } => "/threads/new/dictation".into(),
             Self::Profile => "/profile".into(),
+            Self::ConnectGitHub => "/profile/github".into(),
+            Self::Ops => "/ops".into(),
         }
     }
 
     fn parse(path: &str) -> Result<Self, &'static str> {
         match path {
+            "/home" => return Ok(Self::Home),
             "/profile" => return Ok(Self::Profile),
+            "/profile/github" => return Ok(Self::ConnectGitHub),
+            "/ops" => return Ok(Self::Ops),
             "/threads/new" => return Ok(Self::NewThread { dictate: false }),
             "/threads/new/dictation" => return Ok(Self::NewThread { dictate: true }),
             _ => {}
@@ -205,6 +219,8 @@ pub struct Navigation {
     pub compose: Option<&'static str>,
     /// Whether the open thread's snooze choices show over it.
     pub snooze: bool,
+    /// Whether Profile offers to connect GitHub (`/profile/github`).
+    pub connect_github: bool,
     pub path: String,
     pub revision: u64,
     #[serde(skip)]
@@ -214,13 +230,14 @@ pub struct Navigation {
 impl Default for Navigation {
     fn default() -> Self {
         Self {
-            tab: "threads",
+            tab: "home",
             thread_id: None,
             lounge_id: None,
             dm_id: None,
             compose: None,
             snooze: false,
-            path: "/threads".into(),
+            connect_github: false,
+            path: "/home".into(),
             revision: 0,
             pending: None,
         }
@@ -248,8 +265,15 @@ impl Navigation {
     pub fn navigate(&mut self, destination: Destination) {
         self.compose = None;
         self.snooze = false;
+        self.connect_github = false;
         match destination {
+            Destination::Home => self.tab = "home",
             Destination::Profile => self.tab = "profile",
+            Destination::ConnectGitHub => {
+                self.tab = "profile";
+                self.connect_github = true;
+            }
+            Destination::Ops => self.tab = "ops",
             Destination::List(tab) => {
                 self.tab = tab;
                 *self.stack(tab) = None;
@@ -274,7 +298,10 @@ impl Navigation {
 
     /// Returns from the selected tab's conversation to its list.
     pub fn back(&mut self) {
-        let tab = if self.tab == "profile" {
+        if self.tab == "home" {
+            return;
+        }
+        let tab = if matches!(self.tab, "profile" | "ops") {
             "threads"
         } else {
             self.tab
@@ -284,11 +311,14 @@ impl Navigation {
 
     pub fn select(&mut self, tab: &str) -> Result<(), &'static str> {
         self.tab = match tab {
+            "home" => "home",
             "profile" => "profile",
+            "ops" => "ops",
             _ => STACKS.into_iter().find(|t| *t == tab).ok_or(INVALID)?,
         };
         self.compose = None;
         self.snooze = false;
+        self.connect_github = false;
         self.changed();
         Ok(())
     }
@@ -301,18 +331,25 @@ impl Navigation {
         }
     }
 
+    /// Another account's conversations aren't this one's: closes them and
+    /// Start conversation, but stays on the selected tab.
     pub fn reset(&mut self) {
-        let revision = self.revision + 1;
+        let (tab, revision) = (self.tab, self.revision);
         *self = Self {
+            tab,
             revision,
             ..Self::default()
         };
+        self.changed();
     }
 
     fn changed(&mut self) {
         let tab = self.tab;
         self.path = match tab {
+            "home" => "/home".into(),
+            "profile" if self.connect_github => Destination::ConnectGitHub.path(),
             "profile" => "/profile".into(),
+            "ops" => "/ops".into(),
             _ if self.compose.is_some() => Destination::NewThread {
                 dictate: self.compose == Some("dictation"),
             }

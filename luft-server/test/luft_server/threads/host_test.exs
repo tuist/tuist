@@ -22,6 +22,7 @@ defmodule LuftServer.Threads.HostTest do
   setup do
     owner = Sandbox.start_owner!(Repo, shared: true)
     on_exit(fn -> Sandbox.stop_owner(owner) end)
+    LuftServer.FakeOpenAI.connect(11)
     :ok
   end
 
@@ -65,6 +66,43 @@ defmodule LuftServer.Threads.HostTest do
     {thread, run, epoch} = queued_runner_run()
     test = self()
     stub_runtime(test)
+
+    reasoning = %{
+      type: "reasoning",
+      id: "rs_1",
+      summary: [],
+      encrypted_content: "opaque reasoning"
+    }
+
+    LuftServer.FakeOpenAI.stub(
+      respond: fn request, conn ->
+        send(test, {:inference, request})
+
+        event = %{
+          type: "response.completed",
+          response: %{
+            id: "response",
+            model: "test-model",
+            status: "completed",
+            output: [
+              reasoning,
+              %{
+                type: "message",
+                content: [
+                  %{
+                    type: "output_text",
+                    text: Jason.encode!(%{reply: "durable hello", suggestions: []})
+                  }
+                ]
+              }
+            ]
+          }
+        }
+
+        send_resp(conn, 200, "data: " <> Jason.encode!(event) <> "\n\n")
+      end
+    )
+
     host = start_supervised!({Host, {thread.id, epoch}})
 
     request =
@@ -76,7 +114,29 @@ defmodule LuftServer.Threads.HostTest do
       end
 
     assert request["model"] == "test-model"
-    assert request["stream"] == false
+    names = Enum.map(request["tools"], & &1["name"])
+
+    assert Enum.uniq(names) == names
+
+    for tool <- request["tools"] do
+      assert tool["name"] =~ ~r/\A[a-zA-Z0-9_-]{1,64}\z/
+      assert tool["strict"] == false
+      assert tool["parameters"]["type"] == "object"
+
+      assert {:ok, _} =
+               JSV.build(tool["parameters"],
+                 default_meta: "http://json-schema.org/draft-07/schema#"
+               )
+
+      # ChatGPT refuses the whole request over one unsupported tool schema.
+      assert unportable_schemas(tool["parameters"]) == [], tool["name"]
+    end
+
+    for name <-
+          ~w(inspect_behaviors validate_behavior_release propose_behavior_release inspect_behavior_releases promote_behavior_release),
+        do: assert(name in names)
+
+    refute "approve_behavior_release" in names
     eventually(fn -> Repo.get!(Run, run.id).status == "succeeded" end, 500)
 
     reply = Repo.one!(from m in Message, where: m.thread_id == ^thread.id and m.kind == "agent")
@@ -89,6 +149,69 @@ defmodule LuftServer.Threads.HostTest do
       assert :binary.match(bytes, "durable hello") == :nomatch
     end
 
+    message =
+      Repo.insert!(%Message{
+        thread_id: thread.id,
+        position: reply.position + 1,
+        kind: "human",
+        author_id: thread.owner_id,
+        author_session_id: thread.owner_session_id,
+        body: "are you there?"
+      })
+
+    followup = Repo.insert!(%Run{thread_id: thread.id, message_id: message.id, status: "queued"})
+    send(host, :work)
+    assert_receive {:inference, continued}, 5_000
+    assert Jason.decode!(Jason.encode!(reasoning)) in continued["input"]
+    assert Enum.any?(continued["input"], &(&1["role"] == "assistant"))
+
+    assert List.last(continued["input"])["content"] == [
+             %{"type" => "input_text", "text" => "are you there?"}
+           ]
+
+    eventually(fn -> Repo.get!(Run, followup.id).status == "succeeded" end, 500)
+    Host.drain(host)
+  end
+
+  test "an archived workspace retries capacity refusal and completes when room returns" do
+    Req.Test.set_req_test_to_shared()
+    start_supervised!({Task.Supervisor, name: Tasks})
+    {thread, run, epoch} = queued_runner_run()
+    sandbox_id = Ecto.UUID.generate()
+
+    thread =
+      Repo.update!(Ecto.Changeset.change(thread, runner_id: nil, sandbox_id: sandbox_id))
+
+    attempts = start_supervised!({Agent, fn -> 0 end})
+
+    stub_runtime(self(), false, 0, fn conn ->
+      {:ok, body, conn} = read_body(conn)
+
+      case Jason.decode!(body) do
+        %{"operation" => "show", "sandbox_id" => ^sandbox_id} ->
+          Req.Test.json(conn, %{result: %{id: sandbox_id, account_id: 21, state: "archived"}})
+
+        %{"operation" => operation, "sandbox_id" => ^sandbox_id}
+        when operation in ["acquire", "renew"] ->
+          case Agent.get_and_update(attempts, &{&1, &1 + 1}) do
+            0 ->
+              conn |> put_status(409) |> Req.Test.json(%{code: "no_capacity"})
+
+            _ ->
+              Req.Test.json(conn, %{result: %{id: sandbox_id, account_id: 21, state: "running"}})
+          end
+
+        %{"operation" => "release", "sandbox_id" => ^sandbox_id} ->
+          Req.Test.json(conn, %{result: %{}})
+      end
+    end)
+
+    host = start_supervised!({Host, {thread.id, epoch}})
+    assert_receive {:inference, _}, 10_000
+    eventually(fn -> Repo.get!(Run, run.id).status == "succeeded" end, 500)
+    assert Repo.get!(Thread, thread.id).sandbox_id == sandbox_id
+    reply = Repo.one!(from m in Message, where: m.thread_id == ^thread.id and m.kind == "agent")
+    assert reply.body == "durable hello"
     Host.drain(host)
   end
 
@@ -113,7 +236,8 @@ defmodule LuftServer.Threads.HostTest do
     stub_runtime(self())
     replacement = start_supervised!({Host, {thread.id, next_epoch}})
     assert_receive {:inference, resumed}, 5_000
-    assert resumed["messages"] == first["messages"]
+    assert resumed["input"] == first["input"]
+    assert resumed["instructions"] == first["instructions"]
     eventually(fn -> Repo.get!(Run, run.id).status == "succeeded" end, 500)
     assert Repo.get!(Run, run.id).attempt == next_epoch
 
@@ -175,7 +299,7 @@ defmodule LuftServer.Threads.HostTest do
       stub_runtime(self(), false, count - 1)
       host = start_supervised!({Host, {thread.id, epoch}}, id: thread.id)
       assert_receive {:inference, request}, 5_000
-      names = Enum.map(request["tools"], & &1["function"]["name"])
+      names = Enum.map(request["tools"], & &1["name"])
       assert length(names) <= 64
       assert "client_set_theme" in names
 
@@ -248,7 +372,7 @@ defmodule LuftServer.Threads.HostTest do
     {thread, run, epoch}
   end
 
-  defp stub_runtime(test, block \\ false, catalog_size \\ 0) do
+  defp stub_runtime(test, block \\ false, catalog_size \\ 0, workspace \\ nil) do
     Req.Test.stub(LuftServer.Tuist, fn conn ->
       assert get_req_header(conn, "authorization") == ["Bearer owner-token"]
 
@@ -264,6 +388,9 @@ defmodule LuftServer.Threads.HostTest do
 
         "/api/me/mcp-servers/transport" ->
           Req.Test.json(conn, %{builtin_mcp_allowed: true, servers: []})
+
+        "/api/accounts/team/workspace-capabilities" ->
+          workspace.(conn)
 
         "/mcp" ->
           {:ok, body, conn} = read_body(conn)
@@ -297,38 +424,24 @@ defmodule LuftServer.Threads.HostTest do
             end
 
           Req.Test.json(conn, %{jsonrpc: "2.0", id: rpc["id"], result: result})
-
-        "/api/me/ai-subscriptions/chat/completions" ->
-          {:ok, body, conn} = read_body(conn)
-          send(test, {:inference, Jason.decode!(body)})
-
-          if block do
-            send(test, {:blocked_inference, self()})
-
-            receive do
-              :release -> :ok
-            end
-          end
-
-          Req.Test.json(conn, %{
-            id: "answer",
-            choices: [
-              %{
-                message: %{
-                  role: "assistant",
-                  content: Jason.encode!(%{reply: "durable hello", suggestions: []})
-                },
-                finish_reason: "stop",
-                index: 0
-              }
-            ],
-            model: "test-model",
-            object: "chat.completion",
-            created: 1,
-            usage: %{prompt_tokens: 1, completion_tokens: 1}
-          })
       end
     end)
+
+    LuftServer.FakeOpenAI.stub(
+      respond: fn request ->
+        send(test, {:inference, request})
+
+        if block do
+          send(test, {:blocked_inference, self()})
+
+          receive do
+            :release -> :ok
+          end
+        end
+
+        Jason.encode!(%{reply: "durable hello", suggestions: []})
+      end
+    )
   end
 
   defp eventually(fun, tries \\ 100) do
@@ -339,5 +452,24 @@ defmodule LuftServer.Threads.HostTest do
       Process.sleep(10)
       eventually(fun, tries - 1)
     end
+  end
+
+  # Subschemas the ChatGPT tool validator may refuse: no type, const, nested
+  # enum values or arrays without items. Walks schema positions only, so
+  # property names such as "type" are not mistaken for keywords.
+  defp unportable_schemas(%{} = schema) do
+    own =
+      if (is_nil(schema["type"]) and is_nil(schema["anyOf"])) or Map.has_key?(schema, "const") or
+           Enum.any?(schema["enum"] || [], &(is_map(&1) or is_list(&1))) or
+           (schema["type"] == "array" and not is_map(schema["items"])),
+         do: [schema],
+         else: []
+
+    nested =
+      Map.values(schema["properties"] || %{}) ++
+        (schema["anyOf"] || []) ++
+        Enum.filter([schema["items"], schema["additionalProperties"]], &is_map/1)
+
+    own ++ Enum.flat_map(nested, &unportable_schemas/1)
   end
 end

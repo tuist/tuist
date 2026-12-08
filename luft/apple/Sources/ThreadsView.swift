@@ -12,7 +12,9 @@ struct AppThread: Decodable, Identifiable {
     /// Set while the person snoozed it, decided by the Rust core.
     var snooze: AppSnooze?
 
-    var working: Bool { state == "queued" || state == "running" }
+    var working: Bool {
+        state == "queued" || state == "running"
+    }
 }
 
 private struct Freshness: Decodable {
@@ -35,39 +37,13 @@ extension AppClient {
         Task {
             // A request the sheet never showed leaves `compose` set; navigating to it again
             // would not change it, so leave it first.
-            if view.navigation.compose != nil { await perform("navigation_back") }
+            if view.navigation.compose != nil {
+                await perform("navigation_back")
+            }
             await perform("navigate", ["url": "/threads/new"])
         }
     }
 }
-
-#if os(iOS)
-    private extension View {
-        /// A sidebar row on the background, like chats in Claude, marked when it is open.
-        func sidebarRow(selected: Bool) -> some View {
-            // Dense like Claude's, but still the 44-point tap target the HIG asks for.
-            frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-                .listRowBackground(selected ? Noora.backgroundTertiary : Color.clear)
-                .listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-        }
-    }
-
-    /// Only the icon where the title wouldn't fit; VoiceOver reads the title either way.
-    private struct SidebarLabelStyle: LabelStyle {
-        let iconOnly: Bool
-
-        @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-            if iconOnly {
-                configuration.icon
-            } else {
-                Label(configuration)
-            }
-        }
-    }
-#endif
 
 /// The threads inbox: Active and Archived, with running threads first and
 /// snoozed ones last, out of the way until they matter again.
@@ -80,17 +56,52 @@ struct ThreadsView: View {
     let inbox: ThreadInbox
     /// The Mac's open thread: the list is the middle column of a split view, as in Mail.
     var selection: Binding<String?> = .constant(nil)
-    /// Opens a destination from the iPhone's sidebar, which then closes.
+    /// Native iOS search, also opened by the workspace's keyboard shortcut.
+    var searchPresented: Binding<Bool> = .constant(false)
+    /// The containing split view has room to keep its detail visible.
+    var persistentSelection = false
+    /// Reveals the selected destination in the adaptive split view.
     var open: (WorkspaceRoute) -> Void = { _ in }
+    #if os(iOS)
+        var drawerSettings: (() -> Void)?
+        var drawerNewConversation: (() -> Void)?
+        @FocusState private var searchFocused: Bool
+    #endif
     @State private var showingArchived = false
+    #if os(iOS)
+        @State private var query = ""
+        @State private var searchResults: [PaletteItem]?
+        @State private var searchError: String?
+    #endif
 
-    private var threads: [AppThread] { inbox.threads }
-    private var nextCursor: String? { inbox.nextCursor }
-    private var loaded: Bool { inbox.loaded }
-    private var available: Bool { inbox.available }
-    private var signInRequired: Bool { inbox.signInRequired }
-    private var loading: Task<Void, Never>? { inbox.loading }
-    private var error: String? { inbox.error }
+    private var threads: [AppThread] {
+        inbox.threads
+    }
+
+    private var nextCursor: String? {
+        inbox.nextCursor
+    }
+
+    private var loaded: Bool {
+        inbox.loaded
+    }
+
+    private var available: Bool {
+        inbox.available
+    }
+
+    private var signInRequired: Bool {
+        inbox.signInRequired
+    }
+
+    private var loading: Task<Void, Never>? {
+        inbox.loading
+    }
+
+    private var error: String? {
+        inbox.error
+    }
+
     @State private var snoozeChoices = SnoozeChoices()
     /// The thread whose snooze choices show, after a swipe.
     @State private var snoozing: AppThread?
@@ -103,99 +114,55 @@ struct ThreadsView: View {
     @ScaledMetric(relativeTo: .body) private var iconWidth = 20.0
 
     var body: some View {
-        list
+        Group {
+            #if os(iOS)
+                searchLayout
+            #else
+                list.listStyle(.sidebar)
+            #endif
+        }
         #if os(macOS)
-        .listStyle(.inset)
-        #else
-        .listStyle(.plain)
-        .safeAreaInset(edge: .bottom) { sidebarBar }
+            .scrollContentBackground(.hidden)
+            .background(Noora.backgroundPrimary)
         #endif
-        .scrollContentBackground(.hidden)
-        .background(Noora.backgroundPrimary)
-        // Overlays center in the content area; list rows would stack at the top.
-        .overlay {
-            if error == nil {
-                if !loaded {
-                    ProgressView()
-                } else if signInRequired {
-                    ContentUnavailableView {
-                        Label("Sign in again to use threads", systemImage: "person.badge.key")
-                    } description: {
-                        Text("Your session is from an earlier version of Luft.")
-                    } actions: {
-                        if let server = client.view.active?.server {
-                            Button("Sign In Again") { Task { await client.signIn(server: server, provider: "tuist") } }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(client.signingIn)
-                        }
-                    }
-                } else if !available {
-                    ContentUnavailableView(
-                        "Threads aren't available yet",
-                        systemImage: "bubble.left.and.bubble.right",
-                        description: Text("Threads aren't enabled for this account or server.")
-                    )
-                } else if visible.isEmpty, nextCursor == nil {
-                    if showingArchived {
-                        ContentUnavailableView(
-                            "All clear, nothing archived",
-                            systemImage: "archivebox",
-                            description: Text("Archived threads will live here. You can come back to them anytime.")
-                        )
-                    } else {
-                        ContentUnavailableView {
-                            Label("Big things start here", systemImage: "bubble.left.and.bubble.right")
-                        } description: {
-                            Text("Ask a question, explore an idea, or solve a problem with Tuist.")
-                        } actions: {
-                            Button("Start conversation") { startConversation() }.prominentGlassButtonStyle()
-                        }
-                    }
+        #if os(macOS)
+        // The list holds only threads here, so the state centers in the column.
+        .overlay { placeholder }
+        #endif
+        #if os(iOS)
+        .task(id: query) {
+            guard searchPresented.wrappedValue else { return }
+            await search()
+        }
+        .task(id: searchPresented.wrappedValue) {
+            guard searchPresented.wrappedValue else { return }
+            await search()
+            _ = try? await client.call("lounges")
+            await search()
+        }
+        #else
+        .navigationTitle(showingArchived ? Text("Archived Threads") : Text("Threads"))
+        .toolbar {
+            if available {
+                ToolbarItem(placement: .primaryAction) { archivePicker }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Start conversation", systemImage: "square.and.pencil") { startConversation() }
+                        .keyboardShortcut("n", modifiers: .command)
+                        .help("Start conversation")
                 }
             }
         }
-        #if os(iOS)
-            // A small name in the corner instead of a large title, so the threads start near the top.
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Text(verbatim: "Luft")
-                    .font(.headline)
-                    .foregroundStyle(Noora.labelPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Noora.backgroundPrimary)
-            }
-            // Section labels stay short; tappable rows keep their own 44-point minimum.
-            .environment(\.defaultMinListRowHeight, 1)
-        #else
-            .navigationTitle("Threads")
-            .toolbar {
-                if available {
-                    ToolbarItem(placement: .principal) { archivePicker }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button("Start conversation", systemImage: "square.and.pencil") { startConversation() }
-                            .keyboardShortcut("n", modifiers: .command)
-                            .help("Start conversation")
-                    }
-                }
-            }
-            .toolbar {
-                // The Mac has no pull-to-refresh.
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Refresh", systemImage: "arrow.clockwise") { Task { await reload() } }
-                        .keyboardShortcut("r", modifiers: .command)
-                        .help("Refresh threads")
-                }
-            }
         #endif
         .refreshable { await reload() }
         .task { await snoozeChoices.follow(client) }
         // Dialog buttons take the presenting view's tint; the choices read as plain text.
         .background {
             Color.clear.confirmationDialog(
-                "Snooze", isPresented: Binding(get: { snoozing != nil }, set: { if !$0 { snoozing = nil } }),
+                "Snooze", isPresented: Binding(get: { snoozing != nil }, set: {
+                    if !$0 {
+                        snoozing = nil
+                    }
+                }),
                 titleVisibility: .visible, presenting: snoozing
             ) { thread in
                 SnoozeButtons(
@@ -215,7 +182,11 @@ struct ThreadsView: View {
             CustomSnoozeView { snooze(thread, until: $0) }
         }
         .alert(
-            "Archive Thread?", isPresented: Binding(get: { archiving != nil }, set: { if !$0 { archiving = nil } }),
+            "Archive Thread?", isPresented: Binding(get: { archiving != nil }, set: {
+                if !$0 {
+                    archiving = nil
+                }
+            }),
             presenting: archiving
         ) { thread in
             Button("Cancel", role: .cancel) {}
@@ -232,12 +203,18 @@ struct ThreadsView: View {
         )) {
             // Render what's on the device first, then bring it up to date. Coming back
             // to the tab or the app keeps what it showed and only refreshes it.
-            if !inbox.loaded { await inbox.fetch(client, operation: "cached_threads", cursor: nil) }
+            guard scenePhase == .active else { return }
+            // Background refresh may have updated the store while this view stayed alive.
+            await inbox.fetch(client, operation: "cached_threads", cursor: nil)
             await reload()
             // Then follow the inbox while the app is in front: a thread that starts working,
             // answers or finishes changes its row and section without a pull to refresh.
             // Where threads are off or need a new sign-in, there is nothing to follow.
             guard scenePhase == .active, available, !signInRequired else { return }
+            // This task is cancelled on leaving the inbox; an in-flight GET may
+            // finish warming SQLite, but never holds up navigation or local reads.
+            let prefetch = Task { await client.prefetchThreads() }
+            defer { prefetch.cancel() }
             // The server starts the Live Activity for work that begins meanwhile, so these
             // refreshes leave it alone: one the person dismissed stays dismissed.
             await client.live("inbox") { await inbox.reload(client, announce: false) }
@@ -246,35 +223,164 @@ struct ThreadsView: View {
         .onChange(of: client.view.navigation.compose, initial: true) { previous, compose in
             showStartConversation()
             // Closing it, after starting a thread or not, can change the inbox.
-            if previous != nil, compose == nil { Task { await reload() } }
+            if previous != nil, compose == nil {
+                Task { await reload() }
+            }
         }
         .onChange(of: available) { _, _ in showStartConversation() }
         // Signing in again keeps the profile's ID, so reload once the browser closes.
         .onChange(of: client.signingIn) { _, signingIn in
-            if !signingIn, signInRequired { Task { await reload() } }
+            if !signingIn, signInRequired {
+                Task { await reload() }
+            }
         }
     }
+
+    #if os(iOS)
+        @ViewBuilder private var searchLayout: some View {
+            if let drawerSettings {
+                list
+                    .listStyle(.sidebar)
+                    .scrollContentBackground(.hidden)
+                    .overlay {
+                        if emptyDrawerSearch {
+                            ContentUnavailableView("Search workspace", systemImage: "magnifyingglass")
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .bottomGlassBar {
+                        Group {
+                            if #available(iOS 26, *) {
+                                GlassEffectContainer(spacing: 8) { drawerControls(settings: drawerSettings) }
+                            } else {
+                                drawerControls(settings: drawerSettings)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    }
+                    .onChange(of: searchFocused) { _, focused in
+                        if focused { searchPresented.wrappedValue = true }
+                    }
+                    .onChange(of: searchPresented.wrappedValue) { _, presented in
+                        searchFocused = presented
+                        if !presented { query = "" }
+                    }
+            } else {
+                list
+                    .listStyle(.sidebar)
+                    .searchable(
+                        text: $query, isPresented: searchPresented,
+                        placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search")
+                    )
+            }
+        }
+
+        private func drawerControls(settings: @escaping () -> Void) -> some View {
+            HStack(spacing: 8) {
+                Button(action: settings) {
+                    Label("Settings", systemImage: "gearshape")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .interactiveGlass(in: Circle())
+                .accessibilityIdentifier("settings")
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                    TextField("Search", text: $query)
+                        .focused($searchFocused)
+                        .accessibilityLabel("Search")
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                    if searchPresented.wrappedValue {
+                        Button { searchPresented.wrappedValue = false } label: {
+                            Label("Cancel", systemImage: "xmark")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                    }
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, searchPresented.wrappedValue ? 0 : 14)
+                .frame(minHeight: 44)
+                .glass(in: Capsule())
+                if available, let drawerNewConversation {
+                    Button(action: drawerNewConversation) {
+                        Label("New conversation", systemImage: "square.and.pencil")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .interactiveGlass(in: Circle())
+                    .keyboardShortcut("n", modifiers: .command)
+                }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+        }
+
+        private var emptyDrawerSearch: Bool {
+            drawerSettings != nil && searchPresented.wrappedValue && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    #endif
 
     private var list: some View {
         #if os(macOS)
             List(selection: selection) { rows }
         #else
-            List { rows }
+            // Only a persistent, two-column sidebar needs to mark the visible detail.
+            // On iPhone these rows are push actions, not a saved selection.
+            List(selection: persistentSelection ? Binding<WorkspaceRoute?>(
+                get: {
+                    if client.view.navigation.tab == .threads, let id = client.view.navigation.thread_id {
+                        return .thread(id)
+                    }
+                    return .list(client.view.navigation.tab)
+                },
+                set: {
+                    if let route = $0 {
+                        open(route)
+                    }
+                }
+            ) : nil) {
+                if emptyDrawerSearch {
+                    EmptyView()
+                } else if searchPresented.wrappedValue || !query.isEmpty {
+                    searchRows
+                } else {
+                    rows
+                }
+            }
         #endif
     }
 
     @ViewBuilder private var rows: some View {
         #if os(iOS)
-            // The iPhone's sidebar: the other destinations above the threads, like Claude's.
-            Section {
+            // Top-level destinations precede the account's conversation history.
+            Section("Workspace") {
+                sidebarLink("Home", systemImage: "house", to: .list(.home))
                 sidebarLink("Lounges", systemImage: "number", to: .list(.lounges))
                 sidebarLink("DMs", systemImage: "bubble.left.and.text.bubble.right", to: .list(.dms))
+                sidebarLink("Ops", systemImage: "square.stack.3d.up", to: .list(.ops))
             }
-            if available {
-                archivePicker
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+            threadRows
+            #if targetEnvironment(simulator)
+                if SettingsNavigationPreview.requested {
+                    Text("Simulated settings — no account or connection")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .listRowBackground(Color.clear)
+                }
+            #endif
+        #else
+            threadRows
+        #endif
+    }
+
+    @ViewBuilder private var threadRows: some View {
+        #if os(iOS)
+            if visible.isEmpty {
+                Section { placeholder } header: { threadsHeader }
             }
         #endif
         if let error {
@@ -284,15 +390,60 @@ struct ThreadsView: View {
             }
         }
         if !showingArchived {
-            section("In progress", visible.filter { $0.section == "in_progress" })
-            section("Recent", visible.filter { $0.section == "recent" })
+            let inProgress = visible.filter { $0.section == "in_progress" }
+            let recent = visible.filter { $0.section == "recent" }
+            section("In progress", inProgress, first: true)
+            section("Recent", recent, first: inProgress.isEmpty)
             // Out of the way, still a scroll away.
-            section("Snoozed", visible.filter { $0.section == "snoozed" })
+            section("Snoozed", visible.filter { $0.section == "snoozed" }, first: inProgress.isEmpty && recent.isEmpty)
         } else {
-            section("Archived", visible)
+            section("Archived", visible, first: true)
         }
         if nextCursor != nil {
             Button("Load more threads") { Task { await loadMore() } }.disabled(loading != nil)
+        }
+    }
+
+    /// Loading, empty and unavailable states, in place of the threads.
+    @ViewBuilder private var placeholder: some View {
+        if error == nil {
+            if !loaded {
+                ProgressView()
+            } else if signInRequired {
+                ContentUnavailableView {
+                    Label("Sign in again to use threads", systemImage: "person.badge.key")
+                } description: {
+                    Text("Your session is from an earlier version of Luft.")
+                } actions: {
+                    if let server = client.view.active?.server {
+                        Button("Sign In Again") { Task { await client.signIn(server: server, provider: "tuist") } }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(client.signingIn)
+                    }
+                }
+            } else if !available {
+                ContentUnavailableView(
+                    "Threads aren't available yet",
+                    systemImage: "bubble.left.and.bubble.right",
+                    description: Text("Threads aren't enabled for this account or server.")
+                )
+            } else if visible.isEmpty, nextCursor == nil {
+                if showingArchived {
+                    ContentUnavailableView(
+                        "All clear, nothing archived",
+                        systemImage: "archivebox",
+                        description: Text("Archived threads will live here. You can come back to them anytime.")
+                    )
+                } else {
+                    ContentUnavailableView {
+                        Label("Big things start here", systemImage: "bubble.left.and.bubble.right")
+                    } description: {
+                        Text("Ask a question, explore an idea, or solve a problem with Tuist.")
+                    } actions: {
+                        Button("Start conversation") { startConversation() }.prominentGlassButtonStyle()
+                    }
+                }
+            }
         }
     }
 
@@ -316,76 +467,138 @@ struct ThreadsView: View {
     }
 
     #if os(iOS)
-        private func sidebarLink(_ title: LocalizedStringKey, systemImage: String, to route: WorkspaceRoute) -> some View {
-            Button { open(route) } label: {
-                Label(title, systemImage: systemImage).foregroundStyle(Noora.labelPrimary)
+        @ViewBuilder private var searchRows: some View {
+            if let searchError {
+                Text(verbatim: searchError).foregroundStyle(.secondary)
+                Button("Try again") { Task { await search() } }
+            } else if let searchResults {
+                if searchResults.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                } else {
+                    ForEach(searchResults, id: \.url) { item in
+                        // Keep the query and results so Back restores the search context.
+                        Button {
+                            if item.id == "new_conversation" {
+                                client.startConversation()
+                            } else {
+                                Task { await client.perform("navigate", ["url": item.url]) }
+                            }
+                        } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(verbatim: item.title ?? String(localized: "Untitled"))
+                                        .foregroundStyle(.primary)
+                                    Text(item.kindLabel).font(.caption).foregroundStyle(.secondary)
+                                }
+                            } icon: { Image(systemName: item.icon) }
+                        }
+                        .badge(item.unread ?? 0)
+                    }
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
             }
-            .sidebarRow(selected: route == .list(client.view.navigation.tab))
         }
 
-        /// Profile and New conversation float under the sidebar, as in Claude.
-        private var sidebarBar: some View {
-            HStack {
-                Button { open(.list(.profile)) } label: {
-                    Text(verbatim: String((client.view.active?.handle ?? client.view.active?.email ?? "?").prefix(1)).uppercased())
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(Noora.labelPrimary)
-                        .frame(width: 52, height: 52)
-                        .interactiveGlass(in: Circle())
+        private func search() async {
+            let query = query
+            searchResults = nil
+            searchError = nil
+            guard !emptyDrawerSearch else { return }
+            do {
+                let results = try await client.searchWorkspace(query)
+                guard !Task.isCancelled, searchPresented.wrappedValue, query == self.query else { return }
+                searchResults = results
+            } catch {
+                guard !Task.isCancelled, searchPresented.wrappedValue, query == self.query else { return }
+                searchError = error.localizedDescription
+            }
+        }
+
+        private func sidebarLink(_ title: LocalizedStringKey, systemImage: String, to route: WorkspaceRoute) -> some View {
+            let selected = drawerSettings != nil && route == .list(client.view.navigation.tab)
+            return Button { open(route) } label: {
+                Label(title, systemImage: systemImage)
+            }
+            .listRowBackground(selected ? Color.primary.opacity(0.08) : Color.clear)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .tag(route)
+        }
+
+        private var threadsHeader: some View {
+            let layout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading))
+                : AnyLayout(HStackLayout())
+            return layout {
+                Text("Threads")
+                if !dynamicTypeSize.isAccessibilitySize {
+                    Spacer()
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Profile")
-                Spacer()
                 if available {
-                    Button { startConversation() } label: {
-                        Label("New conversation", systemImage: "plus")
-                            .labelStyle(SidebarLabelStyle(iconOnly: dynamicTypeSize.isAccessibilitySize))
-                            .font(.body.weight(.medium))
-                            .padding(.horizontal, 8)
-                            .frame(height: 40)
-                    }
-                    .prominentGlassButtonStyle()
-                    .buttonBorderShape(.capsule)
-                    .keyboardShortcut("n", modifiers: .command)
+                    archivePicker
                 }
             }
-            .padding(.horizontal)
-            .padding(.vertical, 8)
-            // Threads scroll under the bar, so it hides them like Claude's does.
-            .background(Noora.backgroundPrimary)
-            .overlay(alignment: .top) { Divider() }
         }
+
     #endif
 
-    private var archivePicker: some View {
-        Picker("Threads", selection: $showingArchived) {
-            Text("Active").tag(false)
-            Text("Archived").tag(true)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+    @ViewBuilder private var archivePicker: some View {
+        #if os(iOS)
+            Menu {
+                Picker("Threads", selection: $showingArchived) {
+                    Text("Active").tag(false)
+                    Text("Archived").tag(true)
+                }
+            } label: {
+                Label(showingArchived ? "Archived" : "Active", systemImage: "line.3.horizontal.decrease")
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+            }
+            .accessibilityLabel("Filter threads")
+            .accessibilityValue(showingArchived ? Text("Archived") : Text("Active"))
+            .accessibilityIdentifier("thread-filter")
+        #else
+            Menu {
+                Picker("Show threads", selection: $showingArchived) {
+                    Text("Unarchived").tag(false)
+                    Text("Archived").tag(true)
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label("Filter threads", systemImage: "line.3.horizontal.decrease")
+            }
+            .help(showingArchived ? Text("Showing archived threads") : Text("Showing unarchived threads"))
+            .accessibilityLabel("Filter threads")
+            .accessibilityValue(showingArchived ? Text("Archived") : Text("Unarchived"))
+            .accessibilityIdentifier("thread-filter")
+        #endif
     }
 
     private var visible: [AppThread] {
         threads.filter { ($0.section == "archived") == showingArchived }
     }
 
-    @ViewBuilder private func section(_ title: LocalizedStringKey, _ values: [AppThread]) -> some View {
+    @ViewBuilder private func section(_ title: LocalizedStringKey, _ values: [AppThread], first: Bool) -> some View {
         if !values.isEmpty {
             #if os(iOS)
-                // A small label row, as in Claude's sidebar: plain list sections add tall headers and gaps.
-                Text(title)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Noora.labelSecondary)
-                    .accessibilityAddTraits(.isHeader)
-                    .listRowInsets(EdgeInsets(top: 16, leading: 16, bottom: 4, trailing: 16))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                ForEach(values) { thread in
-                    snoozable(thread) {
-                        Button { open(.thread(thread.id)) } label: { row(thread) }
-                            .sidebarRow(selected: client.view.navigation.tab == .threads
-                                && client.view.navigation.thread_id == thread.id)
+                Section {
+                    ForEach(values) { thread in
+                        snoozable(thread) {
+                            let selected = drawerSettings != nil && client.view.navigation.thread_id == thread.id
+                            Button { open(.thread(thread.id)) } label: { row(thread) }
+                                .listRowBackground(selected ? Color.primary.opacity(0.08) : Color.clear)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                                .tag(WorkspaceRoute.thread(thread.id))
+                        }
+                    }
+                } header: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if first {
+                            threadsHeader
+                        }
+                        Text(title).font(.caption).fontWeight(.regular)
                     }
                 }
             #else
@@ -464,30 +677,42 @@ struct ThreadsView: View {
     private func row(_ thread: AppThread) -> some View {
         let detail = [thread.repository, thread.snooze?.label ?? statusLabel(thread.state)]
             .compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
-        return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: thread.section == "archived" ? "archivebox"
-                : thread.section == "snoozed" ? "moon.zzz"
-                : thread.section == "in_progress" ? "circle.dotted" : "bubble.left")
-                .foregroundStyle(thread.section == "in_progress" ? Noora.primary : Noora.labelSecondary)
-                .frame(width: iconWidth)
+        return HStack(alignment: .center, spacing: 12) {
+            Group {
+                if thread.working, thread.section == "in_progress" {
+                    WorkingIndicator()
+                        .frame(width: iconWidth, height: 22)
+                } else {
+                    Image(systemName: thread.section == "archived" ? "archivebox"
+                        : thread.section == "snoozed" ? "moon.zzz" : "bubble.left")
+                    #if os(iOS)
+                        .foregroundStyle(.secondary)
+                    #endif
+                        .frame(width: iconWidth)
+                }
+            }
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: thread.title ?? thread.goal ?? "").font(.body.weight(.medium))
-                    // One line per chat in the iPhone's sidebar, as in Claude's.
-                    // Titles wrap at accessibility sizes instead of hiding behind an ellipsis.
-                    #if os(iOS)
+                // Titles wrap at accessibility sizes instead of hiding behind an ellipsis.
+                #if os(iOS)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
-                    #else
+                #else
                     .lineLimit(2)
-                    #endif
-                    .foregroundStyle(Noora.labelPrimary)
+                #endif
+                #if os(iOS)
+                .foregroundStyle(.primary)
+                #endif
                 if !detail.isEmpty {
-                    Text(verbatim: detail).font(.caption).foregroundStyle(Noora.labelSecondary)
+                    Text(verbatim: detail).font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         }
-        // The Mac's rows breathe like Mail's; the iPhone's sidebar stays dense like Claude's.
+        // The Mac's middle column leaves more room for conversation previews.
         #if os(macOS)
-        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         #else
         .padding(.vertical, 2)
         #endif
@@ -499,14 +724,20 @@ struct ThreadsView: View {
         case "running": String(localized: "Running")
         case "completed": String(localized: "Ready to review")
         case "failed": String(localized: "Needs attention")
+        case "workspace_unavailable": String(localized: "Workspace unavailable")
+        case "resuming_workspace": String(localized: "Resuming workspace")
         case "outcome_unknown": String(localized: "Outcome unknown")
         default: nil
         }
     }
 
-    private func reload() async { await inbox.reload(client) }
+    private func reload() async {
+        await inbox.reload(client)
+    }
 
-    private func loadMore() async { await inbox.loadMore(client) }
+    private func loadMore() async {
+        await inbox.loadMore(client)
+    }
 }
 
 /// What restarts the inbox's loading and following: another profile, the app coming to the
@@ -545,7 +776,9 @@ final class ThreadInbox {
         let task = Task { await fetch(client, operation: "threads", cursor: cursor, announce: announce) }
         loading = task
         await task.value
-        if loading == task { loading = nil }
+        if loading == task {
+            loading = nil
+        }
     }
 
     func fetch(_ client: AppClient, operation: String, cursor: String?, announce: Bool = true) async {
@@ -562,7 +795,9 @@ final class ThreadInbox {
             signInRequired = page.reason == "sign_in_required"
             error = nil
             // An inbox never loaded on this device isn't empty, only unknown yet.
-            if page.freshness?.state != "never_loaded" { loaded = true }
+            if page.freshness?.state != "never_loaded" {
+                loaded = true
+            }
             // Only what the server just said: a cached inbox can show threads that finished since.
             if announce, operation == "threads", page.freshness?.state == "live",
                page.threads.contains(where: { $0.section == "in_progress" })

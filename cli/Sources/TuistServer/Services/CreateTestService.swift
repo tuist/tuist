@@ -532,6 +532,7 @@ import TuistHTTP
                     )
                 },
                 partial: coverage.partial,
+                paths: coverage.paths.isEmpty ? nil : coverage.paths,
                 platform: coverage.platform,
                 storage_key: coverage.storageKey,
                 tool: coverage.tool,

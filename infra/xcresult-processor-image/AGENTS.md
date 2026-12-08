@@ -26,6 +26,7 @@ waiting on it.
 | `/opt/tuist/release/` | Server release, installed at boot by `fetch-release.sh` |
 | `/opt/tuist/inject-env.sh` | Reads the kubelet env mount into `/etc/tuist.env` at boot |
 | `/opt/tuist/fetch-release.sh` | Downloads and installs the pinned server release |
+| `/opt/tuist/tailscale/<version>/` | Tailscale releases the image carries; `default` names the one it boots |
 | `/etc/tuist.env` | Runtime configuration imported from the Pod's read-only env share |
 | `/Library/LaunchDaemons/dev.tuist.xcresult-processor.plist` | Boots `tuist start` |
 | `/var/log/xcresult-processor/{stdout,stderr}.log` | Captured output |
@@ -133,6 +134,27 @@ bundles, `TUIST_DEPLOY_ENV` or legacy mode flags.
 client secret, not an expiring pre-auth key. `TAILSCALE_HOSTNAME` comes from
 the Pod name and `TAILSCALE_TAGS` from `macosFleet.tailscale.tags`; tags are
 required with an OAuth credential. Preserve the join properties below.
+
+Tailscale is built from upstream source at the releases the Packer
+variables `tailscale_default_version` and `tailscale_next_version` pin, not
+taken from Homebrew, which installs whatever is newest on build day.
+`TAILSCALE_VERSION` (`xcresultProcessor.tailscale.version`) makes
+`tailscale-up.sh` switch the VM's daemon to another carried release before it
+joins; the stdout log's `tailscale-up: running Tailscale <version>` line says
+which one booted. Roll it per environment and back by that value, or, without
+a deploy, by the `TAILSCALE_VERSION_OVERRIDE` ConfigMap, which wins over it
+and which no chart renders, so a deploy keeps it:
+
+```bash
+kubectl -n <ns> create configmap tuist-tuist-xcresult-processor-tailscale \
+  --from-literal=version=1.104.7 --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n <ns> rollout restart deploy/tuist-tuist-xcresult-processor
+```
+
+Deleting the ConfigMap and restarting returns to the chart's value. An image
+built before the override ignores it. Change the
+default only to a release every environment already runs, since a new image
+reaches every environment through the release cascade.
 
 ## Boot chain and how it fails silently
 

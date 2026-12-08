@@ -311,7 +311,14 @@ defmodule Tuist.Docs.Sidebar do
                 label: "Generated Xcode project",
                 slug: "/en/guides/features/selective-testing/generated-xcode-project",
                 icon: "brand_apple"
-              }
+              },
+              %Item{
+                label: "Elixir",
+                slug: "/en/guides/features/selective-testing/elixir",
+                icon: "brand_elixir"
+              },
+              %Item{label: "Gradle", slug: "/en/guides/features/selective-testing/gradle", icon: "brand_gradle"},
+              %Item{label: "Rust", slug: "/en/guides/features/selective-testing/rust", icon: "brand_rust"}
             ]
           },
           %Item{
@@ -480,7 +487,8 @@ defmodule Tuist.Docs.Sidebar do
             slug: "/en/guides/features/sandboxes",
             items: [
               %Item{label: "Amp", slug: "/en/guides/features/sandboxes/amp"},
-              %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude"}
+              %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude"},
+              %Item{label: "Vercel AI SDK", slug: "/en/guides/features/sandboxes/ai-sdk"}
             ]
           }
         ]
@@ -680,6 +688,7 @@ defmodule Tuist.Docs.Sidebar do
               }
             ]
           },
+          %Item{label: "Amp", slug: "/en/guides/integrations/amp"},
           %Item{label: "Grafana", slug: "/en/guides/integrations/grafana"},
           %Item{label: "Slack", slug: "/en/guides/integrations/slack"},
           %Item{label: "Webhooks", slug: "/en/guides/integrations/webhooks"},

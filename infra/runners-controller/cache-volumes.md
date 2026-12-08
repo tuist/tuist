@@ -122,6 +122,18 @@ It never reformats or resizes an existing image; growing one is an operator
 step ("Changing the cache size"). A dedicated block device with
 XFS is also supported with automatic provisioning disabled.
 
+Kata runner hosts collect unused container images at 77% host-filesystem usage,
+targeting 74%, before the disk guard stops admission at 80% (cleared at 75%).
+Images are at most about 2% of `/data`, and the cache image, Kata pool and
+sandbox data alone keep these hosts at 55-75%. A lower threshold cannot reach
+its target, so every pass deletes every idle runner image, as 70/65 did on
+every host above 70% after its 2026-12-01 rollout.
+The 24-hour image age limit alone is insufficient after kubelet restarts, which
+reset its in-memory last-use times. Kura cache hosts retain the default image-GC
+thresholds. This policy does not shrink the preallocated cache or delete active
+containers or sandboxes. Deploying the provider change uses the existing drained
+kubelet-config rollout; a live diagnostic session does not apply it.
+
 Managed production sets `cacheVolumes.provisioning.enabled=true`. A privileged
 init container runs this same script in the host mount namespace before the
 agent starts, covering both current and replacement hosts. It requires the XFS
@@ -135,9 +147,15 @@ the host cannot advertise volume readiness. Each reconcile also labels the Node
 `tuist.dev/cache-volume-<scope prefix>` for every lineage with an installed
 master and removes the labels of evicted ones. Disabling provisioning never deletes
 the backing file or unmounts existing storage. Runner scheduling prefers ready
-hosts but does not require them; jobs on other hosts fall back to ordinary
-directories. If unprovisioned hosts have accumulated pod directories, drain those
-pods and remove only their confirmed-unused directories before retrying setup.
+hosts but does not require them. The agent creates `pods/` only after it has
+verified the dedicated filesystem, and runner Pods mount it as `Directory`, so on
+a host whose agent is not up yet they wait in volume setup instead of starting.
+Kubelet used to create `pods/` itself (`DirectoryOrCreate`): on a freshly
+installed host the warm runner Pods scheduled before provisioning, created it on
+the host disk, and the init container then refused the nonempty root on every
+retry. Hosts that accumulated pod directories that way before this change still
+need the manual step: drain those pods and remove only their confirmed-unused
+directories before retrying setup.
 
 ### Changing the cache size
 
@@ -530,6 +548,40 @@ is still open there. A job that does not fit loses the preference and is still
 dispatched as usual. The `prefetch` results and subsequent `attach{source="local"}` observations
 should determine whether its bounded extra bandwidth earns enough later hits.
 
+**macOS warm-spare placement.**
+
+Queued jobs supply `preferred_nodes` in scaling signals. When no queued
+candidates exist, `recent_preferred_nodes` predicts the next job instead:
+up to five distinct `(account, repository, workflow, job)` identities among the
+fleet's newest 100 claimed, running or completed jobs enqueued in the last
+24 hours. Skipped and cancelled jobs are excluded. Each server replica caches
+those identities for one minute; current holder labels, volume predictions and
+cache-room accounting still go through `VolumeAffinities.preferred_nodes/3`.
+The recent list is never computed alongside queued placement, so the two lists
+cannot independently spend the same host's remaining cache room.
+
+New warm runner Pods use this list as a soft preference, with no preference
+beyond the entries that fit. Host reservations use it only after the existing
+eligibility, convergence, sandbox reclaim and golden-image priorities. A warm
+spare still cannot wait out a running job or retire a same-size sibling's
+warm runner. Neither runner counts nor dispatch wait times change. Missing
+signals or an older server preserve the previous placement behavior.
+
+The controller's `reserving node to fit a starved runner` log records whether
+the reservation is queued-job-backed, signal availability, queued/recent holder
+sets, and every considered host's exclusion reason, immediate-clearance status,
+occupants to wait for, sandbox excess CPU, golden image, holder membership and
+sandbox-session status. These are the selection-time alternatives, emitted on
+the reservation attempt rather than on every polling tick. A no-eligible-host
+snapshot is available at verbosity 1.
+
+This improves the chance that a spare is already on a holder before demand
+arrives; it does not promise that every future job starts warm. Other accounts
+can use the pool, caches can be evicted, and a recent job need not predict the
+next one. After rollout, correlate reservation logs with the resulting Pod's
+node and cache-volume uses; compare build and shard jobs separately, alongside
+queue latency. A build-only cohort cannot establish a shard hit-rate improvement.
+
 Publishing a generation supersedes every other host's replica of that volume.
 When maintenance finds a superseded replica last used (cloned, restored or
 published) within the last 24 hours, it restores the new HEAD in the background
@@ -719,8 +771,9 @@ only for its default `2vcpu-8gb` pool, using a bounded 200 GB host store with th
 probe fails if authorization or a profile opt-out prevents mounting. Do not
 bypass that failure.
 
-The normal production cascade runs native and actual job-container Linux probes,
-then three separate jobs on that canary pool: cold (which also builds the changed
+The normal production cascade runs native and actual job-container Linux probes
+and, beside them (they only read the Docker cache), three separate jobs on that
+canary pool: cold (which also builds the changed
 source within the job), same-size write, and final reuse. Each job checks both the embedded Docker driver
 and a stable-key docker-container builder, sequentially in one snapshot to avoid
 their seed jobs overwriting each other's state. An experiment key is unique to

@@ -3,10 +3,14 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
   The daily PostgreSQL retention of coverage and of the Git history it is
   measured against (the ClickHouse tables expire by time-to-live): drops the
   commits' coverage past its retention (`Tuist.Tests.Coverage.Commits.prune/1`),
+  the impact runs past theirs (`Tuist.TestImpactAnalysis.Storage.prune/1`),
   the records of ClickHouse inserts no write waits for (`Tuist.ClickHouse.Inserts.prune/0`)
   and each repository's commits past its history window
-  (`Tuist.GitHistory.prune/2`). It then queues the file-change writes that
-  were lost (`Tuist.GitHistory.FileChanges.enqueue_unwritten/0`).
+  (`Tuist.GitHistory.prune/2`). It then deletes the Git file changes that
+  expired and the staged uploads past their retention
+  (`Tuist.GitHistory.FileChanges.delete_expired/0`) and queues the
+  file-change writes that were lost
+  (`Tuist.GitHistory.FileChanges.enqueue_unwritten/0`).
 
   The window is a project setting while the graph belongs to a repository,
   which any project of the repository's account can report runs against. A
@@ -24,6 +28,7 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
   alias Tuist.GitHistory.Repository
   alias Tuist.Projects.Project
   alias Tuist.Repo
+  alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests.Coverage.Commits
 
   require Logger
@@ -31,6 +36,7 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
   @impl Oban.Worker
   def perform(_job) do
     coverage_commits = Commits.prune()
+    impact_runs = Storage.prune()
     Inserts.prune()
     default_window = GitHistory.settings(nil).window_days
 
@@ -42,7 +48,12 @@ defmodule Tuist.Tests.Coverage.Workers.RetentionWorker do
         total + count
       end)
 
-    Logger.info("Coverage retention dropped #{coverage_commits} coverage commits and #{git_commits} Git commits")
+    Logger.info(
+      "Coverage retention dropped #{coverage_commits} coverage commits, #{impact_runs} impact runs and #{git_commits} Git commits"
+    )
+
+    file_changes = FileChanges.delete_expired()
+    Logger.info("Coverage retention deleted #{file_changes} expired Git file changes")
 
     # After the pruning, which may drop the detached refs some commits sat on.
     FileChanges.enqueue_unwritten()

@@ -745,14 +745,14 @@ defmodule TuistWeb.IntegrationsLive do
           id={@actions_id}
           label={dgettext("dashboard_integrations", "Manage")}
         >
-          <.dropdown_item
+          <.menu_item
             label={dgettext("dashboard_integrations", "Remove connection")}
             value="remove"
             phx-click="delete-connection"
             phx-value-connection_id={@connection.id}
           >
-            <:left_icon><.trash /></:left_icon>
-          </.dropdown_item>
+            <:icon><.trash /></:icon>
+          </.menu_item>
         </.inline_dropdown>
       </div>
     </.card_section>
@@ -1093,7 +1093,7 @@ defmodule TuistWeb.IntegrationsLive do
             {attrs}
           />
         </:trigger>
-        <.line_divider />
+        <.content_divider />
         <div data-part="add-bitrise-pool">
           <.alert :if={@error} status="error" type="secondary" size="small" title={@error} />
           <.bitrise_pool_fields pools={@pools} profile_labels={@profile_labels} />

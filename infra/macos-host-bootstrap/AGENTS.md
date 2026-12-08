@@ -58,6 +58,58 @@ the pre-versioned `/usr/local/lib/tart.app`.
   in [`tart-kubelet/AGENTS.md`](../tart-kubelet/AGENTS.md). Read it before
   adding a release.
 
+## Host SSH for orbs
+
+`installHostSSH` (`host_ssh.go`) runs last on both paths. With
+`HostSSHCAPublicKey` set it creates the hidden, non-admin `tuist-diag` user, a
+NOPASSWD sudo allowlist of read-only inspection, the CA and a principals file
+holding only `diag@<NodeName>`, and an `sshd_config.d` drop-in. Unset, it
+removes all but the account.
+
+- sshd is spawned per connection, so the drop-in must pass `sshd -t` and
+  `sshd -T` must show both directives. Any failure removes the drop-in, CA and
+  principals file: no certificate login, never a half-configured sshd. The
+  error names the effective values and the `Include`/`Match` lines that
+  decided them. The step is best-effort: both paths log the error (`host ssh
+  not installed` in the operator's log) and carry on, because diagnostic
+  access must never fail a bootstrap or a tart-kubelet roll. A failed host
+  retries on the next HostConfigHash change. The drop-in's one `Match` block
+  is tuist-diag's (no `authorized_keys`, no forwarding) and ends with `Match
+  all`; the install fails if the admin's `sshd -T` changes, so the stock
+  config after the `Include` keeps applying to everyone else.
+- Nothing of tuist-diag's outlives the grant: its home is root's and
+  recreated empty, cron and at deny it where `/private/var/at` lets a root
+  SSH shell write (the rack hosts refuse it, and the install carries on), and
+  `dev.tuist.diag-guard` reloads the
+  `com.apple/tuist.diag` pf anchor (`block ... user 480`) and boots out its
+  launchd domain and kills its processes unless one of them has a root
+  `sshd-session` parent younger than `hostSSHMaxSessionSeconds`. pf's `user`
+  matches TCP and UDP only, so ICMP is not blocked. Any failing step removes
+  certificate login (an EXIT trap) and leaves the rest of the roll alone. `dev.tuist.host-auth-log` streams sshd's
+  own unified log lines to `/var/log/tuist-host-auth.log`, where tuist-diag's
+  sudo also logs (the stock sudoers sets `!log_allowed`), and the log shipper
+  sends it.
+- Sudo entries are full paths. Only commands that can neither run another
+  command nor write (du, ls, lsof) take arbitrary arguments; tmutil, diskutil
+  and tart are pinned to exact arguments. Never add a content reader (`cat`,
+  editors, shells) as root: the host holds kubelet and Tailscale credentials.
+- The CA key is fleet config and hashed; the principal comes from `NodeName`
+  and the tart user from `SSHUser`, both per-host.
+- The operator tier's `tuist-ops-diag` (UID 481, principal `ops@<NodeName>`)
+  shares the drop-in's `Match` block, the guard and the auth log. Its pf rule
+  blocks only private, link-local and multicast destinations and loopback, so
+  it reaches the public internet. Its one extra sudo command is
+  `/usr/local/libexec/tuist-diag-vm` (`hostSSHVMWrapperBody`), which checks
+  every argument because sudoers cannot: it touches only `diag-*` VMs, starts
+  one only from a local `tuist-golden-*` base, within `HostCPU`/`HostMemoryMB`,
+  with at least 20% free disk (rack hosts sit between 15% and 30%) and while no other VM runs, and shares only the
+  operator's scratch directory and an empty `env`. Never give it a `tart`
+  subcommand that pulls, pushes, resizes or shares another path. It records its
+  VMs in `/private/var/db/tuist-diag-vm`, and the guard runs its `cleanup` once
+  no operator session is left. Its `powermode automatic|low|high` sets the
+  host's energy mode without a drain, records the mode it found there first,
+  and `cleanup` puts that mode back, so a session's change never outlives it.
+
 ## OS installer session
 
 In-place `softwareupdate --install` runs through `launchctl asuser` in the

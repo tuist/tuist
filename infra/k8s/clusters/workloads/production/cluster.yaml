@@ -78,6 +78,12 @@ spec:
       # does.
       - name: statefulRaidLevel
         value: 1
+      # Encryption at rest for Secrets: off -> identity-first ->
+      # secretbox-first, one completed control-plane roll per step, and the
+      # same way back. Never remove this entry; see "Encryption at rest" in
+      # infra/k8s/clusters/README.md.
+      - name: etcdEncryptionAtRest
+        value: "off"
       # Insert InternalIP so the apiserver can reach kubelets on nodes with no
       # ExternalIP and an unresolvable Hostname (the Scaleway Elastic Metal kura
       # node + the macOS-PN fleet) for `kubectl logs`/`exec`. Flipping this
@@ -88,6 +94,15 @@ spec:
       # canary and staging. New control-plane kubelets bootstrap through the
       # load-balanced endpoint until their local endpoint is available.
       - name: disableControlPlaneKubeletLocalMode
+        value: true
+      # CI deployers authenticate with GitHub OIDC (infra/k8s/ci-deployers.md),
+      # only from main. Rolls the control plane when set or changed. The CI
+      # deployer RBAC is already applied here (ci-deployers-apply.yml).
+      - name: githubActionsOIDCAudience
+        value: tuist-k8s-production
+      - name: githubActionsOIDCEnvironments
+        value: [server-k8s-production]
+      - name: githubActionsOIDCRequireMain
         value: true
     workers:
       machineDeployments:
@@ -154,9 +169,17 @@ spec:
         # need additional capacity while Pulse remains online. Keep server
         # surge and single-node-failure headroom when sizing this pool; retire
         # migration capacity only after checking the final workload placement.
+        # Nodes nine and ten hold the server at its HPA maximum of 7 replicas
+        # (1 CPU each) plus a rollout's surge pod, and still leave room to
+        # lose one node. Each server replica needs its own node (required
+        # anti-affinity), so keep this count above the server's maxReplicas.
+        # A 1.5 CPU server request did not fit this pool during rollouts
+        # (2026-12-03); add nodes before raising it.
+        # 11 nodes since 2026-12-06: with 10, the server rollout's surge pod
+        # found no node with a free CPU and anti-affinity room.
         - class: hcloud-worker
           name: md-0
-          replicas: 8
+          replicas: 11
           failureDomain: fsn1
           rollout:
             strategy:

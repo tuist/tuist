@@ -442,17 +442,21 @@ defmodule AtlasWeb.SalesLive do
     do: gettext("Across %{count} open invoices, %{overdue} overdue", count: count, overdue: overdue)
 
   defp mrr_tooltip_description(_snapshot) do
-    gettext("Normalizes each renewable customer contract by term length to estimate monthly recurring revenue in EUR.")
+    gettext(
+      "Normalizes each renewable customer contract by term length and adds the Pro plan usage paid in the last 30 days to estimate monthly recurring revenue in EUR."
+    )
   end
 
   defp arr_tooltip_description(%{published_on: %Date{} = published_on}) do
     gettext(
-      "Annualizes the MRR equivalent and assumes those renewable customer contracts renew. USD-denominated contracts are converted to EUR using the latest ECB reference published on %{date}.",
+      "Annualizes the MRR equivalent and assumes those renewable customer contracts renew and Pro plan usage holds. USD amounts are converted to EUR using the latest ECB reference published on %{date}.",
       date: format_date(published_on)
     )
   end
 
   defp arr_tooltip_description(_snapshot) do
-    gettext("Annualizes the MRR equivalent and assumes those renewable customer contracts renew.")
+    gettext(
+      "Annualizes the MRR equivalent and assumes those renewable customer contracts renew and Pro plan usage holds."
+    )
   end
 end

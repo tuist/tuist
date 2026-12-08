@@ -1,19 +1,67 @@
 use crate::{Host, MobileClient};
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
 static CLIENT: OnceLock<Mutex<MobileClient>> = OnceLock::new();
-const FAILURE: &str = r#"{"view":{"profiles":[],"active_profile_id":null,"generation":0,"navigation":{"tab":"threads","thread_id":null,"path":"/threads","revision":0}},"data":null,"error":"Native bridge failed"}"#;
+/// What the ABI answers when it cannot run an operation at all. Edges decode
+/// `view` before they read `error`, so this must stay the envelope a new client
+/// answers with; `failure_matches_a_new_clients_envelope` checks that.
+pub(crate) const FAILURE: &str = r#"{"view":{"profiles":[],"accounts":[],"active_profile_id":null,"generation":0,"navigation":{"tab":"home","thread_id":null,"lounge_id":null,"dm_id":null,"compose":null,"snooze":false,"connect_github":false,"path":"/home","revision":0}},"data":null,"error":"Native bridge failed"}"#;
 
 fn serialized(input: &str, host: &mut dyn Host) -> String {
-    match CLIENT
-        .get_or_init(|| Mutex::new(MobileClient::new()))
-        .lock()
-    {
-        Ok(mut client) => client.call(input, host),
-        Err(_) => FAILURE.into(),
+    dispatch(
+        CLIENT.get_or_init(|| Mutex::new(MobileClient::new())),
+        input,
+        host,
+    )
+}
+
+/// Locks the client, recovering from a panic in an earlier operation.
+///
+/// A panic while the lock is held poisons it, and every later call would then
+/// answer `FAILURE` until the app relaunches. The state that panic interrupted
+/// cannot be trusted, so recovery starts from a new client: it loads the vault
+/// from the host again on its next call, and reads prepared before the panic
+/// are refused when they return, by their generation and profile checks.
+fn locked(client: &Mutex<MobileClient>) -> MutexGuard<'_, MobileClient> {
+    client.lock().unwrap_or_else(|poisoned| {
+        let mut guard = poisoned.into_inner();
+        *guard = MobileClient::new();
+        client.clear_poison();
+        guard
+    })
+}
+
+pub(crate) fn dispatch(client: &Mutex<MobileClient>, input: &str, host: &mut dyn Host) -> String {
+    let batch = locked(client).prepare_prefetch(input, host);
+    if let Some(batch) = batch {
+        let batch = match batch {
+            Ok(batch) => batch,
+            Err(error) => return locked(client).read_error(error),
+        };
+        let warmed = batch.job.run(|_, request| {
+            let read =
+                locked(client).prefetch_read(request, batch.generation, batch.revision, host);
+            let Some(Ok(read)) = read else { return false };
+            let result = read.execute(host);
+            let available = result.is_ok();
+            locked(client).apply_read(read, result, host).is_ok() && available
+        });
+        return locked(client).prefetch_response(warmed);
     }
+    let read = {
+        let mut client = locked(client);
+        match client.prepare_read(input, host) {
+            Some(Ok(read)) => read,
+            Some(Err(error)) => return client.read_error(error),
+            None => return client.call(input, host),
+        }
+    };
+    // Only immutable, authenticated GETs leave the lock. Session changes and
+    // store writes are checked/serialized again when their responses arrive.
+    let result = read.execute(host);
+    locked(client).finish_read(read, result, host)
 }
 
 type Callback = unsafe extern "C" fn(*const c_char, *mut c_void) -> *mut c_char;

@@ -24,7 +24,7 @@ spec:
       annotations:
         {{- if .Values.metrics.enabled }}
         prometheus.io/scrape: "true"
-        prometheus.io/port: {{ .Values.port | quote }}
+        prometheus.io/port: {{ .Values.metrics.port | quote }}
         prometheus.io/path: {{ .Values.metrics.path | quote }}
         {{- end }}
         {{- with .Values.podAnnotations }}
@@ -47,6 +47,10 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.port }}
+            {{- if .Values.metrics.enabled }}
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+            {{- end }}
           env:
             - name: PHX_HOST
               value: {{ required "host is required" .Values.host | quote }}
@@ -62,8 +66,16 @@ spec:
                 secretKeyRef:
                   name: {{ include "symptoms.pgClusterName" . }}-app
                   key: uri
+            {{- if .Values.metrics.enabled }}
+            - name: SYMPTOMS_METRICS_PORT
+              value: {{ .Values.metrics.port | quote }}
+            {{- end }}
             - name: SYMPTOMS_ENVIRONMENT
               value: {{ $environment | quote }}
+            - name: SYMPTOMS_SERVER_NAMESPACE
+              value: {{ required "tuist.namespace is required" .Values.tuist.namespace | quote }}
+            - name: SYMPTOMS_SERVER_SERVICE_ACCOUNT
+              value: {{ required "tuist.serviceAccount is required" .Values.tuist.serviceAccount | quote }}
             - name: SYMPTOMS_PAGING_ENABLED
               value: {{ .Values.decision.pagingEnabled | ternary "true" "false" | quote }}
             {{- with .Values.decision.linkBaseUrl }}
@@ -74,14 +86,32 @@ spec:
               value: {{ .Values.pulse.url | quote }}
             - name: SYMPTOMS_PULSE_USER
               value: {{ .Values.pulse.username | quote }}
-            - name: SYMPTOMS_PULSE_WRITE_USER
-              value: {{ .Values.pulse.writeUsername | quote }}
             - name: SYMPTOMS_STATE_URL
               value: {{ required "tuist.url is required" .Values.tuist.url | quote }}
             - name: SYMPTOMS_STATE_TOKEN_PATH
               value: /var/run/secrets/tuist-symptoms-state/token
             - name: SYMPTOMS_PROMETHEUS_URL
-              value: {{ .Values.prometheus.url | quote }}
+              value: {{ printf "%s/v1/prometheus" (trimSuffix "/" .Values.pulse.url) | quote }}
+            - name: SYMPTOMS_PROMETHEUS_USER
+              value: {{ .Values.pulse.username | quote }}
+            {{- if include "symptoms.pulseTLS" . }}
+            # TLS to Pulse (pulse.tls). The hash rolls the pod when the CA
+            # changes; `<fullname>-overrides`, which the chart never renders,
+            # holds the no-deploy revert (SYMPTOMS_PULSE_TLS_OVERRIDE=off).
+            - name: SYMPTOMS_PULSE_CA_CERT_PEM
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "symptoms.fullname" . }}-pulse-ca
+                  key: ca.crt
+            - name: SYMPTOMS_PULSE_CA_SHA256
+              value: {{ include "symptoms.pulseCABundle" . | sha256sum | trunc 16 | quote }}
+            - name: SYMPTOMS_PULSE_TLS_OVERRIDE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "symptoms.fullname" . }}-overrides
+                  key: SYMPTOMS_PULSE_TLS_OVERRIDE
+                  optional: true
+            {{- end }}
           envFrom:
             - secretRef:
                 name: {{ include "symptoms.runtimeSecretName" . }}

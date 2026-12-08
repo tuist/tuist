@@ -4,8 +4,10 @@ import Mockable
 import Path
 import Testing
 
+import TestCoverageAttribution
 @testable import Rosalind
 
+@Suite(.coverageAttribution)
 struct RosalindTests {
     private let fileSystem = FileSystem()
     private let appBundleLoader = MockAppBundleLoading()

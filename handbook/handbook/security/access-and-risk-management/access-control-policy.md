@@ -47,8 +47,7 @@ The following security standards shall govern access to Tuist GmbH networks and 
 - Technical access to Tuist GmbH networks must be formally documented including the standard role or approver,
 grantor, and date
 - Only authorized Tuist GmbH employees and third-parties working off a signed contract or statement of work, with a business need, shall be granted access to the Tuist GmbH production networks and resources
-- Tuist GmbH guests may be granted access to guest networks after registering with office staff without a documented request
-- Remote connections to production systems and networks must be encrypted
+- Remote connections to production systems and networks must be encrypted. People reach internal services over Tailscale and the canary and production clusters through Pomerium, both authenticated with Google Workspace SSO
 
 ## Customer access management
 
@@ -71,7 +70,7 @@ passwords are not shared between multiple personnel. Users with multiple levels 
 given separate accounts for normal system use and for administrative functions wherever feasible. Root, service, and
 administrator accounts may use a password management system to share passwords for business continuity purposes
 only. Administrators shall only use shared administrative accounts as needed. If a password is compromised or suspected
-of compromise the incident should be escalated to the information security team immediately and the password must be
+of compromise the incident should be reported to [incidents@tuist.dev](mailto:incidents@tuist.dev) immediately and the password must be
 changed.
 
 ## User registration and deregistration
@@ -116,10 +115,23 @@ results documented. Quarterly checks are sufficient to enforce a 180-day thresho
 proportionate to the size of the team.
 - Each inactivity check shall record the systems examined, the accounts disabled, the accounts deleted, and any
 documented exceptions.
+- Every member of the `tuist` organization on the Tuist server shall use a `@tuist.dev` email address, so that the
+server's automatic dormancy sweep and Google Workspace offboarding cover them. Bot, test, and contractor accounts on
+other domains are not allowed there. Each quarterly inactivity check shall run the following read-only query against
+the production database and remove any member it returns:
+
+  ```sql
+  SELECT u.id, u.email, r.name AS role, u.last_sign_in_at, u.disabled_at
+  FROM accounts a
+  JOIN roles r ON r.resource_type = 'Organization' AND r.resource_id = a.organization_id
+  JOIN users_roles ur ON ur.role_id = r.id
+  JOIN users u ON u.id = ur.user_id
+  WHERE a.name = 'tuist' AND lower(u.email) NOT LIKE '%@tuist.dev';
+  ```
 
 ## User access provisioning
 
-- New employees and/or contractors are not to be granted access to any Tuist GmbH production systems until after they have completed all HR on-boarding tasks, which may include but is not limited to signed employment agreement, intellectual property agreement, and acknowledgement of Tuist GmbH's information security policy
+- New employees and/or contractors are not to be granted access to any Tuist GmbH production systems until after they have completed all onboarding tasks, which may include but is not limited to signed employment agreement, intellectual property agreement, and acknowledgement of Tuist GmbH's information security policy
 - Access should be restricted to only what is necessary to perform job duties
 - No access may be granted earlier than official employee start date
 - Access requests and rights modifications shall be documented in an access request ticket or email. No permissions shall be granted without approval from the system or data owner or management
@@ -234,11 +246,11 @@ All access to source code shall be based on business need and must be logged for
 
 ## Exceptions
 
-Requests for an exception to this Policy must be submitted to the IT Manager for approval.
+Requests for an exception to this Policy must be submitted to the CTO for approval.
 
 ## Violations & enforcement
 
-Any known violations of this policy should be reported to the IT Manager. Violations of this policy can result in immediate
+Any known violations of this policy should be reported to the CTO. Violations of this policy can result in immediate
 withdrawal or suspension of system and network privileges and/or disciplinary action in accordance with company
 procedures up to and including termination of employment.
 
@@ -251,13 +263,13 @@ The version history of this document can be found in Tuist's [handbook](https://
 ### 1. Access Request Process
 
 #### 1.1 Standard Access Provisioning
-- **Onboarding Completion:** HR sends an email to the IT Service Desk upon completion of the employee onboarding process, generating service tickets for access.
-- **Standard Provisioning:** IT provisions access to company-wide systems based on the employee's role according to the Access Matrix (Appendix B).
+- **Onboarding Completion:** The CEO tells the CTO when a new person's onboarding is complete.
+- **Standard Provisioning:** The CTO provisions access to company-wide systems based on the employee's role according to the Access Matrix (Appendix B).
 
 #### 1.2 GitHub-Based Access Request Process
 - **Request Creation:** For additional access beyond standard role-based access, employees must create an issue in the [access](https://github.com/tuist/access) repository using the provided template.
 - **Required Information:** The request must include:
-  - Requestor information (name, role, department, manager)
+  - Requestor information (name, role, manager)
   - Specific systems or resources requested
   - Type of access needed (read, write, admin, etc.)
   - Business justification
@@ -270,20 +282,20 @@ The version history of this document can be found in Tuist's [handbook](https://
 - **Documentation:** All approvals must be documented directly in the GitHub issue.
 
 #### 1.4 Implementation
-- **Provisioning:** Upon approval, IT will provision the requested access and document the implementation details in the GitHub issue.
+- **Provisioning:** Upon approval, the CTO will provision the requested access and document the implementation details in the GitHub issue.
 - **Notification:** The requestor will be notified via a comment in the GitHub issue when access has been granted.
 - **Issue Closure:** The GitHub issue will be closed only after access has been successfully granted and verified.
 
 ### 2. Access Review and Revocation
 
 #### 2.1 Periodic Reviews
-- **Regular Audits:** IT will conduct periodic reviews of access rights by auditing the GitHub issues repository.
-- **Inactivity Check:** IT will run a quarterly inactivity check across all systems in the Access Matrix, disabling user IDs inactive for 180 days and deleting user IDs inactive for 365 days as required by the Inactive and dormant user IDs section of this policy.
+- **Regular Audits:** The CTO will conduct periodic reviews of access rights by auditing the GitHub issues repository.
+- **Inactivity Check:** The CTO will run a quarterly inactivity check across all systems in the Access Matrix, disabling user IDs inactive for 180 days and deleting user IDs inactive for 365 days as required by the Inactive and dormant user IDs section of this policy.
 - **Documentation:** Results of access reviews and inactivity checks will be documented in separate GitHub issues tagged with "access-review".
 
 #### 2.2 Role Changes and Departures
 - **Role Change Process:** When an employee changes roles, a new GitHub issue must be created to document required access changes.
-- **Departure Process:** When an employee leaves, HR will create a GitHub issue to initiate the access revocation process.
+- **Departure Process:** When an employee leaves, the CEO will create a GitHub issue to initiate the access revocation process.
 - **Timeframe:** All access revocation must be completed within 24 business hours of an employee's departure.
 
 ### 3. Audit Trail

@@ -25,9 +25,9 @@ import (
 //go:embed runtime/*
 var runtimeAssets embed.FS
 
-// BuildRuntime builds at background QoS in a content-addressed directory. Old
-// builds remain available to checkpoints made before a kubelet upgrade.
-func BuildRuntime(ctx context.Context, root string) (string, error) {
+// runtimeDirectory is this build's runtime directory, addressed by the
+// contents of its assets.
+func runtimeDirectory(root string) (string, error) {
 	var content []byte
 	for _, name := range []string{"build.sh", "ResidentControl.swift", "tart.patch"} {
 		data, err := runtimeAssets.ReadFile("runtime/" + name)
@@ -37,8 +37,92 @@ func BuildRuntime(ctx context.Context, root string) (string, error) {
 		content = append(content, data...)
 	}
 	sum := sha256.Sum256(content)
-	directory := filepath.Join(root, fmt.Sprintf("%x", sum[:12]))
-	binary := filepath.Join(directory, "tart.app", "Contents", "MacOS", "tart")
+	return filepath.Join(root, fmt.Sprintf("%x", sum[:12])), nil
+}
+
+func runtimeBinary(directory string) string {
+	return filepath.Join(directory, "tart.app", "Contents", "MacOS", "tart")
+}
+
+// runtimeBuilds maps each runtime directory this process builds in the
+// background to its upgrade channel, so a retried service start waits on the
+// same build instead of starting another.
+var runtimeBuilds sync.Map
+
+// buildRuntime is BuildRuntime, replaced in tests.
+var buildRuntime = BuildRuntime
+
+// StartRuntime returns the runtime a host serves with now. When this build's
+// runtime is not built yet but an earlier one is, it serves with the newest
+// earlier one and builds this one in the background: the channel then gets
+// its binary once built, and closes without one if the build fails. A build
+// takes about 20 minutes at background QoS, and a host serves no sandbox
+// operation before its manager starts, so building first took every host a
+// rollout reached out of service at once. Only a host with no runtime yet
+// builds before it serves. Records keep the runtime they were created with.
+func StartRuntime(ctx context.Context, root string) (string, <-chan string, error) {
+	directory, err := runtimeDirectory(root)
+	if err != nil {
+		return "", nil, err
+	}
+	if _, err := os.Stat(filepath.Join(directory, "ready")); err == nil {
+		return runtimeBinary(directory), nil, nil
+	}
+	previous := newestReadyRuntime(root)
+	if previous == "" {
+		binary, err := buildRuntime(ctx, root)
+		return binary, nil, err
+	}
+	upgrade := make(chan string, 1)
+	if building, ok := runtimeBuilds.LoadOrStore(directory, upgrade); ok {
+		return runtimeBinary(previous), building.(chan string), nil
+	}
+	go func() {
+		defer close(upgrade)
+		binary, err := buildRuntime(context.WithoutCancel(ctx), root)
+		if err != nil {
+			runtimeBuilds.Delete(directory)
+			slog.Error("macOS sandbox runtime build failed; serving with the previous runtime", "error", err, "previous", previous)
+			return
+		}
+		upgrade <- binary
+	}()
+	slog.Info("macOS sandbox runtime builds in the background", "runtime", directory, "serving", previous)
+	return runtimeBinary(previous), upgrade, nil
+}
+
+// newestReadyRuntime is the most recently built runtime directory under
+// root, or "" when there is none.
+func newestReadyRuntime(root string) string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return ""
+	}
+	newest, newestAt := "", time.Time{}
+	for _, entry := range entries {
+		directory := filepath.Join(root, entry.Name())
+		info, err := os.Stat(filepath.Join(directory, "ready"))
+		if err != nil {
+			continue
+		}
+		if _, err := os.Stat(runtimeBinary(directory)); err != nil {
+			continue
+		}
+		if info.ModTime().After(newestAt) {
+			newest, newestAt = directory, info.ModTime()
+		}
+	}
+	return newest
+}
+
+// BuildRuntime builds at background QoS in a content-addressed directory. Old
+// builds remain available to checkpoints made before a kubelet upgrade.
+func BuildRuntime(ctx context.Context, root string) (string, error) {
+	directory, err := runtimeDirectory(root)
+	if err != nil {
+		return "", err
+	}
+	binary := runtimeBinary(directory)
 	if _, err := os.Stat(filepath.Join(directory, "ready")); err == nil {
 		return binary, nil
 	}
@@ -76,6 +160,14 @@ type TartRuntime struct {
 	rootfs atomic.Int64
 	// snapMu orders the renames and deletes of disk snapshot directories.
 	snapMu sync.Mutex
+	// images is held for reading from choosing a cached image to clone until
+	// the clone exists, and for writing while collectImages deletes cached
+	// images, so it never deletes one a clone is about to read.
+	images sync.RWMutex
+	// archivePulls holds the archived images this process pulls, or pulled,
+	// in the background for restores (PrepareRestore).
+	archivePullsMu sync.Mutex
+	archivePulls   map[string]*archivePull
 }
 
 func (t *TartRuntime) client(r *Record) *tart.Client {
@@ -97,6 +189,25 @@ func (t *TartRuntime) options(r *Record) tart.RunOptions {
 	}
 	return tart.RunOptions{Suspendable: true, DetachedLogs: true, SharedDirs: shares}
 }
+
+// sandboxDisplay is every new VM's display: 2560x1600 pixels at a Retina-like
+// density, so the guest offers HiDPI modes (1280x800 points at 2x). Tart's
+// default is 1024x768 at 72 ppi, which remote desktops stretch and blur. A
+// size in points would take the density from the host's main screen, so it
+// would differ between headless hosts. Set once at clone: a checkpoint
+// resumes only with the display it was saved with.
+const sandboxDisplay = "2560x1600px@220"
+
+// setDisplay gives a stopped VM sandboxDisplay. A runtime built before the
+// @PPI backport (one a host serves with while it builds the new one, see
+// StartRuntime) rejects it, and the VM keeps Tart's default display: a
+// sandbox works with any display, so that is logged, not failed.
+func (t *TartRuntime) setDisplay(ctx context.Context, c *tart.Client, r *Record) {
+	if err := c.SetDisplay(ctx, r.VMName(), sandboxDisplay); err != nil {
+		slog.Warn("macOS sandbox keeps the default display", "vm", r.VMName(), "runtime", c.Binary, "error", err)
+	}
+}
+
 func (t *TartRuntime) Create(ctx context.Context, r *Record) error {
 	if r.FromArchive != nil {
 		return t.restore(ctx, r)
@@ -110,6 +221,13 @@ func (t *TartRuntime) Create(ctx context.Context, r *Record) error {
 // Warm clones and boots a VM up to a ready guest bridge. Nothing in it
 // belongs to a sandbox yet, so a warm VM can wait for one.
 func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
+	t.images.RLock()
+	cloned := false
+	defer func() {
+		if !cloned {
+			t.images.RUnlock()
+		}
+	}()
 	image, ok := t.Templates.Image(r.Template)
 	if !ok {
 		return errors.New("unknown macOS template")
@@ -145,13 +263,17 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 	if err := t.roomForClone(ctx, c, r.MemoryMB); err != nil {
 		return err
 	}
-	if err := c.Clone(ctx, source, r.VMName()); err != nil {
+	err := c.Clone(ctx, source, r.VMName())
+	cloned = true
+	t.images.RUnlock()
+	if err != nil {
 		return err
 	}
 	lap("clone")
 	if err := c.Set(ctx, r.VMName(), r.VCPUs, r.MemoryMB); err != nil {
 		return err
 	}
+	t.setDisplay(ctx, c, r)
 	if err := t.checkDisk(ctx, r); err != nil {
 		return err
 	}
@@ -181,6 +303,10 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 	if err != nil {
 		return err
 	}
+	// The switch runs beside the rest of the boot: on a guest that just booted
+	// `swift -e` compiles cold and took 11.5 to 14 s (production, 2026-12-07),
+	// all of it on the create's path, and a sandbox works in any mode.
+	go t.selectDisplayMode(context.WithoutCancel(ctx), r)
 	if snapshot.ID != "" {
 		err = t.mountWorkspace(ctx, r, snapshot.WorkspaceGB)
 	} else {
@@ -193,6 +319,39 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 		lap("prime")
 	}
 	return err
+}
+
+// displayModeScript switches the guest to 1280x800 points at 2x, the
+// 2560x1600 pixels of sandboxDisplay. macOS boots that display at 1024x768
+// points at 2x. JavaScript for Automation reports every mode at 1x, so it
+// cannot tell the HiDPI mode apart; Swift from the image's Xcode can (about
+// 0.7 s on staging). The mode is saved permanently, so pauses, snapshots
+// and archives keep it.
+const displayModeScript = `import CoreGraphics
+import Foundation
+let display = CGMainDisplayID()
+let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+let modes = CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode] ?? []
+guard let mode = modes.first(where: { $0.width == 1280 && $0.height == 800 && $0.pixelWidth == 2560 }) else {
+  print("no 1280x800 HiDPI mode")
+  exit(1)
+}
+var config: CGDisplayConfigRef?
+CGBeginDisplayConfiguration(&config)
+CGConfigureDisplayWithDisplayMode(config, display, mode, nil)
+exit(CGCompleteDisplayConfiguration(config, .permanently) == .success ? 0 : 1)
+`
+
+// selectDisplayMode sets the guest's display mode (displayModeScript). A
+// sandbox works in any mode, so a failure, including the VM pausing or
+// stopping first, is logged rather than failing the create.
+func (t *TartRuntime) selectDisplayMode(ctx context.Context, r *Record) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	out, err := t.client(r).Exec(ctx, r.VMName(), "/usr/bin/swift", "-e", displayModeScript)
+	if err != nil {
+		slog.Warn("macOS sandbox display mode not set", "vm", r.VMName(), "error", err, "output", strings.TrimSpace(string(out)))
+	}
 }
 
 // writeEnv writes the env share that boots the image in sandbox mode.
@@ -236,15 +395,49 @@ func (t *TartRuntime) Claim(ctx context.Context, r *Record) error {
 		}
 	}
 	workspace := time.Since(start)
+	t.selectXcode(ctx, r)
+	xcode := time.Since(start) - workspace
 	_, err := t.control(ctx, r, "status")
-	slog.Info("macOS sandbox claim phases", "sandbox_id", r.SandboxID, "vm", r.VMName(), "workspace_ms", workspace.Milliseconds(), "status_ms", (time.Since(start) - workspace).Milliseconds())
+	slog.Info("macOS sandbox claim phases", "sandbox_id", r.SandboxID, "vm", r.VMName(), "workspace_ms", workspace.Milliseconds(), "xcode_ms", xcode.Milliseconds(), "status_ms", (time.Since(start) - workspace - xcode).Milliseconds())
 	return err
+}
+
+// selectXcode points the guest's `xcode-select` and `/Applications/Xcode.app`
+// at the Xcode the sandbox asked for, as a CI runner does at its claim
+// (infra/runner-image/select-xcode.sh, about 50 ms). The selection lives on
+// the VM's disk, so pauses, snapshots and archives keep it. An image without
+// the script, or without that Xcode, keeps its own selection: the sandbox
+// still works, so a failure is logged rather than failing the create.
+func (t *TartRuntime) selectXcode(ctx context.Context, r *Record) {
+	if r.XcodeVersion == "" {
+		return
+	}
+	out, err := t.client(r).Exec(ctx, r.VMName(), "/bin/sh", "-c",
+		`[ -x /opt/tuist/select-xcode.sh ] || exit 0; exec /opt/tuist/select-xcode.sh select "$1"`, "sh", r.XcodeVersion)
+	if err != nil {
+		slog.Warn("macOS sandbox Xcode not selected", "sandbox_id", r.SandboxID, "xcode_version", r.XcodeVersion, "error", err)
+		return
+	}
+	slog.Info("macOS sandbox Xcode selected", "sandbox_id", r.SandboxID, "xcode_version", r.XcodeVersion, "output", strings.TrimSpace(string(out)))
 }
 
 // addWorkspace mounts a volume with the sandbox's quota at the workspace.
 // APFS cannot change an existing volume's quota, so a VM that already has a
 // volume of another size replaces it. Spotlight is off on the volume, as on
-// the image's root, so it does not index the sandbox's work.
+// the image's root, so it does not index the sandbox's work. `mdutil` fails
+// with -407 ("unable to perform operation") while `mds` is not yet serving,
+// as on a VM booted moments before, and that failed sandbox creates
+// (2026-11). On a guest whose `mds` was restarted, the failed call took
+// about 5 s and disabled indexing anyway: every later `-i off` failed with
+// -403 and reported "Indexing and searching disabled". So a failed call
+// counts once the volume reports indexing disabled, and is retried for up
+// to about a minute until then.
+//
+// The fstab entry makes Disk Arbitration mount the volume at the workspace
+// itself when a snapshot or archive of this VM boots, about 2 s before login
+// completes, instead of under /Volumes; remountWorkspace then finds it in
+// place and skips the unmount, which waited about 0.4 s on APFS's purgatory
+// cleaner (production, 2026-12-08).
 func (t *TartRuntime) addWorkspace(ctx context.Context, r *Record) error {
 	replace := ""
 	if r.WorkspaceVolumeGB != 0 {
@@ -252,12 +445,21 @@ func (t *TartRuntime) addWorkspace(ctx context.Context, r *Record) error {
 	}
 	// The image's sandbox boot mode disables runner dispatch before its halt
 	// trap is armed. No runner service-account credential is shared with it.
-	if _, err := t.client(r).Exec(ctx, r.VMName(), "/bin/sh", "-c", fmt.Sprintf(`set -eu
+	// diskutil and mdutil report errors on stdout, of which a failed Exec
+	// keeps only the tail, so the script sends everything to stderr and
+	// traces each command: a failed create then says which step failed and why.
+	if _, err := t.client(r).Exec(ctx, r.VMName(), "/bin/sh", "-c", fmt.Sprintf(`set -eux
+exec 1>&2
 %scontainer=$(/usr/sbin/diskutil info -plist / | /usr/bin/plutil -extract APFSContainerReference raw -o - -)
 /usr/bin/sudo -n /usr/sbin/diskutil apfs addVolume "$container" APFS TuistSandboxWorkspace -quota %dg -mountpoint /Users/runner/work
 /usr/bin/sudo -n /usr/bin/touch /Users/runner/work/.metadata_never_index
-/usr/bin/sudo -n /usr/bin/mdutil -i off /Users/runner/work >/dev/null
-/usr/bin/sudo -n /usr/sbin/chown runner:staff /Users/runner/work`, replace, r.WorkspaceGB)); err != nil {
+i=0
+until /usr/bin/sudo -n /usr/bin/mdutil -i off /Users/runner/work; do
+  /usr/bin/sudo -n /usr/bin/mdutil -s /Users/runner/work | /usr/bin/grep -q disabled && break
+  i=$((i + 1)); [ "$i" -lt 10 ]; sleep 1
+done
+/usr/bin/sudo -n /usr/sbin/chown runner:staff /Users/runner/work
+echo 'LABEL=TuistSandboxWorkspace /Users/runner/work apfs rw' | /usr/bin/sudo -n /usr/bin/tee /etc/fstab >/dev/null`, replace, r.WorkspaceGB)); err != nil {
 		return err
 	}
 	r.WorkspaceVolumeGB = r.WorkspaceGB
@@ -327,47 +529,155 @@ func (t *TartRuntime) Resume(ctx context.Context, r *Record) error {
 // The returned trace lists each probe's step, outcome and duration.
 func (t *TartRuntime) waitGuestReady(ctx context.Context, r *Record, h *tart.RunHandle) ([]string, error) {
 	var trace []string
-	running := false
 	err := h.WaitReady(ctx, 5*time.Second, func(ctx context.Context) error {
 		start := time.Now()
-		step := "ping"
-		err := func() error {
-			if !running {
-				step = "status"
-				if _, err := t.control(ctx, r, "status"); err != nil {
-					return err
-				}
-				running = true
-				trace = append(trace, fmt.Sprintf("status:ok:%d", time.Since(start).Milliseconds()))
-				start, step = time.Now(), "ping"
-			}
-			reply, err := t.guest(ctx, r, map[string]string{"op": "ping"}, nil)
-			if err == nil && reply.Type != "pong" {
-				return errors.New("guest readiness returned no pong")
-			}
-			return err
-		}()
-		outcome := "ok"
-		if errors.Is(err, context.DeadlineExceeded) {
-			outcome = "timeout"
-		} else if err != nil {
-			outcome = "error"
-		}
-		trace = append(trace, fmt.Sprintf("%s:%s:%d", step, outcome, time.Since(start).Milliseconds()))
+		_, err := t.control(ctx, r, "status")
+		trace = append(trace, probeTrace("status", ctx, err, start))
+		return err
+	})
+	if err != nil {
+		return trace, err
+	}
+	// WaitReady still ends the pings when the VM exits or the lifecycle
+	// timeout passes; they pace themselves, so they get all of it.
+	err = h.WaitReady(ctx, 5*time.Minute, func(ctx context.Context) error {
+		pings, err := t.pingGuest(ctx, r)
+		trace = append(trace, pings...)
 		return err
 	})
 	return trace, err
 }
 
-func (t *TartRuntime) Pause(ctx context.Context, r *Record) error {
-	if busy, err := t.Busy(ctx, r); err != nil {
-		return err
-	} else if busy {
-		return errors.New("sandbox has active guest work")
+func probeTrace(step string, ctx context.Context, err error, start time.Time) string {
+	outcome := "ok"
+	if err != nil && ctx.Err() != nil {
+		outcome = "timeout"
+	} else if err != nil {
+		outcome = "error"
+	}
+	return fmt.Sprintf("%s:%s:%d", step, outcome, time.Since(start).Milliseconds())
+}
+
+// A cold-booted guest answers its first ping seconds after it could: `tart
+// exec` reaches the guest agent over gRPC, whose client retries a refused
+// connection after about 1 s, then 1.6 s, 2.6 s and 4.1 s, and a ping killed
+// at its budget starts that schedule over. On 2026-12-04 a production Mac's
+// agent listened 8.7 s after the VM started and the third consecutive ping
+// reached it 3.7 s later, so readiness took 14.4 s. Pings therefore overlap:
+// one starts every guestPingStagger, so a first connection attempt is never
+// more than that away, with at most guestPingsInFlight running.
+const (
+	guestPingStagger   = time.Second
+	guestPingBudget    = 8 * time.Second
+	guestPingsInFlight = 4
+)
+
+// pingGuest returns once one ping is answered, or with the last failure when
+// ctx ends. The pings still running after an answer get a moment to finish:
+// one that sees new guest tools copies them, and killing it mid-copy leaves
+// its scratch file behind.
+func (t *TartRuntime) pingGuest(ctx context.Context, r *Record) ([]string, error) {
+	type result struct {
+		trace string
+		err   error
+	}
+	pingCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	results := make(chan result, guestPingsInFlight)
+	ping := func() {
+		ctx, stop := context.WithTimeout(pingCtx, guestPingBudget)
+		defer stop()
+		start := time.Now()
+		reply, err := t.guest(ctx, r, map[string]string{"op": "ping"}, nil)
+		if err == nil && reply.Type != "pong" {
+			err = errors.New("guest readiness returned no pong")
+		}
+		results <- result{probeTrace("ping", ctx, err, start), err}
+	}
+	var trace []string
+	var lastErr error
+	inFlight := 1
+	go ping()
+	next := time.NewTimer(guestPingStagger)
+	defer next.Stop()
+	for {
+		select {
+		case res := <-results:
+			inFlight--
+			trace = append(trace, res.trace)
+			if res.err == nil {
+				time.AfterFunc(2*time.Second, cancel)
+				return trace, nil
+			}
+			lastErr = res.err
+			if inFlight == 0 {
+				// `tart exec` failed outright rather than waited: try again
+				// soon, as consecutive probes did.
+				next.Reset(100 * time.Millisecond)
+			}
+		case <-next.C:
+			if inFlight < guestPingsInFlight {
+				inFlight++
+				go ping()
+			}
+			next.Reset(guestPingStagger)
+		case <-ctx.Done():
+			cancel()
+			return trace, errors.Join(ctx.Err(), lastErr)
+		}
+	}
+}
+
+// errGuestBusy refuses a pause or checkpoint while the guest still runs a
+// command or worker. Nothing has changed in the VM yet, so the sandbox keeps
+// its state.
+var errGuestBusy = errors.New("sandbox has active guest work")
+
+func (t *TartRuntime) Pause(ctx context.Context, r *Record, force bool) error {
+	if !force {
+		if busy, err := t.Busy(ctx, r); err != nil {
+			return err
+		} else if busy {
+			return errGuestBusy
+		}
 	}
 	t.syncGuest(ctx, r)
 	_, err := t.control(ctx, r, "pause")
 	return err
+}
+
+// guestShutdownTimeout bounds a clean guest shutdown; save_disks has two
+// minutes in all, and the clone after it takes seconds.
+const guestShutdownTimeout = 75 * time.Second
+
+// Shutdown shuts a resident paused VM's guest down from inside, which ends
+// its processes and unmounts its file systems, and waits for the VM process
+// to exit. It never forces the VM off: a forced stop leaves the disks as a
+// crash would, so a guest that does not stop in time fails the shutdown and
+// the caller saves nothing. The resume drops any stale checkpoint first.
+func (t *TartRuntime) Shutdown(ctx context.Context, r *Record) error {
+	if _, err := t.control(ctx, r, "resume"); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, guestShutdownTimeout)
+	defer cancel()
+	c := t.client(r)
+	// The guest agent usually goes away before it answers, so the command's
+	// own result says nothing; the VM process exiting is the proof.
+	execCtx, cancelExec := context.WithTimeout(ctx, 15*time.Second)
+	_, execErr := c.Exec(execCtx, r.VMName(), "/usr/bin/sudo", "-n", "/sbin/shutdown", "-h", "now")
+	cancelExec()
+	for {
+		running, err := c.IsRunning(ctx, r.VMName())
+		if err == nil && !running {
+			r.DisksSynced = true
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(errors.New("guest did not shut down"), execErr, err)
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 // syncGuest flushes the guest's file systems to its disk before the VM stops
@@ -390,7 +700,7 @@ func (t *TartRuntime) Save(ctx context.Context, r *Record) error {
 		if busy, err := t.Busy(ctx, r); err != nil {
 			return err
 		} else if busy {
-			return errors.New("sandbox has active guest work")
+			return errGuestBusy
 		}
 		t.syncGuest(ctx, r)
 	}

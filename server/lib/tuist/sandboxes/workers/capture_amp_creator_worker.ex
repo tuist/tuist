@@ -7,6 +7,9 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
 
   import Ecto.Query
 
+  alias Tuist.Accounts
+  alias Tuist.Accounts.Account
+  alias Tuist.Accounts.User
   alias Tuist.OIDC
   alias Tuist.Repo
   alias Tuist.Sandboxes
@@ -31,6 +34,40 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
   # Keep trying while the Orb runs, without resuming it or delaying its startup.
   @impl Oban.Worker
   def backoff(_job), do: 60
+
+  # The Tuist member with the creator's verified email, both sides verified,
+  # becomes whose per-member sandbox limit the Orb counts against from its
+  # next resume (`Tuist.Sandboxes.Concurrency`). Its first boot already ran.
+  defp link_member(sandbox, email) do
+    with %User{} = user <-
+           Repo.one(
+             from(u in User,
+               where:
+                 u.email == ^String.downcase(email) and not is_nil(u.email_verified_at) and
+                   u.active == true and is_nil(u.disabled_at)
+             )
+           ),
+         %Account{} = account <- Repo.get(Account, sandbox.account_id),
+         true <- member?(user, account) do
+      Repo.update_all(
+        from(s in Sandbox, where: s.id == ^sandbox.id and is_nil(s.created_by_user_id)),
+        set: [created_by_user_id: user.id]
+      )
+    end
+
+    :ok
+  end
+
+  defp member?(%User{id: id}, %Account{user_id: id}), do: true
+
+  defp member?(user, %Account{organization_id: organization_id}) when not is_nil(organization_id) do
+    case Accounts.get_organization_by_id(organization_id) do
+      {:ok, organization} -> Accounts.belongs_to_organization?(user, organization)
+      _ -> false
+    end
+  end
+
+  defp member?(_user, _account), do: false
 
   defp capture(sandbox, thread_id, job) do
     # The guest's existing Amp workload identity signs the proof. Never accept
@@ -73,6 +110,8 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
           ),
           set: [amp_creator_email: email]
         )
+
+        link_member(sandbox, email)
       end
 
       :ok
@@ -102,6 +141,20 @@ defmodule Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker do
 
       {:error, "sandbox is not running: " <> _} ->
         {:snooze, @identity_poll_seconds}
+
+      # A disconnected node can return with the Orb still running. Poll within
+      # the same identity deadline instead of reporting every transport retry.
+      {:error, reason} when reason in [:not_connected, :node_disconnected] ->
+        if DateTime.diff(DateTime.utc_now(), job.inserted_at, :millisecond) < @identity_wait_limit_ms do
+          {:snooze, @identity_poll_seconds}
+        else
+          Sentry.capture_message("Amp Orb creator attribution could not reach its node",
+            level: :warning,
+            extra: %{sandbox_id: sandbox.id, reason: reason}
+          )
+
+          {:cancel, {:creator_unavailable, reason}}
+        end
 
       {:error, :invalid_token} ->
         {:error, :invalid_creator_proof}

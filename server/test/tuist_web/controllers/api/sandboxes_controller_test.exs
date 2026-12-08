@@ -2,19 +2,34 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
   use Mimic
 
+  import Ecto.Query
+  import ExUnit.CaptureLog
+  import TuistTestSupport.Fixtures.ProjectsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.ClickHouseRepo
   alias Tuist.Environment
+  alias Tuist.MCP.Components.Tools.CreateSandbox
+  alias Tuist.MCP.Components.Tools.SandboxTools
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.ClaudeCodeSnapshots
+  alias Tuist.Sandboxes.CommandCredentials
+  alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.DiskSnapshot
+  alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
+  alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.Workers.ArchiveSandboxesWorker
   alias Tuist.Sandboxes.Workers.DeleteUploadWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.AppBuildsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Authentication
 
   setup %{conn: conn} do
@@ -35,10 +50,309 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     |> put_req_header("content-type", "application/json")
   end
 
+  defp activation_events(sandbox_id) do
+    SandboxEvent.Buffer.flush()
+
+    ClickHouseRepo.all(
+      from(e in SandboxEvent,
+        where: e.sandbox_id == ^sandbox_id and e.event == "api_command_succeeded",
+        select: {e.account_id, e.source}
+      )
+    )
+  end
+
+  test "snapshot history is paginated, excludes logs from lists and scopes detail to its account", %{
+    conn: conn,
+    account: account
+  } do
+    environment = agent_environment_fixture(account: account)
+    {:ok, build} = DiskSnapshots.start_build(environment, "acme/app", "hash")
+    Tuist.Sandboxes.RepositorySnapshotBuild.finish(build.id, "failed", stdout: "setup failed", logs_available: true)
+    {:ok, _second} = DiskSnapshots.start_build(environment, "acme/web", "hash")
+
+    response = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/prebuilds?page_size=1") |> json_response(:ok)
+    assert length(response["prebuilds"]) == 1
+    assert response["pagination_metadata"]["total_count"] == 2
+    refute Map.has_key?(hd(response["prebuilds"]), "stdout")
+    detail = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/prebuilds/#{build.id}") |> json_response(:ok)
+    assert detail["state"] == "failed"
+    assert detail["stdout"] == "setup failed"
+
+    foreign_environment = agent_environment_fixture()
+    {:ok, foreign} = DiskSnapshots.start_build(foreign_environment, "other/private", "hash")
+    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/prebuilds/#{foreign.id}") |> json_response(:not_found)
+    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/prebuilds?page_size=101") |> json_response(:bad_request)
+
+    account
+    |> token_conn([:sandboxes_write])
+    |> get(~p"/api/accounts/#{account.name}/sandboxes/prebuilds")
+    |> json_response(:forbidden)
+  end
+
+  test "a sandboxes token creates, lists and deletes cloud simulators", %{account: account} do
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+
+    devices = %{
+      "devices" => %{
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-2" => [
+          %{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}
+        ]
+      }
+    }
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+    end)
+
+    stub(Sandboxes, :delete, fn sandbox -> Repo.delete(sandbox) end)
+    ci = token_conn(account, ["account:sandboxes:write"])
+
+    assert %{"id" => id, "session" => id, "device_id" => ^udid, "state" => "ready", "sandbox_id" => sandbox_id} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
+             |> json_response(:created)
+
+    assert %{"simulators" => [%{"id" => ^id}]} =
+             ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators") |> json_response(:ok)
+
+    assert ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> response(:no_content)
+    refute Repo.get(Sandbox, sandbox_id)
+
+    assert %{"code" => "not_found"} =
+             ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> json_response(:not_found)
+  end
+
+  test "a cloud simulator's device actions reach only its own Mac, session and device", %{account: account} do
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+    devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
+    image = Base.encode64("jpeg")
+    test_pid = self()
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn sandbox, _cmd, opts ->
+      env = opts[:env]
+      send(test_pid, {:exec, sandbox.id, env})
+
+      stdout =
+        cond do
+          env["TUIST_INPUT"] -> udid
+          env["TUIST_TARGET"] -> "390 844\n" <> image
+          true -> udid <> "\n" <> JSON.encode!(devices)
+        end
+
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    ci = token_conn(account, ["account:sandboxes:write"])
+
+    %{"id" => id, "sandbox_id" => sandbox_id} =
+      ci
+      |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
+      |> json_response(:created)
+
+    assert_received {:exec, ^sandbox_id, %{"TUIST_DEVICE" => "iPhone 18 Pro"}}
+
+    assert %{"input" => "tap", "device" => ^udid} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/input", %{
+               input: "tap",
+               label: "Settings"
+             })
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id,
+                     %{
+                       "TUIST_SESSION" => ^id,
+                       "TUIST_DEVICE" => ^udid,
+                       "TUIST_INPUT" => "tap",
+                       "TUIST_LABEL" => "Settings"
+                     }}
+
+    assert %{"device" => ^udid, "data" => ^image, "width" => 390, "height" => 844} =
+             ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/screenshot") |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id, %{"TUIST_SESSION" => ^id, "TUIST_TARGET" => "device"}}
+
+    # The body cannot point the action at another session or Mac.
+    ci
+    |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/input", %{
+      input: "tap",
+      label: "Settings",
+      session: "other",
+      sandbox_id: Ecto.UUID.generate()
+    })
+    |> json_response(:bad_request)
+
+    other = AccountsFixtures.user_fixture(preload: [:account]).account
+
+    other
+    |> token_conn(["account:sandboxes:write"])
+    |> post(~p"/api/accounts/#{other.name}/sandboxes/simulators/#{id}/input", %{input: "tap", label: "Settings"})
+    |> json_response(:not_found)
+
+    refute_received {:exec, _, _}
+  end
+
+  test "a cloud simulator installs only simulator builds of its account's Previews, or its own uploads", %{
+    account: account
+  } do
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+    devices = %{"devices" => %{"iOS-27-2" => [%{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}]}}
+    test_pid = self()
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn sandbox, _cmd, opts ->
+      env = opts[:env]
+      send(test_pid, {:exec, sandbox.id, env})
+      stdout = if env["TUIST_APP_URL"], do: "dev.tuist.app", else: udid <> "\n" <> JSON.encode!(devices)
+      {:ok, %{exit_code: 0, stdout: stdout, stderr: ""}}
+    end)
+
+    stub(Tuist.Storage, :generate_download_url, fn key, _account, _opts -> "https://storage.test/" <> key end)
+
+    project = project_fixture(account: account)
+    preview = AppBuildsFixtures.preview_fixture(project: project)
+
+    build =
+      AppBuildsFixtures.app_build_fixture(
+        preview: preview,
+        supported_platforms: [:ios_simulator]
+      )
+
+    device_only = AppBuildsFixtures.preview_fixture(project: project)
+    AppBuildsFixtures.app_build_fixture(preview: device_only, supported_platforms: [:ios])
+
+    others = AppBuildsFixtures.preview_fixture()
+    AppBuildsFixtures.app_build_fixture(preview: others, supported_platforms: [:ios_simulator])
+
+    ci =
+      build_conn()
+      |> assign(:current_subject, %AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write", "project:previews:read"],
+        all_projects: true
+      })
+      |> put_req_header("content-type", "application/json")
+
+    %{"id" => id, "sandbox_id" => sandbox_id} =
+      ci
+      |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
+      |> json_response(:created)
+
+    assert_received {:exec, ^sandbox_id, _create_env}
+
+    assert %{"app_id" => "dev.tuist.app", "device" => ^udid, "launched" => true} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{
+               preview_id: preview.id,
+               launch: true
+             })
+             |> json_response(:ok)
+
+    build_key = "previews/#{build.id}.zip"
+
+    assert_received {:exec, ^sandbox_id,
+                     %{"TUIST_SESSION" => ^id, "TUIST_DEVICE" => ^udid, "TUIST_LAUNCH" => "1", "TUIST_APP_URL" => url}}
+
+    assert String.ends_with?(url, build_key)
+
+    assert %{"code" => "preview_not_runnable"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{preview_id: device_only.id})
+             |> json_response(:unprocessable_entity)
+
+    # Another account's Preview is not found, whatever the token could read there.
+    assert %{"code" => "preview_not_found"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{preview_id: others.id})
+             |> json_response(:not_found)
+
+    # Without preview read access, the account's own Preview is not found either.
+    assert %{"code" => "preview_not_found"} =
+             account
+             |> token_conn(["account:sandboxes:write"])
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{preview_id: preview.id})
+             |> json_response(:not_found)
+
+    %{"id" => upload_id, "upload_url" => _} =
+      ci |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/uploads") |> json_response(:ok)
+
+    assert %{"launched" => false} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{upload_id: upload_id})
+             |> json_response(:ok)
+
+    assert_received {:exec, ^sandbox_id, %{"TUIST_APP_URL" => upload_url, "TUIST_LAUNCH" => ""}}
+    assert String.ends_with?(upload_url, "#{sandbox_id}/#{upload_id}")
+
+    assert %{"code" => "invalid_input"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/install", %{
+               preview_id: preview.id,
+               upload_id: upload_id
+             })
+             |> json_response(:bad_request)
+
+    # Launch no longer takes a path on the Mac.
+    ci
+    |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}/launch", %{app_path: "/tmp/Evil.app"})
+    |> json_response(:bad_request)
+
+    refute_received {:exec, _, _}
+  end
+
+  test "a CI token builds the snapshot of a repository whose tuist.toml names a prebuild", %{account: account} do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/plain"])
+    stub(Nodes, :connected_nodes, fn -> [] end)
+
+    installation = %{installation_id: "123", account_id: account.id}
+    stub(Tuist.VCS, :get_github_app_installation_for_account, fn _account_id -> {:ok, installation} end)
+    stub(Tuist.GitHub.App, :get_installation_token, fn ^installation -> {:ok, %{token: "ghs_read"}} end)
+
+    stub(Tuist.GitHub.Client, :get_repository_content, fn
+      %{repository_full_handle: "acme/app"}, _opts ->
+        {:ok, %{path: "tuist.toml", content: "[sandbox.macos]\nprebuild = \"bin/prebuild\"\n"}}
+
+      _repository, _opts ->
+        {:error, :not_found}
+    end)
+
+    ci = token_conn(account, ["account:sandboxes:write"])
+
+    assert %{"repository" => "acme/app", "platform" => "darwin", "state" => "building"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/prebuilds", %{repository: "acme/app"})
+             |> json_response(:created)
+
+    assert %{"code" => "prebuild_in_progress"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/prebuilds", %{repository: "acme/app"})
+             |> json_response(:conflict)
+
+    assert %{"code" => "no_repository_setup"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/prebuilds", %{
+               repository: "acme/plain",
+               platform: "darwin"
+             })
+             |> json_response(:unprocessable_entity)
+  end
+
   describe "account flag" do
     test "answers 404 in production for an account without the sandboxes flag", %{conn: conn, account: account} do
       stub(Environment, :env, fn -> :prod end)
-      stub(FunWithFlags, :enabled?, fn :sandboxes, [for: _account] -> false end)
+      stub(FunWithFlags, :enabled?, fn _sandbox_flag, [for: _account] -> false end)
       reject(&Capacity.place/1)
 
       response =
@@ -51,6 +365,20 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       conn
       |> get(~p"/api/accounts/#{account.name}/sandboxes/agent-sessions")
       |> json_response(:not_found)
+    end
+
+    test "refuses macOS with its own code in production while only Linux is open", %{conn: conn, account: account} do
+      stub(Environment, :env, fn -> :prod end)
+      stub(FunWithFlags, :enabled?, fn flag, [for: _account] -> flag == :linux_sandboxes end)
+      reject(&Capacity.place/1)
+
+      response =
+        conn
+        |> post(~p"/api/accounts/#{account.name}/sandboxes", %{platform: "darwin"})
+        |> json_response(:forbidden)
+
+      assert response["code"] == "platform_not_enabled"
+      assert response["message"] =~ "macOS sandboxes are not enabled"
     end
   end
 
@@ -98,11 +426,59 @@ defmodule TuistWeb.API.SandboxesControllerTest do
              |> json_response(400)
   end
 
+  test "an os_version picks the image of that macOS release for its Xcode, and an unserved pair is refused",
+       %{conn: conn, account: account} do
+    stub(Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
+
+    stub(Environment, :macos_sandbox_bundles, fn ->
+      [
+        %{name: "bundle-27", os_version: "macos-26", xcode_versions: ["27.2"]},
+        %{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.2"]}
+      ]
+    end)
+
+    template = "macos-bundle-27-macos-27-xcode-27-2"
+
+    expect(Capacity, :place, fn %Sandbox{platform: :darwin, template: ^template} = sandbox ->
+      sandbox |> Ecto.Changeset.change(node_name: "mac-1", node_uid: "node-uid") |> Repo.update!()
+      {:ok, "mac-1"}
+    end)
+
+    # The guest selects the Xcode the caller asked for inside the bundle's image.
+    expect(Nodes, :call, fn "mac-1", "create", %{template: ^template, xcode_version: "27.2"}, _opts -> {:ok, %{}} end)
+
+    # No platform: a macOS release means a Mac.
+    response =
+      conn
+      |> post(~p"/api/accounts/#{account.name}/sandboxes", %{xcode_version: "27.2", os_version: "macos-27"})
+      |> json_response(:created)
+
+    assert %{"platform" => "darwin", "template" => ^template} = response
+
+    assert %{
+             "code" => "invalid_request",
+             "message" =>
+               "Xcode 26.6 is not served on macos-27. Served: macos-26 with Xcode 26.6, 27.2; macos-27 with Xcode 27.2."
+           } =
+             conn |> post(~p"/api/accounts/#{account.name}/sandboxes", %{os_version: "macos-27"}) |> json_response(400)
+
+    assert %{"code" => "invalid_request", "message" => "Xcode 26.1 is not served. Choose one of: 26.6, 27.2."} =
+             conn
+             |> post(~p"/api/accounts/#{account.name}/sandboxes", %{xcode_version: "26.1", os_version: "macos-26"})
+             |> json_response(400)
+
+    assert %{"message" => "os_version is only supported on macOS (platform darwin)"} =
+             conn
+             |> post(~p"/api/accounts/#{account.name}/sandboxes", %{platform: "linux", os_version: "macos-27"})
+             |> json_response(400)
+  end
+
   describe "Amp Orb dispatch" do
     test "marks only admission refusals as retryable", %{conn: conn, account: account} do
       for {reason, status, hint} <- [
             {:no_capacity, 503, ["admission"]},
             {{:host_busy, :ci}, 503, ["admission"]},
+            {:not_connected, 503, ["admission"]},
             {:sandbox_concurrency_limit, 429, ["admission"]},
             {:sandbox_account_busy, 409, ["admission"]},
             {:locked, 409, ["admission"]},
@@ -167,7 +543,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     test "requires the account feature flag", %{conn: conn, account: account} do
       stub(Environment, :env, fn -> :prod end)
-      stub(FunWithFlags, :enabled?, fn :sandboxes, [for: _account] -> false end)
+      stub(FunWithFlags, :enabled?, fn _sandbox_flag, [for: _account] -> false end)
 
       conn
       |> post(~p"/api/accounts/#{account.name}/sandboxes/amp-orbs/amp-thread", %{operation: "pause"})
@@ -517,8 +893,10 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     test "creates, inspects, runs commands in, pauses, resumes and deletes a sandbox", %{conn: conn, account: account} do
       stub(Capacity, :place, fn %{template: "default"} -> {:ok, "node-a"} end)
+      # Resume admission budgets only a node it can see; this one reports nothing to budget.
+      stub(Nodes, :await_lookup, fn "node-a" -> {:ok, self(), %{}} end)
 
-      expect(Nodes, :call, fn "node-a", "create", %{vcpus: 16, memory_mb: 8192}, _opts ->
+      expect(Nodes, :call, fn "node-a", "create", %{vcpus: 16, memory_mb: 16_384, memory_request_mb: 8192}, _opts ->
         {:ok, %{"template_tag" => "sha-1"}}
       end)
 
@@ -547,6 +925,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                conn
                |> post(~p"/api/accounts/#{account.name}/sandboxes/#{id}/exec", %{command: "echo hi", timeout_ms: 2_000})
                |> json_response(:ok)
+
+      assert activation_events(id) == [{account.id, "api"}]
 
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
 
@@ -797,6 +1177,29 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert response["message"] =~ "worker running"
     end
 
+    # A proxy such as Cloudflare replaces a 502's body, which hid why a macOS
+    # host refused to pause while a port forward was open.
+    test "answers 409 sandbox_busy when the node refuses to pause a busy sandbox", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+
+      for refusal <- [
+            "sandbox has active work",
+            "sandbox has active guest work",
+            "sandbox has a worker or exec running: #{sandbox.id}"
+          ] do
+        expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, refusal} end)
+
+        assert %{"code" => "sandbox_busy", "message" => message} =
+                 conn
+                 |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/pause")
+                 |> json_response(:conflict)
+
+        assert message =~ "paused only once they end"
+      end
+
+      assert %{state: :running} = Repo.reload!(sandbox)
+    end
+
     test "answers 404 for unknown or foreign sandboxes", %{conn: conn, account: account} do
       foreign = sandbox_fixture()
 
@@ -852,6 +1255,9 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                })
                |> json_response(:accepted)
 
+      running = Repo.get!(SandboxCommand, id)
+      assert activation_events(sandbox.id) == []
+
       expect(Nodes, :call, guest_read("running - 6 0 -", "hello\n"))
       expect(Nodes, :call, guest_read("exited 0 12 0 -", "world\n"))
 
@@ -868,6 +1274,61 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
       assert %{"commands" => [%{"id" => ^id, "status" => "exited", "exit_code" => 0}]} =
                conn |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands") |> json_response(:ok)
+
+      # A watcher may already have read the running row when the stream records the exit.
+      assert %SandboxCommand{status: :exited, exit_code: 0} = Commands.record(sandbox, running, :exited, 0)
+      assert activation_events(sandbox.id) == [{account.id, "api"}]
+    end
+
+    test "a start that waits answers a short command's output and exit, and a long one's offsets", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      path = ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands"
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      # Output can arrive before the exit: the start reads again until the command ended.
+      expect(Nodes, :call, guest_read("running - 6 0 -", "hello\n"))
+      expect(Nodes, :call, guest_read("exited 3 12 0 -", "world\n"))
+
+      assert %{
+               "status" => "exited",
+               "exit_code" => 3,
+               "stdout" => "hello\nworld\n",
+               "stdout_offset" => 12,
+               "stderr_offset" => 0,
+               "complete" => true
+             } = conn |> post(path, %{command: "true", wait_seconds: 5}) |> json_response(:accepted)
+
+      # A command that is still running past the wait answers what it printed and where to continue.
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      expect(Nodes, :call, guest_read("running - 4 0 -", "abc\n"))
+      # The guest's read waits out the second before it answers nothing new.
+      expect(Nodes, :call, fn node, op, args, opts ->
+        Process.sleep(1_000)
+        guest_read("running - 4 0 -", "").(node, op, args, opts)
+      end)
+
+      assert %{"status" => "running", "stdout" => "abc\n", "stdout_offset" => 4, "complete" => false} =
+               conn |> post(path, %{command: "sleep 60", wait_seconds: 1}) |> json_response(:accepted)
+
+      # Without a wait, the start answers at once without reading.
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      refute conn |> post(path, %{command: "true"}) |> json_response(:accepted) |> Map.has_key?("stdout")
+    end
+
+    test "failed API commands and successful internal commands do not count as activation", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      {id, _env} = command_env(conn, account, sandbox, %{command: "false"})
+      assert %SandboxCommand{exit_code: 1} = Commands.record(sandbox, Repo.get!(SandboxCommand, id), :exited, 1)
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      assert {:ok, %{id: id}} = Commands.start(Repo.reload!(sandbox), %{command: "true"})
+      assert %SandboxCommand{exit_code: 0} = Commands.record(sandbox, Repo.get!(SandboxCommand, id), :exited, 0)
+
+      assert activation_events(sandbox.id) == []
     end
 
     # The environment the next command launches with.
@@ -925,6 +1386,53 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert env["TUIST_OIDC_TOKEN"] != token
     end
 
+    test "a repository Mac's background boot signs its creator in and starts the compilation cache proxy", %{
+      conn: conn
+    } do
+      {conn, account} = member_conn(conn, :user)
+      member = Authentication.authenticated_subject(conn)
+
+      sandbox =
+        sandbox_fixture(
+          account: account,
+          state: :running,
+          node_name: "node-a",
+          platform: :darwin,
+          repository: "tuist/tuist"
+        )
+
+      test = self()
+
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      stub(Sandboxes, :hold_host_residency, fn _sandbox, _residency -> :ok end)
+
+      stub(Sandboxes, :exec_running, fn _sandbox, _argv, opts ->
+        send(test, {:env, opts[:env]})
+        {:ok, %{exit_code: 0}}
+      end)
+
+      # The proxy's agent exited at login without a session, so the command
+      # stores one from its creator's cache access and then starts the agent.
+      assert {:ok, _command} = Devices.boot_in_background(sandbox, member)
+      assert_received {:env, env}
+      assert "tuist-sandbox-" <> _ = token = env["TUIST_OIDC_TOKEN"]
+      # It generates the project from source, as the snapshot's build did.
+      assert env["TUIST_GENERATE_CACHE_PROFILE"] == "none"
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(json_response(exchange(token), :ok)["access_token"])
+      assert claims["sub"] == to_string(account.id)
+      assert claims["scopes"] == ["ci"]
+
+      assert env["TUIST_COMMAND"] =~
+               ~r/"\$tuist" auth token .*launchctl kickstart "gui\/\$\(id -u\)\/tuist.cas-proxy".*xcrun simctl boot/s
+
+      # A Mac created for no repository gets no credential.
+      bare = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      assert {:ok, _command} = Devices.boot_in_background(bare, member)
+      assert_received {:env, env}
+      refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
+      refute Map.has_key?(env, "TUIST_GENERATE_CACHE_PROFILE")
+    end
+
     test "a command's credential is never broader than its starter's cache access", %{conn: conn} do
       {member, account} = member_conn(conn, :user)
       {:ok, account} = Tuist.Accounts.update_account(account, %{cache_write_policy: :tokens_only})
@@ -942,7 +1450,9 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert claims["scopes"] == ["account:cache:read", "project:cache:read"]
 
       # A token without cache access gets the environment but no credential.
-      sandbox = Repo.reload!(sandbox)
+      # Each caller gets its own sandbox: a guest one caller's credential
+      # reached is closed to callers with less (see "repository Macs").
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
       {_id, env} = command_env(token_conn(account, ["account:sandboxes:write"]), account, sandbox, %{command: "true"})
       assert env["TUIST_URL"]
       refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
@@ -958,7 +1468,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         })
         |> put_req_header("content-type", "application/json")
 
-      {_id, env} = command_env(project_token, account, Repo.reload!(sandbox), %{command: "true"})
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      {_id, env} = command_env(project_token, account, sandbox, %{command: "true"})
 
       {:ok, claims} =
         env["TUIST_OIDC_TOKEN"]
@@ -1041,12 +1552,57 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       |> json_response(:not_found)
     end
 
-    test "a member uses an agent's sandbox, analytics and archiving, but not agent environments", %{conn: conn} do
-      {conn, account} = member_conn(conn, :user)
-      environment = agent_environment_fixture(account: account)
+    # Every request that reaches inside a sandbox: runs a command in it,
+    # reads or drives one, or hands it files.
+    defp guest_requests(sandbox) do
+      command = Ecto.UUID.generate()
 
-      sandbox =
-        sandbox_fixture(account: account, state: :running, node_name: "node-a", agent_environment_id: environment.id)
+      [
+        {:post, "#{sandbox.id}/exec", %{command: "cat /proc/*/environ"}},
+        {:get, "#{sandbox.id}/ports/3200/connect", %{}},
+        {:get, "#{sandbox.id}/ports/3200/tunnel", %{}},
+        {:post, "#{sandbox.id}/commands", %{command: "env"}},
+        {:get, "#{sandbox.id}/commands", %{}},
+        {:get, "#{sandbox.id}/commands/#{command}", %{}},
+        {:get, "#{sandbox.id}/commands/#{command}/logs", %{}},
+        {:post, "#{sandbox.id}/commands/#{command}/stdin", %{data: Base.encode64("x")}},
+        {:post, "#{sandbox.id}/commands/#{command}/cancel", %{}},
+        {:post, "#{sandbox.id}/uploads", %{}},
+        {:put, "#{sandbox.id}/files?path=/etc/hosts", "127.0.0.1 tuist.dev"},
+        {:get, "#{sandbox.id}/files?path=/etc/hosts", %{}}
+      ]
+    end
+
+    defp assert_guest_forbidden(conn, account, sandbox) do
+      for {method, path, body} <- guest_requests(sandbox) do
+        content_type = if is_binary(body), do: "application/octet-stream", else: "application/json"
+        conn = put_req_header(conn, "content-type", content_type)
+        response = dispatch(conn, @endpoint, method, "/api/accounts/#{account.name}/sandboxes/#{path}", body)
+        assert %{"code" => "forbidden"} = json_response(response, :forbidden), "#{method} #{path}"
+      end
+    end
+
+    # Integration sandboxes: a Claude Code session's, whose runner holds the
+    # session's work order, and an Amp Orb's, with someone's checkout.
+    defp integration_sandboxes(account) do
+      environment = agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_01")
+
+      session =
+        sandbox_fixture(
+          account: account,
+          state: :running,
+          node_name: "node-a",
+          agent_environment_id: environment.id,
+          anthropic_session_id: "session-1"
+        )
+
+      orb = sandbox_fixture(account: account, state: :running, node_name: "node-a", amp_orb_id: "orb-1")
+      {environment, [session, orb]}
+    end
+
+    test "a member reaches inside only plain sandboxes, and still manages an agent's or an Orb's", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      {environment, sandboxes} = integration_sandboxes(account)
 
       paused =
         sandbox_fixture(
@@ -1056,12 +1612,13 @@ defmodule TuistWeb.API.SandboxesControllerTest do
           agent_environment_id: environment.id
         )
 
-      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      reject(&Nodes.call/4)
 
-      assert %{"status" => "running"} =
-               conn
-               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands", %{command: "env"})
-               |> json_response(:accepted)
+      for sandbox <- sandboxes do
+        assert_guest_forbidden(conn, account, sandbox)
+        id = sandbox.id
+        assert %{"id" => ^id} = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> json_response(:ok)
+      end
 
       assert %{"id" => paused_id} =
                conn |> post(~p"/api/accounts/#{account.name}/sandboxes/#{paused.id}/archive") |> json_response(:accepted)
@@ -1069,6 +1626,31 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert_enqueued(worker: ArchiveSandboxesWorker, args: %{sandbox_id: paused_id})
       conn |> get(~p"/api/accounts/#{account.name}/sandboxes/analytics") |> json_response(:ok)
       conn |> get(~p"/api/accounts/#{account.name}/sandboxes/agent-environments") |> json_response(:forbidden)
+    end
+
+    test "an administrator runs commands in an agent's sandbox, and the log names who did", %{
+      conn: conn,
+      account: account,
+      user: user
+    } do
+      {_environment, [session, _orb]} = integration_sandboxes(account)
+      Logger.put_module_level(Sandboxes, :info)
+      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+
+      expect(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-lc", "echo secret"]}, _opts ->
+        {:ok, %{"exit_code" => 0}}
+      end)
+
+      log =
+        capture_log([level: :info], fn ->
+          conn
+          |> post(~p"/api/accounts/#{account.name}/sandboxes/#{session.id}/exec", %{command: "echo secret"})
+          |> json_response(:ok)
+        end)
+
+      assert log =~ "sandboxes: exec in #{session.id} of account #{account.id} by user #{user.id}"
+      refute log =~ "echo secret"
+      assert activation_events(session.id) == []
     end
 
     test "a viewer cannot run commands", %{conn: conn} do
@@ -1121,21 +1703,111 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert Repo.get(Sandbox, id) == nil
     end
 
-    test "an account token with the sandboxes write scope uses an agent's sandbox, but not agent environments", %{
-      account: account
-    } do
-      conn = token_conn(account, ["account:sandboxes:write"])
-      environment = agent_environment_fixture(account: account)
+    test "an account token, such as one a Claude Code session or an Orb exchanged, cannot reach inside integration sandboxes",
+         %{account: account} do
+      # The grant `OIDCController` gives a Claude Code session or an Amp Orb.
+      conn =
+        build_conn()
+        |> assign(:current_subject, %AuthenticatedAccount{
+          account: account,
+          scopes: ["ci", "account:sandboxes:write"],
+          all_projects: true
+        })
+        |> put_req_header("content-type", "application/json")
 
-      sandbox =
-        sandbox_fixture(account: account, state: :running, node_name: "node-a", agent_environment_id: environment.id)
-
-      id = sandbox.id
+      {_environment, sandboxes} = integration_sandboxes(account)
       reject(&Nodes.call/4)
 
-      assert %{"id" => ^id} = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> json_response(:ok)
+      for sandbox <- sandboxes do
+        assert_guest_forbidden(conn, account, sandbox)
+        id = sandbox.id
+        assert %{"id" => ^id} = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> json_response(:ok)
+      end
+
       conn |> get(~p"/api/accounts/#{account.name}/sandboxes/analytics") |> json_response(:ok)
       conn |> get(~p"/api/accounts/#{account.name}/sandboxes/agent-environments") |> json_response(:forbidden)
+    end
+
+    test "with creator-only access, only a sandbox's creator reaches inside it, while everyone still manages it", %{
+      conn: conn
+    } do
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+      account = organization.account
+      [creator, other] = for _ <- 1..2, do: AccountsFixtures.user_fixture()
+
+      for member <- [creator, other] do
+        :ok = Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+      end
+
+      as = fn user -> Authentication.put_current_user(conn, user) end
+      settings = ~p"/api/accounts/#{account.name}/sandboxes/settings"
+
+      creator |> as.() |> patch(settings, %{creator_only_access: true}) |> json_response(:forbidden)
+
+      assert %{"creator_only_access" => true, "member_limit_enabled" => false} =
+               admin |> as.() |> patch(settings, %{creator_only_access: true}) |> json_response(:ok)
+
+      stub(Capacity, :place, fn _attrs -> {:ok, "node-a"} end)
+      stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{"template_tag" => "sha-1"}} end)
+
+      create = fn conn -> conn |> post(~p"/api/accounts/#{account.name}/sandboxes", %{}) |> json_response(:created) end
+      exec = fn conn, id -> post(conn, ~p"/api/accounts/#{account.name}/sandboxes/#{id}/exec", %{command: "true"}) end
+
+      %{"id" => id} = creator |> as.() |> create.()
+      sandbox = Repo.get!(Sandbox, id)
+
+      for user <- [other, admin] do
+        assert_guest_forbidden(as.(user), account, sandbox)
+
+        assert %{"id" => ^id} =
+                 user |> as.() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> json_response(:ok)
+
+        assert {:error, :creator_only} = Tuist.Sandboxes.Ports.authorize(user, sandbox)
+      end
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      assert %{"exit_code" => 0} = creator |> as.() |> exec.(id) |> json_response(:ok)
+
+      # A shared account token is its own creator: the token that made the
+      # sandbox reaches inside, another token of the account does not.
+      [token, other_token] =
+        for _ <- 1..2, do: AccountsFixtures.account_token_fixture(account: account, scopes: ["account:sandboxes:write"])
+
+      token_conn = fn %{id: token_id} ->
+        build_conn()
+        |> assign(:current_subject, %AuthenticatedAccount{
+          account: account,
+          scopes: ["account:sandboxes:write"],
+          token_id: token_id
+        })
+        |> put_req_header("content-type", "application/json")
+      end
+
+      %{"id" => token_sandbox_id} = token |> token_conn.() |> create.()
+
+      assert %Sandbox{created_by_user_id: nil, created_by_account_token_id: token_id} =
+               Repo.get!(Sandbox, token_sandbox_id)
+
+      assert token_id == token.id
+
+      assert %{"code" => "forbidden"} =
+               other_token |> token_conn.() |> exec.(token_sandbox_id) |> json_response(:forbidden)
+
+      assert %{"code" => "forbidden"} = admin |> as.() |> exec.(token_sandbox_id) |> json_response(:forbidden)
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      assert %{"exit_code" => 0} = token |> token_conn.() |> exec.(token_sandbox_id) |> json_response(:ok)
+
+      # Off again, every member reaches inside, as before.
+      admin |> as.() |> patch(settings, %{creator_only_access: false}) |> json_response(:ok)
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      assert %{"exit_code" => 0} = other |> as.() |> exec.(id) |> json_response(:ok)
+
+      # Members and admins still delete what they can't reach inside.
+      admin |> as.() |> patch(settings, %{creator_only_access: true}) |> json_response(:ok)
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:ok, %{}} end)
+      other |> as.() |> delete(~p"/api/accounts/#{account.name}/sandboxes/#{id}") |> response(:no_content)
     end
 
     test "a member creates an upload, which is deleted once its URLs expire", %{conn: conn} do
@@ -1181,6 +1853,140 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       |> json_response(:not_found)
     end
 
+    test "a member writes a file: the bytes reach the guest through one storage object, deleted after", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      # Not UTF-8, so a body decoded as text would not survive.
+      content = <<0, 255, 254>> <> :crypto.strong_rand_bytes(300_000)
+      stub(Tuist.Storage, :generate_upload_url, fn key, _account, _opts -> "https://storage/#{key}?put" end)
+      stub(Tuist.Storage, :generate_download_url, fn key, _account, _opts -> "https://storage/#{key}?get" end)
+
+      expect(Tuist.Storage, :upload_file, fn source, key, %{id: account_id} when account_id == account.id ->
+        assert File.read!(source) == content
+        send(self(), {:uploaded, key})
+        {:ok, %{}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", _script], env: env}, opts ->
+        send(self(), {:exec_env, env})
+        opts[:on_stream].({:stdout, "  300003\n"})
+        {:ok, %{"exit_code" => 0}}
+      end)
+
+      expect(Tuist.Storage, :delete_object, fn key, _account ->
+        send(self(), {:deleted, key})
+        :ok
+      end)
+
+      assert conn
+             |> put_req_header("content-type", "application/octet-stream")
+             |> put(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=out/data.bin", content)
+             |> json_response(:ok) == %{"path" => "out/data.bin", "size" => 300_003}
+
+      assert_received {:uploaded, key}
+      assert_received {:exec_env, env}
+      assert env == %{"TUIST_FILE_PATH" => "out/data.bin", "TUIST_FILE_URL" => "https://storage/#{key}?get"}
+      assert_received {:deleted, ^key}
+    end
+
+    test "a member reads a file, streamed from the object the guest uploaded", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Tuist.Storage, :generate_upload_url, fn key, _account, _opts -> "https://storage/#{key}?put" end)
+      stub(Tuist.Storage, :generate_download_url, fn key, _account, _opts -> "https://storage/#{key}?get" end)
+
+      expect(Nodes, :call, fn "node-a", "exec", %{env: env}, opts ->
+        send(self(), {:exec_env, env})
+        opts[:on_stream].({:stdout, "6\n"})
+        {:ok, %{"exit_code" => 0}}
+      end)
+
+      expect(Tuist.Storage, :stream_object, fn key, _account ->
+        send(self(), {:streamed, key})
+        [<<0, 1, 2>>, "abc"]
+      end)
+
+      expect(Tuist.Storage, :delete_object, fn key, _account ->
+        send(self(), {:deleted, key})
+        :ok
+      end)
+
+      response = get(conn, ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=/etc/hosts")
+
+      assert response.status == 200
+      assert response.resp_body == <<0, 1, 2>> <> "abc"
+      assert get_resp_header(response, "x-tuist-file-size") == ["6"]
+      assert get_resp_header(response, "content-type") == ["application/octet-stream"]
+
+      # The guest uploads to the object the server streams and then deletes.
+      assert_received {:exec_env, %{"TUIST_FILE_PATH" => "/etc/hosts", "TUIST_FILE_URL" => "https://storage/" <> url}}
+      key = String.trim_trailing(url, "?put")
+      assert String.starts_with?(key, "sandbox-uploads/#{account.id}/#{sandbox.id}/")
+      assert_received {:streamed, ^key}
+      assert_received {:deleted, ^key}
+
+      # An empty file needs no storage read.
+      expect(Nodes, :call, fn "node-a", "exec", _args, opts ->
+        opts[:on_stream].({:stdout, "0\n"})
+        {:ok, %{"exit_code" => 0}}
+      end)
+
+      reject(&Tuist.Storage.stream_object/2)
+      expect(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
+      response = get(conn, ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=/empty")
+      assert {response.status, response.resp_body} == {200, ""}
+    end
+
+    test "file errors answer stable codes", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      stub(Tuist.Storage, :generate_upload_url, fn key, _account, _opts -> "https://storage/#{key}?put" end)
+      stub(Tuist.Storage, :generate_download_url, fn key, _account, _opts -> "https://storage/#{key}?get" end)
+      stub(Tuist.Storage, :upload_file, fn _source, _key, _account -> {:ok, %{}} end)
+      stub(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
+      reject(&Tuist.Storage.stream_object/2)
+      path = "/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=/work/a"
+      octets = put_req_header(conn, "content-type", "application/octet-stream")
+
+      for {exit_code, stderr, status, code} <- [
+            {101, "", :not_found, "file_not_found"},
+            {102, "", :bad_request, "not_a_file"},
+            {1, "mkdir: /work: Permission denied\n", :unprocessable_entity, "file_transfer_failed"}
+          ] do
+        expect(Nodes, :call, fn "node-a", "exec", _args, opts ->
+          opts[:on_stream].({:stderr, stderr})
+          {:ok, %{"exit_code" => exit_code}}
+        end)
+
+        assert %{"code" => ^code, "message" => message} = conn |> get(path) |> json_response(status)
+        if stderr != "", do: assert(message =~ "Permission denied")
+      end
+
+      # A guest that prints something other than a size fails the transfer.
+      expect(Nodes, :call, fn "node-a", "exec", _args, opts ->
+        opts[:on_stream].({:stdout, "welcome!\n"})
+        {:ok, %{"exit_code" => 0}}
+      end)
+
+      assert %{"code" => "file_transfer_failed"} = octets |> put(path, "x") |> json_response(:unprocessable_entity)
+
+      reject(&Nodes.call/4)
+
+      # A compressed body would land compressed in the sandbox.
+      assert %{"code" => "invalid_request"} =
+               octets |> put_req_header("content-encoding", "gzip") |> put(path, "x") |> json_response(:bad_request)
+
+      # Storage that does not take the body is a failed transfer, not a 500.
+      expect(Tuist.Storage, :upload_file, fn _source, _key, _account -> {:error, :timeout} end)
+      assert %{"code" => "file_transfer_failed"} = octets |> put(path, "x") |> json_response(:unprocessable_entity)
+
+      too_large = :binary.copy("x", 50 * 1024 * 1024 + 1)
+      assert %{"code" => "file_too_large"} = octets |> put(path, too_large) |> json_response(:request_entity_too_large)
+
+      assert %{"code" => "invalid_path"} =
+               octets
+               |> put("/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/files?path=a%00b", "x")
+               |> json_response(:bad_request)
+    end
+
     test "writes the decoded stdin bytes to the command", %{conn: conn, account: account} do
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
       expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
@@ -1217,6 +2023,600 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         data: "not base64!"
       })
       |> json_response(:bad_request)
+    end
+  end
+
+  describe "repository Macs" do
+    @macos_setup "mise install\n"
+
+    setup do
+      Logger.put_module_level(Sandboxes, :info)
+      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+      # Room for every Mac a test creates.
+      account = organization.account |> Ecto.Changeset.change(sandbox_macos_vcpus_limit: 64) |> Repo.update!()
+      member = AccountsFixtures.user_fixture(preload: [:account])
+      :ok = Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+
+      repository_project =
+        ProjectsFixtures.project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+
+      environment =
+        agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_01repo")
+
+      {:ok, _environment} = Sandboxes.update_agent_environment(environment, %{macos_setup_script: @macos_setup})
+
+      # The repository's Mac snapshot, as its build saves it.
+      {:ok, source} = ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+      :ok = ClaudeCodeSnapshots.request_mac_build(source)
+
+      snapshot =
+        DiskSnapshot
+        |> Repo.get_by!(repository: "acme/app", platform: :darwin, state: :building)
+        |> Ecto.Changeset.change(state: :ready, node_name: "mac-a", template_tag: "sha-mac")
+        |> Repo.update!()
+
+      test = self()
+
+      stub(Nodes, :connected_nodes, fn ->
+        [%{name: "mac-a", templates: [%{name: "macos", ready: true, tag: "sha-mac"}]}]
+      end)
+
+      stub(Capacity, :place, fn sandbox, _filter ->
+        sandbox |> Ecto.Changeset.change(node_name: "mac-a", node_uid: "node-uid", resident: true) |> Repo.update!()
+        {:ok, "mac-a"}
+      end)
+
+      stub(Nodes, :call, fn
+        "mac-a", "create", args, _opts ->
+          send(test, {:created_from, args[:from_disk_snapshot]})
+          {:ok, %{}}
+
+        "mac-a", _method, _args, _opts ->
+          {:ok, %{}}
+      end)
+
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      stub(Sandboxes, :hold_host_residency, fn _sandbox, _residency -> :ok end)
+
+      stub(Sandboxes, :exec_running, fn _sandbox, _argv, opts ->
+        send(test, {:env, opts[:env]})
+        {:ok, %{exit_code: 0}}
+      end)
+
+      %{account: account, admin: admin, member: member, repository_project: repository_project, snapshot: snapshot}
+    end
+
+    # Creates a Mac for the repository and returns the environment its boot
+    # command, which signs the compilation cache proxy in, launched with.
+    defp create_repository_mac(create, snapshot) do
+      log = capture_log([level: :info], fn -> assert {:ok, _sandbox} = create.() end)
+      assert_received {:created_from, snapshot_id}
+      assert snapshot_id == snapshot.id
+      assert_received {:env, env}
+      {env, log}
+    end
+
+    defp api_create(conn, account) do
+      fn ->
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/sandboxes", %{platform: "darwin", repository: "acme/app"})
+        |> json_response(:created)
+        |> then(&{:ok, &1})
+      end
+    end
+
+    defp boot_grant(env) do
+      {:ok, %{sandbox_command: %{"grant" => grant}}} = CommandCredentials.claims(env["TUIST_OIDC_TOKEN"])
+      grant
+    end
+
+    test "a Mac that asks for a smaller workspace than the snapshot's boots from it with the snapshot's", %{
+      conn: conn,
+      account: account,
+      admin: admin,
+      snapshot: snapshot
+    } do
+      snapshot = snapshot |> Ecto.Changeset.change(workspace_gb: 80) |> Repo.update!()
+      test = self()
+
+      stub(Nodes, :call, fn
+        "mac-a", "create", args, _opts ->
+          send(test, {:created_from, args[:from_disk_snapshot], args.workspace_gb})
+          {:ok, %{}}
+
+        "mac-a", _method, _args, _opts ->
+          {:ok, %{}}
+      end)
+
+      response =
+        conn
+        |> Authentication.put_current_user(admin)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/sandboxes", %{
+          platform: "darwin",
+          repository: "acme/app",
+          workspace_gb: 30
+        })
+        |> json_response(:created)
+
+      snapshot_id = snapshot.id
+      assert_received {:created_from, ^snapshot_id, 80}
+      assert response["workspace_gb"] == 80
+    end
+
+    test "its boot credential is never broader than its creator's cache access", %{
+      account: account,
+      member: member,
+      repository_project: repository_project,
+      snapshot: snapshot
+    } do
+      # A token that may only use sandboxes, limited to one project, can run
+      # commands on the Mac while it boots, so its boot gets no credential.
+      sandboxes_only = %AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write"],
+        all_projects: false,
+        project_ids: [repository_project.id],
+        token_id: AccountsFixtures.account_token_fixture(account: account).id
+      }
+
+      {env, log} =
+        create_repository_mac(api_create(assign(build_conn(), :current_subject, sandboxes_only), account), snapshot)
+
+      assert env["TUIST_URL"]
+      refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
+
+      assert log =~
+               ~r/repository Mac boot no cache credential for its creator in \S+ of account #{account.id} by account token #{sandboxes_only.token_id} of account #{account.id}/
+
+      # One that writes its project's cache gets that, on its projects only.
+      project_cache = %{
+        sandboxes_only
+        | scopes: ["account:sandboxes:write", "account:cache:write", "project:cache:write"]
+      }
+
+      {env, _log} =
+        create_repository_mac(api_create(assign(build_conn(), :current_subject, project_cache), account), snapshot)
+
+      assert boot_grant(env) == %{
+               "project_ids" => [repository_project.id],
+               "scopes" => ["account:cache:write", "project:cache:write"]
+             }
+
+      # A member of an account whose cache only tokens write only reads it.
+      {:ok, tokens_only} = Tuist.Accounts.update_account(account, %{cache_write_policy: :tokens_only})
+
+      {env, log} =
+        create_repository_mac(api_create(Authentication.put_current_user(build_conn(), member), tokens_only), snapshot)
+
+      assert boot_grant(env) == %{"all_projects" => true, "scopes" => ["account:cache:read", "project:cache:read"]}
+      assert log =~ "repository Mac boot cache credential account:cache:read,project:cache:read on all projects"
+      assert log =~ "by user #{member.id}"
+    end
+
+    test "a Mac created through MCP for a user signs its proxy in with the snapshot's CI grant", %{
+      account: account,
+      member: member,
+      repository_project: repository_project,
+      snapshot: snapshot
+    } do
+      mcp_create = fn conn ->
+        fn ->
+          assert %{"structuredContent" => %{"platform" => "darwin"}} =
+                   CreateSandbox.call(conn, %{
+                     "account_handle" => account.name,
+                     "platform" => "darwin",
+                     "repository" => "acme/app"
+                   })
+
+          {:ok, :created}
+        end
+      end
+
+      # The MCP tool's OAuth credential holds only the `mcp` preset. The Mac
+      # gets the CI grant on the account's cache even when its member only
+      # reads it, as every session's first build needs.
+      {:ok, account} = Tuist.Accounts.update_account(account, %{cache_write_policy: :tokens_only})
+      oauth = %AuthenticatedAccount{account: member.account, scopes: ["mcp"], all_projects: true, issued_by: member}
+      conn = %Plug.Conn{assigns: %{current_subject: oauth, current_user: member}}
+
+      {env, log} = create_repository_mac(mcp_create.(conn), snapshot)
+      assert boot_grant(env) == %{"all_projects" => true, "scopes" => ["ci"]}
+
+      assert log =~
+               ~r/repository Mac boot cache credential ci on all projects for its creator through MCP in \S+ of account #{account.id} by account token \(exchanged\) of account #{member.account.id} issued by user #{member.id}/
+
+      # The proxy signs in with it while the boot runs.
+      %{"access_token" => access_token} =
+        build_conn()
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/auth/oidc/token", %{token: env["TUIST_OIDC_TOKEN"]})
+        |> json_response(:ok)
+
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(access_token)
+      assert claims["scopes"] == ["ci"]
+      assert claims["all_projects"] == true
+
+      # The cache tokens it mints end with it, at the boot's five-minute deadline.
+      assert %{"token" => cache_token} =
+               build_conn()
+               |> put_req_header("authorization", "Bearer " <> access_token)
+               |> post(~p"/api/cache/token")
+               |> json_response(:ok)
+
+      {:ok, cache_claims} = Tuist.CacheGuardian.decode_and_verify(cache_token)
+      assert cache_claims["exp"] <= claims["exp"]
+
+      # An account token limited to sandboxes reaches the MCP endpoint too,
+      # and gets no more there than through the API.
+      sandboxes_only = %AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write"],
+        all_projects: false,
+        project_ids: [repository_project.id]
+      }
+
+      conn = %Plug.Conn{assigns: %{current_subject: sandboxes_only}}
+      {env, _log} = create_repository_mac(mcp_create.(conn), snapshot)
+      refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
+
+      # Its device tools stay out of the user's Mac, whose guest holds CI;
+      # the user's own reach it.
+      user_mac = Sandbox |> Repo.all_by(account_id: account.id) |> Enum.find(&(&1.guest_grant["scopes"] == ["ci"]))
+      args = %{"account_handle" => account.name, "sandbox_id" => user_mac.id}
+
+      assert {:error, message} = SandboxTools.execute(:devices, conn, args)
+      assert message =~ "cache access this credential lacks"
+
+      user_conn = %Plug.Conn{assigns: %{current_subject: oauth, current_user: member}}
+      refute match?({:error, "The sandbox was created" <> _}, SandboxTools.execute(:devices, user_conn, args))
+    end
+
+    test "only callers whose cache access covers what a Mac's guest may hold reach inside it", %{
+      account: account,
+      admin: admin,
+      member: member,
+      repository_project: repository_project,
+      snapshot: snapshot
+    } do
+      other_project = ProjectsFixtures.project_fixture(account: account)
+
+      # An administrator's Mac boots with CI on every project, which its boot
+      # stores on disk with `tuist auth token`.
+      {boot_env, _log} =
+        create_repository_mac(api_create(Authentication.put_current_user(build_conn(), admin), account), snapshot)
+
+      assert boot_grant(boot_env) == %{"all_projects" => true, "scopes" => ["ci"]}
+      [sandbox] = Repo.all_by(Sandbox, account_id: account.id)
+
+      start = fn conn, sandbox ->
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands", %{command: "true"})
+      end
+
+      # A token limited to sandboxes and one project could otherwise read that
+      # session, or plant code in `~/.bash_profile` or the repository's boot,
+      # and write project P2's cache and previews with it.
+      sandboxes_only = %AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write"],
+        all_projects: false,
+        project_ids: [repository_project.id],
+        token_id: AccountsFixtures.account_token_fixture(account: account).id
+      }
+
+      attacker = assign(build_conn(), :current_subject, sandboxes_only)
+      assert %{"code" => "forbidden"} = attacker |> start.(sandbox) |> json_response(:forbidden)
+
+      assert %{"code" => "forbidden"} =
+               attacker
+               |> put_req_header("content-type", "application/json")
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/exec", %{command: "cat ~/.bash_profile"})
+               |> json_response(:forbidden)
+
+      assert_guest_forbidden(attacker, account, sandbox)
+      refute_received {:env, _env}
+      assert Tuist.Authorization.authorize(:project_cache_create, sandboxes_only, other_project) != :ok
+
+      # A member who writes the whole cache, and an automation token holding
+      # CI on every project, hold what it holds and still run commands there.
+      build_conn() |> Authentication.put_current_user(member) |> start.(sandbox) |> json_response(:accepted)
+      assert_received {:env, env}
+      assert boot_grant(env) == %{"all_projects" => true, "scopes" => ["ci"]}
+
+      automation = %{sandboxes_only | scopes: ["account:sandboxes:write", "ci"], all_projects: true, project_ids: []}
+      build_conn() |> assign(:current_subject, automation) |> start.(sandbox) |> json_response(:accepted)
+      assert_received {:env, _env}
+
+      # The other way round: a member's commands in a Mac that token created
+      # get no more than the token itself, so it reads nothing broader back.
+      {_env, _log} =
+        create_repository_mac(api_create(assign(build_conn(), :current_subject, sandboxes_only), account), snapshot)
+
+      [narrow] = Sandbox |> Repo.all_by(account_id: account.id) |> Enum.reject(&(&1.id == sandbox.id))
+      build_conn() |> Authentication.put_current_user(member) |> start.(narrow) |> json_response(:accepted)
+      assert_received {:env, env}
+      refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
+    end
+  end
+
+  describe "port forwarding" do
+    setup do
+      stub(System, :get_env, fn
+        "TUIST_MACOS_EGRESS_NAMESPACE", _default -> "tailscale-operator"
+        name, default -> Mimic.call_original(System, :get_env, [name, default])
+      end)
+
+      :ok
+    end
+
+    defp websocket(conn) do
+      %{conn | host: "www.example.com", req_headers: [{"host", "www.example.com"} | conn.req_headers]}
+      |> put_req_header("connection", "upgrade")
+      |> put_req_header("upgrade", "websocket")
+      |> put_req_header("sec-websocket-key", 16 |> :crypto.strong_rand_bytes() |> Base.encode64())
+      |> put_req_header("sec-websocket-version", "13")
+    end
+
+    test "admits one connection to a Mac's port with a ticket the node holds only the hash of", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      test = self()
+
+      expect(Nodes, :call, fn "node-a", "open_port", args, _opts ->
+        send(test, {:open_port, args})
+        {:ok, %{"relay_host" => "10.0.0.5", "relay_port" => 7800}}
+      end)
+
+      conn = conn |> websocket() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect")
+
+      assert conn.state == :upgraded
+      assert_received {:open_port, %{sandbox_id: id, port: 3200, ticket_sha256: hash, expires_at_ms: expires_at_ms}}
+      assert id == sandbox.id
+      assert hash =~ ~r/^[0-9a-f]{64}$/
+      assert (expires_at_ms - System.system_time(:millisecond)) in 1..60_000
+    end
+
+    test "a resumable forward asks the host for a session and resumes it on a new WebSocket", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      test = self()
+      session = String.duplicate("cd", 16)
+
+      expect(Nodes, :call, 2, fn "node-a", "open_port", args, _opts ->
+        send(test, {:open_port, args})
+        {:ok, %{"relay_host" => "10.0.0.5", "relay_port" => 7800, "session" => session}}
+      end)
+
+      opened =
+        conn
+        |> websocket()
+        |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=new")
+
+      assert opened.state == :upgraded
+      assert get_resp_header(opened, "x-tuist-port-session") == [session]
+      assert_received {:open_port, %{port: 3200, session: "new"}}
+
+      # A resumed reverse connection names its session: the host knows the rest.
+      resumed =
+        conn
+        |> websocket()
+        |> get(
+          ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=#{session}&connection=#{String.duplicate("ab", 16)}"
+        )
+
+      assert resumed.state == :upgraded
+      assert_received {:open_port, %{port: 3200, session: ^session} = args}
+      refute Map.has_key?(args, :connection_id)
+    end
+
+    test "a session id that is not one the host hands out is gone without asking the host", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      reject(&Nodes.call/4)
+
+      assert %{"code" => "connection_gone"} =
+               conn
+               |> websocket()
+               |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=../x")
+               |> json_response(:not_found)
+    end
+
+    test "dials the Mac's egress Service, never an address the node reports", %{account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+
+      # A compromised host answers with an address inside the server pod's
+      # network (Postgres, Redis, a sidecar on loopback).
+      expect(Nodes, :call, fn "node-a", "open_port", _args, _opts ->
+        {:ok, %{"relay_host" => "127.0.0.1", "relay_port" => 5432}}
+      end)
+
+      assert {:ok, %{relay_host: "node-a.tailscale-operator.svc.cluster.local", relay_port: 5910}} =
+               Sandboxes.open_port(sandbox, 3200)
+
+      expect(Nodes, :call, fn "node-a", "open_reverse_port", _args, _opts ->
+        {:ok, %{"relay_host" => "127.0.0.1", "relay_port" => 5432}}
+      end)
+
+      assert {:ok, %{relay_host: "node-a.tailscale-operator.svc.cluster.local", relay_port: 5910}} =
+               Sandboxes.open_reverse_port(sandbox, 3200)
+    end
+
+    test "the kill switch dials the address the node reports again", %{account: account} do
+      stub(Tuist.FeatureFlags, :macos_relay_derived_address_enabled?, fn -> false end)
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+
+      expect(Nodes, :call, fn "node-a", "open_port", _args, _opts ->
+        {:ok, %{"relay_host" => "10.0.0.5", "relay_port" => 7800}}
+      end)
+
+      {result, log} = with_log(fn -> Sandboxes.open_port(sandbox, 3200) end)
+
+      assert {:ok, %{relay_host: "10.0.0.5", relay_port: 7800}} = result
+
+      assert log =~
+               ~s(node node-a reported port relay "10.0.0.5":7800, derived "node-a.tailscale-operator.svc.cluster.local":5910, dialing the reported one)
+    end
+
+    test "forwards no ports without the egress namespace", %{account: account} do
+      stub(System, :get_env, fn
+        "TUIST_MACOS_EGRESS_NAMESPACE", default -> default
+        name, default -> Mimic.call_original(System, :get_env, [name, default])
+      end)
+
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      reject(&Nodes.call/4)
+
+      assert {:error, :ports_unsupported} = Sandboxes.open_port(sandbox, 3200)
+    end
+
+    test "a Linux sandbox forwards no ports", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      reject(&Nodes.call/4)
+
+      for action <- ["connect", "tunnel"] do
+        assert %{"code" => "ports_unsupported"} =
+                 conn
+                 |> websocket()
+                 |> get("/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/#{action}")
+                 |> json_response(:bad_request)
+      end
+    end
+
+    test "a tunnel upgrades without admitting a connection: each stream is admitted when it opens", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      reject(&Nodes.call/4)
+
+      tunnel = conn |> websocket() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/tunnel")
+
+      assert tunnel.state == :upgraded
+    end
+
+    test "a reverse forward opens the guest listener, then claims each announced connection", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      test = self()
+      connection = String.duplicate("ab", 16)
+
+      expect(Nodes, :call, 2, fn "node-a", "open_reverse_port", args, _opts ->
+        send(test, {:open_reverse_port, args})
+        {:ok, %{"relay_host" => "10.0.0.5", "relay_port" => 7800}}
+      end)
+
+      listen = conn |> websocket() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/listen")
+      assert listen.state == :upgraded
+      assert_received {:open_reverse_port, %{sandbox_id: id, port: 8443, ticket_sha256: hash} = args}
+      assert id == sandbox.id
+      assert hash =~ ~r/^[0-9a-f]{64}$/
+      refute Map.has_key?(args, :connection_id)
+
+      claim =
+        conn
+        |> websocket()
+        |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/connect?connection=#{connection}")
+
+      assert claim.state == :upgraded
+      assert_received {:open_reverse_port, %{port: 8443, connection_id: ^connection}}
+    end
+
+    test "a reverse connection id that is not one the host hands out is gone without asking the host", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      reject(&Nodes.call/4)
+
+      assert %{"code" => "connection_gone"} =
+               conn
+               |> websocket()
+               |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/connect?connection=../x")
+               |> json_response(:not_found)
+    end
+
+    test "a host that predates reverse forwards forwards no reverse ports", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+
+      expect(Nodes, :call, fn "node-a", "open_reverse_port", _args, _opts ->
+        {:error, "unsupported macOS sandbox operation \"open_reverse_port\""}
+      end)
+
+      assert %{"code" => "ports_unsupported"} =
+               conn
+               |> websocket()
+               |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/listen")
+               |> json_response(:bad_request)
+    end
+
+    test "a host without a port relay forwards no ports", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+
+      expect(Nodes, :call, fn "node-a", "open_port", _args, _opts ->
+        {:error, "unsupported macOS sandbox operation \"open_port\""}
+      end)
+
+      assert %{"code" => "ports_unsupported"} =
+               conn
+               |> websocket()
+               |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect")
+               |> json_response(:bad_request)
+    end
+  end
+
+  describe "sandbox settings" do
+    test "members read them, admins change them, and invalid settings change nothing", %{conn: conn} do
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+      account = organization.account
+      member = AccountsFixtures.user_fixture(preload: [:account])
+      :ok = Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+      path = ~p"/api/accounts/#{account.name}/sandboxes/settings"
+      as = fn user -> Authentication.put_current_user(conn, user) end
+
+      assert %{"member_limit_enabled" => false, "running_sandboxes_per_member" => nil} =
+               member |> as.() |> get(path) |> json_response(:ok)
+
+      member |> as.() |> patch(path, %{member_limit_enabled: true}) |> json_response(:forbidden)
+
+      token = token_conn(account, ["account:sandboxes:write"])
+      assert %{"member_limit_enabled" => false} = token |> get(path) |> json_response(:ok)
+      token |> patch(path, %{member_limit_enabled: true}) |> json_response(:forbidden)
+
+      assert %{"code" => "invalid_input", "message" => "running_sandboxes_per_member is required while the limit is on"} =
+               admin |> as.() |> patch(path, %{member_limit_enabled: true}) |> json_response(:bad_request)
+
+      assert %{"member_limit_enabled" => true, "running_sandboxes_per_member" => 2} =
+               admin
+               |> as.()
+               |> patch(path, %{member_limit_enabled: true, running_sandboxes_per_member: 2})
+               |> json_response(:ok)
+
+      # Only the fields given change.
+      assert %{"member_limit_enabled" => false, "running_sandboxes_per_member" => 2} =
+               admin |> as.() |> patch(path, %{member_limit_enabled: false}) |> json_response(:ok)
     end
   end
 end

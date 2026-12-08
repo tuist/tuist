@@ -1,15 +1,49 @@
 defmodule Tuist.MCP.Components.Tools.SandboxTools do
   @moduledoc false
+  alias Tuist.Accounts.User
   alias Tuist.FeatureFlags
   alias Tuist.MCP.Tool, as: MCPTool
+  alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.Simulators
+
+  # The command actions run the caller's own commands and read what they printed.
+  @command_actions [:start_command, :run_command, :list_commands, :read_command, :cancel_command]
+
+  # Guest actions reach inside the sandbox: the command actions, and the device
+  # actions, which run fixed commands.
+  @guest_actions @command_actions ++
+                   [
+                     :expose_port,
+                     :list_ports,
+                     :unexpose_port,
+                     :devices,
+                     :create_device,
+                     :boot_device,
+                     :launch_app,
+                     :open_url,
+                     :device_input,
+                     :device_ui,
+                     :screenshot,
+                     :delete_device,
+                     :install_simulator_app
+                   ]
+
+  # Prebuilds keep their script's output, which can hold secrets: only
+  # account administrators read them, as in the HTTP API. Starting a build
+  # is a member action.
+  @admin_actions [:list_prebuilds, :show_prebuild, :update_settings]
 
   # The same rule as the HTTP API (`TuistWeb.API.SandboxesController`):
-  # members (`:sandboxes_write`) use every sandbox in the account.
+  # members (`:sandboxes_write`) use every sandbox in the account, and only
+  # admins reach inside one that serves an integration.
   def execute(action, conn, args) do
     with {:ok, account} <- MCPTool.resolve_and_authorize_account(args, conn.assigns, :write, :sandboxes),
-         {:enabled, true} <- {:enabled, FeatureFlags.sandboxes_enabled?(account)} do
-      case Query.run(action, account, args) do
+         {:enabled, true} <- {:enabled, FeatureFlags.sandboxes_enabled?(account)},
+         :ok <- admin_access(action, conn, account),
+         :ok <- guest_access(action, conn, account, args) do
+      case run(action, account, args, conn) do
         {:ok, data} -> {:ok, data}
         {:error, reason} -> {:error, error_text(Query.error(reason))}
       end
@@ -19,12 +53,233 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     end
   end
 
+  defp admin_access(action, conn, account) when action in @admin_actions do
+    case MCPTool.authorize_account(conn.assigns, account, :update, :account) do
+      {:ok, _} -> :ok
+      _ -> {:error, admin_message(action)}
+    end
+  end
+
+  defp admin_access(_action, _conn, _account), do: :ok
+
+  defp admin_message(:update_settings), do: "Changing the account's sandbox settings requires an account administrator."
+  defp admin_message(_action), do: "Prebuilds require an account administrator."
+
+  # A repository Mac's cache proxy signs in for its creator. One created for a
+  # user, through an `mcp` credential they granted or claimed (`current_user`,
+  # which holds no cache access itself), gets the CI grant its snapshot was
+  # built with, so every session's first build reaches the cache. An account
+  # token reaches this endpoint too, and stays bounded by its own access, as
+  # on the HTTP API: it could otherwise take that grant from the Mac.
+  defp run(:create, account, args, conn) do
+    Query.run(:create, account, args, guest_subject(:create, conn))
+  end
+
+  # A command gets the Tuist credential its caller's own `tuist sandbox exec`
+  # would, capped at the sandbox's guest grant (`CommandCredentials.env/3`).
+  defp run(action, account, args, conn) when action in [:start_command, :run_command] do
+    Query.run(action, account, args, command_subject(conn))
+  end
+
+  defp run(:install_simulator_app, account, args, conn) do
+    Query.run({:simulator, :install}, account, args, MCPTool.authenticated_subject(conn.assigns))
+  end
+
+  defp run(action, account, args, _conn), do: Query.run(action, account, args)
+
+  # Who a command runs as, as on the HTTP API: the user when a user signed in,
+  # otherwise the account token.
+  defp command_subject(conn) do
+    case conn.assigns[:current_user] do
+      %User{} = user -> user
+      _ -> MCPTool.authenticated_subject(conn.assigns)
+    end
+  end
+
+  # Judged like `run(:create, ...)`: a user through MCP holds what a Mac they
+  # create boots with. That holds for the device actions, whose scripts are
+  # fixed; a command reads whatever the guest stores, such as the CI session a
+  # repository Mac's boot signs in, so it is judged by the caller's own cache
+  # access, as the HTTP API judges it.
+  defp guest_subject(action, conn) when action in @command_actions, do: command_subject(conn)
+
+  defp guest_subject(_action, conn) do
+    subject = MCPTool.authenticated_subject(conn.assigns)
+    if match?(%User{}, conn.assigns[:current_user]), do: {:mcp_user, subject}, else: subject
+  end
+
+  # A guest action is logged like the API's exec, in the same format, before it
+  # runs: nothing else records who reached inside which sandbox.
+  defp guest_access(action, conn, account, %{"sandbox_id" => id} = args) when action in @guest_actions do
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         {:ok, sandbox} <- Sandboxes.get_sandbox(account, id) do
+      admin? = match?({:ok, _}, MCPTool.authorize_account(conn.assigns, account, :update, :account))
+
+      cond do
+        not Sandboxes.creator_access?(command_subject(conn), sandbox) ->
+          {:error, error_text(Query.error(:creator_only))}
+
+        not Sandboxes.member_sandbox?(sandbox) and not admin? ->
+          {:error, error_text(Query.error(:integration_sandbox))}
+
+        Sandboxes.member_sandbox?(sandbox) and not admin? and
+            not CommandCredentials.guest_access?(guest_subject(action, conn), sandbox) ->
+          {:error, error_text(Query.error(:guest_grant_exceeded))}
+
+        true ->
+          Sandboxes.log_guest_action(
+            sandbox,
+            guest_kind(action, args),
+            MCPTool.authenticated_subject(conn.assigns),
+            bearer(conn)
+          )
+
+          :ok
+      end
+    else
+      _ -> :ok
+    end
+  end
+
+  # Installing runs a script on the simulator's Mac, judged like that Mac's own device actions.
+  # Its schema has no `sandbox_id`, so the clause above only matches once it is the simulator's Mac.
+  defp guest_access(:install_simulator_app = action, conn, account, %{"simulator_id" => id} = args) do
+    case Simulators.get(account, id) do
+      {:ok, simulator} -> guest_access(action, conn, account, Map.put(args, "sandbox_id", simulator.sandbox_id))
+      _ -> :ok
+    end
+  end
+
+  defp guest_access(_action, _conn, _account, _args), do: :ok
+
+  # Only the action, never its device, path, bundle ID or URL.
+  defp guest_kind(:screenshot, %{"target" => "screen"}), do: "mcp screenshot of the screen"
+  # The kind of input, never its text, label or coordinates.
+  defp guest_kind(:device_input, %{"input" => input}) when input in ~w(tap swipe type key button),
+    do: "mcp device_input #{input}"
+
+  defp guest_kind(action, _args), do: "mcp #{action}"
+
+  defp bearer(conn) do
+    case Plug.Conn.get_req_header(conn, "authorization") do
+      ["Bearer " <> token] -> token
+      _ -> nil
+    end
+  end
+
   # The code leads the text, so an agent branches on it as it would on the
   # API's `code`; the message after it says what to do.
   defp error_text(%{code: code, message: message} = error) do
     retry = if seconds = error[:retry_after], do: "\nretry_after_seconds: #{seconds}", else: ""
     "code: #{code}\n#{message}#{retry}"
   end
+end
+
+defmodule Tuist.MCP.Components.Tools.ExposeSandboxPort do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "expose_sandbox_port",
+    title: "Expose Sandbox Port",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:expose_port)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:expose_port))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Create or retrieve a members-only HTTPS URL for an HTTP/WebSocket port in a macOS sandbox. Viewers sign in to Tuist and need guest access; possession of the URL grants none. Does not start the application or resume the sandbox. Returns immediately; no local forwarding process is required. Use unexpose_sandbox_port to revoke it."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:expose_port, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListSandboxPorts do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_sandbox_ports",
+    title: "List Sandbox Ports",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:list_ports)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:list_ports))
+
+  @impl EMCP.Tool
+  def description,
+    do: "List a sandbox's exposed HTTPS ports and members-only URLs. Requires guest access. Does not resume the sandbox."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list_ports, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.UnexposeSandboxPort do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "unexpose_sandbox_port",
+    title: "Unexpose Sandbox Port",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:unexpose_port)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:unexpose_port))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Revoke a sandbox port's HTTPS URL and browser sessions. Existing streams close within 45 seconds. Leaves the application and CLI port-forward connections running. Re-exposing creates a different URL. Requires guest access."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:unexpose_port, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListPrebuilds do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_prebuilds",
+    title: "List Prebuilds",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:list_prebuilds)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:list_prebuilds))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List 30 days of the account's prebuilds, newest first, including failed ones. A prebuild prepares the snapshot a repository's sandboxes boot from. Requires account administration."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list_prebuilds, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetPrebuild do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_prebuild",
+    title: "Get Prebuild",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:show_prebuild)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:show_prebuild))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Get a prebuild's script, image, script hash, timestamps, resulting snapshot and output. Output is retained up to 1 MiB per stream; logs_available and logs_truncated distinguish missing and capped output. Requires account administration."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:show_prebuild, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.CreatePrebuild do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "create_prebuild",
+    title: "Create Prebuild",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create_prebuild)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:create_prebuild))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Start a prebuild of a repository now: the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild. On `darwin` (default) it runs the `[sandbox.macos] prebuild` script the repository's root `tuist.toml` names, for `xcode_version` and `os_version` (when both are omitted, the Xcode and macOS that table pins with `xcode` and `os`, else the default Xcode); on `linux`, the setup script of the account's Linux Claude Code environment. Returns the prebuild; follow it with `get_prebuild`. Prebuilds hold an idle Mac for minutes to an hour, so start one only when the user asks. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_prebuild, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.ListSandboxes do
@@ -79,6 +334,42 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxAnalytics do
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:analytics, conn, args)
 end
 
+defmodule Tuist.MCP.Components.Tools.GetSandboxSettings do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_sandbox_settings",
+    title: "Get Sandbox Settings",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:settings)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.settings())
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Get an account's sandbox settings: whether each member may run only a limited number of sandboxes at once, and that number. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:settings, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.UpdateSandboxSettings do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "update_sandbox_settings",
+    title: "Update Sandbox Settings",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:update_settings)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.settings())
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Turn an account's per-member limit on running sandboxes on or off (`member_limit_enabled`) and set it (`running_sandboxes_per_member`, Linux and macOS together), and limit reaching inside a sandbox (commands, files, ports, devices) to its creator (`creator_only_access`). Only the fields given change. Requires an account administrator."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:update_settings, conn, args)
+end
+
 defmodule Tuist.MCP.Components.Tools.CreateSandbox do
   @moduledoc false
   use Tuist.MCP.Tool,
@@ -96,11 +387,11 @@ defmodule Tuist.MCP.Components.Tools.CreateSandbox do
 
     #{xcode_guidance()}
 
-    To build, test or run local Apple-platform code (xcodebuild, the iOS Simulator) from a machine that is not a Mac, create one macOS sandbox per task, reuse it, and drive it with the Tuist CLI where the code is. These tools cannot reach local files. If `tuist` is missing or `tuist sandbox --help` doesn't list `sync`, install the newest CLI: download `tuist-linux-x86_64.tar.gz` (or `-aarch64`) from the newest https://github.com/tuist/tuist release whose tag is a bare version such as 4.216.3 (other tags belong to other components), and put the `tuist` it contains on PATH. The CLI needs its own authentication, `TUIST_TOKEN` or `tuist auth login`; this server's sign-in does not carry over. Pass `--account <account_handle>` to every command.
-    - For a macOS sandbox, pass `repository` with the GitHub `owner/name` of the repository you work in (from `git remote get-url origin`). When the account prepares Macs for it, the sandbox boots with the default branch cloned to `$HOME/work/<name>`, set up and built, and the first sync sends only what differs; otherwise it boots bare.
-    - Before every command, run `tuist sandbox sync <id> --json`. It mirrors the files Git does not ignore, committed or not, one way, and returns the repository's `root` on the Mac.
-    - Run commands with `tuist sandbox exec <id> --cwd <root> --wait <seconds> -- '<command>'`, with `--wait` a minute under your tool-call time limit. It streams output, waits while the Mac's host is busy, and exits with the command's status; stopping it cancels the command. When `--wait` passes first, the command keeps running: it exits with 75 and prints the `tuist sandbox exec ... --attach` command that continues where the output stopped and ends with the command's status. Run builds and tests this way in the foreground; don't background them and poll a log.
-    - The Mac has `tuist`, the repository's own version when it pins one through mise, signed in to the account's cache in every command. Once, read the Mac's guide with `tuist sandbox exec <id> -- cat /opt/tuist/agent-guide.md`: its Xcode and simulators, what a ready snapshot holds, and copying results back. A Mac without the guide predates it: run `mise install` in `root` there for Tuist.
+    Run commands in the sandbox with `start_sandbox_command`, and follow each with `read_sandbox_command` until it is `complete`. These tools cannot reach local files: a sandbox created for a `repository` holds its default branch, and local changes not on it reach the Mac only through the Tuist CLI where the code is.
+    - For a macOS sandbox, pass `repository` with the GitHub `owner/name` of the repository you work in (from `git remote get-url origin`). When the account prepares Macs for it, the sandbox boots with the default branch cloned to `$HOME/work/<name>`, set up and built; otherwise it boots bare. A prepared Mac also starts booting the Xcode's newest Pro iPhone simulator (iPhone 18 Pro on Xcode 27.2) in the background, ready about half a minute later: build and test on it (`-destination 'platform=iOS Simulator,name=iPhone 18 Pro'`) unless the user names another device, since a simulator you create or boot yourself starts cold.
+    - To build or test local changes, use the Tuist CLI: before every command, `tuist sandbox sync <id> --json` mirrors the files Git does not ignore, committed or not, one way, and returns the repository's `root` on the Mac; then `tuist sandbox exec <id> --cwd <root> --wait <seconds> -- '<command>'` runs it, with `--wait` a minute under your tool-call time limit (on exit 75 it prints the `--attach` command that continues). Install the newest CLI if `tuist` is missing or `tuist sandbox --help` doesn't list `sync`: `tuist-linux-x86_64.tar.gz` (or `-aarch64`) from the newest https://github.com/tuist/tuist release whose tag is a bare version such as 4.216.3. It needs its own authentication, `TUIST_TOKEN` or `tuist auth login`, and `--account <account_handle>` on every command.
+    - The Mac has `tuist`, the repository's own version when it pins one through mise, signed in to the account's cache in every command. Once, read the Mac's guide (`cat /opt/tuist/agent-guide.md`): its Xcode and simulators, what a ready snapshot holds, and copying results back. A Mac without the guide predates it: run `mise install` in the checkout there for Tuist.
+    - To show the user an app running in the iOS Simulator, build it on the Mac, then use `list_sandbox_devices`, `boot_sandbox_device`, `launch_sandbox_app` (with `app_path`, the built .app) and `get_sandbox_screenshot`, which returns the image; `open_sandbox_url` opens a deep link. Where you have the CLI, `tuist sandbox screenshot <id> --out <file>.png` saves the full-size PNG instead (`--screen` for the whole screen, `--device` for one of several booted simulators).
     - Keep the default shape unless a build runs out of memory, and run only the builds and tests the user asked for: every larger shape and every extra scheme makes the user wait longer.
     - The sandbox runs until `expires_at`, two hours from creation unless you pass `lifetime_seconds` (at most a day). The limit is hard: then any running command is cancelled and the sandbox is paused and archived, keeping its files; a later command resumes it with a new lifetime. Before a long build or test run, check `expires_at` and call `extend_sandbox` so it outlasts the command's timeout. Delete the sandbox when the task is done.
     """
@@ -114,7 +405,7 @@ defmodule Tuist.MCP.Components.Tools.CreateSandbox do
         "macOS sandboxes boot one Xcode; `xcode_version` is not available on this server."
 
       [default | _] = versions ->
-        "For a macOS sandbox, first find the Xcode the repository builds with, and pass it as `xcode_version`. Each repository records it differently, so look before you create: `.xcode-version`, `.tool-versions` or `mise.toml`, the Xcode its CI selects (`xcode-version:`, `DEVELOPER_DIR`, `xcode-select`, a runner image or label naming Xcode), its Tuist runner profile, or its README or contributor docs. Use the most specific version it names; when the user asks for another Xcode, use theirs and tell them the build will not be cached. A different Xcode, even a different patch release, misses the repository's binary and compilation caches and its ready snapshot, so the whole project builds from source. It implies `platform: darwin`. Served: #{Enum.join(versions, ", ")}. Only when the repository names no Xcode, omit it and the sandbox boots #{default}. A version not served is refused; then pick the nearest served one and tell the user which you used and why. A sandbox keeps its Xcode; another one needs a new sandbox."
+        "For a macOS sandbox, first read the `tuist.toml` at the repository's root: when its `[sandbox.macos]` table pins `xcode` or `os`, pass `repository` and omit `xcode_version` and `os_version`, and the sandbox boots that Xcode and macOS, the pair its ready snapshot was built on. Otherwise find the Xcode the repository builds with, and pass it as `xcode_version`. Each repository records it differently, so look before you create: `.xcode-version`, `.tool-versions` or `mise.toml`, the Xcode its CI selects (`xcode-version:`, `DEVELOPER_DIR`, `xcode-select`, a runner image or label naming Xcode), its Tuist runner profile, or its README or contributor docs. Use the most specific version it names; when the user asks for another Xcode, use theirs and tell them the build will not be cached. A different Xcode, even a different patch release, misses the repository's binary and compilation caches and its ready snapshot, so the whole project builds from source. It implies `platform: darwin`. Served: #{Enum.join(versions, ", ")}. Only when the repository names no Xcode, omit it and the sandbox boots #{default}. A version not served is refused; then pick the nearest served one and tell the user which you used and why. Pass `os_version` (such as `macos-27`) only when the repository or the user names a macOS release; a pair not served is refused with the served ones. A sandbox keeps its Xcode and macOS; another one needs a new sandbox."
     end
   end
 end
@@ -132,7 +423,7 @@ defmodule Tuist.MCP.Components.Tools.PauseSandbox do
   @impl EMCP.Tool
   def description,
     do:
-      "Pause a running sandbox: its VM is snapshotted to its node's disk and stops using vCPUs and memory. Refused while a worker or command runs. Requires an account member."
+      "Pause a running sandbox: its VM is snapshotted to its node's disk and stops using vCPUs and memory. Refused while a worker or an exec runs and, on macOS, while a port connection is open (a port forward or a browser on an exposed port); close it and retry. Detached commands do not block a macOS pause: they freeze with the VM and continue on resume. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:pause, conn, args)
 end
@@ -206,4 +497,348 @@ defmodule Tuist.MCP.Components.Tools.DeleteSandbox do
     do: "Delete a sandbox and its disks after user confirmation. This cannot be undone. Requires an account member."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListSandboxDevices do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_sandbox_devices",
+    title: "List Sandbox Devices",
+    # Not read-only: listing resumes a paused sandbox.
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:devices)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:devices))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List a sandbox's available devices with their `id`, `name`, `platform` (such as `ios`), `runtime` (such as `iOS 27.2`) and `state` (`Booted`, `Shutdown`). Today these are the iOS and other Apple simulators of a macOS sandbox; Android emulators are not supported yet, and a Linux sandbox answers `devices_unsupported`. Resumes a paused sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:devices, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.CreateSandboxDevice do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "create_sandbox_device",
+    title: "Create Sandbox Device",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create_device)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:create_device))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Create a new device in a sandbox and boot it, waiting up to 60 seconds: `device` names its type, such as `iPhone 18 Pro`. A copy of one the image prepared boots in about 5 seconds, any other in about 30. Pass `session`, a stable name for your agent session, to keep the device apart from other sessions on the same Mac, and pass the same `session` to the other device tools. Returns the device; drive it by its `id`. Delete it with `delete_sandbox_device` when done. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_device, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.DeleteSandboxDevice do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "delete_sandbox_device",
+    title: "Delete Sandbox Device",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:delete_device)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:delete_device))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Shut down and delete a device `create_sandbox_device` made, by its `id`, with the same `session`. The devices that came with the sandbox's image are never deleted. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete_device, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.BootSandboxDevice do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "boot_sandbox_device",
+    title: "Boot Sandbox Device",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:boot_device)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:boot_device))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Boot a device in a sandbox, by name or ID from `list_sandbox_devices`, and wait up to 40 seconds for it to finish booting. Today this is an iOS simulator on a macOS sandbox, shown in the Simulator app; Android emulators are not supported yet. Booting a booted device succeeds. Returns the device; its `state` is still `Booting` when it took longer. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:boot_device, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.LaunchSandboxApp do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "launch_sandbox_app",
+    title: "Launch Sandbox App",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:launch_app)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:launch_app))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Launch an app on a booted device of a sandbox, restarting it when it already runs. Today the device is an iOS simulator on a macOS sandbox. Pass `app_path`, an .app built in the sandbox, to install it first (its `app_id`, the bundle ID, is read from it), or `app_id` for an installed app. Build the app in the sandbox first, such as with `start_sandbox_command` running `xcodebuild ... -derivedDataPath build/dd`. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:launch_app, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.OpenSandboxURL do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "open_sandbox_url",
+    title: "Open URL on Sandbox Device",
+    read_only_hint: false,
+    destructive_hint: false,
+    # The browser loads any web page, a system Tuist doesn't control.
+    open_world_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:open_url)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:open_url))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Open a URL on a booted device of a sandbox: a web page in the browser (Safari on an iOS simulator), or an app's deep link to go to one of its screens. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:open_url, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.SendSandboxDeviceInput do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "send_sandbox_device_input",
+    title: "Send Input to Sandbox Device",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:device_input)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:device_input))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Send one input to a booted device of a sandbox, as a finger or keyboard would: `tap` at `x`/`y` or on the element with accessibility `id` or `label` (waiting up to 5 seconds for it), `swipe` from `x`/`y` to `end_x`/`end_y`, `type` `text` into the focused field, press a `key` (a HID usage code, such as 40 for Return) or a hardware `button` (`home`, `lock`). Coordinates are points, as `get_sandbox_device_ui` reports frames, not screenshot pixels: prefer tapping by `id` or `label` from it. Check the result with `get_sandbox_screenshot`. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:device_input, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSandboxDeviceUI do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_sandbox_device_ui",
+    title: "Get Sandbox Device UI",
+    # Not read-only: reading the UI resumes a paused sandbox.
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:device_ui)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:device_ui))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Read the accessibility tree of a booted device of a sandbox: each element's label, identifier, value, frame in points, role and type, nested by its children. Use it to find what to tap with `send_sandbox_device_input` and to check text on screen without a screenshot. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:device_ui, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSandboxScreenshot do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_sandbox_screenshot",
+    title: "Get Sandbox Screenshot",
+    # Not read-only: capturing resumes a paused sandbox.
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:screenshot)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:screenshot))
+
+  alias Tuist.MCP.Components.Tools.SandboxTools
+  alias Tuist.MCP.Tool
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Capture a booted device of a sandbox (default), or with `target: screen` the sandbox's whole screen, and return it as an image, a JPEG at most 1600 pixels on its longer side. Today this works on macOS sandboxes, whose devices are iOS simulators. Use it to show the user the app running and to check what a change did. Fails with `device_not_booted` until a device is booted (`boot_sandbox_device`). Where the Tuist CLI runs, `tuist sandbox screenshot <id> --out shot.png` saves the full-size PNG instead. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  @impl EMCP.Tool
+  def call(conn, args) do
+    with :ok <- Tool.validate_input(__MODULE__, args),
+         {:ok, shot} <- SandboxTools.execute(:screenshot, conn, args) do
+      {data, metadata} = Map.pop(shot, :data)
+      result = Tool.json_response(metadata, __MODULE__)
+      Map.update!(result, "content", &[%{"type" => "image", "data" => data, "mimeType" => shot.mime_type} | &1])
+    else
+      {:error, message} -> EMCP.Tool.error(message)
+    end
+  end
+end
+
+defmodule Tuist.MCP.Components.Tools.ListSimulators do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_simulators",
+    title: "List Simulators",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulators)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulators))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List the account's cloud simulators, newest first, each with the `sandbox_id`, `session` and `device_id` the device tools take. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulators, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.CreateSimulator do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "create_simulator",
+    title: "Create Simulator",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create_simulator)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:create_simulator))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Create a booted cloud iOS simulator, `device` naming its type such as `iPhone 18 Pro`, without creating a Mac yourself: it runs on a macOS sandbox of the account that Tuist shares between up to 6 of the account's simulators, and boots a new one when they are full (then it can take about a minute). Drive it with the device tools (`launch_sandbox_app`, `send_sandbox_device_input`, `get_sandbox_device_ui`, `get_sandbox_screenshot`, `open_sandbox_url`), passing its `sandbox_id`, `session` and `device_id` as `device`. Install your app with `install_simulator_app` from a Preview. A simulator unused for 15 minutes is deleted; delete it with `delete_simulator` when done. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_simulator, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.InstallSimulatorApp do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "install_simulator_app",
+    title: "Install App on Simulator",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:install_simulator_app)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:install_simulator_app))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Install an app on a cloud simulator `create_simulator` made, by its `simulator_id`, from `preview_id`, a Preview of one of the account's projects you may read (`tuist share` creates one from an app built with `-sdk iphonesimulator`), and with `launch: true` launch it. `upload_id` installs a zipped .app uploaded through the HTTP API instead. Returns the app's bundle identifier, which `launch_sandbox_app` takes as `app_id`. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:install_simulator_app, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.DeleteSimulator do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "delete_simulator",
+    title: "Delete Simulator",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:delete_simulator)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:delete_simulator))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Delete a cloud simulator `create_simulator` made, by its `id`. The Mac it ran on is deleted with the last simulator on it. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete_simulator, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.StartSandboxCommand do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "start_sandbox_command",
+    title: "Start Sandbox Command",
+    read_only_hint: false,
+    # The command can change anything in the sandbox and read what it holds.
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:start_command)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:start_command))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Start a command in a sandbox, resuming it first, and return at once with the command's `id` and `status`; it keeps running detached, so builds and test runs longer than a tool call work. Follow it with `read_sandbox_command`, passing back the offsets each read returns, until `complete` is true; stop it with `cancel_sandbox_command`. `command` runs with `/bin/bash -l` in `cwd` (default the workspace; a repository Mac's checkout is `$HOME/work/<name>`), or as a program with `args` and no shell. A repository Mac's commands first wait for its setup. In a member sandbox the command gets the Tuist CLI signed in to the account's cache with no more access than yours. Pass a `command_id` UUID you choose, so that starting again after a lost answer returns the same command and starts no second one. The sandbox's lifetime cancels running commands: check `expires_at` and call `extend_sandbox` before a long one. Every start is logged, never the command. Requires an account member whose own cache access covers what the sandbox's commands may hold (an account administrator always), and an administrator for a sandbox that serves an integration (an agent environment or Amp Orb); otherwise it answers `forbidden`."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:start_command, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ReadSandboxCommand do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "read_sandbox_command",
+    title: "Read Sandbox Command",
+    # Not read-only: reading resumes a paused sandbox.
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:read_command)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:read_command))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Read a sandbox command's status, exit code and the stdout and stderr past `stdout_offset` and `stderr_offset` (bytes already read, default 0). Waits up to `wait_seconds` (default 25, at most 40) for new output or the end, and returns as soon as either arrives; each stream returns at most `max_bytes` (default 32 KiB). Pass the returned `stdout_offset` and `stderr_offset` to the next read; `complete` is true once the command ended and all its output was read. `stdout_size` and `stderr_size` tell how much each stream holds, so you can skip ahead to the tail by passing an offset near the size. Requires guest access, like `start_sandbox_command`."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:read_command, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListSandboxCommands do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_sandbox_commands",
+    title: "List Sandbox Commands",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:list_commands)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:list_commands))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List a sandbox's 100 most recent commands, newest first, with their status and exit code. Finished commands are kept for seven days. Does not resume the sandbox. Requires guest access, like `start_sandbox_command`."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list_commands, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.CancelSandboxCommand do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "cancel_sandbox_command",
+    title: "Cancel Sandbox Command",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:cancel_command)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:cancel_command))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Stop a sandbox command: SIGTERM to its process group, SIGKILL after five seconds. Returns its state; a finished command is returned as it ended. Requires guest access, like `start_sandbox_command`."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:cancel_command, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.RunSandboxCommand do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "run_sandbox_command",
+    title: "Run Sandbox Command",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:run_command)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:run_command))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Run a short command in a sandbox, resuming it first, and return its exit code and the last 64 KiB of stdout and stderr once it ends, such as `git status`, `xcodebuild -version` or `xcrun simctl list devices booted`. A command still running after `timeout_seconds` (default 30, at most 40, less any time the sandbox took to resume) is cancelled and returned with `timed_out: true`; builds and test runs take longer, so start those with `start_sandbox_command`. It runs like `start_sandbox_command` does: `/bin/bash -l` in `cwd`, or a program with `args`, with the same Tuist credential. Every run is logged, never the command. Requires an account member whose own cache access covers what the sandbox's commands may hold (an account administrator always), and an administrator for a sandbox that serves an integration (an agent environment or Amp Orb); otherwise it answers `forbidden`."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:run_command, conn, args)
 end

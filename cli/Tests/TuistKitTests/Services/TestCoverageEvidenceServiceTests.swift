@@ -1,6 +1,7 @@
 import FileSystem
 import FileSystemTesting
 import Foundation
+import TestCoverageAttribution
 import Testing
 import TuistConfig
 import TuistEnvironment
@@ -9,6 +10,7 @@ import XcodeGraph
 import XCResultParser
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TestCoverageEvidenceServiceTests {
     private func output(_ records: [CoverageObserverOutput.Record]) -> CoverageObserverOutput {
         CoverageObserverOutput(
@@ -17,7 +19,7 @@ struct TestCoverageEvidenceServiceTests {
         )
     }
 
-    @Test func reducesCountersToFilesPerTestSuiteAndTarget() {
+    @Test func reducesCountersToFilesPerTestAndSuite() {
         let evidence = TestCoverageEvidenceService.reduce(
             outputs: [output([
                 .init(kind: .gap, overlapped: false, module: "AppTests", suite: "MathTests", name: "", counters: [0: [3]]),
@@ -65,7 +67,6 @@ struct TestCoverageEvidenceServiceTests {
         #expect(evidence == TestCoverageEvidence(
             paths: ["/src/Boot.swift", "/src/Math.swift", "/src/Sign.swift"],
             scopes: [
-                .init(kind: .target, module: "AppTests", suite: "", name: "", files: [0, 1, 2]),
                 .init(kind: .suite, module: "AppTests", suite: "MathTests", name: "", files: [0]),
                 .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testAdd()", files: [1]),
                 .init(kind: .test, module: "AppTests", suite: "SwiftTests", name: "signs(value:)", files: [1, 2]),
@@ -74,36 +75,7 @@ struct TestCoverageEvidenceServiceTests {
         ))
     }
 
-    @Test func takesATargetFromItsProcessesWhenTheyWereRead() {
-        let evidence = TestCoverageEvidenceService.reduce(
-            outputs: [output([
-                .init(
-                    kind: .xctest,
-                    overlapped: false,
-                    module: "AppTests",
-                    suite: "MathTests",
-                    name: "testAdd",
-                    counters: [0: [0]]
-                ),
-            ])],
-            filesByFunction: ["/products/App": ["add": ["/src/Math.swift"]]],
-            targets: [
-                "AppTests": ["/src/Math.swift": IndexSet([3, 4]), "/src/Launch.swift": IndexSet([1])],
-                "OtherTests": ["/src/Other.swift": IndexSet(integersIn: 2 ... 5)],
-            ]
-        )
-
-        #expect(evidence == TestCoverageEvidence(
-            paths: ["/src/Launch.swift", "/src/Math.swift", "/src/Other.swift"],
-            scopes: [
-                .init(kind: .target, module: "AppTests", suite: "", name: "", files: [0, 1], lines: [[1, 1], [3, 4]]),
-                .init(kind: .test, module: "AppTests", suite: "MathTests", name: "testAdd()", files: [1]),
-                .init(kind: .target, module: "OtherTests", suite: "", name: "", files: [2], lines: [[2, 5]]),
-            ]
-        ))
-    }
-
-    @Test func addsWhatTheLaunchedAppExecutedToTheTestSuiteAndTargetThatLaunchedIt() {
+    @Test func addsWhatTheLaunchedAppExecutedToTheTestOrSuiteThatLaunchedIt() {
         let evidence = TestCoverageEvidenceService.reduce(
             outputs: [output([
                 .init(
@@ -116,7 +88,6 @@ struct TestCoverageEvidenceServiceTests {
                 ),
             ])],
             filesByFunction: ["/products/App": ["add": ["/src/SearchUITests.swift"]]],
-            targets: ["AppUITests": ["/src/SearchUITests.swift": IndexSet([3])]],
             launched: [
                 .init(module: "AppUITests", suite: "SearchUITests", name: "testSearch"): [
                     "/src/App/Search.swift": IndexSet(integersIn: 10 ... 12),
@@ -129,10 +100,6 @@ struct TestCoverageEvidenceServiceTests {
         #expect(evidence == TestCoverageEvidence(
             paths: ["/src/App/Search.swift", "/src/App/Shared.swift", "/src/SearchUITests.swift"],
             scopes: [
-                .init(
-                    kind: .target, module: "AppUITests", suite: "", name: "", files: [0, 1, 2],
-                    lines: [[10, 12], [1, 2], [3, 3]]
-                ),
                 .init(kind: .suite, module: "AppUITests", suite: "SearchUITests", name: "", files: [1], lines: [[2, 2]]),
                 .init(
                     kind: .test, module: "AppUITests", suite: "SearchUITests", name: "testSearch()", files: [0, 1, 2],

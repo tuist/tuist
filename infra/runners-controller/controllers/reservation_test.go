@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -17,6 +18,8 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
@@ -191,6 +194,43 @@ func nodeByName(t *testing.T, r *RunnerPoolReconciler, name string) *corev1.Node
 		t.Fatalf("get node %s: %v", name, err)
 	}
 	return node
+}
+
+// A rack Node changes every few seconds (tart-kubelet status, cache-volume
+// labels), while the reconcile spends seconds between reading the target and
+// tainting it (pod lists, the sandbox revocation). Production failed 92% of its
+// reservations on 2026-12-01 with "the object has been modified", leaving 16
+// vCPU jobs waiting for a host. A reservation taken from a stale read must
+// still land, and must keep a taint another actor added since that read.
+func TestReservation_ReservesANodeThatChangedSinceItWasRead(t *testing.T) {
+	r := reservationReconciler(ax162Node("node-a"))
+	stale := nodeByName(t, r, "node-a")
+
+	current := stale.DeepCopy()
+	current.Labels["tuist.dev/heartbeat"] = "1"
+	current.Spec.Taints = append(current.Spec.Taints, corev1.Taint{
+		Key: "node.kubernetes.io/memory-pressure", Effect: corev1.TaintEffectNoSchedule,
+	})
+	if err := r.Update(context.Background(), current); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.reserveNode(context.Background(), stale, "pool-a", reservationNow); err != nil {
+		t.Fatalf("reserve from a stale read: %v", err)
+	}
+	got := nodeByName(t, r, "node-a")
+	if !isReserved(got) {
+		t.Fatal("node was not reserved")
+	}
+	keptPressure := false
+	for _, taint := range got.Spec.Taints {
+		if taint.Key == "node.kubernetes.io/memory-pressure" {
+			keptPressure = true
+		}
+	}
+	if !keptPressure {
+		t.Fatalf("taints = %v, dropped the taint added since the read", got.Spec.Taints)
+	}
 }
 
 // The scenario the reservation exists for: both M4 guest slots are held
@@ -427,6 +467,118 @@ func TestReservation_PrefersAHostHoldingThePoolsImage(t *testing.T) {
 	}
 }
 
+// Between hosts that converge equally soon and hold the image, the one
+// holding the queued job's cache volumes wins, so the job starts them warm
+// instead of on the host name order would pick.
+func TestReservation_PrefersAHostHoldingTheQueuedJobsVolumes(t *testing.T) {
+	pool := largePool()
+	starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+
+	r := reservationReconciler(pool, smallPool(), m4Node("m4-a"), m4Node("m4-b"), starved,
+		placedPod("idle-a", "macos-26-6", "m4-a", ""),
+		placedPod("idle-b", "macos-26-6", "m4-b", ""),
+	)
+	r.SignalsClient = signalsClientServing(t, scaling.Signals{Fleet: pool.Name, Queued: 1, PreferredNodes: []string{"m4-b"}})
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if !isReserved(nodeByName(t, r, "m4-b")) {
+		t.Error("should reserve the host holding the queued job's cache volumes")
+	}
+	if isReserved(nodeByName(t, r, "m4-a")) {
+		t.Error("should not reserve the host where the job would start its volumes empty")
+	}
+}
+
+func TestReservation_WarmSpareCachePlacement(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		signals    scaling.Signals
+		goldenA    bool
+		busyB      bool
+		unhealthyB bool
+		want       string
+	}{
+		{name: "recent holder before a job arrives", signals: scaling.Signals{RecentPreferredNodes: []string{"m4-b"}}, want: "m4-b"},
+		{name: "queued beats recent", signals: scaling.Signals{Queued: 1, PreferredNodes: []string{"m4-a"}, RecentPreferredNodes: []string{"m4-b"}}, want: "m4-a"},
+		{name: "queued without a holder does not speculate", signals: scaling.Signals{Queued: 1, RecentPreferredNodes: []string{"m4-b"}}, want: "m4-a"},
+		{name: "golden beats recent", signals: scaling.Signals{RecentPreferredNodes: []string{"m4-b"}}, goldenA: true, want: "m4-a"},
+		{name: "convergence beats recent", signals: scaling.Signals{RecentPreferredNodes: []string{"m4-b"}}, busyB: true, want: "m4-a"},
+		{name: "health beats recent", signals: scaling.Signals{RecentPreferredNodes: []string{"m4-b"}}, unhealthyB: true, want: "m4-a"},
+		{name: "older server retains name order", want: "m4-a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := largePool()
+			pool.Spec.Image = "ghcr.io/tuist/runner:test"
+			a, b := m4Node("m4-a"), m4Node("m4-b")
+			if tc.goldenA {
+				a.Labels[podtemplate.GoldenNodeAffinityKey(pool.Spec.Image)] = "true"
+			}
+			if tc.unhealthyB {
+				b.Spec.Unschedulable = true
+			}
+			owner := ""
+			if tc.busyB {
+				owner = "acme"
+			}
+			starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+			r := reservationReconciler(pool, smallPool(), a, b, m4Node("m4-c"), starved,
+				placedPod("idle-a", "macos-26-6", a.Name, ""),
+				placedPod("runner-b", "macos-26-6", b.Name, owner),
+			)
+			tc.signals.Fleet = pool.Name
+			r.SignalsClient = signalsClientServing(t, tc.signals)
+			if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{a.Name, b.Name, "m4-c"} {
+				if got := isReserved(nodeByName(t, r, name)); got != (name == tc.want) {
+					t.Errorf("node %s reserved = %v, want reservation on %s", name, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestReservation_LogsThePlacementAlternatives(t *testing.T) {
+	pool := largePool()
+	starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+	cordoned := m4Node("m4-c")
+	cordoned.Spec.Unschedulable = true
+	r := reservationReconciler(pool, smallPool(), m4Node("m4-a"), m4Node("m4-b"), cordoned, starved)
+	r.SignalsClient = signalsClientServing(t, scaling.Signals{RecentPreferredNodes: []string{"m4-b", "m4-c"}})
+	var output bytes.Buffer
+	ctx := log.IntoContext(context.Background(), zap.New(zap.WriteTo(&output), zap.UseDevMode(false)))
+	if err := r.reconcileReservation(ctx, pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatal(err)
+	}
+	var decision struct {
+		Node         string           `json:"node"`
+		Backed       bool             `json:"backed"`
+		CacheSignals string           `json:"cacheSignals"`
+		Candidates   []map[string]any `json:"candidates"`
+		Recent       map[string]bool  `json:"recentVolumeHolders"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(output.Bytes()), &decision); err != nil {
+		t.Fatalf("decode reservation log: %v: %s", err, output.String())
+	}
+	if decision.Node != "m4-b" || decision.Backed || decision.CacheSignals != "available" || !decision.Recent["m4-c"] {
+		t.Fatalf("missing decision context: %+v", decision)
+	}
+	if len(decision.Candidates) != 3 {
+		t.Fatalf("missing alternatives: %+v", decision.Candidates)
+	}
+	for _, candidate := range decision.Candidates {
+		if candidate["node"] == "m4-b" && (candidate["recentVolumeHolder"] != true || candidate["clearsAtOnce"] != true || candidate["excluded"] != "") {
+			t.Errorf("missing selected holder ranking: %+v", candidate)
+		}
+		if candidate["node"] == "m4-c" && candidate["excluded"] == "" {
+			t.Errorf("missing reason holder was excluded: %+v", candidate)
+		}
+	}
+}
+
 // Between hosts that converge equally soon and hold the image, the one with
 // no macOS sandbox session wins: a session resumes only on its own Mac.
 func TestReservation_PrefersAHostHoldingNoSandboxSession(t *testing.T) {
@@ -448,6 +600,58 @@ func TestReservation_PrefersAHostHoldingNoSandboxSession(t *testing.T) {
 	}
 	if isReserved(nodeByName(t, r, "m4-a")) {
 		t.Error("should not reserve the host whose session can resume only there")
+	}
+}
+
+// A native sandbox execution holds its slot until the session ends, so a host
+// running one can never seat a shape that needs the whole host. Production,
+// 2026-12-02 17:40: the 16 vCPU pool reserved such a host and held it to the
+// timeout while its Pods stayed Pending.
+func TestReservation_SkipsAHostAMacOSSandboxExecutionHolds(t *testing.T) {
+	pool := largePool()
+	requesting := func(pod *corev1.Pod, cpu int64) *corev1.Pod {
+		pod.Spec.Containers = []corev1.Container{{Name: "vm", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+			corev1.ResourceCPU: *resource.NewQuantity(cpu, resource.DecimalSI),
+		}}}}
+		return pod
+	}
+	starved := requesting(pendingPod("large-0", pool.Name, 5*time.Minute), 12)
+	execution := requesting(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "macos-sbx-0", Namespace: "tuist-sandboxes", Labels: map[string]string{macosSandboxRole: "execution"}},
+		Spec:       corev1.PodSpec{NodeName: "m4-a"},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}, 6)
+
+	r := reservationReconciler(pool, smallPool(), m4Node("m4-a"), m4Node("m4-b"), starved, execution,
+		requesting(placedPod("idle-a", "macos-26-6", "m4-a", ""), 6),
+		requesting(placedPod("idle-b", "macos-26-6", "m4-b", ""), 6),
+	)
+	r.SandboxesNamespace = "tuist-sandboxes"
+	// Demand for the queued job, and the sandbox reclaim a reservation of
+	// m4-a would publish before tainting it.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPost {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: 1})
+	}))
+	defer server.Close()
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.SignalsClient = scaling.NewClient(server.URL)
+	r.SignalsClient.TokenPath = token
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if isReserved(nodeByName(t, r, "m4-a")) {
+		t.Error("m4-a was reserved although its sandbox execution leaves no room for the shape")
+	}
+	if !isReserved(nodeByName(t, r, "m4-b")) {
+		t.Error("m4-b seats the shape once its idle runner is retired and should be reserved")
 	}
 }
 
@@ -876,6 +1080,32 @@ func TestReservation_SkipsTheSmallShapeOnADualSeatHost(t *testing.T) {
 	}
 }
 
+// Still not large once the pool already holds a guest on every host. The
+// guest it holds takes one of the host's two seats, but the shape itself
+// still fits any seat another pool frees: on a full rack, reserving here
+// only retires another pool's warm runner (production, 2026-11-25: 27.2
+// reserved b08 and retired 26.5's only runner mid-pull).
+func TestReservation_SkipsTheSmallShapeBesideItsOwnGuest(t *testing.T) {
+	pool := smallPool()
+	starved := pendingPod("small-2", pool.Name, 5*time.Minute)
+
+	r := reservationReconciler(pool, largePool(), m4Node("m4-0"), m4Node("m4-1"), starved,
+		placedPod("small-0", pool.Name, "m4-0", "acme"),
+		placedPod("small-1", pool.Name, "m4-1", "acme"),
+		placedPod("other-0", "macos-26-5", "m4-0", ""),
+		placedPod("other-1", "macos-26-5", "m4-1", ""),
+	)
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	for _, name := range []string{"m4-0", "m4-1"} {
+		if isReserved(nodeByName(t, r, name)) {
+			t.Fatalf("%s reserved for a shape that fits any free seat", name)
+		}
+	}
+}
+
 // The timeout is only a safety valve if the host actually goes back
 // into circulation. `starvedPod` measures the Pod's own age, so the Pod
 // that triggered the reservation is still long past the grace period the
@@ -1207,6 +1437,56 @@ func TestReservation_FirstInLineTakesTheReservation(t *testing.T) {
 	}
 }
 
+// A queued job does not wait behind a sibling whose unplaced Pods are only
+// warm spares. On 2026-12-02 a 16 vCPU warm floor short since 08:25 held the
+// fleet's one reservation ahead of a queued job on the other 16 vCPU shape.
+// A sibling with a queued job of its own still goes first.
+func TestReservation_AQueuedJobDoesNotYieldToAWarmFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		siblingQueued int32
+		want          bool
+	}{
+		{name: "sibling only short of warm spares", siblingQueued: 0, want: true},
+		{name: "sibling has a queued job", siblingQueued: 1, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			small := starvedSince(linuxSmallPool(), 90*time.Minute)
+			small.Spec.Replicas = 1
+			large := starvedSince(linuxLargePool(), 45*time.Minute)
+			large.Spec.Replicas = 1
+			starved := pendingPod("large-0", large.Name, 45*time.Minute)
+
+			r := reservationReconciler(large, small, ax162Node("ax-0"), ax162Node("ax-1"), starved,
+				pendingPod("small-warm", small.Name, 90*time.Minute),
+				placedPod("small-0", small.Name, "ax-0", "acme"),
+			)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				queued := int32(1)
+				if req.URL.Query().Get("fleet") == small.Name {
+					queued = tc.siblingQueued
+				}
+				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: queued})
+			}))
+			defer server.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SignalsClient = scaling.NewClient(server.URL)
+			r.SignalsClient.TokenPath = token
+			if err := r.reconcileReservation(context.Background(), large, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+
+			got := isReserved(nodeByName(t, r, "ax-0")) || isReserved(nodeByName(t, r, "ax-1"))
+			if got != tc.want {
+				t.Fatalf("reserved = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Yielding must not become its own starvation. A shape no host can seat
 // even empty never stops being starved, so a pool must step over it
 // rather than queue behind it forever.
@@ -1288,21 +1568,46 @@ func TestReservation_TakesAnIdleHostEarly(t *testing.T) {
 
 func TestReservation_FastReclaim(t *testing.T) {
 	type fixture struct {
-		sibling *tuistv1.RunnerPool
-		pending *corev1.Pod
-		victims []*corev1.Pod
-		nodes   []*corev1.Node
-		extra   []client.Object
-		signals scaling.Signals
+		sibling       *tuistv1.RunnerPool
+		pending       *corev1.Pod
+		victims       []*corev1.Pod
+		nodes         []*corev1.Node
+		extra         []client.Object
+		signals       scaling.Signals
+		victimSignals scaling.Signals
 	}
 	for _, tc := range []struct {
 		name          string
 		change        func(*fixture)
+		linux         bool
 		freshClaim    bool
 		failedSignals bool
+		failedVictim  bool
 		want          bool
 	}{
 		{name: "surplus warm runners yield at five seconds", want: true},
+		{name: "allocated Linux warm runners yield at five seconds", linux: true, want: true},
+		{name: "Linux victim queue remains covered elsewhere", linux: true, want: true, change: func(f *fixture) {
+			f.sibling.Spec.Replicas = 3
+			f.victimSignals.Queued = 1
+			elsewhere := f.victims[0].DeepCopy()
+			elsewhere.Name, elsewhere.Spec.NodeName = "elsewhere", "m4-1"
+			busy := elsewhere.DeepCopy()
+			busy.Name = "busy"
+			busy.Labels["tuist.dev/runner-pool-owner"] = "test-account"
+			f.extra = append(f.extra, elsewhere, busy)
+		}},
+		{name: "Linux victim has dispatchable work", linux: true, change: func(f *fixture) {
+			f.victimSignals.Queued = 1
+		}},
+		{name: "Linux victim keeps a withheld contender", linux: true, change: func(f *fixture) {
+			f.victimSignals.Withheld = 1
+		}},
+		{name: "Linux victim demand unavailable", linux: true, failedVictim: true},
+		{name: "Linux victim claimed since target selection", linux: true, freshClaim: true},
+		{name: "Linux demand still needs five seconds", linux: true, change: func(f *fixture) {
+			f.pending.Status.Conditions[0].LastTransitionTime = metav1.NewTime(reservationNow.Add(-4 * time.Second))
+		}},
 		{name: "before five seconds", change: func(f *fixture) {
 			f.pending.Status.Conditions[0].LastTransitionTime = metav1.NewTime(reservationNow.Add(-4 * time.Second))
 		}},
@@ -1372,6 +1677,20 @@ func TestReservation_FastReclaim(t *testing.T) {
 				}}}
 				f.victims = append(f.victims, pod)
 			}
+			if tc.linux {
+				pool.Spec.OS, f.sibling.Spec.OS = "linux", "linux"
+				pool.Spec.FleetSelector, f.sibling.Spec.FleetSelector = linuxReservationFleet, linuxReservationFleet
+				pool.Spec.PodCPUMilli, pool.Spec.PodMemoryMB = 30000, 65536
+				f.sibling.Spec.Replicas = 2
+				f.nodes = []*corev1.Node{riseLNode("m4-0"), riseLNode("m4-1")}
+				kataPod(f.pending, 30000, 65536)
+				for _, pod := range f.victims {
+					kataPod(pod, 15000, 16384)
+					pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "poller", State: corev1.ContainerState{
+						Running: &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(reservationNow.Add(-time.Hour))},
+					}}}
+				}
+			}
 			if tc.change != nil {
 				tc.change(&f)
 			}
@@ -1383,11 +1702,16 @@ func TestReservation_FastReclaim(t *testing.T) {
 				r.APIReader = fake.NewClientBuilder().WithScheme(r.Scheme).WithObjects(objects...).Build()
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-				if tc.failedSignals {
+				victim := req.URL.Query().Get("fleet") == f.sibling.Name
+				if tc.failedSignals || (tc.failedVictim && victim) {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
-				_ = json.NewEncoder(w).Encode(f.signals)
+				if victim {
+					_ = json.NewEncoder(w).Encode(f.victimSignals)
+				} else {
+					_ = json.NewEncoder(w).Encode(f.signals)
+				}
 			}))
 			defer server.Close()
 			token := filepath.Join(t.TempDir(), "token")
@@ -1397,7 +1721,7 @@ func TestReservation_FastReclaim(t *testing.T) {
 			r.SignalsClient = scaling.NewClient(server.URL)
 			r.SignalsClient.TokenPath = token
 			err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*f.pending})
-			if (err != nil) != tc.failedSignals {
+			if (err != nil) != (tc.failedSignals || tc.failedVictim) {
 				t.Fatalf("reconcileReservation: %v", err)
 			}
 			if got := isReserved(nodeByName(t, r, "m4-0")); got != tc.want {
@@ -1609,6 +1933,45 @@ func TestReservation_AFreshCacheVolumeAgentDoesNotHoldBackTheEarlyPath(t *testin
 	}
 }
 
+// A 15-core shape needs 30.25 of a RISE-L's 31 CPUs, so the Pods outside the
+// runners namespace decide whether a host can be cleared at all: on
+// 2026-12-01 a host holding only DaemonSets and one remote-execution gateway
+// replica was reserved and its starved Pod never fit.
+func TestReservation_CountsPodsOutsideTheRunnersNamespace(t *testing.T) {
+	pool := linuxMidPool()
+	pool.Spec.PodCPUMilli = 30000
+	starved := kataPod(pendingPod("mid-0", pool.Name, 5*time.Minute), 30000, 32768)
+	other := func(namespace, name, node string, cpuMilli int64) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec: corev1.PodSpec{NodeName: node, Containers: []corev1.Container{{
+				Name: "main",
+				Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+					corev1.ResourceCPU: *resource.NewMilliQuantity(cpuMilli, resource.DecimalSI),
+				}},
+			}}},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		}
+	}
+
+	r := reservationReconciler(pool, linuxSmallPool(), riseLNode("rl-0"), riseLNode("rl-1"), starved,
+		other("kube-system", "daemons-rl-0", "rl-0", 700),
+		other("tuist-sandboxes", "remote-execution-gateway-0", "rl-0", 100),
+		other("kube-system", "daemons-rl-1", "rl-1", 700),
+		kataPod(placedPod("rl-1-warm", linuxSmallPoolName, "rl-1", ""), 2000, 8192),
+	)
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if isReserved(nodeByName(t, r, "rl-0")) {
+		t.Error("rl-0 was reserved although its DaemonSets and gateway leave 30.2 CPUs for a 30.25 CPU Pod")
+	}
+	if !isReserved(nodeByName(t, r, "rl-1")) {
+		t.Error("rl-1 seats the shape once its idle runner is retired and should be reserved")
+	}
+}
+
 func reserveFor(node *corev1.Node, pool *tuistv1.RunnerPool, ago time.Duration) *corev1.Node {
 	node.Spec.Taints = []corev1.Taint{{
 		Key:    podtemplate.ReservationTaintKey,
@@ -1696,7 +2059,7 @@ func TestExclusiveCPURunnerCountsItsPodLevelBudget(t *testing.T) {
 			ExclusiveCPUs: true,
 		},
 	}
-	pod, err := podtemplate.Build(pool, "runner-0", "runner-0", "http://dispatch", "http://internal-dispatch", "docker:28-dind", "", "", "")
+	pod, err := podtemplate.Build(pool, "runner-0", "runner-0", "http://dispatch", "http://internal-dispatch", "docker:28-dind", "", "", "", "", "")
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -1720,5 +2083,179 @@ func TestExclusiveCPURunnerCountsItsPodLevelBudget(t *testing.T) {
 	}
 	if got := fleetNodeSelector(pool)[podtemplate.PodLevelResourceManagersNodeLabel]; got != "true" {
 		t.Errorf("fleetNodeSelector reserves hosts without %s", podtemplate.PodLevelResourceManagersNodeLabel)
+	}
+}
+
+// A warm spare (no queued job behind it) must not hold the fleet's one
+// reservation while it waits out a job, and must not take a sibling's warm
+// runner of its own size. A Pod a queued job is waiting for still does both.
+func TestReservation_WarmSpareTakesOnlyAHostThatClearsWithoutCost(t *testing.T) {
+	sibling := largePool()
+	sibling.Name = "macos-27-1-12vcpu-28gb"
+	for _, tc := range []struct {
+		name          string
+		queued        int32
+		smallReplicas int32
+		ownIdle       bool
+		m4Pod         *corev1.Pod
+		want          bool
+		retired       string
+	}{
+		{name: "spare does not wait out a job", m4Pod: placedPod("small-busy", "macos-26-6", "m4-0", "acme")},
+		{name: "queued job waits out a job", queued: 1, m4Pod: placedPod("small-busy", "macos-26-6", "m4-0", "acme"), want: true},
+		{name: "spare leaves a same-size warm runner", m4Pod: bootedMacOSPod("large-warm", sibling.Name, "m4-0", reservationNow.Add(-time.Hour))},
+		{name: "queued job takes a same-size warm runner", queued: 1, m4Pod: bootedMacOSPod("large-warm", sibling.Name, "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "large-warm"},
+		{name: "spare takes smaller idle runners", m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "small-warm"},
+		// 2026-12-06: a runner within its pool's allocation is recreated at
+		// once and takes the next freed seat, so retiring it for a spare
+		// only swaps which pool boots. That holds only while the spare's own
+		// pool has an idle runner: 2026-12-07, a pool with none never placed
+		// its spare on a fully allocated rack and started every job cold.
+		{name: "spare leaves smaller idle runners their pool is allocated", smallReplicas: 3, ownIdle: true, m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour))},
+		{name: "spare with no idle runner takes smaller idle runners their pool is allocated", smallReplicas: 3, want: true, retired: "small-warm", m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour))},
+		{name: "spare takes a smaller idle runner beyond its pool's allocation", smallReplicas: 2, m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "small-warm"},
+		{name: "queued job takes smaller idle runners their pool is allocated", queued: 1, smallReplicas: 3, m4Pod: bootedMacOSPod("small-warm", "macos-26-6", "m4-0", reservationNow.Add(-time.Hour)), want: true, retired: "small-warm"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := largePool()
+			starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+			small := smallPool()
+			small.Spec.Replicas = tc.smallReplicas
+			objects := []client.Object{pool, sibling, small, m4Node("m4-0"), m4Node("m4-1"), starved, tc.m4Pod,
+				placedPod("small-1", "macos-26-6", "m4-1", "acme"),
+				placedPod("small-2", "macos-26-6", "m4-1", "acme"),
+			}
+			pods := []corev1.Pod{*starved}
+			if tc.ownIdle {
+				idle := bootedMacOSPod("large-idle", pool.Name, "m4-2", reservationNow.Add(-time.Hour))
+				objects = append(objects, m4Node("m4-2"), idle)
+				pods = append(pods, *idle)
+			}
+			r := reservationReconciler(objects...)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: tc.queued})
+			}))
+			defer server.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SignalsClient = scaling.NewClient(server.URL)
+			r.SignalsClient.TokenPath = token
+
+			for range 2 { // reserve, then clear the held host
+				if err := r.reconcileReservation(context.Background(), pool, pods); err != nil {
+					t.Fatalf("reconcileReservation: %v", err)
+				}
+			}
+			if got := isReserved(nodeByName(t, r, "m4-0")); got != tc.want {
+				t.Errorf("m4-0 reserved = %v, want %v", got, tc.want)
+			}
+			if isReserved(nodeByName(t, r, "m4-1")) {
+				t.Error("m4-1 runs two jobs and must not be reserved")
+			}
+			if tc.retired != "" && remainingPodNames(t, r)[tc.retired] {
+				t.Errorf("%s should have been retired to clear the host", tc.retired)
+			}
+			if !tc.want && !remainingPodNames(t, r)[tc.m4Pod.Name] {
+				t.Errorf("%s must survive", tc.m4Pod.Name)
+			}
+		})
+	}
+}
+
+// A reserved host's grant asks the server to pause its idle sandboxes and
+// shrink the daemons to their floor, so a reservation counts them at that
+// floor. On 2026-12-03 every production host ran sandboxes holding 2.4 to
+// 8.3 CPUs, the 16vcpu-64gb pool (30.01 of 31 CPUs) took no reservation from
+// 15:18 to 17:07, and its queued jobs waited up to 8,700 s.
+func TestReservation_CountsSandboxDaemonsAtTheirFloor(t *testing.T) {
+	pool := linuxMidPool()
+	pool.Spec.PodCPUMilli = 30000
+	starved := kataPod(pendingPod("mid-0", pool.Name, 5*time.Minute), 30000, 32768)
+	daemon := func(name, node string, vmmCPUMilli int64) *corev1.Pod {
+		requests := func(cpuMilli, memory int64) corev1.ResourceRequirements {
+			return corev1.ResourceRequirements{Requests: corev1.ResourceList{
+				corev1.ResourceCPU:    *resource.NewMilliQuantity(cpuMilli, resource.DecimalSI),
+				corev1.ResourceMemory: *resource.NewQuantity(memory, resource.BinarySI),
+			}}
+		}
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "tuist-sandboxes", Labels: map[string]string{sandboxdLabel: "true"}},
+			Spec: corev1.PodSpec{NodeName: node, Containers: []corev1.Container{
+				{Name: sandboxdContainer, Resources: requests(100, 512<<20), Env: []corev1.EnvVar{
+					{Name: "MEMORY_FLOOR_GIB", Value: "1"},
+					{Name: "CPU_FLOOR_MILLI", Value: "250"},
+				}},
+				{Name: vmmContainer, Resources: requests(vmmCPUMilli, 20*gib)},
+			}},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		}
+	}
+
+	r := reservationReconciler(pool, linuxSmallPool(), riseLNode("rl-0"), riseLNode("rl-1"), starved,
+		daemon("sandboxd-0", "rl-0", 8250),
+		daemon("sandboxd-1", "rl-1", 6250),
+		kataPod(placedPod("rl-1-warm", linuxSmallPoolName, "rl-1", ""), 2000, 8192),
+	)
+	r.SandboxesNamespace = "tuist-sandboxes"
+	// Demand for the queued job, and the sandbox reclaim the reservation
+	// publishes before tainting.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPost {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: 1})
+	}))
+	defer server.Close()
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.SignalsClient = scaling.NewClient(server.URL)
+	r.SignalsClient.TokenPath = token
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+	if isReserved(nodeByName(t, r, "rl-0")) {
+		t.Error("rl-0 was reserved although rl-1's sandboxes hold less above their floor")
+	}
+	if !isReserved(nodeByName(t, r, "rl-1")) {
+		t.Fatal("rl-1 seats the shape once its sandboxes are at their floor and should be reserved")
+	}
+
+	// Its sandboxes have not shrunk yet: a later pass keeps the host rather
+	// than reading it as seated and handing it back, which would take it
+	// again at once and restart its timeout on every pass.
+	reservedAt := nodeByName(t, r, "rl-1").Annotations[reservationAtAnnotation]
+	r.Now = func() time.Time { return reservationNow.Add(time.Minute) }
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+	if !isReserved(nodeByName(t, r, "rl-1")) {
+		t.Fatal("released rl-1 before its sandboxes reached their floor")
+	}
+	if got := nodeByName(t, r, "rl-1").Annotations[reservationAtAnnotation]; got != reservedAt {
+		t.Errorf("rl-1 was handed back and reserved again (reserved at %s, now %s)", reservedAt, got)
+	}
+}
+
+// A candidate pool never takes a host from its siblings (2026-12-03).
+func TestReservation_RunnerImageCandidateTakesNoHost(t *testing.T) {
+	pool := largePool()
+	pool.Labels = map[string]string{runnerImageCandidateLabel: "true"}
+	starved := pendingPod("large-0", pool.Name, 5*time.Minute)
+	r := reservationReconciler(pool, smallPool(), m4Node("m4-0"), m4Node("m4-1"), starved,
+		placedPod("small-0", "macos-26-6", "m4-0", "acme"),
+		placedPod("small-1", "macos-26-6", "m4-0", "acme"),
+	)
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+	for _, name := range []string{"m4-0", "m4-1"} {
+		if isReserved(nodeByName(t, r, name)) {
+			t.Fatalf("%s was reserved for a candidate pool", name)
+		}
 	}
 }

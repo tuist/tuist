@@ -24,6 +24,29 @@ runs:
       with:
         go-version-file: infra/runner-image/go.mod
 
+    # Match the base image's agent, with poller-backed VSOCK accept instead of
+    # gRPC's temporary-error backoff (up to one second per idle connection).
+    - name: Build guest agent
+      shell: bash
+      env:
+        GOWORK: "off"
+        CGO_ENABLED: "1"
+      run: |
+        set -euo pipefail
+        source_dir=$(mktemp -d)
+        trap 'rm -rf "$source_dir"' EXIT
+        git -C "$source_dir" init -q
+        git -C "$source_dir" fetch --depth 1 https://github.com/cirruslabs/tart-guest-agent 26268c6d77d1c1059cd4a0fb88ae170c64cd2d9a
+        git -C "$source_dir" checkout --detach FETCH_HEAD
+        git -C "$source_dir" apply "$GITHUB_WORKSPACE/infra/runner-image/tart-guest-agent.patch"
+        mkdir -p "$GITHUB_WORKSPACE/infra/runner-image/build"
+        cd "$source_dir"
+        go test -race ./internal/vsock ./internal/rpc ./internal/execuser
+        go build -trimpath -ldflags="-s -w -X github.com/cirruslabs/tart-guest-agent/internal/version.Version=0.15.0-tuist.1 -X github.com/cirruslabs/tart-guest-agent/internal/version.Commit=26268c6" \
+          -o "$GITHUB_WORKSPACE/infra/runner-image/build/tart-guest-agent" ./cmd
+        codesign --force --sign - --identifier tart-guest-agent --timestamp=none \
+          "$GITHUB_WORKSPACE/infra/runner-image/build/tart-guest-agent"
+
     # The trusted interactive shell bridge (`/opt/tuist/runner-shell-agent`).
     - name: Build runner shell agent
       shell: bash
@@ -42,6 +65,17 @@ runs:
         GOARCH: arm64
         CGO_ENABLED: "0"
       run: go build -trimpath -ldflags="-s -w" -o ../runner-image/build/tuist-cache-volume ./cmd/tuist-cache-volume
+
+    # Installed over the runner's bundled node (`externals/node*/bin/node`).
+    - name: Build node shim
+      shell: bash
+      working-directory: infra/linux-runner-image
+      env:
+        GOWORK: "off"
+        GOOS: darwin
+        GOARCH: arm64
+        CGO_ENABLED: "0"
+      run: go build -trimpath -ldflags="-s -w" -o ../runner-image/build/tuist-node-shim ./cmd/tuist-node-shim
 
     - name: Build GitLab job executor
       shell: bash

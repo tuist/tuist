@@ -95,6 +95,40 @@ the RustFS pods. Normal server credentials must have `shards-policy.json`, not
 root/admin rights. NetworkPolicy permits peer traffic only inside this release
 and gateway ingress only from the configured ingress-controller namespace.
 
+The gateway writes one JSON access line per request to stdout, which Alloy
+ships to Pulse: time, client (the last `X-Forwarded-For` entry, which the
+ingress appends), peer, method, path (`$uri`), status, bytes, duration, user
+agent, how the request was signed (`presigned`, `header` or `none`) and the
+signing access key ID. It never logs the query string or `Authorization`, which
+carry signatures; the gateway's error log and the Ingress access log stay off
+because nginx writes the whole request line there. `mise run
+helm:shard-storage-rustfs` fails if the log format names any other variable.
+In-cluster callers reach `<release>-s3:9000` directly, so their requests are
+not in this log.
+
+RustFS's audit records cover every S3 request, in-cluster ones included
+(`audit.enabled`, on by default). RustFS posts them to an `audit` sidecar on
+`127.0.0.1:9900`, which prints one JSON line per request with
+`"log":"rustfs_audit"` to stdout, the same path to Pulse as the gateway log:
+time, client (source IP), API, bucket, object, path, status, request bytes,
+duration, how it was signed, signing access key ID, request ID and user agent,
+plus the deleted keys (up to 4096 characters) and their count for a bulk
+delete.
+RustFS puts the request headers in the record, so the receiver
+(`files/audit_receiver.py`) builds each line from an allowlist and never logs
+them; any path still shaped like a signature is dropped.
+`test-audit-receiver.py` runs it against unredacted presigned and
+header-signed records. Limits: RustFS sends no record for a request that fails
+signature verification (the gateway log still has public ones) and reports no
+response size, so only request bytes are logged. Delivery never blocks S3:
+RustFS queues up to `audit.queueLimit` records on a 2Gi emptyDir while the
+receiver is down and drops beyond that with an `audit_dispatch_failed` error
+log. A sidecar that is not running still makes the pod NotReady and removes
+the store from its Service, so the sidecar has no probes and its shell restarts
+the receiver in place; what remains is an image pull from Docker Hub failing
+when the pod is recreated. The StatefulSet is `OnDelete`, so the sidecar
+starts only when the store pod is recreated.
+
 The shard Ingress uses a 1 MiB client-body buffer while keeping request
 buffering **off**. NGINX uses this buffer to size unbuffered HTTP/2 stream
 receive windows; the default 8 KiB body buffer leaves roughly a 64 KiB window
@@ -105,6 +139,71 @@ on the ingress controllers. It is not a global concurrency or memory cap.
 Keep the override scoped to this Ingress, not the shared controller ConfigMap.
 See [NGINX's directive](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_body_buffer_size)
 and [HTTP/2 upload flow control](https://blog.cloudflare.com/delivering-http-2-upload-speed-improvements/).
+
+### Rack Macs' store on larch-store-a
+
+`values-production-larch.yaml` runs one member with one drive in `rustfs-larch`
+on larch-store-a, as private target `rustfs-larch-production-v1` (site
+`larch`). Macs reach no cluster network: a rack VM may reach only its site's
+storage node on TCP 443 (`rackFleet.vmCacheGatewayCIDRs`). So each entry in
+`runnerEntrances` is an Ingress on that site's host-network gateway
+(`kura-<site>-runners`), admitting only the site's machines segment, with a
+DNS record at the storage node's segment address and a DNS-01 certificate.
+The server reaches the store in-cluster, signs a Mac's URLs for its own
+site's entrance (`runner_endpoints`), and places plans here from Macs at
+`larch` and at each site in `target.placementSites` (ber1) with
+`runner_shard_storage`; a placement site needs its own entrance. Shard jobs run at whichever site claims
+them, so ber1's entrance must serve before any plan lands here: the server
+gets `runner_endpoints` only once `target.runnerEntrancesReady` is set, for
+every entrance at once. ber1's traffic crosses both sites' internet ports
+until the inter-site link carries the machines segments.
+
+The main chart reads the published Secret as
+`server.externalSecrets.shardStorage.secret` (`rustfs-larch-targets`). Before
+the first install, check larch-store-a's memory (the store requests 512Mi, the
+gateway 64Mi) and that `kuraDataLVSize` keeps room for `volumeSize` beside the
+VM image cache: the lvm-v1 reinstall empties `/data`.
+
+To mark it ready, from a Mac at each site:
+`curl -sS -o /dev/null -w '%{http_code}' https://<entrance host>/shards/` answers
+403 (RustFS, unsigned). Then set `target.runnerEntrancesReady: true`, deploy,
+and restart the server so it reads the new map.
+
+In Pulse, `tuist_shards_plans_total{platform="macos"}` counts macOS plans by
+`store` (`default` is the account or Tigris), and
+`tuist_shards_upload_plan_age_milliseconds` times each artifact upload from its
+plan's creation, by store, platform and site. The store's own view is RustFS's
+OTLP export under `job="rustfs-larch"`, for example
+`histogram_quantile(0.5, sum by (le) (rate(rustfs_s3_put_object_duration_ms_bucket{job="rustfs-larch"}[1h])))`
+and `rate(rustfs_http_server_response_body_bytes_total{job="rustfs-larch"}[5m])`.
+
+#### Sharded snapshots quota
+
+The classic quota serializes every upload's commit on one bucket-wide ledger,
+which caps 300 KB snapshot images at roughly 140 MB/s however many run at
+once. `snapshots.shardedQuota` keeps the snapshots bucket on RustFS's sharded
+protocol (v2) instead, which reached about 350 MB/s in an isolated test on
+larch-store-a. It needs `ghcr.io/tuist/rustfs` (`infra/rustfs-image`):
+stock 1.0.6 falsely rejects concurrent first uploads under v2.
+
+With it set, the setup CronJob stops running `mc quota set` on that bucket
+and runs `files/set_quota.py`, which writes the quota only when the limit
+changed, since every quota write starts a new ledger. RustFS reports a
+bucket's limit but not its protocol, so switching an existing bucket is a
+one-time step: once the store pod runs the patched image, start one Job from
+the CronJob with `FORCE=1` on the `snapshots-quota` container:
+
+```bash
+kubectl -n rustfs-larch create job rustfs-larch-snapshots-v2 \
+  --from=cronjob/rustfs-larch-setup --dry-run=client -o json |
+  jq '.spec.template.spec.containers[0].env += [{"name":"FORCE","value":"1"}]' |
+  kubectl apply -f -
+```
+
+The first uploads after the switch may get 503 SlowDown while the new ledger
+starts, as after any quota change. To roll back, unset `shardedQuota` and
+deploy: the setup CronJob's next `mc quota set` puts the bucket back on the
+classic protocol. Only then return the store to upstream's image.
 
 ### Single-member OVH performance variant
 

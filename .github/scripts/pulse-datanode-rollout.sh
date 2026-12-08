@@ -91,18 +91,23 @@ leader_of() {
 # Moves one region and waits for the procedure. Submission is retried while
 # the target is not yet accepting regions (it just restarted).
 migrate() {
-  local region=$1 from=$2 to=$3 started=$SECONDS deadline=$((SECONDS + 300)) pid state
+  local region=$1 from=$2 to=$3 started=$SECONDS deadline=$((SECONDS + 300)) pid state err
+  err=$(mktemp)
   while :; do
-    if pid=$(sql "ADMIN migrate_region($region, $from, $to, $replay_timeout)" 2>&1); then
+    # stderr stays out of $pid: anything a tool prints there (mise's
+    # environment hook once printed a warning) would reach jq as the result.
+    if pid=$(sql "ADMIN migrate_region($region, $from, $to, $replay_timeout)" 2> "$err"); then
       pid=$(jq -r '.[0] // empty' <<< "$pid")
       break
     fi
     if ((SECONDS >= deadline)); then
-      echo "::error::Could not move region $region from datanode $from to $to: $pid"
+      echo "::error::Could not move region $region from datanode $from to $to: $(cat "$err")"
+      rm -f "$err"
       return 1
     fi
     sleep 5
   done
+  rm -f "$err"
   while [[ -n "$pid" ]]; do
     state=$(sql "ADMIN procedure_state('$pid')" | jq -r '.[0]')
     case "$(jq -r .status <<< "$state")" in

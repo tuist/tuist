@@ -36,6 +36,9 @@ jobs:
   build-deploy:
     name: Build and deploy
     runs-on: tuist-linux
+    # Main-only environment whose 1Password token reads only tuist-cloudflare.
+    # Pull requests build without it.
+    environment: ${{ github.ref == 'refs/heads/main' && 'cloudflare' || '' }}
     timeout-minutes: 30
     if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
     steps:
@@ -67,8 +70,8 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          CLOUDFLARE_API_TOKEN: op://tuist/Cloudflare/CLOUDFLARE_API_TOKEN
-          CLOUDFLARE_ACCOUNT_ID: op://tuist/Cloudflare/CLOUDFLARE_ACCOUNT_ID
+          CLOUDFLARE_API_TOKEN: op://tuist-cloudflare/Cloudflare/CLOUDFLARE_API_TOKEN
+          CLOUDFLARE_ACCOUNT_ID: op://tuist-cloudflare/Cloudflare/CLOUDFLARE_ACCOUNT_ID
         run: >-
           mise exec node@20.12.0 npm:wrangler@4.30.0 -- op run --
           wrangler pages deploy --commit-hash ${{ github.sha }} --branch main

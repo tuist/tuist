@@ -20,6 +20,9 @@ alias Atlas.Finance.Workers.CategorizeTransactions
 alias Atlas.Finance.Workers.ScheduleSourceSyncs
 alias Atlas.Granola.Workers.SyncNotes
 alias Atlas.GTM.Workers.ResumeStalledDeliveries
+alias Atlas.GTM.Workers.SyncAdSpend
+alias Atlas.GTM.Workers.SyncPaidAcquisition
+alias Atlas.GTM.Workers.SyncSocialPosts
 alias Atlas.Letters.Workers.ScheduleDeliveryChecks
 alias Atlas.Licenses.RateLimiter
 alias Atlas.MCP.Workers.RefreshOAuthSessions
@@ -41,7 +44,6 @@ alias Atlas.Push.Workers.Prune, as: PrunePushInstallations
 alias Atlas.Signals.Workers.SchedulePolls
 alias Atlas.TimeOff.SyncPublicHolidays
 alias Atlas.Workers.PruneRateLimits
-alias Cloak.Ciphers.AES.GCM
 alias Swoosh.Adapters.Local
 
 # Atlas uses native model/tool sessions, not the bundled Rust sandboxes.
@@ -68,17 +70,10 @@ config :atlas, Atlas.ClickHouseRepo, read_only: true
 config :atlas, Atlas.Contracts, source: :disk
 config :atlas, Atlas.Mailer, adapter: Local
 
-# Configure Cloak encryption vault (dev/test key, overridden in runtime.exs for prod)
 # SQL bind values can contain OAuth credentials and workflow payloads.
 config :atlas, Atlas.Repo, log: false
-
-config :atlas, Atlas.Vault,
-  ciphers: [
-    default: {
-      GCM,
-      tag: "AES.GCM.V1", key: Base.decode64!("1oSOxarFdN433lR9b6TJDJD8I390ipHPFiSm1ykSYpQ=")
-    }
-  ]
+# Cloak encryption vault (dev/test key, overridden in runtime.exs for prod)
+config :atlas, Atlas.Vault, key: "1oSOxarFdN433lR9b6TJDJD8I390ipHPFiSm1ykSYpQ="
 
 # Configure the endpoint
 config :atlas, AtlasWeb.Endpoint,
@@ -125,6 +120,11 @@ config :atlas, Oban,
        {"30 5 * * *", ScheduleFeatureUsage},
        # Picks email delivery back up when a run was discarded mid-audience.
        {"*/15 * * * *", ResumeStalledDeliveries},
+       # Reads connected X accounts' posts and stores one metrics snapshot a day.
+       {"10 5 * * *", SyncSocialPosts},
+       # Reads the last week of ChatGPT ads spend per ad; recent days settle late.
+       {"40 */6 * * *", SyncAdSpend},
+       {"50 */6 * * *", SyncPaidAcquisition},
        # Deletes document rows and reserved storage objects for uploads the
        # client never finalized.
        {"*/15 * * * *", ExpirePendingUploads},
@@ -185,7 +185,7 @@ config :atlas, :http,
     ]
   }
 
-config :atlas, :licenses, signing_private_key: nil
+config :atlas, :licenses, signing_private_key: nil, mldsa65_signing_seed: nil, mldsa65_scope: nil
 config :atlas, :llm, receive_timeout: llm_receive_timeout
 
 config :atlas, :pingen,

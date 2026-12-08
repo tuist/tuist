@@ -8,6 +8,7 @@ defmodule TuistWeb.API.TestsControllerTest do
   alias Tuist.Shards
   alias Tuist.Tests
   alias Tuist.Tests.Analytics
+  alias Tuist.Tests.Coverage
   alias Tuist.Tests.RunSelections
   alias Tuist.Tests.Test
   alias Tuist.Tests.Workers.ProcessXcresultWorker
@@ -571,7 +572,16 @@ defmodule TuistWeb.API.TestsControllerTest do
         status: "success",
         coverage_evidence: %{
           paths: ["Sources/A.swift"],
-          scopes: [%{kind: "target", module: "AppTests", files: [0], lines: [List.duplicate(1, 200_002)]}]
+          scopes: [
+            %{
+              kind: "test",
+              module: "AppTests",
+              suite: "MathTests",
+              name: "testAdd()",
+              files: [0],
+              lines: [List.duplicate(1, 200_002)]
+            }
+          ]
         }
       }
 
@@ -653,12 +663,32 @@ defmodule TuistWeb.API.TestsControllerTest do
           is_ci: false,
           test_modules: [],
           status: "success",
-          xcode_coverage_storage_key: Tuist.Tests.Coverage.storage_key(project, id),
+          xcode_coverage_storage_key: Coverage.storage_key(project, id),
           coverage: %{
             tool: "cover",
             partial: false,
             storage_key: "#{user.account.name}/#{project.name}/runs/other/coverage.ndjson.deflate"
           }
+        })
+        |> json_response(:bad_request)
+
+      assert response["message"] =~ "coverage storage key"
+    end
+
+    test "rejects an evidence storage key that is not the run's evidence key", %{conn: conn, user: user, project: project} do
+      id = UUIDv7.generate()
+
+      response =
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post("/api/projects/#{user.account.name}/#{project.name}/tests", %{
+          id: id,
+          duration: 1000,
+          is_ci: false,
+          build_system: "mix",
+          test_modules: [],
+          status: "success",
+          coverage_evidence: %{storage_key: Coverage.storage_key(project, id)}
         })
         |> json_response(:bad_request)
 
@@ -1895,6 +1925,7 @@ defmodule TuistWeb.API.TestsControllerTest do
         TestSelectionFixtures.run_fixture(
           project_id: project.id,
           baseline_sha: "0f0f0f0f0f0f",
+          baseline_run_ids: [UUIDv7.generate()],
           requested_count: 10,
           selected: [%{name: "test_a()"}],
           skipped_count: 9

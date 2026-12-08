@@ -8,8 +8,10 @@ import TuistCore
 import TuistEnvironment
 import TuistEnvironmentTesting
 
+import TestCoverageAttribution
 @testable import TuistJobSummary
 
+@Suite(.coverageAttribution)
 struct GitHubActionsJobSummaryServiceTests {
     private let fileSystem = FileSystem()
     private let ciController = MockCIControlling()

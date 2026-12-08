@@ -13,10 +13,12 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
   uncompressed one has.
   """
 
+  alias Tuist.Environment
+
   def read_body(conn, opts) do
     opts =
       cond do
-        network_report?(conn) -> Keyword.put(opts, :length, 8_000_000)
+        network_report?(conn) -> Keyword.update(opts, :length, network_limit(), &min(&1, network_limit()))
         # Luft's batches encode to at most 1 MiB; never parse more JSON than that needs.
         match?(["api", "telemetry" | _], conn.path_info) -> Keyword.put(opts, :length, 4_000_000)
         true -> opts
@@ -29,6 +31,8 @@ defmodule TuistWeb.Plugs.DeflateBodyReader do
       _ -> Plug.Conn.read_body(conn, opts)
     end
   end
+
+  defp network_limit, do: Environment.network_trusted_insights_max_body_bytes()
 
   defp network_report?(conn) do
     conn.method == "POST" and Plug.Conn.get_req_header(conn, "authorization") == [] and

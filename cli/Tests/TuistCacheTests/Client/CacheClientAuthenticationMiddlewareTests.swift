@@ -6,8 +6,10 @@ import Testing
 import TuistHTTP
 import TuistServer
 
+import TestCoverageAttribution
 @testable import TuistCache
 
+@Suite(.coverageAttribution)
 struct CacheClientAuthenticationMiddlewareTests {
     private var subject: CacheClientAuthenticationMiddleware!
     private var mockServerAuthenticationController: MockServerAuthenticationControlling!

@@ -61,6 +61,24 @@ class ChartTests(unittest.TestCase):
             self.assertIn(expected, cookie)
         self.assertNotIn("refreshInterval:", cookie)
 
+    def test_replicas_drain_one_at_a_time_and_outlive_the_agent_drain(self):
+        single = render()
+        self.assertEqual(single.returncode, 0, single.stderr)
+        self.assertEqual(document(single.stdout, "poddisruptionbudget.yaml"), "")
+        self.assertNotIn("topologySpreadConstraints", single.stdout)
+        # Above the agent runner's 35 s shutdown in LuftServer.Application.
+        self.assertIn("terminationGracePeriodSeconds: 60", single.stdout)
+
+        result = render(production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        budget = document(result.stdout, "poddisruptionbudget.yaml")
+        self.assertIn("maxUnavailable: 1", budget)
+        self.assertIn("app.kubernetes.io/instance: luft-check", budget)
+        deployment = document(result.stdout, "deployment.yaml")
+        self.assertIn("terminationGracePeriodSeconds: 60", deployment)
+        self.assertIn("topologyKey: kubernetes.io/hostname", deployment)
+        self.assertIn("whenUnsatisfiable: ScheduleAnyway", deployment)
+
     def test_cluster_cookie_external_secret_is_optional_and_configurable(self):
         result = render("cluster.externalSecret.enabled=false", production=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -91,6 +109,23 @@ class ChartTests(unittest.TestCase):
             self.assertEqual(section.count("port: 9100"), 1)
         self.assertIn("except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]", egress)
         self.assertIn("port: 443", egress)
+
+    def test_production_credential_encryption_keys(self):
+        result = render(production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        secret = document(result.stdout, "externalsecret.yaml")
+        self.assertIn('CREDENTIAL_ENCRYPTION_KEYS: "{{ .credential_encryption_keys | trim }}"',
+                      secret)
+        self.assertNotIn("CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", result.stdout)
+        # Until data is re-encrypted, production still reads it under SECRET_KEY_BASE.
+        self.assertIn("name: DATA_ENCRYPTION_LEGACY_FALLBACK",
+                      document(result.stdout, "deployment.yaml"))
+
+        result = render("credentialEncryption.legacyFallback=true", production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        deployment = document(result.stdout, "deployment.yaml")
+        self.assertIn("name: CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", deployment)
+        self.assertNotIn("CREDENTIAL_ENCRYPTION_KEYS", render().stdout)
 
     def test_invalid_cluster_settings(self):
         for overrides, message in (

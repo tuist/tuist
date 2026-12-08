@@ -552,10 +552,6 @@ previous_repository_id =
   )
 
 if previous_repository_id do
-  IngestRepo.query!("DELETE FROM git_commit_files WHERE repository_id = {repository_id:Int64}", %{
-    repository_id: previous_repository_id
-  })
-
   Repo.delete_all(from(r in GitHistory.Repository, where: r.id == ^previous_repository_id))
 end
 
@@ -870,9 +866,12 @@ for {branch, head} <- Enum.sort_by(heads, fn {branch, _} -> branch == "main" end
   GitHistory.record_branch_head(repository_id, branch, head, project.default_branch)
 end
 
+# Each commit's files are written as an upload the request finishes itself
+# (no object kept), so an environment without a bucket (CI's seed job, which
+# seeds with MIX_ENV=test) seeds them too.
 for entry <- entries do
   files = CoverageSeed.listing(entry.state)
-  GitHistory.record_listing(repository_id, sha.(entry.commit.label), files, files_count: length(files))
+  GitHistory.record_upload(repository_id, sha.(entry.commit.label), files)
 end
 
 # ---------------------------------------------------------------------------
@@ -986,10 +985,13 @@ published =
   |> Enum.count(fn entry ->
     commit_sha = sha.(entry.commit.label)
 
+    # The worker's fold records the runs' test evidence; the signal does not.
+    result = Commits.recompute(project, commit_sha)
+
     result =
       if entry.commit.signal and entry.commit.schemes != [],
         do: Commits.signal_complete(project, commit_sha),
-        else: Commits.recompute(project, commit_sha)
+        else: result
 
     result != nil
   end)

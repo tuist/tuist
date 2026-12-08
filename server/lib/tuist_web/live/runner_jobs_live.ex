@@ -254,7 +254,8 @@ defmodule TuistWeb.RunnerJobsLive do
   defp trend_label("last-7-days"), do: dgettext("dashboard_runners", "since last week")
   defp trend_label("last-12-months"), do: dgettext("dashboard_runners", "since last year")
   defp trend_label("custom"), do: dgettext("dashboard_runners", "since last period")
-  defp trend_label(_), do: dgettext("dashboard_runners", "since last month")
+  defp trend_label(preset) when preset in [nil, "last-30-days"], do: dgettext("dashboard_runners", "since last month")
+  defp trend_label(_), do: dgettext("dashboard_runners", "since last period")
 
   defp parse_page(value) when is_binary(value) do
     case Integer.parse(value) do
@@ -472,6 +473,7 @@ defmodule TuistWeb.RunnerJobsLive do
         id: "workflow",
         field: :workflow_name,
         display_name: dgettext("dashboard_runners", "Workflow"),
+        placeholder: dgettext("dashboard_runners", "Enter workflow"),
         type: :text,
         operator: :=~,
         value: ""
@@ -487,6 +489,7 @@ defmodule TuistWeb.RunnerJobsLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_runners", "Status"),
+        searchable: false,
         type: :option,
         options: [:queued, :claimed, :running, :success, :failure, :cancelled, :skipped],
         options_display_names: %{
@@ -505,6 +508,7 @@ defmodule TuistWeb.RunnerJobsLive do
         id: "branch",
         field: :head_branch,
         display_name: dgettext("dashboard_runners", "Branch"),
+        placeholder: dgettext("dashboard_runners", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""

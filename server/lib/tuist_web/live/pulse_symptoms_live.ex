@@ -137,7 +137,7 @@ defmodule TuistWeb.PulseSymptomsLive do
           label={range_label(@params["range"])}
           secondary_text={dgettext("dashboard_pulse", "Period:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={range <- ~w(24h 7d 30d)}
             value={range}
             label={range_label(range)}
@@ -232,25 +232,28 @@ defmodule TuistWeb.PulseSymptomsLive do
               label={sort_label(@sort_by)}
               secondary_text={dgettext("dashboard", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={field <- sorts()}
                 value={field}
                 label={sort_label(field)}
                 patch={sort_patch(assigns, field)}
-                data-selected={@sort_by == field}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@sort_by == field}
+              />
             </.dropdown>
             <.filter_dropdown
               id="symptoms-filter-dropdown"
               label={dgettext("dashboard", "Filter")}
+              all_used_label={dgettext("dashboard", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_filters}
             />
           </div>
           <div :if={@active_filters != []} data-part="active-filters">
             <.active_filter :for={filter <- @active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_filters}
+              label={dgettext("dashboard", "Clear filters")}
+            />
           </div>
           <%= cond do %>
             <% @symptoms.failed -> %>
@@ -550,7 +553,7 @@ defmodule TuistWeb.PulseSymptomsLive do
 
   defp define_filters do
     [
-      option_filter("state", dgettext("dashboard_pulse", "Status"), ~w(open resolved merged), &state_label/1),
+      option_filter("state", dgettext("dashboard_pulse", "Status"), ~w(open resolved), &state_label/1),
       option_filter(
         "tier",
         dgettext("dashboard_pulse", "Tier"),
@@ -595,7 +598,7 @@ defmodule TuistWeb.PulseSymptomsLive do
         description:
           dgettext(
             "dashboard_pulse",
-            "Times symptoms opened or reopened in the selected period, from the evaluator's revisions."
+            "Times symptoms that reached the board or paged opened or reopened in the selected period. Symptoms that stayed at audit tier, which the evaluator only logs, are not counted."
           )
       },
       %{
@@ -604,7 +607,10 @@ defmodule TuistWeb.PulseSymptomsLive do
         color: "secondary",
         trend_type: :regular,
         description:
-          dgettext("dashboard_pulse", "Times symptoms resolved in the selected period, after several quiet windows.")
+          dgettext(
+            "dashboard_pulse",
+            "Times board or page symptoms resolved in the selected period, after several quiet windows."
+          )
       },
       %{
         id: "open",
@@ -614,7 +620,7 @@ defmodule TuistWeb.PulseSymptomsLive do
         description:
           dgettext(
             "dashboard_pulse",
-            "Symptoms open now, compared with the start of the period. The chart shows how many were open at the end of each hour or day."
+            "Board or page symptoms open now, compared with the start of the period. The chart shows how many were open at the end of each hour or day."
           )
       }
     ]

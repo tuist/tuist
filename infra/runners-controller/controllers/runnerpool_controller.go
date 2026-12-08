@@ -8,10 +8,13 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/tools/record"
@@ -115,17 +118,39 @@ type RunnerPoolReconciler struct {
 	// will silently fail to reach the server in the hairpin case.
 	DispatchInternalURL string
 
+	// DispatchTLSURL and DispatchCAConfigMap, when both are set, move Linux
+	// runner Pods' token-holding sidecars to the internal API's TLS URL,
+	// trusting the CA in that ConfigMap (podtemplate.WithDispatchTLS).
+	DispatchTLSURL      string
+	DispatchCAConfigMap string
+
 	// DindImage is the OCI ref for the dockerd sidecar stamped on
 	// Linux runner Pods. The chart pins it; Renovate keeps it
 	// bumped. Empty means Linux pods skip the sidecar — fine for
 	// macOS-only installs.
 	DindImage string
 
+	// MacosVMResource makes darwin runner Pods request one
+	// podtemplate.MacosVMResource. Off until every macOS host runs a
+	// tart-kubelet that advertises it: a host that does not can never seat
+	// a Pod that requests it.
+	MacosVMResource bool
+
+	// SidecarImage is the Tuist-owned image for the poller, metrics and
+	// shell sidecars, which hold the dispatch token. Empty runs them on
+	// the pool's image.
+	SidecarImage string
+
 	// RegistryMirror is the in-cluster Docker Hub pull-through cache
 	// URL stamped into the dind sidecar's dockerd as --registry-mirror
 	// (with a matching --insecure-registry, since it's http in-cluster).
 	// Empty leaves dockerd pulling docker.io directly.
 	RegistryMirror string
+
+	// ExecutionEndpoint is the in-cluster remote execution gateway that
+	// Linux runner containers get as TUIST_EXECUTION_ENDPOINT. Empty leaves
+	// Struo on the endpoint the server advertises.
+	ExecutionEndpoint string
 
 	// ClusterDNSIP / ClusterDomain configure in-VM cluster DNS for
 	// macOS pools: when ClusterDNSIP is set, macOS runner Pods carry
@@ -265,6 +290,9 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// must still converge its Pods.
 	if err := r.reconcileReservation(ctx, pool, pods.Items); err != nil {
 		logger.Error(err, "reconcile node reservation; will retry next tick")
+	}
+	if err := r.retireIdlePodsOnFloorHosts(ctx, pool); err != nil {
+		logger.Error(err, "clear floor hosts; will retry next tick")
 	}
 
 	// Warm capacity is counted here, in the one pass with no early
@@ -420,7 +448,7 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		case isAlive(p):
 			alive++
 			staleImage := isStaleImage(p, pool)
-			staleRuntimeClassRevision := isStaleRuntimeClassRevision(p, pool) || isStaleCacheVolumes(p, pool) || isStaleExclusiveCPUs(p, pool)
+			staleRuntimeClassRevision := isStaleRuntimeClassRevision(p, pool) || isStaleCacheVolumes(p, pool) || isStaleExclusiveCPUs(p, pool) || isStaleAgentImage(p, pool) || r.isStaleDispatchTLS(p, pool)
 			switch {
 			case staleImage || staleRuntimeClassRevision:
 				staleAlive++
@@ -468,7 +496,8 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			// handshake, not a death), 137 + reason=OOMKilled = host
 			// cgroup OOM, 137 + reason=Error = guest-internal OOM or in-VM
 			// kill, signal 15 = SIGTERM/deletion, other = crash.
-			if t := runnerTerminated(p); t != nil {
+			t := runnerTerminated(p)
+			if t != nil {
 				logger.Info("runner pod terminated",
 					"pod", p.Name,
 					"phase", string(p.Status.Phase),
@@ -481,6 +510,8 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				logger.Error(err, "reap terminal runner; will retry", "pod", p.Name)
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 			}
+			// Counted after the reap, so a retried reap counts the Pod once.
+			metrics.RecordRunnerTermination(pool.Name, runnerTerminationOutcome(t))
 			reaped++
 		}
 	}
@@ -534,7 +565,14 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		gap = 0
 	}
 
-	logger.Info("reconcile",
+	// Every pool reconciles about once a second, so a steady pass logs at
+	// V(1). At Info those lines rotated the controller's logs within about
+	// ten minutes and took the reservation decisions with them.
+	reconcileLogger := logger.V(1)
+	if gap > 0 || overflow > 0 || reaped > 0 {
+		reconcileLogger = logger
+	}
+	reconcileLogger.Info("reconcile",
 		"target", pool.Spec.Replicas,
 		"observed", alive,
 		"reaped", reaped,
@@ -587,12 +625,32 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
+	// An image pool creates a Pod only for a queued job's image that no idle
+	// Pod of the pool runs yet, still within the replica gap and admission.
+	var poolImages []string
+	var surplus map[*corev1.Pod]bool
+	if pool.Spec.ImagePool {
+		demand, err := r.imageDemand(ctx, pool)
+		if err != nil {
+			logger.Error(err, "read image pool demand; creating no runner")
+			createLimit = 0
+		} else {
+			poolImages = imagesToCreate(demand, idleAlive)
+			createLimit = min(createLimit, len(poolImages))
+			surplus = surplusImagePods(demand, idleAlive, r.now())
+		}
+	}
+
 	// Idle Pods take the oldest queued jobs first, so a new Pod's cache
 	// volume preference is the one for the job after them.
 	queuePosition := len(idleAlive)
 	created := 0
 	for i := 0; i < createLimit; i++ {
-		name, err := r.createRunner(ctx, pool, queuePosition+i)
+		image := ""
+		if pool.Spec.ImagePool {
+			image = poolImages[i]
+		}
+		name, err := r.createRunner(ctx, pool, queuePosition+i, image)
 		if err != nil {
 			logger.Error(err, "create runner; will retry")
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -614,16 +672,68 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// by the reconciler; the autoscaler's targets must be reached
 	// over time, as owned Pods finish their jobs and exit.
 	//
-	// Runners the autoscaler marked for a starved sibling go first, so the
-	// replicas it gave up are the ones it chose.
+	// Runners the autoscaler marked go first, so the replicas it gave up
+	// are the ones it chose: those marked for a sandbox, then those marked
+	// for a starved sibling.
+	//
+	// A runner marked for a sandbox is retired even when the pool is not
+	// above its target. It holds a host a sandbox reservation is waiting
+	// on, and the autoscaler's next tick sizes the pool from demand alone:
+	// on 2026-12-03 it raised bundle-27-16vcpu-48gb back from 10 to 11
+	// 0.6 s after a sandbox retirement lowered it, so no overflow was left,
+	// the marked runner stayed, and the host refused the create after 45 s
+	// while the planner counted the runner as already leaving. A pool that
+	// still needs the runner creates a replacement on the next reconcile.
+	// Only a VM slot request (MacosVMResource) keeps that replacement off
+	// the sandbox's host: by CPU and memory alone a small sandbox leaves
+	// room for it.
 	now := r.now()
+	markRank := func(p *corev1.Pod) int {
+		switch preemptedFor, marked := preemptionMark(p, now); {
+		case marked && preemptedFor == preemptedForSandboxes:
+			return 0
+		case marked:
+			return 1
+		}
+		return 2
+	}
 	sort.SliceStable(idleAlive, func(a, b int) bool {
-		_, markedA := preemptionMark(idleAlive[a], now)
-		_, markedB := preemptionMark(idleAlive[b], now)
-		return markedA && !markedB
+		return markRank(idleAlive[a]) < markRank(idleAlive[b])
 	})
+	forSandboxes := 0
+	for _, p := range idleAlive {
+		if markRank(p) == 0 {
+			forSandboxes++
+		}
+	}
+	retire := max(overflow, forSandboxes)
+	if pool.Spec.ImagePool && surplus != nil {
+		// Surplus Pods (an image no queued job needs) go right after the ones
+		// marked for a sandbox and are always retired; overflow beyond them
+		// takes Pods marked for a sibling, then the rest.
+		imageRank := func(p *corev1.Pod) int {
+			switch rank := markRank(p); {
+			case rank == 0:
+				return 0
+			case surplus[p]:
+				return 1
+			default:
+				return rank + 1
+			}
+		}
+		sort.SliceStable(idleAlive, func(a, b int) bool {
+			return imageRank(idleAlive[a]) < imageRank(idleAlive[b])
+		})
+		leaving := 0
+		for _, p := range idleAlive {
+			if imageRank(p) <= 1 {
+				leaving++
+			}
+		}
+		retire = max(overflow, leaving)
+	}
 	scaledDown := 0
-	for i := 0; i < overflow && i < len(idleAlive); i++ {
+	for i := 0; i < retire && i < len(idleAlive); i++ {
 		p := idleAlive[i]
 		preemptedFor, preempted := preemptionMark(p, now)
 		switch {
@@ -743,7 +853,9 @@ func (r *RunnerPoolReconciler) reconcileDelete(ctx context.Context, pool *tuistv
 // on" from the validated SA name alone. `queuePosition` is the queued
 // job the Pod is expected to take, counted from the oldest, which picks
 // its cache volume placement preference.
-func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.RunnerPool, queuePosition int) (string, error) {
+// `image` is the runner image of an image pool's Pod (the queued job's
+// account image); empty runs the pool's spec.image.
+func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.RunnerPool, queuePosition int, image string) (string, error) {
 	suffix, err := randHex(4)
 	if err != nil {
 		return "", fmt.Errorf("generate suffix: %w", err)
@@ -758,11 +870,29 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 		return "", fmt.Errorf("create sa: %w", err)
 	}
 
-	pod, err := podtemplate.Build(pool, name, name, r.DispatchURL, r.DispatchInternalURL, r.DindImage, r.RegistryMirror, r.ClusterDNSIP, r.ClusterDomain)
+	template := pool
+	if image != "" {
+		template = pool.DeepCopy()
+		template.Spec.Image = image
+	}
+	pod, err := podtemplate.Build(template, name, name, r.DispatchURL, r.DispatchInternalURL, r.DindImage, r.SidecarImage, r.RegistryMirror, r.ClusterDNSIP, r.ClusterDomain, r.ExecutionEndpoint)
 	if err != nil {
 		return "", fmt.Errorf("build pod: %w", err)
 	}
+	podtemplate.WithDispatchTLS(pod, r.DispatchTLSURL, r.DispatchCAConfigMap)
 	r.preferCacheVolumeNode(ctx, pool, pod, queuePosition)
+	if r.MacosVMResource && pool.Spec.OS == "darwin" {
+		one := *resource.NewQuantity(1, resource.DecimalSI)
+		c := &pod.Spec.Containers[0]
+		if c.Resources.Requests == nil {
+			c.Resources.Requests = corev1.ResourceList{}
+		}
+		if c.Resources.Limits == nil {
+			c.Resources.Limits = corev1.ResourceList{}
+		}
+		c.Resources.Requests[podtemplate.MacosVMResource] = one
+		c.Resources.Limits[podtemplate.MacosVMResource] = one
+	}
 	if err := controllerutil.SetControllerReference(pool, pod, r.Scheme); err != nil {
 		return "", fmt.Errorf("pod owner ref: %w", err)
 	}
@@ -779,8 +909,9 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 // it empty. The server lists one host per queued job, repeating a host once per
 // job its cache disk can fit, so the Pod for the i-th queued job takes the
 // i-th host and concurrent Pods never stack on a host that cannot hold all of
-// their volumes. Pods beyond the list, and Pods created without signals, keep
-// only the golden preference.
+// their volumes. Without queued candidates the server supplies an independent
+// recent-demand list for warm spares. Pods beyond either list, and Pods created
+// without signals, keep only the golden preference.
 func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *tuistv1.RunnerPool, pod *corev1.Pod, queuePosition int) {
 	if r.SignalsClient == nil || pool.Spec.OS == "linux" {
 		return
@@ -790,8 +921,12 @@ func (r *RunnerPoolReconciler) preferCacheVolumeNode(ctx context.Context, pool *
 		log.FromContext(ctx).V(1).Info("no scaling signals for cache volume placement", "pool", pool.Name, "error", err.Error())
 		return
 	}
-	if queuePosition < len(signals.PreferredNodes) {
-		podtemplate.PreferCacheVolumeNode(pod, signals.PreferredNodes[queuePosition])
+	preferred := signals.PreferredNodes
+	if len(preferred) == 0 && signals.Queued == 0 {
+		preferred = signals.RecentPreferredNodes
+	}
+	if queuePosition < len(preferred) {
+		podtemplate.PreferCacheVolumeNode(pod, preferred[queuePosition])
 	}
 }
 
@@ -1153,18 +1288,67 @@ func runnerTerminated(pod *corev1.Pod) *corev1.ContainerStateTerminated {
 	return nil
 }
 
+// runnerTerminationOutcome buckets how a finished runner ended for
+// `tuist_runners_pool_runner_terminations_total`. The reasons are the ones
+// the container runtime (Linux) and tart-kubelet (macOS, see
+// `runnerExitReason*` in infra/tart-kubelet/internal/podagent) publish. A
+// macOS guest that halted without reporting its exit code reads as
+// `TartRunExited` with code 0, which is not evidence of a clean runner, so
+// it is `unreported`, as is a Pod with no terminated state at all.
+func runnerTerminationOutcome(t *corev1.ContainerStateTerminated) string {
+	switch {
+	case t == nil, t.Reason == "TartRunExited":
+		return "unreported"
+	case t.Reason == "LogdWedged":
+		return "logd_wedged"
+	case t.Reason == "TartRunFailed":
+		return "tart_failed"
+	case t.Reason == "OOMKilled":
+		return "oom_killed"
+	case t.Signal != 0:
+		return "signal"
+	case t.ExitCode == 0:
+		return "clean"
+	default:
+		return "error"
+	}
+}
+
 // isStaleRunner reports whether an alive Pod needs controlled
 // replacement because its image or RuntimeClass revision no longer
 // matches the pool's current template.
 func isStaleRunner(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
-	return isStaleImage(pod, pool) || isStaleRuntimeClassRevision(pod, pool) || isStaleCacheVolumes(pod, pool) || isStaleExclusiveCPUs(pod, pool)
+	return isStaleImage(pod, pool) || isStaleRuntimeClassRevision(pod, pool) || isStaleCacheVolumes(pod, pool) || isStaleExclusiveCPUs(pod, pool) || isStaleAgentImage(pod, pool)
 }
 
 // isStaleExclusiveCPUs reports a Linux Pod built before its pool turned
 // exclusive CPUs on or off: only exclusive-CPU Pods carry a Pod-level
-// budget, so its presence records which way the Pod was built.
+// budget, so its presence records which way the Pod was built. It also
+// reports a Pod whose guest kernel command line predates a guestVCPUs change.
 func isStaleExclusiveCPUs(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
-	return pool.Spec.OS == "linux" && pool.Spec.ExclusiveCPUs != (pod.Spec.Resources != nil)
+	if pool.Spec.OS != "linux" {
+		return false
+	}
+	if pool.Spec.ExclusiveCPUs != (pod.Spec.Resources != nil) {
+		return true
+	}
+	// A guestVCPUs change only shows as maxcpus= in the guest kernel command
+	// line. Compare that alone, so Pods built before the annotation carried
+	// anything else do not roll.
+	return guestVCPUsOf(pod) != pool.Spec.GuestVCPUs
+}
+
+func guestVCPUsOf(pod *corev1.Pod) int32 {
+	for _, param := range strings.Fields(pod.Annotations[podtemplate.KataKernelParamsAnnotation]) {
+		if value, ok := strings.CutPrefix(param, "maxcpus="); ok {
+			n, err := strconv.ParseInt(value, 10, 32)
+			if err != nil {
+				return -1
+			}
+			return int32(n)
+		}
+	}
+	return 0
 }
 
 // isStaleImage returns true when the Pod's runner container image
@@ -1173,10 +1357,36 @@ func isStaleExclusiveCPUs(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
 // recycle Pending Pods on the next reconcile so a fresh image rolls
 // out without an operator-driven `kubectl delete pod` dance.
 func isStaleImage(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
-	if len(pod.Spec.Containers) == 0 {
+	// An image pool's Pods each run their job's image, never spec.image.
+	if pool.Spec.ImagePool || len(pod.Spec.Containers) == 0 {
 		return false
 	}
 	return pod.Spec.Containers[0].Image != pool.Spec.Image
+}
+
+// isStaleDispatchTLS reports a Linux Pod whose sidecars poll another URL than
+// the one the controller hands out now (podtemplate.WithDispatchTLS): the
+// switch went on or off, or internal-tls-cap moved TUIST_SERVER_INTERNAL_URL.
+// The roll throttle then replaces idle ones, so none keeps polling a TLS
+// listener the server is about to stop. Busy Pods finish their job first.
+func (r *RunnerPoolReconciler) isStaleDispatchTLS(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
+	if pool.Spec.OS != "linux" {
+		return false
+	}
+	want := ""
+	if r.DispatchTLSURL != "" && r.DispatchCAConfigMap != "" {
+		want = r.DispatchTLSURL
+	}
+	return pod.Annotations[podtemplate.DispatchTLSAnnotation] != want
+}
+
+// isStaleAgentImage reports a Linux Pod built with another agent bundle than
+// the pool's `agentImage`, including a pool that gained or dropped one.
+func isStaleAgentImage(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
+	if pool.Spec.OS != "linux" {
+		return false
+	}
+	return pod.Annotations[podtemplate.AgentImageAnnotation] != pool.Spec.AgentImage
 }
 
 // isStaleRuntimeClassRevision compares the revision Helm stamped on

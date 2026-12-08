@@ -1,22 +1,22 @@
 import SwiftUI
 
-/// A screen the core's navigation opens: pushed onto a stack, or picked in the iPhone's sidebar.
+/// A screen opened from the workspace's navigation list.
 enum WorkspaceRoute: Hashable {
     case thread(String)
     /// A lounge, or a DM in the DMs stack.
     case lounge(String)
-    /// Lounges, DMs or Profile, picked in the iPhone's sidebar.
     case list(AppNavigation.Tab)
 }
 
 struct AppWorkspace: View {
     @State private var client: AppClient
-    @State private var updater: PreviewUpdater
+    @Bindable var updater: PreviewUpdater
     @State private var addingProfile = false
+    @State private var showingProfile = false
     /// The selected tab, shown as soon as the person picks it. The core's
     /// `navigation.tab` stays the source of truth; waiting for its answer
     /// would make the tab view render the old tab for a frame.
-    @State private var tab = AppNavigation.Tab.threads
+    @State private var tab = AppNavigation.Tab.home
     @ObservedObject private var shortcuts = ShortcutInbox.shared
     /// Whether Start conversation shows. `ThreadsView` decides from the core's `navigation.compose`;
     /// the sheet lives here so rebuilding the signed-in views for a new generation keeps it and its draft.
@@ -31,26 +31,31 @@ struct AppWorkspace: View {
     /// The latest pick sent for each tab; until it lands, the core's older state doesn't move it.
     @State private var conversationRequests: [AppNavigation.Tab: UUID] = [:]
     #if os(iOS)
-        /// Whether the iPhone's sidebar is over the open destination.
-        @State private var sidebarOpen = false
-        /// The finger's horizontal travel while it drags the sidebar; nil otherwise. A gesture state,
-        /// so a drag the system cancels can't leave the sidebar stuck partway.
-        @GestureState(resetTransaction: Transaction(animation: .snappy(duration: 0.3)))
-        private var sidebarDrag: CGFloat?
-        /// Destinations opened so far, which stay mounted.
-        @State private var visitedTabs: Set<AppNavigation.Tab> = []
+        @State private var preferredColumn = NavigationSplitViewColumn.detail
+        @State private var showingSidebar = false
+        @State private var sidebarDragOffset: CGFloat?
+        @GestureState private var sidebarGestureActive = false
+        @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+        @Environment(\.layoutDirection) private var layoutDirection
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #elseif os(macOS)
+        @Environment(\.openSettings) private var openSettings
+        @AppStorage("settings-pane") private var settingsPane = "app"
     #endif
     @Environment(\.scenePhase) private var scenePhase
 
-    init(client: AppClient) {
+    init(client: AppClient, updater: PreviewUpdater) {
         _client = State(initialValue: client)
-        _updater = State(initialValue: PreviewUpdater(client: client))
+        self.updater = updater
     }
 
     var body: some View {
         Group {
-            if client.view.active == nil {
+            if !client.booted {
+                // Saved profiles are still loading; showing the login screen
+                // now would flash it before a signed-in workspace.
+                Color.clear
+            } else if client.view.active == nil {
                 LogInView(client: client)
             } else {
                 #if os(macOS)
@@ -58,13 +63,18 @@ struct AppWorkspace: View {
                     // follow Mail and Messages: sidebar, list, then the selected conversation, so the
                     // list stays in view with its selection while a conversation is open.
                     Group {
-                        if tab == .profile {
+                        if tab == .ops || tab == .home {
                             NavigationSplitView {
                                 sidebar
                             } detail: {
                                 NavigationStack {
-                                    ProfileView(client: client, updater: updater, addingProfile: $addingProfile)
+                                    if tab == .home {
+                                        HomeView(client: client)
+                                    } else {
+                                        OpsView(client: client)
+                                    }
                                 }
+                                .id(tab)
                             }
                         } else {
                             NavigationSplitView {
@@ -77,10 +87,16 @@ struct AppWorkspace: View {
                             }
                         }
                     }
-                    .toolbar { ToolbarItem(placement: .primaryAction) { profilesMenu } }
                     .id(client.view.generation)
                 #else
-                    sidebarStack.id(client.view.generation)
+                    Group {
+                        if horizontalSizeClass == .compact {
+                            workspaceDrawer
+                        } else {
+                            workspaceSplitView
+                        }
+                    }
+                    .id(client.view.generation)
                 #endif
             }
         }
@@ -93,15 +109,46 @@ struct AppWorkspace: View {
             }
         }
         // Deep links, notification taps and profile switches change the tab in the core.
-        .onChange(of: client.view.navigation.tab, initial: true) { _, coreTab in tab = coreTab }
+        .onChange(of: client.view.navigation.tab, initial: true) { _, coreTab in
+            #if os(macOS)
+                if coreTab == .profile {
+                    settingsPane = "account"
+                    openSettings()
+                } else {
+                    tab = coreTab
+                }
+            #else
+                tab = coreTab
+            #endif
+        }
         // Deep links, notification taps and Back change the open conversations in the core too.
         .onChange(of: client.view.navigation.thread_id, initial: true) { _, _ in followCore(.threads) }
         .onChange(of: client.view.navigation.lounge_id, initial: true) { _, _ in followCore(.lounges) }
         .onChange(of: client.view.navigation.dm_id, initial: true) { _, _ in followCore(.dms) }
-        .focusedSceneValue(\.selectTab, client.view.active == nil ? nil : SelectTabAction { tab = $0 })
+        .focusedSceneValue(\.selectTab, client.view.active == nil ? nil : SelectTabAction { selected in
+            #if os(macOS)
+                if selected == .profile {
+                    settingsPane = "account"
+                    openSettings()
+                } else {
+                    tab = selected
+                }
+            #else
+                tab = selected
+            #endif
+        })
         .focusedSceneValue(\.commandPalette, client.view.active == nil ? nil : CommandPaletteAction {
+            #if os(iOS)
+                if horizontalSizeClass == .compact {
+                    setSidebar(true)
+                    showingPalette = true
+                    return
+                }
+                preferredColumn = .sidebar
+            #endif
             showingPalette.toggle()
         })
+        #if os(macOS)
         .overlay(alignment: .top) {
             if showingPalette, client.view.active != nil {
                 ZStack(alignment: .top) {
@@ -110,12 +157,13 @@ struct AppWorkspace: View {
                         .ignoresSafeArea()
                         .onTapGesture { showingPalette = false }
                         .accessibilityHidden(true)
-                    CommandPalette(client: client) { showingPalette = false }
+                    CommandPalette(client: client, close: { showingPalette = false })
                         .padding(.top, 72)
                         .padding(.horizontal, 16)
                 }
             }
         }
+        #endif
         // Another account has other threads and lounges.
         .onChange(of: client.view.generation) { _, _ in showingPalette = false }
         .tint(Noora.primary)
@@ -131,7 +179,9 @@ struct AppWorkspace: View {
         }
         // Memberships fill the account menu; a failed refresh keeps the saved ones quietly.
         .task(id: client.view.profiles.map(\.id)) {
-            if !client.view.profiles.isEmpty { _ = try? await client.call("organizations") }
+            if !client.view.profiles.isEmpty {
+                _ = try? await client.call("organizations")
+            }
         }
         .task(id: client.view.active?.id) { await updater.check() }
         // Notifications reach the active profile when it has them on; switching moves them to the new one.
@@ -140,6 +190,11 @@ struct AppWorkspace: View {
             guard client.view.active != nil else { return }
             await PushNotifications.shared.refresh()
             await PushNotifications.shared.sync()
+        }
+        // Prepare and refresh the briefing independently of which screen is open.
+        .task(id: "\(client.view.generation)/\(scenePhase == .active)/\(client.homeOnline)/\(client.homeRefresh)") {
+            guard scenePhase == .active, client.view.active != nil, client.homeOnline else { return }
+            await client.followHome()
         }
         // Keeps the person online in their organization while the app is in front.
         .task(id: PresenceKey(generation: client.view.generation, active: scenePhase == .active)) {
@@ -162,10 +217,17 @@ struct AppWorkspace: View {
                 // Send what was written offline, such as threads started on a plane.
                 Task { _ = try? await client.call("flush_outbox") }
             }
+            #if os(iOS)
+                if phase == .background, client.view.active != nil {
+                    BackgroundSync.schedule()
+                }
+            #endif
         }
         .sheet(isPresented: $startingConversation, onDismiss: {
             // Cancel and swipe-down leave the core's Start conversation route.
-            if client.view.navigation.compose != nil { Task { await client.perform("navigation_back") } }
+            if client.view.navigation.compose != nil {
+                Task { await client.perform("navigation_back") }
+            }
         }) {
             NavigationStack {
                 StartConversationView(
@@ -176,34 +238,45 @@ struct AppWorkspace: View {
             .presentationDetents([.medium, .large])
             #endif
         }
-        .sheet(isPresented: $addingProfile) {
-            NavigationStack {
-                LogInView(client: client)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { Task { await client.cancelSignIn(); addingProfile = false } }
+        .sheet(isPresented: Binding(
+            get: { addingProfile && !showingProfile },
+            set: { addingProfile = $0 }
+        )) { addProfileSheet }
+        #if os(iOS)
+            .sheet(isPresented: $showingProfile) {
+                NavigationStack {
+                    IOSSettingsView(client: client, updater: updater, addingProfile: $addingProfile)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) { Button("Done") { showingProfile = false } }
                         }
-                    }
-                    .onDisappear { Task { await client.cancelSignIn() } }
+                }
+                .sheet(isPresented: $addingProfile) { addProfileSheet }
             }
-            #if os(macOS)
-            .frame(minWidth: 480, minHeight: 640)
-            #endif
-        }
-        .onChange(of: client.view.generation) { _, _ in addingProfile = false }
-        .onChange(of: client.view.navigation.revision) { _, _ in addingProfile = false }
-        .alert("Something went wrong", isPresented: Binding(
-            get: { client.error != nil }, set: { if !$0 { client.error = nil } }
-        )) {
-            Button("OK") { client.error = nil }
-        } message: { Text(verbatim: client.error ?? "") }
-        // A newer preview found at launch or on returning: suggest it once; Profile keeps the Update row.
-        .alert("New version available", isPresented: $updater.suggesting) {
-            Button("Update") { Task { await updater.install() } }
-            Button("Later", role: .cancel) {}
-        } message: {
-            Text("Update Luft to stay on the latest preview.")
-        }
+        #endif
+            .onChange(of: client.view.generation) { _, _ in
+                addingProfile = false
+                showingProfile = false
+            }
+            .onChange(of: client.view.navigation.revision) { _, _ in
+                addingProfile = false
+            }
+            .alert("Something went wrong", isPresented: Binding(
+                get: { client.error != nil }, set: {
+                    if !$0 {
+                        client.error = nil
+                    }
+                }
+            )) {
+                Button("OK") { client.error = nil }
+            } message: { Text(verbatim: client.error ?? "") }
+            .modifier(ConnectGitHubPrompt(client: client))
+            // A newer preview found at launch or on returning: suggest it once; Profile keeps the Update row.
+            .alert("New version available", isPresented: $updater.suggesting) {
+                Button("Update") { Task { await updater.install() } }
+                Button("Later", role: .cancel) {}
+            } message: {
+                Text("Update Luft to stay on the latest preview.")
+            }
     }
 
     /// The Lounges or DMs list, and the conversation the core says is open in it.
@@ -211,13 +284,14 @@ struct AppWorkspace: View {
         NavigationStack(path: Binding(
             get: { openConversations[tab].map { [WorkspaceRoute.lounge($0)] } ?? [] },
             set: { routes in
-                if case let .lounge(id) = routes.last { show(id, in: tab) } else { show(nil, in: tab) }
+                if case let .lounge(id) = routes.last {
+                    show(id, in: tab)
+                } else {
+                    show(nil, in: tab)
+                }
             }
         )) {
             LoungesView(client: client, tab: tab.rawValue, inbox: inboxes.lounges(client.view.generation))
-            #if os(iOS)
-                .toolbar { sidebarButton }
-            #endif
                 .navigationDestination(for: WorkspaceRoute.self) { destination($0) }
         }
     }
@@ -225,16 +299,30 @@ struct AppWorkspace: View {
     #if os(macOS)
         private var sidebar: some View {
             List(selection: $tab) {
+                if SettingsNavigationPreview.requested {
+                    Text("Local settings preview")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Label("Home", systemImage: "house").tag(AppNavigation.Tab.home)
                 Label("Threads", systemImage: "bubble.left.and.bubble.right").tag(AppNavigation.Tab.threads)
                 Label("Lounges", systemImage: "number").tag(AppNavigation.Tab.lounges)
                 Label("DMs", systemImage: "bubble.left.and.text.bubble.right").tag(AppNavigation.Tab.dms)
-                Label("Profile", systemImage: "person.crop.circle").tag(AppNavigation.Tab.profile)
+                Label("Ops", systemImage: "square.stack.3d.up").tag(AppNavigation.Tab.ops)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                profilesMenu
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 280)
         }
 
         /// The conversation open in this tab.
-        private var openID: String? { openConversations[tab] }
+        private var openID: String? {
+            openConversations[tab]
+        }
 
         /// The list's selection is the open conversation: picking a row navigates like a
         /// link does, and links and notifications select their row.
@@ -254,7 +342,7 @@ struct AppWorkspace: View {
                     client: client, tab: tab.rawValue,
                     inbox: inboxes.lounges(client.view.generation), selection: selection
                 )
-            case .profile: EmptyView()
+            case .home, .profile, .ops: EmptyView()
             }
         }
 
@@ -269,83 +357,175 @@ struct AppWorkspace: View {
             }
         }
     #else
-        /// The iPhone shows one destination, the one the core's tab and stacks say is open, so links
-        /// and notifications land in the same place. The sidebar slides over it, as in Claude.
-        private var sidebarStack: some View {
+        private var workspaceDrawer: some View {
             GeometryReader { geometry in
-                let width = min(geometry.size.width * 0.85, 360)
-                let base: CGFloat = sidebarOpen ? 0 : -width
-                // How far out the sidebar is: -width when closed, 0 when open, between while dragged.
-                let offset = min(0, max(-width, base + (sidebarDrag ?? 0)))
-                let shown = 1 + offset / width
-                let visible = sidebarOpen || sidebarDrag != nil
+                let width = geometry.size.width - 64
+                let direction: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
+                let offset = sidebarDragOffset ?? (showingSidebar ? width : 0)
+                let progress = offset / width
+                let canGoBack = (tab == .lounges || tab == .dms) && openConversations[tab] != nil
                 ZStack(alignment: .leading) {
-                    // Destinations stay mounted once visited, like tabs, so going back to one keeps its
-                    // list and scroll instead of loading it again.
-                    ZStack {
-                        ForEach([AppNavigation.Tab.threads, .lounges, .dms, .profile], id: \.self) { tab in
-                            if visitedTabs.contains(tab) {
-                                let current = tab == client.view.navigation.tab
-                                destinationStack(tab)
-                                    .opacity(current ? 1 : 0)
-                                    .allowsHitTesting(current)
-                                    .accessibilityHidden(!current || visible)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Group {
+                            if showingPalette {
+                                Text("Search").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                            } else {
+                                Menu {
+                                    workspaceAccounts
+                                } label: {
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text(verbatim: client.view.accounts.first(where: \.selected)?.name ?? "Luft")
+                                            .font(.title2.bold())
+                                        Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                                    }
+                                }
                             }
                         }
-                    }
-                    // Swiping in from the edge pulls the sidebar out under the finger; once a lounge
-                    // is open, the edge goes Back instead. It stays while the finger drags from it.
-                    .overlay(alignment: .leading) {
-                        if !sidebarOpen, canOpenSidebarFromEdge {
-                            Color.clear.frame(width: 20).contentShape(Rectangle())
-                                .gesture(sidebarGesture(width: width, minimumDistance: 5))
-                                // Below the navigation bar, so it never takes taps meant for the sidebar button.
-                                .padding(.top, 56)
-                        }
-                    }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
 
-                    Color.black.opacity(0.3 * shown)
-                        .ignoresSafeArea()
-                        .allowsHitTesting(visible)
-                        .onTapGesture { setSidebar(open: false) }
-                        .gesture(sidebarGesture(width: width, minimumDistance: 10))
-                        .accessibilityHidden(true)
-
-                    // Kept mounted, so it opens with its threads already there; hidden from VoiceOver
-                    // while offscreen. Start conversation is the chat screen behind it, never a sheet.
-                    NavigationStack {
                         ThreadsView(
-                            client: client, starting: .constant(false), inbox: inboxes.threads(client.view.generation)
-                        ) { open($0) }
+                            client: client, starting: .constant(false), inbox: inboxes.threads(client.view.generation),
+                            searchPresented: $showingPalette, open: { open($0) },
+                            drawerSettings: { showingProfile = true },
+                            drawerNewConversation: {
+                                setSidebar(false)
+                                client.startConversation()
+                            }
+                        )
                     }
                     .frame(width: width)
-                    .background(Noora.backgroundPrimary.ignoresSafeArea())
-                    .shadow(color: .black.opacity(0.2 * shown), radius: 16)
-                    .offset(x: offset)
-                    .simultaneousGesture(sidebarGesture(width: width, minimumDistance: 20))
-                    .allowsHitTesting(visible)
-                    .accessibilityHidden(!visible)
-                    // VoiceOver stays in the sidebar instead of reaching the screen it covers.
-                    .accessibilityAddTraits(visible ? .isModal : [])
-                    .accessibilityAction(.escape) { setSidebar(open: false) }
+                    .accessibilityHidden(!showingSidebar)
+                    .allowsHitTesting(showingSidebar)
+                    .accessibilityAction(.escape) { setSidebar(false) }
+
+                    destinationStack(tab)
+                        .frame(width: geometry.size.width)
+                        .background(Noora.backgroundPrimary.ignoresSafeArea())
+                        .scrollDisabled(showingSidebar || sidebarDragOffset != nil)
+                        .allowsHitTesting(!showingSidebar)
+                        .accessibilityHidden(showingSidebar)
+                        .overlay {
+                            Color.black.opacity(0.08 * progress).ignoresSafeArea().allowsHitTesting(false)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 28 * progress))
+                        .shadow(color: .black.opacity(0.16 * progress), radius: 16)
+                        .offset(x: offset * direction)
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    if !showingSidebar, !canGoBack {
+                        // Reserve the edge swipe before the detail's scroll view sees the touch.
+                        Color.clear.frame(width: 24).contentShape(Rectangle())
+                            .accessibilityHidden(true)
+                    }
+                }
+                .overlay(alignment: .trailing) {
+                    if showingSidebar {
+                        Color.clear.frame(width: 64).contentShape(Rectangle())
+                            .onTapGesture { setSidebar(false) }
+                            .accessibilityLabel("Close sidebar")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { setSidebar(false) }
+                    }
+                }
+                .simultaneousGesture(DragGesture(minimumDistance: 10)
+                    .updating($sidebarGestureActive) { _, active, _ in active = true }
+                    .onChanged { gesture in
+                        let travel = gesture.translation.width * direction
+                        if sidebarDragOffset == nil {
+                            let edge = direction > 0 ? gesture.startLocation.x : geometry.size.width - gesture.startLocation.x
+                            guard abs(travel) > abs(gesture.translation.height),
+                                  showingSidebar ? travel < 0 : (!canGoBack && edge < 24 && travel > 0)
+                            else { return }
+                        }
+                        sidebarDragOffset = min(width, max(0, (showingSidebar ? width : 0) + travel))
+                    }
+                    .onEnded { gesture in
+                        guard let sidebarDragOffset else { return }
+                        let distance = abs(sidebarDragOffset - (showingSidebar ? width : 0))
+                        let projected = (showingSidebar ? width : 0) + gesture.predictedEndTranslation.width * direction
+                        setSidebar((distance >= 64 ? projected : sidebarDragOffset) > width / 2)
+                    })
+                .onChange(of: sidebarGestureActive) { _, active in
+                    if !active, sidebarDragOffset != nil { setSidebar(showingSidebar) }
                 }
             }
-            .onChange(of: client.view.navigation.tab, initial: true) { _, tab in visitedTabs.insert(tab) }
-            // Starting a conversation, from the sidebar or a shortcut, shows the chat screen.
-            .onChange(of: client.view.navigation.compose) { _, compose in
-                if compose != nil { setSidebar(open: false) }
+            .background(Noora.backgroundPrimary.ignoresSafeArea())
+            .onChange(of: client.view.navigation.revision) { _, _ in setSidebar(false) }
+            .onChange(of: client.view.generation) { _, _ in setSidebar(false) }
+        }
+
+        private func setSidebar(_ visible: Bool) {
+            guard showingSidebar != visible || sidebarDragOffset != nil else { return }
+            if !visible { showingPalette = false }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+                showingSidebar = visible
+                sidebarDragOffset = nil
             }
         }
 
-        /// A destination's own navigation stack, with the sidebar button at its root.
-        @ViewBuilder private func destinationStack(_ tab: AppNavigation.Tab) -> some View {
-            switch tab {
-            case .threads:
-                NavigationStack { threadsRoot.toolbar { sidebarButton } }
-            case .lounges, .dms:
-                loungesStack(tab)
-            case .profile:
-                NavigationStack { destination(.list(.profile)).toolbar { sidebarButton } }
+        /// Regular widths keep the system's two-column layout.
+        private var workspaceSplitView: some View {
+            NavigationSplitView(preferredCompactColumn: $preferredColumn) {
+                ThreadsView(
+                    client: client, starting: .constant(false), inbox: inboxes.threads(client.view.generation),
+                    searchPresented: $showingPalette,
+                    persistentSelection: horizontalSizeClass == .regular,
+                    open: { open($0) }
+                )
+                .navigationTitle(Text(verbatim: client.view.accounts.first(where: \.selected)?.name ?? "Luft"))
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarTitleMenu { workspaceAccounts }
+                .toolbar {
+                    profileButton
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Spacer()
+                        if inboxes.threads(client.view.generation).available {
+                            Button("New conversation", systemImage: "square.and.pencil") { client.startConversation() }
+                                .keyboardShortcut("n", modifiers: .command)
+                        }
+                    }
+                }
+                .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 440)
+            } detail: {
+                destinationStack(tab)
+            }
+            .onChange(of: client.view.navigation.revision) { _, _ in
+                preferredColumn = .detail
+            }
+        }
+
+        /// Each destination uses the system's navigation stack and Back gesture.
+        private func destinationStack(_ tab: AppNavigation.Tab) -> some View {
+            NavigationStack(path: Binding<[WorkspaceRoute]>(
+                get: {
+                    guard tab == .lounges || tab == .dms else { return [] }
+                    return openConversations[tab].map { [WorkspaceRoute.lounge($0)] } ?? []
+                },
+                set: { routes in
+                    if case let .lounge(id) = routes.last {
+                        show(id, in: tab)
+                    } else {
+                        show(nil, in: tab)
+                    }
+                }
+            )) {
+                Group {
+                    switch tab {
+                    case .threads: threadsRoot
+                    default: destination(.list(tab))
+                    }
+                }
+                .toolbar {
+                    if horizontalSizeClass == .compact {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Open sidebar", systemImage: "sidebar.leading") { setSidebar(true) }
+                        }
+                    }
+                }
+                .navigationDestination(for: WorkspaceRoute.self) { destination($0) }
             }
         }
 
@@ -360,50 +540,24 @@ struct AppWorkspace: View {
             }
         }
 
-        private var sidebarButton: some ToolbarContent {
-            ToolbarItem(placement: .topBarLeading) {
-                Button("Open sidebar", systemImage: "line.3.horizontal") { setSidebar(open: true) }
+        private var profileButton: some ToolbarContent {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Settings", systemImage: "gearshape") { showingProfile = true }
+                    .accessibilityIdentifier("settings")
             }
         }
 
-        /// Nothing is pushed in the open destination, so its edge is free for the sidebar.
-        private var canOpenSidebarFromEdge: Bool {
-            let navigation = client.view.navigation
-            return switch navigation.tab {
-            case .lounges: navigation.lounge_id == nil
-            case .dms: navigation.dm_id == nil
-            case .threads, .profile: true
-            }
-        }
-
-        /// Moves the sidebar with the finger, then settles it open or closed by where the swipe was heading.
-        private func sidebarGesture(width: CGFloat, minimumDistance: CGFloat) -> some Gesture {
-            DragGesture(minimumDistance: minimumDistance)
-                .updating($sidebarDrag) { value, drag, _ in
-                    // A mostly vertical drag is the list scrolling, not the sidebar.
-                    if drag == nil, abs(value.translation.height) > abs(value.translation.width) { return }
-                    drag = value.translation.width
-                }
-                .onEnded { value in
-                    guard abs(value.translation.width) >= abs(value.translation.height) else { return }
-                    let base: CGFloat = sidebarOpen ? 0 : -width
-                    setSidebar(open: base + value.predictedEndTranslation.width > -width / 2)
-                }
-        }
-
-        private func setSidebar(open: Bool) {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { sidebarOpen = open }
-        }
-
-        /// Opens what the person picked in the sidebar and closes it.
+        /// A sidebar selection reveals the detail once the core publishes the destination.
         private func open(_ route: WorkspaceRoute) {
-            setSidebar(open: false)
-            let url = switch route {
-            case let .thread(id): "/threads/\(id)"
-            case let .lounge(id): "/\(client.view.navigation.tab.rawValue)/\(id)"
+            let url: String
+            switch route {
+            case let .thread(id): url = "/threads/\(id)"
+            case let .lounge(id): url = "/\(client.view.navigation.tab.rawValue)/\(id)"
             // Lounges and DMs open at their list, not a conversation left open there.
-            case let .list(tab): "/\(tab.rawValue)"
+            case let .list(tab): url = "/\(tab.rawValue)"
             }
+            // Selecting the current route need not advance the core's revision.
+            if url == client.view.navigation.path { setSidebar(false) }
             Task { await client.perform("navigate", ["url": url]) }
         }
     #endif
@@ -414,10 +568,13 @@ struct AppWorkspace: View {
         case let .lounge(id):
             LoungeConversationView(client: client, id: id, listedTitle: listedLoungeTitle(id)).id(id)
         case .list(.profile):
-            ProfileView(client: client, updater: updater, addingProfile: $addingProfile)
             #if os(iOS)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { profilesMenu } }
+                IOSSettingsView(client: client, updater: updater, addingProfile: $addingProfile)
+            #else
+                ProfileView(client: client, updater: updater, addingProfile: $addingProfile)
             #endif
+        case .list(.ops): OpsView(client: client)
+        case .list(.home): HomeView(client: client)
         case let .list(tab): LoungesView(client: client, tab: tab.rawValue, inbox: inboxes.lounges(client.view.generation))
         }
     }
@@ -450,7 +607,7 @@ struct AppWorkspace: View {
         case .threads: navigation.thread_id
         case .lounges: navigation.lounge_id
         case .dms: navigation.dm_id
-        case .profile: nil
+        case .home, .profile, .ops: nil
         }
     }
 
@@ -459,39 +616,150 @@ struct AppWorkspace: View {
         return (page?.lounges ?? []).first { $0.id == id }?.title ?? (page?.directs ?? []).first { $0.id == id }?.title
     }
 
-    /// Switches between the personal accounts and organizations of every saved
-    /// profile, adds profiles and signs out: in the window toolbar on the Mac,
-    /// and in Profile's navigation bar on iOS.
+    /// Shared workspace choices for the Mac footer and the iOS navigation title.
+    private var workspaceAccounts: some View {
+        ForEach(client.view.accounts) { account in
+            Toggle(isOn: Binding(
+                get: { account.selected },
+                set: {
+                    if $0 {
+                        Task { await client.perform(
+                            "select_organization", ["id": account.profile_id, "name": account.name]
+                        ) }
+                    }
+                }
+            )) {
+                Text(verbatim: account.name)
+                Text(verbatim: account.personal ? account.server : "@\(account.handle) · \(account.server)")
+            }
+            .disabled(account.rejected)
+        }
+    }
+
     private var profilesMenu: some View {
         Menu {
-            ForEach(client.view.accounts) { account in
-                Toggle(isOn: Binding(
-                    get: { account.selected },
-                    set: { if $0 { Task { await client.perform(
-                        "select_organization", ["id": account.profile_id, "name": account.name]
-                    ) } } }
-                )) {
-                    Text(verbatim: account.name)
-                    Text(verbatim: account.personal ? account.server : "@\(account.handle) · \(account.server)")
-                }
-                .disabled(account.rejected)
-            }
-            Divider()
+            workspaceAccounts
             #if os(macOS)
-                Button("Add Profile…", systemImage: "person.badge.plus") { addingProfile = true }
-                Button("View Profile") { Task { await client.perform("select_tab", ["tab": "profile"]) } }
+                Divider()
+                Button("Add Account…", systemImage: "person.badge.plus") { addingProfile = true }
+                Button("Account Settings…", systemImage: "person.crop.circle") {
+                    settingsPane = "account"
+                    openSettings()
+                }
+                .accessibilityIdentifier("personal-settings")
                 Divider()
                 Button("Sign Out") { Task { await PushNotifications.shared.signOut() } }
-            #else
-                Button("Add profile", systemImage: "person.badge.plus") { addingProfile = true }
-                Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) {
-                    Task { await PushNotifications.shared.signOut() }
-                }
             #endif
         } label: {
-            Label("Accounts", systemImage: "person.2.circle")
+            HStack(spacing: 8) {
+                Image(systemName: selectedOrganization == nil ? "person.crop.circle" : "building.2")
+                Text(verbatim: client.view.accounts.first(where: \.selected)?.name ?? "")
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.caption)
+            }
+            .contentShape(Rectangle())
         }
-        .help("Switch account")
+        .menuOrder(.fixed)
+        .accessibilityLabel("Switch workspace")
+        .accessibilityValue(client.view.accounts.first(where: \.selected)?.name ?? "")
+        .accessibilityIdentifier("workspace-accounts")
+        .help("Switch workspace")
+    }
+
+    private var addProfileSheet: some View {
+        NavigationStack {
+            LogInView(client: client)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { Task { await client.cancelSignIn(); addingProfile = false } }
+                    }
+                }
+                .onDisappear { Task { await client.cancelSignIn() } }
+        }
+        #if os(macOS)
+        .frame(minWidth: 480, minHeight: 640)
+        #endif
+    }
+
+    /// The organization the active profile works in, when it isn't the personal account.
+    private var selectedOrganization: AppAccount? {
+        guard let active = client.view.active, !active.rejected else { return nil }
+        return client.view.accounts.first { $0.profile_id == active.id && $0.selected && !$0.personal }
+    }
+}
+
+/// A sheet a settings section opens. The settings form presents it rather than the section:
+/// a sheet attached inside the form's lazy rows closes when the rows reload, as they do while
+/// the sections load on the first visit.
+struct SettingsSheet: Identifiable {
+    let id = UUID()
+    let content: AnyView
+
+    init(@ViewBuilder _ content: () -> some View) {
+        self.content = AnyView(content())
+    }
+}
+
+/// The selected organization's settings, apart from the person's own in Profile.
+struct OrganizationSettingsView: View {
+    let client: AppClient
+    let handle: String
+    @Environment(\.settingsProfileID) private var profileID
+    @State private var sheet: SettingsSheet?
+
+    var body: some View {
+        Form {
+            #if os(iOS)
+                Section {
+                    LabeledContent("Organization", value: "@\(handle)")
+                }
+                .listRowBackground(Noora.backgroundTertiary)
+            #endif
+            Section {
+                Button {
+                    sheet = SettingsSheet {
+                        SavedPromptsView(client: client, accountHandle: handle)
+                            .environment(\.settingsProfileID, profileID)
+                    }
+                } label: {
+                    Label("Saved Prompts", systemImage: "text.badge.star")
+                        .foregroundStyle(Noora.labelPrimary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                #if os(macOS)
+                .buttonStyle(.plain)
+                #endif
+                .accessibilityIdentifier("manage-saved-prompts")
+                NavigationLink {
+                    Form {
+                        MCPServersSection(client: client, accountHandle: handle, sheet: $sheet)
+                            .environment(\.settingsProfileID, profileID)
+                            .listRowBackground(Noora.backgroundTertiary)
+                    }
+                    #if os(macOS)
+                    .formStyle(.grouped)
+                    #endif
+                    .scrollContentBackground(.hidden)
+                    .background(Noora.backgroundPrimary)
+                    .navigationTitle("MCP Servers")
+                } label: {
+                    Label("MCP Servers", systemImage: "server.rack")
+                }
+                .accessibilityIdentifier("organization-mcp-servers")
+            }
+            .listRowBackground(Noora.backgroundTertiary)
+        }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
+        .scrollContentBackground(.hidden)
+        .background(Noora.backgroundPrimary)
+        .sheet(item: $sheet) { $0.content }
+        .navigationTitle("Organization Settings")
+        #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+        #endif
     }
 }
 
@@ -525,14 +793,144 @@ private struct PresenceKey: Equatable {
     let active: Bool
 }
 
+private struct SettingsProfileKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    var settingsProfileID: String? {
+        get { self[SettingsProfileKey.self] }
+        set { self[SettingsProfileKey.self] = newValue }
+    }
+}
+
+#if os(iOS)
+    /// Settings push within their own sheet, without replacing the workspace's navigation.
+    struct IOSSettingsView: View {
+        let client: AppClient
+        let updater: PreviewUpdater
+        @Binding var addingProfile: Bool
+
+        var body: some View {
+            Form {
+                Section {
+                    NavigationLink {
+                        Form {
+                            AppPreferencesSections(client: client, updater: updater)
+                            Section {
+                                Link("Terms of Service", destination: URL(string: "https://tuist.dev/terms")!)
+                                Link("Privacy Policy", destination: URL(string: "https://tuist.dev/privacy")!)
+                                Link("Get help", destination: URL(string: "mailto:contact@tuist.dev")!)
+                            }
+                        }
+                        .navigationTitle("App")
+                    } label: { Label("App", systemImage: "app.badge") }
+                        .accessibilityIdentifier("settings-app")
+                } footer: { Text("Preferences for this device.") }
+
+                Section {
+                    NavigationLink {
+                        accounts
+                    } label: { Label("Account", systemImage: "person.crop.circle") }
+                        .accessibilityIdentifier("settings-account")
+                } footer: { Text("Personal settings that follow your account.") }
+
+                Section {
+                    NavigationLink {
+                        organizations
+                    } label: { Label("Organizations", systemImage: "building.2") }
+                        .accessibilityIdentifier("settings-organizations")
+                } footer: { Text("Shared settings for your organizations.") }
+            }
+            .navigationTitle("Settings")
+        }
+
+        private var accounts: some View {
+            Form {
+                if client.view.profiles.isEmpty {
+                    ContentUnavailableView(
+                        "No Account", systemImage: "person.crop.circle",
+                        description: Text("Add an account to configure your personal settings.")
+                    )
+                }
+                Section {
+                    ForEach(client.view.profiles) { profile in
+                        NavigationLink {
+                            ProfileView(client: client, updater: updater, addingProfile: $addingProfile)
+                                .environment(\.settingsProfileID, profile.id)
+                                .id(profile.id)
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: profile.email ?? profile.handle ?? profile.server)
+                                Text(verbatim: profile.server).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    Button("Add Account…", systemImage: "person.badge.plus") { addingProfile = true }
+                }
+            }
+            .navigationTitle("Account")
+        }
+
+        private var organizations: some View {
+            Group {
+                if client.view.accounts.contains(where: { !$0.personal }) {
+                    List {
+                        ForEach(client.view.accounts) { organization in
+                            if !organization.personal {
+                                NavigationLink {
+                                    OrganizationSettingsView(client: client, handle: organization.name)
+                                        .environment(\.settingsProfileID, organization.profile_id)
+                                        .id(organization.id)
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(verbatim: organization.name)
+                                        Text(verbatim: "@\(organization.handle) · \(organization.server)")
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .disabled(organization.rejected)
+                            }
+                        }
+                    }
+                } else {
+                    ContentUnavailableView(
+                        "No Organizations", systemImage: "building.2",
+                        description: Text("Organizations from your signed-in accounts appear here.")
+                    )
+                }
+            }
+            .navigationTitle("Organizations")
+        }
+    }
+#endif
+
+struct ActivityDetailsSetting: View {
+    @AppStorage private var technicalDetails: Bool
+
+    static func key(_ profileID: String?) -> String {
+        "technical-activity-details/\(profileID ?? "signed-out")"
+    }
+
+    init(profileID: String) {
+        _technicalDetails = AppStorage(wrappedValue: false, Self.key(profileID))
+    }
+
+    var body: some View {
+        Toggle("Show technical activity details", isOn: $technicalDetails)
+    }
+}
+
 /// The shipping app's Profile page (`app/Sources/TuistProfile/ProfileView.swift`).
 /// Switching accounts and adding profiles live in the account menu: Profile's
-/// navigation bar on iOS and the window toolbar on macOS.
-private struct ProfileView: View {
+/// navigation bar on iOS and the sidebar footer on macOS.
+struct ProfileView: View {
     let client: AppClient
     let updater: PreviewUpdater
+    @Environment(\.settingsProfileID) private var profileID
     @Binding var addingProfile: Bool
     @State private var confirmingDelete = false
+    @State private var sheet: SettingsSheet?
 
     var body: some View {
         Form {
@@ -545,17 +943,27 @@ private struct ProfileView: View {
         // Grouped rows on the theme's surfaces, like the Threads list.
         .scrollContentBackground(.hidden)
         .background(Noora.backgroundPrimary)
-        .navigationTitle("Profile")
-        .alert("Delete Account", isPresented: $confirmingDelete) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { Task { await client.perform("delete_account") } }
-        } message: {
-            Text("Are you sure you want to delete your account? This action cannot be undone.")
-        }
+        .sheet(item: $sheet) { $0.content }
+        #if os(macOS)
+            .navigationTitle("Your Account")
+        #else
+            .navigationTitle("Account")
+        #endif
+            .alert("Delete Account", isPresented: $confirmingDelete) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    Task {
+                        do { _ = try await client.call("delete_account", profileID: profileID) }
+                        catch { client.error = error.localizedDescription }
+                    }
+                }
+            } message: {
+                Text("Are you sure you want to delete your account? This action cannot be undone.")
+            }
     }
 
     @ViewBuilder private var sections: some View {
-        if let account = client.view.active {
+        if let account = profileID == nil ? client.view.active : client.view.profiles.first(where: { $0.id == profileID }) {
             Section {
                 VStack(spacing: 10) {
                     Image(systemName: "person.crop.circle.fill")
@@ -573,9 +981,11 @@ private struct ProfileView: View {
             if account.rejected {
                 // The server refused this profile's session; signing in again replaces it.
                 Section {
-                    Label("Your session has expired. Sign in again to keep using this profile.",
-                          systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                    Label(
+                        "Your session has expired. Sign in again to keep using this profile.",
+                        systemImage: "exclamationmark.triangle.fill"
+                    )
+                    .foregroundStyle(.orange)
                     Button("Sign In Again") {
                         Task { await client.signIn(server: account.server, provider: "tuist") }
                     }
@@ -585,51 +995,49 @@ private struct ProfileView: View {
 
             Section {
                 LabeledContent("Email", value: account.email ?? "")
-                LabeledContent("Server", value: account.server.hasSuffix("/")
-                    ? String(account.server.dropLast()) : account.server)
+                LabeledContent(
+                    "Server",
+                    value: account.server.hasSuffix("/")
+                        ? String(account.server.dropLast()) : account.server
+                )
+                ActivityDetailsSetting(profileID: account.id).id(account.id)
             }
 
-            // Builds without a push entitlement can't receive notifications, so they don't offer them.
-            if PushNotifications.environment != nil {
-                NotificationsSection(client: client)
+            if !account.rejected {
+                GitHubConnectionSection(client: client, account: account).id(account.id)
+            }
+
+            // Organization-owned servers have a separate destination in the navigation list.
+            if !account.rejected {
+                AISubscriptionsSection(client: client, sheet: $sheet)
+                MCPServersSection(client: client, accountHandle: nil, sheet: $sheet)
             }
         }
 
-        Section {
-            ThemePicker()
-        } footer: {
-            Text("Tuist follows the system appearance. Other themes have their own.")
-        }
+        #if os(macOS)
+            Section {
+                Link(destination: URL(string: "https://tuist.dev/terms")!) { ExternalLinkLabel(title: "Terms of Service") }
+                Link(destination: URL(string: "https://tuist.dev/privacy")!) { ExternalLinkLabel(title: "Privacy Policy") }
+            }
 
-        Section {
-            Link(destination: URL(string: "https://tuist.dev/terms")!) { ExternalLinkLabel(title: "Terms of Service") }
-            Link(destination: URL(string: "https://tuist.dev/privacy")!) { ExternalLinkLabel(title: "Privacy Policy") }
-        }
-
-        Section {
-            Link(destination: URL(string: "mailto:contact@tuist.dev")!) { ExternalLinkLabel(title: "Get help") }
-        }
-
-        Section {
-            LabeledContent(
-                "App version",
-                value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-            )
-            PreviewUpdateRow(updater: updater)
-        }
+            Section {
+                Link(destination: URL(string: "mailto:contact@tuist.dev")!) { ExternalLinkLabel(title: "Get help") }
+            }
+        #endif
 
         #if os(macOS)
             // System Settings puts account actions in trailing push buttons.
             Section {
                 HStack {
+                    Button("Add Account…") { addingProfile = true }
                     Button("Delete Account…", role: .destructive) { confirmingDelete = true }
                     Spacer()
-                    Button("Sign Out") { Task { await PushNotifications.shared.signOut() } }
+                    Button("Sign Out") { Task { await PushNotifications.shared.signOut(profileID: profileID) } }
                 }
             }
         #else
             Section {
-                Button("Sign out") { Task { await PushNotifications.shared.signOut() } }
+                Button("Sign out") { Task { await PushNotifications.shared.signOut(profileID: profileID) } }
                     .frame(maxWidth: .infinity)
             }
 
@@ -641,15 +1049,174 @@ private struct ProfileView: View {
     }
 }
 
+/// The GitHub account Tuist checks this profile's repository access with.
+/// Visible data stays fresh: it reloads whenever a browser flow ends.
+private struct GitHubConnectionSection: View {
+    let client: AppClient
+    let account: AppProfile
+    @State private var login: String?
+    @State private var loaded = false
+    @State private var failed = false
+    @State private var reload = 0
+    @State private var confirmingDisconnect = false
+    @State private var disconnecting = false
+
+    var body: some View {
+        Section {
+            if failed {
+                LabeledContent("GitHub", value: String(localized: "Couldn't load"))
+                Button("Retry") { reload += 1 }
+            } else {
+                if let login {
+                    LabeledContent("GitHub", value: "@\(login)")
+                    Button("Disconnect GitHub", role: .destructive) { confirmingDisconnect = true }
+                        .disabled(disconnecting)
+                }
+                Button(login == nil ? "Connect GitHub" : "Connect Another GitHub Account") {
+                    Task { await client.signIn(server: account.server, provider: "github", profileID: account.id) }
+                }
+                .disabled(client.signingIn || !loaded)
+            }
+        } footer: {
+            Text("Threads check repository access as your GitHub account. Any GitHub account you control works, including one you sign in to another Tuist account with.")
+        }
+        .confirmationDialog(
+            "Disconnect @\(login ?? "")?",
+            isPresented: $confirmingDisconnect,
+            titleVisibility: .visible
+        ) {
+            Button("Disconnect GitHub", role: .destructive) { Task { await disconnect() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Threads lose access to repositories this GitHub account reaches until you connect it again.")
+        }
+        .task(id: LoadKey(signingIn: client.signingIn, reload: reload)) {
+            guard !client.signingIn else { return }
+            await load()
+        }
+    }
+
+    private struct LoadKey: Equatable {
+        let signingIn: Bool
+        let reload: Int
+    }
+
+    private func load() async {
+        do {
+            let data = try await client.call("github_connection", profileID: account.id)
+            login = (data["connected"] as? Bool == true) ? data["login"] as? String : nil
+            failed = false
+            loaded = true
+        } catch {
+            failed = true
+        }
+    }
+
+    private func disconnect() async {
+        disconnecting = true
+        defer { disconnecting = false }
+        do {
+            _ = try await client.call("disconnect_github", profileID: account.id)
+            login = nil
+        } catch {
+            client.error = error.localizedDescription
+        }
+    }
+}
+
+/// `/profile/github`, such as an agent's link for a missing GitHub identity, asks before the
+/// browser opens, so no link starts a sign-in by itself. Dismissing it returns to Profile.
+private struct ConnectGitHubPrompt: ViewModifier {
+    let client: AppClient
+
+    func body(content: Content) -> some View {
+        content.alert("Connect GitHub", isPresented: Binding(
+            get: { client.view.navigation.connect_github && client.view.active != nil },
+            set: { shown in
+                guard !shown, client.view.navigation.connect_github else { return }
+                Task { await client.perform("navigate", ["url": "/profile"]) }
+            }
+        )) {
+            Button("Connect GitHub") {
+                guard let active = client.view.active else { return }
+                Task { await client.signIn(server: active.server, provider: "github", profileID: active.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Threads check repository access as your GitHub account. Any GitHub account you control works, including one you sign in to another Tuist account with.")
+        }
+    }
+}
+
+/// Preferences for this app and device, independent of the selected workspace.
+struct AppPreferencesSections: View {
+    let client: AppClient
+    let updater: PreviewUpdater
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+
+    var body: some View {
+        Section {
+            ThemePicker()
+        } footer: {
+            Text("Tuist follows the system appearance. Other themes have their own.")
+        }
+        if client.view.active != nil, PushNotifications.environment != nil {
+            NotificationsSection(client: client)
+        }
+        Section {
+            // Previews share one version; the build number tells them apart.
+            LabeledContent("App version", value: "\(Self.version) (\(Self.build))")
+            PreviewUpdateRow(updater: updater)
+        }
+    }
+}
+
+/// Collections and Releases: what the person operates, apart from their Profile.
+private struct OpsView: View {
+    let client: AppClient
+
+    var body: some View {
+        Form {
+            Section {
+                NavigationLink {
+                    CollectionsView(client: client)
+                } label: {
+                    Label("Collections", systemImage: "rectangle.stack")
+                }
+                NavigationLink {
+                    ReleasesView(client: client)
+                } label: {
+                    Label("Releases", systemImage: "shippingbox")
+                }
+            }
+            .listRowBackground(Noora.backgroundTertiary)
+        }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
+        .scrollContentBackground(.hidden)
+        .background(Noora.backgroundPrimary)
+        .navigationTitle("Ops")
+    }
+}
+
 /// The shipping app's opt-in (`app/Sources/TuistNotifications/NotificationsView.swift`):
 /// notifications stay off until the person turns them on for the active profile.
 private struct NotificationsSection: View {
     let client: AppClient
     @Environment(\.openURL) private var openURL
-    private var push: PushNotifications { .shared }
+    private var push: PushNotifications {
+        .shared
+    }
 
     var body: some View {
         Section {
+            #if os(iOS)
+                if let account = client.view.active {
+                    LabeledContent("Account", value: account.email ?? account.handle ?? account.server)
+                }
+            #endif
             Toggle("Notifications on This Device", isOn: Binding(
                 get: { push.isEnabled },
                 set: { isOn in
@@ -672,7 +1239,9 @@ private struct NotificationsSection: View {
                     #else
                         let settings = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
                     #endif
-                    if let url = URL(string: settings) { openURL(url) }
+                    if let url = URL(string: settings) {
+                        openURL(url)
+                    }
                 }
             } footer: {
                 Text("Notifications are turned off for Luft in Settings.")

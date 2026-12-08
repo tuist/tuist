@@ -2,12 +2,13 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistProcess
-import TuistServer
 import TuistTestSupport
 @testable import TuistCargoCommand
 
+@Suite(.coverageAttribution)
 struct CargoCoverageTests {
     @Test(arguments: [
         (["test"], false),
@@ -34,32 +35,6 @@ struct CargoCoverageTests {
     ])
     func narrowed(arguments: [String], expected: Bool) {
         #expect(CargoCoverage.narrowed(arguments) == expected)
-    }
-
-    @Test func explainsThatDirtyRunsDontCountAndWhereToSeeTheRuns() throws {
-        let coverage = CommitCoverage(
-            gitCommitSHA: "abcdef1234567",
-            coverage: 0,
-            coveredLines: 0,
-            executableLines: 0,
-            schemes: [""],
-            partialSchemes: [""],
-            complete: true,
-            incomplete: true,
-            gapReasons: ["dirty_run_excluded"]
-        )
-
-        let message = CargoCoverage.dirtyRunsExcluded(
-            coverage, serverURL: try #require(URL(string: "https://tuist.dev")), fullHandle: "acme/app"
-        )
-
-        #expect(message.hasPrefix("Some runs came from a checkout with uncommitted changes and don't count"))
-        #expect(message.contains("keep the files the CI job writes out of it"))
-        #if os(macOS)
-            #expect(message.hasSuffix("See which runs count with `tuist coverage runs --commit abcdef1234567`."))
-        #else
-            #expect(message.hasSuffix("See which runs count at https://tuist.dev/acme/app/tests/coverage/commits/abcdef1234567."))
-        #endif
     }
 
     @Test func partialWhenAFailureStoppedTheRun() {
@@ -261,6 +236,12 @@ struct CargoCoverageTests {
             "cov_fixture::apply"
         ),
         (
+            // A closure in a closure: their empty names are `0` and `0`, not `00`.
+            "_RNCNCNvMNtCseUI5hNHE9vl_16tuist_cas_plugin8endpointNtB6_16ResolvedEndpoint5lists00B8_",
+            "<tuist_cas_plugin::endpoint::ResolvedEndpoint>::lists::{closure#0}::{closure#0}",
+            "<tuist_cas_plugin::endpoint::ResolvedEndpoint>::lists::{closure#0}::{closure#0}"
+        ),
+        (
             "_RNvNtNtCshnd9XvarvH6_11cov_fixture6shapes5testss_4area",
             "cov_fixture::shapes::tests::area",
             "cov_fixture::shapes::tests::area"
@@ -415,48 +396,25 @@ struct CargoCoverageTests {
         #expect(found.map(\.profiles.count) == [2, 1])
     }
 
-    @Test func completionLinksTheCommitsPageOnceCompleteAndTheListWhilePending() throws {
-        let serverURL = try #require(URL(string: "https://tuist.dev"))
-        let complete = CargoCoverage.completionMessage(
-            .complete(CommitCoverage(
-                gitCommitSHA: "abcdef1234567", coverage: 82.5, coveredLines: 33, executableLines: 40,
-                schemes: ["cargo test"], partialSchemes: [], complete: true
-            )),
-            commit: "abcdef1234567", fromCheckout: true, serverURL: serverURL, handle: "acme/app"
-        )
-        #expect(complete == """
-        Coverage of commit abcdef1 is complete: 82.5%.
-        See the commit's coverage at https://tuist.dev/acme/app/tests/coverage/commits/abcdef1234567
-        """)
+    @Test(.inTemporaryDirectory) func executablesAreTheFilesInTheProfileDirectory() throws {
+        let profile = URL(fileURLWithPath: try #require(FileSystem.temporaryTestDirectory).pathString)
+            .appendingPathComponent("target/debug")
+        func executable(_ path: String) throws {
+            let url = profile.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: url.path, contents: Data())
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        }
+        // Cargo 1.100's layout: the package's build directory is named like its binary.
+        try executable("build/foo/1111/out/cli-1111")
+        try executable("foo")
+        let packages = [CargoCoverage.Package(name: "foo", directory: "/workspace", testSources: [], executables: ["foo"])]
 
-        // The commit's own page is a 404 until one of its runs is processed, so the pending output links the list.
-        let pending = CargoCoverage.completionMessage(
-            .pending, commit: "abcdef1234567", fromCheckout: true, serverURL: serverURL, handle: "acme/app"
-        ).components(separatedBy: "\n")
-        #expect(pending.count == 3)
-        #expect(pending[0].hasPrefix("No run of commit abcdef1, the checkout's HEAD, has reported coverage yet."))
-        #expect(pending[1].contains("tuist cargo coverage-complete --commit <sha>"))
-        #expect(
-            pending[2] == "See the commits your runs reported coverage for at https://tuist.dev/acme/app/tests/coverage/commits"
+        let found = CargoCoverage.executables(
+            beside: [profile.appendingPathComponent("build/foo/1111/out/cli-1111").path], packages: packages
         )
 
-        let named = CargoCoverage.completionMessage(
-            .pending, commit: "0123abc", fromCheckout: false, serverURL: serverURL, handle: "acme/app"
-        )
-        #expect(named.hasPrefix("No run of commit 0123abc has reported coverage yet."))
-
-        // Off macOS the dirty-runs explanation names the commit's page itself, so it is linked once either way.
-        let dirty = CargoCoverage.completionMessage(
-            .complete(CommitCoverage(
-                gitCommitSHA: "abcdef1234567", coverage: 0, coveredLines: 0, executableLines: 0,
-                schemes: ["cargo test"], partialSchemes: ["cargo test"], complete: true, incomplete: true,
-                gapReasons: ["dirty_run_excluded"]
-            )),
-            commit: "abcdef1234567", fromCheckout: true, serverURL: serverURL, handle: "acme/app"
-        )
-        #expect(dirty.contains("Some runs came from a checkout with uncommitted changes and don't count"))
-        #expect(!dirty.contains("The figure is incomplete"))
-        #expect(dirty.components(separatedBy: "https://tuist.dev/acme/app/tests/coverage/commits/abcdef1234567").count == 2)
+        #expect(found == [profile.appendingPathComponent("foo").path])
     }
 
     @Test func storedDeflateBlocksSpanLargeInputs() throws {
@@ -513,10 +471,12 @@ struct CargoCoverageTests {
             serverURL: URL(string: "https://tuist.dev")!
         )
         let packages = [CargoCoverage.Package(
-            name: "cov-fixture", directory: directory.pathString, testSources: [root.appendingPathComponent("tests/api.rs").path]
+            name: "cov-fixture", directory: directory.pathString,
+            testSources: [root.appendingPathComponent("tests/api.rs").path, root.appendingPathComponent("tests/cli.rs").path],
+            executables: ["tool", "cov-fixture"]
         )]
 
-        // Plain `cargo test`: a binary's tests share its process, so each binary gets target evidence only.
+        // Plain `cargo test` without Tuist's test runner: a binary's tests share its process, so none gets evidence.
         let session = root.appendingPathComponent("session")
         let prepared = await CargoCoverage.prepare(
             invocation: CargoInvocation(["test"]), environment: environment, directory: directory, root: session,
@@ -530,7 +490,7 @@ struct CargoCoverageTests {
             reporting: reporting
         )) { result = $0 }
         let report = try #require(result?.report)
-        #expect(Set(report.binaries.values) == ["cov-fixture", "cov-fixture::bin/tool", "cov-fixture::api"])
+        #expect(Set(report.binaries.values) == ["cov-fixture", "cov-fixture::bin/tool", "cov-fixture::api", "cov-fixture::cli"])
         let collected = try #require(await coverage.collect(
             binaries: report.binaries,
             tests: [("cov-fixture::api", "", "grows"), ("cov-fixture::api", "", "applies"), ("cov-fixture", "tests", "adds")],
@@ -551,25 +511,15 @@ struct CargoCoverageTests {
         #expect(files["tests/api.rs"]?["is_test"] as? Bool == true)
         #expect(files["tests/common/mod.rs"]?["is_test"] as? Bool == true)
         #expect(files["src/shapes.rs"]?["targets"] as? [String] == ["cov-fixture"])
+        // A test ran the binary named like its package. Since Cargo 1.100 a walk up from the test binaries passes
+        // `target/debug/build/cov-fixture`, a directory, which `llvm-cov` can't read: only the file counts.
+        let main = try #require(files["src/main.rs"])
+        #expect(Dictionary(uniqueKeysWithValues: zip(main["line_numbers"] as! [Int], main["execution_counts"] as! [Int]))[2] == 1)
 
         let evidence = try #require(collected.evidence)
         #expect(evidence["status"] as? String == "collected")
-        let paths = evidence["paths"] as! [String]
-        let scopes = evidence["scopes"] as! [[String: Any]]
-        #expect(Set(scopes.map { $0["kind"] as! String }) == ["target"])
-        func lines(of module: String, kind: String = "target", name: String = "", in file: String) -> Set<Int>? {
-            guard let scope = scopes.first(where: {
-                $0["module"] as? String == module && $0["kind"] as? String == kind && $0["name"] as? String == name
-            }), let index = paths.firstIndex(of: file),
-            let position = (scope["files"] as! [Int]).firstIndex(of: index)
-            else { return nil }
-            let ranges = (scope["lines"] as! [[Int]])[position]
-            return Set(stride(from: 0, to: ranges.count, by: 2).flatMap { ranges[$0] ... ranges[$0 + 1] })
-        }
-        // Only the integration tests grow a square.
-        #expect(lines(of: "cov-fixture::api", in: "src/shapes.rs")?.contains(9) == true)
-        #expect(lines(of: "cov-fixture", in: "src/shapes.rs")?.contains(9) == false)
-        #expect(lines(of: "cov-fixture::bin/tool", in: "src/shapes.rs") == nil)
+        // A binary's tests share its process, so no test has evidence of its own and no scope is sent.
+        #expect((evidence["scopes"] as! [[String: Any]]).isEmpty)
         let overlapped = (evidence["overlapped_tests"] as? [[String: Any]] ?? []).map { $0["name"] as! String }
         #expect(Set(overlapped) == ["grows", "applies", "adds"])
 
@@ -600,7 +550,7 @@ struct CargoCoverageTests {
         )
         let inventory = try #require(run.inventory)
         let nextestCollected = try #require(await nextestCoverage.collect(
-            binaries: inventory.binaries, tests: [], packages: packages,
+            binaries: inventory.binaries, executables: inventory.executables, tests: [], packages: packages,
             workspaceRoot: directory.pathString, repositoryRoot: canonical, workingDirectory: directory.pathString,
             partial: false
         ))
@@ -622,8 +572,11 @@ struct CargoCoverageTests {
         #expect(testLines("applies", module: "cov-fixture::api", in: "src/lib.rs")?.contains(22) == true)
         #expect(testLines("classifies_negative", suite: "tests", module: "cov-fixture", in: "src/lib.rs")?.contains(13) == true)
         #expect(testLines("classifies_negative", suite: "tests", module: "cov-fixture", in: "src/lib.rs")?.contains(15) == false)
+        // The test runs the package's executable, whose code only that binary's coverage map holds.
+        #expect(testLines("runs_tool", module: "cov-fixture::cli", in: "src/bin/tool.rs")?.contains(2) == true)
+        #expect(testLines("runs_main", module: "cov-fixture::cli", in: "src/main.rs")?.contains(2) == true)
+        #expect(testLines("runs_main", module: "cov-fixture::cli", in: "src/bin/tool.rs") == nil)
         #expect(nextestEvidence["overlapped_tests"] == nil)
-        #expect(Set(nextestScopes.filter { $0["kind"] as? String == "target" }.map { $0["module"] as! String })
-            == ["cov-fixture", "cov-fixture::bin/tool", "cov-fixture::api"])
+        #expect(Set(nextestScopes.map { $0["kind"] as! String }) == ["test"])
     }
 }

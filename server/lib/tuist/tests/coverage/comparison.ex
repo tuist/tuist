@@ -28,6 +28,7 @@ defmodule Tuist.Tests.Coverage.Comparison do
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.History
+  alias Tuist.Tests.Coverage.Patch
   alias Tuist.Tests.CoverageCommit
 
   @doc """
@@ -44,9 +45,15 @@ defmodule Tuist.Tests.Coverage.Comparison do
     commits between them; nil when there is none;
   - `change`: the change in percentage points from `base`, nil without one;
   - `targets`: every target of the commit with its `coverage` and its
-    `change` from `base`, nil for a target the base didn't have;
+    `change` from `base`, nil for a target the base didn't have, and its
+    `patch` coverage, nil when the pull request changed none of its
+    executable lines;
   - `changed_files`: at most `:files` (10 by default) files whose coverage
-    changed most from `base` (`Commits.changed_files/5`).
+    changed most from `base` (`Commits.changed_files/5`);
+  - `patch`: the coverage of the lines the pull request changed, from
+    `requested_base_sha` (`Patch.compute/4` with the `:diff` function the
+    caller passes); nil without a base, a `:diff`, or when the diff can't be
+    read. It needs no complete figure at the base: only the diff starts there.
   """
   def compare(%Project{} = project, sha, opts \\ []) do
     case Commits.summary(project.id, sha) do
@@ -57,23 +64,24 @@ defmodule Tuist.Tests.Coverage.Comparison do
         head = History.with_coverage(summary)
 
         case Commits.status(summary) do
-          :complete -> complete(project, head, Keyword.get(opts, :files, 10))
+          :complete -> complete(project, head, Keyword.get(opts, :files, 10), Keyword.get(opts, :diff))
           status -> %{status: status, head: head}
         end
     end
   end
 
-  defp complete(project, head, files) do
+  defp complete(project, head, files, diff) do
     requested = base_sha(project, head)
     base = requested && nearest_complete(project.id, head.git_repository_id, requested)
 
-    [targets, base_targets, changed_files] =
+    [targets, base_targets, changed_files, patch] =
       Tuist.Tasks.parallel_tasks([
         fn -> Commits.targets(project.id, head.git_commit_sha) end,
         fn -> if base, do: Commits.targets(project.id, base.git_commit_sha), else: [] end,
         fn ->
           if base, do: Commits.changed_files(project.id, base.git_commit_sha, head.git_commit_sha, files), else: []
-        end
+        end,
+        fn -> if requested && diff, do: Patch.compute(project.id, head, requested, diff) end
       ])
 
     %{
@@ -83,8 +91,9 @@ defmodule Tuist.Tests.Coverage.Comparison do
       requested_base_measured: measured?(project, requested, base),
       base: base,
       change: base && Float.round(head.coverage - base.coverage, 1),
-      targets: target_changes(targets, base && Map.new(base_targets, &{&1.name, &1})),
-      changed_files: changed_files
+      targets: targets |> target_changes(base && Map.new(base_targets, &{&1.name, &1})) |> with_patch(patch),
+      changed_files: changed_files,
+      patch: patch
     }
   end
 
@@ -104,6 +113,15 @@ defmodule Tuist.Tests.Coverage.Comparison do
       target |> Map.put(:coverage, coverage) |> Map.put(:change, change)
     end)
   end
+
+  # Each module's patch coverage (`Patch.compute/4`'s `targets`), nil for a
+  # module the pull request changed no executable line of.
+  defp with_patch(targets, %{targets: patched}) do
+    by_name = Map.new(patched, &{&1.name, &1})
+    Enum.map(targets, &Map.put(&1, :patch, Map.get(by_name, &1.name)))
+  end
+
+  defp with_patch(targets, _patch), do: Enum.map(targets, &Map.put(&1, :patch, nil))
 
   defp measured?(_project, nil, _base), do: false
   defp measured?(_project, sha, %{git_commit_sha: sha}), do: true

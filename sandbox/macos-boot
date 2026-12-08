@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The [sandbox.macos] boot in tuist.toml: Tuist runs it on each of this
+# repository's Macs, as the person using the Mac, before their first command
+# after a cold boot (at most two minutes; its output shows before that
+# command's). The snapshot already holds the toolchain, so this only makes
+# sure the mise tools the checkout pins are trusted and installed, which is a
+# no-op unless mise.toml moved past the snapshot, and reports what the Mac has.
+# See https://docs.tuist.dev/en/guides/features/sandboxes#ready-macs
+set -euo pipefail
+mise trust --quiet mise.toml
+MISE_YES=1 mise install --quiet
+echo "Ready: $(xcodebuild -version | head -1), tuist $(mise exec -- tuist version), checkout $(git rev-parse --short HEAD 2> /dev/null || echo unknown)"

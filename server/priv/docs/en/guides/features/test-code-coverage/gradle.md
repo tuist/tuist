@@ -39,6 +39,10 @@ Test tasks with coverage on and off have separate build cache entries (see [Perf
 
 With coverage on, the plugin applies Gradle's `jacoco` plugin to every JVM project. JaCoCo's agent comes from your project's repositories, as it would if you applied the plugin yourself. A project that already configures JaCoCo keeps its settings, and its own reports keep working.
 
+The plugin only reports coverage of your repository's code, so it limits JaCoCo to it: unless a test task sets JaCoCo's `includes` itself, the agent instruments only the packages of the classes your repository compiles. In a package a dependency also has classes in, such as a test stand-in for `android.util.Log`, it instruments only your repository's classes of that package. Dependencies, the Android framework and your test frameworks run uninstrumented, which keeps JaCoCo's data, and the build cache entries of test tasks, small.
+
+When a run's coverage is partial, the plugin logs a warning that says why, such as the projects whose tests the build didn't run. Projects without unit tests, like a JVM library whose `test` task has no test sources or an Android library with only instrumented tests, are never counted as left out.
+
 ### Android projects {#android-projects}
 
 The plugin measures the local unit tests of Android projects, such as `testDebugUnitTest`. Instrumented tests that run on a device or emulator aren't measured.
@@ -60,6 +64,27 @@ The block applies only when coverage is on, because that is when the plugin appl
 
 Android unit tests run on JUnit 4 by default, which records coverage but not [which code each test ran](#per-test-evidence). To record it, run them on the JUnit Platform through JUnit Vintage.
 
+### Coverage paths {#coverage-paths}
+
+By default, Tuist measures every file of your repository that your tests run. When the repository holds other projects too, as a monorepo does, limit coverage and <.localized_link href="/guides/features/selective-testing/gradle#monorepos">coverage-based test selection</.localized_link> to the files that belong to your build with `paths`:
+
+```kotlin
+tuist {
+    coverage {
+        enabled = true
+        paths.addAll(listOf("**", "../shared/**", "!app/src/main/java/com/example/generated/**"))
+    }
+}
+```
+
+- **Patterns.** Globs relative to the directory of your `settings.gradle.kts`, the root project's, so `**` is the whole build and `../shared/**` reaches a sibling directory. `*` and `?` stay within a directory, and `**` matches any number of directories. These are the same rules, relative to the same directory, as selective testing's `trackedFiles`.
+- **Exclusions.** A pattern starting with `!` leaves out the files it matches, and wins over the other patterns. A list with only exclusions keeps everything else.
+- **Included builds and outside projects.** When `paths` has at least one pattern that isn't an exclusion, the directories of your included builds (`includeBuild`) and of projects whose directory is outside the root project's (`project(":shared").projectDir = file("../shared")`) are added for you, when they're inside the repository. Your tests run their code, and `**` can't reach them.
+
+Files outside `paths` are never stored, so they don't appear in any figure, on the file list or in the per-test record that selection reads. Selection drops a changed file outside `paths` before it checks tracked files, so Tuist's default tracked files only match inside your paths (see <.localized_link href="/guides/features/selective-testing/gradle#monorepos">Monorepos</.localized_link>). When you leave `paths` out, nothing is filtered.
+
+Changing `paths` doesn't make a commit incomplete or force a full run. Files you add start counting from the next run that measures them.
+
 ### Sharded runs {#sharded-runs}
 
 When you <.localized_link href="/guides/features/test-sharding/gradle">shard your tests</.localized_link>, every shard that runs with coverage on reports the coverage of the tests it ran, and Tuist merges the shards of a run into one figure. A shard runs part of the suite on purpose, so it doesn't make the commit's coverage incomplete.
@@ -74,7 +99,7 @@ A commit's coverage often comes from several jobs, such as one per shard. Tuist 
 
 When a single job runs all of a commit's tests, run the task as a step after the tests instead, including when tests fail: a run with failing tests still reported its coverage.
 
-The task reads the commit from the checkout's `HEAD`, the commit your tests ran on; pass `-Ptuist.coverage.commit=<sha>` to name another one. Until a commit is complete, its coverage shows as **In progress** and stays out of its branch's trend.
+The task reads the commit from the checkout's `HEAD`, the commit your tests ran on; pass `-Ptuist.coverage.commit=<sha>` to name another one. It prints the commit's coverage as the dashboard shows it, and says when that figure is partial, so the actual coverage may be higher. Until a commit is complete, its coverage shows as **In progress** and stays out of its branch's trend.
 
 ## How it works {#how-it-works}
 
@@ -91,15 +116,33 @@ For tests that run on the JUnit Platform (JUnit 5, or JUnit 4 through JUnit Vint
 
 This works when each test JVM runs one test at a time, which is how Gradle runs tests unless you turn on JUnit's parallel execution. Running test classes in several JVMs with `maxParallelForks` is fine. Tests that run at the same time in one JVM still count in the coverage, but not one by one.
 
+### Tests that run Gradle builds {#testkit}
+
+Tests that run builds with Gradle TestKit's `GradleRunner`, as Gradle plugins test themselves, run the code under test in a separate Gradle daemon. With Gradle 9.7 or later, the plugin gives those daemons the JaCoCo agent too, so the code a test's builds run, including your plugin's classes from `withPluginClasspath()`, counts as that test's coverage. Nothing needs to be added to your tests.
+
+- **Gradle version.** TestKit builds run the Gradle that runs your tests unless a test picks another with `withGradleVersion`. Before 9.7, Gradle fails a TestKit build that has a Java agent and uses the configuration cache, so the plugin leaves TestKit builds out when the build that runs your tests uses an older Gradle. A test that picks a version older than 9.7 and passes `--configuration-cache` fails with the agent, so leave its test task out (see below).
+- **Daemon JVM arguments.** The plugin passes the agent through the test JVM's `org.gradle.jvmargs`, which Gradle reads instead of the one a TestKit build's own `gradle.properties` sets. So when your tests set `org.gradle.jvmargs` for their builds, the plugin leaves those builds without the agent, and logs a warning with the arguments it found. To record them, set those arguments on the test task instead, and the agent is added to them:
+
+  ```kotlin
+  tasks.withType<Test>().configureEach {
+      systemProperty("org.gradle.jvmargs", "-Xmx1g")
+  }
+  ```
+
+- **Memory.** Gradle normally reuses its TestKit daemons across test JVMs. With the agent, each test JVM starts daemons of its own, so `maxParallelForks` multiplies the daemons your tests keep running.
+- **Leaving TestKit builds out.** Turn it off for every test task with `coverage { testKit = false }` in `settings.gradle.kts`, or for one test task with `systemProperty("tuist.coverage.testkit", "false")`. The tests' own code still counts, but not what their builds run. With <.localized_link href="/guides/features/selective-testing/gradle">coverage-based test selection</.localized_link>, list your plugin's sources in `trackedFiles` then, so a change to them runs every test.
+
 ### The build cache {#build-cache}
 
-A test task Gradle restores from the build cache, or that is up to date, runs no tests. Its coverage is still uploaded: JaCoCo's data is one of the task's outputs, recorded by the run that executed its tests on the same inputs.
+A test task Gradle restores from the build cache, or that is up to date, runs no tests, so its tests are left out of the run as if you had excluded the task with `-x`, and the run's coverage is partial. The JaCoCo data restored with the task isn't measured. Instead, the project's coverage is filled in from earlier runs as long as the code its tests ran is unchanged (see [Skipped tests](#skipped-tests)). A build whose test tasks were all restored still reports to Tuist, as a partial run that measured nothing.
 
 ### Skipped tests {#skipped-tests}
 
 When a run leaves tests out, Tuist fills in what they covered from an earlier run, as long as the code they ran is unchanged. When it can't, the commit's coverage is **Incomplete**. What a run leaves out:
 
 - **A project's test task excluded** with `-x :app:test`. Its tests are carried forward from the last run of them whose code is unchanged.
+- **A test task restored from the build cache, or up to date** (see [The build cache](#build-cache)). Its tests are carried forward like those of an excluded test task.
+- **Tests that <.localized_link href="/guides/features/selective-testing/gradle">coverage-based test selection</.localized_link> skips**, whether a project's whole test task or single tests. They're carried forward the same way.
 - **Some projects' tests** with `./gradlew :core:test`, or **some tests** with `--tests`. The run covers only what you asked for, so the commit is incomplete unless another run of the commit ran everything.
 - **A test task that stopped at its first failure** (`failFast`).
 

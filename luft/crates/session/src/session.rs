@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tuist_credentials::{Credentials, CredentialsStore, Directories, RefreshLock};
+use tuist_credentials::{
+    Credentials, CredentialsStore, Directories, RefreshLock, StoreError, atomic_write_private,
+};
 use tuist_jwt::Claims;
 use tuist_oauth::{
     LUFT_CLIENT_ID, LoopbackCallback, OAuthClient, Pkce, Provider, RefreshGrant, Tokens,
@@ -103,6 +106,52 @@ impl<S: AuthorizationServer> Session<S> {
         &self.server
     }
 
+    /// The desktop workspace last visited by this person on this exact server.
+    /// Membership must be checked before using the saved organization.
+    pub fn selected_organization(&self) -> Result<Option<String>, Error> {
+        let Status::SignedIn(account) = self.status()? else {
+            return Err(Error::SignedOut);
+        };
+        let path = self.state_directory.join("workspace-organizations.json");
+        let _lock = RefreshLock::acquire(&path.with_extension("lock"))?;
+        let selections = self.organization_selections()?;
+        Ok(selections
+            .get(self.server.as_str())
+            .and_then(|people| people.get(&account.id))
+            .cloned())
+    }
+
+    /// Saves Personal as absence, without changing another account's preference.
+    pub fn select_organization(&self, organization: Option<&str>) -> Result<(), Error> {
+        let Status::SignedIn(account) = self.status()? else {
+            return Err(Error::SignedOut);
+        };
+        let path = self.state_directory.join("workspace-organizations.json");
+        let _lock = RefreshLock::acquire(&path.with_extension("lock"))?;
+        let mut selections = self.organization_selections()?;
+        let people = selections.entry(self.server.to_string()).or_default();
+        if let Some(organization) = organization {
+            people.insert(account.id, organization.to_owned());
+        } else {
+            people.remove(&account.id);
+        }
+        let bytes = serde_json::to_vec(&selections).expect("string maps serialize");
+        atomic_write_private(&path, &bytes).map_err(StoreError::Io)?;
+        Ok(())
+    }
+
+    fn organization_selections(&self) -> Result<BTreeMap<String, BTreeMap<String, String>>, Error> {
+        let path = self.state_directory.join("workspace-organizations.json");
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(BTreeMap::new());
+            }
+            Err(error) => return Err(StoreError::Io(error).into()),
+        };
+        serde_json::from_slice(&bytes).map_err(|_| StoreError::Corrupt(path).into())
+    }
+
     /// Reads who is signed in without refreshing or contacting the server.
     pub fn status(&self) -> Result<Status, Error> {
         let _locks = self.credential_locks()?;
@@ -190,6 +239,68 @@ impl<S: AuthorizationServer> Session<S> {
         account(&credentials)?;
         check_cancelled(cancelled)?;
         Ok(credentials)
+    }
+
+    /// Prepares connecting a GitHub account to this session's person, listening
+    /// on a loopback port. Unlike a sign-in it never changes the session: Tuist
+    /// keeps the connection apart from sign-in identities, so the GitHub account
+    /// may be one another Tuist account signs in with. Open
+    /// [`PendingSignIn::url`], then call [`Session::complete_github_connection`].
+    pub fn begin_github_connection(&self) -> Result<PendingSignIn, Error> {
+        let access = self.access_token()?;
+        let callback = LoopbackCallback::bind()?;
+        let redirect_uri = callback.redirect_uri();
+        let pkce = Pkce::generate();
+        let url = self.authorization.start_github_connection(
+            &self.server,
+            &access,
+            &pkce.challenge,
+            &redirect_uri,
+            &pkce.state,
+        )?;
+        Ok(PendingSignIn {
+            callback,
+            redirect_uri,
+            client_id: String::new(),
+            pkce,
+            url,
+        })
+    }
+
+    /// Waits for the browser, then saves the connection. Returns the GitHub login.
+    pub fn complete_github_connection(
+        &self,
+        pending: PendingSignIn,
+        cancelled: &AtomicBool,
+    ) -> Result<String, Error> {
+        let code = pending
+            .callback
+            .wait(&pending.pkce.state, cancelled, SIGN_IN_TIMEOUT)?;
+        check_cancelled(cancelled)?;
+        let access = self.access_token()?;
+        Ok(self.authorization.finish_github_connection(
+            &self.server,
+            &access,
+            &code,
+            &pending.pkce.verifier,
+        )?)
+    }
+
+    /// The GitHub login connected to this session's person, if any.
+    pub fn github_connection(&self) -> Result<Option<String>, Error> {
+        let access = self.access_token()?;
+        Ok(self
+            .authorization
+            .github_connection(&self.server, &access, false)?)
+    }
+
+    /// Disconnects the person's GitHub account. Other Tuist accounts connected
+    /// to the same GitHub account, and this session, stay as they were.
+    pub fn disconnect_github(&self) -> Result<(), Error> {
+        let access = self.access_token()?;
+        self.authorization
+            .github_connection(&self.server, &access, true)?;
+        Ok(())
     }
 
     /// Removes the credentials for this server, including legacy aliases.
@@ -517,6 +628,49 @@ mod tests {
             oauth_client_id: Some(LUFT_CLIENT_ID.into()),
             rejected: None,
         }
+    }
+
+    #[test]
+    fn workspace_selection_survives_restart_and_is_scoped_to_person_and_server() {
+        let original = luft_credentials(3600);
+        let f = fixture("workspace-selection", original.clone());
+        assert_eq!(f.session.selected_organization().unwrap(), None);
+        f.session.select_organization(Some("tuist")).unwrap();
+        let root = f.session.state_directory.parent().unwrap();
+        let directories = Directories {
+            config: root.join("config"),
+            state: root.join("state"),
+            data: root.join("data"),
+        };
+        let restarted = Session::new(f.server.clone(), &directories, FakeServer::default());
+        assert_eq!(
+            restarted.selected_organization().unwrap().as_deref(),
+            Some("tuist")
+        );
+        let other = Url::parse("https://another.test/").unwrap();
+        f.store.store(&other, &original).unwrap();
+        let elsewhere = Session::new(other, &directories, FakeServer::default());
+        assert_eq!(elsewhere.selected_organization().unwrap(), None);
+        elsewhere.select_organization(Some("another-org")).unwrap();
+        let payload = serde_json::json!({"exp":now()+3600, "iss":"luft", "sub":"another-person", "type":"account"});
+        let person = Credentials {
+            access_token: format!("e30.{}.", URL_SAFE_NO_PAD.encode(payload.to_string())),
+            ..original.clone()
+        };
+        f.store.store(&f.server, &person).unwrap();
+        assert_eq!(restarted.selected_organization().unwrap(), None);
+        restarted.select_organization(Some("private-org")).unwrap();
+        f.store.store(&f.server, &original).unwrap();
+        assert_eq!(
+            restarted.selected_organization().unwrap().as_deref(),
+            Some("tuist")
+        );
+        restarted.select_organization(None).unwrap();
+        assert_eq!(f.session.selected_organization().unwrap(), None);
+        assert_eq!(
+            elsewhere.selected_organization().unwrap().as_deref(),
+            Some("another-org")
+        );
     }
 
     #[test]

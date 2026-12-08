@@ -1,8 +1,9 @@
 # macos-log-shipper
 
 `tuist-log-shipper` — the host-side log agent installed on every Mac mini in
-the macOS fleets. It tails `/var/log/tart-kubelet.log` and pushes new lines to
-a Loki-compatible endpoint over the tailnet.
+the macOS fleets. It tails `/var/log/tart-kubelet.log` (and, on hosts with
+orb host SSH, `/var/log/tuist-host-auth.log` as `tuist-macos-host-auth`) and
+pushes new lines to a Loki-compatible endpoint over the tailnet.
 
 Installed by [`infra/macos-host-bootstrap`](../macos-host-bootstrap)
 (`installLogShipper` / `renderLogShipperScript`) as the launchd daemon

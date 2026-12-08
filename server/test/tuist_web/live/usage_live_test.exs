@@ -17,6 +17,8 @@ defmodule TuistWeb.UsageLiveTest do
   alias Tuist.Runners.CacheVolumes.Volume
   alias Tuist.Runners.Prepaid
   alias Tuist.Runners.Trials
+  alias Tuist.Sandboxes.Pricing, as: SandboxPricing
+  alias Tuist.Sandboxes.SandboxEvent
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.UsageLive
@@ -81,6 +83,23 @@ defmodule TuistWeb.UsageLiveTest do
         }
       ]
     }
+  end
+
+  defp stub_sandbox_billed(cents) do
+    stub(FeatureFlags, :sandboxes_enabled?, fn _account -> true end)
+
+    stub(SandboxPricing, :period_breakdown, fn _account, _period ->
+      %{
+        period_start: ~D[2026-08-24],
+        period_end: ~D[2026-09-24],
+        used?: false,
+        platforms: [%{platform: :macos, minutes: 80, gross: Money.new(cents, :USD), billed: Money.new(cents, :USD)}],
+        gross: Money.new(cents, :USD),
+        billed: Money.new(cents, :USD),
+        days: [],
+        projected_days: []
+      }
+    end)
   end
 
   defp billed_breakdown do
@@ -583,6 +602,7 @@ defmodule TuistWeb.UsageLiveTest do
       stub(Prepaid, :balance, fn _account -> %{available: Money.new(22_500, :USD)} end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
 
       assert has_element?(lv, "#widget-runner-billed", "0.00")
       refute has_element?(lv, "#widget-runner-billed", "67.50")
@@ -593,8 +613,28 @@ defmodule TuistWeb.UsageLiveTest do
       stub(Prepaid, :balance, fn _account -> %{available: Money.new(2_000, :USD)} end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
 
       assert has_element?(lv, "#widget-runner-billed", "47.50")
+    end
+
+    test "spends what runners leave of the credit on sandbox usage", %{conn: conn, account: account} do
+      # Sandboxes report on the runner meters, so a grant draws down on
+      # them as well. The receipt used to net the balance against runner
+      # charges alone and promised a credit for sandbox minutes it never
+      # mentioned.
+      stub_sandbox_billed(400)
+
+      # 67.50$ of runner usage and 4.00$ of sandbox usage against 70.00$.
+      stub(Prepaid, :balance, fn _account -> %{available: Money.new(7_000, :USD)} end)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
+
+      assert has_element?(lv, "#widget-runner-billed", "0.00")
+      assert has_element?(lv, "#widget-sandbox-billed", "1.50")
+      assert has_element?(lv, "[data-kind='prepaid'] [data-kind=credit]", "70.00")
+      assert has_element?(lv, "[data-kind='prepaid'] [data-kind=total]", "1.50")
     end
 
     test "shows the usage charge itself for an account with no credit", %{conn: conn, account: account} do
@@ -660,6 +700,7 @@ defmodule TuistWeb.UsageLiveTest do
       stub(Prepaid, :balance, fn _account -> %{available: Money.new(22_500, :USD)} end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
 
       assert has_element?(lv, "#widget-runner-billed", "0.00")
       assert has_element?(lv, "[data-kind='prepaid']")
@@ -724,63 +765,91 @@ defmodule TuistWeb.UsageLiveTest do
   end
 
   describe "sandbox usage" do
-    test "adds up the vCPU-hours sandboxes ran in the period", %{conn: conn, account: account} do
-      stub(DateTime, :utc_now, fn -> ~U[2026-01-17 12:00:00.000000Z] end)
-      sandbox_id = Ecto.UUID.generate()
-
-      # Two hours on 4 vCPUs in the period, and an hour before it that
-      # counts towards the previous one.
-      Tuist.Sandboxes.SandboxEvent.Buffer.insert_all(
-        for {event, at} <- [
-              {"started", ~N[2025-12-31 23:00:00.000000]},
-              {"paused", ~N[2026-01-01 00:00:00.000000]},
-              {"started", ~N[2026-01-17 08:00:00.000000]},
-              {"paused", ~N[2026-01-17 10:00:00.000000]}
-            ] do
-          %{
-            id: UUIDv7.generate(),
-            account_id: account.id,
-            sandbox_id: sandbox_id,
-            event: event,
-            source: "amp",
-            vcpus: 4,
-            memory_mb: 8192,
-            workspace_gb: 10,
-            boot_source: "",
-            duration_ms: 0,
-            guaranteed_cpu_milli: 0,
-            error_message: "",
-            node_name: "",
-            template: "",
-            inserted_at: at
-          }
-        end
-      )
+    test "keeps the prepaid receipt when only sandboxes ran", %{conn: conn, account: account} do
+      # The receipt sat beside the runner chart, which an account with no
+      # runner usage does not get, so a credit paying for its sandboxes
+      # was nowhere on the page.
+      stub_sandbox_billed(400)
+      stub(Prepaid, :balance, fn _account -> %{available: Money.new(1_000, :USD)} end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
       render_async(lv, @render_async_timeout)
 
-      assert has_element?(lv, "#widget-sandbox-vcpu-hours", "8.0")
-      # 8 vCPU-hours at $0.048 ($0.38) and 16 GiB-hours at $0.006 ($0.10),
-      # none of it billed during early access.
-      assert has_element?(lv, "#widget-sandbox-gross", "0.48")
+      assert has_element?(lv, "[data-part='runner-usage-empty']")
       assert has_element?(lv, "#widget-sandbox-billed", "0.00")
+      assert has_element?(lv, "[data-kind='prepaid'] [data-kind=credit]", "4.00")
+    end
+
+    test "prices Macs by the minute and Linux sandboxes by CPU and memory", %{conn: conn, account: account} do
+      stub(DateTime, :utc_now, fn -> ~U[2026-01-17 12:00:00.000000Z] end)
+      stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-01-10 00:00:00Z] end)
+
+      event = fn sandbox_id, platform, {vcpus, memory_mb}, event, at ->
+        %{
+          id: UUIDv7.generate(),
+          account_id: account.id,
+          sandbox_id: sandbox_id,
+          event: event,
+          source: "amp",
+          vcpus: vcpus,
+          memory_mb: memory_mb,
+          workspace_gb: 10,
+          boot_source: "",
+          duration_ms: 0,
+          wait_ms: 0,
+          guaranteed_cpu_milli: vcpus * 1000,
+          error_message: "",
+          node_name: "",
+          template: "",
+          platform: platform,
+          inserted_at: at
+        }
+      end
+
+      mac = Ecto.UUID.generate()
+      linux = Ecto.UUID.generate()
+
+      SandboxEvent.Buffer.insert_all([
+        # Two hours of a Mac before billing started, three after: 180 minutes
+        # spend the 100 free ones and bill 80 at $0.05.
+        event.(mac, "darwin", {8, 8192}, "started", ~N[2026-01-05 08:00:00.000000]),
+        event.(mac, "darwin", {8, 8192}, "paused", ~N[2026-01-05 10:00:00.000000]),
+        event.(mac, "darwin", {8, 8192}, "started", ~N[2026-01-12 08:00:00.000000]),
+        event.(mac, "darwin", {8, 8192}, "paused", ~N[2026-01-12 11:00:00.000000]),
+        # Two hours on 4 vCPUs and 8 GiB: 8 vCPU-hours ($0.38) and 16
+        # GiB-hours ($0.10), well inside the free Linux minutes.
+        event.(linux, "linux", {4, 8192}, "started", ~N[2026-01-17 08:00:00.000000]),
+        event.(linux, "linux", {4, 8192}, "paused", ~N[2026-01-17 10:00:00.000000])
+      ])
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
+
+      assert has_element?(lv, "#widget-sandbox-macos-minutes", "300")
+      assert has_element?(lv, "#widget-sandbox-gross", "15.48")
+      assert has_element?(lv, "#widget-sandbox-billed", "4.00")
       assert has_element?(lv, "#sandbox-spend-chart")
+
+      macos = ~s([data-kind="sandboxes-macos"])
+      assert has_element?(lv, macos, "$0.05 per minute, any shape")
+      assert has_element?(lv, "#{macos} [data-part=line]", "300 minutes run")
+      assert has_element?(lv, "#{macos} [data-kind=credit]", "Covered during early access")
+      assert has_element?(lv, "#{macos} [data-kind=credit]", "6.00")
+      assert has_element?(lv, "#{macos} [data-kind=credit]", "Free runner minutes")
+      assert has_element?(lv, "#{macos} [data-kind=credit]", "5.00")
+      assert has_element?(lv, "#{macos} [data-kind=total]", "4.00")
+
+      linux = ~s([data-kind="sandboxes-linux"])
 
       assert has_element?(
                lv,
-               ~s([data-kind="sandboxes"] [data-kind="memory"]),
+               "#{linux} [data-kind=memory]",
                "16 GiB-hours of memory at $0.006 per GiB-hour"
              )
 
-      assert has_element?(lv, ~s([data-kind="sandboxes"] [data-kind="memory"]), "0.10")
-      assert has_element?(lv, ~s([data-kind="sandboxes"] [data-kind="credit"]), "0.48")
-      # 16.5 of January's 31 days have passed: 8 × 31 / 16.5 rounds down to 15.
-      assert has_element?(
-               lv,
-               ~s([data-kind="sandboxes"] [data-part="footnote"]),
-               "On track for about 15 vCPU-hours this period. Last period came to 4.0."
-             )
+      assert has_element?(lv, "#{linux} [data-kind=memory]", "0.10")
+      refute has_element?(lv, "#{linux} [data-kind=credit]", "Covered during early access")
+      assert has_element?(lv, "#{linux} [data-kind=total]", "0.00")
     end
 
     test "is hidden while the account has no sandboxes", %{conn: conn, account: account} do

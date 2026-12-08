@@ -1,0 +1,62 @@
+name: Announce Runner Image Bases
+
+on:
+  # Callers grant `id-token: write`: the job signs in with GitHub OIDC as
+  # github-actions:workflow:runner-image-base-announce.yml, bound to
+  # tuist-ci-runner-base-announcer in infra/k8s/mgmt/ci-deployers.yaml.
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  announce:
+    if: github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
+    # GitHub-hosted on purpose: our runner fleet also runs customer jobs,
+    # whose host could ask for this job's OIDC token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [canary, production]
+    environment: server-k8s-${{ matrix.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    # Every invocation resolves all base tags after taking this lock, so
+    # collapsed pending calls cannot lose another profile's publication.
+    concurrency:
+      group: runner-image-base-announce-${{ matrix.environment }}
+      cancel-in-progress: false
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl jq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ matrix.environment }}
+      - name: Announce published bases without waiting for runner overlays
+        run: |
+          set -euo pipefail
+          namespace="$(kubectl get runnerpools.tuist.dev -A -l tuist.dev/runner-image-variant \
+            -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' | awk 'NR == 1')"
+          [ -n "$namespace" ] || exit 0
+          bases='{}'
+          for profile in $(jq -r '.[]' infra/runner-image/profiles.json); do
+            if digest="$(.github/scripts/ghcr-manifest-digest.sh tuist/tuist-runner "base-${profile//./-}")"; then
+              bases="$(jq -c --arg key "$profile.stacked" --arg image "ghcr.io/tuist/tuist-runner@$digest" \
+                '. + {($key): $image}' <<< "$bases")"
+            else
+              echo "::warning::No published base for $profile yet; keeping its previous announcement"
+            fi
+          done
+          bash .github/scripts/runner-image-base-announce.sh "$namespace" "$bases"

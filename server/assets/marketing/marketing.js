@@ -5,6 +5,8 @@ import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/tuist";
 import { Hooks } from "./js/hooks.js";
 import { initAnalytics } from "../shared/js/analytics.js";
+import { initCampaignLinks } from "../shared/js/campaign-links.mjs";
+import { initPageviews } from "../shared/js/pageviews.mjs";
 import { registerWebMCPTools } from "../shared/js/webmcp.mjs";
 import languageDropdown from "../shared/js/hooks/language-dropdown.js";
 import { mountStaticHooks } from "./js/lib/static-hooks.js";
@@ -82,6 +84,15 @@ const hooks = {
   PlaceCursorAtEnd: lazyHook(() =>
     import("noora/hooks/hooks.js").then(({ PlaceCursorAtEnd }) => ({ default: PlaceCursorAtEnd })),
   ),
+  NooraFilterNumber: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterNumber }) => ({ default: NooraFilterNumber })),
+  ),
+  NooraFilterChip: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterChip }) => ({ default: NooraFilterChip })),
+  ),
+  NooraFilterValueForm: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterValueForm }) => ({ default: NooraFilterValueForm })),
+  ),
   BuildTimeline: lazyHook(() => import("../app/js/BuildTimeline.js")),
   ...colocatedHooks,
 };
@@ -107,6 +118,8 @@ mountStaticHooks(hooks, liveSocket);
 
 // Faro page views, including the ones LiveView navigation produces.
 initAnalytics();
+initCampaignLinks();
+if (globalThis.analytics?.pageviews) initPageviews();
 
 registerWebMCPTools();
 

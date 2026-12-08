@@ -1,6 +1,7 @@
 package macosandbox
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // tartContentDigestAnnotation is the manifest layer annotation through which
@@ -28,7 +30,10 @@ const tartContentDigestAnnotation = "org.cirruslabs.tart.disk-file-content-diges
 // a rack image mirror's name instead of the upstream's: a mirror serves the
 // same manifest under the same repository, and the record's name in the
 // sandbox store is always the upstream's, the one sandboxes clone.
-func seedImage(ciStore, store, image string) error {
+func seedImage(ctx context.Context, ciStore, store, image string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	host, reference, ok := strings.Cut(image, "/")
 	if !ok {
 		return fmt.Errorf("image %s names no repository", image)
@@ -63,8 +68,25 @@ func seedImage(ciStore, store, image string) error {
 			return err
 		}
 		defer lock.Close()
-		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-			return err
+		// CI may hold this lock during a long clone. Control replacement and
+		// shutdown must be able to join a cancelled preparation without waiting
+		// for that unrelated operation to finish.
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, syscall.EWOULDBLOCK) {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
 		}
 		defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	}
@@ -73,25 +95,34 @@ func seedImage(ciStore, store, image string) error {
 	// a record whose disk files it lacks. Each file and the record appear
 	// under their final names by rename, the way Tart installs them.
 	for _, hex := range contents {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		target := filepath.Join(store, "cache", "content", "sha256", hex)
 		if _, err := os.Stat(target); err == nil {
 			continue
 		}
-		if err := install(filepath.Join(ciStore, "cache", "content", "sha256", hex), target); err != nil {
+		if err := install(ctx, filepath.Join(ciStore, "cache", "content", "sha256", hex), target); err != nil {
 			return err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	target := filepath.Join(store, "cache", "OCIs", tartHost(host), repository, digest)
 	// A record already there is one Tart does not list, so it is incomplete.
 	if err := os.RemoveAll(target); err != nil {
 		return err
 	}
-	return install(source, target)
+	return install(ctx, source, target)
 }
 
 // install clones source, a file or a whole directory, into target through a
 // hidden name beside it.
-func install(source, target string) error {
+func install(ctx context.Context, source, target string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 		return err
 	}
@@ -99,14 +130,14 @@ func install(source, target string) error {
 	if err := os.RemoveAll(staging); err != nil {
 		return err
 	}
+	defer os.RemoveAll(staging)
 	if err := cloneFile(source, staging); err != nil {
 		return fmt.Errorf("clone %s: %w", source, err)
 	}
-	if err := os.Rename(staging, target); err != nil {
-		_ = os.RemoveAll(staging)
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return nil
+	return os.Rename(staging, target)
 }
 
 // recordContents returns the content-store files a cached OCI record's disk

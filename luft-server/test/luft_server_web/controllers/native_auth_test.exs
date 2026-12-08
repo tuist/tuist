@@ -64,7 +64,9 @@ defmodule LuftServerWeb.NativeAuthTest do
     refute Map.has_key?(callback.resp_cookies, "luft_session")
     params = exchange_params(callback)
     assert {:ok, credentials} = NativeAuth.exchange(params)
-    assert credentials.expires_in in 3599..3600
+    # Capped by the upstream session's remaining seconds, which a slow runner
+    # spends between sign-in and exchange.
+    assert credentials.expires_in in 3540..3600
     assert {:error, :invalid_grant} = NativeAuth.exchange(params)
     assert session = NativeAuth.resolve_bearer(credentials.access_token)
     assert session.user_sub == "42"
@@ -400,7 +402,9 @@ defmodule LuftServerWeb.NativeAuthTest do
 
         # Check the listener first: a late rejection after fetching is not safe.
         :gen_tcp.close(listener)
-        assert {:error, :closed} = Task.await(server)
+        # `:einval` when the listener closed before the task reached `accept`.
+        assert {:error, reason} = Task.await(server)
+        assert reason in [:closed, :einval]
         assert json_response(response, 400)["error"] == "invalid_request"
 
         for route <- ["authorize", "apple", "google", "github"] do

@@ -3,9 +3,10 @@ import Foundation
 import Path
 import Testing
 
+import TestCoverageAttribution
 @testable import Rosalind
 
-@Suite struct AppBundleLoaderTests {
+@Suite(.coverageAttribution) struct AppBundleLoaderTests {
     private let fileSystem = FileSystem()
     private let subject = AppBundleLoader()
 

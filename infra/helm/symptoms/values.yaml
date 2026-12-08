@@ -22,28 +22,33 @@ skipMigrations: false
 
 # Paging (README "Decision"). It stays off until shadow precision has been
 # reviewed; until then `decision.would_page` in the log is the only trace. The
-# IRM webhook URL is SYMPTOMS/irm_webhook_url. `linkBaseUrl`, when set, is
-# prepended to the symptom id as the page's link.
+# IRM integration is deferred; no notification credentials are mounted.
+# `linkBaseUrl`, when set, is prepended to the symptom id as the page's link.
 decision:
   pagingEnabled: false
   linkBaseUrl: ""
 
-# Pulse (infra/helm/pulse dashboard-auth). Reads use the read-only
-# `dashboard` identity; the hourly span-edge INSERT uses the write-only
-# `tuist` identity. Both passwords are PULSE_TOKEN/password today; point
-# writeTokenItem at another item if Pulse gets a dedicated writer.
+# Pulse (infra/helm/pulse dashboard-auth). The evaluator only reads Pulse,
+# as its own read-only `symptoms` identity (the pulse chart's
+# symptomsReader), whose password is PULSE_SYMPTOMS_READER/password. It never
+# holds PULSE_TOKEN: that is also the collectors' `tuist:wo` password, and a
+# write-only Pulse user may run DDL as well as inserts.
 pulse:
   url: http://pulse.observability.svc.cluster.local:4000
-  username: dashboard
-  tokenItem: PULSE_TOKEN
+  username: symptoms
+  tokenItem: PULSE_SYMPTOMS_READER
   tokenField: password
-  writeUsername: tuist
-  writeTokenItem: PULSE_TOKEN
-  writeTokenField: password
   namespace: observability
   podLabels:
     app.kubernetes.io/instance: pulse
   port: 4000
+  # TLS to Pulse, off by default. When on, the evaluator uses https only if
+  # the chart finds the Pulse CA: it reads it with `lookup` from the
+  # cert-manager CertificateRequests in `namespace` and publishes it as
+  # ConfigMap `<fullname>-pulse-ca`. With no CA (`helm template`, CI, a Pulse
+  # that does not serve TLS yet) it stays on http and no ConfigMap renders.
+  # See README.md, "Pulse TLS".
+  tls: false
 
 # The Tuist server, for GET /api/internal/symptoms/state. The evaluator
 # authenticates with a projected ServiceAccount token for `stateToken.audience`,
@@ -52,6 +57,8 @@ pulse:
 tuist:
   url: ""
   namespace: ""
+  # Exact server principal authorized for the evaluator API (not a namespace grant).
+  serviceAccount: ""
   podLabels:
     app.kubernetes.io/instance: tuist
     app.kubernetes.io/component: server
@@ -62,17 +69,14 @@ stateToken:
   audience: tuist-symptoms-state
   expirationSeconds: 3600
 
-# Grafana Cloud Prometheus, read for the metrics source (PromQL at 1 min).
-# Credentials: SYMPTOMS/grafana_cloud_metrics_user and
-# SYMPTOMS/grafana_cloud_metrics_read_token.
-prometheus:
-  url: https://prometheus-prod-24-prod-eu-west-2.grafana.net/api/prom
-
-# Exported for Grafana Cloud (heartbeat, coverage, freshness) through the
-# cluster's annotation autodiscovery scrape (k8s-monitoring).
+# Exported for Pulse (heartbeat, coverage, freshness) through the
+# cluster's annotation autodiscovery scrape (k8s-monitoring). Served on its own
+# container port, which the Service (and so the tailnet) does not expose and
+# the NetworkPolicy opens only to the observability namespace.
 metrics:
   enabled: true
   path: /metrics
+  port: 9568
 
 # Cluster-wide read of Kubernetes events (get, list, watch only).
 eventsReader:
@@ -94,21 +98,10 @@ networkPolicy:
   tailscaleNamespace: tailscale-operator
   # alloy-metrics scrapes the metrics endpoint from here.
   observabilityNamespace: observability
-  # Public HTTPS hosts (Cilium toFQDNs): Grafana Cloud.
-  egressFQDNs:
-    - matchPattern: "*.grafana.net"
 
-# One 1Password item per environment vault (tuist-k8s-<env>), fields:
-#   api_token                         bearer token of the evaluator API; the
-#                                     server reads the same field
-#   secret_key_base                   `mix phx.gen.secret`
-#   irm_webhook_url                   Grafana IRM formatted-webhook URL; may
-#                                     be empty while paging is off
-#   grafana_cloud_metrics_user        Grafana Cloud Prometheus instance ID
-#   grafana_cloud_metrics_read_token  Grafana Cloud access policy token, metrics:read
+# Pulse credentials from the environment vault (tuist-k8s-<env>).
 externalSecret:
   refreshInterval: "1h"
-  item: SYMPTOMS
   storeRef:
     name: onepassword
     kind: ClusterSecretStore
@@ -117,13 +110,22 @@ postgresql:
   # Two instances so a node drain can evict the primary (see the comment on
   # postgresql.instances in ../tuist-ops/values.yaml).
   instances: 2
-  storageSize: 20Gi
+  # Sized for retention: Symptoms keeps 35 days of stream windows, root
+  # scores and version counts (Symptoms.Calibrate.retention/1). Staging writes
+  # about 0.45 GB a day, about 16 GB at 35 days, which leaves 20Gi too little
+  # room for WAL and index builds. Production overrides this.
+  storageSize: 40Gi
   storageClass: ""
   database: symptoms
   owner: symptoms
   image:
     repository: ghcr.io/cloudnative-pg/postgresql
-    tag: "16.6"
+    # 16.16 fixes the 2026-11-12 CVE batch (CVE-2026-6460 and the other
+    # CVSS 8.8 low-privilege RCE issues). CNPG no longer ships bare `X.Y`
+    # operand tags, so this uses the maintained `-standard-bookworm`
+    # flavor (base moves bullseye->bookworm). Cluster is C-collation, so
+    # no collation REINDEX is required.
+    tag: "16.16-standard-bookworm"
   parameters:
     max_connections: "50"
   resources:
@@ -139,9 +141,17 @@ postgresql:
     destinationPath: ""
     endpointURL: https://t3.storage.dev
     retentionPolicy: "30d"
-    # ESO-synced from the environment's S3_BACKUP_CREDENTIALS item, the one
-    # the server's CNPG cluster uses.
-    credentialsItem: S3_BACKUP_CREDENTIALS
+    # The archive's folder under destinationPath; empty means the cluster name.
+    # Barman refuses to archive into a folder that already holds another
+    # cluster's WAL ("Expected empty archive"), so a recreated cluster needs a
+    # new one.
+    serverName: ""
+    # ESO-synced from the evaluator's own Tigris key (fields access_key_id,
+    # secret_access_key), scoped by an IAM policy to the `symptoms/` prefix of
+    # the environment's backup bucket (README "Backup key"). Never the shared
+    # S3_BACKUP_CREDENTIALS: that key reads and deletes the server's customer
+    # Postgres backups at the bucket root, and the chart refuses it.
+    credentialsItem: SYMPTOMS_PG_BACKUP
     credentialsSecretName: symptoms-backup-credentials
     plugin:
       name: barman-cloud.cloudnative-pg.io

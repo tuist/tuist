@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
 )
 
@@ -48,6 +49,7 @@ type poolLister struct {
 	upcomingErr error
 	// budgets is the data of the golden budgets ConfigMap, keyed by fleet.
 	budgets map[string]string
+	bases   map[string]string
 	// pods are the Pods on this host.
 	pods []corev1.Pod
 }
@@ -62,6 +64,12 @@ func (l *poolLister) List(_ context.Context, list client.ObjectList, opts ...cli
 	}
 	if cms, ok := list.(*corev1.ConfigMapList); ok {
 		selector := (&client.ListOptions{}).ApplyOptions(opts).LabelSelector
+		if selector != nil && selector.Matches(labels.Set{upcomingBasesLabel: "true"}) {
+			if l.bases != nil {
+				cms.Items = append(cms.Items, corev1.ConfigMap{Data: l.bases})
+			}
+			return nil
+		}
 		if selector != nil && selector.Matches(labels.Set{goldenBudgetsLabel: "true"}) {
 			if l.budgets != nil {
 				cms.Items = append(cms.Items, corev1.ConfigMap{Data: l.budgets})
@@ -87,6 +95,8 @@ func (l *poolLister) List(_ context.Context, list client.ObjectList, opts ...cli
 
 type recordingGoldens struct {
 	pulled []string
+	bases  []string
+	cached map[string]bool
 	err    map[string]error
 	// held names the goldens on disk, and awaiting whether a Pod waits on
 	// a pull.
@@ -114,6 +124,22 @@ func (g *recordingGoldens) heldGoldens(context.Context) (map[string]struct{}, er
 	return g.held, nil
 }
 
+func (g *recordingGoldens) prewarmBase(ctx context.Context, image string) error {
+	g.bases = append(g.bases, image)
+	g.background = append(g.background, tart.IsInBackground(ctx))
+	return g.err[image]
+}
+
+func (g *recordingGoldens) uncachedBases(_ context.Context, bases []string) ([]string, error) {
+	var missing []string
+	for _, base := range bases {
+		if !g.cached[base] {
+			missing = append(missing, base)
+		}
+	}
+	return missing, nil
+}
+
 func (g *recordingGoldens) podsAwaitGolden() bool { return g.awaiting }
 
 type fakeGate struct {
@@ -125,7 +151,16 @@ type fakeGate struct {
 func (g *fakeGate) Wait(context.Context) (bool, error) { return g.held, g.err }
 func (g *fakeGate) Release()                           { g.released = true }
 
-func plentyOfDisk() (float64, error) { return 80, nil }
+// rackDiskBytes is a rack host's root volume (a 2 TB Mac mini, as APFS
+// reports it).
+const rackDiskBytes = 1858 << 30
+
+// diskAt is a rack host's root volume at percent free.
+func diskAt(percent float64) hostdisk.Stats {
+	return hostdisk.Stats{TotalBytes: rackDiskBytes, FreeBytes: uint64(percent / 100 * rackDiskBytes)}
+}
+
+func plentyOfDisk() (hostdisk.Stats, error) { return diskAt(80), nil }
 
 // The rack catalog on 2026-10-14: 26.6 keeps a warm runner, 27.0 is in
 // demand, 26.1 wants nothing, and other fleets' pools are not this host's.
@@ -144,11 +179,11 @@ func TestPrewarmerPullsWarmFloorsThenDemandBeforeReleasing(t *testing.T) {
 	goldens := &recordingGoldens{}
 	gate := &fakeGate{held: true}
 	p := &Prewarmer{
-		K8s:      &poolLister{pools: rackCatalog()},
-		Goldens:  goldens,
-		Gate:     gate,
-		Fleet:    "tuist-tuist-rack-fleet",
-		DiskFree: plentyOfDisk,
+		K8s:     &poolLister{pools: rackCatalog()},
+		Goldens: goldens,
+		Gate:    gate,
+		Fleet:   "tuist-tuist-rack-fleet",
+		Disk:    plentyOfDisk,
 	}
 
 	if err := p.Start(context.Background()); err != nil {
@@ -167,7 +202,7 @@ func TestPrewarmerPullsWarmFloorsThenDemandBeforeReleasing(t *testing.T) {
 func TestPrewarmerLeavesAnAlreadyRegisteredHostAlone(t *testing.T) {
 	goldens := &recordingGoldens{}
 	gate := &fakeGate{held: false}
-	p := &Prewarmer{K8s: &poolLister{pools: rackCatalog()}, Goldens: goldens, Gate: gate, Fleet: "tuist-tuist-rack-fleet", DiskFree: plentyOfDisk}
+	p := &Prewarmer{K8s: &poolLister{pools: rackCatalog()}, Goldens: goldens, Gate: gate, Fleet: "tuist-tuist-rack-fleet", Disk: plentyOfDisk}
 
 	_ = p.Start(context.Background())
 
@@ -184,11 +219,11 @@ func TestPrewarmerStopsAtTheDiskFloor(t *testing.T) {
 	goldens := &recordingGoldens{onPull: func() { free = prewarmMinFreePercent - 1 }}
 	gate := &fakeGate{held: true}
 	p := &Prewarmer{
-		K8s:      &poolLister{pools: rackCatalog()},
-		Goldens:  goldens,
-		Gate:     gate,
-		Fleet:    "tuist-tuist-rack-fleet",
-		DiskFree: func() (float64, error) { return free, nil },
+		K8s:     &poolLister{pools: rackCatalog()},
+		Goldens: goldens,
+		Gate:    gate,
+		Fleet:   "tuist-tuist-rack-fleet",
+		Disk:    func() (hostdisk.Stats, error) { return diskAt(free), nil },
 	}
 
 	_ = p.Start(context.Background())
@@ -204,7 +239,7 @@ func TestPrewarmerStopsAtTheDiskFloor(t *testing.T) {
 func TestPrewarmerReleasesWhenAPullOrTheListFails(t *testing.T) {
 	goldens := &recordingGoldens{err: map[string]error{img266: errors.New("tart pull: registry 503")}}
 	gate := &fakeGate{held: true}
-	p := &Prewarmer{K8s: &poolLister{pools: rackCatalog()}, Goldens: goldens, Gate: gate, Fleet: "tuist-tuist-rack-fleet", DiskFree: plentyOfDisk}
+	p := &Prewarmer{K8s: &poolLister{pools: rackCatalog()}, Goldens: goldens, Gate: gate, Fleet: "tuist-tuist-rack-fleet", Disk: plentyOfDisk}
 	if err := p.Start(context.Background()); err != nil {
 		t.Fatalf("Start returned %v; a Runnable error would stop the whole kubelet", err)
 	}
@@ -216,7 +251,7 @@ func TestPrewarmerReleasesWhenAPullOrTheListFails(t *testing.T) {
 	}
 
 	gate = &fakeGate{held: true}
-	p = &Prewarmer{K8s: &poolLister{err: errors.New("no matches for kind RunnerPool")}, Goldens: &recordingGoldens{}, Gate: gate, Fleet: "f", DiskFree: plentyOfDisk}
+	p = &Prewarmer{K8s: &poolLister{err: errors.New("no matches for kind RunnerPool")}, Goldens: &recordingGoldens{}, Gate: gate, Fleet: "f", Disk: plentyOfDisk}
 	if err := p.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -261,7 +296,7 @@ func (g *syncingGoldens) ensureGolden(ctx context.Context, image string) (string
 func TestPrewarmerWaitsForAnImageTheCacheIsFetching(t *testing.T) {
 	goldens := &syncingGoldens{syncs: map[string]int{img266: 2}}
 	gate := &fakeGate{held: true}
-	p := &Prewarmer{K8s: &poolLister{pools: rackCatalog()}, Goldens: goldens, Gate: gate, Fleet: "tuist-tuist-rack-fleet", DiskFree: plentyOfDisk, SyncRetry: time.Millisecond}
+	p := &Prewarmer{K8s: &poolLister{pools: rackCatalog()}, Goldens: goldens, Gate: gate, Fleet: "tuist-tuist-rack-fleet", Disk: plentyOfDisk, SyncRetry: time.Millisecond}
 	if err := p.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}

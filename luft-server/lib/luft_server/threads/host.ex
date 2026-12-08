@@ -25,6 +25,7 @@ defmodule LuftServer.Threads.Host do
   alias LuftServer.Agents.Kind
   alias LuftServer.Agents.Lease
   alias LuftServer.Agents.SessionStore
+  alias LuftServer.Config
   alias LuftServer.Repo
   alias LuftServer.Threads
   alias LuftServer.Threads.Agent
@@ -44,6 +45,8 @@ defmodule LuftServer.Threads.Host do
   alias LuftServer.Threads.ToolLog
   alias LuftServer.Threads.TuistTools
   alias LuftServer.Threads.Workspace
+  alias LuftServer.Workspaces.Authoring
+  alias LuftServer.Workspaces.Records
 
   require Logger
 
@@ -172,6 +175,7 @@ defmodule LuftServer.Threads.Host do
       Logger.warning("thread #{state.id} session store unavailable")
       {:stop, {:shutdown, :unavailable}, %{state | task: nil, session: nil}}
     else
+      log_failure(state.id, result)
       _ = Threads.finish(state.run, result)
       send(self(), :work)
       {:noreply, %{state | task: nil, session: nil, run: nil}}
@@ -212,6 +216,14 @@ defmodule LuftServer.Threads.Host do
 
   defp store_unavailable?(_), do: false
 
+  # Only atom reasons: other error terms can carry provider responses.
+  defp log_failure(_id, {:ok, _}), do: :ok
+
+  defp log_failure(id, {:error, reason}) when is_atom(reason),
+    do: Logger.warning("thread #{id} run failed: #{reason}")
+
+  defp log_failure(id, _), do: Logger.warning("thread #{id} run failed")
+
   defp execute(run, thread, epoch, host) do
     message = Repo.get!(Message, run.message_id)
 
@@ -220,6 +232,7 @@ defmodule LuftServer.Threads.Host do
          {:ok, client_opts} <- Provider.client_opts(thread),
          {:ok, builtin} <- TuistTools.tools(thread, message, run),
          {:ok, context} <- prepare(thread, run) do
+      Threads.workspace_prepared(run)
       if is_map(context), do: send(host, {:workspace, context})
       current = if is_map(context), do: context.thread, else: thread
       current = Threads.history(current, owner_scope)
@@ -252,7 +265,8 @@ defmodule LuftServer.Threads.Host do
 
   defp prepare(thread, run, attempts) do
     case Workspace.prepare(thread, run) do
-      {:error, reason} when reason in [:workspace_busy, :sandbox_account_busy] and attempts > 1 ->
+      {:error, reason}
+      when reason in [:workspace_busy, :sandbox_account_busy, :no_capacity] and attempts > 1 ->
         Process.sleep(2_000)
         prepare(thread, run, attempts - 1)
 
@@ -271,8 +285,9 @@ defmodule LuftServer.Threads.Host do
         workspace_tools(run, runtime.context) ++
         client_tools(run, thread, message, runtime.author_id)
 
-    with {:ok, personal_tools} <-
-           MCP.discover(thread, message, run, runtime.builtin, length(reserved)) do
+    with {:ok, personal_tools, skipped} <-
+           MCP.discover(thread, message, run, runtime.builtin, length(reserved)),
+         :ok <- notify_skipped(run, skipped) do
       opts =
         ModelFence.wrap(runtime.client_opts, run, self()) ++
           [
@@ -290,6 +305,20 @@ defmodule LuftServer.Threads.Host do
 
       run_session(run, thread, message, opts, deadline, host)
     end
+  end
+
+  defp notify_skipped(_run, []), do: :ok
+
+  defp notify_skipped(run, names) do
+    quoted = Enum.map_join(names, ", ", &"“#{&1}”")
+    {subject, pronoun} = if length(names) == 1, do: {"server", "it"}, else: {"servers", "them"}
+
+    with {:ok, :ok} <-
+           Threads.record_notice(
+             run,
+             "This run continues without the MCP #{subject} #{quoted}, which did not respond. Reconnect or remove #{pronoun} under MCP servers in your Tuist AI settings."
+           ),
+         do: :ok
   end
 
   defp run_session(run, thread, message, opts, deadline, host) do
@@ -449,6 +478,51 @@ defmodule LuftServer.Threads.Host do
   defp tools(run) do
     base = [
       Condukt.tool(
+        name: "workspace_queries",
+        description:
+          "Discover permitted business collections for the triggering author. Returns module, query, model and operation (list or get). Use query_workspace to locate a record, then show_record to present it with reader-specific permissions.",
+        parameters: %{type: "object", properties: %{}, additionalProperties: false},
+        call: fn args, _ -> Records.discover(run, args) end,
+        replay_safe: true
+      ),
+      Condukt.tool(
+        name: "query_workspace",
+        description:
+          "Run a query from workspace_queries under fresh author permissions. Get input is {id}; list input is {} or, for reviewed behavior collections, {search}. Behavior collections return opaque reference(s), not record fields; show_record opens native detail for each reader. Legacy workspaces return rows. Does not write.",
+        parameters: %{
+          type: "object",
+          properties: %{
+            module: %{type: "string"},
+            query: %{type: "string"},
+            input: %{
+              type: "object",
+              properties: %{
+                id: %{type: "string", format: "uuid"},
+                search: %{type: "string", maxLength: 200}
+              },
+              additionalProperties: false
+            }
+          },
+          required: ["module", "query", "input"],
+          additionalProperties: false
+        },
+        call: fn args, _ -> Records.query(run, args) end,
+        replay_safe: true
+      ),
+      Condukt.tool(
+        name: "show_record",
+        description:
+          "Show a business record reference, not a data snapshot. Checks the triggering author's fresh delegation and explicit workspace read grant before appending. Each reader opens current data under their own permissions. Use an authorized query to find the model and UUID; do not guess IDs.",
+        parameters: %{
+          type: "object",
+          properties: %{model: %{type: "string"}, id: %{type: "string", format: "uuid"}},
+          required: ["model", "id"],
+          additionalProperties: false
+        },
+        call: fn args, _ -> Threads.show_record(run, args) end,
+        replay_safe: true
+      ),
+      Condukt.tool(
         name: "set_thread_name",
         description: "Give this thread a concise descriptive title.",
         parameters: %{
@@ -490,6 +564,29 @@ defmodule LuftServer.Threads.Host do
       {AskUser, run: run}
     ]
 
+    base =
+      if run.kind == "ship_prompt" do
+        base ++
+          [
+            Condukt.tool(
+              name: "publish_changes",
+              description:
+                "Prepare publication of this thread's current changes to its configured repository and destination after following the organization's Ship prompt. The owner's Ship invocation authorizes publication without another diff approval. Run checks first and make this your last workspace action: later changes invalidate the snapshot. Publication starts only after this run finishes successfully. Repeated calls keep the same snapshot, never push twice. This does not deploy or create a pull request.",
+              parameters: %{type: "object", properties: %{}, additionalProperties: false},
+              call: fn _, _ ->
+                case Threads.publish_changes(run) do
+                  {:ok, result} -> {:ok, Jason.encode!(result)}
+                  error -> error
+                end
+              end,
+              replay_safe: true
+            )
+          ]
+      else
+        base
+      end
+
+    base = base ++ Authoring.tools(run)
     if Cards.available?(), do: base ++ [card(run)], else: base
   end
 
@@ -603,9 +700,22 @@ defmodule LuftServer.Threads.Host do
         {:error,
          "This thread already works on another repository. Start a new thread for this one."}
 
-      {:error, reason} when reason in [:repository_access_denied, :github_identity_missing] ->
+      {:error, :github_identity_missing} ->
+        # The link opens Connect GitHub in the owner's Luft app; the core recognizes this
+        # refusal by its first sentence, so keep that sentence unchanged.
+        connect =
+          "luft://app/profile/github?" <> URI.encode_query(%{"server" => Config.public_url()})
+
         {:error,
-         "The thread's owner cannot read this repository on GitHub, or has not linked a GitHub identity."}
+         "The thread's owner has no linked GitHub identity. The account's GitHub App installation is not a personal GitHub connection. The owner connects GitHub in Luft by opening #{connect} (give them this link as a Markdown link titled Connect GitHub) and authorizing any GitHub account they control, then retries checkout. Retrying before connecting cannot resolve this refusal."}
+
+      {:error, :repository_access_denied} ->
+        {:error,
+         "GitHub reports that the thread's owner's linked GitHub account cannot read this repository. The owner needs repository access on GitHub before retrying checkout; the account's GitHub App installation alone does not grant personal access."}
+
+      {:error, :repository_access_unavailable} ->
+        {:error,
+         "The thread owner's GitHub repository permission could not be verified. This does not establish missing access or a missing GitHub connection. Try again when GitHub's permission check is available."}
 
       {:error, :repository_too_large} ->
         {:error, "This repository is too large to check out."}

@@ -185,7 +185,7 @@ OIDC tokens are granted the `ci` scope group. For GitHub Actions, CircleCI, and 
 
 ## Gradle plugin authentication {#gradle-plugin-authentication}
 
-The Gradle plugin uses the Tuist CLI authentication state and does not define a separate login flow. Authenticate once with the CLI and the plugin will reuse those credentials.
+The Gradle plugin uses the Tuist CLI authentication state and does not define a separate login flow. Authenticate once with the CLI and the plugin will reuse those credentials. On CI, it can also authenticate with OIDC without the CLI, as described below.
 
 For project and server configuration, including `project` and `url`, use the canonical <.localized_link href="/references/tuist-toml">tuist.toml reference</.localized_link>.
 
@@ -199,6 +199,8 @@ For CI, use either:
 
 - <.localized_link href="/guides/server/authentication#setting-up-oidc-authentication">OIDC authentication</.localized_link> (recommended when available)
 - <.localized_link href="/guides/server/authentication#continuous-integration">Account token authentication</.localized_link> via `TUIST_TOKEN`
+
+With OIDC, the plugin needs no login step and no Tuist CLI on the runner. On GitHub Actions (with `permissions: id-token: write`), CircleCI and Bitrise, or with a `TUIST_OIDC_TOKEN` and `TUIST_OIDC_ACCOUNT` from a <.localized_link href="/guides/server/authentication#workload-identity-trust-policies">workload identity trust policy</.localized_link>, the plugin exchanges the identity token itself when neither `TUIST_TOKEN` nor stored credentials are present. It keeps the session in memory for the build and never writes it to the credentials file. `TUIST_TOKEN` takes precedence over stored credentials, and both take precedence over OIDC.
 
 For self-hosted Tuist servers, define the server URL in `tuist.toml` (for example `url = "https://tuist.your-company.com"`) and run the standard login flow. The URL is resolved from the same configuration file used by the plugin.
 

@@ -27,9 +27,12 @@ defmodule Tuist.RemoteExecution.Actions do
   alias Tuist.Accounts.Account
   alias Tuist.ClickHouseRepo
   alias Tuist.FeatureFlags
+  alias Tuist.OnceEvents.Run
   alias Tuist.Projects.Project
   alias Tuist.RemoteExecution.Action
   alias Tuist.RemoteExecution.Settings
+  alias Tuist.RemoteExecution.TaskSizes
+  alias Tuist.Repo
   alias Tuist.Storage
 
   @max_records 100
@@ -92,12 +95,34 @@ defmodule Tuist.RemoteExecution.Actions do
   def ingest(%Project{} = project, records) when is_list(records) and length(records) <= @max_records do
     now = NaiveDateTime.utc_now()
     rows = for record <- records, row = row(project, record, now), do: row
+    rows = with_environment(project, rows)
 
     if rows != [], do: Action.Buffer.insert_all(rows)
+    TaskSizes.record(project, records)
     {:ok, length(rows)}
   end
 
   def ingest(_project, _records), do: {:error, :invalid_request}
+
+  # Struo names its run in the invocation ID, and the run's start event
+  # normally reaches the server before its first action finishes, so the run
+  # already says whether it is on CI. Action records carry no environment of their own; an action
+  # whose run is not known (yet) stays nil and matches neither environment.
+  # Bazel's environment lives on its invocation, read when filtering.
+  defp with_environment(%Project{} = project, rows) do
+    if rows != [] and Project.once_project?(project) do
+      run_ids = rows |> Enum.map(& &1.invocation_id) |> Enum.uniq()
+
+      environments =
+        from(r in Run, where: r.project_id == ^project.id and r.run_id in ^run_ids, select: {r.run_id, r.is_ci})
+        |> Repo.all()
+        |> Map.new()
+
+      Enum.map(rows, &Map.put(&1, :is_ci, Map.get(environments, &1.invocation_id)))
+    else
+      Enum.map(rows, &Map.put(&1, :is_ci, nil))
+    end
+  end
 
   defp row(project, %{} = record, now) do
     with id when is_binary(id) <- record["operation_id"],
@@ -129,7 +154,7 @@ defmodule Tuist.RemoteExecution.Actions do
           execution_path: if(record["execution_path"] in ["scheduled", "lease"], do: record["execution_path"], else: ""),
           sandbox_id: field(record["sandbox_id"]),
           worker: field(record["worker"]),
-          memory_gb: min(integer(record["memory_gb"]), 65_535),
+          memory_gb: min(ran_in(record), 65_535),
           timeout_ms: integer(record["timeout_ms"]),
           do_not_cache: record["do_not_cache"] == true,
           cached_result: record["cached_result"] == true,
@@ -262,6 +287,11 @@ defmodule Tuist.RemoteExecution.Actions do
 
   defp int32(value) when is_integer(value) and value in -2_147_483_648..2_147_483_647, do: value
   defp int32(_), do: 0
+
+  # The gateway's memory_gb is the size the action asked for; automatic
+  # sizing can run it in a bigger VM, which the usage reports.
+  defp ran_in(%{"usage" => %{"memory_gb" => gb}}) when is_integer(gb) and gb > 0, do: integer(gb)
+  defp ran_in(record), do: integer(record["memory_gb"])
 
   @doc """
   One page of an invocation's remote actions, without command, environment

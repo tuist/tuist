@@ -608,23 +608,32 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("proxy.sock");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                drop(stream);
-            }
-        });
         let client = ProxyClient {
             socket_path: socket.to_string_lossy().into_owned(),
         };
 
-        // Larger than a unix socket's buffer, so the write is still in progress
-        // when the proxy closes.
-        let key = vec![0u8; 60_000];
-        let answer = client.resolve("/cas", "", &key);
+        // `resolve`'s connect and write, with the proxy's close in between, so
+        // the write always meets a closed peer. Apple platforms avoid SIGPIPE
+        // with SO_NOSIGPIPE, set in `connect`; Linux with the MSG_NOSIGNAL the
+        // standard library passes to `send`. A close racing the client instead
+        // fails `connect`'s setsockopt with EINVAL on macOS when it comes
+        // first, and when the request has already fit in the socket buffer it
+        // fails the read with ECONNRESET, so no write meets the closed peer.
+        let mut stream = client.connect().unwrap();
+        drop(listener.accept().unwrap());
+        let sent = write_request(
+            &mut stream,
+            &Request {
+                version: PROTOCOL_VERSION,
+                op: OP_RESOLVE,
+                cas_path: "/cas".to_string(),
+                instance: String::new(),
+                payload: vec![0u8; 32],
+            },
+        );
         assert!(
-            matches!(&answer, Err(error) if error.contains("Broken pipe")),
-            "{:?}",
-            answer.as_ref().err()
+            matches!(&sent, Err(error) if error.to_string().contains("Broken pipe")),
+            "{sent:?}"
         );
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -53,7 +53,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_DEPLOY_GITHUB_TOKEN || github.token }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
   REGISTRY: ghcr.io
   IMAGE_NAME: tuist/symptoms
   HELM_CHART_PATH: infra/helm/symptoms
@@ -275,6 +275,28 @@ jobs:
           fi
           echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
           echo "Deploying image tag $IMAGE_TAG to $NAMESPACE"
+      - name: Recover an interrupted Helm release
+        # A run cancelled during `helm upgrade` leaves the release pending, and
+        # every later deploy then fails with "another operation is in
+        # progress" (production, 2026-12-06). Drop only the pending revision's
+        # record so the last deployed revision is current again; the upgrade
+        # below owns the rollout. `helm rollback` would re-apply the old
+        # manifest, which CNPG refuses after a volume was grown.
+        run: |
+          set -euo pipefail
+          status="$(helm status "$HELM_RELEASE_NAME" -n "$NAMESPACE" 2>/dev/null | awk '/^STATUS:/ { print $2 }' || true)"
+          case "$status" in
+            pending-install|pending-upgrade|pending-rollback)
+              helm history "$HELM_RELEASE_NAME" -n "$NAMESPACE" --max 20
+              revision="$(helm status "$HELM_RELEASE_NAME" -n "$NAMESPACE" -o json | jq -r .version)"
+              echo "Release $HELM_RELEASE_NAME revision $revision is $status; deleting its record."
+              kubectl -n "$NAMESPACE" delete secret "sh.helm.release.v1.$HELM_RELEASE_NAME.v$revision"
+              helm status "$HELM_RELEASE_NAME" -n "$NAMESPACE" | awk '/^(STATUS|REVISION):/'
+              ;;
+            *)
+              echo "Release $HELM_RELEASE_NAME status is ${status:-not-installed}; no recovery needed."
+              ;;
+          esac
       - name: helm upgrade --install
         run: |
           helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
@@ -282,6 +304,37 @@ jobs:
             -f "$HELM_CHART_PATH/values-$DEPLOY_ENV.yaml" \
             --set image.tag="$IMAGE_TAG" \
             --atomic --timeout 10m --wait
+      - name: Restart the evaluator if its credentials changed after it started
+        # The evaluator reads symptoms-runtime through envFrom, once, at
+        # container start. Helm applies the ExternalSecret and the Deployment
+        # together and ESO rewrites the Secret a few seconds later, so a pod
+        # can start with the previous credentials (staging did on 2026-11-25
+        # and failed every Pulse login until restarted).
+        run: |
+          set -euo pipefail
+          secret="$HELM_RELEASE_NAME-runtime"
+          # Wait until ESO has synced this generation of the ExternalSecret.
+          for _ in $(seq 1 30); do
+            synced=$(kubectl -n "$NAMESPACE" get externalsecret "$secret" -o json |
+              jq -r '.metadata.generation as $generation |
+                select(.status.syncedResourceVersion // "" | startswith("\($generation)-")) |
+                .status.conditions[]? | select(.type == "Ready") | .status')
+            [[ "$synced" == True ]] && break
+            sleep 2
+          done
+          [[ "$synced" == True ]] || { echo "::error::$secret did not sync"; exit 1; }
+          # Last time ESO wrote the Secret, and the oldest running evaluator container.
+          written=$(kubectl -n "$NAMESPACE" get secret "$secret" -o json --show-managed-fields |
+            jq -r '[.metadata.managedFields[]? | select(.manager | test("external-secrets")) | .time] | max // empty')
+          started=$(kubectl -n "$NAMESPACE" get pods -l app.kubernetes.io/instance="$HELM_RELEASE_NAME",app.kubernetes.io/component=evaluator -o json |
+            jq -r '[.items[].status.containerStatuses[]? | .state.running.startedAt // empty] | min // empty')
+          echo "Secret written at ${written:-unknown}; oldest evaluator container started at ${started:-none}"
+          # Timestamps have second precision, so a tie counts as stale.
+          if [[ -n "$written" && -n "$started" && ! "$started" > "$written" ]]; then
+            echo "The evaluator started before its credentials were written; restarting it."
+            kubectl -n "$NAMESPACE" rollout restart deployment/"$HELM_RELEASE_NAME"
+            kubectl -n "$NAMESPACE" rollout status deployment/"$HELM_RELEASE_NAME" --timeout=5m
+          fi
       - name: Diagnostics on failure
         if: failure()
         run: |

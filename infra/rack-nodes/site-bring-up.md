@@ -75,8 +75,8 @@ SITE=larch
       provisioning (#14765), before the site's WAN address goes into the site
       file.
 
-   Paste `infra/tailscale/acls.json` into the admin console after the site
-   PR. Production's deploy and `omada-deployment.yml` then run a
+   Approve the Tailnet policy apply for the site PR's change to
+   `infra/tailscale/acls.json`. Production's deploy and `omada-deployment.yml` then run a
    `rack-edge-larch` release with no node yet.
 4. **The ToRs are factory-reset and sealed.** Reset the bench unit
    (`larch-tor-a`) and pack the second one (`larch-tor-b`). Each

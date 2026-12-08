@@ -15,7 +15,7 @@
           }
           secondary_text={dgettext("dashboard_builds", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={
               {value, label} <- [
                 {"duration", dgettext("dashboard_builds", "Duration")},
@@ -25,20 +25,23 @@
             value={value}
             label={label}
             patch={column_patch_sort(assigns, value)}
-            data-selected={@build_runs_sort_by == value}
-          >
-            <:right_icon :if={@build_runs_sort_by == value}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@build_runs_sort_by == value}
+          />
         </.dropdown>
         <.filter_dropdown
           id="filter-dropdown"
           label={dgettext("dashboard_builds", "Filter")}
+          all_used_label={dgettext("dashboard_builds", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={@active_filters != []} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_builds", "Clear filters")}
+        />
       </div>
       <.async_result :let={result} assign={@cargo_build_runs}>
         <:loading><.skeleton_chart /></:loading>

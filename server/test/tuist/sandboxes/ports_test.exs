@@ -1,0 +1,132 @@
+defmodule Tuist.Sandboxes.PortsTest do
+  use TuistTestSupport.Cases.DataCase, async: true
+  use Mimic
+
+  alias Tuist.Accounts
+  alias Tuist.Accounts.UserToken
+  alias Tuist.Environment
+  alias Tuist.FeatureFlags
+  alias Tuist.Repo
+  alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.Ports
+  alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.SandboxesFixtures
+
+  setup do
+    stub(Environment, :tuist_hosted?, fn -> true end)
+    stub(Environment, :sandbox_ports_domain, fn -> "ports.example.net" end)
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    sandbox = SandboxesFixtures.sandbox_fixture(account: user.account, platform: :darwin)
+    token = Accounts.generate_user_session_token(user)
+    session = Accounts.get_user_session(token)
+    %{user: user, sandbox: sandbox, session: session}
+  end
+
+  test "exposure is idempotent and revocation gives re-exposure a different URL", %{sandbox: sandbox, session: session} do
+    assert {:ok, port} = Ports.expose(sandbox, 3200)
+    assert {:ok, same} = Ports.expose(sandbox, 3200)
+    assert same.id == port.id
+    assert Ports.url(port) == "https://#{port.id}.ports.example.net/"
+    assert [^port] = Ports.list(sandbox)
+    {:ok, code} = Ports.issue_code(elem(Ports.get(port.id), 1), session, challenge("browser-one"))
+    assert {:ok, token} = Ports.redeem(port.id, code, "browser-one")
+    assert {:ok, _} = Ports.validate(port.id, token)
+    assert :ok = Ports.unexpose(sandbox, 3200)
+    assert {:error, :unauthorized} = Ports.validate(port.id, token)
+    assert {:ok, replacement} = Ports.expose(sandbox, 3200)
+    refute replacement.id == port.id
+  end
+
+  test "codes are one-use, nonce- and exposure-bound; logout revokes browser access", %{
+    sandbox: sandbox,
+    session: session
+  } do
+    {:ok, port} = Ports.expose(sandbox, 3200)
+    {:ok, other} = Ports.expose(sandbox, 4000)
+    {:ok, port} = Ports.get(port.id)
+    {:ok, code} = Ports.issue_code(port, session, challenge("nonce"))
+    assert {:error, :unauthorized} = Ports.redeem(port.id, code, "wrong")
+    assert {:error, :unauthorized} = Ports.redeem(other.id, code, "nonce")
+    assert {:ok, token} = Ports.redeem(port.id, code, "nonce")
+    assert {:error, :unauthorized} = Ports.redeem(port.id, code, "nonce")
+    assert {:error, :unauthorized} = Ports.validate(other.id, token)
+    Repo.delete!(Repo.get!(UserToken, session.id))
+    assert {:error, :unauthorized} = Ports.validate(port.id, token)
+  end
+
+  test "foreign users cannot mint a grant; codes expire", %{sandbox: sandbox, session: session} do
+    {:ok, port} = Ports.expose(sandbox, 3200)
+    {:ok, port} = Ports.get(port.id)
+    foreign = AccountsFixtures.user_fixture()
+    foreign_session = foreign |> Accounts.generate_user_session_token() |> Accounts.get_user_session()
+    assert {:error, :forbidden} = Ports.issue_code(port, foreign_session, challenge("nonce"))
+    now = Tuist.Time.utc_now()
+    {:ok, code} = Ports.issue_code(port, session, challenge("nonce"))
+    stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, 61) end)
+    assert {:error, :unauthorized} = Ports.redeem(port.id, code, "nonce")
+  end
+
+  test "grants expire at one hour and fail closed when sandbox access is disabled", %{sandbox: sandbox, session: session} do
+    now = DateTime.truncate(Tuist.Time.utc_now(), :second)
+    stub(Tuist.Time, :utc_now, fn -> now end)
+    {:ok, port} = Ports.expose(sandbox, 3200)
+    {:ok, port} = Ports.get(port.id)
+    {:ok, code} = Ports.issue_code(port, session, challenge("nonce"))
+    {:ok, token} = Ports.redeem(port.id, code, "nonce")
+    stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, 3599) end)
+    assert {:ok, _} = Ports.validate(port.id, token)
+    stub(FeatureFlags, :sandboxes_enabled?, fn _ -> false end)
+    assert {:error, :unauthorized} = Ports.validate(port.id, token)
+    stub(FeatureFlags, :sandboxes_enabled?, fn _ -> true end)
+    stub(Tuist.Time, :utc_now, fn -> DateTime.add(now, 3600) end)
+    assert {:error, :unauthorized} = Ports.validate(port.id, token)
+  end
+
+  test "membership and current SSO/MFA policy are rechecked on existing grants", %{user: user, session: session} do
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    :ok = Accounts.add_user_to_organization(user, organization, role: :user)
+    sandbox = SandboxesFixtures.sandbox_fixture(account: organization.account, platform: :darwin)
+    {:ok, port} = Ports.expose(sandbox, 3200)
+    {:ok, port} = Ports.get(port.id)
+    {:ok, code} = Ports.issue_code(port, session, challenge("nonce"))
+    {:ok, token} = Ports.redeem(port.id, code, "nonce")
+    assert {:ok, _} = Ports.validate(port.id, token)
+
+    organization =
+      organization
+      |> Ecto.Changeset.change(mfa_required_at: DateTime.truncate(Tuist.Time.utc_now(), :second))
+      |> Repo.update!()
+
+    assert {:error, :unauthorized} = Ports.validate(port.id, token)
+    organization = organization |> Ecto.Changeset.change(mfa_required_at: nil, sso_enforced: true) |> Repo.update!()
+    assert {:error, :unauthorized} = Ports.validate(port.id, token)
+    organization = organization |> Ecto.Changeset.change(sso_enforced: false, mfa_required_at: nil) |> Repo.update!()
+    assert {:ok, _} = Ports.validate(port.id, token)
+    :ok = Accounts.remove_user_from_organization(user, organization)
+    assert {:error, :unauthorized} = Ports.validate(port.id, token)
+  end
+
+  test "unsupported platforms and invalid ports fail without exposing anything", %{sandbox: sandbox} do
+    assert {:error, :invalid_port} = Ports.expose(sandbox, 0)
+    assert {:error, :invalid_port} = Ports.expose(sandbox, 65_536)
+    assert {:error, :ports_unsupported} = Ports.expose(%{sandbox | platform: :linux}, 80)
+    stub(Environment, :sandbox_ports_domain, fn -> nil end)
+    assert {:error, :ports_unavailable} = Ports.expose(sandbox, 80)
+    assert [] = Ports.list(sandbox)
+  end
+
+  test "browser admission never resumes a sandbox that paused after authorization", %{sandbox: sandbox} do
+    stale = sandbox |> Ecto.Changeset.change(state: :running) |> Repo.update!()
+    current = stale |> Ecto.Changeset.change(state: :paused) |> Repo.update!()
+    assert {:error, :invalid_state} = Sandboxes.open_port(stale, 3200, resume: false)
+    assert Repo.reload!(current).state == :paused
+
+    current
+    |> Ecto.Changeset.change(state: :running, expires_at: DateTime.truncate(Tuist.Time.utc_now(), :second))
+    |> Repo.update!()
+
+    assert {:error, :invalid_state} = Sandboxes.open_port(stale, 3200, resume: false)
+  end
+
+  defp challenge(nonce), do: Base.encode16(:crypto.hash(:sha256, nonce), case: :lower)
+end

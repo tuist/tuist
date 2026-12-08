@@ -1,12 +1,21 @@
-# Bazel cache for GitHub Actions: a shared remote cache across runners
+# Bazel cache on GitHub Actions: remote cache vs disk cache
 
-Tuist makes Bazel on GitHub Actions fast by giving every ephemeral runner a shared remote cache and recording each invocation, so jobs reuse actions that developers and earlier jobs already ran. Improve the project first, then its execution environment: connect the workspace with `tuist bazel setup`, authenticate with GitHub's OIDC token instead of a stored secret, and use the recorded invocations to find what still runs on every job.
+Tuist gives every GitHub Actions runner a shared Bazel remote cache. Compare it with Bazel's disk and repository caches, then set it up without stored secrets.
+
+Every GitHub Actions job starts on an empty machine, so Bazel's local caches start cold. Tuist records each invocation and serves action results that developers and earlier jobs already produced. Improve the project first, then its execution environment: connect the workspace with `tuist bazel setup`, authenticate with GitHub's OIDC token instead of a stored secret, and use the recorded invocations to find what still runs on every job.
 
 Tuist is build infrastructure for engineering teams and coding agents. It works with the GitHub-hosted or self-hosted runners you already use and does not replace GitHub Actions.
 
 ## Why Bazel is slow on GitHub Actions
 
 Bazel avoids work by remembering it: an in-memory server keeps the analyzed build graph, the output base and disk cache keep action results, and the repository cache keeps downloaded dependencies. A [GitHub-hosted runner is a new virtual machine](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) for every job, so all of that starts empty. Bazel's own [remote caching guide](https://bazel.build/remote/caching) notes that in CI the server's in-memory state is lost and must be rebuilt every time.
+
+| Cache | What it stores | Shared with | On a GitHub-hosted runner |
+| --- | --- | --- | --- |
+| Action cache (output base) | Metadata about outputs already built in this workspace | The same output base | Empty on every job |
+| [Disk cache](https://bazel.build/remote/caching#disk-cache) | Action results and output files in the remote-cache format, in a local directory set by `--disk_cache` | Workspaces and branches on one machine | Empty unless saved and restored with the Actions cache |
+| [Repository cache](https://bazel.build/run/build#repository-cache) | Downloaded external dependency files, keyed by SHA-256, in the directory set by `--repository_cache` | All workspaces and Bazel versions on one machine | Empty unless saved and restored with the Actions cache |
+| [Remote cache](https://bazel.build/remote/caching) | An action cache and a content-addressable store of outputs on the server that `--remote_cache` points to | Every machine that connects: CI runners, developers, and agents | Keeps results from earlier jobs and developers, because it lives outside the runner |
 
 Teams usually try one of three fixes:
 
@@ -21,8 +30,8 @@ The directory cache and a remote cache are different mechanisms. Saving director
 - **Shared remote cache for every runner.** The [Tuist Bazel cache](/en/docs-markdown/guides/features/cache/bazel-cache) serves Bazel's remote cache protocol. Runners, developers, and coding agents read and write the same action results, outside the Actions cache's size limit and branch scoping.
 - **Secretless authentication.** On GitHub Actions, the Tuist CLI exchanges the job's [OIDC token](/en/docs-markdown/guides/server/authentication) for short-lived Tuist credentials once the repository is connected to the project and the job grants `id-token: write`. Nothing long-lived is stored in repository secrets.
 - **Build and test insights.** [Bazel build insights](/en/docs-markdown/guides/features/build-insights/bazel) records each invocation's actions, critical path, and cache behavior through Bazel's Build Event Service, and [Bazel test insights](/en/docs-markdown/guides/features/test-insights/bazel) tracks test cases across runs, so a slow job shows which targets and actions dominated it.
-- **Run jobs next to the cache.** [Tuist Runners](/en/docs-markdown/guides/features/runners) are managed Linux and macOS runners for GitHub Actions that sit on the same private network as the cache, so action-result downloads and uploads stay internal instead of crossing the public internet. Point a Bazel job at one by changing `runs-on`, for example to `tuist-linux`; the rest of the workflow stays the same.
-- **Remote execution.** For enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist) to enable it), `tuist bazel setup --remote-execution` sends Bazel actions to Tuist's Linux executors, so a 2-CPU runner can keep many actions in flight instead of compiling everything itself. Setup raises `--jobs` to match the remote capacity.
+- **Run jobs next to the cache.** [Tuist Runners](/marketing-markdown/runners/github-actions) are managed Linux and macOS runners for GitHub Actions that sit on the same private network as the cache, so action-result downloads and uploads stay internal instead of crossing the public internet. Point a Bazel job at one by changing `runs-on`, for example to `tuist-linux`; the rest of the workflow stays the same.
+- **Remote execution.** For enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-solutions-bazel-github-actions) to enable it), `tuist bazel setup --remote-execution` sends Bazel actions to Tuist's Linux executors, so a 2-CPU runner can keep many actions in flight instead of compiling everything itself. Setup raises `--jobs` to match the remote capacity.
 
 ## Set up Bazel on GitHub Actions with Tuist
 
@@ -83,11 +92,16 @@ The MCP credential does not authenticate Bazel's remote services; the agent shou
 ## Further reading
 
 - [Bazel with Tuist](/marketing-markdown/build-systems/bazel) on what Tuist adds to Bazel.
+- [Tuist Runners for GitHub Actions](/marketing-markdown/runners/github-actions) on moving Bazel jobs onto managed runners next to the cache.
 - [Bazel remote cache](/marketing-markdown/solutions/bazel-remote-cache) on how remote caching works and self-hosted or managed options.
 - [Remote caching for Bazel](/blog/2026/09/09/bazel) on how the cache works.
 - [BuildBuddy](/marketing-markdown/compare/buildbuddy) and [EngFlow](/marketing-markdown/compare/engflow) comparisons, and the [slow builds](/marketing-markdown/solutions/slow-builds) and [rising CI costs](/marketing-markdown/solutions/ci-costs) guides.
 
 ## Frequently asked questions
+
+### What is the difference between Bazel's disk cache and a remote cache?
+
+Both store action results in the same format. The disk cache is a directory on one machine, so it helps when you switch branches or keep several checkouts there. A remote cache is a server that every runner and developer machine reads from, so a GitHub-hosted runner that starts empty still gets the results that other jobs already produced.
 
 ### How do I cache Bazel on GitHub Actions?
 
@@ -111,4 +125,4 @@ Not to start. Measure cache hits and the critical path first: avoided actions he
 
 ## Sources and review
 
-Sources checked on **2026-11-13**: [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [larger runners](https://docs.github.com/en/actions/reference/runners/larger-runners), [dependency caching](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), [Ubuntu 24.04 image](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md), [setup-bazel](https://github.com/bazel-contrib/setup-bazel), [Bazel remote caching](https://bazel.build/remote/caching), and the [Bazel 7 release notes](https://blog.bazel.build/2023/12/11/bazel-7-release.html). Written by Tuist.
+Sources checked on **2026-11-25**: [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners), [larger runners](https://docs.github.com/en/actions/reference/runners/larger-runners), [dependency caching](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), [Ubuntu 24.04 image](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md), [setup-bazel](https://github.com/bazel-contrib/setup-bazel), [Bazel remote caching](https://bazel.build/remote/caching), [Bazel's repository cache](https://bazel.build/run/build#repository-cache), and the [Bazel 7 release notes](https://blog.bazel.build/2023/12/11/bazel-7-release.html). Written by Tuist.

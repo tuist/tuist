@@ -280,6 +280,12 @@ defmodule TuistWeb.API.ProjectsController do
              type: :string,
              description: "The default branch for the project."
            },
+           sandbox_prebuild_interval_hours: %Schema{
+             type: :integer,
+             enum: [0 | Tuist.Projects.Project.sandbox_prebuild_intervals()],
+             description:
+               "Prebuild schedule in hours: 6, 24 (daily), 168 (weekly), or 0 to disable. Omit to leave unchanged."
+           },
            visibility: %Schema{
              type: :string,
              enum: ["public", "private"],
@@ -336,15 +342,30 @@ defmodule TuistWeb.API.ProjectsController do
         })
 
       true ->
-        {:ok, project} =
-          Projects.update_project(project, %{
-            default_branch: Map.get(body_params, :default_branch, project.default_branch),
-            visibility: Map.get(body_params, :visibility, project.visibility)
-          })
+        attrs = Map.take(body_params, [:default_branch, :visibility, :sandbox_prebuild_interval_hours])
 
-        conn
-        |> put_status(:ok)
-        |> json(project_response(project, "#{account_handle}/#{project_handle}", include_repository_url: true))
+        attrs =
+          if attrs[:sandbox_prebuild_interval_hours] == 0,
+            do: Map.put(attrs, :sandbox_prebuild_interval_hours, nil),
+            else: attrs
+
+        case Projects.update_project(project, attrs) do
+          {:ok, project} ->
+            conn
+            |> put_status(:ok)
+            |> json(project_response(project, "#{account_handle}/#{project_handle}", include_repository_url: true))
+
+          {:error, changeset} ->
+            message =
+              changeset
+              |> Ecto.Changeset.traverse_errors(fn {message, _opts} -> message end)
+              |> Enum.flat_map(fn {_key, value} -> value end)
+              |> hd()
+
+            conn
+            |> put_status(:bad_request)
+            |> json(%Error{message: message})
+        end
     end
   end
 
@@ -354,7 +375,8 @@ defmodule TuistWeb.API.ProjectsController do
       full_name: full_name,
       token: "",
       default_branch: project.default_branch,
-      visibility: project.visibility
+      visibility: project.visibility,
+      sandbox_prebuild_interval_hours: project.sandbox_prebuild_interval_hours
     }
 
     # Clients shipped before the Project response schema stopped enumerating

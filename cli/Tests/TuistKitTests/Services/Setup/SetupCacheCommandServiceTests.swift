@@ -20,8 +20,10 @@ import TuistServer
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct SetupCacheCommandServiceTests {
     private var subject: SetupCacheCommandService { makeService() }
     private let launchAgentService = MockLaunchAgentServicing()
@@ -755,6 +757,36 @@ struct SetupCacheCommandServiceTests {
             .called(1)
     }
 
+    @Test(.inTemporaryDirectory, .withMockedEnvironment()) func setupCache_forwardsClassicalKeyExchange() async throws {
+        // Given
+        let environment = try #require(Environment.mocked)
+        environment.currentExecutablePathStub = AbsolutePath("/usr/local/bin/tuist")
+        environment.variables["TUIST_CAS_CLASSICAL_KEY_EXCHANGE"] = "1"
+
+        let config = Tuist.test(fullHandle: "organization/project")
+        configLoader.reset()
+        given(configLoader)
+            .loadConfig(path: .any)
+            .willReturn(config)
+
+        // When
+        try await subject.run(path: nil)
+
+        // Then: the proxy under launchd sees only the variables setup hands it, so
+        // this is the only way to turn the post-quantum key share off for a network
+        // that drops the larger ClientHello.
+        verify(launchAgentService)
+            .setupLaunchAgent(
+                label: .any,
+                plistFileName: .any,
+                programArguments: .any,
+                environmentVariables: .value([
+                    "TUIST_CAS_CLASSICAL_KEY_EXCHANGE": "1",
+                ])
+            )
+            .called(1)
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment()) func setupCache_defaultsTheCASLogPathOnCI() async throws {
         // Given
         let environment = try #require(Environment.mocked)
@@ -780,7 +812,7 @@ struct SetupCacheCommandServiceTests {
                 programArguments: .any,
                 environmentVariables: .value([
                     "TUIST_CAS_LOG": environment.casLogPath().pathString,
-                    "TUIST_CAS_PREFETCH": "keys",
+                    "TUIST_CAS_PREFETCH": "full",
                 ])
             )
             .called(1)
@@ -842,7 +874,7 @@ struct SetupCacheCommandServiceTests {
                 programArguments: .any,
                 environmentVariables: .value([
                     "TUIST_CAS_LOG": "/tmp/explicit-cas.log",
-                    "TUIST_CAS_PREFETCH": "keys",
+                    "TUIST_CAS_PREFETCH": "full",
                 ])
             )
             .called(1)

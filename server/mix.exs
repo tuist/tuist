@@ -20,7 +20,18 @@ defmodule Tuist.MixProject do
         project: "tuist/server",
         # The lumis and mdex_native NIFs exceed the 64 MiB snapshot limit. Their
         # builders still let the dependents (mdex) be cached.
-        cache: [portable: true, builders: cache_builders(), exclude: [:lumis, :mdex_native]]
+        cache: [portable: true, builders: cache_builders(), exclude: [:lumis, :mdex_native]],
+        # --cover runs on main and pull requests skip the tests their changes
+        # can't reach; server.yml's nightly run plans with
+        # --no-selective-testing and gives them their baseline (see
+        # docs/coverage-test-selection.md).
+        selective_testing: [strategy: :coverage],
+        # Coverage and selection only look at the server and its in-repository
+        # path dependencies (added for us), so changes to the repository's
+        # other projects neither appear in coverage nor make selection fall
+        # back. The root mise.toml pins the Erlang and Elixir the tests run on;
+        # laws/ is a separate Lean project the tests never load.
+        coverage: [paths: ["**", "../mise.toml", "!laws/**"]]
       ],
       deps: deps(),
       compilers: compilers(Mix.env()),
@@ -75,8 +86,9 @@ defmodule Tuist.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 1.0", override: true},
       {:jason, "~> 1.2"},
+      {:toml, "~> 0.7"},
       {:libcluster, "~> 3.5"},
-      {:bandit, "~> 1.12.0", override: true},
+      {:bandit, "~> 1.15", override: true},
       # Keep the production WebSocket adapter while qualifying storage changes;
       # upgrading this otherwise re-resolved transitive dependency is separate.
       {:websock_adapter, "0.6.0", override: true},
@@ -97,9 +109,8 @@ defmodule Tuist.MixProject do
       {:castore, "~> 1.0.22"},
       {:certifi, "~> 2.18", override: true},
       {:uniq, "~> 0.6"},
-      {:ex_aws, "~> 2.6"},
-      {:ex_aws_s3,
-       git: "https://github.com/tuist/ex_aws_s3/", ref: "7f3278bef49cc3fa6b4138a4077804d328a41c9c", override: true},
+      {:ex_aws, "~> 2.8"},
+      {:ex_aws_s3, "~> 2.6"},
       {:ex_cldr, "~> 2.37"},
       {:ex_cldr_numbers, "~> 2.38"},
       {:decimal, "~> 3.1", override: true},
@@ -153,6 +164,7 @@ defmodule Tuist.MixProject do
       # responses. Revert to a Hex version once the fix is released.
       {:emcp, github: "addstar34/emcp", ref: "c687e279cf4f550f69934549a1303312ed3a23b5", override: true},
       {:ex_json_schema, "~> 0.11.5"},
+      {:jsv, "~> 0.27"},
       {:ua_parser, "~> 1.8"},
       {:money, "~> 1.15"},
       {:image, "~> 0.60"},
@@ -190,6 +202,7 @@ defmodule Tuist.MixProject do
       {:boruta, git: "https://github.com/malach-it/boruta_auth", ref: "f72db0b1a85b3ed1bc4e2b1f5ea77421fa92c7d4"},
       {:minio_server, github: "LostKobrakai/minio_server", only: :dev},
       {:tuist_common, path: "../tuist_common"},
+      {:mldsa, path: "../mldsa"},
       {:tuist_ex, path: "../tuist_ex", runtime: false},
       {:slipstream, "~> 1.2.0"},
       {:lazy_html, ">= 0.1.0", only: :test},
@@ -212,8 +225,10 @@ defmodule Tuist.MixProject do
       # gRPC listener for events.tuist.dev. Serves the `once.events.v1`
       # protocol on its own port so the interactive HTTP endpoint is
       # untouched; grpc-elixir carries its own cowboy2 HTTP/2 server, so
-      # there is no need to teach Bandit gRPC.
-      {:grpc, "~> 0.9"},
+      # there is no need to teach Bandit gRPC. Since 1.0 the server lives in
+      # grpc_server; grpc keeps the client the generated stubs `use`.
+      {:grpc_server, "~> 1.1"},
+      {:grpc, "~> 1.1"},
       {:protobuf, "~> 0.14"},
       {:protobuf_generate, "~> 0.1", only: [:dev]},
       {:opentelemetry_phoenix, "~> 2.0"},

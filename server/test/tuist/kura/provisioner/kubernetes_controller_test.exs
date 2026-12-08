@@ -16,9 +16,10 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
   setup :set_mimic_from_context
 
   setup do
-    stub(Tuist.FeatureFlags, :kura_positive_fence_enabled?, fn _account -> false end)
+    stub(Tuist.FeatureFlags, :kura_replica_spread_enabled?, fn _account -> false end)
     stub(Tuist.FeatureFlags, :kura_encrypted_volumes_enabled?, fn _account -> false end)
     stub(Tuist.FeatureFlags, :kura_thin_volumes_enabled?, fn _account -> false end)
+    stub(Tuist.FeatureFlags, :kura_learned_memory_floor_enabled?, fn _account -> false end)
     stub(FunWithFlags, :enabled?, fn :kura_stable_hostname, _opts -> false end)
 
     stub(Identity, :endpoint_migration_enabled?, fn _account -> false end)
@@ -120,17 +121,20 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
   end
 
   describe "manifest/6" do
-    test "positive fencing is opt-in and changes the manifest revision" do
+    test "host spread is opt-in per account and changes the manifest revision" do
       account = %{name: "tuist"}
       before = KubernetesController.manifest("test", "candidate", account, eu_region(), %Server{})
-      refute Map.has_key?(before["spec"], "servingMode")
-      stub(Tuist.FeatureFlags, :kura_positive_fence_enabled?, fn ^account -> true end)
+      refute Map.has_key?(before["spec"], "replicaSpreadTopologyKey")
+      stub(Tuist.FeatureFlags, :kura_replica_spread_enabled?, fn ^account -> true end)
       after_manifest = KubernetesController.manifest("test", "candidate", account, eu_region(), %Server{})
-      assert after_manifest["spec"]["servingMode"] == "PositiveFenceV1"
+      assert after_manifest["spec"]["replicaSpreadTopologyKey"] == "kubernetes.io/hostname"
       revision = "tuist.dev/kura-manifest-revision"
 
       assert after_manifest["metadata"]["annotations"][revision] ==
-               before["metadata"]["annotations"][revision] <> "+positive-fence-v1"
+               before["metadata"]["annotations"][revision] <> "+host-spread"
+
+      assert KubernetesController.manifest_revision(%Server{account: account}, eu_region()) ==
+               after_manifest["metadata"]["annotations"][revision]
     end
 
     test "renders a KuraInstance without a per-account compute spec" do
@@ -385,6 +389,37 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
       assert profile.(:enterprise) == {1024, 4096, true, 4000}
       assert profile.(:pro) == {512, 4096, true, 4000}
       assert profile.(:air) == {256, 768, true, 1000}
+    end
+
+    test "lets the controller raise a paid plan's floor only for an account that opted in" do
+      stub(Tuist.Environment, :app_url, fn -> "https://tuist.dev" end)
+
+      stub(Tuist.Environment, :kura_control_plane_client_id, fn ->
+        "00000000-0000-0000-0000-000000000001"
+      end)
+
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      region = eu_region(%{memory_governed: true})
+      account = %Account{id: 1, name: "tuist"}
+
+      render = fn plan, opted_in? ->
+        stub(Tuist.Billing, :effective_plan, fn _ -> plan end)
+        stub(Tuist.FeatureFlags, :kura_learned_memory_floor_enabled?, fn ^account -> opted_in? end)
+        manifest = KubernetesController.manifest("kura-tuist-eu-west-1", "0.5.2", account, region, %Server{})
+        revision = KubernetesController.manifest_revision(%Server{account: account}, region)
+        assert manifest["metadata"]["annotations"]["tuist.dev/kura-manifest-revision"] == revision
+        {manifest["spec"]["memoryFloorMaxMib"], revision}
+      end
+
+      {nil, off} = render.(:enterprise, false)
+      {4096, on} = render.(:enterprise, true)
+      {2048, _pro} = render.(:pro, true)
+      # Air's floor is fixed, so opting in changes nothing, revision included.
+      assert {nil, :air |> render.(false) |> elem(1)} == render.(:air, true)
+
+      # The revision moves with the flag, which is what re-applies a live
+      # instance when an account opts in or out.
+      refute off == on
     end
 
     test "sizes a self-hosted deployment off its license rather than a subscription" do
@@ -1489,6 +1524,25 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
     end
   end
 
+  describe "manifest_revision/2 and the internal TLS control plane" do
+    # Existing instances take a new control-plane URL only through a revision
+    # change, and a region still on plaintext must keep its revision or every
+    # instance would re-apply on the deploy that ships this.
+    test "moves only for a region on the internal TLS URL" do
+      tls_url = "https://tuist-tuist-server.tuist.svc.cluster.local"
+      server = %Server{account: %Account{id: 1, name: "tuist"}}
+      stub(Tuist.Environment, :kura_tuist_tls_url, fn -> nil end)
+      plain = KubernetesController.manifest_revision(server, eu_region(%{tuist_base_url: "http://plain"}))
+      refute plain =~ "+cptls"
+
+      stub(Tuist.Environment, :kura_tuist_tls_url, fn -> tls_url end)
+      assert KubernetesController.manifest_revision(server, eu_region(%{tuist_base_url: "http://plain"})) == plain
+
+      moved = KubernetesController.manifest_revision(server, eu_region(%{tuist_base_url: tls_url}))
+      assert moved == plain <> "+cptls"
+    end
+  end
+
   describe "manifest_revision/2 and the CPU ceiling" do
     # The reconciler re-applies an existing instance only when the desired
     # revision differs from the annotation the live resource carries. A new
@@ -1969,10 +2023,10 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
   describe "rollout_health/2" do
     test "carries the controller's operator image hold with the aggregate" do
       expect(Client, :get_kura_instance, fn "kura", "kura-tuist-local-controller", _opts ->
-        {:ok, %{"status" => %{"imageHold" => "FencedReplacement", "rolloutHealth" => %{"ready" => true}}}}
+        {:ok, %{"status" => %{"imageHold" => "ReplicaMoveHeld", "rolloutHealth" => %{"ready" => true}}}}
       end)
 
-      assert {:ok, %{ready: true, image_hold: "FencedReplacement"}} =
+      assert {:ok, %{ready: true, image_hold: "ReplicaMoveHeld"}} =
                KubernetesController.rollout_health("kura-tuist-local-controller", local_controller_region())
     end
 
@@ -2375,19 +2429,40 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
                "http://actual-ref.kura.svc.cluster.local:4000"
     end
 
-    test "places the alder rack's cache on its storage node, in the mesh on the cluster network" do
+    test "places the rack sites' cache on both storage nodes, one replica each, in the mesh on the cluster network" do
       stub(Tuist.Environment, :env, fn -> :stag end)
       stub(Tuist.Environment, :kura_tuist_base_url, fn -> "http://tuist.tuist.svc.cluster.local" end)
       region = Regions.get("ber1-runners")
       account = %Account{id: 1, name: "tuist", subscriptions: []}
-      spec = KubernetesController.manifest("kura-tuist-ber1", "0.5.2", account, region, %Server{})["spec"]
+      manifest = KubernetesController.manifest("kura-tuist-ber1", "0.5.2", account, region, %Server{})
+      spec = manifest["spec"]
 
-      assert spec["replicas"] == 1
+      assert spec["replicas"] == 2
+      assert spec["replicaSpreadTopologyKey"] == "tuist.dev/rack-storage"
       assert spec["mesh"]
+      # The instance keeps its name and its private host, so running jobs keep
+      # their URL and the existing volume becomes ordinal 0's.
       assert spec["privateHost"] == "tuist-ber1-runners-staging.kura.tuist.dev"
       assert spec["ingressClassName"] == "kura-ber1-runners"
       assert spec["clientCIDRs"] == ["10.10.0.0/24"]
-      assert spec["nodeSelector"] == %{"node.cluster.x-k8s.io/pool" => "rack-storage-ber1"}
+      assert spec["nodeSelector"] == %{"tuist.dev/kura-runner-region" => "ber1-runners"}
+
+      # larch's Macs reach whichever site the primary is at through their own
+      # gateway, at the site's full rate.
+      assert spec["gatewayEntrances"] == [
+               %{
+                 "site" => "larch",
+                 "host" => "tuist-ber1-runners-via-larch-staging.kura.tuist.dev",
+                 "ingressClassName" => "kura-larch-runners",
+                 "clientCIDRs" => ["10.20.0.0/24"],
+                 "nodeSelector" => %{"node.cluster.x-k8s.io/pool" => "rack-storage-larch"}
+               }
+             ]
+
+      revision = manifest["metadata"]["annotations"]["tuist.dev/kura-manifest-revision"]
+      assert revision =~ "+replicas2+endpoint"
+      assert revision =~ "+spread"
+      assert revision =~ "+entrances"
 
       assert spec["tolerations"] == [
                %{"key" => "tuist.dev/rack-storage", "operator" => "Exists", "effect" => "NoSchedule"}

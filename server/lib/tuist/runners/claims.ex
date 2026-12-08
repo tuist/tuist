@@ -83,6 +83,7 @@ defmodule Tuist.Runners.Claims do
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.ConcurrencyLimit
   alias Tuist.Runners.JobCompletion
+  alias Tuist.Runners.PodDispatch
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
 
@@ -115,6 +116,11 @@ defmodule Tuist.Runners.Claims do
       platform's fleet (`Tuist.Runners.AirShare`).
     * `{:error, :pod_in_use}` — `pod_name` already owns a live
       claim. Closes the SA-token-reuse path.
+    * `{:error, :pod_committed}` — `pod_name` was already handed a
+      runner credential (`record_dispatch/3`), whether or not its claim
+      row still exists. A Pod runs one job, so a later claim can only
+      be its dispatch token, which shares a guest with the tenant's
+      code, being replayed.
 
   `site` is the rack site of the Node the claiming Pod runs on, nil off the
   rack. The claim and the job's lifecycle row record it, and so does the row of
@@ -128,7 +134,8 @@ defmodule Tuist.Runners.Claims do
 
       Repo.transaction(fn ->
         result =
-          with {:ok, account} <- fetch_account(account_id),
+          with :ok <- check_pod_not_dispatched(pod_name),
+               {:ok, account} <- fetch_account(account_id),
                {:ok, claim} <- insert_claim(workflow_job_id, account.id, fleet_name, pod_name, resources, site),
                {:ok, limit} <- try_lock_concurrency_limit(account.id, resources.platform),
                :ok <- check_reserved_capacity(account.id, limit, resources),
@@ -201,6 +208,82 @@ defmodule Tuist.Runners.Claims do
           {:error, :concurrency_limit_missing}
         end
     end
+  end
+
+  # The claim row's primary key only refuses a second claim while the first
+  # is live. It is deleted when the job completes, while the Pod's
+  # ServiceAccount, and so the token the job could have read, still exists.
+  defp check_pod_not_dispatched(pod_name) do
+    if Repo.exists?(from(d in PodDispatch, where: d.pod_name == ^pod_name)),
+      do: {:error, :pod_committed},
+      else: :ok
+  end
+
+  @doc """
+  Records that `pod_name` was handed a runner credential for
+  `workflow_job_id`. The dispatch's last step before the credential is
+  returned to the Pod, so a Pod never runs a job without this row: when
+  the write fails the caller releases the claim and returns no
+  credential. From then on `attempt/6` refuses the Pod.
+
+  Not done earlier, because a dispatch that fails before the credential is
+  returned (a failed mint, a lifecycle write) releases the claim and the
+  same Pod polls again.
+
+  Returns `:ok`, or `{:error, :pod_dispatch_not_recorded}`.
+  """
+  def record_dispatch(pod_name, account_id, workflow_job_id)
+      when is_binary(pod_name) and is_integer(account_id) and is_integer(workflow_job_id) do
+    Repo.insert_all(
+      PodDispatch,
+      [
+        %{
+          pod_name: pod_name,
+          account_id: account_id,
+          workflow_job_id: workflow_job_id,
+          dispatched_at: DateTime.utc_now()
+        }
+      ],
+      on_conflict: :nothing
+    )
+
+    :ok
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.error("runners: could not record a Pod's dispatch; withholding its credential",
+        pod: pod_name,
+        workflow_job_id: workflow_job_id,
+        reason: Exception.message(error)
+      )
+
+      {:error, :pod_dispatch_not_recorded}
+  end
+
+  @doc """
+  The Pods with a dispatch record written before `written_before`, for
+  `PodReconciliationWorker` to compare against the Pods that exist.
+  """
+  def list_dispatched_pod_names(%DateTime{} = written_before) do
+    Repo.all(
+      from(d in PodDispatch,
+        where: d.dispatched_at < ^written_before,
+        order_by: [asc: d.dispatched_at],
+        select: d.pod_name
+      )
+    )
+  end
+
+  @doc """
+  Deletes the dispatch records of `pod_names`. Only for Pods confirmed
+  gone: a projected token is bound to its Pod and stops authenticating
+  once the Pod is deleted, so the record has nothing left to refuse.
+  Returns the row count.
+  """
+  def delete_dispatches([]), do: 0
+
+  def delete_dispatches(pod_names) when is_list(pod_names) do
+    {count, _} = Repo.delete_all(from(d in PodDispatch, where: d.pod_name in ^pod_names))
+    count
   end
 
   defp fetch_account(account_id) do
@@ -353,16 +436,15 @@ defmodule Tuist.Runners.Claims do
   neither, rather than stamping the losing runner's name on the
   winner's claim and lifecycle row.
 
-  Returns `:ok` whether or not the row is still around (the
-  `workflow_job.completed` webhook can arrive between mint and
-  the call to `mark_running/3`, deleting the row out from
-  under us).
+  Returns `{:error, :stale_claim}` if the claim disappeared or was replaced
+  while minting. Dispatch must stop before handing out credentials or clearing
+  the payload belonging to the replacement claim.
   """
   def mark_running(workflow_job_id, runner_name, %DateTime{} = claimed_at)
       when is_integer(workflow_job_id) and is_binary(runner_name) do
-    {:ok, _} =
+    {:ok, result} =
       Repo.transaction(fn ->
-        {_count, _} =
+        {count, _} =
           Repo.update_all(
             from(c in Claim,
               where:
@@ -372,10 +454,15 @@ defmodule Tuist.Runners.Claims do
             set: [lifecycle_state: "running", runner_name: runner_name]
           )
 
-        WorkflowJobs.transition_running(workflow_job_id, runner_name, claimed_at)
+        if count == 1 do
+          WorkflowJobs.transition_running(workflow_job_id, runner_name, claimed_at)
+          :ok
+        else
+          {:error, :stale_claim}
+        end
       end)
 
-    :ok
+    result
   end
 
   @doc """
@@ -428,10 +515,13 @@ defmodule Tuist.Runners.Claims do
 
   **Recovery path only.** This releases the claim of whichever Pod
   *claimed* the job, which is not necessarily the Pod that *ran* it —
-  GitHub assigns jobs to any label-eligible runner. The completed
-  webhook must therefore NOT use this (see `complete_by_runner_name/3`);
-  it exists for `OrphanedRunnersWorker`, where a GitHub-side terminal
-  status has already proven the claim is stale and the slot is leaked.
+  GitHub assigns jobs to any label-eligible runner. Neither the completed
+  webhook nor `OrphanedRunnersWorker`'s GitHub recovery may use it for a
+  GitHub job (see `complete_by_runner_name/3`): a GitHub-side terminal
+  status proves the job is over, not that the runner behind the claim
+  naming it is idle. It is for providers whose claim is bound to exactly
+  one job at mint (Buildkite, GitLab, Bitrise, API jobs) and for jobs no
+  runner could have taken.
 
   Job-keyed, like `release/2`: a claim whose job was displaced no longer
   names it and is left alone, which is right — that Pod's slot is held for
@@ -476,13 +566,21 @@ defmodule Tuist.Runners.Claims do
   still running. This is the same trap `complete/1` warns about and that
   `executing?/1` guards for the queued-side recovery.
 
-  So the claim is released only when the claimed job AND the executed job
-  (whichever of the two the claim still names) are both complete. A runner
-  minted for a single-shot JIT runs at most one job, so those two cover
-  everything the claim can be holding the slot for. A displaced claim names
-  no job at all — `record_execution/3` cleared it — and is held purely for
-  the executed one; a claim naming neither is not this pass's to release,
-  since nothing proves the runner is finished.
+  So the claim is released only once the job its runner executed is
+  complete, and the claimed job too while the claim still names it. A
+  runner minted for a single-shot JIT runs at most one job, so a completed
+  executed job proves the runner is finished.
+
+  A claim with no recorded execution is never released here, even when its
+  claimed job completed. That job may have run on another runner, and the
+  runner behind this claim may be idle, still registered with GitHub, or
+  already running a job whose `in_progress` webhook has not landed yet.
+  The runner's idle timeout (300 s) counts from its registration, after the
+  VM boots, while `threshold` counts from the claim, so an idle runner
+  outlives a claim this pass would have released, and the next job GitHub
+  hands it would run with no claim charging its slot. Such a claim is freed
+  when its Pod stops (`release_by_pod_name/1`), or by
+  `PodClaimReconciliationWorker` when that report is lost.
 
   `threshold` only avoids racing the webhook's own release between the
   completion insert and the delete; it is not the staleness signal.
@@ -494,11 +592,8 @@ defmodule Tuist.Runners.Claims do
       Repo.delete_all(
         from(c in Claim,
           where: c.claimed_at < ^threshold,
-          where: not (is_nil(c.workflow_job_id) and is_nil(c.executed_workflow_job_id)),
-          where: is_nil(c.workflow_job_id) or c.workflow_job_id in subquery(completed),
-          where:
-            is_nil(c.executed_workflow_job_id) or
-              c.executed_workflow_job_id in subquery(completed)
+          where: c.executed_workflow_job_id in subquery(completed),
+          where: is_nil(c.workflow_job_id) or c.workflow_job_id in subquery(completed)
         )
       )
 

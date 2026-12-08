@@ -10,6 +10,7 @@ defmodule Tuist.Automations do
   alias Tuist.Automations.Alerts.Event, as: AlertEvent
   alias Tuist.Automations.Alerts.Revision
   alias Tuist.Automations.Monitors.FlakyTestsMonitor
+  alias Tuist.Automations.Monitors.TestDurationMonitor
   alias Tuist.Automations.Workers.AlertEvaluationWorker
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
@@ -702,6 +703,9 @@ defmodule Tuist.Automations do
         "reliability_rate" ->
           FlakyTestsMonitor.evaluate_by_reliability_rate(alert, test_case_ids)
 
+        "test_duration" ->
+          TestDurationMonitor.evaluate(alert, test_case_ids)
+
         "test_updated" ->
           %{triggered: []}
 
@@ -1334,7 +1338,7 @@ defmodule Tuist.Automations do
   defp run_event_actions(alert, test_case_id) do
     entity = %{type: :test_case, id: test_case_id}
 
-    case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity) do
+    case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity, :triggered) do
       :ok ->
         create_alert_event(%{
           alert_id: alert.id,

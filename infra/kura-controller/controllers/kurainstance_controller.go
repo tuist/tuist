@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	k8slabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -105,6 +106,8 @@ const (
 	minPrimaryPodAge = 10 * time.Minute
 
 	sharedSecretsName                           = "kura-shared-secrets"
+	overridesConfigMapName                      = "kura-overrides"
+	overridesHashAnnotation                     = "kura.tuist.dev/overrides-hash"
 	otlpTracesEndpointEnvVar                    = "KURA_OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 	environmentEnvVar                           = "KURA_OTEL_DEPLOYMENT_ENVIRONMENT"
 	snapshotCacheMaxBytesEnvVar                 = "KURA_SNAPSHOT_CACHE_MAX_BYTES"
@@ -172,6 +175,9 @@ type KuraInstanceReconciler struct {
 	// Pods scheduled there drop the Cilium egress-bandwidth annotation; see
 	// configurePodEgressBandwidth.
 	EgressTreeNodePools []string
+	// SchedulerName is the scheduler Kura pods ask for; empty is the default
+	// scheduler. See templateSchedulerName for when a template adopts it.
+	SchedulerName       string
 	RuntimeStatusClient RuntimeStatusClient
 	// NodeLocalRuntimeStatusClient samples the pods of instances with
 	// spec.nodeLocalNetwork, whose pod IPs the controller cannot reach.
@@ -186,9 +192,13 @@ type KuraInstanceReconciler struct {
 	ConnectivityDiagnosticsInstances []string
 	ConnectivityDiagnosticsExpiresAt time.Time
 	ConnectivityDiagnosticsPrepare   bool
-	gatewayCacheMu                   sync.Mutex
-	gatewayCache                     map[string]gatewaySnapshot
-	clientDNSCache                   map[string]clientDNSObservation
+	// ServerCAConfigMap names the ConfigMap (key ca.crt) with the server's
+	// internal CA. Instances whose control-plane URL is https in the cluster
+	// mount it; empty leaves every instance on its system roots.
+	ServerCAConfigMap string
+	gatewayCacheMu    sync.Mutex
+	gatewayCache      map[string]gatewaySnapshot
+	clientDNSCache    map[string]clientDNSObservation
 
 	// podSamples holds the last-known /status/rollout report per pod, keyed
 	// by instance. It exists for the rollout-health aggregate: a pod that
@@ -199,6 +209,23 @@ type KuraInstanceReconciler struct {
 	// tolerates by treating counter decreases as no growth.
 	podSamplesMu sync.Mutex
 	podSamples   map[types.NamespacedName]map[string]*podRuntimeSample
+
+	// heldRebuilds is the reason each held data volume rebuild was last
+	// reported with, keyed by instance and claim, so a hold that lasts as long
+	// as a region has one host is logged when it starts or changes rather
+	// than on every reconcile. In-memory only: a restart reports it once more.
+	heldRebuildsMu sync.Mutex
+	heldRebuilds   map[types.NamespacedName]map[string]string
+	// stalledMoves names, per instance, the reason its storage work is held
+	// whenever every pending volume replacement is held, so the resize path
+	// makes no progress and the requested image waits on a node that can take
+	// the move (publishResizeStatus).
+	stalledMoves map[types.NamespacedName]string
+
+	// landingLeases holds the one replica move in flight per pool; see
+	// landing_lease.go.
+	landingLeasesMu sync.Mutex
+	landingLeases   map[string]landingLease
 }
 
 type RuntimeStatusClient interface {
@@ -249,17 +276,16 @@ func (tlsPeerPathProber) Probe(ctx context.Context, address string, serverName s
 type runtimeStatus struct {
 	ConnectionIncarnation      string `json:"connection_incarnation"`
 	invalidObservation         bool
-	ServingAuthority           servingReport `json:"serving_authority"`
-	Ready                      bool          `json:"ready"`
-	State                      string        `json:"state"`
-	RingMembers                int           `json:"ring_members"`
-	RingFingerprint            string        `json:"ring_fingerprint"`
-	WriterLockOwned            bool          `json:"writer_lock_owned"`
-	Generation                 uint64        `json:"generation"`
-	BackfillingPeers           int64         `json:"backfill_backfilling_peers"`
-	MemoryPressureState        int64         `json:"memory_pressure_state"`
-	FDTimeoutCount             uint64        `json:"fd_timeout_count"`
-	PeerConnectionFailureCount uint64        `json:"peer_connection_failure_count"`
+	Ready                      bool   `json:"ready"`
+	State                      string `json:"state"`
+	RingMembers                int    `json:"ring_members"`
+	RingFingerprint            string `json:"ring_fingerprint"`
+	WriterLockOwned            bool   `json:"writer_lock_owned"`
+	Generation                 uint64 `json:"generation"`
+	BackfillingPeers           int64  `json:"backfill_backfilling_peers"`
+	MemoryPressureState        int64  `json:"memory_pressure_state"`
+	FDTimeoutCount             uint64 `json:"fd_timeout_count"`
+	PeerConnectionFailureCount uint64 `json:"peer_connection_failure_count"`
 	// BackfillInitialCycle reports whether a pod's initial peer catch-up has
 	// settled. Primary selection deliberately does NOT consume it (see
 	// primaryPodHealth): a rolling deploy has to promote a caught-up standby
@@ -277,6 +303,13 @@ type runtimeStatus struct {
 	// GatewayGRPCPort is the gRPC-only listener the process has bound, zero
 	// when it has none. It is the evidence the gRPC Ingress switches on.
 	GatewayGRPCPort int32 `json:"gateway_grpc_port"`
+	// The floor-derived admission pool and the peak foreground demand on it
+	// over the last one to two minutes, which memory autosizing learns the
+	// floor from. Nil from a release that predates them: no reading, never
+	// a reading of zero.
+	FloorPoolCapacityBytes          *uint64 `json:"floor_pool_capacity_bytes"`
+	FloorPoolRecentPeakDemandBytes  *uint64 `json:"floor_pool_recent_peak_demand_bytes"`
+	FloorPoolAdmissionTimeoutsTotal *uint64 `json:"floor_pool_admission_timeouts_total"`
 }
 
 // podRuntimeSample is one pod's last observed /status/rollout report plus
@@ -459,6 +492,7 @@ func terminationGracePeriodSeconds() int64 {
 
 func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx).WithValues("kurainstance", req.NamespacedName)
+	ctx, timings := withReconcileTimings(ctx)
 
 	instance := &kurav1alpha1.KuraInstance{}
 	if err := r.Get(ctx, req.NamespacedName, instance); err != nil {
@@ -483,6 +517,9 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		if err := r.cleanupLegacyAccountPublicPeerService(ctx, instance); err != nil {
 			return ctrl.Result{}, err
 		}
+		if err := r.cleanupAccountPeerService(ctx, instance); err != nil {
+			return ctrl.Result{}, err
+		}
 		// The StatefulSet's Delete retention policy drops the data PVCs when the
 		// StatefulSet is garbage-collected with the instance, but the default
 		// hcloud-volumes StorageClass retains the underlying Hetzner volume. Flip
@@ -496,6 +533,7 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{}, err
 		}
 		r.forgetPodSamples(instance)
+		r.reportHeldRebuilds(ctx, instance, nil)
 		controllerutil.RemoveFinalizer(instance, KuraInstanceFinalizer)
 		return ctrl.Result{}, r.Update(ctx, instance)
 	}
@@ -539,6 +577,8 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	samples := r.sampleRuntimeStatuses(ctx, instance, pods)
 	r.observeSteadyCPUUsage(ctx, instance, pods, samples)
 	applyScheduleCap(instance, pods, time.Now())
+	r.observeMemoryDemand(ctx, instance, pods, samples, time.Now())
+	applyMemoryScheduleCap(instance, pods, time.Now())
 	// A single-copy LVM migration runs a temporary standby (lvm_standby.go).
 	// Roles and the storage lifecycle count it; spec and status writes keep the
 	// declared instance.
@@ -554,6 +594,8 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	stableProbe := r.startStableProbe(ctx, instance, primaryPod, pods, samples)
+	defer stableProbe.stop()
 	// The public peer plane follows the gateway, and the gateway is derived
 	// from the primary, so both reconcile only once the roles are settled.
 	if err := r.reconcileInstancePublicPeerService(ctx, instance, gatewayPod); err != nil {
@@ -592,7 +634,7 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.retireLegacyGRPCCertificate(ctx, instance); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.reconcileStableEndpoint(ctx, instance, primaryPod, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, primaryPod, pods, samples, stableProbe); err != nil {
 		// A DNS control-plane outage must not block repairs to the cache workload.
 		// The failed observation clears readiness; the periodic pass retries it.
 		logger.Error(err, "reconcile stable DNS advertisement")
@@ -606,23 +648,8 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	// the instance with a claim that can never bind and nothing to self-heal it.
 	// It is already broken, so recreate the StatefulSet, dropping its PVCs via
 	// the Delete retention policy, and let it provision fresh volumes on the
-	// current node. A fenced-serving instance holds instead, for that and for a
-	// storageClassName change, which the rolling path below skips for it.
-	// Requeue while the cleanup is in flight so the recreated StatefulSet never
-	// re-adopts a stale PVC.
-	if fencedServing(instance) {
-		if err := r.holdRecoveryRollout(ctx, instance); err != nil {
-			return ctrl.Result{}, err
-		}
-	}
-	if err := r.requestExitRecovery(ctx, instance, pods); err != nil {
-		return ctrl.Result{}, err
-	}
-	if inProgress, err := r.reconcileReplicaRecovery(ctx, instance, pods, samples, primaryPod); err != nil {
-		return ctrl.Result{}, err
-	} else if inProgress {
-		return ctrl.Result{RequeueAfter: 2 * time.Second}, r.publishPeerRoles(ctx, served, pods, primaryPod, gatewayPod)
-	}
+	// current node. Requeue while the cleanup is in flight so the recreated
+	// StatefulSet never re-adopts a stale PVC.
 	if inProgress, err := r.reconcileStaleDataStorage(ctx, served); err != nil {
 		return ctrl.Result{}, err
 	} else if inProgress {
@@ -666,7 +693,7 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			if err := r.reconcileStatefulSetDuringResize(ctx, served); err != nil {
 				return ctrl.Result{}, err
 			}
-			return ctrl.Result{RequeueAfter: 10 * time.Second}, r.publishPeerRoles(ctx, served, pods, primaryPod, gatewayPod)
+			return ctrl.Result{RequeueAfter: 10 * time.Second}, r.publishResizeStatus(ctx, served, pods, primaryPod, gatewayPod)
 		}
 		desired = lvmHeldTemplate(served, sts)
 	}
@@ -709,6 +736,10 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{}, err
 		}
 	}
+	handoffRollout, err := r.reconcilePrimaryHandoffRollout(ctx, desired, primaryPod)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
 	if err := r.replacePendingPodsForStorageDecrease(ctx, desired); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -737,15 +768,16 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	instance.Status.ObservedImage = rollout.observedImage
 	instance.Status.ReadyReplicas = rollout.readyReplicas
 	instance.Status.Message = rollout.message
-	instance.Status.ImageHold = rollout.imageHold
-	if image, held := heldRuntimeImage(instance); held {
-		instance.Status.Phase = "Pending"
-		instance.Status.ImageHold = imageHoldFencedPin
-		instance.Status.Message = fmt.Sprintf("Requested runtime image %s is held at qualified image %s; qualify the new image before updating the fenced runtime pin", instance.Spec.Image, image)
-	}
-	if fencedServing(instance) && primaryPod == "fenced-unavailable" {
-		instance.Status.Phase = "Pending"
-		instance.Status.Message = "No acknowledged serving authority; inspect the durable serving grant"
+	instance.Status.ImageHold = ""
+	if rollout.phase == "Pending" && instance.Spec.ReplicaSpreadTopologyKey != "" {
+		nodes := &corev1.NodeList{}
+		if err := r.List(ctx, nodes); err != nil {
+			return ctrl.Result{}, err
+		}
+		if spreadUnplaceable(instance, nodes.Items) {
+			instance.Status.ImageHold = imageHoldSpreadUnplaceable
+			instance.Status.Message = fmt.Sprintf("%s; %d replicas need distinct %s values but the selected nodes offer fewer, so a replica stays Pending until a host joins or the spread is dropped", rollout.message, replicas(instance), instance.Spec.ReplicaSpreadTopologyKey)
+		}
 	}
 	instance.Status.NodeAddress = external.nodeAddress
 	instance.Status.NodePortCache = external.nodePortCache
@@ -753,7 +785,10 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	instance.Status.RolloutHealth = r.aggregateRolloutHealth(served, pods)
 	instance.Status.PeerRoles = peerRoles(served, pods, primaryPod, gatewayPod)
 
-	if err := r.Status().Update(ctx, instance); err != nil {
+	written := time.Now()
+	err = r.Status().Update(ctx, instance)
+	timeCall(ctx, statusWriteTiming, written)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -762,7 +797,12 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		logger.Error(err, "update optional connectivity diagnostics")
 	}
 
-	logger.Info("reconciled Kura instance", "phase", rollout.phase, "readyReplicas", rollout.readyReplicas)
+	logger.Info("reconciled Kura instance", append([]any{"phase", rollout.phase, "readyReplicas", rollout.readyReplicas}, timings.logValues()...)...)
+	// A held rollout advances on runtime catch-up and endpoint changes, which
+	// raise no pod event, so it is polled rather than left to the resync.
+	if handoffRollout {
+		return ctrl.Result{RequeueAfter: 3 * time.Second}, nil
+	}
 	return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 }
 
@@ -1599,6 +1639,44 @@ func (r *KuraInstanceReconciler) cleanupLegacyAccountPublicPeerService(
 	return r.Delete(ctx, service)
 }
 
+// cleanupAccountPeerService deletes the account's headless peer Service with
+// the account's last instance. Every region of an account shares it, so it has
+// no owner reference, and without this it outlives the account forever. A
+// sibling created after the list re-creates it on its own reconcile.
+func (r *KuraInstanceReconciler) cleanupAccountPeerService(
+	ctx context.Context,
+	instance *kurav1alpha1.KuraInstance,
+) error {
+	name := accountPeerServiceName(instance)
+	service := &corev1.Service{}
+	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: instance.Namespace}, service); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil
+		}
+		return err
+	}
+	labels := service.GetLabels()
+	if labels["app.kubernetes.io/managed-by"] != "kura-controller" || labels["tuist.dev/account"] != instance.Spec.AccountHandle {
+		return nil
+	}
+
+	instances := &kurav1alpha1.KuraInstanceList{}
+	if err := r.List(ctx, instances, client.InNamespace(instance.Namespace)); err != nil {
+		return err
+	}
+	for i := range instances.Items {
+		sibling := &instances.Items[i]
+		if sibling.Name != instance.Name && sibling.DeletionTimestamp.IsZero() && accountPeerServiceName(sibling) == name {
+			return nil
+		}
+	}
+
+	if err := r.Delete(ctx, service, client.Preconditions{UID: &service.UID}); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
 func legacyPeerServiceMatchesHost(service *corev1.Service, host string) bool {
 	if host == "" {
 		return false
@@ -2275,10 +2353,6 @@ func (r *KuraInstanceReconciler) selectPrimaryPod(
 	pods []corev1.Pod,
 	samples map[string]runtimeStatus,
 ) (string, map[string]bool, error) {
-	if fencedServing(instance) {
-		primary, err := r.fencedPrimary(ctx, instance, samples)
-		return primary, map[string]bool{}, err
-	}
 	current := ""
 	service := &corev1.Service{}
 	switch err := r.Get(ctx, types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}, service); {
@@ -2342,6 +2416,20 @@ func (r *KuraInstanceReconciler) selectPrimaryPod(
 		}
 		// Do not substitute an unverified destination during a storage handoff.
 		return current, evacuating, nil
+	}
+	// A held rollout replaces the routed primary last, and only after both
+	// roles have moved to an updated, caught-up replica.
+	sts := &appsv1.StatefulSet{}
+	switch err := r.Get(ctx, types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}, sts); {
+	case err == nil:
+		for name := range primaryHandoffDemotions(sts, pods) {
+			if evacuating == nil {
+				evacuating = map[string]bool{}
+			}
+			evacuating[name] = true
+		}
+	case !apierrors.IsNotFound(err):
+		return "", nil, err
 	}
 	demoteEvacuatingPods(pods, health, caughtUp, evacuating)
 	return choosePrimaryPod(current, instance.Name, pods, health), evacuating, nil
@@ -2503,10 +2591,26 @@ func (r *KuraInstanceReconciler) sampleRuntimeStatuses(
 ) map[string]runtimeStatus {
 	statusClient := r.runtimeStatusClient(instance)
 
+	// Each poll is a round trip to the pod's region, so they run together.
+	type poll struct {
+		status runtimeStatus
+		err    error
+	}
+	polls := make([]poll, len(pods))
+	var polling sync.WaitGroup
+	for i := range pods {
+		polling.Go(func() {
+			polls[i].status, polls[i].err = statusClient.Status(ctx, pods[i])
+		})
+	}
+	waited := time.Now()
+	polling.Wait()
+	timeCall(ctx, statusPollWaitTiming, waited)
+
 	fresh := map[string]runtimeStatus{}
 	uids := map[string]types.UID{}
 	for i := range pods {
-		status, err := statusClient.Status(ctx, pods[i])
+		status, err := polls[i].status, polls[i].err
 		if err != nil {
 			log.FromContext(ctx).V(1).Info("failed to read Kura pod rollout status", "pod", pods[i].Name, "error", err)
 		}
@@ -2719,6 +2823,46 @@ func (r *KuraInstanceReconciler) publishPeerRoles(
 	return r.Status().Update(ctx, instance)
 }
 
+// publishResizeStatus is publishPeerRoles for the resize path's early return,
+// which skips the full status write. While every replacement the resize needs
+// is held (a colocated standby with no host that has room for it), the resize
+// stays in flight indefinitely and a requested image never reaches the pods:
+// that is an image waiting on an operator, like SpreadUnplaceable, so it is
+// published as ReplicaMoveHeld and the rollout gate leaves the server out of
+// convergence instead of pausing the fleet at the wave deadline. The hold is
+// set only while no other hold applies, and cleared once the move proceeds or
+// the image is observed.
+func (r *KuraInstanceReconciler) publishResizeStatus(
+	ctx context.Context,
+	instance *kurav1alpha1.KuraInstance,
+	pods []corev1.Pod,
+	primaryPod, gatewayPod string,
+) error {
+	key := types.NamespacedName{Namespace: instance.Namespace, Name: instance.Name}
+	r.heldRebuildsMu.Lock()
+	reason, stalled := r.stalledMoves[key]
+	r.heldRebuildsMu.Unlock()
+
+	hold, message := instance.Status.ImageHold, instance.Status.Message
+	waiting := stalled && instance.Status.ObservedImage != instance.Spec.Image
+	switch {
+	case waiting && (hold == "" || hold == imageHoldReplicaMoveHeld):
+		hold = imageHoldReplicaMoveHeld
+		message = fmt.Sprintf("Requested image %s waits on a held replica move (%s); a host in the pool needs room for the standby, or the spread must be dropped", instance.Spec.Image, reason)
+	case !waiting && hold == imageHoldReplicaMoveHeld:
+		hold = ""
+	}
+
+	roles := peerRoles(instance, pods, primaryPod, gatewayPod)
+	if peerRolesEqual(instance.Status.PeerRoles, roles) && hold == instance.Status.ImageHold && message == instance.Status.Message {
+		return nil
+	}
+	instance.Status.PeerRoles = roles
+	instance.Status.ImageHold = hold
+	instance.Status.Message = message
+	return r.Status().Update(ctx, instance)
+}
+
 func peerRolesEqual(left, right []kurav1alpha1.KuraInstancePeerRole) bool {
 	if len(left) != len(right) {
 		return false
@@ -2830,14 +2974,14 @@ func defaultRuntimeStatusClient() RuntimeStatusClient {
 func (r *KuraInstanceReconciler) runtimeStatusClient(instance *kurav1alpha1.KuraInstance) RuntimeStatusClient {
 	if instance.Spec.NodeLocalNetwork != nil {
 		if r.NodeLocalRuntimeStatusClient != nil {
-			return r.NodeLocalRuntimeStatusClient
+			return timedRuntimeStatusClient{r.NodeLocalRuntimeStatusClient}
 		}
 		return unavailableRuntimeStatusClient{reason: "no API server port-forward client is configured for node-local instances"}
 	}
 	if r.RuntimeStatusClient != nil {
-		return r.RuntimeStatusClient
+		return timedRuntimeStatusClient{r.RuntimeStatusClient}
 	}
-	return defaultRuntimeStatusClient()
+	return timedRuntimeStatusClient{defaultRuntimeStatusClient()}
 }
 
 func (c *httpRuntimeStatusClient) Status(ctx context.Context, pod corev1.Pod) (runtimeStatus, error) {
@@ -3470,12 +3614,12 @@ func (r *KuraInstanceReconciler) reconcileStatefulSet(ctx context.Context, insta
 // applyStatefulSet creates or updates the instance's StatefulSet. With
 // createHeld, a StatefulSet it creates starts on the resize's rollout hold.
 func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance *kurav1alpha1.KuraInstance, createHeld bool) error {
-	if image, held := heldRuntimeImage(instance); held {
-		instance = instance.DeepCopy()
-		instance.Spec.Image = image
-	}
 	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: instance.Name, Namespace: instance.Namespace}}
 	sharedSecretsResourceVersion, err := r.sharedSecretsResourceVersion(ctx, instance.Namespace)
+	if err != nil {
+		return err
+	}
+	overrides, err := r.overridesEnv(ctx, instance.Namespace)
 	if err != nil {
 		return err
 	}
@@ -3483,6 +3627,7 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		existingVolumeClaimTemplates := sts.Spec.VolumeClaimTemplates
 		tolerations := nodeLocalTolerations(instance, sts)
 		fastProbes := templateUsesFastProbes(sts, instance)
+		schedulerName := templateSchedulerName(sts, instance, r.SchedulerName)
 		if err := controllerutil.SetControllerReference(instance, sts, r.Scheme); err != nil {
 			return err
 		}
@@ -3505,10 +3650,13 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		}
 		previousTemplate := sts.Spec.Template.DeepCopy()
 		sts.Spec.Template = podTemplate(instance, r.OTLPTracesEndpoint, r.Environment, sharedSecretsResourceVersion, binPackCeiling, gatewayGRPC, fastProbes)
+		applyOverrides(&sts.Spec.Template, overrides)
 		setKuraDiskReservation(&sts.Spec.Template.Spec, instance, disk)
+		sts.Spec.Template.Spec.SchedulerName = schedulerName
 		sts.Spec.Template.Spec.Tolerations = tolerations
 		configurePodEgressBandwidth(instance, &sts.Spec.Template, previousTemplate, r.EgressTreeNodePools)
 		r.configureConnectivityDiagnostics(instance, &sts.Spec.Template, previousTemplate)
+		r.configureServerCA(instance, &sts.Spec.Template)
 		if err := r.configurePrivateReplication(ctx, instance, &sts.Spec.Template, previousTemplate); err != nil {
 			return err
 		}
@@ -3524,12 +3672,8 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 			WhenDeleted: appsv1.DeletePersistentVolumeClaimRetentionPolicyType,
 			WhenScaled:  appsv1.RetainPersistentVolumeClaimRetentionPolicyType,
 		}
-		if fencedServing(instance) || instance.Spec.ReplicaRecovery != nil || instance.Status.ReplicaRecovery != nil {
-			sts.Spec.UpdateStrategy = appsv1.StatefulSetUpdateStrategy{Type: appsv1.OnDeleteStatefulSetStrategyType}
-			sts.Spec.PersistentVolumeClaimRetentionPolicy.WhenDeleted = appsv1.RetainPersistentVolumeClaimRetentionPolicyType
-			delete(sts.Annotations, cpuResizeHoldAnnotation)
-		}
 		holdCPURequestChange(sts, previousTemplate, time.Now())
+		holdTemplateChangeForPrimaryHandoff(instance, sts)
 		return nil
 	})
 	return err
@@ -3547,9 +3691,6 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 // image. This makes the operation safe across retries without repeatedly
 // restarting a new pod that is still bootstrapping.
 func (r *KuraInstanceReconciler) replaceUnreadyPodsForImageChange(ctx context.Context, instance *kurav1alpha1.KuraInstance) error {
-	if fencedServing(instance) {
-		return nil
-	}
 	if instance.Annotations[unreadyPodsReplacedForImageAnnotation] == instance.Spec.Image {
 		return nil
 	}
@@ -3647,13 +3788,7 @@ func podKuraImage(pod *corev1.Pod) string {
 // the ring it is told to budget and evicts down into it, so it is left alone
 // unless its class is also wrong, in which case it is replaced at the declared
 // size.
-//
-// A fenced-serving instance is skipped: its storage is replaced only through
-// explicit replica recovery, and a class change holds in the stale-storage path.
 func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context, instance *kurav1alpha1.KuraInstance) (bool, error) {
-	if fencedServing(instance) {
-		return r.reconcileFencedDataStorageResize(ctx, instance)
-	}
 	if held, err := r.lvmMigrationTemplateHeld(ctx, instance); err != nil || held {
 		return true, err
 	}
@@ -3689,6 +3824,7 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 	if err != nil {
 		return false, err
 	}
+	r.reportHeldRebuilds(ctx, instance, replacements)
 	if deleting {
 		return true, nil
 	}
@@ -3796,6 +3932,9 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 	// replica already rebuilt and coming back, or with nothing serving a second
 	// rebuild would discard the copy that could have recovered first.
 	for _, volume := range replacements {
+		if volume.held {
+			continue
+		}
 		if !serving[volume.ordinal] && othersSettled(volume.ordinal, true) {
 			allowed, err := r.lvmMigrationAllowed(ctx, instance, volume)
 			if err != nil {
@@ -3804,7 +3943,7 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 			if !allowed {
 				continue
 			}
-			return true, r.rebuildDataVolume(ctx, instance, volume, false)
+			return true, r.rebuildLandingVolume(ctx, instance, volume, false)
 		}
 	}
 	// Never take a serving replica down while another is already down. Waiting
@@ -3812,7 +3951,7 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 	// also what makes a rebuilt pod's backfill worth anything: it has a serving
 	// sibling to read from.
 	for _, volume := range replacements {
-		if serving[volume.ordinal] && othersSettled(volume.ordinal, false) {
+		if !volume.held && serving[volume.ordinal] && othersSettled(volume.ordinal, false) {
 			allowed, err := r.lvmMigrationAllowed(ctx, instance, volume)
 			if err != nil {
 				return true, err
@@ -3824,10 +3963,47 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 				log.FromContext(ctx).Info("waiting for a rebuilt Kura replica to catch up before rebuilding its sibling", "reason", reason)
 				return true, nil
 			}
-			return true, r.rebuildDataVolume(ctx, instance, volume, true)
+			return true, r.rebuildLandingVolume(ctx, instance, volume, true)
 		}
 	}
 	return true, nil
+}
+
+// reportHeldRebuilds logs each held rebuild among replacements when its hold
+// starts or its reason changes, and forgets holds that have ended so a later
+// one is reported again.
+func (r *KuraInstanceReconciler) reportHeldRebuilds(ctx context.Context, instance *kurav1alpha1.KuraInstance, replacements []dataVolumeReplacement) {
+	held := map[string]string{}
+	for _, volume := range replacements {
+		if volume.held {
+			held[volume.claim.Name] = volume.reason
+		}
+	}
+	key := types.NamespacedName{Namespace: instance.Namespace, Name: instance.Name}
+	r.heldRebuildsMu.Lock()
+	defer r.heldRebuildsMu.Unlock()
+	if len(held) > 0 && len(held) == len(replacements) {
+		if r.stalledMoves == nil {
+			r.stalledMoves = map[types.NamespacedName]string{}
+		}
+		r.stalledMoves[key] = replacements[0].reason
+	} else {
+		delete(r.stalledMoves, key)
+	}
+	previous := r.heldRebuilds[key]
+	for claim, reason := range held {
+		if previous[claim] != reason {
+			log.FromContext(ctx).Info("holding a Kura data volume rebuild until a node can take it", "pvc", claim, "reason", reason)
+		}
+	}
+	if len(held) == 0 {
+		delete(r.heldRebuilds, key)
+		return
+	}
+	if r.heldRebuilds == nil {
+		r.heldRebuilds = map[types.NamespacedName]map[string]string{}
+	}
+	r.heldRebuilds[key] = held
 }
 
 // siblingsCatchingUp reports whether any replica other than ordinal has yet to
@@ -3860,6 +4036,12 @@ type dataVolumeReplacement struct {
 	ordinal int32
 	claim   *corev1.PersistentVolumeClaim
 	reason  string
+	// held keeps the resize in flight, and so the rollout on OnDelete,
+	// without rebuilding this volume yet.
+	held bool
+	// moves marks a rebuild whose replacement must land on another host, so
+	// it takes its pool's landing lease (landing_lease.go).
+	moves bool
 }
 
 // A shrunk claim's volume is rebuilt only when the surplus is worth emptying a
@@ -3888,12 +4070,10 @@ func oversizedClaim(bound, desired resource.Quantity) bool {
 // its old ceiling (templateDiskReservation), and an LVM volume keeps its full
 // size in the node's volume group. Legacy local-path volumes hold only their
 // quota, and their pods already reserve the spec. A rebuild empties one
-// replica, so a single live replica keeps its volume. A positively fenced
-// instance keeps it too: it rebuilds only standbys, and the holder's larger
-// volume would keep the shared template reserving the old size anyway.
+// replica, so a single live replica keeps its volume.
 func (r *KuraInstanceReconciler) dataVolumesToReplace(ctx context.Context, instance *kurav1alpha1.KuraInstance, desired resource.Quantity) ([]dataVolumeReplacement, bool, error) {
 	desiredClass := instance.Spec.StorageClassName
-	shrinkRebuilds := diskResource(instance) == kuraDiskResource && replicas(instance) >= 2 && !fencedServing(instance)
+	shrinkRebuilds := diskResource(instance) == kuraDiskResource && replicas(instance) >= 2
 	var replacements []dataVolumeReplacement
 	for ordinal := int32(0); ordinal < replicas(instance); ordinal++ {
 		pvc := &corev1.PersistentVolumeClaim{}
@@ -3934,7 +4114,280 @@ func (r *KuraInstanceReconciler) dataVolumesToReplace(ctx context.Context, insta
 			})
 		}
 	}
+	colocated, err := r.colocatedVolumes(ctx, instance)
+	if err != nil {
+		return nil, false, err
+	}
+	unselected, err := r.unselectedVolumes(ctx, instance)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, volume := range append(unselected, colocated...) {
+		listed := false
+		for _, replacement := range replacements {
+			listed = listed || replacement.ordinal == volume.ordinal
+		}
+		if !listed {
+			replacements = append(replacements, volume)
+		}
+	}
+	sort.Slice(replacements, func(i, j int) bool { return replacements[i].ordinal < replacements[j].ordinal })
 	return replacements, false, nil
+}
+
+// colocatedVolumes returns the data claims to rebuild so that no two replicas
+// share a value of spec.replicaSpreadTopologyKey. A bound local volume cannot
+// move, so a replica placed beside a sibling before spreading was required
+// stays there, and the required anti-affinity would strand its next pod;
+// rebuilding its volume lets the scheduler place it apart. The primary's
+// volume is kept, so the copy serving clients is never the one emptied;
+// without a known primary the lowest ordinal's is. A claim whose node is gone
+// is the stale-storage path's.
+func (r *KuraInstanceReconciler) colocatedVolumes(ctx context.Context, instance *kurav1alpha1.KuraInstance) ([]dataVolumeReplacement, error) {
+	key := instance.Spec.ReplicaSpreadTopologyKey
+	if key == "" || replicas(instance) < 2 {
+		return nil, nil
+	}
+	primary := ""
+	service := &corev1.Service{}
+	switch err := r.Get(ctx, types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}, service); {
+	case err == nil:
+		primary = service.Spec.Selector[podNameLabel]
+	case !apierrors.IsNotFound(err):
+		return nil, err
+	}
+	type placed struct {
+		ordinal int32
+		claim   *corev1.PersistentVolumeClaim
+	}
+	byValue := map[string][]placed{}
+	var values []string
+	for ordinal := int32(0); ordinal < replicas(instance); ordinal++ {
+		claim := &corev1.PersistentVolumeClaim{}
+		if err := r.Get(ctx, types.NamespacedName{Name: fmt.Sprintf("data-%s-%d", instance.Name, ordinal), Namespace: instance.Namespace}, claim); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, err
+		}
+		if claim.DeletionTimestamp != nil || claim.Spec.VolumeName == "" {
+			continue
+		}
+		pv := &corev1.PersistentVolume{}
+		if err := r.Get(ctx, types.NamespacedName{Name: claim.Spec.VolumeName}, pv); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, err
+		}
+		hosts := pvRequiredHostnames(pv)
+		if len(hosts) != 1 {
+			continue
+		}
+		node := &corev1.Node{}
+		if err := r.Get(ctx, types.NamespacedName{Name: hosts[0]}, node); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, err
+		}
+		value, ok := node.Labels[key]
+		if !ok {
+			continue
+		}
+		if _, seen := byValue[value]; !seen {
+			values = append(values, value)
+		}
+		byValue[value] = append(byValue[value], placed{ordinal: ordinal, claim: claim})
+	}
+	// A standby moves only where it can land: a Ready, schedulable node that
+	// matches the instance's selector and holds a value of the label no
+	// replica occupies. Otherwise emptying it leaves its replacement Pending
+	// beside the primary's volume, and a one-host region loses its standby.
+	// The move is still reported, held, so the resize keeps the StatefulSet on
+	// OnDelete: rolling either pod onto the template's required spread would
+	// strand it Pending beside its sibling just the same.
+	nodes := &corev1.NodeList{}
+	if err := r.List(ctx, nodes); err != nil {
+		return nil, err
+	}
+	occupied := map[string]bool{}
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		value, ok := node.Labels[key]
+		_, taken := byValue[value]
+		_, evacuating := node.Annotations[EvacuateNodeAnnotation]
+		if !ok || taken || evacuating {
+			occupied[node.Name] = true
+		}
+	}
+	if err := r.occupyNodesWithoutDisk(ctx, instance, nodes.Items, occupied); err != nil {
+		return nil, err
+	}
+	held := !hasLandingNode(nodes.Items, occupied, nodeSelector(instance))
+	var colocated []dataVolumeReplacement
+	for _, value := range values {
+		group := byValue[value]
+		if len(group) < 2 {
+			continue
+		}
+		keep := group[0].ordinal
+		for _, member := range group {
+			if fmt.Sprintf("%s-%d", instance.Name, member.ordinal) == primary {
+				keep = member.ordinal
+			}
+		}
+		for _, member := range group {
+			if member.ordinal != keep {
+				colocated = append(colocated, dataVolumeReplacement{
+					ordinal: member.ordinal, claim: member.claim,
+					reason: fmt.Sprintf("shares %s=%s with a sibling while spread is required", key, value),
+					held:   held,
+					moves:  true,
+				})
+			}
+		}
+	}
+	return colocated, nil
+}
+
+// unselectedVolumes returns the data claims bound to a node the instance's node
+// selector no longer matches, as after a region's pool changes or a host leaves
+// it. The pod already there keeps running, since a selector is checked only at
+// scheduling, but its next one must land beside the volume and cannot: the
+// rollout would strand it Pending and leave one copy. Rebuilding the volume
+// lets the scheduler place it on a selected node. Without one to land on, the
+// rebuild is reported held. A claim whose node is gone is the stale-storage
+// path's, and an instance without a selector names no pool to leave.
+func (r *KuraInstanceReconciler) unselectedVolumes(ctx context.Context, instance *kurav1alpha1.KuraInstance) ([]dataVolumeReplacement, error) {
+	if len(instance.Spec.NodeSelector) == 0 || replicas(instance) < 2 {
+		return nil, nil
+	}
+	selector := k8slabels.SelectorFromSet(nodeSelector(instance))
+	key := instance.Spec.ReplicaSpreadTopologyKey
+	siblingValues := map[string]bool{}
+	var unselected []dataVolumeReplacement
+	for ordinal := int32(0); ordinal < replicas(instance); ordinal++ {
+		claim := &corev1.PersistentVolumeClaim{}
+		if err := r.Get(ctx, types.NamespacedName{Name: fmt.Sprintf("data-%s-%d", instance.Name, ordinal), Namespace: instance.Namespace}, claim); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, err
+		}
+		if claim.DeletionTimestamp != nil || claim.Spec.VolumeName == "" {
+			continue
+		}
+		pv := &corev1.PersistentVolume{}
+		if err := r.Get(ctx, types.NamespacedName{Name: claim.Spec.VolumeName}, pv); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, err
+		}
+		hosts := pvRequiredHostnames(pv)
+		if len(hosts) != 1 {
+			continue
+		}
+		node := &corev1.Node{}
+		if err := r.Get(ctx, types.NamespacedName{Name: hosts[0]}, node); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, err
+		}
+		if selector.Matches(k8slabels.Set(node.Labels)) {
+			if value, ok := node.Labels[key]; key != "" && ok {
+				siblingValues[value] = true
+			}
+			continue
+		}
+		unselected = append(unselected, dataVolumeReplacement{
+			ordinal: ordinal, claim: claim,
+			reason: fmt.Sprintf("bound to node %s, which the node selector no longer matches", node.Name),
+			moves:  true,
+		})
+	}
+	if len(unselected) == 0 {
+		return nil, nil
+	}
+	// A rebuilt replica lands on a Ready, schedulable, selected node that is
+	// not being evacuated and, under a required spread, holds a label value no
+	// sibling on a selected node occupies.
+	nodes := &corev1.NodeList{}
+	if err := r.List(ctx, nodes); err != nil {
+		return nil, err
+	}
+	occupied := map[string]bool{}
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		_, evacuating := node.Annotations[EvacuateNodeAnnotation]
+		value, ok := node.Labels[key]
+		if evacuating || (key != "" && (!ok || siblingValues[value])) {
+			occupied[node.Name] = true
+		}
+	}
+	if err := r.occupyNodesWithoutDisk(ctx, instance, nodes.Items, occupied); err != nil {
+		return nil, err
+	}
+	held := !hasLandingNode(nodes.Items, occupied, nodeSelector(instance))
+	for i := range unselected {
+		unselected[i].held = held
+	}
+	return unselected, nil
+}
+
+// occupyNodesWithoutDisk marks every node whose unreserved tuist.dev/kura-disk
+// cannot hold one of the instance's replicas, so a rebuild never empties a warm
+// volume for a replacement the scheduler cannot place. Only Kura pods request
+// that resource, so the instance's namespace holds every reservation the
+// scheduler counts. Instances on ephemeral-storage keep the check they had:
+// system pods outside the watched namespace share that resource.
+func (r *KuraInstanceReconciler) occupyNodesWithoutDisk(ctx context.Context, instance *kurav1alpha1.KuraInstance, nodes []corev1.Node, occupied map[string]bool) error {
+	if diskResource(instance) != kuraDiskResource {
+		return nil
+	}
+	need := diskReservation(instance)
+	sts := &appsv1.StatefulSet{}
+	switch err := r.Get(ctx, types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}, sts); {
+	case err == nil:
+		if current := kuraDiskRequest(sts.Spec.Template.Spec, kuraDiskResource); current.Cmp(need) > 0 {
+			need = current
+		}
+	case !apierrors.IsNotFound(err):
+		return err
+	}
+	pods := &corev1.PodList{}
+	if err := r.List(ctx, pods, client.InNamespace(instance.Namespace)); err != nil {
+		return err
+	}
+	reserved := map[string]*resource.Quantity{}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.Spec.NodeName == "" || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		for _, container := range pod.Spec.Containers {
+			request, ok := container.Resources.Requests[kuraDiskResource]
+			if !ok {
+				continue
+			}
+			if reserved[pod.Spec.NodeName] == nil {
+				reserved[pod.Spec.NodeName] = &resource.Quantity{}
+			}
+			reserved[pod.Spec.NodeName].Add(request)
+		}
+	}
+	for i := range nodes {
+		free := nodes[i].Status.Allocatable[kuraDiskResource]
+		if used := reserved[nodes[i].Name]; used != nil {
+			free.Sub(*used)
+		}
+		if free.Cmp(need) < 0 {
+			occupied[nodes[i].Name] = true
+		}
+	}
+	return nil
 }
 
 func (r *KuraInstanceReconciler) rebuildDataVolume(ctx context.Context, instance *kurav1alpha1.KuraInstance, volume dataVolumeReplacement, serving bool) error {
@@ -4010,7 +4463,7 @@ func (r *KuraInstanceReconciler) reclaimDataVolume(ctx context.Context, pvc *cor
 		}
 		return err
 	}
-	if pv.Annotations[recoveryQuarantine] != "" || pv.Spec.PersistentVolumeReclaimPolicy == corev1.PersistentVolumeReclaimDelete {
+	if pv.Spec.PersistentVolumeReclaimPolicy == corev1.PersistentVolumeReclaimDelete {
 		return nil
 	}
 	before := pv.DeepCopy()
@@ -4046,7 +4499,7 @@ func (r *KuraInstanceReconciler) reclaimDataVolumes(ctx context.Context, instanc
 			}
 			return err
 		}
-		if pv.Annotations[recoveryQuarantine] != "" || pv.Spec.PersistentVolumeReclaimPolicy == corev1.PersistentVolumeReclaimDelete {
+		if pv.Spec.PersistentVolumeReclaimPolicy == corev1.PersistentVolumeReclaimDelete {
 			continue
 		}
 		before := pv.DeepCopy()
@@ -4078,16 +4531,36 @@ func (r *KuraInstanceReconciler) releaseWorkload(ctx context.Context, instance *
 	return nil
 }
 
-// Activated instances require explicit fenced recovery. Legacy instances retain
-// their automatic stale-storage recreation until they opt into serving authority.
 func (r *KuraInstanceReconciler) reconcileStaleDataStorage(ctx context.Context, instance *kurav1alpha1.KuraInstance) (bool, error) {
 	reason, err := r.staleDataStorageReason(ctx, instance)
 	if err != nil || reason == "" {
 		return false, err
 	}
-	if fencedServing(instance) {
-		log.FromContext(ctx).Info("holding Kura storage recovery; explicit fenced replica recovery required", "reason", reason)
-		return true, r.holdRecoveryRollout(ctx, instance)
+	// A replica on a host that is gone, beside a sibling whose host is not, is
+	// one lost copy rather than a broken instance: replace that one replica and
+	// let it refill from the survivor, which keeps serving throughout.
+	lost, survivor, err := r.replicasOnMissingNodes(ctx, instance)
+	if err != nil {
+		return false, err
+	}
+	if len(lost) > 0 && survivor {
+		for _, volume := range lost {
+			log.FromContext(ctx).Info("replacing a Kura replica whose node is gone", "pvc", volume.claim.Name, "reason", volume.reason)
+			if err := r.reclaimDataVolume(ctx, volume.claim); err != nil {
+				return false, err
+			}
+			if err := r.Delete(ctx, volume.claim); err != nil && !apierrors.IsNotFound(err) {
+				return false, err
+			}
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+				Name:      fmt.Sprintf("%s-%d", instance.Name, volume.ordinal),
+				Namespace: instance.Namespace,
+			}}
+			if err := r.Delete(ctx, pod); err != nil && !apierrors.IsNotFound(err) {
+				return false, err
+			}
+		}
+		return true, nil
 	}
 	log.FromContext(ctx).Info("recreating Kura StatefulSet for stale data storage", "reason", reason)
 
@@ -4166,10 +4639,7 @@ func (r *KuraInstanceReconciler) statefulSetAbsent(ctx context.Context, instance
 // list. It is reached the same way -- neither the bound claim nor the
 // volumeClaimTemplate can be changed in place -- but it does not need the
 // instance taken down to get there, and `reconcileDataStorageResize` replaces
-// the volumes one replica at a time instead. The exception is a fenced-serving
-// instance, which that path skips: there a claim on a storage class other than
-// spec.StorageClassName is a reason, so reconcileStaleDataStorage holds it for
-// explicit recovery rather than leaving the change silently dropped.
+// the volumes one replica at a time instead.
 //
 // Termination alone is deliberately not a reason either. Deleting a data PVC is
 // the ordinary first step of that one-replica-at-a-time replacement, so reading
@@ -4182,21 +4652,6 @@ func (r *KuraInstanceReconciler) statefulSetAbsent(ctx context.Context, instance
 // guard, because a PVC terminating for one of them still carries it -- a wrong
 // storage class and a missing pinned node are both readable until the object is.
 func (r *KuraInstanceReconciler) staleDataStorageReason(ctx context.Context, instance *kurav1alpha1.KuraInstance) (string, error) {
-	desiredStorageClass := ""
-	if fencedServing(instance) {
-		desiredStorageClass = instance.Spec.StorageClassName
-	}
-	if fencedServing(instance) && diskResource(instance) == kuraDiskResource {
-		replacements, _, err := r.dataVolumesToReplace(ctx, instance, storageQuantity(instance))
-		if err != nil {
-			return "", err
-		}
-		for _, volume := range replacements {
-			if volume.reason == "volume has no verified LVM backing" {
-				return fmt.Sprintf("data PVC %s requires explicit LVM replica recovery", volume.claim.Name), nil
-			}
-		}
-	}
 	stsGone, err := r.statefulSetAbsent(ctx, instance)
 	if err != nil {
 		return "", err
@@ -4213,9 +4668,6 @@ func (r *KuraInstanceReconciler) staleDataStorageReason(ctx context.Context, ins
 		if pvc.DeletionTimestamp != nil && stsGone {
 			return fmt.Sprintf("data PVC %s is still terminating from a prior recreate", name), nil
 		}
-		if desiredStorageClass != "" && pvcStorageClassName(pvc) != desiredStorageClass {
-			return fmt.Sprintf("data PVC %s storage class %q no longer matches desired %q", name, pvcStorageClassName(pvc), desiredStorageClass), nil
-		}
 		if pvc.Status.Phase == corev1.ClaimBound && pvc.Spec.VolumeName != "" {
 			node, err := r.pvMissingPinnedNode(ctx, pvc.Spec.VolumeName)
 			if err != nil {
@@ -4227,6 +4679,39 @@ func (r *KuraInstanceReconciler) staleDataStorageReason(ctx context.Context, ins
 		}
 	}
 	return "", nil
+}
+
+// replicasOnMissingNodes returns the bound data claims whose volume is pinned
+// to a node that no longer exists, and whether another replica's claim is bound
+// to a node that still does and is not being deleted. A lost claim stays lost
+// while it terminates, so the passes that wait for its pod to go keep the
+// one-replica replacement instead of reading it as a whole-instance teardown.
+func (r *KuraInstanceReconciler) replicasOnMissingNodes(ctx context.Context, instance *kurav1alpha1.KuraInstance) ([]dataVolumeReplacement, bool, error) {
+	var lost []dataVolumeReplacement
+	survivor := false
+	for ordinal := int32(0); ordinal < replicas(instance); ordinal++ {
+		claim := &corev1.PersistentVolumeClaim{}
+		if err := r.Get(ctx, types.NamespacedName{Name: fmt.Sprintf("data-%s-%d", instance.Name, ordinal), Namespace: instance.Namespace}, claim); err != nil {
+			if apierrors.IsNotFound(err) {
+				continue
+			}
+			return nil, false, err
+		}
+		if claim.Status.Phase != corev1.ClaimBound || claim.Spec.VolumeName == "" {
+			continue
+		}
+		missing, err := r.pvMissingPinnedNode(ctx, claim.Spec.VolumeName)
+		if err != nil {
+			return nil, false, err
+		}
+		switch {
+		case missing != "":
+			lost = append(lost, dataVolumeReplacement{ordinal: ordinal, claim: claim, reason: fmt.Sprintf("node %q is gone", missing)})
+		case claim.DeletionTimestamp == nil:
+			survivor = true
+		}
+	}
+	return lost, survivor, nil
 }
 
 // pvMissingPinnedNode returns the hostname a PV's required node affinity pins it
@@ -4290,12 +4775,63 @@ func (r *KuraInstanceReconciler) sharedSecretsResourceVersion(ctx context.Contex
 	return secret.ResourceVersion, nil
 }
 
+// overrideKeys are the only kura-overrides keys a Kura pod receives. The
+// ConfigMap is writable by anyone with ConfigMap write in the namespace, so an
+// open envFrom would let that write shadow kura-shared-secrets (signing and
+// grant keys, DSNs). Add a key here only if overriding it cannot widen access.
+var overrideKeys = map[string]bool{
+	"KURA_SENTRY_PULSE_TLS_OVERRIDE": true,
+}
+
+// overridesEnv returns the allow-listed keys of the operator-owned
+// kura-overrides ConfigMap in namespace, sorted by name; nil when there is no
+// ConfigMap or it holds none of them. Every other key is ignored.
+func (r *KuraInstanceReconciler) overridesEnv(ctx context.Context, namespace string) ([]corev1.EnvVar, error) {
+	configMap := &corev1.ConfigMap{}
+	if err := r.Get(ctx, types.NamespacedName{Name: overridesConfigMapName, Namespace: namespace}, configMap); err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var env []corev1.EnvVar
+	for key, value := range configMap.Data {
+		if overrideKeys[key] {
+			env = append(env, corev1.EnvVar{Name: key, Value: value})
+		}
+	}
+	sort.Slice(env, func(i, j int) bool { return env[i].Name < env[j].Name })
+	return env, nil
+}
+
+// applyOverrides lets an operator set allow-listed Kura environment variables
+// without a deploy, from the kura-overrides ConfigMap, which nothing renders
+// and which the write tier can edit (unlike kura-shared-secrets). The values
+// are copied into env, which beats the Secret's envFrom, and their hash is a
+// template annotation, so a change to them rolls every instance in the
+// namespace. Without allow-listed keys the template is left as it was, so
+// neither shipping this controller nor writing other keys rolls a pod.
+func applyOverrides(template *corev1.PodTemplateSpec, overrides []corev1.EnvVar) {
+	if len(overrides) == 0 {
+		return
+	}
+	container := &template.Spec.Containers[0]
+	hash := sha256.New()
+	for _, variable := range overrides {
+		container.Env = append(container.Env, variable)
+		fmt.Fprintf(hash, "%s=%s\n", variable.Name, variable.Value)
+	}
+	if template.Annotations == nil {
+		template.Annotations = map[string]string{}
+	}
+	template.Annotations[overridesHashAnnotation] = fmt.Sprintf("%x", hash.Sum(nil))[:16]
+}
+
 type rolloutState struct {
 	phase         string
 	observedImage string
 	readyReplicas int32
 	message       string
-	imageHold     string
 }
 
 func (r *KuraInstanceReconciler) rolloutStatus(ctx context.Context, instance *kurav1alpha1.KuraInstance) (rolloutState, error) {
@@ -4351,7 +4887,6 @@ func rolloutStatusFromStatefulSet(instance *kurav1alpha1.KuraInstance, sts *apps
 		phase:         "Pending",
 		observedImage: observedImage,
 		readyReplicas: readyReplicas,
-		imageHold:     operatorImageHold(instance, sts, replicas),
 		message: fmt.Sprintf(
 			"%d/%d replicas ready, %d/%d updated, observedGeneration=%t, revisionsMatch=%t",
 			readyReplicas,
@@ -4438,23 +4973,6 @@ func podTemplate(instance *kurav1alpha1.KuraInstance, otlpTracesEndpoint string,
 			}},
 			Volumes: volumes(instance),
 		},
-	}
-	if fencedServing(instance) {
-		template.Spec.ServiceAccountName = instance.Name + "-serving"
-		template.Spec.AutomountServiceAccountToken = ptr(true)
-		reserved := map[string]bool{"KURA_SERVING_AUTHORITY": true, "KURA_INSTANCE_UID": true, "POD_UID": true, "POD_NODE_NAME": true}
-		env := []corev1.EnvVar{}
-		for _, value := range template.Spec.Containers[0].Env {
-			if !reserved[value.Name] {
-				env = append(env, value)
-			}
-		}
-		template.Spec.Containers[0].Env = append(env,
-			corev1.EnvVar{Name: "KURA_SERVING_AUTHORITY", Value: instance.Name},
-			corev1.EnvVar{Name: "KURA_INSTANCE_UID", Value: string(instance.UID)},
-			corev1.EnvVar{Name: "POD_UID", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.uid"}}},
-			corev1.EnvVar{Name: "POD_NODE_NAME", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "spec.nodeName"}}},
-		)
 	}
 	applyPodDNS(instance, &template.Spec)
 	return template
@@ -4824,20 +5342,9 @@ const (
 // peaks at, so raising it in step would exhaust a box's schedulable memory
 // without serving a single extra byte.
 func defaultResources(instance *kurav1alpha1.KuraInstance, binPackCeiling bool) corev1.ResourceRequirements {
-	floorMib := instance.Spec.MemoryFloorMib
-	if floorMib <= 0 {
-		floorMib = defaultMemoryFloorMib
-	}
-	ceilingMib := instance.Spec.MemoryCeilingMib
-	if ceilingMib <= 0 {
-		ceilingMib = defaultMemoryCeilingMib
-	}
-	// The API rejects a limit below its request, so a profile that inverts the
-	// two would make every pod of the instance unadmittable. Clamping keeps the
-	// floor authoritative: a reservation is a promise, a ceiling is headroom.
-	if ceilingMib < floorMib {
-		ceilingMib = floorMib
-	}
+	// The plan's profile, raised where the instance's admission pool demand
+	// has outgrown it (see memory_autosize.go).
+	floorMib, ceilingMib := memoryProfileMib(instance)
 
 	// The request is observed per instance (see cpu_autosize.go); the ceiling
 	// is the plan's, and bounds it because the API rejects a limit under its
@@ -5079,15 +5586,23 @@ func nodeSelector(instance *kurav1alpha1.KuraInstance) map[string]string {
 // Preferred co-location permits placement and evacuation across hosts when a
 // single host cannot fit the whole instance. The gateway routes to the primary
 // Service regardless of the primary pod's host.
+//
+// An instance with a ReplicaSpreadTopologyKey spreads instead: its replicas
+// may not share a value of that node label, so a region spanning sites keeps
+// one replica per site.
 func instancePodAffinity(instance *kurav1alpha1.KuraInstance) *corev1.Affinity {
-	if instance.Spec.ReplicaRecovery != nil || fencedServing(instance) {
-		affinity := &corev1.Affinity{
-			PodAntiAffinity: &corev1.PodAntiAffinity{RequiredDuringSchedulingIgnoredDuringExecution: []corev1.PodAffinityTerm{{TopologyKey: corev1.LabelHostname, LabelSelector: &metav1.LabelSelector{MatchLabels: selectorLabels(instance)}}}},
+	spread := instance.Spec.ReplicaSpreadTopologyKey
+	if spread != "" {
+		var terms []corev1.PodAffinityTerm
+		if spread == corev1.LabelHostname {
+			terms = append(terms, corev1.PodAffinityTerm{TopologyKey: corev1.LabelHostname, LabelSelector: &metav1.LabelSelector{MatchLabels: selectorLabels(instance)}})
 		}
-		if instance.Spec.ReplicaRecovery != nil {
-			affinity.NodeAffinity = &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchFields: []corev1.NodeSelectorRequirement{{Key: "metadata.name", Operator: corev1.NodeSelectorOpNotIn, Values: []string{instance.Spec.ReplicaRecovery.HostName}}}}}}}
+		if spread != "" && spread != corev1.LabelHostname {
+			terms = append(terms, corev1.PodAffinityTerm{TopologyKey: spread, LabelSelector: &metav1.LabelSelector{MatchLabels: selectorLabels(instance)}})
 		}
-		return affinity
+		return &corev1.Affinity{
+			PodAntiAffinity: &corev1.PodAntiAffinity{RequiredDuringSchedulingIgnoredDuringExecution: terms},
+		}
 	}
 	return &corev1.Affinity{
 		PodAffinity: &corev1.PodAffinity{
@@ -5353,6 +5868,26 @@ func templateUsesFastProbes(sts *appsv1.StatefulSet, instance *kurav1alpha1.Kura
 	return false
 }
 
+// templateSchedulerName returns the scheduler the template about to be written
+// names. The configured one is adopted only where the pods are created anyway,
+// as with templateUsesFastProbes: a new StatefulSet or an image change. Moving
+// a running replica is not free, since its thin volume is node-local and the
+// move refills it from a peer, so switching schedulers never rolls an instance
+// on its own. Every other template keeps the scheduler it already names, which
+// is also why turning the flag off does not move pods back: keep the scheduler
+// deployed until they have rolled onto the default on an image change.
+func templateSchedulerName(sts *appsv1.StatefulSet, instance *kurav1alpha1.KuraInstance, configured string) string {
+	if sts.ResourceVersion == "" {
+		return configured
+	}
+	for _, container := range sts.Spec.Template.Spec.Containers {
+		if container.Name == kuraContainerName && container.Image != instance.Spec.Image {
+			return configured
+		}
+	}
+	return sts.Spec.Template.Spec.SchedulerName
+}
+
 func livenessProbe() *corev1.Probe {
 	probe := httpProbe("/up", 20, 20)
 	probe.TerminationGracePeriodSeconds = ptr(livenessTerminationGraceSeconds)
@@ -5480,15 +6015,31 @@ func ptr[T any](v T) *T {
 // locked or decided by the apiserver's optimistic concurrency.
 const maxConcurrentReconciles = 8
 
+// kuraInstanceControllerOptions uses a FIFO queue instead of controller-runtime's
+// default priority queue. Every instance requeues itself at the priority it was
+// reconciled at, and the startup list enqueues at a lower priority than events,
+// so once requeueing instances keep every worker busy, an instance listed at
+// startup that no event bumps is never reconciled.
+func kuraInstanceControllerOptions() controller.Options {
+	return controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles, UsePriorityQueue: ptr(false)}
+}
+
 func (r *KuraInstanceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles}).
+		WithOptions(kuraInstanceControllerOptions()).
 		For(&kurav1alpha1.KuraInstance{}, builder.WithPredicates(kuraInstanceDesiredStateChangedPredicate())).
 		Watches(
 			&corev1.Secret{},
 			handler.EnqueueRequestsFromMapFunc(r.kuraInstancesForSharedSecret),
 			builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
 				return object.GetName() == sharedSecretsName
+			})),
+		).
+		Watches(
+			&corev1.ConfigMap{},
+			handler.EnqueueRequestsFromMapFunc(r.kuraInstancesForSharedSecret),
+			builder.WithPredicates(predicate.NewPredicateFuncs(func(object client.Object) bool {
+				return object.GetName() == overridesConfigMapName
 			})),
 		).
 		Watches(

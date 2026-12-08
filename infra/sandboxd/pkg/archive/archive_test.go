@@ -138,6 +138,14 @@ type fakeStore struct {
 	parts    map[int][]byte
 	failPart int
 	fails    int
+	// first is when the first part was stored.
+	first time.Time
+}
+
+func (s *fakeStore) firstPut() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.first
 }
 
 func (s *fakeStore) handler(w http.ResponseWriter, r *http.Request) {
@@ -152,6 +160,9 @@ func (s *fakeStore) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		data, _ := io.ReadAll(r.Body)
+		if s.first.IsZero() {
+			s.first = time.Now()
+		}
 		s.parts[number] = data
 		sum := sha256.Sum256(data)
 		w.Header().Set("ETag", `"`+hex.EncodeToString(sum[:8])+`"`)
@@ -222,6 +233,99 @@ func TestUploadAndDownload(t *testing.T) {
 	}
 }
 
+func TestPacedUploadSpreadsItsPartsAndStopsWithItsContext(t *testing.T) {
+	store := &fakeStore{parts: map[int][]byte{}}
+	server := httptest.NewServer(http.HandlerFunc(store.handler))
+	defer server.Close()
+
+	// Four 1 KiB parts at 8 KiB/s: each books 125 ms, so the last one
+	// starts no sooner than 375 ms after the first.
+	payload := bytes.Repeat([]byte("abcdefgh"), 512)
+	up, err := NewUploader(context.Background(), server.Client(), partURLs(server.URL, 4), 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up.Pace(8192)
+	start := time.Now()
+	if _, err := up.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := up.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed < 375*time.Millisecond {
+		t.Fatalf("four paced parts took %v", elapsed)
+	}
+	if !bytes.Equal(store.object(), payload) {
+		t.Fatal("pacing must not change what is stored")
+	}
+
+	// One byte per second would take hours: a cancelled archive (a resume)
+	// must not wait out its pace.
+	ctx, cancel := context.WithCancel(context.Background())
+	up, err = NewUploader(ctx, server.Client(), partURLs(server.URL, 2), 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up.Pace(1)
+	time.AfterFunc(50*time.Millisecond, cancel)
+	start = time.Now()
+	_, err = up.Write(make([]byte, 2048))
+	if closeErr := up.Close(); err == nil {
+		err = closeErr
+	}
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 5*time.Second {
+		t.Fatalf("got %v after %v", err, time.Since(start))
+	}
+}
+
+func TestYieldingUploadHoldsItsPartsWhileBusyWithinItsBudget(t *testing.T) {
+	store := &fakeStore{parts: map[int][]byte{}}
+	server := httptest.NewServer(http.HandlerFunc(store.handler))
+	defer server.Close()
+	payload := bytes.Repeat([]byte("abcdefgh"), 256)
+
+	// Busy for 600 ms: no part reaches the store before it ends.
+	busyUntil := time.Now().Add(600 * time.Millisecond)
+	up, err := NewUploader(context.Background(), server.Client(), partURLs(server.URL, 2), 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up.YieldTo(func() bool { return time.Now().Before(busyUntil) }, time.Minute)
+	if _, err := up.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := up.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if store.firstPut().Before(busyUntil) {
+		t.Fatalf("a part went out %v before the node was idle", busyUntil.Sub(store.firstPut()))
+	}
+	if up.Yielded() < 500*time.Millisecond || !bytes.Equal(store.object(), payload) {
+		t.Fatalf("yielded %v; the store must hold exactly what was written", up.Yielded())
+	}
+
+	// Busy forever: the upload still finishes once its budget is spent.
+	store = &fakeStore{parts: map[int][]byte{}}
+	server2 := httptest.NewServer(http.HandlerFunc(store.handler))
+	defer server2.Close()
+	up, err = NewUploader(context.Background(), server2.Client(), partURLs(server2.URL, 2), 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up.YieldTo(func() bool { return true }, 500*time.Millisecond)
+	start := time.Now()
+	if _, err := up.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := up.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second || up.Yielded() != 500*time.Millisecond || !bytes.Equal(store.object(), payload) {
+		t.Fatalf("took %v, yielded %v", elapsed, up.Yielded())
+	}
+}
+
 func TestUploadRefusesToOutgrowItsParts(t *testing.T) {
 	store := &fakeStore{parts: map[int][]byte{}}
 	server := httptest.NewServer(http.HandlerFunc(store.handler))
@@ -257,9 +361,9 @@ func TestTransportErrorsNeverCarryTheSignedURL(t *testing.T) {
 }
 
 func TestSegmentedDownloadFetchesInParallelAndRetriesASegment(t *testing.T) {
-	segment, streams, backoff := downloadSegment, downloadStreams, getRetryBackoff
-	downloadSegment, downloadStreams, getRetryBackoff = 1000, 3, time.Millisecond
-	t.Cleanup(func() { downloadSegment, downloadStreams, getRetryBackoff = segment, streams, backoff })
+	segment, streams, backoff := downloadSegment, DownloadStreams, getRetryBackoff
+	downloadSegment, DownloadStreams, getRetryBackoff = 1000, 3, time.Millisecond
+	t.Cleanup(func() { downloadSegment, DownloadStreams, getRetryBackoff = segment, streams, backoff })
 
 	object := make([]byte, 10_500)
 	for i := range object {

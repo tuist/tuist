@@ -607,15 +607,13 @@ defmodule TuistWeb.BazelInvocationLive do
               label={remote_sort_label(@remote_sort_by)}
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={sort_by <- ~w(duration started-at)}
                 value={sort_by}
                 label={remote_sort_label(sort_by)}
                 patch={remote_path(assigns, 1, sort_by)}
-                data-selected={@remote_sort_by == sort_by}
-              >
-                <:right_icon :if={@remote_sort_by == sort_by}><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@remote_sort_by == sort_by}
+              />
             </.dropdown>
           </div>
           <%!-- A re-sort or page change keeps the current rows until the new ones arrive. --%>
@@ -672,7 +670,7 @@ defmodule TuistWeb.BazelInvocationLive do
                   <div data-part="positioner">
                     <div data-part="content" class="noora-chart-tooltip">
                       <span data-part="title">{row.action.title}</span>
-                      <div class="noora-line-divider">
+                      <div class="noora-content-divider">
                         <div data-part="line"></div>
                       </div>
                       <div :for={phase <- row.phases} data-part="series-item" data-phase={phase.phase}>
@@ -1114,12 +1112,17 @@ defmodule TuistWeb.BazelInvocationLive do
             <.filter_dropdown
               id={@filter_id}
               label={dgettext("dashboard_projects", "Filter")}
+              all_used_label={dgettext("dashboard_projects", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_cache_filters}
             />
           </div>
           <div :if={Enum.any?(@active_cache_filters)} data-part="active-filters">
             <.active_filter :for={filter <- @active_cache_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_cache_filters}
+              label={dgettext("dashboard_projects", "Clear filters")}
+            />
           </div>
           <.table id={@table_id} rows={@cache_events}>
             <:col
@@ -1225,6 +1228,7 @@ defmodule TuistWeb.BazelInvocationLive do
         id: "outcome",
         field: :outcome,
         display_name: cache_status_column_label(selected_cache_view),
+        searchable: false,
         type: :option,
         options: ["hit", "miss", "write"],
         options_display_names: cache_filter_outcome_labels(selected_cache_view),

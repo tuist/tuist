@@ -123,6 +123,9 @@ type VultrMachineReconciler struct {
 
 	CredentialsManager *credentials.Manager
 	Kubeconfig         *kubeconfig.Builder
+	// KubeletIdentity says whether kubelets join with system:node:<name>
+	// certificates or a ServiceAccount bound to system:node.
+	KubeletIdentity KubeletIdentityMode
 
 	// adoptMu serializes the claim window across concurrent workers, exactly as
 	// the OVH reconciler does: two workers that both list before either writes
@@ -143,6 +146,10 @@ type VultrMachineReconciler struct {
 	// established pinned bootstrap connection. Tests replace it without touching
 	// hosts. Nil uses runScriptOverSSH.
 	runScript func(ctx context.Context, user, host string, privateKey []byte, script string, hk *bootstrap.HostKeyState) (string, error)
+
+	// OpenSSHBackport is the OpenSSH the image carries for hosts annotated
+	// tuist.dev/openssh=backport (host_openssh.go); nil when it has none.
+	OpenSSHBackport *OpenSSHBackportPackages
 }
 
 func (r *VultrMachineReconciler) runner() func(context.Context, string, string, []byte, string, *bootstrap.HostKeyState) (string, error) {
@@ -150,6 +157,29 @@ func (r *VultrMachineReconciler) runner() func(context.Context, string, string, 
 		return r.runScript
 	}
 	return runScriptOverSSH
+}
+
+// runPinnedHostScript runs script on the host over the bootstrap connection,
+// pinned to the host key recorded at first contact.
+func (r *VultrMachineReconciler) runPinnedHostScript(ctx context.Context, machine *infrav1.VultrMachine, purpose, script string) error {
+	fleet := firstNonEmpty(machine.Spec.FleetName, machine.Namespace+"-"+machine.Name)
+	key, err := r.CredentialsManager.EnsureFleetSSHKey(ctx, fleet)
+	if err != nil {
+		return err
+	}
+	creds, err := r.CredentialsManager.GetMachineBootstrap(ctx, machine.Name)
+	if err != nil {
+		return err
+	}
+	if creds == nil || creds.HostFingerprint == "" {
+		return fmt.Errorf("%s requires the established SSH host fingerprint", purpose)
+	}
+	public := vultrPrivatePublicAddress(machine)
+	if public == "" {
+		return fmt.Errorf("%s requires the primary public IPv4 address", purpose)
+	}
+	_, err = r.runner()(ctx, vultrBootstrapUser, public, key, script, bootstrap.NewHostKeyState(creds.HostFingerprint))
+	return err
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=vultrmachines,verbs=get;list;watch;create;update;patch;delete
@@ -282,18 +312,13 @@ func (r *VultrMachineReconciler) reconcileNormal(ctx context.Context, machine *i
 			return res, nil
 		}
 
-		identity, idErr := r.CredentialsManager.EnsureNodeIdentity(ctx, machine.Name, linuxNodeIdentityClusterRole)
+		opts := r.hostOptions(machine)
+		releaseIdentity, idErr := r.KubeletIdentity.prepare(ctx, r.CredentialsManager, r.Kubeconfig, machine.Name, &opts)
 		if idErr != nil {
 			machine.Status.Phase = "Pending"
-			return ctrl.Result{RequeueAfter: 20 * time.Second}, fmt.Errorf("mint node identity: %w", idErr)
+			return ctrl.Result{RequeueAfter: 20 * time.Second}, idErr
 		}
-		kubeconfigYAML, kcErr := r.Kubeconfig.Render(ctx, machine.Name, identity.Token, identity.CA)
-		if kcErr != nil {
-			return ctrl.Result{}, fmt.Errorf("render kubelet kubeconfig: %w", kcErr)
-		}
-		opts := r.hostOptions(machine)
-		opts.KubeconfigYAML = kubeconfigYAML
-		opts.ClusterCAPEM = identity.CA
+		defer releaseIdentity(logger)
 		opts.ClusterDNS = discoverClusterDNS(ctx, r.APIReader)
 		// No SudoPassword: the install lands on root, so the rendered script has no
 		// escalation prefix and nothing to escalate with.
@@ -379,12 +404,15 @@ func (r *VultrMachineReconciler) reconcileNormal(ctx context.Context, machine *i
 		conditions.MarkTrue(machine, NodeReadyCondition)
 		if machine.Status.FailureReason == nil {
 			fleet := firstNonEmpty(machine.Spec.FleetName, machine.Namespace+"-"+machine.Name)
-			if requeue, driftErr := reconcileLinuxKubeletConfigDrift(ctx, r.Client, r.APIReader, r.CredentialsManager, machine.Name, fleet, vultrBootstrapUser, false, node); driftErr != nil {
+			if requeue, _, driftErr := reconcileLinuxKubeletConfigDrift(ctx, r.Client, r.APIReader, r.CredentialsManager, r.KubeletIdentity, r.Kubeconfig, machine.Name, fleet, vultrBootstrapUser, false, 0, node); driftErr != nil {
 				logger.Error(driftErr, "kubelet config re-push failed; will retry")
 				return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 			} else if requeue {
 				return ctrl.Result{RequeueAfter: 20 * time.Second}, nil
 			}
+			reconcileHostOpenSSH(ctx, r.Client, r.Recorder, machine, node, r.OpenSSHBackport, func(ctx context.Context, script string) error {
+				return r.runPinnedHostScript(ctx, machine, "OpenSSH switch", script)
+			})
 		}
 		if privateErr != nil {
 			return ctrl.Result{RequeueAfter: 20 * time.Second}, nil

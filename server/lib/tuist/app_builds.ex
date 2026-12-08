@@ -9,6 +9,9 @@ defmodule Tuist.AppBuilds do
   alias Tuist.Projects.Project
   alias Tuist.Repo
 
+  # Longer than a `tuist share` upload of the largest preview takes.
+  @abandoned_upload_seconds 3600
+
   @preview_install_salt "preview_install"
   @preview_install_token_ttl_seconds 24 * 60 * 60
   @preview_icon_salt "preview_icon"
@@ -137,7 +140,7 @@ defmodule Tuist.AppBuilds do
             where: p.bundle_identifier == ^bundle_identifier,
             where: ^git_branch_filter,
             where: p.track == ^normalized_track,
-            where: ab.type in ^supported_types,
+            where: ab.type in ^supported_types and ab.upload_completed,
             where: fragment("? && ?", ab.supported_platforms, ^supported_platforms_as_integers),
             order_by: [desc: p.inserted_at],
             limit: 1,
@@ -174,14 +177,85 @@ defmodule Tuist.AppBuilds do
     |> Repo.insert()
   end
 
+  @doc """
+  Inserts the app build a `tuist share` upload starts, not completed until
+  `mark_upload_completed/1`. When an earlier upload of the same binary
+  (`binary_id` and `build_version`) in the same project never completed, the
+  upload takes over that build instead of conflicting with it, so a share that
+  failed or was cancelled midway can be retried: at once when it is the same
+  share again (same preview and type, so the same artifact under the same
+  key), otherwise once nothing has started it for
+  `#{div(@abandoned_upload_seconds, 60)}` minutes. An upload that may still be
+  running for another preview keeps its build, and the start conflicts.
+  """
+  def start_app_build(attrs) do
+    attrs = Map.put(attrs, :upload_completed, false)
+
+    case create_app_build(attrs) do
+      {:error, %Ecto.Changeset{errors: errors}} = error ->
+        if Keyword.has_key?(errors, :binary_id), do: take_over_unfinished_app_build(attrs, error), else: error
+
+      result ->
+        result
+    end
+  end
+
+  # The row is locked, so a complete or another takeover that commits first
+  # is seen: PostgreSQL rechecks the conditions on the locked row.
+  defp take_over_unfinished_app_build(attrs, conflict) do
+    now = DateTime.utc_now(:second)
+    abandoned_before = DateTime.add(now, -@abandoned_upload_seconds, :second)
+    project_previews = from(p in Preview, where: p.project_id == ^attrs.project_id, select: p.id)
+
+    Repo.transaction(fn ->
+      unfinished =
+        Repo.one(
+          from(ab in AppBuild,
+            where: ab.binary_id == ^attrs.binary_id and ab.build_version == ^attrs.build_version,
+            where: ab.type != :apk and not ab.upload_completed and ab.preview_id in subquery(project_previews),
+            where: (ab.preview_id == ^attrs.preview_id and ab.type == ^attrs.type) or ab.updated_at < ^abandoned_before,
+            lock: "FOR UPDATE"
+          )
+        )
+
+      with %AppBuild{} = app_build <- unfinished,
+           # A new upload starts its own retention window, which retention
+           # reads from `inserted_at`.
+           {:ok, app_build} <-
+             app_build
+             |> AppBuild.create_changeset(
+               attrs
+               |> Map.take([:preview_id, :type, :supported_platforms, :supported_architectures])
+               |> Map.put(:inserted_at, now)
+             )
+             |> Repo.update(force: true) do
+        app_build
+      else
+        nil -> conflict |> elem(1) |> Repo.rollback()
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  def mark_upload_completed(%AppBuild{upload_completed: true} = app_build), do: {:ok, app_build}
+
+  def mark_upload_completed(%AppBuild{} = app_build) do
+    app_build |> Ecto.Changeset.change(upload_completed: true) |> Repo.update()
+  end
+
   def update_preview_with_app_build(preview_id, app_build) do
-    preview = Repo.get!(Preview, preview_id)
+    {:ok, preview} =
+      Repo.transaction(fn ->
+        preview = Repo.one!(from(p in Preview, where: p.id == ^preview_id, lock: "FOR UPDATE"))
+
+        preview
+        |> Preview.create_changeset(%{
+          supported_platforms: Enum.uniq(preview.supported_platforms ++ app_build.supported_platforms)
+        })
+        |> Repo.update!()
+      end)
 
     preview
-    |> Preview.create_changeset(%{
-      supported_platforms: Enum.uniq(preview.supported_platforms ++ app_build.supported_platforms)
-    })
-    |> Repo.update!()
   end
 
   def has_previews?(%Project{id: project_id}) do
@@ -195,13 +269,16 @@ defmodule Tuist.AppBuilds do
 
   def list_preview_tracks(%Project{id: project_id}) do
     tracks =
-      Repo.all(
-        from p in Preview,
-          where: p.project_id == ^project_id and not is_nil(p.bundle_identifier) and p.bundle_identifier != "",
-          group_by: p.track,
-          order_by: p.track,
-          select: %{name: min(fragment("?::text", p.track)), count: count(p.id)}
+      from(p in Preview,
+        as: :preview,
+        where: p.project_id == ^project_id and not is_nil(p.bundle_identifier) and p.bundle_identifier != "",
+        group_by: p.track,
+        order_by: p.track,
+        select: %{name: min(fragment("?::text", p.track)), count: count(p.id)}
       )
+      # Counts only previews `list_previews/2` lists.
+      |> query_hiding_previews_without_uploaded_builds()
+      |> Repo.all()
 
     %{
       total_count: Enum.sum(Enum.map(tracks, & &1.count)),
@@ -212,10 +289,11 @@ defmodule Tuist.AppBuilds do
   def list_previews(attrs, opts \\ []) do
     preload = Keyword.get(opts, :preload, [])
 
-    Preview
+    from(p in Preview, as: :preview)
     |> preload(^preload)
     |> query_with_search_when_needed(opts)
     |> query_with_supported_platforms_when_needed(opts)
+    |> query_hiding_previews_without_uploaded_builds()
     |> query_with_distinct_when_needed(attrs, opts)
     |> query_hiding_unfinished_uploads_when_needed(opts)
     |> Flop.validate_and_run!(attrs, for: Preview)
@@ -338,6 +416,19 @@ defmodule Tuist.AppBuilds do
     else
       query
     end
+  end
+
+  # A preview whose builds all belong to uploads that never completed has
+  # nothing to show or download. It goes before the distinct step, so the
+  # previous preview of the same app stands in for it, and before pagination.
+  # Previews without any build keep their listing.
+  defp query_hiding_previews_without_uploaded_builds(query) do
+    where(
+      query,
+      [p],
+      exists(from(ab in AppBuild, where: ab.preview_id == parent_as(:preview).id and ab.upload_completed)) or
+        not exists(from(ab in AppBuild, where: ab.preview_id == parent_as(:preview).id))
+    )
   end
 
   defp distinct_expression(:platform), do: dynamic([variant: v], v.platform)
@@ -544,7 +635,7 @@ defmodule Tuist.AppBuilds do
     app_build_query =
       from ab in AppBuild,
         where:
-          ab.preview_id == parent_as(:p).id and
+          ab.preview_id == parent_as(:p).id and ab.upload_completed and
             (is_nil(type(^supported_platform, ^enum_el_type)) or
                fragment(
                  "? = ANY(?)",

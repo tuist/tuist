@@ -1,13 +1,14 @@
 import AuthenticationServices
 import Foundation
+import LuftCore
+import Network
 import OSLog
 import Security
 import SwiftUI
-import LuftCore
 
 private let coreLog = Logger(subsystem: "dev.tuist.guild", category: "core")
 
-struct AppProfile: Decodable, Identifiable {
+struct AppProfile: Decodable, Equatable, Identifiable {
     let id: String
     let server: String
     let handle: String?
@@ -17,12 +18,12 @@ struct AppProfile: Decodable, Identifiable {
     let push_enabled: Bool
 }
 
-struct AppNavigation: Decodable {
+struct AppNavigation: Decodable, Equatable {
     enum Tab: String, Decodable, Hashable {
-        case threads, lounges, dms, profile
+        case home, threads, lounges, dms, profile, ops
     }
 
-    var tab: Tab = .threads
+    var tab: Tab = .home
     var thread_id: String?
     /// The Lounges and DMs tabs' open conversations, kept while another tab is selected.
     var lounge_id: String?
@@ -31,13 +32,15 @@ struct AppNavigation: Decodable {
     var compose: String?
     /// The open thread's snooze choices show over it (`/threads/{id}/snooze`), decided by the Rust core.
     var snooze = false
-    var path: String = "/threads"
+    /// Profile offers to connect GitHub (`/profile/github`), decided by the Rust core.
+    var connect_github = false
+    var path: String = "/home"
     var revision: UInt64 = 0
 }
 
 /// A personal account or organization from any saved profile; selecting it
 /// switches to the profile that owns it.
-struct AppAccount: Decodable, Identifiable {
+struct AppAccount: Decodable, Equatable, Identifiable {
     let profile_id: String
     let name: String
     let server: String
@@ -49,7 +52,7 @@ struct AppAccount: Decodable, Identifiable {
     var id: String { "\(profile_id)/\(name)" }
 }
 
-struct AppSessionView: Decodable {
+struct AppSessionView: Decodable, Equatable {
     var profiles: [AppProfile] = []
     var accounts: [AppAccount] = []
     var active_profile_id: String?
@@ -64,19 +67,7 @@ struct AppClientError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-private final class NativeHost: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private var response: UnsafeMutablePointer<CChar>?
-    private let keychain: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "dev.tuist.code.profiles",
-        kSecAttrAccount as String: "profiles-v1",
-        kSecAttrSynchronizable as String: false,
-    ]
-    private lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
-    private lazy var socket = PresenceSocket(session: session)
-
-    deinit { free(response) }
-
+private final class HTTPRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(
         _: URLSession, task _: URLSessionTask,
         willPerformHTTPRedirection _: HTTPURLResponse,
@@ -84,11 +75,37 @@ private final class NativeHost: NSObject, URLSessionTaskDelegate, @unchecked Sen
     ) {
         completionHandler(nil)
     }
+}
+
+final class NativeHost: NSObject, @unchecked Sendable {
+    private var response: UnsafeMutablePointer<CChar>?
+    private let httpOnly: Bool
+
+    init(httpOnly: Bool = false) {
+        self.httpOnly = httpOnly
+        super.init()
+    }
+
+    private let keychain: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "dev.tuist.code.profiles",
+        kSecAttrAccount as String: "profiles-v1",
+        kSecAttrSynchronizable as String: false,
+    ]
+    // URLSession is thread safe. Share its connection pool across read hosts,
+    // while keeping each callback's response buffer and presence socket separate.
+    private static let session = URLSession(configuration: .ephemeral, delegate: HTTPRedirects(), delegateQueue: nil)
+    private lazy var socket = PresenceSocket(session: Self.session)
+
+    deinit { free(response) }
 
     func perform(_ input: String) -> UnsafeMutablePointer<CChar>? {
         let result: [String: Any]
         do {
             let action = try JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any] ?? [:]
+            guard !httpOnly || action["type"] as? String == "http" else {
+                throw AppClientError(message: "Workspace host only supports HTTP")
+            }
             switch action["type"] as? String {
             case "read":
                 var query = keychain
@@ -183,7 +200,7 @@ private final class NativeHost: NSObject, URLSessionTaskDelegate, @unchecked Sen
         request.httpBody = (action["body"] as? String).map { Data($0.utf8) }
         let completed = DispatchSemaphore(value: 0)
         let box = HTTPResult()
-        let task = session.dataTask(with: request) { data, response, error in
+        let task = Self.session.dataTask(with: request) { data, response, error in
             box.result = if let error {
                 .failure(error)
             } else if (data?.count ?? 0) > 8 * 1024 * 1024 {
@@ -288,6 +305,11 @@ private final class PresenceSocket: @unchecked Sendable {
     }
 }
 
+@MainActor
+private final class ResumeFlag {
+    var value = false
+}
+
 @MainActor @Observable
 final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding {
     /// The app's one client. The app delegate boots it too, because iOS can
@@ -296,20 +318,57 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     static let shared = AppClient()
 
     private(set) var view = AppSessionView()
+    /// Whether `boot` has loaded the saved profiles. Until then an empty `view`
+    /// doesn't mean signed out.
+    private(set) var booted = false
     var error: String?
     private(set) var signingIn = false
+    /// In-memory presentation of the core's validated briefing, shared across destinations.
+    private(set) var home: [String: Any]?
+    private(set) var homeGeneration: UInt64?
+    private(set) var homeFailed = false
+    private(set) var homeOnline = false
+    var homeRefresh = 0
+    @ObservationIgnored private var consumedHomeRefresh = 0
+    @ObservationIgnored private let homeMonitor = NWPathMonitor()
     @ObservationIgnored private let host = NativeHost()
     @ObservationIgnored private let queue = DispatchQueue(label: "dev.tuist.code.core", qos: .userInitiated)
+    @ObservationIgnored private let reads = DispatchQueue(label: "dev.tuist.code.reads", qos: .userInitiated, attributes: .concurrent)
     @ObservationIgnored private var browser: ASWebAuthenticationSession?
+    @ObservationIgnored private var mcpBrowser: ASWebAuthenticationSession?
     @ObservationIgnored private var browserAttempt: UUID?
     @ObservationIgnored private var started = false
 
     /// Launch arguments are consumed once, after the core boots.
     func start() async {
+        guard !ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") else { return }
+        #if os(macOS) || targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested {
+                guard !booted else { return }
+                view = SettingsNavigationPreview.session
+                booted = true
+                await PushNotifications.shared.attach(self)
+                return
+            }
+        #endif
+        #if targetEnvironment(simulator)
+            guard !WorkspacePreview.requested else { return }
+        #endif
         guard !started else { return }
         started = true
         // Loads profiles and migrates local stores before any screen reads them.
         await perform("boot")
+        booted = true
+        homeMonitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor [weak self] in
+                self?.homeOnline = path.status == .satisfied
+                if path.status != .satisfied {
+                    self?.home = nil
+                    self?.homeFailed = true
+                }
+            }
+        }
+        homeMonitor.start(queue: DispatchQueue(label: "luft.home.connectivity"))
         // A notification tap that launched the app opens once the core is up.
         await PushNotifications.shared.attach(self)
         ThreadLiveActivity.shared.attach(self)
@@ -322,13 +381,40 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     func openURL(_ url: URL) async {
         // ASWebAuthenticationSession owns OAuth completion and state validation.
         // All other URLs go to the core, including validation of server origins.
-        guard !(url.scheme?.lowercased() == "luft" && url.host?.lowercased() == "oauth-callback") else { return }
+        guard !(url.scheme?.lowercased() == "luft" && ["oauth-callback", "mcp-callback"].contains(url.host?.lowercased())) else {
+            return
+        }
         await perform("navigate", ["url": url.absoluteString])
     }
 
-    func call(_ operation: String, _ args: [String: Any] = [:]) async throws -> [String: Any] {
+    func call(_ operation: String, _ args: [String: Any] = [:], profileID: String? = nil) async throws -> [String: Any] {
+        guard !ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") else {
+            throw AppClientError(message: "Home preview has no production session")
+        }
+        var operation = operation
+        var args = args
+        if let profileID { args["profile_id"] = profileID }
+        #if os(macOS) || targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested {
+                return try SettingsNavigationPreview.call(operation, args, view: &view)
+            }
+        #endif
+        #if targetEnvironment(simulator)
+            if ModuleBuilderPreview.requested {
+                // Exercise the normal thread UI without ever consulting a saved identity.
+                args = ["action": "thread_call", "operation": operation, "args": args]
+                operation = "builder_preview"
+            } else if WorkspacePreview.requested {
+                throw AppClientError(message: "Production identity is unavailable in workspace preview")
+            }
+        #endif
+        // These GETs release the Rust client lock during HTTP. Each gets its own
+        // host: NativeHost's callback buffer must not be shared between calls.
+        let parallel = ["read", "cached", "prefetch", "threads", "thread", "home", "prefetch_threads"].contains(operation)
+        if parallel, args["if_generation"] == nil { args["if_generation"] = view.generation }
         let request = try JSONSerialization.data(withJSONObject: ["operation": operation, "args": args])
-        let host = host
+        let host = parallel ? NativeHost() : host
+        let queue = parallel ? reads : queue
         let data: Data = try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 let text = String(decoding: request, as: UTF8.self)
@@ -350,9 +436,18 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         let response = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
         if let value = response["view"], !(value is NSNull) {
             let next = try JSONDecoder().decode(AppSessionView.self, from: JSONSerialization.data(withJSONObject: value))
-            if next.generation > view.generation ||
+            // Most calls, such as the presence heartbeat, leave the view as it was. Assigning it
+            // anyway would redraw every screen that reads it, which makes scrolling stutter.
+            if next != view, next.generation > view.generation ||
                 (next.generation == view.generation && next.navigation.revision >= view.navigation.revision)
-            { view = next }
+            {
+                if next.generation != view.generation {
+                    home = nil
+                    homeGeneration = nil
+                    homeFailed = false
+                }
+                view = next
+            }
         }
         if let error = response["error"] as? String { throw AppClientError(message: error) }
         return response["data"] as? [String: Any] ?? [:]
@@ -363,13 +458,55 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         catch { self.error = error.localizedDescription }
     }
 
-    func signIn(server: String, provider: String) async {
+    /// Forward the inbox lifecycle; Rust owns selection, sequencing and stop policy.
+    func prefetchThreads() async {
+        let generation = view.generation
+        let revision = view.navigation.revision
+        await withTaskCancellationHandler {
+            guard !Task.isCancelled else { return }
+            _ = try? await call("prefetch_threads", ["if_generation": generation, "if_revision": revision])
+        } onCancel: {
+            Task { @MainActor in
+                _ = try? await self.call("cancel_prefetch", ["if_generation": generation, "if_revision": revision])
+            }
+        }
+    }
+
+    /// The workspace follows Home even while another destination is visible.
+    /// The core owns validation, expiry and the server's refresh cadence.
+    func followHome() async {
+        let expected = view.generation
+        var manual = homeRefresh != consumedHomeRefresh
+        consumedHomeRefresh = homeRefresh
+        while !Task.isCancelled {
+            do {
+                let answer = try await call(manual ? "refresh_home" : "home", ["if_generation": expected])
+                guard !Task.isCancelled, expected == view.generation, homeOnline else { return }
+                manual = false
+                homeGeneration = expected
+                home = answer
+                homeFailed = false
+                try await Task.sleep(for: .seconds(answer["refresh_after_seconds"] as? Double ?? 60))
+            } catch {
+                guard !Task.isCancelled, expected == view.generation else { return }
+                // A transient failure must not replace a still-valid briefing with a syncing screen.
+                // HomeView continues to enforce the core-supplied expiry at display time.
+                homeFailed = true
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+    }
+
+    /// Signs in in the browser. With `profileID`, connects `provider` to that saved
+    /// profile's account instead: for GitHub, the core asks Tuist to connect the
+    /// GitHub account without signing in, so the profile's session stays as it was.
+    func signIn(server: String, provider: String, profileID: String? = nil) async {
         guard !signingIn else { return }
         signingIn = true
         let attempt = UUID()
         browserAttempt = attempt
         do {
-            let data = try await call("begin_sign_in", ["server": server, "provider": provider])
+            let data = try await call("begin_sign_in", ["server": server, "provider": provider], profileID: profileID)
             guard browserAttempt == attempt, let text = data["url"] as? String, let url = URL(string: text) else {
                 throw AppClientError(message: String(localized: "Sign-in could not be started."))
             }
@@ -400,6 +537,51 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
             self.error = error.localizedDescription
             await perform("cancel_sign_in")
         }
+    }
+
+    /// Signs in to an MCP server in the browser. The core remembers which list
+    /// the sign-in belongs to; the browser's `luft://mcp-callback` completes it.
+    /// Cancelling in the browser is not an error.
+    func authorizeMCPServer(_ id: String, accountHandle: String?, profileID: String? = nil) async throws {
+        var arguments: [String: Any] = ["id": id]
+        if let accountHandle { arguments["account_handle"] = accountHandle }
+        let data = try await call("authorize_mcp_server", arguments, profileID: profileID)
+        #if os(macOS) || targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested { return }
+        #endif
+        guard let text = data["url"] as? String, let url = URL(string: text) else {
+            throw AppClientError(message: String(localized: "Sign-in could not be started."))
+        }
+        let callback: URL? = try await withCheckedThrowingContinuation { continuation in
+            // The handler may also run when start() fails, so only the first
+            // outcome resumes.
+            let resumed = ResumeFlag()
+            let finish: @MainActor (Result<URL?, Error>) -> Void = { result in
+                guard !resumed.value else { return }
+                resumed.value = true
+                continuation.resume(with: result)
+            }
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "luft") { url, error in
+                Task { @MainActor in
+                    if let url {
+                        finish(.success(url))
+                    } else if let error, (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin {
+                        finish(.failure(error))
+                    } else {
+                        finish(.success(nil))
+                    }
+                }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = true
+            mcpBrowser = session
+            if !session.start() {
+                finish(.failure(AppClientError(message: String(localized: "Sign-in could not be started."))))
+            }
+        }
+        mcpBrowser = nil
+        guard let callback else { return }
+        _ = try await call("complete_mcp_server", ["url": callback.absoluteString], profileID: profileID)
     }
 
     func presentationAnchor(for _: ASWebAuthenticationSession) -> ASPresentationAnchor {

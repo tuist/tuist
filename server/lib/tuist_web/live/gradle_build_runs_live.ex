@@ -225,6 +225,7 @@ defmodule TuistWeb.GradleBuildRunsLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_gradle", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure", "cancelled"],
         options_display_names: %{
@@ -239,6 +240,7 @@ defmodule TuistWeb.GradleBuildRunsLive do
         id: "claimed_actor_id",
         field: :claimed_actor_id,
         display_name: dgettext("dashboard_gradle", "Reported name"),
+        placeholder: dgettext("dashboard_gradle", "Enter reported name"),
         type: :text,
         operator: :==,
         value: ""
@@ -247,6 +249,7 @@ defmodule TuistWeb.GradleBuildRunsLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_gradle", "Branch"),
+        placeholder: dgettext("dashboard_gradle", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""
@@ -255,6 +258,7 @@ defmodule TuistWeb.GradleBuildRunsLive do
         id: "requested_tasks",
         field: :requested_tasks,
         display_name: dgettext("dashboard_gradle", "Requested tasks"),
+        placeholder: dgettext("dashboard_gradle", "Enter requested tasks"),
         type: :list,
         operator: :=~,
         value: ""
@@ -263,6 +267,7 @@ defmodule TuistWeb.GradleBuildRunsLive do
         id: "is_ci",
         field: :is_ci,
         display_name: dgettext("dashboard_gradle", "Environment"),
+        searchable: false,
         type: :option,
         options: [:ci, :local],
         options_display_names: %{
@@ -276,6 +281,7 @@ defmodule TuistWeb.GradleBuildRunsLive do
         id: "gradle_version",
         field: :gradle_version,
         display_name: dgettext("dashboard_gradle", "Gradle version"),
+        placeholder: dgettext("dashboard_gradle", "Enter Gradle version"),
         type: :text,
         operator: :=~,
         value: ""
@@ -284,6 +290,7 @@ defmodule TuistWeb.GradleBuildRunsLive do
         id: "java_version",
         field: :java_version,
         display_name: dgettext("dashboard_gradle", "Java version"),
+        placeholder: dgettext("dashboard_gradle", "Enter Java version"),
         type: :text,
         operator: :=~,
         value: ""

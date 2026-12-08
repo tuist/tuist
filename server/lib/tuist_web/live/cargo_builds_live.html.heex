@@ -15,15 +15,13 @@
       label={environment_label(@analytics_environment)}
       secondary_text={dgettext("dashboard_builds", "Environment:")}
     >
-      <.dropdown_item
+      <.menu_item
         :for={value <- ["any", "ci", "local"]}
         value={value}
         label={environment_label(value)}
         patch={"?#{Query.put(@uri.query, "analytics-environment", value)}"}
-        data-selected={@analytics_environment == value}
-      >
-        <:right_icon :if={@analytics_environment == value}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@analytics_environment == value}
+      />
     </.dropdown>
     <.build_status_dropdown id="cargo-builds-status" status={@analytics_build_status} uri={@uri} />
     <.date_picker
@@ -58,13 +56,6 @@
       ]}
     >
       <:actions>
-        <.button
-          label={dgettext("dashboard_builds", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel", detail: %{id: "cargo-builds-date-range-picker"})
-          }
-        />
         <.button
           label={dgettext("dashboard_builds", "Apply")}
           phx-click={
@@ -289,7 +280,7 @@
         }
         secondary_text={dgettext("dashboard_builds", "Type:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={
             {value, label} <- [
               {"rust-version", dgettext("dashboard_builds", "Rust version")},
@@ -299,10 +290,8 @@
           value={value}
           label={label}
           patch={"?#{Query.put(@uri.query, "configuration-insights-type", value)}"}
-          data-selected={@configuration_insights_type == value}
-        >
-          <:right_icon :if={@configuration_insights_type == value}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@configuration_insights_type == value}
+        />
       </.dropdown>
     </:actions>
     <.card_section :if={!ready?}><.skeleton_legend /><.skeleton_chart /></.card_section>

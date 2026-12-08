@@ -1,6 +1,6 @@
 # Tuist: company and mission
 
-Tuist is build infrastructure for engineering teams and coding agents. Shared infrastructure connects building, testing, and review so people and agents can work together with reliable feedback.
+Tuist is build infrastructure for engineering teams and coding agents. We offer managed CI runners, agent sandboxes, shared caching, and tools to understand builds and tests.
 
 ## Mission and approach
 
@@ -15,6 +15,7 @@ Tuist started as an open-source developer toolkit and grew into a business build
 - Overview and toolchain matrix: [Product overview](/marketing-markdown).
 - Repeated compilation: [Cache](/marketing-markdown/cache).
 - Optional managed compute: [Runners](/marketing-markdown/runners).
+- Linux and macOS environments for coding agents: [Sandboxes](/en/docs-markdown/guides/features/sandboxes).
 - Slow or flaky tests: [Tests](/marketing-markdown/tests).
 - Sharing development app builds: [Previews](/marketing-markdown/previews).
 - Plans and billing: [Pricing](/marketing-markdown/pricing).

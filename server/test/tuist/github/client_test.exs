@@ -254,6 +254,47 @@ defmodule Tuist.GitHub.ClientTest do
       assert comments == {:error, "Unexpected status code: 403. Body: \"\""}
     end
 
+    test "tells rate limits apart from other 403s by GitHub's rate-limit headers and message" do
+      get_comments = fn response ->
+        stub(Req, :get, fn _ -> {:ok, response} end)
+
+        Client.get_comments(%{
+          repository_full_handle: "tuist/tuist",
+          issue_id: 1,
+          installation: %{installation_id: "installation-id"}
+        })
+      end
+
+      # A missing permission: GitHub still reports how many requests remain.
+      assert {:error, "Unexpected status code: 403" <> _} =
+               [status: 403, body: %{"message" => "Resource not accessible by integration"}]
+               |> Req.Response.new()
+               |> Req.Response.put_header("x-ratelimit-remaining", "4999")
+               |> get_comments.()
+
+      # Primary limit, told only by the exhausted header.
+      assert {:error, "Rate limit exceeded: status 403" <> _} =
+               [status: 403, body: %{"message" => "Forbidden"}]
+               |> Req.Response.new()
+               |> Req.Response.put_header("x-ratelimit-remaining", "0")
+               |> get_comments.()
+
+      # Secondary limit, told by retry-after.
+      assert {:error, "Rate limit exceeded: status 403" <> _} =
+               [status: 403, body: ""]
+               |> Req.Response.new()
+               |> Req.Response.put_header("retry-after", "60")
+               |> get_comments.()
+
+      # Secondary limit without headers, told by its message.
+      assert {:error, "Rate limit exceeded: status 403" <> _} =
+               get_comments.(
+                 Req.Response.new(status: 403, body: %{"message" => "You have exceeded a secondary rate limit."})
+               )
+
+      assert {:error, "Rate limit exceeded: status 429" <> _} = get_comments.(Req.Response.new(status: 429, body: ""))
+    end
+
     test "returns error when getting token fails" do
       # Given
       stub(App, :get_installation_token, fn _installation_id, _opts ->
@@ -296,8 +337,18 @@ defmodule Tuist.GitHub.ClientTest do
       assert Client.list_workflow_run_jobs(%{installation_id: "installation-id"}, "tuist/tuist", 42) ==
                {:ok,
                 [
-                  %{id: 1, status: "in_progress", runner_name: "runner-a"},
-                  %{id: 2, status: "queued", runner_name: nil}
+                  %{
+                    id: 1,
+                    status: "in_progress",
+                    runner_name: "runner-a",
+                    job: %{"id" => 1, "status" => "in_progress", "runner_name" => "runner-a", "name" => "build"}
+                  },
+                  %{
+                    id: 2,
+                    status: "queued",
+                    runner_name: nil,
+                    job: %{"id" => 2, "status" => "queued", "runner_name" => nil}
+                  }
                 ]}
     end
 

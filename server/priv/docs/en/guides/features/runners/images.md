@@ -21,7 +21,7 @@ On macOS you pick the Xcode, not the image: each Xcode version is its own image,
 
 ## macOS {#macos}
 
-macOS runners are Apple silicon (arm64) virtual machines running **macOS 26 Tahoe**. A runner's name includes the exact macOS version, for example `tuist-macos-26.6-xcode-27.0-8vcpu-24gb-…`, and appears in the job's **Set up job** step.
+macOS runners are Apple silicon (arm64) virtual machines running **macOS 26 Tahoe** or **macOS 27 Golden Gate**, whichever the profile's **Operating system** names. New profiles, including the `macos` profile every new account gets, default to Golden Gate. Profiles created before the choice existed run on Tahoe. Each Xcode is built separately for each macOS release, so the Xcode versions a profile can pick depend on its operating system. A runner's name includes the exact macOS version, for example `tuist-macos-26.6-xcode-27.0-8vcpu-24gb-…`, and appears in the job's **Set up job** step.
 
 ### Xcode {#xcode}
 
@@ -32,7 +32,13 @@ Each image contains **exactly one Xcode**, which is selected with `xcode-select`
 - **Path.** Xcode is at `/Applications/Xcode_<version>.app`. For a version with a patch component, `/Applications/Xcode_<major>.<minor>.app` points at the same bundle, so `Xcode_26.4.app` resolves to `Xcode_26.4.1.app`. Workflows that hardcode a GitHub-style path or call `xcode-select -s` with it keep working.
 - **Simulators.** The iOS, tvOS, watchOS and visionOS simulator runtimes that ship with that Xcode are downloaded into the image, so the first `xcodebuild test` doesn't have to fetch them.
 - **Metal toolchain.** Since Xcode 26, the Metal compiler isn't bundled with Xcode and has to be downloaded separately. Every image includes the Metal toolchain matching its Xcode, installed for the user jobs run as, so `xcrun metal` and projects with `.metal` sources build without running `xcodebuild -downloadComponent MetalToolchain`.
-- **Betas.** Beta profiles (for example `27.3-beta`) track the latest beta of that release. When Apple ships a new beta, the image is rebuilt and the profile moves to it without a change on your side.
+- **Betas and release candidates.** Pre-release profiles (for example `27.3-rc`) track the latest beta or release candidate of that release. When Apple ships a new one, the image is rebuilt and the profile moves to it without a change on your side. Each release offers one pre-release at a time: once its release candidate ships, profiles on its beta move to the release candidate.
+
+### Pre-booted simulators {#pre-booted-simulators}
+
+The simulators jobs use most were booted once and shut down when the image was built, so booting one in your job skips the one-time setup a new simulator does on its first boot. They start shut down like every other simulator and use no CPU or memory unless your job boots them. A simulator your job creates itself, for example with `xcrun simctl create`, still does that setup on its first boot.
+
+{{runner_macos_prebooted_simulators}}
 
 ### Preinstalled software {#macos-software}
 

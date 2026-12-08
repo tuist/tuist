@@ -191,6 +191,43 @@ func TestIsStaleExclusiveCPUs(t *testing.T) {
 	if !isStaleExclusiveCPUs(shared, pool) || isStaleExclusiveCPUs(exclusive, pool) {
 		t.Fatal("with exclusive CPUs on, only the container-level Pod should be stale")
 	}
+
+	exclusive.Annotations = map[string]string{podtemplate.KataKernelParamsAnnotation: "psi=1"}
+	if isStaleExclusiveCPUs(exclusive, pool) {
+		t.Fatal("a Pod built with the pool's kernel params should not be stale")
+	}
+	pool.Spec.GuestVCPUs = 2
+	if !isStaleExclusiveCPUs(exclusive, pool) {
+		t.Fatal("a Pod built before guestVCPUs was set should be stale")
+	}
+	exclusive.Annotations[podtemplate.KataKernelParamsAnnotation] = podtemplate.KataKernelParams(pool)
+	if isStaleExclusiveCPUs(exclusive, pool) {
+		t.Fatal("a Pod built with guestVCPUs should not be stale")
+	}
+}
+
+func TestIsStaleAgentImage(t *testing.T) {
+	pool := newLinuxKataPool("pool", 1, 1)
+	pod := warmLinuxRunnerPod("pod", "image", pool.Name, "")
+	if isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod without an agent is current for a pool without one")
+	}
+	pool.Spec.AgentImage = "agent@sha256:a"
+	if !isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod built before the pool gained an agent image should be stale")
+	}
+	pod.Annotations = map[string]string{podtemplate.AgentImageAnnotation: "agent@sha256:a"}
+	if isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod built with the pool's agent image should not be stale")
+	}
+	pool.Spec.AgentImage = "agent@sha256:b"
+	if !isStaleAgentImage(pod, pool) || !isStaleRunner(pod, pool) {
+		t.Fatal("a Pod built with an older agent image should be stale")
+	}
+	pool.Spec.AgentImage = ""
+	if !isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod with an agent should be stale once the pool drops it")
+	}
 }
 
 func TestPodPhaseReplicaCounts(t *testing.T) {
@@ -2106,5 +2143,122 @@ func TestReconcile_CacheMountRollPreservesClaimedPods(t *testing.T) {
 				t.Fatal("replacement did not get desired cache configuration")
 			}
 		}
+	}
+}
+
+func TestRunnerTerminationOutcome(t *testing.T) {
+	// A macOS guest that never reported its exit code publishes
+	// TartRunExited with code 0; counting that as clean would hide exactly
+	// the runner deaths an image rollout is watched for.
+	for _, tc := range []struct {
+		name string
+		in   *corev1.ContainerStateTerminated
+		want string
+	}{
+		{"no terminated state", nil, "unreported"},
+		{"macOS guest without a report", &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "TartRunExited"}, "unreported"},
+		{"macOS guest reported 0", &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}, "clean"},
+		{"macOS guest reported a failure", &corev1.ContainerStateTerminated{ExitCode: 2, Reason: "Error"}, "error"},
+		{"macOS wedged logd", &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "LogdWedged"}, "logd_wedged"},
+		{"macOS tart run failed", &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "TartRunFailed"}, "tart_failed"},
+		{"Linux clean exit", &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}, "clean"},
+		{"Linux cgroup OOM", &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "OOMKilled"}, "oom_killed"},
+		{"Linux killed by signal", &corev1.ContainerStateTerminated{ExitCode: 137, Signal: 9, Reason: "Error"}, "signal"},
+		{"Linux crash", &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error"}, "error"},
+	} {
+		if got := runnerTerminationOutcome(tc.in); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A darwin runner takes one of its host's two VM slots, the same slot a
+// macOS sandbox reservation takes, so the scheduler cannot bind a runner
+// into a seat a sandbox holds. Linux runners are not Tart VMs.
+func TestCreateRunner_RequestsAMacosVMSlotForDarwinPools(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pool *tuistv1.RunnerPool
+		want int64
+	}{
+		{"darwin", func() *tuistv1.RunnerPool { p := newPool("macos-vm-darwin", "img", 1); p.Spec.OS = "darwin"; return p }(), 1},
+		{"linux", newLinuxKataPool("macos-vm-linux", 1, 6), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := mustScheme(t)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.pool).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+			r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch", DindImage: "dind", MacosVMResource: true}
+			if _, err := r.createRunner(context.Background(), tc.pool, 0, ""); err != nil {
+				t.Fatalf("createRunner: %v", err)
+			}
+			var pods corev1.PodList
+			if err := c.List(context.Background(), &pods); err != nil || len(pods.Items) != 1 {
+				t.Fatalf("pods = %d, err %v; want 1", len(pods.Items), err)
+			}
+			res := pods.Items[0].Spec.Containers[0].Resources
+			if got := res.Requests[podtemplate.MacosVMResource]; got.Value() != tc.want {
+				t.Errorf("request = %s VM slots, want %d", got.String(), tc.want)
+			}
+			if got := res.Limits[podtemplate.MacosVMResource]; got.Value() != tc.want {
+				t.Errorf("limit = %s VM slots, want %d", got.String(), tc.want)
+			}
+		})
+	}
+}
+
+// TestReconcile_RollsIdlePodsOntoTheDispatchTLSURL guards the move of warm
+// Linux Pods' sidecars to and from the internal API's TLS URL: the switch
+// going on, and internal-tls-cap rewriting the URL to plaintext, must
+// replace idle Pods, so none polls a TLS listener the server then stops.
+func TestReconcile_RollsIdlePodsOntoTheDispatchTLSURL(t *testing.T) {
+	const tlsURL = "https://server.tuist.svc.cluster.local/api/internal/runners/dispatch"
+	const capped = "http://server.tuist.svc.cluster.local:80/api/internal/runners/dispatch"
+	const ca = "tuist-tuist-server-internal-ca"
+	cases := []struct {
+		name               string
+		builtWith, current string
+		wantRolled         bool
+	}{
+		{"switch off, Pod without TLS", "", "", false},
+		{"switch on, Pod without TLS", "", tlsURL, true},
+		{"switch on, Pod on TLS", tlsURL, tlsURL, false},
+		{"capped to plaintext, Pod on TLS", tlsURL, capped, true},
+		{"switch off again, Pod on TLS", tlsURL, "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := mustScheme(t)
+			pool := newLinuxKataPool("p", 1, 1)
+			pod, err := podtemplate.Build(pool, "p-runner-old", "p-runner-old", "http://dispatch", "http://internal-dispatch", "", "", "", "", "", "")
+			if err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			podtemplate.WithDispatchTLS(pod, tc.builtWith, ca)
+			pod.Status.Phase = corev1.PodPending
+			pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "poller", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pool, pod).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+			r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch", DispatchInternalURL: "http://internal-dispatch"}
+			if tc.current != "" {
+				r.DispatchTLSURL, r.DispatchCAConfigMap = tc.current, ca
+			}
+			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			pods := &corev1.PodList{}
+			if err := c.List(context.Background(), pods); err != nil {
+				t.Fatalf("list pods: %v", err)
+			}
+			rolled := true
+			for _, p := range pods.Items {
+				if p.Name == "p-runner-old" {
+					rolled = false
+				} else if got := p.Annotations[podtemplate.DispatchTLSAnnotation]; got != tc.current {
+					t.Errorf("replacement %s dispatch TLS URL = %q, want %q", p.Name, got, tc.current)
+				}
+			}
+			if rolled != tc.wantRolled {
+				t.Fatalf("idle Pod rolled = %v, want %v (pods %v)", rolled, tc.wantRolled, podNames(pods.Items))
+			}
+		})
 	}
 }

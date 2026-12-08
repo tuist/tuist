@@ -2,6 +2,7 @@ import Foundation
 import Path
 import TuistAlert
 import TuistCI
+import TuistEnvironment
 import TuistGit
 import TuistServer
 
@@ -37,10 +38,16 @@ struct CargoReporting {
     /// Whether test runs collect code coverage (the configuration's `[test_insights.coverage] upload`, or
     /// `TUIST_COVERAGE_UPLOAD`).
     var uploadsCoverage = false
+    /// The tracked-file patterns, relative to the workspace root, when the project opts into coverage-based test
+    /// selection (`[selective_testing] strategy = "coverage"`); nil when it doesn't.
+    var selectionTrackedFiles: [String]?
+    /// The coverage paths (`[test_insights.coverage] paths`), relative to the workspace root (`CargoCoveragePaths`).
+    var coveragePaths: [String] = []
 
     func metadata() async -> [String: Any] {
         let ci = CIController().ciInfo()
-        var result: [String: Any] = ["is_ci": ci != nil]
+        // As `tuist test` reports it: `CI` marks a run on a CI system Tuist doesn't detect, whose provider stays unset.
+        var result: [String: Any] = ["is_ci": ci != nil || Environment.current.isCI]
         // Concurrently: the build waits for none of them, but each costs a process start.
         func capture(_ executable: String, _ arguments: [String]) async -> String? {
             try? await process.capture(executable, arguments: arguments, environment: environment, directory: directory)
@@ -49,8 +56,10 @@ struct CargoReporting {
         // One `rev-parse` answers both: the commit, then the branch.
         async let revisions = capture("git", ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"])
         async let origin = capture("git", ["remote", "get-url", "origin"])
+        async let ciBranch = GitController.ciBranch(environment: environment)
         let lines = await revisions?.split(separator: "\n").map(String.init) ?? []
-        result["git_branch"] = lines.count == 2 ? lines[1] : nil
+        // Like `gitInfo`: the environment's branch first, and a detached checkout, which git names `HEAD`, has none.
+        result["git_branch"] = await ciBranch ?? (lines.count == 2 && lines[1] != "HEAD" ? lines[1] : nil)
         result["git_commit_sha"] = lines.count == 2 ? lines[0] : nil
         result["git_remote_url_origin"] = await origin
         result["ci_provider"] = ci.map { String(describing: $0.provider) }
@@ -177,15 +186,15 @@ struct CargoReporting {
         )
         if let inventory = run.inventory { payload["enumerated_tests"] = inventory.enumeration }
         if let shardID = run.shardID { payload["shard_plan_id"] = shardID; payload["shard_index"] = run.shardIndex }
+        if let runID = run.selection.runID { payload["test_impact_run_id"] = runID }
         await submitTests(payload, coverage: coverage)
     }
 
     func tests(
         report: CargoTestReport, metadata: [String: Any], failed: Bool, shardID: String? = nil, shardIndex: Int? = nil,
-        coverage: CargoCoverage.Report? = nil
+        testImpactRunID: String? = nil, coverage: CargoCoverage.Report? = nil
     ) async {
         var payload = metadata
-        let label = environment["TUIST_SCHEME"].flatMap { $0.isEmpty ? nil : $0 }
         payload.merge(
             [
                 "id": UUID().uuidString,
@@ -193,11 +202,12 @@ struct CargoReporting {
                 "duration": report.duration,
                 "status": failed ? "failure" : "success",
                 "test_modules": report.modules,
-                "scheme": label.map { "cargo test · \($0)" } ?? "cargo test",
+                "scheme": CargoTestReport.scheme(label: environment["TUIST_SCHEME"]),
             ],
             uniquingKeysWith: { _, new in new }
         )
         if let shardID { payload["shard_plan_id"] = shardID; payload["shard_index"] = shardIndex }
+        if let testImpactRunID { payload["test_impact_run_id"] = testImpactRunID }
         await submitTests(payload, coverage: coverage)
     }
 
@@ -254,6 +264,7 @@ struct CargoReporting {
         var block: [String: Any] = [
             "tool": "llvm-cov", "tool_version": coverage.toolVersion, "platform": coverage.platform, "partial": result.partial,
         ]
+        if !result.paths.isEmpty { block["paths"] = result.paths }
         var files = result.files
         let paths = files.compactMap { $0["path"] as? String }
         let blobs = await CargoCoverage.blobIDs(
@@ -317,6 +328,8 @@ struct CargoNextestRun {
     let inventory: NextestInventory?
     let shardID: String?
     let shardIndex: Int?
+    /// The invocation's coverage-based selection, whose impact run every upload reports.
+    var selection = CargoTestImpact.Decision.none
     let previousReport: Data?
 
     static func fingerprint(_ url: URL) -> Data? {

@@ -111,7 +111,7 @@ defmodule Tuist.Kura.RolloutsTest do
     Repo.get!(Rollout, rollout.id)
   end
 
-  defp stub_held(held_server_ids, hold \\ "FencedImagePin") do
+  defp stub_held(held_server_ids, hold \\ "SpreadUnplaceable") do
     held = MapSet.new(held_server_ids)
 
     stub(Provisioner, :rollout_health, fn server ->
@@ -245,6 +245,30 @@ defmodule Tuist.Kura.RolloutsTest do
 
       second = Rollouts.active_rollout()
       assert second.image_tag == "0.7.0"
+    end
+
+    test "a supersede leaves a rollout an operator aborted after the tick read it as aborted" do
+      create_active_server()
+
+      assert :ok = Rollouts.sync()
+      first = Rollouts.active_rollout()
+
+      stub(Tuist.Environment, :kura_runtime_image_tag, fn -> "0.7.0" end)
+
+      # The supersede check reads the deploy's expedite tag between the tick's
+      # unlocked read of the active rollout and its write: abort there.
+      stub(Tuist.Environment, :kura_rollout_expedite_tag, fn ->
+        if Repo.get!(Rollout, first.id).status == :running,
+          do: {:ok, _aborted} = Rollouts.abort(first, "operator", "bad image")
+
+        nil
+      end)
+
+      assert :ok = Rollouts.sync()
+
+      assert Repo.get!(Rollout, first.id).status == :aborted
+      refute Repo.exists?(where(Tuist.Kura.RolloutEvent, kura_rollout_id: ^first.id, action: "superseded"))
+      assert Rollouts.active_rollout().image_tag == "0.7.0"
     end
 
     test "an older tag does not supersede a newer rollout while the deploy is still settling" do
@@ -1265,7 +1289,7 @@ defmodule Tuist.Kura.RolloutsTest do
 
       assert :ok = Rollouts.sync()
       rollout = Rollouts.active_rollout()
-      assert rollout_server(rollout, held_server).held_reason == "FencedImagePin"
+      assert rollout_server(rollout, held_server).held_reason == "SpreadUnplaceable"
 
       {:ok, _} = Kura.activate_server(Repo.get!(Server, canary_server.id), @target_tag)
       assert :ok = Rollouts.sync()
@@ -1282,7 +1306,7 @@ defmodule Tuist.Kura.RolloutsTest do
 
       assert Enum.any?(Rollouts.list_events(rollout), fn event ->
                event.action == "server_held" and event.metadata["server_id"] == held_server.id and
-                 event.metadata["hold"] == "FencedImagePin"
+                 event.metadata["hold"] == "SpreadUnplaceable"
              end)
     end
 
@@ -1342,19 +1366,19 @@ defmodule Tuist.Kura.RolloutsTest do
 
       assert :ok = Rollouts.sync()
       rollout = Rollouts.active_rollout()
-      assert rollout_server(rollout, held_server).held_reason == "FencedImagePin"
+      assert rollout_server(rollout, held_server).held_reason == "SpreadUnplaceable"
 
       stub(Provisioner, :rollout_health, fn _server -> {:error, :timeout} end)
       assert :ok = Rollouts.sync()
 
-      assert rollout_server(rollout, held_server).held_reason == "FencedImagePin"
+      assert rollout_server(rollout, held_server).held_reason == "SpreadUnplaceable"
       assert rollout_server(rollout, other_server).held_reason == nil
     end
 
     test "completing an expedited rollout cancels the held server's deployment" do
       %{server: held_server} = create_active_server()
       %{server: other_server} = create_active_server()
-      stub_held([held_server.id], "FencedReplacement")
+      stub_held([held_server.id], "ReplicaMoveHeld")
 
       assert :ok = Rollouts.sync()
       rollout = Rollouts.active_rollout()

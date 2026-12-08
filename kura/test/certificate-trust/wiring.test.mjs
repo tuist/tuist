@@ -37,7 +37,7 @@ test("embedded policy and real fixtures match the independent foundation", () =>
 });
 
 test("production factories retain protected backends and qualified native versions", () => {
-  const expected = { "crates/kura-core/src/certificate_trust.rs": 1, "crates/kura-node/src/peer_tls.rs": 1, "crates/kura-node/src/serving_authority.rs": 1, "crates/kura-node/src/telemetry.rs": 1 };
+  const expected = { "crates/kura-core/src/certificate_trust.rs": 1, "crates/kura-node/src/peer_tls.rs": 1, "crates/kura-node/src/telemetry.rs": 2 };
   for (const name of sourceRoots.flatMap(root => fs.readdirSync(path.join(kura, root), { recursive: true }).map(entry => root + "/" + entry))) {
     if (!name.endsWith(".rs") || name.endsWith("_tests.rs") || ["tests.rs", "test_support.rs"].includes(path.basename(name))) continue;
     let source = read(name);
@@ -60,7 +60,7 @@ test("production factories retain protected backends and qualified native versio
     "registration.rs": ["certificate_trust::client_builder()"],
     "asset/http.rs": ["certificate_trust::client_builder()", ".no_proxy()", "reqwest::redirect::Policy::none()"],
     "peer_tls.rs": ["certificate_trust::config(", "Roots::Explicit(", "Roots::Native(", "certificate_trust::client_auth_verifier(", "self.identity.load_full()"],
-    "telemetry.rs": ["transport: Some(", "sentry_http_client_builder(options)", "ReqwestHttpTransport::with_client", "certificate_trust::native_config()?"],
+    "telemetry.rs": ["transport: Some(", "sentry_http_client_builder(options, None)", "sentry_http_client_builder(&pulse_options, pulse_ca)", "ReqwestHttpTransport::with_client", "certificate_trust::native_config()?", "certificate_trust::Roots::Explicit(roots)"],
     "certificate_trust_apple.rs": ["set_trust_anchor_certificates_only(false)", "set_trust_ocsp_response", "set_trust_verify_date", "trust.evaluate_with_error()", ".certificate_at_index(index)"],
   })) {
     for (const token of required) assert.ok(read(sourceFile(name)).includes(token), `missing ${token}: ${name}`);

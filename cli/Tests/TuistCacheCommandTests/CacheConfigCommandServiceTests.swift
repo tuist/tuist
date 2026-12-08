@@ -14,8 +14,10 @@ import TuistNooraTesting
 import TuistServer
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistCacheCommand
 
+@Suite(.coverageAttribution)
 struct CacheConfigCommandServiceTests {
     private let serverURL = URL(string: "https://test.tuist.dev")!
     private let cacheURL = URL(string: "https://cache.tuist.dev")!

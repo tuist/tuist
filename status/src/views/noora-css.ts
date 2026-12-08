@@ -343,14 +343,14 @@ export const NOORA_CSS = String.raw`
     --noora-button-primary-background
   );
   --noora-button-border-primary:
-    0px 1px 0px 0px oklch(100% 0 0 / 0.2) inset,
+    0px -0.5px 0px 0px oklch(100% 0 0 / 0.3),
     0px 1px 1px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.05), oklch(16.2% 0 0 / 0.2)),
     0px 0px 0px 1px oklch(from var(--noora-purple-600) l c h / 0.9),
     0px 1px 3px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.16), oklch(0% 0 0 / 0.4));
   --noora-button-border-primary-hover:
-    0px 1px 0px oklch(100% 0 0 / 0.1) inset,
+    0px -0.5px 0px 0px oklch(100% 0 0 / 0.35),
     0px 1px 1px oklch(32% 0.005 247.968 / 0.12),
     0px 0px 0px 1px oklch(from var(--noora-purple-600) l c h / 0.9),
     0px 2px 3px oklch(32% 0.005 247.968 / 0.16);
@@ -388,17 +388,21 @@ export const NOORA_CSS = String.raw`
     ),
     var(--noora-button-disabled-background);
   --noora-button-border-secondary:
-    0px 1px 0px 0px light-dark(oklch(100% 0 0 / 0.9), oklch(100% 0 0 / 0.16))
-      inset,
+    0px -0.5px 0px 0px
+      light-dark(oklch(100% 0 0 / 0.15), oklch(100% 0 0 / 0.16)),
     0px 1px 1px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.05), oklch(16.2% 0 0 / 0.1)),
     0px 0px 0px 1px
       light-dark(oklch(32% 0.005 247.968 / 0.08), oklch(34.8% 0 0 / 0.9)),
     0px 2px 3px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.06), oklch(0% 0 0 / 0.5));
+  --noora-button-border-secondary-hover:
+    0px -0.5px 0px 0px oklch(100% 0 0 / 0.2),
+    0px 1px 1px 0px oklch(32% 0.005 247.968 / 0.05),
+    0px 0px 0px 1px oklch(32% 0.005 247.968 / 0.08),
+    0px 2px 3px 0px oklch(32% 0.005 247.968 / 0.06);
   --noora-button-border-disabled:
-    0px 1px 0px 0px light-dark(oklch(100% 0 0 / 0.7), oklch(100% 0 0 / 0.16))
-      inset,
+    0px -0.5px 0px 0px light-dark(oklch(100% 0 0 / 0.2), oklch(100% 0 0 / 0.16)),
     0px 1px 1px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.05), oklch(16.2% 0 0 / 0.1)),
     0px 0px 0px 1px
@@ -421,7 +425,7 @@ export const NOORA_CSS = String.raw`
     linear-gradient(180deg, oklch(100% 0 0 / 0.06), oklch(100% 0 0 / 0)),
     var(--noora-button-destructive-background);
   --noora-button-border-destructive:
-    0px 1px 0px 0px oklch(100% 0 0 / 0.2) inset,
+    0px -0.5px 0px 0px oklch(100% 0 0 / 0.3),
     0px 1px 1px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.12), oklch(16.2% 0 0 / 0.2)),
     0px 0px 0px 1px oklch(from var(--noora-red-600) l c h / 0.8),
@@ -431,7 +435,7 @@ export const NOORA_CSS = String.raw`
     linear-gradient(180deg, oklch(100% 0 0 / 0.24), oklch(100% 0 0 / 0)),
     var(--noora-button-destructive-background);
   --noora-button-border-destructive-hover:
-    0px 1px 0px 0px oklch(100% 0 0 / 0.1) inset,
+    0px -0.5px 0px 0px oklch(100% 0 0 / 0.35),
     0px 1px 1px 0px
       light-dark(oklch(32% 0.005 247.968 / 0.12), oklch(16.2% 0 0 / 0.2)),
     0px 0px 0px 1px oklch(from var(--noora-red-600) l c h / 0.8),
@@ -914,12 +918,12 @@ export const NOORA_CSS = String.raw`
 
   &[data-theme="dark"] {
     --noora-button-border-primary-hover:
-      0px 1px 0px 0px oklch(100% 0 0 / 0.1) inset,
+      0px -0.5px 0px 0px oklch(100% 0 0 / 0.35),
       0px 1px 1px 0px oklch(16.2% 0 0 / 0.2),
       0px 0px 0px 1px oklch(from var(--noora-purple-600) l c h / 0.9),
       0px 2px 3px 0px oklch(0% 0 0 / 0.4);
     --noora-button-border-secondary-hover:
-      0px 1px 0px 0px oklch(100% 0 0 / 0.24) inset,
+      0px -0.5px 0px 0px oklch(100% 0 0 / 0.2),
       0px 1px 1px 0px oklch(16.2% 0 0 / 0.1),
       0px 0px 0px 1px oklch(34.8% 0 0 / 0.9),
       0px 2px 3px 0px oklch(0% 0 0 / 0.5);
@@ -1759,12 +1763,10 @@ export const NOORA_CSS = String.raw`
   }
 
   /* The hover background fades in over the resting one, under the label and
-     icons: a gradient can't animate into another, a layer's opacity can. It
-     starts 1px down so the top highlight, an inset shadow painted under it,
-     stays visible. */
+     icons: a gradient can't animate into another, a layer's opacity can. */
   &::before {
     position: absolute;
-    inset: 1px 0 0;
+    inset: 0;
     z-index: -1;
     opacity: 0;
     transition: opacity 150ms var(--noora-ease-hover);
@@ -1821,6 +1823,10 @@ export const NOORA_CSS = String.raw`
 
     background: var(--noora-button-background-secondary);
     color: var(--noora-button-secondary-label);
+
+    &:hover {
+      box-shadow: var(--noora-button-border-secondary-hover);
+    }
 
     &:focus-visible {
       box-shadow: var(--noora-button-border-focus);
@@ -2265,8 +2271,8 @@ export const NOORA_CSS = String.raw`
   }
 }
 
-/* line_divider.css */
-.noora-line-divider {
+/* content_divider.css */
+.noora-content-divider {
   --noora-content-divider-line: light-dark(
     var(--noora-neutral-light-400),
     var(--noora-neutral-dark-900)
@@ -2303,6 +2309,24 @@ export const NOORA_CSS = String.raw`
     padding: var(--noora-spacing-0) var(--noora-spacing-2);
     color: var(--noora-content-divider-label);
     font: var(--noora-font-weight-regular) var(--noora-font-body-xsmall);
+    text-transform: uppercase;
+  }
+
+  /* A label without a line, such as a group heading in a list. */
+  &[data-variant="text"] {
+    box-sizing: border-box;
+    padding: var(--noora-spacing-4) var(--noora-spacing-2);
+    height: auto;
+    background-color: transparent;
+
+    &::before,
+    &::after {
+      content: none;
+    }
+
+    & [data-part="text"] {
+      padding: var(--noora-spacing-0);
+    }
   }
 }
 `;

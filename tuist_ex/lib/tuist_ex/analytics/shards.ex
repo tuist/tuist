@@ -209,6 +209,10 @@ defmodule TuistEx.Analytics.Shards do
   ExUnit runs alongside other modules. Returns the plan: its
   `"shard_count"` and, per shard, its `"index"`, `"test_targets"` and
   `"estimated_duration_ms"`.
+
+  A 503 means the server created no plan, as when it can't read the
+  invocation's impact run yet, so that alone is asked again; replaying after
+  any other failure could create the plan twice.
   """
   def create_plan(reference, modules, concurrent, options) do
     body =
@@ -221,11 +225,27 @@ defmodule TuistEx.Analytics.Shards do
         shard_max: Keyword.get(options, :shard_max),
         shard_total: Keyword.get(options, :shard_total),
         shard_max_duration: Keyword.get(options, :shard_max_duration),
+        test_impact_run_id: Keyword.get(options, :test_impact_run_id),
         git_branch: TuistEx.Analytics.Env.git_branch()
       }
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
 
-    HTTP.project_request(:post, "/tests/shards", body, options)
+    unavailable_retry(
+      fn -> HTTP.project_request(:post, "/tests/shards", body, options) end,
+      options,
+      1
+    )
+  end
+
+  defp unavailable_retry(request, options, attempt) do
+    case request.() do
+      {:error, {:http, 503, _body}} when attempt < 5 ->
+        Keyword.get(options, :sleep, &Process.sleep/1).(1_000 * Integer.pow(2, attempt - 1))
+        unavailable_retry(request, options, attempt + 1)
+
+      result ->
+        result
+    end
   end
 
   @doc """

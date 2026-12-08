@@ -33,6 +33,8 @@ defmodule Tuist.Sandboxes.Commands do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.CommandCredentials
+  alias Tuist.Sandboxes.Events
+  alias Tuist.Sandboxes.RepositoryBoot
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.Workers.CommandWatchWorker
@@ -128,6 +130,7 @@ defmodule Tuist.Sandboxes.Commands do
                  """ <>
                  ~S"""
                  end=$(( $(date +%s) + TUIST_WAIT ))
+                 polls=0
                  while :; do
                    state=running
                    if [ -e "$d/exit_code" ]; then
@@ -140,7 +143,10 @@ defmodule Tuist.Sandboxes.Commands do
                    [ "$state" != running ] && break
                    [ "$so" -gt "$TUIST_STDOUT_OFFSET" ] || [ "$se" -gt "$TUIST_STDERR_OFFSET" ] && break
                    [ "$(date +%s)" -ge "$end" ] && break
-                   sleep 0.5
+                   # Every 0.1 s for the first two seconds, so a short command's
+                   # exit reaches the caller at once, then every 0.5 s.
+                   polls=$((polls + 1))
+                   if [ "$polls" -le 20 ]; then sleep 0.1; else sleep 0.5; fi
                  done
                  # Killing the session also kills the shell that writes exit_code.
                  [ "$state" = lost ] && [ -s "$d/killed" ] && state=exited
@@ -229,7 +235,9 @@ defmodule Tuist.Sandboxes.Commands do
   most six), `:stdin` (`true` to keep stdin open for `write_stdin/5`;
   otherwise the command reads an empty stdin), `:id` (a UUID the client
   chose, so that sending the request again answers the command it started
-  instead of starting another) and `:started_by` (the API caller: in a
+  instead of starting another), `:await_setup` (`false` to start without
+  waiting for a Mac's repository setup, see `Tuist.Sandboxes.RepositoryBoot`)
+  and `:started_by` (the API caller: in a
   member sandbox the command then also gets the Tuist environment and a
   credential no broader than the caller's cache access, see
   `Tuist.Sandboxes.CommandCredentials`; `:env` overrides it).
@@ -301,8 +309,10 @@ defmodule Tuist.Sandboxes.Commands do
       prune_finished(running)
 
       case start_on(running, id, params, script, env, timeout_ms) do
+        # The pause can also land on the row first, such as a new Mac's idle
+        # pause, scheduled with no grace, between its create and this start.
         {:error, reason} = error ->
-          if Sandboxes.interrupted_by_pause?(reason),
+          if reason == {:invalid_state, :paused} or Sandboxes.interrupted_by_pause?(reason),
             do: start_after_pause(running, id, params, script, env, timeout_ms),
             else: error
 
@@ -330,6 +340,7 @@ defmodule Tuist.Sandboxes.Commands do
       command: script,
       cwd: Map.get(params, :cwd),
       stdin: Map.get(params, :stdin) == true,
+      track_activation: Map.get(params, :track_activation) == true,
       deadline_at: DateTime.add(DateTime.utc_now(:second), div(timeout_ms, 1000) + 1)
     }
     |> Ecto.Changeset.change()
@@ -378,7 +389,8 @@ defmodule Tuist.Sandboxes.Commands do
 
     with {:ok, held} <- Sandboxes.begin_shared_residency(sandbox, residency),
          :ok <- Sandboxes.hold_host_residency(held, residency),
-         :ok <- launch(held, command, Map.merge(tuist_env(held, command, params), env)) do
+         :ok <-
+           launch(held, command, Map.merge(tuist_env(held, command, params), env), await_setup?(held, command, params)) do
       {:ok, held}
     end
   end
@@ -389,12 +401,23 @@ defmodule Tuist.Sandboxes.Commands do
   defp tuist_env(sandbox, command, %{started_by: subject}), do: CommandCredentials.env(subject, sandbox, command)
   defp tuist_env(_sandbox, _command, _params), do: %{}
 
-  defp launch(sandbox, command, env) do
+  # A Mac's commands wait for its repository setup and run its `boot` first
+  # (`Tuist.Sandboxes.RepositoryBoot`), except the setup command itself,
+  # which has the sandbox's ID, and the ones started with `await_setup:
+  # false`.
+  defp await_setup?(%Sandbox{platform: :darwin, id: id}, %SandboxCommand{id: command_id}, params),
+    do: command_id != id and Map.get(params, :await_setup) != false
+
+  defp await_setup?(_sandbox, _command, _params), do: false
+
+  defp launch(sandbox, command, env, await_setup?) do
+    script = if await_setup?, do: RepositoryBoot.wait_script(sandbox) <> command.command, else: command.command
+
     exec_opts = [
       env:
         Map.merge(env, %{
           "TUIST_COMMAND_ID" => command.id,
-          "TUIST_COMMAND" => command.command,
+          "TUIST_COMMAND" => script,
           "TUIST_CWD" => command.cwd || "",
           "TUIST_STDIN" => if(command.stdin, do: "1", else: "0")
         }),
@@ -505,6 +528,40 @@ defmodule Tuist.Sandboxes.Commands do
     end
   end
 
+  @max_collect_seconds 10
+
+  @doc """
+  Reads the command's output from the start until it ends, for up to
+  `wait_seconds` (at most #{@max_collect_seconds}) and #{@chunk_bytes} bytes
+  per stream, so a short command's start answers with all of it: from New
+  Zealand a second request cost about 0.3 s. The answer is `read/3`'s, with
+  the output joined; when `complete` is false the caller streams the rest
+  from the offsets.
+  """
+  def collect(%Sandbox{} = sandbox, id, wait_seconds) do
+    deadline = System.monotonic_time(:millisecond) + min(max(wait_seconds, 0), @max_collect_seconds) * 1000
+    collect(sandbox, id, deadline, {"", ""}, {0, 0})
+  end
+
+  defp collect(sandbox, id, deadline, {out, err}, {stdout_offset, stderr_offset}) do
+    left = deadline - System.monotonic_time(:millisecond)
+
+    with {:ok, read} <-
+           read(sandbox, id,
+             stdout_offset: stdout_offset,
+             stderr_offset: stderr_offset,
+             wait_seconds: max(div(left + 999, 1000), 1)
+           ) do
+      read = %{read | stdout: out <> read.stdout, stderr: err <> read.stderr}
+      full? = byte_size(read.stdout) >= @chunk_bytes or byte_size(read.stderr) >= @chunk_bytes
+
+      # A read answers as soon as output arrives, which can be before the exit.
+      if read.complete or full? or System.monotonic_time(:millisecond) >= deadline,
+        do: {:ok, read},
+        else: collect(sandbox, id, deadline, {read.stdout, read.stderr}, {read.stdout_offset, read.stderr_offset})
+    end
+  end
+
   # Offsets past any output make `read/3` wait for the exit alone.
   @past_end 1 <<< 62
 
@@ -600,9 +657,12 @@ defmodule Tuist.Sandboxes.Commands do
     |> Enum.each(fn command ->
       _ = kill(sandbox, command.id, "cancelled", &Sandboxes.exec_running/3, note)
 
-      command
-      |> Ecto.Changeset.change(status: :cancelled, finished_at: DateTime.utc_now(:second))
-      |> Repo.update!()
+      now = DateTime.utc_now(:second)
+
+      # A watcher may have already recorded the exit while cancellation ran.
+      Repo.update_all(from(c in SandboxCommand, where: c.id == ^command.id and c.status == :running),
+        set: [status: :cancelled, finished_at: now, updated_at: now]
+      )
     end)
   end
 
@@ -646,16 +706,31 @@ defmodule Tuist.Sandboxes.Commands do
   gives the sandbox back once no command runs.
   """
   def record(sandbox, %SandboxCommand{status: :running} = command, status, exit_code) when status != :running do
-    {:ok, updated} =
-      command
-      |> Ecto.Changeset.change(status: status, exit_code: exit_code, finished_at: DateTime.utc_now(:second))
-      |> Repo.update()
+    now = DateTime.utc_now(:second)
 
-    release_if_idle(sandbox)
-    updated
+    query = from(c in SandboxCommand, where: c.id == ^command.id and c.status == :running, select: c)
+
+    # The watcher and a reader can both see the same exit with a stale running row.
+    case Repo.update_all(query, set: [status: status, exit_code: exit_code, finished_at: now, updated_at: now]) do
+      {1, [updated]} ->
+        if updated.track_activation and status == :exited and exit_code == 0 do
+          record_api_success(sandbox)
+        end
+
+        release_if_idle(sandbox)
+        updated
+
+      {0, []} ->
+        Repo.get!(SandboxCommand, command.id)
+    end
   end
 
   def record(_sandbox, command, _status, _exit_code), do: command
+
+  @doc "Records a successful explicit API execution on a plain sandbox."
+  def record_api_success(%Sandbox{} = sandbox) do
+    if Sandboxes.member_sandbox?(sandbox), do: Events.record(sandbox, "api_command_succeeded"), else: :ok
+  end
 
   @doc """
   Ends the shared residency, and releases the macOS host hold, once none of

@@ -31,6 +31,20 @@ defmodule Tuist.FeatureFlags do
     )
   end
 
+  @doc """
+  Default-off account opt-in to automatic task sizing of remote actions
+  (`Tuist.RemoteExecution.TaskSizes`): VMs burst to 8 vCPUs, and each
+  action's measured use picks its memory and CPU guarantee. Measurements are
+  recorded for every account either way.
+  """
+  def remote_execution_task_sizing_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :remote_execution_task_sizing,
+      account,
+      flag_enabled?(:remote_execution_task_sizing, account, flags)
+    )
+  end
+
   @doc "Default-off account enrollment in runner-local shard artifact storage."
   def runner_shard_storage_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
@@ -75,12 +89,29 @@ defmodule Tuist.FeatureFlags do
   defp immutable_shard_reports_disabled(account),
     do: Observability.feature_flag_evaluated(:immutable_shard_reports, account, false)
 
-  @doc "Default-off account opt-in to managed positive-fence serving authority."
-  def kura_positive_fence_enabled?(account, flags \\ nil) do
+  @doc """
+  Default-off account opt-in to one Kura replica per host in regions that
+  otherwise co-locate an account's replicas, so the cache survives a host loss.
+  """
+  def kura_replica_spread_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
-      :kura_positive_fence,
+      :kura_replica_spread,
       account,
-      flag_enabled?(:kura_positive_fence, account, flags)
+      flag_enabled?(:kura_replica_spread, account, flags)
+    )
+  end
+
+  @doc """
+  Default-off opt-in, per account or global, that hands CLIs and Gradle plugins
+  still routed to the legacy cache nodes the account's stable Kura hostname
+  instead, the one newer clients derive themselves. Off, those clients keep
+  their routing.
+  """
+  def legacy_cache_clients_on_kura_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :legacy_cache_clients_on_kura,
+      account,
+      flag_enabled?(:legacy_cache_clients_on_kura, account, flags)
     )
   end
 
@@ -94,6 +125,16 @@ defmodule Tuist.FeatureFlags do
       account,
       flag_enabled?(:kura_placement_served_signal, account, flags)
     )
+  end
+
+  @doc """
+  Default-off account opt-in to a Kura memory floor the kura-controller raises,
+  up to the plan's `floor_max_mib`, when the instance's reads shed for want of
+  admission memory. Requires a kura-controller and CRD that know
+  `memoryFloorMaxMib`.
+  """
+  def kura_learned_memory_floor_enabled?(account) do
+    FunWithFlags.enabled?(:kura_learned_memory_floor, for: account)
   end
 
   @doc """
@@ -131,15 +172,33 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Whether the account may use agent sandboxes: the sandbox and agent
-  session API, and the work pollers of its agent environments. Canary and
-  production require an explicit `:sandboxes` FunWithFlags toggle for the
-  account, since every sandbox runs on shared bare-metal nodes.
+  Whether the account may use agent sandboxes on any platform: the sandbox
+  and agent session API, and the work pollers of its agent environments.
+  Canary and production require one of the account's sandbox flags, since
+  every sandbox runs on shared bare-metal nodes: `:sandboxes` (every
+  platform, the early-access flag), `:linux_sandboxes` or `:macos_sandboxes`.
+  Which platforms it may create on is `sandbox_platform_enabled?/2`.
   Development, test, and staging default to enabled.
   """
   def sandboxes_enabled?(account) do
-    not sandboxes_flag_required?() or FunWithFlags.enabled?(:sandboxes, for: account)
+    not sandboxes_flag_required?() or
+      Enum.any?([:sandboxes, :linux_sandboxes, :macos_sandboxes], &FunWithFlags.enabled?(&1, for: account))
   end
+
+  @doc """
+  Whether the account may create sandboxes on `platform` (`:linux` or
+  `:darwin`). Canary and production require `:sandboxes` or the platform's
+  own flag, `:linux_sandboxes` or `:macos_sandboxes`, so one platform can
+  open to every account (the flag's boolean gate) while the other stays
+  per account. Sandboxes the account already has keep running either way.
+  """
+  def sandbox_platform_enabled?(account, platform) when platform in [:linux, :darwin] do
+    not sandboxes_flag_required?() or FunWithFlags.enabled?(:sandboxes, for: account) or
+      FunWithFlags.enabled?(sandbox_platform_flag(platform), for: account)
+  end
+
+  defp sandbox_platform_flag(:linux), do: :linux_sandboxes
+  defp sandbox_platform_flag(:darwin), do: :macos_sandboxes
 
   defp sandboxes_flag_required?, do: Environment.env() in [:can, :prod]
 
@@ -173,6 +232,27 @@ defmodule Tuist.FeatureFlags do
     for {name, true} <- [{"luft", luft_enabled?(user)}], do: name
   end
 
+  @doc """
+  Default-off opt-in to sealing the account's sandbox archives on their node
+  with a key derived from its tenant key (`Tuist.Sandboxes.Archives`).
+  """
+  def sandbox_sealed_archives_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :sandbox_sealed_archives,
+      account,
+      flag_enabled?(:sandbox_sealed_archives, account, flags)
+    )
+  end
+
+  @doc "Default-off opt-in to automatic sandbox concurrency growth (`Tuist.Sandboxes.ConcurrencySizing`)."
+  def sandbox_concurrency_growth_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :sandbox_concurrency_growth,
+      account,
+      flag_enabled?(:sandbox_concurrency_growth, account, flags)
+    )
+  end
+
   @doc "Enabling the pause flag holds current runner limits, globally or for one account."
   def runner_concurrency_growth_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
@@ -181,6 +261,13 @@ defmodule Tuist.FeatureFlags do
       not flag_enabled?(:runner_concurrency_growth_paused, account, flags)
     )
   end
+
+  @doc """
+  Default-off rollout gate for discarding runner execution secrets before
+  completion. Enable globally only after every dispatch/poller replica has the
+  replay guards; old replicas must not receive stripped GitLab assignments.
+  """
+  def runner_payload_minimization_enabled?, do: FunWithFlags.enabled?(:runner_payload_minimization)
 
   @doc """
   Whether the account's Linux jobs get a persistent Docker data root per
@@ -216,6 +303,33 @@ defmodule Tuist.FeatureFlags do
       :runner_actions_cache,
       account,
       Environment.env() != :prod or flag_enabled?(:runner_actions_cache, account, flags)
+    )
+  end
+
+  @doc """
+  Whether the account's Tahoe macOS profiles run on the rack pool of an Xcode
+  bundle in rollout (`flagged` in `runnersFleet.bundles`) that holds their
+  Xcode, instead of the Xcode's own pool. Unflagged bundles take every account.
+  The claim still selects the profile's Xcode.
+  """
+  def runner_xcode_bundle_rollout_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_xcode_bundle_rollout,
+      account,
+      flag_enabled?(:runner_xcode_bundle_rollout, account, flags)
+    )
+  end
+
+  @doc """
+  Whether the account's macOS profiles run on the candidate rack pool of their
+  line (`<pool>-candidate`) while a runner image release rolls out on it,
+  instead of the line's own pool. Lines without a candidate are unaffected.
+  """
+  def runner_image_candidate_rollout_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_image_candidate_rollout,
+      account,
+      flag_enabled?(:runner_image_candidate_rollout, account, flags)
     )
   end
 
@@ -261,7 +375,7 @@ defmodule Tuist.FeatureFlags do
   @doc """
   Whether the account is kept out of every site's runner-cache region, so its
   node there drains and is torn down. Its jobs still run at the site
-  (`runner_site_enabled?/2`) and use its other regions' caches.
+  (`Tuist.Runners.Dispatch`) and use its other regions' caches.
   """
   def runner_site_cache_excluded?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
@@ -272,15 +386,10 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Whether the account's macOS profile jobs run at a site: dispatch routes a
-  profile to the same Xcode and shape racked at a site
-  (`Tuist.Runners.Catalog.site_pool_name/1`) when one is and the site can
-  serve it (`Tuist.Runners.Sites`), and to the rented fleet otherwise; a site
-  job queued while the site is down moves to the rented fleet
-  (`Tuist.Runners.Workers.SiteSpilloverWorker`). The account also gets a
-  node in the site's runner-cache region, as `:runner_site_cache` gives one.
-  Staging and canary run their macOS jobs at a site, so it is on for every
-  account there.
+  Whether the account gets a node in the site's runner-cache region, as
+  `:runner_site_cache` gives one. Every account's macOS jobs run at a site
+  regardless (`Tuist.Runners.Dispatch`); the flag is on for every account in
+  staging and canary.
   """
   def runner_site_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
@@ -299,6 +408,19 @@ defmodule Tuist.FeatureFlags do
   """
   def test_impact_analysis_enabled?(account, project, flags \\ nil) do
     Coverage.supported?(project) and test_impact_analysis_account_enabled?(account, flags)
+  end
+
+  @doc """
+  Default-off account enrollment in the rack's snapshot store
+  (`Tuist.Snapshots.RackStorage`): rack Macs upload and download snapshot
+  images there, and the comparison reads it first.
+  """
+  def snapshots_rack_storage_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :snapshots_rack_storage,
+      account,
+      flag_enabled?(:snapshots_rack_storage, account, flags)
+    )
   end
 
   @doc """
@@ -349,6 +471,24 @@ defmodule Tuist.FeatureFlags do
       :kura_rollout_orchestration,
       nil,
       not flag_enabled?(:kura_rollout_orchestration_kill_switch, nil, flags)
+    )
+  end
+
+  @doc """
+  Whether the server dials a Mac's VNC and sandbox port relays only at the
+  address it derives (`Tuist.Environment.macos_relay_host/1`, the fixed relay
+  ports) rather than the address the host reports. On by default; the flag is
+  a kill switch, not an opt-in: enabling `macos_relay_derived_address_kill_switch`
+  (via /ops/flags, no deploy) goes back to dialing what the host reports,
+  which lets a compromised host point the server at anything its pod
+  reaches, so use it only to restore relays the derivation broke. Both modes
+  log a host whose report differs from the derived address.
+  """
+  def macos_relay_derived_address_enabled?(flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :macos_relay_derived_address,
+      nil,
+      not flag_enabled?(:macos_relay_derived_address_kill_switch, nil, flags)
     )
   end
 

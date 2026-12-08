@@ -34,8 +34,9 @@ defmodule LuftServer.Threads do
   alias LuftServer.Threads.Thread
   alias LuftServer.Threads.ToolCall
   alias LuftServer.Tuist.Scope
+  alias LuftServer.Workspaces.Records
 
-  @working ~w(queued running compacting shipping)
+  @working ~w(queued running compacting shipping resuming_workspace)
   @unfinished ~w(queued running waiting)
   @mention ~r/(?<![A-Za-z0-9_.@-])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/
 
@@ -58,13 +59,7 @@ defmodule LuftServer.Threads do
 
   def list(%Scope{} = scope, cursor \\ nil) do
     with :ok <- authorize_reader(scope), {:ok, boundary} <- decode_cursor(cursor) do
-      shared = from p in Participant, where: p.user_id == ^scope.user_id, select: p.thread_id
-      owned = scope.can_create_threads
-
-      query =
-        from t in Thread,
-          where: t.account_id == ^scope.account_id,
-          where: (^owned and t.owner_id == ^scope.user_id) or t.id in subquery(shared)
+      query = readable_query(scope)
 
       query =
         if boundary do
@@ -89,6 +84,28 @@ defmodule LuftServer.Threads do
 
       {:ok, %{threads: Enum.map(page, &people(&1, scope)), next_cursor: next}}
     end
+  end
+
+  @doc "Whether the scope may read the thread, without loading its history."
+  def readable?(%Scope{} = scope, id) do
+    with :ok <- authorize_reader(scope), {:ok, id} <- uuid(id) do
+      Repo.exists?(from t in readable_query(scope), where: t.id == ^id)
+    else
+      _ -> false
+    end
+  end
+
+  @doc "Account-bound thread visibility for reads, including private derived views."
+  def readable_query(%Scope{} = scope) do
+    shared = from p in Participant, where: p.user_id == ^scope.user_id, select: p.thread_id
+    owned = scope.can_create_threads
+    organization = not is_nil(scope.organization_id)
+
+    from t in Thread,
+      where: t.account_id == ^scope.account_id,
+      where:
+        (^owned and t.owner_id == ^scope.user_id) or
+          (^organization and t.id in subquery(shared))
   end
 
   def get(%Scope{} = scope, id, opts \\ []) do
@@ -140,6 +157,7 @@ defmodule LuftServer.Threads do
             Repo.rollback(:request_conflict)
 
           nil ->
+            {body, prompt} = expand_prompt!(scope, body)
             selection = admit!(opts, scope, session, session, selection)
             id = Ecto.UUID.generate()
 
@@ -168,7 +186,7 @@ defmodule LuftServer.Threads do
                 log: false
               )
 
-            message = append!(thread, human(scope, session, body, files, request_id))
+            message = append!(thread, human(scope, session, body, files, request_id, prompt))
             loop_in!(thread, scope, body)
             enqueue!(thread, message.id)
             history(Repo.reload!(thread), scope)
@@ -193,8 +211,11 @@ defmodule LuftServer.Threads do
         require_access!(scope, thread)
 
         case Repo.get_by(Message, thread_id: thread.id, request_id: request_id) do
-          %Message{kind: "human", author_id: author, body: ^body, attachments: ^files} = sent
+          %Message{kind: "human", author_id: author, attachments: ^files} = sent
           when author == scope.user_id ->
+            original = Map.get(sent.prompt || %{}, "input", sent.body)
+            original == body or Repo.rollback(:request_conflict)
+
             Map.take(sent.decision || %{}, ~w(question_id option_id cancel)) ==
               Map.take(attrs, ~w(question_id option_id cancel)) or
               Repo.rollback(:request_conflict)
@@ -204,6 +225,65 @@ defmodule LuftServer.Threads do
 
           nil ->
             prompt!(thread, scope, session, body, files, request_id, attrs, opts)
+        end
+
+        history(Repo.reload!(thread), scope)
+      end
+      |> transact()
+      |> wake()
+    end
+  end
+
+  def retry_workspace(scope, session, id, run_id) do
+    with {:ok, thread} <- get(scope, id),
+         :ok <- delegation(session, scope.user_id),
+         {:ok, run_id} <- uuid(run_id) do
+      fn ->
+        thread = lock(thread.id)
+        require_access!(scope, thread)
+        if thread.status != :active, do: Repo.rollback(:archived)
+        if scope.user_id != thread.owner_id, do: Repo.rollback(:forbidden)
+
+        run =
+          Repo.one(
+            from r in Run,
+              where:
+                r.id == ^run_id and r.thread_id == ^thread.id and
+                  r.kind in ["inference", "ship_prompt"]
+          )
+
+        if is_nil(run), do: Repo.rollback(:stale_run)
+
+        latest_message =
+          Repo.one(
+            from m in Message,
+              where: m.thread_id == ^thread.id and m.kind == "human",
+              order_by: [desc: m.position],
+              limit: 1,
+              select: m.id
+          )
+
+        if run.message_id != latest_message, do: Repo.rollback(:stale_run)
+
+        retryable =
+          run.status == "workspace_unavailable" and thread.agent_status == "workspace_unavailable"
+
+        if retryable and runtime_access(thread, run) != :ok, do: Repo.rollback(:forbidden)
+
+        if retryable and Repo.exists?(from c in ToolCall, where: c.run_id == ^run.id),
+          do: Repo.rollback(:tool_outcome_unknown)
+
+        cond do
+          run.status in ["queued", "running"] ->
+            :ok
+
+          retryable ->
+            Repo.update!(Changeset.change(run, status: "queued", heartbeat_at: now()), log: false)
+            Lease.want(thread.id, "thread")
+            update!(thread, %{agent_status: "resuming_workspace", snoozed_until_needed: false})
+
+          true ->
+            Repo.rollback(:stale_run)
         end
 
         history(Repo.reload!(thread), scope)
@@ -277,6 +357,69 @@ defmodule LuftServer.Threads do
     else
       false -> {:error, :forbidden}
       error -> error
+    end
+  end
+
+  def ship_prompt(scope, session, id, attrs, opts \\ []) do
+    with {:ok, thread} <- owned(scope, id),
+         true <- thread.repository not in [nil, ""] do
+      message(
+        scope,
+        session,
+        id,
+        Map.put(attrs, "content", "/ship"),
+        Keyword.put(opts, :ship_prompt, true)
+      )
+    else
+      false -> {:error, :invalid_arguments}
+      error -> error
+    end
+  end
+
+  @doc "Prepares publication only for an owner's explicitly invoked Ship prompt."
+  def publish_changes(run, opts \\ []) do
+    with {:ok, {thread, fresh}} <-
+           with_attempt(run, fn thread, fresh ->
+             message = Repo.get!(Message, fresh.message_id)
+
+             if fresh.kind != "ship_prompt" or message.author_id != thread.owner_id,
+               do: Repo.rollback(:forbidden)
+
+             {thread, fresh}
+           end) do
+      if fresh.approval_id do
+        {:ok, %{status: "prepared"}}
+      else
+        prepare_publication(fresh, thread, opts)
+      end
+    end
+  end
+
+  defp prepare_publication(run, thread, opts) do
+    with {:ok, preview} <- shipping(opts).preview(%{user_id: thread.owner_id}, thread) do
+      with_attempt(run, fn thread, fresh ->
+        binding = [:account_id, :repository, :sandbox_id, :base_sha]
+
+        if Map.take(preview, binding) != Map.take(thread, binding) or
+             preview.target_branch != ship_target(thread) or preview.mode != thread.ship_mode,
+           do: Repo.rollback(:shipping_review_stale)
+
+        unless fresh.approval_id do
+          approval =
+            preview
+            |> Map.delete(:actor)
+            |> Map.merge(%{
+              status: :approved,
+              approved_by_id: thread.owner_id,
+              approved_at: now()
+            })
+            |> then(&Repo.insert!(struct!(Approval, &1), log: false))
+
+          Repo.update!(Changeset.change(fresh, approval_id: approval.id), log: false)
+        end
+
+        %{status: "prepared"}
+      end)
     end
   end
 
@@ -380,7 +523,7 @@ defmodule LuftServer.Threads do
          {:ok, request_id} <- uuid(attrs["request_id"]),
          %Approval{} = approval <-
            Repo.get_by(Approval, thread_id: thread.id, request_id: request_id),
-         %Run{status: status} = run <- Repo.get_by(Run, approval_id: approval.id),
+         %Run{status: status} = run <- Repo.get_by(Run, approval_id: approval.id, kind: "ship"),
          true <- status in ["outcome_unknown", "succeeded"],
          :ok <- runtime_access(thread, run),
          {:ok, result} <- shipping(opts).reconcile(thread, approval) do
@@ -741,6 +884,52 @@ defmodule LuftServer.Threads do
     end
   end
 
+  @sync_page 200
+
+  @doc """
+  What changed in a thread since revision `since`, for a client that keeps it.
+  Without a cursor, the latest page, as `get/3` returns it, replaces what the
+  client has (`reset`), and so does it for a client too far behind for one
+  delta. Otherwise the thread's fields and the messages whose version is
+  above `since`; `:unchanged` when the thread's revision isn't. Rows the
+  client already has may come again; applying them is idempotent.
+  """
+  def changes(scope, id, since) do
+    with {:ok, id} <- uuid(id),
+         %Thread{} = thread <- Repo.get_by(Thread, id: id, account_id: scope.account_id),
+         :ok <- access(scope, thread) do
+      rows =
+        if since && thread.revision > since,
+          do:
+            Repo.all(
+              from m in Message,
+                where: m.thread_id == ^thread.id and m.version > ^since,
+                order_by: m.position,
+                limit: ^(@sync_page + 1)
+            ),
+          else: []
+
+      cond do
+        is_nil(since) or length(rows) > @sync_page ->
+          {:ok, %{reset: true, cursor: thread.revision, thread: history(thread, scope)}}
+
+        thread.revision <= since ->
+          :unchanged
+
+        true ->
+          {:ok,
+           %{
+             reset: false,
+             cursor: thread.revision,
+             thread: people(%{thread | messages: rows}, scope)
+           }}
+      end
+    else
+      nil -> {:error, :not_found}
+      error -> error
+    end
+  end
+
   @doc "Runtime compatibility: reads through the persisted owner's exact delegation."
   def history(thread) do
     with session when not is_nil(session) <- Sessions.get_by_id(thread.owner_session_id),
@@ -796,9 +985,39 @@ defmodule LuftServer.Threads do
       repository: thread.repository || "",
       runner_id: thread.runner_id,
       workspace_ready_id: nil,
+      can_retry_workspace: Map.get(thread, :can_reauthorize, false),
+      workspace_retry_run_id:
+        if(thread.agent_status == "workspace_unavailable",
+          do:
+            Repo.one(
+              from r in Run,
+                join: m in Message,
+                on: m.id == r.message_id,
+                where: r.thread_id == ^thread.id and r.status == "workspace_unavailable",
+                order_by: [desc: m.position],
+                limit: 1,
+                select: r.id
+            )
+        ),
       reauthorization_required:
         delegation(Sessions.get_by_id(thread.owner_session_id), thread.owner_id) != :ok,
       can_reauthorize: Map.get(thread, :can_reauthorize, false),
+      can_archive: Map.get(thread, :can_reauthorize, false),
+      can_ship: Map.get(thread, :can_reauthorize, false) and thread.repository not in [nil, ""],
+      ship_status: ship_status(thread),
+      ship_request_id:
+        if(thread.agent_status == "outcome_unknown" and Map.get(thread, :can_reauthorize, false),
+          do:
+            Repo.one(
+              from a in Approval,
+                join: r in Run,
+                on: r.approval_id == a.id,
+                where:
+                  r.thread_id == ^thread.id and r.kind == "ship" and r.status == "outcome_unknown",
+                select: a.request_id,
+                limit: 1
+            )
+        ),
       branch: thread.branch || "",
       profile: "linux",
       status: thread.agent_status,
@@ -814,6 +1033,13 @@ defmodule LuftServer.Threads do
       participants: Enum.map(thread.participant_ids, &person(thread, &1)),
       messages: Enum.map(thread.messages, &serialize_message(&1, thread.people))
     }
+  end
+
+  defp serialize_message(%Message{kind: "record"} = message, people) do
+    message
+    |> Map.put(:kind, "agent")
+    |> serialize_message(people)
+    |> Map.put(:record_reference, message.record_reference)
   end
 
   defp serialize_message(%Message{kind: kind} = message, people)
@@ -869,6 +1095,12 @@ defmodule LuftServer.Threads do
       createdAt: DateTime.to_iso8601(message.inserted_at)
     }
 
+    # A client that queued this prompt offline recognizes it by its key.
+    value =
+      if message.kind == "human" and message.request_id,
+        do: Map.put(value, :request_id, message.request_id),
+        else: value
+
     if message.kind == "tool" and is_map(message.progress),
       do: Map.put(value, :build, message.progress),
       else: value
@@ -904,11 +1136,20 @@ defmodule LuftServer.Threads do
            ),
            do: Repo.rollback(:busy)
 
-        message = append!(thread, human(scope, session, body, files, request_id))
+        {body, prompt} =
+          if Keyword.get(opts, :ship_prompt, false) do
+            saved = LuftServer.Prompts.ship(scope.organization_id)
+            {saved.body, %{"name" => "ship", "input" => "/ship"}}
+          else
+            expand_prompt!(scope, body)
+          end
+
+        message = append!(thread, human(scope, session, body, files, request_id, prompt))
         loop_in!(thread, scope, body)
         enqueue!(thread, message.id)
 
       question ->
+        # Decision answers are literal input, never commands to expand.
         answer!(thread, question, scope, session, body, files, request_id, attrs)
     end
   end
@@ -1019,6 +1260,11 @@ defmodule LuftServer.Threads do
             if authority == {:error, :tuist_unavailable}, do: Repo.rollback(:tuist_unavailable)
             if not lease_held?(thread.id, epoch), do: Repo.rollback(:stale_run)
 
+            status =
+              if thread.agent_status == "resuming_workspace",
+                do: "resuming_workspace",
+                else: "running"
+
             cond do
               thread.status != :active or authority != :ok ->
                 interrupt!(thread, run)
@@ -1040,7 +1286,7 @@ defmodule LuftServer.Threads do
                     log: false
                   )
 
-                {fresh, update!(thread, %{agent_status: "running"})}
+                {fresh, update!(thread, %{agent_status: status})}
             end
         end
       end)
@@ -1052,6 +1298,14 @@ defmodule LuftServer.Threads do
   end
 
   def claim(_, _), do: {:error, :stale_run}
+
+  def workspace_prepared(run) do
+    with_attempt(run, fn thread, _fresh ->
+      if thread.agent_status == "resuming_workspace",
+        do: update!(thread, %{agent_status: "running"}),
+        else: thread
+    end)
+  end
 
   def next_run(thread_id) do
     Repo.one(
@@ -1170,6 +1424,29 @@ defmodule LuftServer.Threads do
          do: append!(thread, %{kind: "card", body: summary, card_size: size, card_source: source})
 
       "The card is shown in the conversation above your reply. Don't repeat what it shows."
+    end)
+  end
+
+  def show_record(run, reference) do
+    with_attempt(run, fn thread, fresh ->
+      result =
+        Records.author(fresh, fn scope ->
+          Records.check(scope, reference)
+        end)
+
+      if result != {:ok, :ok}, do: Repo.rollback(:forbidden)
+      since = Repo.get!(Message, fresh.message_id).position
+
+      unless Repo.exists?(
+               from m in Message,
+                 where:
+                   m.thread_id == ^thread.id and m.kind == "record" and m.position > ^since and
+                     m.record_reference == ^reference
+             ) do
+        append!(thread, %{kind: "record", body: "Open record", record_reference: reference})
+      end
+
+      "Record reference shown. Opening it checks the reader's current permissions and loads current data."
     end)
   end
 
@@ -1321,6 +1598,13 @@ defmodule LuftServer.Threads do
     end)
   end
 
+  def record_notice(run, body) do
+    with_attempt(run, fn thread, _ ->
+      append!(thread, %{kind: "notice", body: body})
+      :ok
+    end)
+  end
+
   def record_client_tool(run, name, result) do
     with_attempt(run, fn thread, _ ->
       append!(thread, %{
@@ -1334,7 +1618,12 @@ defmodule LuftServer.Threads do
     end)
   end
 
-  def call_external_tool(run, invocation_id, name, args, dispatch) do
+  @doc """
+  Runs an external tool's effect at most once. `attrs` are stored on the call,
+  such as the MCP server it reached, so it can be traced after that server is
+  removed.
+  """
+  def call_external_tool(run, invocation_id, name, args, dispatch, attrs \\ %{}) do
     Repo.checkout(
       fn ->
         key = "thread-effects:#{run.thread_id}"
@@ -1350,7 +1639,8 @@ defmodule LuftServer.Threads do
                        thread,
                        fingerprint({invocation_id, name, args}),
                        name,
-                       :thread
+                       :thread,
+                       attrs
                      )
                    end) do
                 {:ok, {:replay, result}} ->
@@ -1404,10 +1694,16 @@ defmodule LuftServer.Threads do
             {reply, suggestions, icons} = Agent.decode_reply(text)
             {"idle", reply, suggestions, icons}
 
+          result in [
+            {:error, :no_capacity},
+            {:error, :sandbox_account_busy},
+            {:error, :workspace_busy}
+          ] and
+              not Repo.exists?(from c in ToolCall, where: c.run_id == ^run.id) ->
+            {"workspace_unavailable", nil, [], %{}}
+
           true ->
-            {"failed",
-             "The run could not complete. Check the connected AI account, then send a new message to retry.",
-             [], %{}}
+            {"failed", "The run could not complete. Send a new message to retry.", [], %{}}
         end
 
       Repo.update!(
@@ -1419,14 +1715,33 @@ defmodule LuftServer.Threads do
         log: false
       )
 
-      append!(thread, %{
-        kind: if(status == "idle", do: "agent", else: "notice"),
-        body: body,
-        suggestions: suggestions,
-        suggestion_icons: icons
-      })
+      if body do
+        append!(thread, %{
+          kind: if(status == "idle", do: "agent", else: "notice"),
+          body: body,
+          suggestions: suggestions,
+          suggestion_icons: icons
+        })
+      end
 
-      update!(Repo.reload!(thread), %{agent_status: status, snoozed_until_needed: false})
+      if fresh.kind == "ship_prompt" and not is_nil(fresh.approval_id) and status == "idle" do
+        publication =
+          Repo.insert!(
+            %Run{
+              thread_id: thread.id,
+              message_id: fresh.message_id,
+              approval_id: fresh.approval_id,
+              kind: "ship",
+              heartbeat_at: now()
+            },
+            log: false
+          )
+
+        insert_ship_job!(publication)
+        update!(Repo.reload!(thread), %{agent_status: "shipping", snoozed_until_needed: false})
+      else
+        update!(Repo.reload!(thread), %{agent_status: status, snoozed_until_needed: false})
+      end
     end)
   end
 
@@ -1501,7 +1816,7 @@ defmodule LuftServer.Threads do
     })
   end
 
-  defp reserve_tool!(run, thread, key, name, scope) do
+  defp reserve_tool!(run, thread, key, name, scope, attrs \\ %{}) do
     case Repo.get_by(ToolCall, run_id: run.id, fingerprint: key) do
       %ToolCall{status: "completed", result: result} ->
         {:replay, result}
@@ -1546,13 +1861,16 @@ defmodule LuftServer.Threads do
 
         call =
           Repo.insert!(
-            %ToolCall{
-              run_id: run.id,
-              message_id: message.id,
-              fingerprint: key,
-              name: name,
-              invocation_id: invocation_id
-            },
+            struct!(
+              %ToolCall{
+                run_id: run.id,
+                message_id: message.id,
+                fingerprint: key,
+                name: name,
+                invocation_id: invocation_id
+              },
+              attrs
+            ),
             log: false
           )
 
@@ -1728,10 +2046,18 @@ defmodule LuftServer.Threads do
     )
   end
 
-  defp human(scope, session, body, files, request_id),
+  defp expand_prompt!(scope, body) do
+    case LuftServer.Prompts.expand(scope.organization_id, body) do
+      {:ok, expanded, prompt} -> {expanded, prompt}
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp human(scope, session, body, files, request_id, prompt \\ nil),
     do: %{
       kind: "human",
       body: body,
+      prompt: prompt,
       attachments: files,
       request_id: request_id,
       author_id: scope.user_id,
@@ -1793,7 +2119,16 @@ defmodule LuftServer.Threads do
   end
 
   defp enqueue!(thread, message_id) do
-    Repo.insert!(%Run{thread_id: thread.id, message_id: message_id, heartbeat_at: now()},
+    message = Repo.get!(Message, message_id)
+
+    kind =
+      if not is_nil(message.prompt) and message.prompt["name"] == "ship" and
+           message.author_id == thread.owner_id,
+         do: "ship_prompt",
+         else: "inference"
+
+    Repo.insert!(
+      %Run{thread_id: thread.id, message_id: message_id, kind: kind, heartbeat_at: now()},
       log: false
     )
 
@@ -1812,6 +2147,36 @@ defmodule LuftServer.Threads do
   end
 
   defp wake(result), do: result
+
+  # Derive the flag from durable runs, not an agent's claim in its reply. A new
+  # human message clears it; an interrupted or preparation-only run is not shipped.
+  defp ship_status(thread) do
+    latest =
+      Repo.one(
+        from m in Message,
+          join: r in Run,
+          on: r.message_id == m.id,
+          where: m.thread_id == ^thread.id and m.kind == "human",
+          order_by: [desc: m.position, desc: fragment("? = 'ship'", r.kind)],
+          select: {r.kind, r.status},
+          limit: 1
+      )
+
+    case latest do
+      {"ship", "succeeded"} ->
+        "shipped"
+
+      {kind, status} when kind in ["ship", "ship_prompt"] ->
+        case status do
+          status when status in ["queued", "running", "waiting"] -> "shipping"
+          "outcome_unknown" -> "outcome_unknown"
+          _ -> "incomplete"
+        end
+
+      _ ->
+        nil
+    end
+  end
 
   # Nested lifecycle writes collect notifications with their owning context
   # transaction. Only successful outer commits publish; rolled-back writes

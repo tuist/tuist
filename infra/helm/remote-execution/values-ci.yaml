@@ -6,6 +6,8 @@ gateway:
   ingress:
     enabled: true
     host: execution.example.com
+serverTLS:
+  ciCA: placeholder
 workers:
   tag: sha-000000000000
   templateTag: sha-000000000000

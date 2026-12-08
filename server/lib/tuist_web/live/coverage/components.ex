@@ -41,15 +41,13 @@ defmodule TuistWeb.Coverage.Components do
             data-part="search-input"
           />
         </:search>
-        <.dropdown_item
+        <.menu_item
           :for={branch <- @branches}
           value={branch}
           label={branch}
           patch={"?#{@uri.query |> Query.put("branch", branch) |> Query.drop("after") |> Query.drop("before")}"}
-          data-selected={@branch == branch}
-        >
-          <:right_icon :if={@branch == branch}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@branch == branch}
+        />
       </.dropdown>
       <.coverage_period_picker
         id="coverage-date-range-picker"
@@ -255,48 +253,48 @@ defmodule TuistWeb.Coverage.Components do
   attr :dirty, :boolean, default: false
 
   @doc """
-  Whether a run measured every test (Full) or selective testing left some out
-  (Partial), or, for a run from a dirty checkout, that its coverage was
-  discarded;
-  nil for no run.
+  Whether a run measured every test (Full) or selective testing left some or
+  all of them out (Partial), nil for no run, and, for a run whose checkout
+  had uncommitted changes, an Uncommitted label beside it.
   """
   def run_kind_cell(assigns) do
     ~H"""
-    <.tooltip_badge_cell
-      :if={@dirty}
-      id={@id}
-      label={dgettext("dashboard_tests", "Discarded")}
-      color="warning"
-      description={
-        dgettext(
-          "dashboard_tests",
-          "The run came from a checkout with uncommitted changes, so it measured code that isn't the commit's and its coverage was discarded."
-        )
-      }
-    />
-    <.tooltip_badge_cell
-      :if={not @dirty and not is_nil(@partial)}
-      id={@id}
-      label={
-        if @partial,
-          do: dgettext("dashboard_tests", "Partial"),
-          else: dgettext("dashboard_tests", "Full")
-      }
-      color="neutral"
-      description={
-        if @partial,
-          do:
-            dgettext(
-              "dashboard_tests",
-              "Selective testing, or a filter, left some of the run's tests out, so it measured part of the scheme."
-            ),
-          else:
-            dgettext(
-              "dashboard_tests",
-              "Every test of the run's scheme ran, so it measured the scheme in full."
-            )
-      }
-    />
+    <div :if={not is_nil(@partial)} data-part="coverage-run-kind">
+      <.tooltip_badge_cell
+        id={@id}
+        label={
+          if @partial,
+            do: dgettext("dashboard_tests", "Partial"),
+            else: dgettext("dashboard_tests", "Full")
+        }
+        color="neutral"
+        description={
+          if @partial,
+            do:
+              dgettext(
+                "dashboard_tests",
+                "Selective testing, or a filter, left some or all of the run's tests out, so it measured part of the scheme or none of it. Its coverage is only what it ran; the commit's figure carries what it skipped from earlier runs."
+              ),
+            else:
+              dgettext(
+                "dashboard_tests",
+                "Every test of the run's scheme ran, so it measured the scheme in full."
+              )
+        }
+      />
+      <.tooltip_badge_cell
+        :if={@dirty}
+        id={"#{@id}-uncommitted"}
+        label={dgettext("dashboard_tests", "Uncommitted")}
+        color="information"
+        description={
+          dgettext(
+            "dashboard_tests",
+            "The run's checkout had uncommitted changes. Its coverage counts like any other run's, for the files' contents it ran."
+          )
+        }
+      />
+    </div>
     <.text_cell :if={is_nil(@partial)} label="—" />
     """
   end
@@ -385,6 +383,12 @@ defmodule TuistWeb.Coverage.Components do
         dgettext(
           "dashboard_tests",
           "Some coverage only came from runs on a checkout with uncommitted changes, which don't count, so the actual coverage may be higher."
+        )
+
+      :run_data_unavailable in reasons ->
+        dgettext(
+          "dashboard_tests",
+          "Some of the runs' data couldn't be read in time, so their coverage may be missing and the actual coverage may be higher."
         )
 
       :uninstrumented_code in reasons ->
@@ -722,11 +726,6 @@ defmodule TuistWeb.Coverage.Components do
       max={Date.utc_today()}
     >
       <:actions>
-        <.button
-          label={dgettext("dashboard_tests", "Cancel")}
-          variant="secondary"
-          phx-click={JS.dispatch("phx:date-picker-cancel", detail: %{id: @id})}
-        />
         <.button
           label={dgettext("dashboard_tests", "Apply")}
           phx-click={JS.dispatch("phx:date-picker-apply", detail: %{id: @id})}

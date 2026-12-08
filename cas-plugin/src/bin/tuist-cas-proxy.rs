@@ -18,6 +18,8 @@
 //!   (default: alongside the socket)
 //! - TUIST_CAS_UPSTREAM_PLUGIN: path to libToolchainCASPlugin.dylib
 //! - TUIST_CAS_LOG: append stats/diagnostics
+//! - TUIST_CAS_CLASSICAL_KEY_EXCHANGE: `1` offers Kura only classical TLS
+//!   key exchange (see `certificate_trust::CLASSICAL_KEY_EXCHANGE_ENV`)
 
 use std::os::unix::net::UnixListener;
 
@@ -48,6 +50,12 @@ usage: tuist-cas-proxy
 
 Without arguments, serves the machine's compilation cache on
 TUIST_CAS_PROXY_SOCKET. `tuist setup cache` runs it for you.
+
+<cas-path> is one store, such as <COMPILATION_CACHE_CAS_PATH>/plugin; each
+lane (plugin, builtin) is its own store, drained and pruned separately.
+--drain exits 0 drained, 3 publications remain. --prune exits 0 pruned,
+4 held open by another process (close Xcode and retry). Both exit 64 for a
+path that is not a store.
 ";
 
 /// `--drain <cas-path> [--timeout-ms <n>]`: ask the RUNNING proxy whether every
@@ -79,6 +87,10 @@ fn drain(arguments: &[String]) -> i32 {
         eprintln!("--drain requires a CAS path");
         return 1;
     };
+    if let Err(reason) = tuist_cas_plugin::proxy::check_store_path(&cas_path) {
+        eprintln!("{reason}");
+        return NOT_A_STORE;
+    }
     let timeout = value_of("--timeout-ms")
         .and_then(|millis| millis.parse::<u64>().ok())
         .map_or(DEFAULT_DRAIN_TIMEOUT, std::time::Duration::from_millis);
@@ -108,6 +120,11 @@ fn drain(arguments: &[String]) -> i32 {
 
 const DEFAULT_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
+/// The path holds no store (EX_USAGE, like any other argument we cannot use).
+const NOT_A_STORE: i32 = 64;
+/// A prune that could not rotate a store something else holds open.
+const HELD_OPEN: i32 = 4;
+
 /// `--prune <cas-path> [--limit-bytes <n>]`: bound that store on disk -- rotate
 /// its generation chain against the limit and delete the generations that fall
 /// off it. The caller is a runner VM's teardown, run after the build's handles
@@ -120,9 +137,11 @@ const DEFAULT_DRAIN_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 /// it holds no handle on the path. That order is load-bearing rather than an
 /// optimisation: only the proxy can rotate a store it holds open.
 ///
-/// Exit 0 pruned (or found nothing to collect), 1 could not. There is no third
-/// answer to keep apart the way `--drain` has one: a prune that did not run
-/// costs the volume space, and the caller's own fill gauge is what acts on that.
+/// Exit 0 pruned (or found nothing to collect), 1 could not, 4 pruned only what
+/// was already off the chain because something other than the proxy holds the
+/// store open (close Xcode and run it again). Both `--drain` and `--prune` exit
+/// `NOT_A_STORE` for a path holding no store, naming any stores beneath it:
+/// the COMPILATION_CACHE_CAS_PATH directory holds one per lane.
 fn prune(arguments: &[String]) -> i32 {
     let value_of = |name: &str| {
         arguments
@@ -135,6 +154,10 @@ fn prune(arguments: &[String]) -> i32 {
         eprintln!("--prune requires a CAS path");
         return 1;
     };
+    if let Err(reason) = tuist_cas_plugin::proxy::check_store_path(&cas_path) {
+        eprintln!("{reason}");
+        return NOT_A_STORE;
+    }
     // 0 = impose no budget: prune against whatever limit the store carries.
     let limit_bytes = value_of("--limit-bytes")
         .and_then(|bytes| bytes.parse::<u64>().ok())
@@ -166,7 +189,7 @@ fn prune(arguments: &[String]) -> i32 {
                 "pruned {cas_path} directly ({why_local}{held}), reclaiming {} bytes",
                 pruned.reclaimed
             );
-            0
+            if pruned.held_open { HELD_OPEN } else { 0 }
         }
         Err(reason) => {
             eprintln!("cas prune failed for {cas_path} ({why_local}): {reason}");
@@ -330,8 +353,13 @@ fn main() {
     });
 
     let policy = format!(
-        "proxy certificate_policy={} pid={}",
+        "proxy certificate_policy={} key_exchange={} pid={}",
         tuist_cas_plugin::certificate_trust::POLICY_ID,
+        if tuist_cas_plugin::certificate_trust::classical_key_exchange() {
+            "classical"
+        } else {
+            "hybrid"
+        },
         std::process::id()
     );
     eprintln!("{policy}");

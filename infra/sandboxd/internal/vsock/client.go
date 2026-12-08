@@ -47,6 +47,9 @@ type OutputFunc func(stream string, data []byte)
 type Pong struct {
 	UptimeS      float64
 	AgentVersion string
+	// ProtocolVersion is the agent's protocol_version, 0 for agents that
+	// predate it (sbx-agent's protocol.ProtocolVersion).
+	ProtocolVersion int
 }
 
 type ConfigureRequest struct {
@@ -81,17 +84,70 @@ type request struct {
 	TimeoutMs       int64             `json:"timeout_ms,omitempty"`
 	Target          string            `json:"target,omitempty"`
 	Signal          int               `json:"signal,omitempty"`
+	Rows            uint16            `json:"rows,omitempty"`
+	Cols            uint16            `json:"cols,omitempty"`
 }
 
+// PTYRequest is an interactive terminal (sbx-agent's pty op): Cmd runs as
+// one shell command, or a login shell when it is empty.
+type PTYRequest struct {
+	Cmd        string
+	Term       string
+	Rows, Cols uint16
+}
+
+// OpenPTY starts a terminal in the guest and returns the connection, which
+// carries sbx-agent's PTY frames from then on (protocol.PTYData and the
+// rest), for the caller to splice. Agents before protocol version 2 answer
+// with an unknown op error.
+func (c *Client) OpenPTY(ctx context.Context, req PTYRequest) (net.Conn, error) {
+	cn, err := c.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stop := watchContext(ctx, cn)
+	defer stop()
+	pty := request{ID: c.nextID(), Op: "pty", Rows: req.Rows, Cols: req.Cols}
+	if req.Cmd != "" {
+		pty.Cmd = []string{req.Cmd}
+	}
+	if req.Term != "" {
+		pty.Env = map[string]string{"TERM": req.Term}
+	}
+	if err := cn.send(pty); err != nil {
+		cn.Close()
+		return nil, fmt.Errorf("agent pty: %w", err)
+	}
+	resp, err := cn.recv()
+	if err != nil {
+		cn.Close()
+		return nil, fmt.Errorf("agent pty: %w", err)
+	}
+	if resp.Type != "started" {
+		cn.Close()
+		return nil, &AgentError{Op: "pty", Message: resp.Message}
+	}
+	// Frames the guest wrote right after started sit in the reader.
+	return bufferedConn{Conn: cn.Conn, reader: cn.reader}, nil
+}
+
+type bufferedConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (b bufferedConn) Read(p []byte) (int, error) { return b.reader.Read(p) }
+
 type response struct {
-	ID           string  `json:"id"`
-	Type         string  `json:"type"`
-	UptimeS      float64 `json:"uptime_s"`
-	AgentVersion string  `json:"agent_version"`
-	ExecID       string  `json:"exec_id"`
-	DataB64      string  `json:"data_b64"`
-	Code         int     `json:"code"`
-	Message      string  `json:"message"`
+	ID              string  `json:"id"`
+	Type            string  `json:"type"`
+	UptimeS         float64 `json:"uptime_s"`
+	AgentVersion    string  `json:"agent_version"`
+	ProtocolVersion int     `json:"protocol_version"`
+	ExecID          string  `json:"exec_id"`
+	DataB64         string  `json:"data_b64"`
+	Code            int     `json:"code"`
+	Message         string  `json:"message"`
 }
 
 // AgentError is an error frame from the guest.
@@ -319,7 +375,7 @@ func (c *Client) Ping(ctx context.Context) (Pong, error) {
 	if resp.Type != "pong" {
 		return Pong{}, fmt.Errorf("agent ping: unexpected reply type %q", resp.Type)
 	}
-	return Pong{UptimeS: resp.UptimeS, AgentVersion: resp.AgentVersion}, nil
+	return Pong{UptimeS: resp.UptimeS, AgentVersion: resp.AgentVersion, ProtocolVersion: resp.ProtocolVersion}, nil
 }
 
 // WaitReady pings until the agent answers or the timeout passes.
@@ -330,17 +386,53 @@ func (c *Client) WaitReady(ctx context.Context, timeout time.Duration) (Pong, er
 // ErrAgentNotReady is WaitReady's error when the agent never answered.
 var ErrAgentNotReady = errors.New("agent not ready")
 
+// readyAttemptTimeout is the first readiness ping's budget. Firecracker
+// serves vsock on the thread that also runs its block devices and memory
+// faults, so a guest restored mid-writeback onto a congested disk, or onto
+// memory and disks still arriving from an archive, acks connections seconds
+// late. Every ping that runs out doubles the next one's budget, up to the
+// time left: retrying at a fixed budget abandons each ping just before its
+// answer and never succeeds, although the guest is alive.
+var readyAttemptTimeout = 2 * time.Second
+
 // WaitReady pings any Agent until it answers or the timeout passes.
 func WaitReady(ctx context.Context, agent Agent, timeout time.Duration) (Pong, error) {
-	deadline := time.Now().Add(timeout)
+	return WaitReadyObserved(ctx, agent, timeout, nil)
+}
+
+// PingAttempt is one readiness ping: when it started after the wait began,
+// how long it took, the budget it had and how it failed (nil once the agent
+// answered).
+type PingAttempt struct {
+	At       time.Duration
+	Duration time.Duration
+	Budget   time.Duration
+	Err      error
+}
+
+// WaitReadyObserved is WaitReady that hands every ping to observe, so a
+// caller can tell a guest that answers late from one that never answers.
+func WaitReadyObserved(ctx context.Context, agent Agent, timeout time.Duration, observe func(PingAttempt)) (Pong, error) {
+	start := time.Now()
+	deadline := start.Add(timeout)
 	delay := time.Millisecond
+	budget := readyAttemptTimeout
 	var last error
 	for {
-		attempt, cancel := context.WithTimeout(ctx, 2*time.Second)
+		limit := min(budget, time.Until(deadline))
+		sent := time.Now()
+		attempt, cancel := context.WithTimeout(ctx, limit)
 		pong, err := agent.Ping(attempt)
+		ranOut := attempt.Err() != nil
 		cancel()
+		if observe != nil {
+			observe(PingAttempt{At: sent.Sub(start), Duration: time.Since(sent), Budget: limit, Err: err})
+		}
 		if err == nil {
 			return pong, nil
+		}
+		if ranOut {
+			budget *= 2
 		}
 		last = err
 		if ctx.Err() != nil {

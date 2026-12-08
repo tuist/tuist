@@ -10,8 +10,9 @@
 #   - Every app secret is its own item in the `atlas-k8s-production`
 #     1Password vault. ESO syncs them all into a single `atlas-app`
 #     Secret which the Deployment + migration Job consume via envFrom.
-#   - Operator-level credentials the app never sees (CNPG backup creds,
-#     GHCR pull token) are also synced via ESO from their own 1P items.
+#   - Operator-level credentials the app never sees (CNPG backup creds)
+#     are also synced via ESO from their own 1P items.
+#   - The image ghcr.io/tuist/atlas is public, so pulls need no secret.
 
 nameOverride: ""
 fullnameOverride: "atlas"
@@ -50,9 +51,6 @@ image:
   # Tag is set per-deploy by the GitHub Actions workflow (`--set image.tag=…`).
   tag: ""
   pullPolicy: IfNotPresent
-  # Pull secret synced by ESO. Created in the namespace by the chart,
-  # populated from a GHCR PAT in 1Password.
-  pullSecretName: ghcr-pull
 
 # Two interchangeable application replicas share PostgreSQL and object storage.
 # Oban coordinates through PostgreSQL; local PubSub plus periodic database
@@ -97,6 +95,9 @@ ingress:
 env:
   # Never inherit the anonymous demo bypass from an application Secret.
   ATLAS_DEMO_MODE: "false"
+  # Every pod must hold each listed key; writes use the current one.
+  ENCRYPTION_KEY_IDS: "V1,K2026A"
+  ENCRYPTION_CURRENT_KEY: "K2026A"
   # Explicitly retain Tuist's managed upstream discovery.
   MCP_PROXY_SERVERS: "tuist-managed"
   ATLAS_ALLOWED_EMAIL_DOMAIN: "tuist.dev"
@@ -199,11 +200,32 @@ externalSecrets:
     SECRET_KEY_BASE:
       remoteRef: "atlas-secret-key-base/password"
     GUARDIAN_SECRET_KEY:
+      remoteRef: "atlas-guardian-secret-key/password"
+    # The key GUARDIAN_SECRET_KEY read before it moved to its own item, kept
+    # verifying tokens issued before the move. Remove a day after it.
+    GUARDIAN_SECRET_KEY_PREVIOUS:
       remoteRef: "atlas-secret-key-base/password"
+    # Starts as a copy of atlas-secret-key-base so switching changes nothing;
+    # see clickhouse.passwordSecretKey before rotating it.
+    ATLAS_CLICKHOUSE_PASSWORD:
+      remoteRef: "atlas-clickhouse/password"
     ENCRYPTION_KEY:
       remoteRef: "atlas-encryption-key/password"
+    # Key ring entries (`<id>:<base64>`) for rotating ENCRYPTION_KEY (V1);
+    # ENCRYPTION_KEY_IDS and ENCRYPTION_CURRENT_KEY in `env:` select them.
+    # See the Atlas.Vault moduledoc.
+    ENCRYPTION_KEYS:
+      remoteRef: "atlas-encryption-keys/password"
     ATLAS_LICENSE_SIGNING_PRIVATE_KEY:
       remoteRef: "atlas-license-signing-key/password"
+    # The ML-DSA-65 co-signing seed and the licenses it applies to. Keep the
+    # scope at `none` to issue Ed25519-only files; widening or reverting it is
+    # a 1Password edit, a forced sync and a restart, with no deploy. See
+    # server/docs/license-signatures.md.
+    ATLAS_LICENSE_MLDSA65_SIGNING_SEED:
+      remoteRef: "atlas-license-mldsa65-signing-key/password"
+    ATLAS_LICENSE_MLDSA65_SCOPE:
+      remoteRef: "atlas-license-mldsa65-scope/password"
     GOOGLE_CLIENT_ID:
       remoteRef: "atlas-google-oauth/username"
     GOOGLE_CLIENT_SECRET:
@@ -223,6 +245,8 @@ externalSecrets:
       remoteRef: "atlas-super-admin/password"
     STRIPE_API_KEY:
       remoteRef: "atlas-stripe-api-key/password"
+    OPENAI_ADS_API_KEY:
+      remoteRef: "atlas-openai-ads-api-key/password"
     # SENTRY_DSN is intentionally not synced: with no DSN configured,
     # Atlas' primary Sentry.LoggerHandler stays detached and the in-process
     # Atlas.Engineering.Errors.SelfMonitor attaches instead, recording
@@ -265,6 +289,12 @@ externalSecrets:
       remoteRef: "atlas-qonto-oauth/username"
     ATLAS_QONTO_OAUTH_CLIENT_SECRET:
       remoteRef: "atlas-qonto-oauth/credential"
+    # OAuth 2.0 client of the X developer app owned by @tuistdev, used to read
+    # connected accounts' post metrics. Create the item before deploying.
+    ATLAS_X_CLIENT_ID:
+      remoteRef: "atlas-x-oauth/username"
+    ATLAS_X_CLIENT_SECRET:
+      remoteRef: "atlas-x-oauth/credential"
     MERCURY_API_TOKEN:
       remoteRef: "atlas-mercury/credential"
     ATLAS_GTM_INGEST_TOKEN:
@@ -338,12 +368,6 @@ externalSecrets:
       remoteRef: "atlas-tuist-gmbh/tax_office_city"
     ATLAS_TAX_CERTIFICATE_SIGNATURE_JPEG_BASE64:
       remoteRef: "atlas-tuist-gmbh/signature_jpeg_base64"
-  # Image pull secret (private GHCR). The 1P item's notesPlain holds
-  # base64 of a `~/.docker/config.json` snippet for `ghcr.io`.
-  pullSecret:
-    enabled: true
-    item: "atlas-ghcr-pull"
-    field: "notesPlain"
 
 # Retain legacy objects for a non-destructive upgrade, with no agent RBAC or
 # Kubernetes API token mount. Disable only after deploying namespace retention
@@ -449,6 +473,8 @@ vector:
 # and configures per-environment resources and backups.
 clickhouse:
   enabled: true
+  # Its own item (atlas-clickhouse), no longer SECRET_KEY_BASE.
+  passwordSecretKey: ATLAS_CLICKHOUSE_PASSWORD
   # Must stay 1: the pods do not replicate (no Keeper, plain MergeTree
   # tables) and the headless Service spreads reads and writes across
   # them, so a second pod splits the data. The template enforces this.

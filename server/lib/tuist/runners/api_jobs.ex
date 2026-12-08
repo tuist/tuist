@@ -18,6 +18,7 @@ defmodule Tuist.Runners.APIJobs do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.FeatureFlags
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.APIJobs.Job
@@ -215,6 +216,7 @@ defmodule Tuist.Runners.APIJobs do
         account_id: account.id,
         fleet_name: target.pool_name,
         requested_dispatch_label: target.requested_dispatch_label,
+        runner_image: Map.get(target, :runner_image),
         platform: Atom.to_string(target.platform),
         vcpus: target.vcpus,
         memory_gb: target.memory_gb,
@@ -295,6 +297,38 @@ defmodule Tuist.Runners.APIJobs do
     :ok
   end
 
+  @doc """
+  Backstop for completion cleanup and per-job expiry. Clears settled jobs'
+  payloads and expires jobs past the queue TTL whose own expiry was lost.
+  Running is provisional until dispatch commits, so unfinished jobs must keep
+  their payloads here: a failed dispatch can still requeue them for retry.
+  """
+  def purge_stale_payloads do
+    if FeatureFlags.runner_payload_minimization_enabled?() do
+      Repo.update_all(
+        from(j in Job,
+          as: :job,
+          where:
+            not is_nil(j.payload) and
+              not exists(
+                from(w in WorkflowJob,
+                  where: w.workflow_job_id == parent_as(:job).workflow_job_id and is_nil(w.completed_at)
+                )
+              )
+        ),
+        set: [payload: nil]
+      )
+
+      threshold = DateTime.add(DateTime.utc_now(), -@queue_ttl_seconds)
+
+      from(j in Job, where: not is_nil(j.payload) and j.inserted_at < ^threshold, select: j.workflow_job_id)
+      |> Repo.all()
+      |> Enum.each(&expire/1)
+    end
+
+    :ok
+  end
+
   @doc "Whether the caller asked to cancel the job."
   def cancel_requested?(workflow_job_id) do
     Repo.exists?(from(j in Job, where: j.workflow_job_id == ^workflow_job_id and not is_nil(j.cancel_requested_at)))
@@ -318,6 +352,22 @@ defmodule Tuist.Runners.APIJobs do
            "commit_sha" => job.commit_sha,
            "report_token" => JobReportToken.mint(job)
          })}
+
+      %Job{account_id: ^account_id, payload: nil} ->
+        # Pod reconciliation can requeue a previously dispatched job. Its
+        # secrets are gone: fail it rather than looping through failed mints.
+        Jobs.with_workflow_job_ordering_lock(workflow_job_id, fn ->
+          case Repo.get(WorkflowJob, workflow_job_id) do
+            %WorkflowJob{status: status} when status in @unstarted_statuses ->
+              Claims.complete(workflow_job_id)
+              Jobs.complete(workflow_job_id, "failure")
+
+            _ ->
+              :ok
+          end
+        end)
+
+        {:error, :not_found}
 
       _ ->
         {:error, :not_found}

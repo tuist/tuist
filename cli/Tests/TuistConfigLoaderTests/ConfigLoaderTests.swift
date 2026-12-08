@@ -8,9 +8,10 @@ import TuistConfig
 import TuistConstants
 import TuistHTTP
 
+import TestCoverageAttribution
 @testable import TuistConfigLoader
 
-@Suite(.serialized)
+@Suite(.serialized, .coverageAttribution)
 struct ConfigLoaderTests {
     @Test(.inTemporaryDirectory)
     func loadConfig_returns_toml_config_when_toml_exists() async throws {
@@ -137,11 +138,13 @@ struct ConfigLoaderTests {
         given(loader).loadConfig(at: .any).willReturn(nil)
         given(loader).loadCargoManifestConfig(at: .any).willReturn(TuistTomlConfig(
             project: "org/cargo-project",
-            testInsights: .init(coverage: .init(upload: true))
+            testInsights: .init(coverage: .init(upload: true)),
+            selectiveTesting: .init(strategy: "coverage", trackedFiles: ["tests/fixtures/**"])
         ))
         let config = try await makeConfigLoader(tomlConfigLoader: loader).loadCargoConfig(path: directory)
         #expect(config.fullHandle == "org/cargo-project")
         #expect(config.testInsights.coverage.upload == true)
+        #expect(config.testInsights.selectiveTesting == .init(strategy: .coverage, trackedFiles: ["tests/fixtures/**"]))
     }
 
     @Test(.inTemporaryDirectory)

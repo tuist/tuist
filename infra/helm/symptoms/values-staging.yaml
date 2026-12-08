@@ -1,9 +1,20 @@
 environment: staging
 host: symptoms-staging.taild6d7bb.ts.net
 
+# Temporary headroom while the first packed-history refresh reads legacy snapshots.
+resources:
+  limits:
+    memory: 2Gi
+
+# TLS to staging's Pulse, which serves it (infra/helm/pulse tls.mode serve).
+# See README.md, "Pulse TLS", for the no-deploy revert.
+pulse:
+  tls: true
+
 tuist:
   url: http://tuist-tuist-server.tuist-staging.svc.cluster.local
   namespace: tuist-staging
+  serviceAccount: tuist-server
 
 service:
   tailscale:
@@ -12,3 +23,7 @@ service:
 postgresql:
   backup:
     destinationPath: s3://tuist-stag-pg-backups/symptoms
+    # symptoms-pg/ holds WAL from the cluster recreated on 2026-11-25, so this
+    # cluster archives beside it. Delete symptoms-pg/ once it is no longer
+    # needed for recovery.
+    serverName: symptoms-pg-2

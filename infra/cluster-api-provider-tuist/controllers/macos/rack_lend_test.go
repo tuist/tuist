@@ -107,7 +107,17 @@ func newLendingReconciler(t *testing.T, borrower client.Client, objs ...runtime.
 	r.Borrowers = staticBorrowers{"staging": borrower}
 	h := &handOver{}
 	r.handOverRuntime = h.fn
+	r.sandboxState = noSandboxes
 	return r, h
+}
+
+func noSandboxes(context.Context, bootstrap.Config) ([]string, string, error) { return nil, "", nil }
+
+// sandboxesLeft lists the given sandbox state until cleared.
+type sandboxesLeft struct{ items []string }
+
+func (s *sandboxesLeft) fn(context.Context, bootstrap.Config) ([]string, string, error) {
+	return s.items, "", nil
 }
 
 func getLease(t *testing.T, c client.Client, name string) *infrav1.RackHostLease {
@@ -271,6 +281,42 @@ func TestLendHandsTheRuntimeOverOnceDrained(t *testing.T) {
 	}
 	if len(h.calls) != 1 {
 		t.Fatalf("handed over again with nothing changed: %+v", h.calls)
+	}
+}
+
+// Sandboxes left on the host are bound to this env's Node; the borrower's
+// tart-kubelet would refuse every VM over them. The lend waits, with the host
+// still this env's, until the server has archived them.
+func TestLendWaitsForTheHostsSandboxesToBeArchived(t *testing.T) {
+	borrower := newBorrowerCluster(t)
+	machine := bootstrappedMachine("ber1-0")
+	r, h := newLendingReconciler(t, borrower, lendingHost(), machine,
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "ber1-0"}})
+	left := &sandboxesLeft{items: []string{"journal:4e33", "vm:sbx-4e33"}}
+	r.sandboxState = left.fn
+	lend(t, r, machine)
+	setLeaseStatus(t, borrower, "mini-01", func(s *infrav1.RackHostLeaseStatus) {
+		s.State = infrav1.LeaseAccepted
+		s.SSHPublicKey = leaseKey(t)
+	})
+
+	if gate := lend(t, r, machine); !gate.stop || gate.result.RequeueAfter == 0 {
+		t.Fatalf("gate = %+v, want the lend held and requeued", gate)
+	}
+	if len(h.calls) != 0 {
+		t.Fatalf("handed over with sandboxes on the host: %+v", h.calls)
+	}
+	if err := r.Get(context.Background(), types.NamespacedName{Name: "ber1-0"}, &corev1.Node{}); err != nil {
+		t.Fatalf("the local Node was retired before the sandboxes left (err %v)", err)
+	}
+	if rec := getHost(t, r, "mini-01").Status.Lease; !strings.Contains(rec.Message, "journal:4e33") {
+		t.Fatalf("lease message = %q, want the sandboxes named", rec.Message)
+	}
+
+	left.items = nil
+	lend(t, r, machine)
+	if len(h.calls) != 1 {
+		t.Fatalf("handovers = %+v once the sandboxes were archived, want one", h.calls)
 	}
 }
 

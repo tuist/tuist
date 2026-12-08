@@ -252,7 +252,13 @@ ESO reads existing `PULSE_TOKEN/password` into a separate provider file containi
 `dashboard:ro=<token>` and `tuist:wo=<token>`. In the environments listed in
 `sentryWriter.environments` (none by default) it also holds `sentry:wo=<writer>`
 from `PULSE_SENTRY_WRITER/password`, the identity in Sentry producers' DSNs, so a
-DSN never carries the dashboard's token. List an environment only once that item
+DSN never carries the dashboard's token. In the environments listed in
+`symptomsReader.environments` (staging, canary and production) it also holds
+`symptoms:ro=<reader>` from `PULSE_SYMPTOMS_READER/password`, the Symptoms
+evaluator's own read-only identity, so the evaluator never holds
+`PULSE_TOKEN`, which is also the collectors' write password. Pulse's
+permission checker lets a `wo` user run every non-read statement, DDL
+(`DROP`, `ALTER`, `TRUNCATE`) included, not only inserts. List an environment only once that item
 exists in its vault, or the ExternalSecret fails and the deploy stops. Use only
 letters and digits for it (1Password's generator adds symbols by default): it
 goes into DSNs unescaped, and a `,`, `@`, `/`, `#` or `=` breaks every copy. The
@@ -302,6 +308,55 @@ kube-apiserver and etcd on the host network, so its writes carry a node
 identity that Kubernetes `podSelector`/`ipBlock` rules never match; without
 this policy Hubble shows them as `POLICY_DENIED` and Pulse has no
 `tuist-kube-apiserver` or `tuist-etcd` series. Pulse still authenticates them.
+
+### TLS (`tls.mode`)
+
+The frontends serve TLS on their HTTP (4000) and Postgres (4003) ports when
+`tls.mode.<environment>` says so, one step per deploy, staging first, then
+canary, then production:
+
+| Mode | 4000 and 4003 accept | Rolls |
+| --- | --- | --- |
+| `off` | plaintext | - |
+| `serve` | TLS and plaintext on the same port (`[http.tls]` and `[postgres.tls]` mode `prefer`) | frontends |
+| `only` | TLS only (`require`); the readiness probe moves to HTTPS | frontends |
+
+`serve` changes nothing for a client that keeps `http://`. Between `serve`
+and `only`, move each client to `https://` and have it verify against the CA
+in Secret `pulse-tls-ca` (`ca.crt`), in its own deploy: the Alloy writers
+(`infra/helm/k8s-monitoring`), the server's `TUIST_PULSE_URL` and the
+`sentryPulse` DSNs (server, registry, Kura), Symptoms, and Grafana's data
+sources through the PDC agents. The chart refuses `off` to `only` and back in
+one deploy. cert-manager issues the CA (`pulse-tls-ca`) and the frontends'
+certificate (Certificate `pulse-tls`, Secret `pulse-frontend-cert`, renewed a month before it expires and reloaded
+without a restart), because Pulse's deployer cannot read Secrets back to keep
+a Helm-generated CA; both Secrets outlive a return to `off`. The frontends
+mount only the certificate and its key. Clients in other namespaces need the
+CA certificate copied to them, which the client steps add. rustls on
+aws-lc-rs offers X25519MLKEM768 first, so a client that supports it gets
+hybrid post-quantum key exchange; one that does not gets X25519.
+
+The frontends read the mode as env (`PULSE_FRONTEND__HTTP__TLS__MODE` and
+`PULSE_FRONTEND__POSTGRES__TLS__MODE`) from ConfigMap `pulse-frontend-tls`,
+then from `pulse-tls-override`, which the chart never renders. Kubernetes keeps
+the last source's value, and `config.toml` leaves `mode` out because Pulse
+ranks its config file above env. So each step reverts without a deploy, and the
+revert survives later deploys (`observability` write; canary and production
+need an elevation):
+
+```sh
+# From only: plaintext again (prefer). From serve: TLS off (disable).
+kubectl -n observability create configmap pulse-tls-override \
+  --from-literal=PULSE_FRONTEND__HTTP__TLS__MODE=prefer \
+  --from-literal=PULSE_FRONTEND__POSTGRES__TLS__MODE=prefer
+kubectl -n observability rollout restart deployment/pulse-frontend
+```
+
+Delete `pulse-tls-override` and restart the frontends to undo it, and before
+the next step forward. By deploy:
+
+- Revert from `only`: `serve` admits plaintext again.
+- Revert from `serve`: `off`. Move clients back to `http://` first.
 
 ## Errors
 
@@ -470,8 +525,11 @@ The [Symptoms](../../../symptoms/README.md) evaluator reads these from database
 `public`. Windows are UTC and start at `time_window`, the sink tables' time
 index; counts are per window. The deployment smoke installs them alongside
 `loki_otlp`: `loki-otlp.yaml`, then `symptoms.sql` once a trace exists, both
-idempotent. The Flows' sink tables and `symptoms_span_edges_1h` keep 35 days
-whatever the database TTL.
+idempotent. The Flows' sink tables keep 35 days whatever the database TTL.
+The evaluator reads as its own read-only `symptoms` user
+(`symptomsReader`, from `PULSE_SYMPTOMS_READER/password`) and writes
+nothing to Pulse. An earlier `symptoms_span_edges_1h` table is no longer
+created or filled; drop it once no evaluator reads it.
 
 **Log columns** on `opentelemetry_logs`, written by `loki_otlp` for every Loki
 line (native OTLP rows leave them null):
@@ -534,13 +592,12 @@ the same window. Treat a missing window as unknown, never as zero. To repair a
 range, run the Flow's own `SELECT` restricted to it and `INSERT` the result into
 the sink, which overwrites rows with the same keys.
 
-**Span edges.** A Flow cannot join, so `symptoms.sql` only creates
-`symptoms_span_edges_1h` (`time_window` is the hour's start; keys
-`caller_service`, `caller_span_name`, `callee_service`, `callee_span_name`;
-value `edge_count`), and the evaluator fills it with `span-edges.sql` every
-hour, for the hour that ended at least 10 minutes earlier. It counts each span
-whose parent is in the same trace and started at most an hour before the window,
-by the child's start. Rerunning an hour overwrites it.
+**Span edges.** A Flow cannot join, so the evaluator runs the read-only
+`span-edges.sql` every hour, for the hour that ended at least 10 minutes
+earlier, and keeps the result (keys `caller_service`, `caller_span_name`,
+`callee_service`, `callee_span_name`; value `edge_count`) in its own database.
+It counts each span whose parent is in the same trace and started at most an
+hour before the window, by the child's start.
 
 **Cost.** Frontends mirror every write to `opentelemetry_traces` and
 `opentelemetry_logs` to the flownode and keep those tables off the bulk insert
@@ -561,7 +618,7 @@ Rolling back a collector change means pointing `k8s-monitoring` back at
 whatever backend should receive writes. To send them back to Grafana Cloud,
 follow the rollback in
 [`pulse-grafana.md`](../k8s-monitoring/pulse-grafana.md#cloud-storage-stopped-on-november-17-2026).
-Rolling back a backend change is a `helm rollback pulse` to an earlier revision.
+Rolling back a backend change is a `helm rollback pulse` to an earlier revision. The release history lives in ConfigMaps on the workload clusters, so run Helm there with `HELM_DRIVER=configmap`.
 Do not uninstall the backend or shrink its PVC as a rollback shortcut. Pulse
 data is not copied between releases, and historical objects are neither
 imported nor deleted.

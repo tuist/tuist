@@ -9,8 +9,9 @@ overrides:
   '@opentelemetry/core': 2.8.0
   ajv: 8.18.0
   axios: 1.20.0
+  cross-spawn: 7.1.1
   defu: 6.1.5
-  dompurify: 3.4.17
+  dompurify: 3.5.0
   fast-uri: 3.1.9
   fflate: 0.4.9
   flatted: 3.4.2
@@ -62,9 +63,10 @@ time:
   axios@1.20.0: 2026-08-26T08:20:14.517Z
   cobe@2.0.1: 2026-03-19T17:01:47.985Z
   commander@8.3.0: 2021-10-22T07:02:06.771Z
+  cross-spawn@7.1.1: 2026-11-28T23:09:49.985Z
   cytoscape-dagre@4.0.0: 2026-06-04T13:34:41.104Z
   cytoscape@3.33.4: 2026-05-19T13:42:50.534Z
-  dompurify@3.4.17: 2026-10-12T12:41:28.880Z
+  dompurify@3.5.0: 2026-11-22T14:32:04.961Z
   echarts@6.1.0: 2026-05-19T17:52:11.076Z
   eventsource-parser@3.1.1: 2026-08-10T15:55:29.938Z
   fast-uri@3.1.9: 2026-10-19T23:05:26.357Z
@@ -774,8 +776,8 @@ packages:
   crelt@1.0.6:
     resolution: {integrity: sha512-VQ2MBenTq1fWZUH9DJNGti7kKv6EeAuYr3cLwxUWhIu1baTaXh4Ib5W2CqHVqib4/MqbYGJqiL3Zb8GJZr3l4g==}
 
-  cross-spawn@7.0.6:
-    resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
+  cross-spawn@7.1.1:
+    resolution: {integrity: sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==}
     engines: {node: '>= 8'}
 
   css-declaration-sorter@7.3.1:
@@ -838,8 +840,8 @@ packages:
   devlop@1.1.0:
     resolution: {integrity: sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==}
 
-  dompurify@3.4.17:
-    resolution: {integrity: sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==}
+  dompurify@3.5.0:
+    resolution: {integrity: sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -2013,7 +2015,7 @@ snapshots:
 
   '@posthog/core@1.24.1':
     dependencies:
-      cross-spawn: 7.0.6
+      cross-spawn: 7.1.1
 
   '@posthog/types@1.363.2': {}
 
@@ -2616,7 +2618,7 @@ snapshots:
 
   crelt@1.0.6: {}
 
-  cross-spawn@7.0.6:
+  cross-spawn@7.1.1:
     dependencies:
       path-key: 3.1.1
       shebang-command: 2.0.0
@@ -2664,7 +2666,7 @@ snapshots:
     dependencies:
       dequal: 2.0.3
 
-  dompurify@3.4.17:
+  dompurify@3.5.0:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
@@ -3301,7 +3303,7 @@ snapshots:
 
   monaco-editor@0.54.0:
     dependencies:
-      dompurify: 3.4.17
+      dompurify: 3.5.0
       marked: 14.0.0
 
   monaco-languageserver-types@0.4.0:
@@ -3389,7 +3391,7 @@ snapshots:
       '@posthog/core': 1.24.1
       '@posthog/types': 1.363.2
       core-js: 3.49.0
-      dompurify: 3.4.17
+      dompurify: 3.5.0
       fflate: 0.4.9
       preact: 10.29.0
       query-selector-shadow-dom: 1.0.1

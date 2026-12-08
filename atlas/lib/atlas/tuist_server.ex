@@ -43,6 +43,21 @@ defmodule Atlas.TuistServer do
     opts |> client() |> fetch_token()
   end
 
+  @doc false
+  def runner_execution_join do
+    """
+    LEFT JOIN LATERAL (
+      SELECT s.job_started_at, s.job_ended_at
+      FROM runner_sessions s
+      WHERE s.runner_name = j.runner_name AND s.account_id = j.account_id
+        AND s.executed_workflow_job_id = j.workflow_job_id
+        AND s.job_ended_at >= s.job_started_at
+      ORDER BY s.job_ended_at, s.id
+      LIMIT 1
+    ) execution ON true
+    """
+  end
+
   @doc """
   Run a read-only SQL query. `:limit` caps returned rows (Tuist clamps it).
   Returns `{:ok, %{"columns" => ..., "rows" => ..., "num_rows" => ..., "truncated" => ...}}`
@@ -156,9 +171,24 @@ defmodule Atlas.TuistServer do
     request(:get, "/api/internal/atlas/kura/rollout", params, opts)
   end
 
+  @doc "Resume a paused Kura fleet rollout, provided it is still the pause the caller read (`expected_paused_at`)."
+  def resume_kura_rollout(id, attrs, opts \\ []) when is_binary(id) and is_map(attrs) do
+    request(:post, "/api/internal/atlas/kura/rollout/#{encode_segment(id)}/resume", [json: attrs, retry: false], opts)
+  end
+
   @doc "Activate a paid runner credit grant once; reconcile partial effects with the same change ID and payload."
   def activate_runner_prepaid_pool(account_id, attrs, opts \\ []) when is_integer(account_id) and is_map(attrs) do
     request(:put, "/api/internal/atlas/accounts/#{account_id}/runner-billing", [json: attrs, retry: false], opts)
+  end
+
+  @doc "Top up an account's live prepaid runner pool once; reconcile partial effects with the same change ID and payload."
+  def top_up_runner_prepaid_pool(account_id, attrs, opts \\ []) when is_integer(account_id) and is_map(attrs) do
+    request(
+      :put,
+      "/api/internal/atlas/accounts/#{account_id}/runner-billing/top-ups",
+      [json: attrs, retry: false],
+      opts
+    )
   end
 
   @doc "Start or cancel an account's runner trial with the runner billing revision, idempotent change ID and trusted actor metadata."

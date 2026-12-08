@@ -61,7 +61,7 @@ var controlPlaneVersionPattern = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)`)
 type RunRackScript func(ctx context.Context, user, host string, privateKey []byte, script string, timeout time.Duration, hk *bootstrap.HostKeyState) (string, error)
 
 func runRackScriptOverSSH(ctx context.Context, user, host string, privateKey []byte, script string, timeout time.Duration, hk *bootstrap.HostKeyState) (string, error) {
-	return runOverSSH(ctx, user, host, privateKey, "sudo -n bash -s", script, timeout, hk)
+	return runOverSSH(ctx, dialRackSSH, user, host, privateKey, "sudo -n bash -s", script, timeout, hk)
 }
 
 // RackLinuxMachineReconciler makes the RackLinuxHost a machine is named after
@@ -85,11 +85,17 @@ type RackLinuxMachineReconciler struct {
 	APIServerURL string
 
 	// KubernetesMinor is the minor the kubelet configuration is rendered for;
-	// a control plane on another minor holds converges.
+	// a control plane on another minor holds converges of kubelets on a third
+	// minor (see convergeOptions).
 	KubernetesMinor string
 
 	// ControlPlaneVersion returns the API server's gitVersion.
 	ControlPlaneVersion func(ctx context.Context) (string, error)
+
+	// TailscaleVersion is the Tailscale release every rack node runs; empty
+	// leaves each node on the one its install put there. A machine annotated
+	// TailscaleVersionAnnotation runs that release instead.
+	TailscaleVersion string
 
 	EgressNamespace  string
 	EgressProxyGroup string
@@ -217,6 +223,7 @@ func (r *RackLinuxMachineReconciler) reconcileNormal(ctx context.Context, machin
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
 	}
 
+	opts.TailscaleVersion = r.tailscaleVersion(machine)
 	cfg := rackNodeConfig(opts)
 	if machine.Status.NodeConfig == nil || machine.Status.NodeConfig.Hash != cfg.Hash {
 		published := metav1.Now()
@@ -348,6 +355,33 @@ func (r *RackLinuxMachineReconciler) convergeDue(machine *infrav1.RackLinuxMachi
 	return false, interval - since
 }
 
+// TailscaleVersionAnnotation pins one rack node's Tailscale over the fleet's
+// (--rack-linux-tailscale-version). It is how a new release reaches one node
+// before the rest, and how one node is rolled back.
+const TailscaleVersionAnnotation = "tuist.dev/tailscale-version"
+
+var tailscaleVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// ValidTailscaleVersion reports whether v is a Tailscale release, such as
+// 1.106.4, the only form a node configuration accepts.
+func ValidTailscaleVersion(v string) bool { return tailscaleVersionPattern.MatchString(v) }
+
+// tailscaleVersion is the Tailscale release a machine's node runs: its
+// annotation's, else the fleet's. A pin that is not a version is ignored with
+// a warning, since the API refuses a configuration that carries one.
+func (r *RackLinuxMachineReconciler) tailscaleVersion(machine *infrav1.RackLinuxMachine) string {
+	pinned := machine.Annotations[TailscaleVersionAnnotation]
+	if pinned == "" {
+		return r.TailscaleVersion
+	}
+	if !ValidTailscaleVersion(pinned) {
+		r.Recorder.Eventf(machine, corev1.EventTypeWarning, "TailscaleVersionInvalid",
+			"%s=%q is not a Tailscale version; the node stays on the fleet's", TailscaleVersionAnnotation, pinned)
+		return r.TailscaleVersion
+	}
+	return pinned
+}
+
 func convergeBackoff(failures int32) time.Duration {
 	backoff := time.Minute
 	for i := int32(1); i < failures && backoff < 30*time.Minute; i++ {
@@ -372,10 +406,19 @@ func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *
 	}
 	// Only a running kubelet waits for the operator's minor: moving it to the
 	// control plane's is an upgrade. A host with no Node yet joins at the
-	// control plane's version, like the cluster's other fresh joins.
-	if minor != r.KubernetesMinor && node != nil && nodeKubeletMinor(node) != minor {
-		return rackConvergeOptions{}, fmt.Sprintf("the control plane runs %s, and this operator renders kubelet configuration for %s; roll the operator for %s first",
-			cpVersion, r.KubernetesMinor, minor), nil
+	// control plane's version, like the cluster's other fresh joins. A kubelet
+	// already on the operator's minor stays at its own version and keeps
+	// converging the rest of its configuration (within the kubelet's version
+	// skew); only one on a third minor holds.
+	if minor != r.KubernetesMinor && node != nil {
+		switch nodeKubelet, nodeMinor, _ := parseControlPlaneVersion(node.Status.NodeInfo.KubeletVersion); nodeMinor {
+		case minor:
+		case r.KubernetesMinor:
+			kubeletVersion, minor = nodeKubelet, nodeMinor
+		default:
+			return rackConvergeOptions{}, fmt.Sprintf("the control plane runs %s, and this operator renders kubelet configuration for %s; roll the operator for %s first",
+				cpVersion, r.KubernetesMinor, minor), nil
+		}
 	}
 	clusterDNS := discoverClusterDNS(ctx, r.APIReader)
 	if clusterDNS == "" {
@@ -451,12 +494,6 @@ func discoverKubernetesService(ctx context.Context, reader client.Reader) string
 		return ""
 	}
 	return svc.Spec.ClusterIP
-}
-
-// nodeKubeletMinor is the minor the Node's kubelet reports, such as "v1.34".
-func nodeKubeletMinor(node *corev1.Node) string {
-	_, minor, _ := parseControlPlaneVersion(node.Status.NodeInfo.KubeletVersion)
-	return minor
 }
 
 func parseControlPlaneVersion(v string) (kubelet, minor string, ok bool) {

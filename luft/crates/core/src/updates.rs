@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::client::Result;
+use crate::request::Result;
 
 /// Luft publishes its previews here (`luft/tuist.toml`).
 pub(crate) const SERVER: &str = "https://luft.work/";

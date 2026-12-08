@@ -1,0 +1,95 @@
+# Sandbox SDK integrations
+
+Tuist Sandboxes plug into third-party sandbox SDKs through adapters that call
+the public Sandboxes API (`/api/accounts/:account_handle/sandboxes`). Each
+adapter maps that API onto the SDK's common interface and declares only the
+capabilities Tuist really supports. macOS (`platform: "darwin"`) is first class
+in every adapter: no other provider in these SDKs offers it.
+
+Each released adapter gets a public guide under Guides → Sandboxes, written
+for users: install, authenticate, examples, and no gaps or internals. Today
+that is `server/priv/docs/en/guides/features/sandboxes/ai-sdk.md`. Add a guide
+when an adapter is released, not before.
+
+When the Sandboxes API gains or changes a capability, update this page, the
+public guide and every adapter it affects in the same change: flip the capability, remove the
+workaround, and rerun that adapter's live check. An adapter that keeps
+reporting a capability as unsupported after Tuist ships it costs us users of
+that SDK.
+
+## Integrations
+
+| SDK | Adapter | Upstream | Live check | Status |
+| --- | --- | --- | --- | --- |
+| [Sandbox SDK](https://sandbox-sdk.app/) (opencoredev/sandbox-sdk) | `@opencoredev/sandbox-sdk/tuist`, in-tree provider under `packages/sdk/src/providers/tuist/` | PR to opencoredev/sandbox-sdk | `tests/tuist.live.test.ts`, their `runConformance` suite | Built, conformance passes on Linux and macOS; not yet upstreamed |
+| [Sandbox SDK](https://sandbox-sdk.sh/) (dancer/sandbox) | `@sandbox-sdk/tuist`, package `packages/tuist` | PR to dancer/sandbox (unreleased project) | `bun run verify:tuist`, plus recorded replay fixtures | Built, verified on Linux and macOS; not yet upstreamed |
+| [Sandbank](https://sandbank.dev/) (chekusu/sandbank) | `@sandbank.dev/tuist`, package `packages/tuist` | PR to chekusu/sandbank | Their integration and cross-provider conformance suites | Built, verified on Linux and macOS; not yet upstreamed |
+| [Vercel AI SDK 7](https://ai-sdk.dev/docs/reference/ai-sdk-core/sandbox) | `Experimental_SandboxSession` and `HarnessV1NetworkSandboxSession`, published by Tuist | Not upstream: Vercel only hosts its own sandboxes | Live contract tests and agent runs (`createBashTool`, `HarnessAgent`) | Released as `@tuist/ai-sdk-sandbox` on npm; public guide at Guides → Sandboxes → Vercel AI SDK |
+
+Credentials: every adapter takes an account token with
+`account:sandboxes:write` and the account handle (`TUIST_TOKEN`,
+`TUIST_ACCOUNT`, optional `TUIST_URL`).
+
+Other multi-provider SDKs that accept outside adapters and have no Tuist
+adapter yet: [ComputeSDK](https://github.com/computesdk/computesdk),
+[sandboxRouter](https://github.com/gigialc/sandboxrouter),
+[Beachside](https://github.com/beachside-compute/beachside),
+[Sandbox Kit](https://github.com/sandbox-kit/kit), and the Python libraries
+[cased/sandboxes](https://github.com/cased/sandboxes) and
+[bespokelabs sandbox-router](https://github.com/bespokelabsai/sandbox-router).
+
+## How the adapters work around the API
+
+- Files go through `exec` as base64 in chunks (64 KiB writes, 512 KiB reads),
+  and larger writes go through `POST .../uploads` presigned URLs.
+- Streaming processes are detached `POST .../commands` with ND-JSON logs,
+  stdin and cancel. Starts send a client `id` and stdin an `offset`, so
+  retries are safe.
+- Long commands (a timeout above about 90 s) run as detached commands too,
+  since gateways cut requests at about 100 s and a node reconnect cancels a
+  synchronous `exec` with `node_disconnected`.
+- Environment variables are added to each command, since create takes none.
+- Snapshots, Linux ports, PTYs and network policy are declared unsupported.
+
+## Gaps in the Sandboxes API
+
+Ordered by how many adapters each one limits. Each entry names what it
+unblocks.
+
+1. **File endpoints** (all four). `GET`/`PUT .../:sandbox_id/files?path=`
+   with streamed raw bytes, plus stat, list and delete. Today files ride on
+   `exec`, which limits a command to about 128 KiB (one bash argument), caps
+   output at 1 MiB per stream, and fails at the gateway with a 502 for bodies
+   around 100 KB. Unblocks native file streaming in every SDK.
+2. **Programmatic port access, and ports on Linux** (all four). Exposed macOS
+   URLs need a signed-in member's browser, so no SDK can call them: a
+   per-exposure bearer header or signed URL would make previews work, and an
+   opt-in public visibility would allow share links. Linux answers
+   `ports_unsupported`, which also blocks bridge-backed AI SDK harnesses
+   (Claude Code, Codex) on Linux.
+3. **Snapshots of any sandbox** (all four). Create, restore and delete with an
+   expiry, and create from a snapshot. Only repository prebuilds exist today.
+   Unblocks snapshot capabilities, `from`/template options, and AI SDK harness
+   templates.
+4. **`env` on create, and `env`, `cwd` and `args` on `exec`** (three). Removes
+   the shell prelude adapters add to every command.
+5. **Client-chosen `id` on create** (two). Commands already take one; a create
+   whose answer is lost cannot be retried safely.
+6. **`name` and `labels` on create** (OpenCore). Returned by show and list,
+   filterable, names unique per account. Today keyed lookups run a command in
+   every running sandbox and cannot find a paused one.
+7. **An `exec` that takes the script in the body or on stdin, and reports
+   truncation** (two). Output past 1 MiB is dropped silently.
+8. **Egress policy and outbound header injection** (AI SDK, OpenCore). For
+   `setNetworkPolicy` and credential brokering instead of forwarding real
+   credentials into the guest.
+9. **Idle behavior** (OpenCore). `idle_timeout_seconds` on create, and no
+   pause of a Linux sandbox while a process a command started is still alive
+   (today it pauses 20 s after the last command ends).
+10. **A PTY endpoint** (OpenCore). For terminal capabilities.
+11. **Command logs** (OpenCore). Keep stdout/stderr order across streams and
+    send raw bytes, so a UTF-8 character split across reads survives. A `lost`
+    command should carry a reason.
+12. **Create waits and failed creates** (Sandbank, OpenCore). An optional wait
+    for room instead of an immediate `fleet_busy`, and refused creates should
+    not leave `error` rows in the account's sandbox list.

@@ -19,6 +19,7 @@ defmodule Symptoms.EndToEndTest do
   alias Symptoms.Store.Symptom
 
   @endpoint SymptomsWeb.Endpoint
+  @moduletag :tmp_dir
 
   # Monday 10:10 UTC (11:10 Berlin, day prices).
   @t0 ~U[2026-11-16 10:10:00.000000Z]
@@ -50,11 +51,39 @@ defmodule Symptoms.EndToEndTest do
                     title phenomena score p_degraded impact budget_price decision root suspected_change evidence
                     board brief_ref outcome opened_at updated_at resolved_at)
 
-  setup do
+  setup %{tmp_dir: dir} do
     previous =
-      for key <- [Sources.Pulse, Sources.Prometheus, :source_opts], do: {key, Application.get_env(:symptoms, key)}
+      for key <- [Sources.Pulse, Sources.Prometheus, :source_opts, :api_auth],
+          do: {key, Application.get_env(:symptoms, key)}
 
-    Application.put_env(:symptoms, Sources.Pulse, base_url: "http://pulse.test", token: "read", write_token: "write")
+    token_path = Path.join(dir, "reviewer-token")
+    File.write!(token_path, "reviewer-token")
+
+    Application.put_env(:symptoms, :api_auth,
+      base_url: "https://kube.test",
+      server_namespace: "tuist",
+      server_service_account: "server",
+      token_path: token_path,
+      ca_file: Path.join(dir, "ca.crt")
+    )
+
+    stub(Req, :post, fn _url, opts ->
+      assert opts[:json].spec.token == "test-projected-token"
+
+      {:ok,
+       %Req.Response{
+         status: 201,
+         body: %{
+           "status" => %{
+             "authenticated" => true,
+             "user" => %{"username" => "system:serviceaccount:tuist:server"},
+             "audiences" => ["tuist-symptoms-api"]
+           }
+         }
+       }}
+    end)
+
+    Application.put_env(:symptoms, Sources.Pulse, base_url: "http://pulse.test", token: "read")
     Application.put_env(:symptoms, Sources.Prometheus, base_url: "http://mimir.test/api/prom")
     Application.put_env(:symptoms, :source_opts, [{Sources.PromMetrics, definitions: @definitions}])
 
@@ -98,9 +127,12 @@ defmodule Symptoms.EndToEndTest do
     assert length(Store.edges()) == 3
     assert metric_records?()
 
-    # The span-edge insert runs as the write-only user, every read as the read-only one.
-    assert_received {:pulse_auth, "INSERT" <> _, {:basic, "tuist:write"}}
-    assert_received {:pulse_auth, "SELECT" <> _, {:basic, "dashboard:read"}}
+    # Every Pulse request is a read as the evaluator's read-only user; it
+    # never writes to Pulse.
+    {:messages, messages} = Process.info(self(), :messages)
+    pulse_requests = for {:pulse_auth, sql, auth} <- messages, do: {sql, auth}
+    assert pulse_requests != []
+    assert Enum.all?(pulse_requests, fn {sql, auth} -> sql =~ ~r/^\s*SELECT/ and auth == {:basic, "symptoms:read"} end)
 
     # Failure: the route and its Postgres client span return 120 errors in 600
     # (baseline p = 0.0025). Each window is above all 180 quiet windows:
@@ -122,7 +154,7 @@ defmodule Symptoms.EndToEndTest do
     # The log API serves the root's revisions in the README contract.
     %{"revisions" => revisions, "next" => next} =
       build_conn()
-      |> put_req_header("authorization", "Bearer test-api-token")
+      |> put_req_header("authorization", "Bearer test-projected-token")
       |> get("/api/v1/symptoms/log?after=0")
       |> json_response(200)
 
@@ -273,8 +305,7 @@ defmodule Symptoms.EndToEndTest do
 
   defp pulse(sql, auth) do
     send(self(), {:pulse_auth, sql, auth})
-    rows = pulse_rows(sql, Process.get(:failing, false))
-    if rows == :insert, do: %{"output" => [%{"affectedrows" => 3}]}, else: sql_reply(rows)
+    sql |> pulse_rows(Process.get(:failing, false)) |> sql_reply()
   end
 
   # Most specific patterns first: several queries name the same table.
@@ -282,12 +313,11 @@ defmodule Symptoms.EndToEndTest do
     {_pattern, reply} =
       Enum.find(
         [
-          {"INSERT INTO", fn -> :insert end},
           {"AS latest FROM", fn -> [%{"latest" => Process.get(:latest)}] end},
           {"AS minutes", fn -> Enum.map([@route, @client, @cache], &error_baseline/1) end},
           {"latency_bucket", &latency_rows/0},
           {"first_seen", fn -> [version_row()] end},
-          {"FROM symptoms_span_edges_1h", &span_edges/0},
+          {"JOIN opentelemetry_traces AS parent", &span_edges/0},
           {"SELECT DISTINCT service_name, span_name, span_kind", &span_kinds/0},
           {"span_attributes.db.system", &db_clients/0},
           {"AS items", fn -> [%{"service" => @server, "items" => if(sql =~ "trace", do: 2_400, else: 5_000)}] end},

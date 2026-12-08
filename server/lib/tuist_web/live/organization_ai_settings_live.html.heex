@@ -20,20 +20,18 @@
         id="add-ai-provider-dropdown"
         label={dgettext("dashboard_account", "Add provider")}
       >
-        <.dropdown_item
+        <.menu_item
           id="link-claude-organization"
           value="claude"
-          size="large"
           href={~p"/integrations/claude/start?#{[account_id: @selected_account.id]}"}
           label={dgettext("dashboard_account", "Claude organization")}
           description={
             dgettext("dashboard_account", "Anthropic bills your Claude organization directly")
           }
         />
-        <.dropdown_item
+        <.menu_item
           id="add-ai-connection"
           value="api_key"
-          size="large"
           on_click="add-connection"
           label={dgettext("dashboard_account", "API key")}
           description={
@@ -89,16 +87,16 @@
             <:button>
               <.dropdown id={"ai-connection-actions-#{connection.id}"} icon_only>
                 <:icon><.dots_vertical /></:icon>
-                <.dropdown_item
+                <.menu_item
                   :if={connection.kind != "claude_linked_billing"}
                   label={dgettext("dashboard_account", "Edit provider")}
                   value="edit"
                   phx-click="edit-connection"
                   phx-value-id={connection.id}
                 >
-                  <:left_icon><.pencil /></:left_icon>
-                </.dropdown_item>
-                <.dropdown_item
+                  <:icon><.pencil /></:icon>
+                </.menu_item>
+                <.menu_item
                   :if={connection.kind == "claude_linked_billing"}
                   label={dgettext("dashboard_account", "Manage spend limit")}
                   value="spend-limit"
@@ -106,9 +104,9 @@
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  <:left_icon><.external_link /></:left_icon>
-                </.dropdown_item>
-                <.dropdown_item
+                  <:icon><.external_link /></:icon>
+                </.menu_item>
+                <.menu_item
                   label={
                     if connection.kind == "claude_linked_billing",
                       do: dgettext("dashboard_account", "Unlink"),
@@ -118,8 +116,8 @@
                   phx-click="remove-connection"
                   phx-value-id={connection.id}
                 >
-                  <:left_icon><.trash /></:left_icon>
-                </.dropdown_item>
+                  <:icon><.trash /></:icon>
+                </.menu_item>
               </.dropdown>
             </:button>
           </.button_cell>
@@ -171,22 +169,22 @@
             <:button>
               <.dropdown id={"ai-model-actions-#{model.id}"} icon_only>
                 <:icon><.dots_vertical /></:icon>
-                <.dropdown_item
+                <.menu_item
                   label={dgettext("dashboard_account", "Edit model")}
                   value="edit"
                   phx-click="edit-model"
                   phx-value-id={model.id}
                 >
-                  <:left_icon><.pencil /></:left_icon>
-                </.dropdown_item>
-                <.dropdown_item
+                  <:icon><.pencil /></:icon>
+                </.menu_item>
+                <.menu_item
                   label={dgettext("dashboard_account", "Remove model")}
                   value="remove"
                   phx-click="remove-model"
                   phx-value-id={model.id}
                 >
-                  <:left_icon><.trash /></:left_icon>
-                </.dropdown_item>
+                  <:icon><.trash /></:icon>
+                </.menu_item>
               </.dropdown>
             </:button>
           </.button_cell>
@@ -312,22 +310,22 @@
             <:button>
               <.dropdown id={"ai-route-actions-#{route.id}"} icon_only>
                 <:icon><.dots_vertical /></:icon>
-                <.dropdown_item
+                <.menu_item
                   label={dgettext("dashboard_account", "Edit route")}
                   value="edit"
                   phx-click="edit-route"
                   phx-value-id={route.id}
                 >
-                  <:left_icon><.pencil /></:left_icon>
-                </.dropdown_item>
-                <.dropdown_item
+                  <:icon><.pencil /></:icon>
+                </.menu_item>
+                <.menu_item
                   label={dgettext("dashboard_account", "Remove route")}
                   value="remove"
                   phx-click="remove-route"
                   phx-value-id={route.id}
                 >
-                  <:left_icon><.trash /></:left_icon>
-                </.dropdown_item>
+                  <:icon><.trash /></:icon>
+                </.menu_item>
               </.dropdown>
             </:button>
           </.button_cell>
@@ -376,7 +374,7 @@
       <:trigger :let={attrs}>
         <button type="button" hidden aria-hidden="true" tabindex="-1" {attrs} />
       </:trigger>
-      <.line_divider />
+      <.content_divider />
       <%!-- Replace browser-owned input state, including submitted secrets. --%>
       <div id={"ai-connection-fields-#{@connection_form_version}"} data-part="ai-modal-content">
         <input
@@ -457,7 +455,7 @@
           }
         />
       </div>
-      <.line_divider />
+      <.content_divider />
       <:footer>
         <.modal_footer>
           <:action>
@@ -503,7 +501,7 @@
       <:trigger :let={attrs}>
         <button type="button" hidden aria-hidden="true" tabindex="-1" {attrs} />
       </:trigger>
-      <.line_divider />
+      <.content_divider />
       <div id={"ai-model-fields-#{@model_form_version}"} data-part="ai-modal-content">
         <input type="hidden" name={@model_form[:_id].name} value={@model_form[:_id].value} />
         <.alert
@@ -555,7 +553,7 @@
           show_required
         />
       </div>
-      <.line_divider />
+      <.content_divider />
       <:footer>
         <.modal_footer>
           <:action>
@@ -602,7 +600,7 @@
       <:trigger :let={attrs}>
         <button type="button" hidden aria-hidden="true" tabindex="-1" {attrs} />
       </:trigger>
-      <.line_divider />
+      <.content_divider />
       <div id={"ai-route-fields-#{@route_form_version}"} data-part="ai-modal-content">
         <input type="hidden" name={@route_form[:_id].name} value={@route_form[:_id].value} />
         <.alert
@@ -669,7 +667,7 @@
           </.select>
         </div>
       </div>
-      <.line_divider />
+      <.content_divider />
       <:footer>
         <.modal_footer>
           <:action>
@@ -721,7 +719,7 @@
     <:trigger :let={attrs}>
       <button type="button" hidden aria-hidden="true" tabindex="-1" {attrs} />
     </:trigger>
-    <.line_divider />
+    <.content_divider />
     <div :if={@pending_removal} data-part="ai-modal-content">
       <.alert
         :if={@removal_error}
@@ -774,7 +772,7 @@
         {dgettext("dashboard_account", "Requests already sent may finish.")}
       </p>
     </div>
-    <.line_divider />
+    <.content_divider />
     <:footer>
       <.modal_footer>
         <:action>

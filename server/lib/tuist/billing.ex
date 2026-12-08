@@ -21,6 +21,8 @@ defmodule Tuist.Billing do
   alias Tuist.Runners.CacheVolumeBilling
   alias Tuist.Runners.Concurrency, as: RunnerConcurrency
   alias Tuist.Runners.Trials
+  alias Tuist.Sandboxes.Concurrency, as: SandboxConcurrency
+  alias Tuist.Sandboxes.Pricing, as: SandboxPricing
 
   # Unfortunately, this data can't be obtained and cached
   # from the Stripe's API, so we have to make sure it's in sync
@@ -122,8 +124,8 @@ defmodule Tuist.Billing do
   job without recalculating usage when that job retries.
 
   Reports the cache egress, cache request, and passing test case meters
-  that exist in Stripe, plus the language model, runner compute, and
-  cache volume storage meters.
+  that exist in Stripe, plus the language model, runner compute (with
+  remote execution and sandboxes), and cache volume storage meters.
   """
   def customer_meter_values(
         %Account{customer_id: customer_id, id: account_id} = account,
@@ -153,8 +155,9 @@ defmodule Tuist.Billing do
     # so neither Meter exists yet, and reporting to an unprovisioned meter
     # just errors the job and adds Sentry noise. Each platform turns on
     # independently, the moment its key lands in config.
-    # Remote execution rides on the Linux meter, so its time is part of
-    # that platform's value rather than a meter of its own.
+    # Remote execution rides on the Linux meter and sandboxes on their
+    # platform's, so their time is part of that platform's value rather
+    # than a meter of its own.
     runner_values =
       account_id
       |> RemoteExecutionUsage.metered_units_by_platform(period_start, period_end)
@@ -171,7 +174,7 @@ defmodule Tuist.Billing do
         [
           %{
             event_name: CacheVolumeBilling.meter_event_name(),
-            value: CacheVolumeBilling.meter_value(account_id, period_start, period_end)
+            value: CacheVolumeBilling.billable_meter_value(account, period_start, period_end)
           }
         ]
       else
@@ -642,6 +645,82 @@ defmodule Tuist.Billing do
   end
 
   @doc """
+  Recreates `account`'s live Enterprise subscription in USD.
+
+  Stripe pins a subscription, and through it the customer, to one currency,
+  and the runner Prices exist only in USD, so an Enterprise subscription
+  created in EUR cannot carry them. Its currency cannot be changed in place:
+  the subscription is cancelled, without proration or a final invoice, and
+  replaced on the same customer by the Enterprise items
+  `upgrade_to_enterprise/2` would create, in USD, with the same collection
+  method and renewing on the old period end.
+
+  Meant for the $0 subscriptions whose contract is invoiced outside Stripe:
+  one carrying a metered item or a seat quantity, or whose customer has an
+  open invoice, is refused, since cancelling it would drop what it bills.
+  When Stripe refuses the new subscription, the old one is recreated with its
+  items, so the account keeps its plan. Both changes are synced right away
+  rather than left to the webhooks, so the account is off Enterprise only
+  between the two Stripe calls.
+  """
+  def switch_enterprise_subscription_to_usd(%Account{} = account, %Subscription{subscription_id: subscription_id}) do
+    with {:ok, old} <- Stripe.Subscription.retrieve(subscription_id),
+         :ok <- usd_switchable(old),
+         items = enterprise_subscription_items(account, "usd"),
+         true <- Enum.all?(items, &price_currency_matches?(&1.price, "usd")) || {:error, :usd_prices_missing},
+         {:ok, cancelled} <- Stripe.Subscription.cancel(old.id, %{invoice_now: false, prorate: false}) do
+      on_subscription_change(cancelled)
+
+      case Stripe.Subscription.create(replacement_subscription_params(old, items)) do
+        {:ok, replacement} ->
+          on_subscription_change(replacement)
+          {:ok, replacement}
+
+        {:error, error} ->
+          restored_items = Enum.map(old.items.data, &schedule_phase_item/1)
+          {:ok, restored} = Stripe.Subscription.create(replacement_subscription_params(old, restored_items))
+          on_subscription_change(restored)
+          {:error, error}
+      end
+    end
+  end
+
+  defp usd_switchable(%{currency: "usd"}), do: {:error, :already_usd}
+
+  defp usd_switchable(subscription) do
+    billable =
+      Enum.any?(subscription.items.data, fn item ->
+        item.price.recurring.usage_type == "metered" or (item.quantity || 0) > 0
+      end)
+
+    cond do
+      billable -> {:error, :billable_subscription}
+      open_invoice(subscription.customer) != {:ok, nil} -> {:error, :open_invoice}
+      true -> :ok
+    end
+  end
+
+  # Newer Stripe API versions report the period on the items instead.
+  defp subscription_period_end(subscription) do
+    Map.get(subscription, :current_period_end) ||
+      Enum.find_value(subscription.items.data, &Map.get(&1, :current_period_end))
+  end
+
+  defp replacement_subscription_params(old, items) do
+    params = %{
+      customer: old.customer,
+      items: items,
+      collection_method: old.collection_method,
+      billing_cycle_anchor: subscription_period_end(old),
+      proration_behavior: "none"
+    }
+
+    if old.collection_method == "send_invoice",
+      do: Map.put(params, :days_until_due, old.days_until_due || 30),
+      else: params
+  end
+
+  @doc """
   Moves `subscription` onto the Pro plan at `starts_at`, through a Stripe
   subscription schedule, so a customer can agree today to be billed from a
   later date.
@@ -749,7 +828,9 @@ defmodule Tuist.Billing do
     Enum.map(List.wrap(prices["flat_monthly"]) ++ List.wrap(prices["usage"]), &%{price: &1})
   end
 
-  defp enterprise_subscription_items(account) do
+  # `currency` forces the flat Price's currency, as for a switch away from the
+  # one Stripe has pinned on the customer; without it the pinned one is used.
+  defp enterprise_subscription_items(account, currency \\ nil) do
     available_prices = Tuist.Environment.stripe_prices()
 
     usage_prices =
@@ -775,14 +856,19 @@ defmodule Tuist.Billing do
           # Pick the configured price whose currency matches the customer's,
           # or when Stripe has not pinned one yet, the currency the other
           # subscription items already lock the subscription into.
-          [%{price: pick_enterprise_flat_price(candidates, account.customer_id, fixed_currency_items), quantity: 0}]
+          [
+            %{
+              price: pick_enterprise_flat_price(candidates, currency, account.customer_id, fixed_currency_items),
+              quantity: 0
+            }
+          ]
       end
 
     fixed_currency_items ++ flat_prices
   end
 
-  defp pick_enterprise_flat_price(candidates, customer_id, fixed_currency_items) do
-    target = customer_currency(customer_id) || currency_of_items(fixed_currency_items)
+  defp pick_enterprise_flat_price(candidates, currency, customer_id, fixed_currency_items) do
+    target = currency || customer_currency(customer_id) || currency_of_items(fixed_currency_items)
 
     case target do
       nil -> hd(candidates)
@@ -1177,7 +1263,8 @@ defmodule Tuist.Billing do
         since = Enum.min([DateTime.from_unix!(period_start), lookback], DateTime)
 
         RunnerBilling.compute_milliseconds(account_id, since, now) > 0 or
-          RemoteExecutionUsage.compute_units(account_id, since, now) > 0
+          RemoteExecutionUsage.compute_units(account_id, since, now) > 0 or
+          SandboxPricing.metered_units(account_id, since, now) != %{}
 
       _ ->
         true
@@ -1304,8 +1391,25 @@ defmodule Tuist.Billing do
         :ok
 
       {:ok, account} ->
-        on_subscription_change_for_account(subscription, account)
+        if prepaid_instalment_subscription?(subscription),
+          do: :ok,
+          else: on_subscription_change_for_account(subscription, account)
     end
+  end
+
+  @doc """
+  Whether `subscription` is a Stripe subscription that only charges the
+  instalments of a prepaid runner pool (`Tuist.Ops.RunnerBilling`), marked
+  with `tuist_runner_prepaid_instalments = "true"` metadata when it is
+  created in Stripe.
+
+  It sits beside the subscription the account keeps its plan through, has
+  no plan Price, and is never stored: storing it would make it the account's
+  current subscription, and its plan cannot be resolved.
+  """
+  def prepaid_instalment_subscription?(subscription) do
+    metadata = Map.get(subscription, :metadata) || %{}
+    Enum.any?(metadata, fn {key, value} -> to_string(key) == "tuist_runner_prepaid_instalments" and value == "true" end)
   end
 
   # An event about a subscription already stored as ended was sent before it
@@ -1359,11 +1463,12 @@ defmodule Tuist.Billing do
           |> Repo.update!()
       end
 
-    # Air starts with lower runner limits than the paid plans; a live paid
-    # subscription brings the account up to its plan's. `plan` is
-    # `get_plan/1`'s string, the stored row's is the atom.
+    # Air starts with lower runner and macOS sandbox limits than the paid
+    # plans; a live paid subscription brings the account up to its plan's.
+    # `plan` is `get_plan/1`'s string, the stored row's is the atom.
     if stored.status in @live_subscription_statuses do
       RunnerConcurrency.raise_to_plan_defaults(account, stored.plan)
+      SandboxConcurrency.raise_to_plan_defaults(account, stored.plan)
     end
 
     notify_when_turned_unpaid(account, current_subscription, subscription)

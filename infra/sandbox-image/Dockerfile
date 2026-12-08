@@ -10,7 +10,11 @@
 # Stages:
 #   builder  compiles the guest binaries (native arch, cross-compiled to amd64)
 #   guest    the filesystem the guest boots, assembled with apt
-#   rootfs   turns the guest stage into rootfs.ext4 and fetches the kernel
+#   tuist-cli  fetches the Tuist CLI pinned in tuist-cli.env
+#   tools    the read-only tools drive and the initramfs that mounts it
+#   kernel   fetches the guest kernel
+#   rootfs   turns the guest stage into rootfs.ext4 by running the image
+#   imagebuild  sbx-imagebuild, which does the same without running the image
 #   final    a small image whose entrypoint installs /template onto the node
 
 ARG KERNEL_URL=https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155
@@ -34,11 +38,6 @@ ARG AMP_WAYLAND_LAYER=sha256:b58c683ff7705c1c59a29d579ff837ed87093da83c33c3a6b7f
 # sbx-worker uses this copy only when it is that exact build.
 ARG CLAUDE_CODE_VERSION=2.1.311
 ARG CLAUDE_CODE_SHA256=86dc1fcc69498159eaf15f446613e847010f9036bfbbdffd4c49350be8489ada
-# The first release that signs in with the sandbox's workload identity (#15541)
-# without `tuist auth login`; SHA-256 of tuist-linux-x86_64.tar.gz from the
-# release's SHASUMS256.txt.
-ARG TUIST_VERSION=4.220.0-canary.14
-ARG TUIST_SHA256=c4ce408ff3ca4bb80baa983f7a2372daf99466641dec0344771b0f568b36b645
 # Struo, which thread agents build and test with first; SHA-256 of
 # struo-<version>-x86_64-unknown-linux-gnu.tar.gz from the release's .sha256.
 ARG STRUO_VERSION=1.0.0
@@ -50,6 +49,18 @@ ARG VERSION=dev
 # 74 MB/s. Plain HTTP because the base image has no CA bundle yet; apt
 # verifies the archive signatures either way.
 ARG UBUNTU_MIRROR=http://mirrors.edge.kernel.org/ubuntu
+# What the template boots: the `guest` stage below (the default template), or
+# any linux/amd64 OCI image reference, pinned by digest, such as the Linux
+# runner image. Either way the `agents` stage adds the sandbox guest contract
+# and `rootfs` turns the result into rootfs.ext4. TEMPLATE_NAME is recorded
+# in metadata.json.
+ARG GUEST_IMAGE=guest
+ARG TEMPLATE_NAME=default
+# Where the final stage takes rootfs.ext4 and metadata.json from: the
+# `rootfs` stage (`rootfs-template`), or `imagebuild-template`, a build
+# context holding sbx-imagebuild's output (scripts/imagebuild.sh), which
+# sandbox-image.yml publishes.
+ARG TEMPLATE_SOURCE=rootfs-template
 
 FROM ubuntu:24.04 AS elixir-toolchain
 ARG UBUNTU_MIRROR
@@ -57,10 +68,10 @@ RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRR
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl unzip libssl3t64 libncurses6 libtinfo6 \
     && rm -rf /var/lib/apt/lists/*
-ARG ERLANG_VERSION=29.0.3
-ARG ERLANG_SHA256=07c6b118ea17000e85b646418a4eec8c20fc2b04118b4b756695b4568e3d0526
-ARG ELIXIR_VERSION=1.20.2
-ARG ELIXIR_SHA256=a9e88cd41fbbba7da6f6dc237a49dd2ed4e70457121035cc7fc56ad05582f394
+ARG ERLANG_VERSION=29.1.3
+ARG ERLANG_SHA256=1436e790ad4d3d0e8737c3f81010df48460be8bb981b24395ffdb50eb2bdf322
+ARG ELIXIR_VERSION=1.20.5
+ARG ELIXIR_SHA256=f424d6f0bb710a1d4898f2645d8ad6cab3f5eab8d71848c0dda2579d3a8e8a06
 ARG HEX_VERSION=2.7.0
 ARG HEX_SHA256=f248381ceb4bef12c990b223a7f998113b1997cb58d29b9883b7d03a0b990f9e
 ARG REBAR_VERSION=3.28.0
@@ -91,8 +102,9 @@ RUN set -eu; \
     rm -rf /tmp/otp.tar.gz /tmp/elixir.zip /tmp/hex.ez /tmp/hex.tar.gz /tmp/hex /tmp/rebar.tar.gz /tmp/rebar
 
 FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS builder
-# sbx-worker's checkout tests build and export real repositories.
-RUN apk add --no-cache git
+# sbx-worker's checkout tests build and export real repositories, and its
+# session setup tests run scripts with the guest's /bin/bash.
+RUN apk add --no-cache git bash
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
@@ -106,6 +118,50 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ ./cmd/...
+
+# The Tuist CLI, a static musl binary, pinned in tuist-cli.env rather than here
+# so a bump leaves the rootfs source alone; the tools drive carries it.
+FROM alpine:3.21 AS tuist-cli
+RUN apk add --no-cache curl
+COPY tuist-cli.env /tmp/tuist-cli.env
+RUN set -eu; . /tmp/tuist-cli.env; mkdir -p /out; \
+    curl -fsSL --retry 3 -o /tmp/tuist.tar.gz \
+        "https://github.com/tuist/tuist/releases/download/${TUIST_VERSION}/tuist-linux-x86_64.tar.gz"; \
+    echo "${TUIST_SHA256}  /tmp/tuist.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/tuist.tar.gz -C /out tuist; \
+    chmod 0755 /out/tuist; rm /tmp/tuist.tar.gz; \
+    test "$(/out/tuist version)" = "${TUIST_VERSION}"
+
+# The read-only tools drive (tools.ext4, labelled sbx-tools) carrying the
+# guest binaries at their guest paths, and the initramfs whose /init,
+# sbx-boot, binds them over the rootfs (internal/toolsdrive). sandboxd attaches
+# both with TOOLS_DRIVE; the rootfs keeps its own copies until every daemon
+# boots this way. bsdtar reads the initramfs back as a check of its format.
+# sandboxd may attach the drive as virtio-pmem (TOOLS_PMEM), which sbx-boot
+# mounts with DAX: that needs page-sized blocks, which -b sets whatever
+# mke2fs.conf says for small file systems, and a size Firecracker maps
+# without padding (a multiple of 2 MiB).
+FROM alpine:3.21 AS tools
+RUN apk add --no-cache e2fsprogs libarchive-tools
+COPY --from=builder /out/sbx-boot /out/sbx-initrd /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /tmp/bin/
+COPY scripts/template-prepare.sh /tmp/bin/sbx-template-prepare
+COPY --from=tuist-cli /out/tuist /tmp/bin/tuist
+RUN set -eu; \
+    mkdir -p /tools/sbin /tools/usr/local/bin /out; \
+    install -m 0755 /tmp/bin/sbx-init /tools/sbin/sbx-init; \
+    for bin in sbx-agent sbx-worker sbx-executor sbx-template-prepare tuist; do \
+        install -m 0755 "/tmp/bin/$bin" "/tools/usr/local/bin/$bin"; \
+    done; \
+    used_mib="$(du -sm /tools | cut -f1)"; \
+    size_mib="$((used_mib + used_mib / 4 + 16))"; \
+    truncate -s "$(((size_mib + 1) / 2 * 2))M" /out/tools.ext4; \
+    mkfs.ext4 -q -F -b 4096 -L sbx-tools -O ^has_journal -E root_owner=0:0 -d /tools /out/tools.ext4; \
+    /tmp/bin/sbx-initrd -init /tmp/bin/sbx-boot -out /out/initrd; \
+    bsdtar -tvf /out/initrd; \
+    bsdtar -tvf /out/initrd | grep -Eq '^-rwxr-xr-x .* init$'; \
+    bsdtar -tvf /out/initrd | grep -Eq '^crw------- .* dev/console$'; \
+    bsdtar -tvf /out/initrd | grep -Eq ' sbx-boot-pmem$'; \
+    ls -l /out
 
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS amp-wayland
 RUN apk add --no-cache curl jq tar
@@ -190,12 +246,16 @@ EOF
 
 # Amp's custom-image contract requires a glibc Linux binary and a `user`
 # account with passwordless sudo. Pin the CLI and verify its published hash.
+# `user` takes UID/GID 1000 from the base image's `ubuntu` account so it owns
+# what Linux runner jobs (`runner`, UID 1000) write to caches and checkouts,
+# and one custom image's ownership holds on both.
 ARG AMP_VERSION
 RUN curl -fsSL --retry 3 "https://static.ampcode.com/cli/${AMP_VERSION}/amp-linux-x64" -o /usr/local/bin/amp \
     && curl -fsSL --retry 3 "https://static.ampcode.com/cli/${AMP_VERSION}/linux-x64-amp.sha256" -o /tmp/amp.sha256 \
     && echo "$(cat /tmp/amp.sha256)  /usr/local/bin/amp" | sha256sum -c - \
     && chmod 0755 /usr/local/bin/amp && rm /tmp/amp.sha256 \
-    && groupadd user && useradd --create-home --gid user --shell /bin/bash user \
+    && userdel --remove ubuntu \
+    && groupadd --gid 1000 user && useradd --uid 1000 --create-home --gid user --shell /bin/bash user \
     && echo 'user ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/amp-user \
     && chmod 0440 /etc/sudoers.d/amp-user \
     && visudo -cf /etc/sudoers.d/amp-user
@@ -222,15 +282,9 @@ RUN npm install -g "agent-browser@${AGENT_BROWSER_VERSION}" \
 # Agents read the project's Tuist data with no setup: the Tuist CLI, which signs
 # in with the sandbox's own identity, and a skill for when to use it. Amp also
 # loads skills from ~/.claude/skills. No MCP server is preinstalled: users and
-# projects that want Tuist's MCP add it themselves.
-ARG TUIST_VERSION
-ARG TUIST_SHA256
-RUN curl -fsSL --retry 3 -o /tmp/tuist.tar.gz \
-        "https://github.com/tuist/tuist/releases/download/${TUIST_VERSION}/tuist-linux-x86_64.tar.gz" \
-    && echo "${TUIST_SHA256}  /tmp/tuist.tar.gz" | sha256sum -c - \
-    && tar -xzf /tmp/tuist.tar.gz -C /usr/local/bin tuist \
-    && chown root:root /usr/local/bin/tuist && chmod 0755 /usr/local/bin/tuist && rm /tmp/tuist.tar.gz \
-    && test "$(tuist version)" = "${TUIST_VERSION}"
+# projects that want Tuist's MCP add it themselves. The tools drive binds its
+# own copy over this one; the rootfs keeps it for nodes without the drive.
+COPY --from=tuist-cli --chown=root:root --chmod=0755 /out/tuist /usr/local/bin/tuist
 # Struo for builds and tests (`Tuist.Threads.Agent`). It reports a build's
 # progress to the file `STRUO_PROGRESS` names, which every sandbox command sets
 # (`Tuist.Sandboxes.Commands`). Its binary links libasound for `--sound`.
@@ -255,10 +309,13 @@ RUN locale-gen en_US.UTF-8 && update-locale LANG=C.UTF-8 \
 # sandboxd: interactive shells start in the workspace.
 case "$-" in *i*) cd /workspace 2>/dev/null ;; esac
 EOF
-RUN mkdir -p /workspace /mnt/memory /run /tmp /proc /sys /dev \
-    && chmod 1777 /tmp \
-    && test -x /bin/bash
-
+# The sandbox guest contract, added to whichever image GUEST_IMAGE names: the
+# guest binaries, and the accounts and tools sandboxd and the server rely on
+# (scripts/guest-contract.sh). No package manager runs here, so the same step
+# works on any linux/amd64 image; an image that lacks a required tool fails
+# the build and names it.
+FROM ${GUEST_IMAGE} AS agents
+USER root
 COPY --from=builder /out/sbx-init /sbin/sbx-init
 COPY --from=builder /out/sbx-agent /usr/local/bin/sbx-agent
 COPY --from=builder /out/sbx-worker /usr/local/bin/sbx-worker
@@ -274,23 +331,29 @@ RUN case "$EMBEDDED_EXECUTOR" in \
       *) echo "EMBEDDED_EXECUTOR must be 0 or 1" >&2; exit 1 ;; \
     esac
 
-# UID 1000 cannot read the root worker's CAS credential or control sockets.
-RUN if ! getent passwd 1000 >/dev/null; then useradd --uid 1000 --create-home builder; fi
+RUN --mount=type=bind,source=scripts/guest-contract.sh,target=/tmp/guest-contract.sh \
+    sh /tmp/guest-contract.sh
 
-# The rootfs stage runs natively: mkfs.ext4 -d produces the same image on any
-# host, and this keeps the multi-gigabyte populate step off the emulator.
-FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 AS rootfs
-ARG UBUNTU_MIRROR
-RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR}/#" /etc/apt/sources.list.d/ubuntu.sources
-RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
+FROM --platform=$BUILDPLATFORM alpine:3.21 AS kernel
+RUN apk add --no-cache curl
 ARG KERNEL_URL
 ARG KERNEL_SHA256
 RUN mkdir -p /out \
     && curl -fsSL --retry 3 -o /out/vmlinux "${KERNEL_URL}" \
     && curl -fsSL --retry 3 -o /out/vmlinux.config "${KERNEL_URL}.config" \
     && if [ -n "${KERNEL_SHA256}" ]; then echo "${KERNEL_SHA256}  /out/vmlinux" | sha256sum -c -; fi
-COPY --from=guest / /rootfs
+
+# The rootfs stage runs natively: mkfs.ext4 -d produces the same image on any
+# host, and this keeps the multi-gigabyte populate step off the emulator.
+FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 AS rootfs
+ARG UBUNTU_MIRROR
+ARG TEMPLATE_NAME
+RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR}/#" /etc/apt/sources.list.d/ubuntu.sources
+RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs \
+    && rm -rf /var/lib/apt/lists/*
+ARG KERNEL_URL
+RUN mkdir -p /out
+COPY --from=agents / /rootfs
 # /etc/hostname, hosts and resolv.conf are bind mounts inside a build
 # container, so their defaults are seeded here where they are plain files.
 # sbx-init rewrites all three at boot.
@@ -309,9 +372,23 @@ RUN mkdir -p /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/run /rootfs/tmp /rootf
     && runner_uid="$(awk -F: '$1 == "user" { print $3 }' /rootfs/etc/passwd)" \
     && runner_gid="$(awk -F: '$1 == "user" { print $4 }' /rootfs/etc/passwd)" \
     && test -n "${runner_uid}" && test -n "${runner_gid}" \
-    && printf '{"name":"default","kernel":"%s","built_at":"%s","runner_uid":%s,"runner_gid":%s}\n' \
-        "${kernel}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${runner_uid}" "${runner_gid}" > /out/metadata.json \
+    && printf '%s' "${TEMPLATE_NAME}" | grep -Eqx '[a-z0-9]([a-z0-9-]*[a-z0-9])?' \
+    && printf '{"name":"%s","kernel":"%s","built_at":"%s","runner_uid":%s,"runner_gid":%s}\n' \
+        "${TEMPLATE_NAME}" "${kernel}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${runner_uid}" "${runner_gid}" > /out/metadata.json \
     && cat /out/metadata.json && ls -la /out && du -h /out/*
+
+# sbx-imagebuild (cmd/sbx-imagebuild, "Image builder" in AGENTS.md): turns an
+# OCI image layout into rootfs.ext4 without running anything from the image.
+# It carries the guest binaries it adds and an mkfs.ext4 that reads tarballs
+# (e2fsprogs 1.47.1+ with libarchive, which Ubuntu 24.04's 1.47.0 lacks).
+# Build with --target imagebuild; scripts/imagebuild-parity.sh compares its
+# output with the rootfs stage's.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS imagebuild
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates e2fsprogs libarchive13t64 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /out/sbx-imagebuild /opt/sbx/
+COPY --chmod=0755 scripts/template-prepare.sh /opt/sbx/template-prepare.sh
+ENTRYPOINT ["/opt/sbx/sbx-imagebuild", "-guest-bin", "/opt/sbx", "-template-prepare", "/opt/sbx/template-prepare.sh"]
 
 # Build with --target execution-gateway for the stateless public REAPI service.
 FROM alpine:3.21 AS execution-gateway
@@ -324,8 +401,15 @@ ENTRYPOINT ["/usr/local/bin/reapi-gateway"]
 # GNU coreutils for cp --sparse=always and truncate (busybox's cp cannot keep
 # holes, and a dense copy would cost every node the full rootfs), e2fsck and
 # resize2fs to grow the rootfs to ROOTFS_SIZE.
+FROM scratch AS rootfs-template
+COPY --from=rootfs /out/rootfs.ext4 /out/metadata.json /
+
+FROM ${TEMPLATE_SOURCE} AS template
+
 FROM alpine:3.21
 RUN apk add --no-cache coreutils e2fsprogs e2fsprogs-extra
-COPY --from=rootfs /out /template
+COPY --from=kernel /out /template
+COPY --from=tools /out /template
+COPY --from=template /rootfs.ext4 /metadata.json /template/
 COPY install-template.sh /install-template.sh
 ENTRYPOINT ["/install-template.sh"]

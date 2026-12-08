@@ -11,6 +11,7 @@ import TuistLoggerTesting
 import TuistProcess
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistLaunchctl
 
 /// Hands out one answer per call so a test can drive a poll to completion. The
@@ -66,6 +67,7 @@ private final class BootstrapTimes: Sendable {
     }
 }
 
+@Suite(.coverageAttribution)
 struct LaunchAgentServiceTests {
     private let subject: LaunchAgentService
     private let fileSystem = FileSystem()

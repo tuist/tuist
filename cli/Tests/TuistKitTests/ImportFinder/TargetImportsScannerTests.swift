@@ -1,6 +1,7 @@
 import FileSystem
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistSupport
 import TuistTesting
@@ -8,6 +9,7 @@ import XcodeGraph
 @testable import TuistInspectCommand
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TargetImportsScannerTests {
     private let fileSystem = FileSystem()
 
@@ -197,12 +199,32 @@ struct TargetImportsScannerTests {
         let subject = TargetImportsScanner(sourceCodeReader: sourceCodeReader.read(at:))
 
         // When
-        let withoutB = try await subject.imports(for: target, reachableModules: [])
-        let withB = try await subject.imports(for: target, reachableModules: ["B"])
+        let withoutB = try await subject.imports(for: target, unreachableModules: ["B"])
+        let withB = try await subject.imports(for: target, unreachableModules: [])
 
         // Then
         #expect(withoutB == ["A"])
         #expect(withB == ["A", "B"])
+        #expect(await sourceCodeReader.reads == 1)
+    }
+
+    @Test func imports_resolvesCachedDisjunctionForDifferentReachableModules() async throws {
+        let sourceCodeReader = CountingSourceCodeReader(
+            sourceCode: """
+            #if canImport(A) || canImport(B)
+            import Feature
+            #endif
+            """
+        )
+        let target = Target.test(
+            name: "FirstTarget",
+            sources: [SourceFile(path: try AbsolutePath(validating: "/Target/Sources/File.swift"))]
+        )
+        let subject = TargetImportsScanner(sourceCodeReader: sourceCodeReader.read(at:))
+
+        #expect(try await subject.imports(for: target, unreachableModules: ["A", "B"]) == [])
+        #expect(try await subject.imports(for: target, unreachableModules: ["B"]) == ["Feature"])
+        #expect(try await subject.imports(for: target, unreachableModules: ["A"]) == ["Feature"])
         #expect(await sourceCodeReader.reads == 1)
     }
 
@@ -219,8 +241,8 @@ struct TargetImportsScannerTests {
         let subject = TargetImportsScanner(sourceCodeReader: sourceCodeReader.read(at:))
 
         // When
-        let first = try await subject.imports(for: target, reachableModules: [])
-        let second = try await subject.imports(for: target, reachableModules: ["A"])
+        let first = try await subject.imports(for: target, unreachableModules: ["A"])
+        let second = try await subject.imports(for: target, unreachableModules: [])
 
         // Then
         #expect(first.isEmpty)

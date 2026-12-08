@@ -4553,6 +4553,50 @@ defmodule Tuist.TestsTest do
       assert listed_test_case_names(project.id, [%{field: :state, op: :!=, value: "muted"}]) == []
     end
 
+    test "lists only the latest version of each test case a state filter selects" do
+      # Given
+      project = ProjectsFixtures.project_fixture()
+      inserted_at = NaiveDateTime.utc_now()
+
+      versions =
+        for {name, durations} <- [{"mutedA", [100, 300]}, {"mutedB", [700, 200]}],
+            id = UUIDv7.generate(),
+            {duration, offset} <- Enum.with_index(durations) do
+          RunsFixtures.test_case_fixture(
+            id: id,
+            project_id: project.id,
+            name: name,
+            state: "muted",
+            last_duration: duration,
+            inserted_at: NaiveDateTime.add(inserted_at, offset, :microsecond)
+          )
+        end
+
+      plain = RunsFixtures.test_case_fixture(project_id: project.id, name: "plain")
+
+      # Separate inserts keep the versions in separate parts until a merge.
+      for test_case <- [plain | versions] do
+        IngestRepo.insert_all(TestCase, [TuistTestSupport.Utilities.insertable_attrs(test_case)])
+      end
+
+      attrs = %{
+        filters: [%{field: :state, op: :==, value: "muted"}],
+        order_by: [:name],
+        order_directions: [:asc]
+      }
+
+      # When
+      {rows, meta} = Tests.list_test_cases(project.id, attrs)
+      {first_page, first_page_meta} = Tests.list_test_cases(project.id, Map.merge(attrs, %{page: 1, page_size: 1}))
+
+      # Then
+      assert Enum.map(rows, &{&1.name, &1.last_duration}) == [{"mutedA", 300}, {"mutedB", 200}]
+      assert meta.total_count == 2
+      assert Enum.map(first_page, & &1.name) == ["mutedA"]
+      assert first_page_meta.total_count == 2
+      assert first_page_meta.has_next_page?
+    end
+
     test "plain Cargo outcomes preserve measured timing history, including real zero durations" do
       project = ProjectsFixtures.project_fixture()
 
@@ -12025,6 +12069,75 @@ defmodule Tuist.TestsTest do
         ClickHouseRepo.all(from(t in Test, hints: ["FINAL"], where: t.id == ^stale_id))
 
       assert run.status == "failure"
+    end
+
+    test "fails shards stuck in processing so a late shard report cannot reopen the run" do
+      project = ProjectsFixtures.project_fixture()
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+      plan = ShardsFixtures.shard_plan_fixture(project_id: project.id, shard_count: 2)
+      seven_hours_ago = NaiveDateTime.add(NaiveDateTime.utc_now(), -7, :hour)
+      stale_id = UUIDv7.generate()
+
+      IngestRepo.insert_all(Test, [
+        %{
+          id: stale_id,
+          project_id: project.id,
+          account_id: account.id,
+          duration: 0,
+          status: "in_progress",
+          model_identifier: "",
+          macos_version: "",
+          xcode_version: "",
+          git_branch: "main",
+          git_commit_sha: "",
+          git_ref: "",
+          ran_at: seven_hours_ago,
+          is_ci: true,
+          is_flaky: false,
+          shard_plan_id: plan.id,
+          inserted_at: seven_hours_ago
+        }
+      ])
+
+      # Shard 0 uploaded its result bundle but its processing never finished.
+      IngestRepo.insert_all(
+        ShardRun,
+        for {index, status} <- [{0, "processing"}, {1, "success"}] do
+          %{
+            shard_plan_id: plan.id,
+            project_id: project.id,
+            test_run_id: stale_id,
+            shard_index: index,
+            status: status,
+            duration: 0,
+            ran_at: seven_hours_ago,
+            inserted_at: seven_hours_ago
+          }
+        end
+      )
+
+      :ok = Tests.expire_stale_in_progress_test_runs()
+
+      {:ok, retried} =
+        Tests.create_test(%{
+          id: UUIDv7.generate(),
+          project_id: project.id,
+          account_id: account.id,
+          duration: 800,
+          status: "success",
+          model_identifier: "Mac15,6",
+          macos_version: "14.0",
+          xcode_version: "15.0",
+          git_branch: "main",
+          git_commit_sha: "abc123",
+          ran_at: NaiveDateTime.utc_now(),
+          is_ci: true,
+          shard_plan_id: plan.id,
+          shard_index: 1
+        })
+
+      assert retried.id == stale_id
+      assert retried.status == "failure"
     end
 
     test "does not affect recent in_progress test runs" do

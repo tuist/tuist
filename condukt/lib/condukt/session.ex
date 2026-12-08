@@ -28,6 +28,7 @@ defmodule Condukt.Session do
   alias Condukt.{
     Context,
     Hooks,
+    Images,
     Message,
     Park,
     Retry,
@@ -42,6 +43,8 @@ defmodule Condukt.Session do
   }
 
   alias Condukt.MCP
+  alias Condukt.MCP.Client, as: MCPClient
+  alias Condukt.MCP.Registry, as: MCPRegistry
   alias Condukt.Notifier
   alias Condukt.Session.Compaction
   alias Condukt.Session.Durable
@@ -143,6 +146,7 @@ defmodule Condukt.Session do
       |> put_configured_opt(config, :api_key)
       |> put_configured_opt(config, :base_url)
       |> put_configured_opt(config, :llm_request_options, fn -> [] end)
+      |> put_configured_opt(config, :image_policy)
       |> put_configured_opt(config, :runtime, fn -> agent_runtime(agent_module) end)
       |> put_configured_opt(config, :model, fn -> agent_module.model() end)
       |> put_configured_opt(config, :thinking_level, fn -> agent_module.thinking_level() end)
@@ -166,6 +170,7 @@ defmodule Condukt.Session do
       |> put_configured_opt(config, :retry)
 
     with :ok <- validate_llm_request_options(agent_opts[:llm_request_options]),
+         {:ok, image_policy} <- Images.normalize(agent_opts[:image_policy]),
          {:ok, hooks} <- Hooks.normalize(agent_opts[:hooks]),
          {:ok, snapshot} <- load_snapshot(agent_opts[:session_store], agent_opts),
          {:ok, durable} <- load_durable(agent_opts, snapshot),
@@ -175,6 +180,7 @@ defmodule Condukt.Session do
         agent_opts
         |> Keyword.put(:model, model)
         |> Keyword.put(:hooks, hooks)
+        |> Keyword.put(:image_policy, image_policy)
         |> Keyword.put(:max_tokens, agent_opts[:max_tokens] || (agent_opts[:llm_request_options] || [])[:max_tokens])
         |> Keyword.put(:restored_snapshot, snapshot)
         |> Keyword.put(:restored_durable, durable)
@@ -562,6 +568,23 @@ defmodule Condukt.Session do
   end
 
   @doc """
+  Replaces one MCP server's catalog without restarting the session or server.
+
+  Returns `{:ok, generation}` or `{:error, reason}`. Refresh requires an idle
+  session with no interrupted run, waiting compaction or pending inputs;
+  otherwise it returns `:busy`. Direct runs/streams/resumes are refused while
+  refreshing; submitted inputs and follow-ups keep their existing queue order.
+
+  `:timeout` can shorten the overall discovery deadline, which is capped at
+  the server's `init_timeout` and ten seconds, including all pages and commit.
+  Failure retains the previous tools and bindings. No calls are retried and
+  no subscriptions are opened. `abort/1` also cancels an outstanding refresh.
+  """
+  def refresh_mcp_tools(agent, server_name, opts \\ []) do
+    call_session(agent, {:refresh_mcp_tools, server_name, opts[:timeout]}, :infinity)
+  end
+
+  @doc """
   Delivers a signal to the running turn's parked tool calls.
 
   `agent` is a session pid, name, or the id of a session started with
@@ -699,6 +722,7 @@ defmodule Condukt.Session do
                 api_key: opts[:api_key],
                 base_url: opts[:base_url],
                 request_options: opts[:llm_request_options],
+                image_policy: opts[:image_policy],
                 retry: Retry.normalize(opts[:retry])
               },
               configured_system_prompt: configured_system_prompt,
@@ -822,8 +846,28 @@ defmodule Condukt.Session do
   end
 
   @impl true
+  def handle_call({:refresh_mcp_tools, server_name, timeout}, from, state) do
+    cond do
+      mcp_refresh_busy?(state) ->
+        {:reply, {:error, :busy}, state}
+
+      not is_nil(timeout) and (not is_integer(timeout) or timeout <= 0) ->
+        {:reply, {:error, :invalid_timeout}, state}
+
+      true ->
+        case Enum.filter(MCPRegistry.entries(state.mcp_registry), &(&1.server.name == server_name)) do
+          [entry] -> {:noreply, start_mcp_refresh(state, entry, from, timeout)}
+          [] -> {:reply, {:error, :unknown_mcp_server}, state}
+          _ -> {:reply, {:error, :ambiguous_mcp_server}, state}
+        end
+    end
+  end
+
   def handle_call({:run, prompt, opts}, from, state) do
     cond do
+      not is_nil(state.mcp_registry.refresh) ->
+        {:reply, {:error, :refresh_in_progress}, state}
+
       state.turn.streaming and state.turn.queued ->
         {:noreply, sync_queue(%{state | turn: Turn.enqueue(state.turn, {prompt, opts, {:run, from}})})}
 
@@ -837,6 +881,9 @@ defmodule Condukt.Session do
 
   def handle_call({:resume, opts}, from, state) do
     cond do
+      not is_nil(state.mcp_registry.refresh) ->
+        {:reply, {:error, :refresh_in_progress}, state}
+
       state.turn.streaming or not is_nil(state.compaction.waiter) ->
         {:reply, {:error, :already_streaming}, state}
 
@@ -856,7 +903,17 @@ defmodule Condukt.Session do
   # are fenced by its reference and the journal keeps one order.
   def handle_call({:journal, ref, records}, _from, state) do
     if state.turn.streaming and ref == state.turn.abort_ref do
-      {:reply, append_to_journal(state, records), state}
+      result = append_to_journal(state, records)
+
+      state =
+        if result == :ok and Enum.any?(records, &match?({:run_start, _}, &1)) do
+          current = Map.put(state.durable.current, :started, true)
+          %{state | durable: %{state.durable | current: current}}
+        else
+          state
+        end
+
+      {:reply, result, state}
     else
       {:reply, {:error, :aborted}, state}
     end
@@ -935,7 +992,7 @@ defmodule Condukt.Session do
   end
 
   def handle_call(:busy?, _from, state) do
-    {:reply, state.turn.streaming or Turn.input_waiting?(state.turn), state}
+    {:reply, state.turn.streaming or not is_nil(state.mcp_registry.refresh) or Turn.input_waiting?(state.turn), state}
   end
 
   def handle_call({:turn_running?, turn_ref}, _from, state) do
@@ -953,7 +1010,7 @@ defmodule Condukt.Session do
   def handle_call({:park, ref, call, call_state, park}, _from, state) do
     if state.turn.streaming and ref == state.turn.abort_ref do
       case Parking.park(parking(state), call, call_state, park) do
-        {:ok, records} -> {:reply, :ok, commit_parking(state, records)}
+        {:ok, records} -> parking_reply(state, records)
         {:error, reason} -> {:reply, {:error, reason}, state}
       end
     else
@@ -964,7 +1021,7 @@ defmodule Condukt.Session do
   def handle_call({:signal, key, value}, _from, state) do
     with true <- state.turn.streaming,
          {:ok, records} <- Parking.signal(parking(state), key, value) do
-      {:reply, :ok, commit_parking(state, records)}
+      parking_reply(state, records)
     else
       false -> {:reply, {:error, :closed}, state}
       {:error, reason} -> {:reply, {:error, reason}, state}
@@ -1002,6 +1059,10 @@ defmodule Condukt.Session do
   # snapshot of a compacted history would make a restart drop the run.
   def handle_call(:compact, _from, %{durable: %{interrupted: run}} = state) when run != nil do
     {:reply, {:error, :interrupted}, state}
+  end
+
+  def handle_call(:compact, _from, %{mcp_registry: %{refresh: refresh}} = state) when not is_nil(refresh) do
+    {:reply, {:error, :refresh_in_progress}, state}
   end
 
   def handle_call(:compact, from, state) do
@@ -1049,6 +1110,11 @@ defmodule Condukt.Session do
   end
 
   @impl true
+  def handle_cast({:stream, _prompt, _opts, ref}, %{mcp_registry: %{refresh: refresh}} = state)
+      when not is_nil(refresh) do
+    {:noreply, end_stream(state, ref, {:error, :refresh_in_progress})}
+  end
+
   def handle_cast({:stream, prompt, opts, subscriber_ref}, state) when state.turn.streaming and state.turn.queued do
     {:noreply, sync_queue(%{state | turn: Turn.enqueue(state.turn, {prompt, opts, {:stream, subscriber_ref}})})}
   end
@@ -1062,6 +1128,11 @@ defmodule Condukt.Session do
 
   def handle_cast({:stream, prompt, opts, subscriber_ref}, state) do
     {:noreply, start_stream(state, prompt, opts, subscriber_ref)}
+  end
+
+  def handle_cast({:resume_stream, _opts, ref}, %{mcp_registry: %{refresh: refresh}} = state)
+      when not is_nil(refresh) do
+    {:noreply, end_stream(state, ref, {:error, :refresh_in_progress})}
   end
 
   def handle_cast({:resume_stream, _opts, subscriber_ref}, state)
@@ -1161,7 +1232,7 @@ defmodule Condukt.Session do
   # Woken calls the worker ran that returned results instead of parking again.
   def handle_cast({:parking_done, turn_ref, ids}, state) do
     if turn_ref == state.turn.abort_ref and state.turn.parking do
-      {:noreply, commit_parking(state, Enum.map(ids, &{:done, &1}))}
+      {:noreply, commit_parking!(state, Enum.map(ids, &{:done, &1}))}
     else
       {:noreply, state}
     end
@@ -1188,9 +1259,10 @@ defmodule Condukt.Session do
     state = finish_turn(state)
 
     state =
-      if match?({:ok, _}, result) or not Compaction.enabled?(state.compaction),
-        do: state |> maybe_compact() |> view_history_changed(state.messages),
-        else: state
+      if result != {:error, :image_history_requires_repair} and
+           (match?({:ok, _}, result) or not Compaction.enabled?(state.compaction)),
+         do: state |> maybe_compact() |> view_history_changed(state.messages),
+         else: state
 
     # Stored before the caller hears, so a caller that got the answer never
     # finds the run interrupted.
@@ -1235,6 +1307,32 @@ defmodule Condukt.Session do
   end
 
   @impl true
+  def handle_info({:mcp_catalog, ref, result}, %{mcp_registry: %{refresh: %{ref: ref}}} = state) do
+    caller = elem(state.mcp_registry.refresh.from, 0)
+
+    result =
+      cond do
+        node(caller) == node() and not Process.alive?(caller) -> {:error, :caller_down}
+        System.monotonic_time(:millisecond) >= state.mcp_registry.refresh.deadline -> {:error, :refresh_timeout}
+        true -> result
+      end
+
+    {result, state} = publish_mcp_catalog(state, result)
+    {:noreply, state |> finish_mcp_refresh(result) |> maybe_start_queued_turn()}
+  end
+
+  def handle_info({:mcp_refresh_timeout, ref}, %{mcp_registry: %{refresh: %{ref: ref}}} = state) do
+    {:noreply, state |> finish_mcp_refresh({:error, :refresh_timeout}) |> maybe_start_queued_turn()}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{mcp_registry: %{refresh: %{caller_monitor: ref}}} = state) do
+    {:noreply, state |> finish_mcp_refresh({:error, :caller_down}) |> maybe_start_queued_turn()}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{mcp_registry: %{refresh: %{client_monitor: ref}}} = state) do
+    {:noreply, state |> finish_mcp_refresh({:error, :client_stopped}) |> maybe_start_queued_turn()}
+  end
+
   def handle_info({ref, result}, %{compaction: %{task: %Task{ref: ref}}} = state) do
     compaction_finished(%{state | compaction: Compaction.complete(state.compaction, ref, result)})
   end
@@ -1251,7 +1349,7 @@ defmodule Condukt.Session do
 
   def handle_info({:park_deadline, ref}, %{turn: %{abort_ref: ref, parking: %Parking{} = parking}} = state) do
     records = Parking.expire(parking, System.os_time(:millisecond))
-    {:noreply, commit_parking(state, records)}
+    {:noreply, commit_parking!(state, records)}
   end
 
   # A worker that crashed sent no result, so its turn ends here with the crash
@@ -1289,8 +1387,12 @@ defmodule Condukt.Session do
   # A drained session leaves its parked calls, and the sandbox processes
   # they follow, for the node that takes the session over.
   def terminate(reason, state) do
-    if reason != {:shutdown, :drain}, do: cancel_parked(state)
-    settle_inputs(state, :aborted)
+    if state.mcp_registry && state.mcp_registry.refresh, do: finish_mcp_refresh(state, {:error, :session_stopped})
+    handoff? = reason == {:shutdown, :drain} or match?({:journal_failed, _}, reason)
+    if !handoff?, do: cancel_parked(state)
+    # A taken submission is recoverable only once its run_start committed.
+    resumable? = handoff? and match?(%{started: true}, state.durable.current)
+    settle_inputs(state, :aborted, not resumable?)
     if state.mcp_registry, do: MCP.stop_all(state.mcp_registry)
     stop_subagent_supervisor(state.subagent_supervisor)
     Compaction.stop(state.compaction)
@@ -1304,16 +1406,98 @@ defmodule Condukt.Session do
     :ok
   end
 
+  defp mcp_refresh_busy?(state) do
+    state.turn.streaming or not is_nil(state.mcp_registry.refresh) or not is_nil(state.compaction.waiter) or
+      not is_nil(state.durable.interrupted) or Turn.input_waiting?(state.turn) or state.turn.reports != []
+  end
+
+  defp start_mcp_refresh(state, entry, from, timeout) do
+    timeout = min(timeout || 10_000, min(entry.server.init_timeout, 10_000))
+    ref = make_ref()
+
+    refresh = %{
+      ref: ref,
+      entry: entry,
+      from: from,
+      caller_monitor: Process.monitor(elem(from, 0)),
+      client_monitor: Process.monitor(entry.client),
+      timer: Process.send_after(self(), {:mcp_refresh_timeout, ref}, timeout),
+      deadline: System.monotonic_time(:millisecond) + timeout
+    }
+
+    # The existing client/transport processes own the asynchronous fetch. No
+    # network work or waiting for pages happens in the Session mailbox loop.
+    MCPClient.prepare_catalog(entry.client, ref, refresh.deadline, elem(from, 0))
+    %{state | mcp_registry: %{state.mcp_registry | refresh: refresh}}
+  end
+
+  defp publish_mcp_catalog(state, {:ok, generation, descriptors}) do
+    refresh = state.mcp_registry.refresh
+    entry = refresh.entry
+    registry = MCPRegistry.replace(state.mcp_registry, entry, generation, descriptors)
+    retained = state.tools -- entry.tools
+    replacement = Enum.find(registry.entries, &(&1.client == entry.client)).tools
+    names = Enum.map(replacement, &Tool.name/1)
+    retained_names = MapSet.new(retained, &Tool.name/1)
+
+    if length(Enum.uniq(names)) == length(names) and Enum.all?(names, &(not MapSet.member?(retained_names, &1))) do
+      case commit_mcp_catalog(entry.client, refresh.ref, refresh.deadline) do
+        {:ok, ^generation} = result ->
+          tools = (state.tools -- MCP.tools(state.mcp_registry)) ++ MCP.tools(registry)
+          view_change(state, {:tools, Enum.map(tools, &Tool.name/1)})
+          {result, %{state | mcp_registry: registry, tools: tools}}
+
+        {:error, _} = error ->
+          {error, state}
+      end
+    else
+      {{:error, :tool_name_collision}, state}
+    end
+  end
+
+  defp publish_mcp_catalog(state, {:error, _} = error), do: {error, state}
+
+  defp commit_mcp_catalog(client, ref, deadline) do
+    MCPClient.commit_catalog(client, ref, deadline)
+  catch
+    :exit, {:timeout, _} -> {:error, :refresh_timeout}
+    :exit, _ -> {:error, :client_stopped}
+  end
+
+  defp finish_mcp_refresh(state, result) do
+    refresh = state.mcp_registry.refresh
+    Process.cancel_timer(refresh.timer)
+    Process.demonitor(refresh.caller_monitor, [:flush])
+    Process.demonitor(refresh.client_monitor, [:flush])
+    MCPClient.discard_catalog(refresh.entry.client, refresh.ref)
+
+    # The Viewer remains asynchronous, but success must follow its tools
+    # change, just as abort replies follow their ordered View changes.
+    if match?({:ok, _}, result) and state.viewer,
+      do: GenServer.cast(state.viewer, {:reply, refresh.from, result}),
+      else: GenServer.reply(refresh.from, result)
+
+    %{state | mcp_registry: %{state.mcp_registry | refresh: nil}}
+  end
+
   # ============================================================================
   # Agent Loop Implementation
   # ============================================================================
 
-  defp do_run(%{runtime: {Native, _}} = state, prompt, opts) do
-    do_native_run(state, prompt, opts)
-  end
-
   defp do_run(state, prompt, opts) do
-    do_runtime_run(state, prompt, opts)
+    case Images.preflight(state.messages, state.llm.image_policy) do
+      :ok ->
+        {prompt, images} = Images.input(prompt, opts[:images] || [], state.llm.image_policy, state.messages)
+        opts = if state.llm.image_policy, do: Keyword.put(opts, :images, images), else: opts
+
+        case state.runtime do
+          {Native, _} -> do_native_run(state, prompt, opts)
+          _ -> do_runtime_run(state, prompt, opts)
+        end
+
+      {:error, reason} ->
+        {{:error, reason}, state.messages, state.assigns}
+    end
   end
 
   defp do_native_run(state, prompt, opts) do
@@ -1417,6 +1601,10 @@ defmodule Condukt.Session do
           end
       end
 
+    # Restoration applies to this round only. The session owns live parking;
+    # later model rounds must not skip calls using this worker's old snapshot.
+    state = %{state | turn: %{state.turn | parking: nil}}
+
     {state,
      plan.prefix ++
        Enum.map(plan.calls, fn {id, name, args} ->
@@ -1478,7 +1666,15 @@ defmodule Condukt.Session do
   end
 
   defp do_stream(%{runtime: {Native, _}} = state, prompt, opts, emit, abort_ref) do
-    do_native_stream(state, prompt, opts, emit, abort_ref)
+    case Images.preflight(state.messages, state.llm.image_policy) do
+      :ok ->
+        {prompt, images} = Images.input(prompt, opts[:images] || [], state.llm.image_policy, state.messages)
+        do_native_stream(state, prompt, Keyword.put(opts, :images, images), emit, abort_ref)
+
+      {:error, reason} ->
+        emit.({:error, reason})
+        {:error, reason, state.messages}
+    end
   end
 
   defp do_stream(state, _prompt, _opts, emit, _abort_ref) do
@@ -1691,28 +1887,41 @@ defmodule Condukt.Session do
       {:give_up, durable, messages, reason} ->
         previous = state.messages
         settle_input(state, input, {:error, reason})
-        state = persist_run(%{state | durable: durable, messages: messages}, {:error, reason})
+        state = %{state | durable: durable, messages: messages} |> put_parking(durable.parking) |> end_parking()
+        state = persist_run(state, {:error, reason})
         state |> view_history_changed(previous) |> answer(recipient, {:error, reason})
 
       {:ok, durable, plan, records} ->
-        # Without the resume record the restart would go uncounted, so a run
-        # that keeps crashing could never reach the limit. It stays interrupted.
-        case Durable.append(state.session_store, session_store_opts(state), records) do
+        case Images.preflight(plan.messages, state.llm.image_policy) do
           :ok ->
-            state = sync_queue(state)
-            view_change(state, {:run_started, Enum.at(plan.messages, plan.prompt_index)})
-            # What the interrupted run stored is history from here on, so a
-            # resumed run that is aborted, like one that is abandoned, keeps it.
-            turn = %{Turn.start(state.turn, recipient, plan.prompt_index) | input: input}
-            state = %{state | durable: durable, turn: turn, messages: Durable.close(plan.messages)}
-            start_resume_worker(state, recipient, opts, plan)
+            persist_resume(state, recipient, opts, input, durable, plan, records)
 
-          # The run stays interrupted, and a later resume settles its own
-          # input. A redelivered one is answered now, as its caller would be.
           {:error, reason} ->
             settle_input(state, opts[:input], {:error, reason})
             answer(state, recipient, {:error, reason})
         end
+    end
+  end
+
+  defp persist_resume(state, recipient, opts, input, durable, plan, records) do
+    # Without the resume record the restart would go uncounted, so a run
+    # that keeps crashing could never reach the limit. It stays interrupted.
+    case Durable.append(state.session_store, session_store_opts(state), records) do
+      :ok ->
+        state = sync_queue(state)
+        view_change(state, {:run_started, Enum.at(plan.messages, plan.prompt_index)})
+        # What the interrupted run stored is history from here on, so a
+        # resumed run that is aborted, like one that is abandoned, keeps it.
+        turn = %{Turn.start(state.turn, recipient, plan.prompt_index) | input: input}
+        state = %{state | durable: durable, turn: turn, messages: Durable.close(plan.messages)}
+        state = apply_parking(put_parking(state, plan.parking), [])
+        start_resume_worker(state, recipient, opts, plan)
+
+      # The run stays interrupted, and a later resume settles its own
+      # input. A redelivered one is answered now, as its caller would be.
+      {:error, reason} ->
+        settle_input(state, opts[:input], {:error, reason})
+        answer(state, recipient, {:error, reason})
     end
   end
 
@@ -1755,8 +1964,12 @@ defmodule Condukt.Session do
     state = release_compaction_waiter(state, error)
     input = state.turn.input
     state = answer(state, state.turn.recipient, error)
-    cancel_parked(state)
-    state = state |> view_run_finished(run_error(error)) |> finish_turn()
+    if !Durable.journaling?(state.durable), do: cancel_parked(state)
+    if parking(state).timer, do: Process.cancel_timer(parking(state).timer)
+    # A crashed worker leaves a resumable run, not a durable end_turn.
+    state = view_run_finished(state, run_error(error))
+    Sandbox.Lease.idle(state.sandbox)
+    state = %{state | turn: Turn.finish(state.turn)}
     previous = state.messages
 
     state =
@@ -1764,6 +1977,7 @@ defmodule Condukt.Session do
         reload_interrupted(state, input, error)
       else
         settle_input(state, input, error)
+        state = end_parking(state)
         if state.durable.current, do: persist_run(state, error), else: state
       end
 
@@ -1787,7 +2001,8 @@ defmodule Condukt.Session do
         if not match?(%{run_id: id} when id == state.durable.current.run_id, reloaded.interrupted),
           do: settle_input(state, input, error)
 
-        %{state | durable: %{reloaded | restart_limit: state.durable.restart_limit}, messages: messages}
+        state = %{state | durable: %{reloaded | restart_limit: state.durable.restart_limit}, messages: messages}
+        put_parking(state, reloaded.parking)
 
       {:error, reason} ->
         Logger.warning("failed to read the journal of a run whose worker exited: #{inspect(reason)}")
@@ -1987,7 +2202,8 @@ defmodule Condukt.Session do
   defp run_batches(_state, [], results, _emit), do: {:ok, results}
 
   defp run_batches(state, [batch | batches], results, emit) do
-    results = Map.merge(results, run_tool_calls(state, batch, %{}, emit))
+    fresh = Enum.reject(batch, fn {{id, _name, _args}, _index} -> Map.has_key?(parking(state).waits, id) end)
+    results = Map.merge(results, run_tool_calls(state, fresh, %{}, emit))
 
     with {:ok, results} <- await_tool_round(state, batch, results, emit) do
       run_batches(state, batches, results, emit)
@@ -2048,12 +2264,15 @@ defmodule Condukt.Session do
             {:error, reason} -> {Message.tool_result(id, {:error, not_recorded(name, reason)}), %{}}
           end
 
-        if not match?({:parked, _id}, outcome) do
-          journal_tool_result(state, outcome)
-          woken_call_done(state, resumes, id)
-        end
+        case outcome do
+          {:parked, _id} ->
+            outcome
 
-        outcome
+          {message, assigns} ->
+            prepared = {prepare_tool_image(message, state), assigns}
+            journal_tool_result(state, prepared, resumes)
+            prepared
+        end
       end,
       ordered: true,
       max_concurrency: tool_concurrency(state, calls),
@@ -2067,12 +2286,23 @@ defmodule Condukt.Session do
         []
 
       {task_result, {{id, _name, _args}, index}} ->
-        if match?({:exit, _reason}, task_result), do: woken_call_done(state, resumes, id)
         {result, _assigns} = outcome = task_result_to_tool_result(task_result, id, state)
+
+        if match?({:exit, _reason}, task_result), do: journal_tool_result(state, outcome, resumes)
+
         emit.({:tool_result, result.tool_call_id, Message.tool_result_content(result)})
         [{index, outcome}]
     end)
     |> Map.new()
+  end
+
+  defp prepare_tool_image(message, %{llm: %{image_policy: nil}}), do: message
+
+  defp prepare_tool_image(message, state) do
+    content =
+      message.content |> Images.tool_result(state.llm.image_policy) |> then(&Secrets.redact_result(state.secrets, &1))
+
+    %{message | content: content}
   end
 
   # A woken call with a result is no longer one an abort cancels. Sent as soon
@@ -2100,12 +2330,19 @@ defmodule Condukt.Session do
     journal(state, [{:tool_intent, %{call_id: id, replay_safe: tool_spec != nil and Tool.replay_safe?(tool_spec)}}])
   end
 
-  defp admit_tool_call(_state, _id, _tool_spec, _resume), do: :ok
+  defp admit_tool_call(state, id, tool_spec, _resume) do
+    journal(state, [
+      {:tool_intent, %{call_id: id, replay_safe: tool_spec != nil and Tool.replay_safe?(tool_spec), phase: :wake}}
+    ])
+  end
 
   # Stored as soon as the call finishes, not when the round does, so a crash
   # while a slower call runs keeps this one's result. A result that fails to
   # store reads as interrupted on resume, which is the safe direction.
-  defp journal_tool_result(state, {result, _assigns}), do: journal(state, [{:tool_result, result}])
+  defp journal_tool_result(state, {result, _assigns}, resumes) do
+    if journal(state, [{:tool_result, result}]) == :ok,
+      do: woken_call_done(state, resumes, result.tool_call_id)
+  end
 
   defp not_recorded(name, reason) do
     "#{name} was not run: the session could not record the call before running it (#{inspect(reason)})."
@@ -2418,6 +2655,7 @@ defmodule Condukt.Session do
       api_key: state.llm.api_key,
       base_url: state.llm.base_url,
       llm_request_options: state.llm.request_options,
+      image_policy: state.llm.image_policy,
       trace_context: TraceContext.current(),
       assigns: state.assigns
     }
@@ -2581,7 +2819,7 @@ defmodule Condukt.Session do
       Logger.info("session #{state.id} has an interrupted run; Condukt.Session.resume/2 continues it")
     end
 
-    %{state | durable: durable, messages: messages}
+    put_parking(%{state | durable: durable, messages: messages}, durable.parking)
   end
 
   defp journaled?(state), do: state.durable.enabled and match?({Native, _}, state.runtime)
@@ -2594,7 +2832,8 @@ defmodule Condukt.Session do
         previous = state.messages
         {durable, messages, outcome} = Durable.abandon(state.durable)
         settle_input(state, state.durable.interrupted.input, outcome)
-        state = persist_run(%{state | durable: durable, messages: messages}, outcome)
+        state = %{state | durable: durable, messages: messages} |> put_parking(durable.parking) |> end_parking()
+        state = persist_run(state, outcome)
         view_history_changed(state, previous)
       else
         state
@@ -2762,7 +3001,7 @@ defmodule Condukt.Session do
         system_prompt: state.configured_system_prompt,
         created_at: state.created_at
       })
-      |> Snapshot.put_runs(state.durable.last_run_id, state.durable.requests)
+      |> Snapshot.put_runs(state.durable.last_run_id, state.durable.requests, parking(state).settled)
 
     case SessionStore.save(state.session_store, snapshot, session_store_opts(state)) do
       :ok ->
@@ -2845,19 +3084,21 @@ defmodule Condukt.Session do
   end
 
   defp llm_attempts(state, messages, turn, streaming?, emitted?, call) do
-    context = Translate.context(messages, outbound_redactor(state), state.system_prompt)
+    with :ok <- Images.preflight(messages, state.llm.image_policy) do
+      context = Translate.context(messages, outbound_redactor(state), state.system_prompt)
 
-    attempt = fn ->
-      :ok = sync(state)
-      call.(context)
+      attempt = fn ->
+        :ok = sync(state)
+        call.(context)
+      end
+
+      Telemetry.span(
+        :llm_turn,
+        llm_turn_metadata(state, messages, turn, streaming?),
+        fn -> Retry.with_retry(state.llm.retry, emitted?, attempt) end,
+        &llm_turn_stop_metadata/1
+      )
     end
-
-    Telemetry.span(
-      :llm_turn,
-      llm_turn_metadata(state, messages, turn, streaming?),
-      fn -> Retry.with_retry(state.llm.retry, emitted?, attempt) end,
-      &llm_turn_stop_metadata/1
-    )
   end
 
   defp record_compaction_usage(%{compaction: %{policy: nil}}, _response, _messages), do: :ok
@@ -2943,7 +3184,18 @@ defmodule Condukt.Session do
     %{state | compaction: %{state.compaction | waiter: nil}}
   end
 
+  # Commit the terminal outcome before cancelling effects or telling callers
+  # they were aborted. On failure the session stops with its waits resumable.
+  defp commit_abort!(state) do
+    case append_to_journal(state, [{:parking, :end_turn}, {:run_end, {:error, :aborted}}]) do
+      :ok -> :ok
+      {:error, reason} -> exit(reason)
+    end
+  end
+
   defp abort_turn(state) do
+    commit_abort!(state)
+    state = if state.mcp_registry.refresh, do: finish_mcp_refresh(state, {:error, :aborted}), else: state
     state = release_compaction_waiter(state, {:error, :aborted})
     # The worker does not trap exits, so it is gone when this returns. Its tool
     # calls are linked to it and go down with it, and so does what they own,
@@ -2964,7 +3216,7 @@ defmodule Condukt.Session do
       end
 
     cancel_parked(state)
-    settle_inputs(state, :aborted)
+    settle_inputs(state, :aborted, true)
 
     # Pending callers never started, so only they hear, not the notifier.
     Enum.each(state.turn.pending, fn
@@ -2978,7 +3230,7 @@ defmodule Condukt.Session do
 
     state = if state.turn.streaming, do: view_run_finished(state, :aborted), else: state
     Sandbox.Lease.idle(state.sandbox)
-    state = end_parking(state)
+    state = if state.turn.parking, do: apply_parking(state, [:end_turn]), else: state
     state = %{state | turn: Turn.abort(state.turn)}
     if state.durable.current, do: persist_run(state, {:error, :aborted}), else: state
   end
@@ -2991,7 +3243,7 @@ defmodule Condukt.Session do
   defp maybe_start_queued_turn(state), do: state |> start_queued_turn() |> sync_queue()
 
   defp start_queued_turn(%{runtime: {Native, _}} = state)
-       when not state.turn.streaming and is_nil(state.compaction.waiter) do
+       when not state.turn.streaming and is_nil(state.compaction.waiter) and is_nil(state.mcp_registry.refresh) do
     case Turn.next_input(state.turn) do
       {nil, _turn} ->
         state
@@ -3050,7 +3302,7 @@ defmodule Condukt.Session do
     end
   end
 
-  # Settles the input the running turn started from, and with `settle_inputs/2`
+  # Settles the input the running turn started from, and with `settle_inputs/3`
   # the queued ones an abort withdraws. Telling the sender calls another
   # session, possibly on another node, so it runs in its own process.
   defp settle_input(_state, nil, _outcome), do: :ok
@@ -3066,8 +3318,8 @@ defmodule Condukt.Session do
   defp settled({:error, :aborted}), do: :aborted
   defp settled(result), do: result
 
-  defp settle_inputs(state, outcome) do
-    if state.turn.streaming, do: settle_input(state, state.turn.input, outcome)
+  defp settle_inputs(state, outcome, current?) do
+    if current? and state.turn.streaming, do: settle_input(state, state.turn.input, outcome)
     Enum.each(state.turn.inputs, fn {input, _message} -> settle_input(state, input, outcome) end)
   end
 
@@ -3174,6 +3426,28 @@ defmodule Condukt.Session do
   # The one place a turn's parking changes. A durable journal stores `records`
   # here before they apply, as `Condukt.Session.Parking` describes.
   defp commit_parking(state, records) do
+    with :ok <- append_to_journal(state, Enum.map(records, &{:parking, &1})) do
+      {:ok, apply_parking(state, records)}
+    end
+  end
+
+  defp parking_reply(state, records) do
+    case commit_parking(state, records) do
+      {:ok, state} -> {:reply, :ok, state}
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
+  end
+
+  # A deadline or turn-end cannot be acknowledged as committed on failure.
+  # Stop rather than let the live worker diverge from recovery's record.
+  defp commit_parking!(state, records) do
+    case commit_parking(state, records) do
+      {:ok, state} -> state
+      {:error, reason} -> exit(reason)
+    end
+  end
+
+  defp apply_parking(state, records) do
     parking = Enum.reduce(records, parking(state), &Parking.apply_record(&2, &1))
     if parking.timer, do: Process.cancel_timer(parking.timer)
 
@@ -3211,7 +3485,7 @@ defmodule Condukt.Session do
   # Ends the turn's parking: its waits and early signals go, and every key it
   # used stays closed for later turns.
   defp end_parking(%{turn: %{parking: nil}} = state), do: state
-  defp end_parking(state), do: commit_parking(state, [:end_turn])
+  defp end_parking(state), do: commit_parking!(state, [:end_turn])
 
   defp finish_turn(state) do
     Sandbox.Lease.idle(state.sandbox)

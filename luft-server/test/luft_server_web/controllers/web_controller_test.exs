@@ -6,7 +6,13 @@ defmodule LuftServerWeb.WebControllerTest do
   @files %{
     "index.html" => "<!doctype html><title>Luft</title>",
     "assets/main-abc123.js" => "console.log(1)",
-    "assets/main-abc123.js.gz" => :zlib.gzip("console.log(1)")
+    "assets/main-abc123.js.gz" => :zlib.gzip("console.log(1)"),
+    "brand/index.html" => "<!doctype html><title>Not public</title>",
+    "brand/other.png" => "not an allowed brand image",
+    "app/index.html" => "<!doctype html><title>Luft web edge</title>",
+    "app/luft_gpui_web_bg.wasm" => <<0, ?a, ?s, ?m>>,
+    "app/luft_gpui_web_bg.wasm.gz" => :zlib.gzip(<<0, ?a, ?s, ?m>>),
+    "app/other.js" => "console.log(2)"
   }
 
   # A local build may already be in priv/static: restore it afterwards.
@@ -28,8 +34,42 @@ defmodule LuftServerWeb.WebControllerTest do
     end)
   end
 
-  test "root and client-side routes are JSON 404s even with a built HTML shell", %{conn: conn} do
-    for path <- ["/", "/index.html", "/organizations/tuist"] do
+  test "the root is the homepage, never a built shell, under a script-free policy", %{conn: conn} do
+    conn = conn |> put_req_header("accept", "text/html") |> get("/")
+    page = html_response(conn, 200)
+    assert page =~ "A new way to work"
+    assert page =~ "shared workspace"
+    assert page =~ "Tuist’s</a> take on how efficient organizations"
+    refute page =~ "From the people behind"
+    refute page =~ "<script"
+
+    [policy] = get_resp_header(conn, "content-security-policy")
+    [_, style] = Regex.run(~r/<style>(.*?)<\/style>/s, page)
+    hash = :sha256 |> :crypto.hash(style) |> Base.encode64()
+    assert policy =~ "style-src 'sha256-#{hash}'"
+    assert policy =~ "font-src 'self'"
+    assert policy =~ "img-src 'self'"
+    refute policy =~ "script-src"
+    refute policy =~ "unsafe-inline"
+  end
+
+  test "brand images are served without exposing other static files", %{conn: conn} do
+    for name <-
+          ~w(wind-wave.png wind-wave.webp favicon.png birth-of-venus.webp venus-landscape.webp venus-wind.webp venus-figure.webp venus-shore.webp) do
+      conn = get(conn, "/brand/#{name}")
+      assert response(conn, 200) != ""
+      assert ["image/" <> _] = get_resp_header(conn, "content-type")
+    end
+
+    for path <- ["/brand/index.html", "/brand/other.png"] do
+      assert json_response(get(conn, path), 404) == %{"error" => "not_found"}
+    end
+
+    assert response(get(conn, "/brand/Caveat.ttf"), 200) != ""
+  end
+
+  test "client-side routes are JSON 404s even with a built HTML shell", %{conn: conn} do
+    for path <- ["/index.html", "/organizations/tuist"] do
       conn = conn |> put_req_header("accept", "text/html") |> get(path)
       assert json_response(conn, 404) == %{"error" => "not_found"}
       refute response(conn, 404) =~ "<title>Luft</title>"
@@ -56,6 +96,36 @@ defmodule LuftServerWeb.WebControllerTest do
           "/node_modules/.vite/deps/example.js"
         ] do
       assert json_response(get(conn, path), 404) == %{"error" => "not_found"}
+    end
+  end
+
+  test "/app serves the web edge's page under its own policy; other paths stay headless", %{
+    conn: conn
+  } do
+    assert redirected_to(get(conn, "/app?from=link"), 302) == "/app/?from=link"
+
+    for path <- ["/app/", "/app/threads/123"] do
+      conn = get(conn, path)
+      assert html_response(conn, 200) =~ "<title>Luft web edge</title>"
+      assert get_resp_header(conn, "cache-control") == ["no-cache"]
+      [policy] = get_resp_header(conn, "content-security-policy")
+      assert policy =~ "script-src 'self' 'wasm-unsafe-eval'"
+      assert policy =~ "frame-ancestors 'none'"
+    end
+
+    assert get_resp_header(get(conn, "/organizations/tuist"), "content-security-policy") == [
+             "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+           ]
+  end
+
+  test "only the web edge's own files are served under /app", %{conn: conn} do
+    conn = conn |> put_req_header("accept-encoding", "gzip") |> get("/app/luft_gpui_web_bg.wasm")
+    assert response(conn, 200) == :zlib.gzip(<<0, ?a, ?s, ?m>>)
+    assert get_resp_header(conn, "content-encoding") == ["gzip"]
+    assert [<<"application/wasm", _::binary>>] = get_resp_header(conn, "content-type")
+
+    for path <- ["/app/other.js", "/app/missing.wasm", "/app/index.html", "/app/threads/a.js"] do
+      assert json_response(get(build_conn(), path), 404) == %{"error" => "not_found"}
     end
   end
 end

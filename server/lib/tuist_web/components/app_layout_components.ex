@@ -422,6 +422,18 @@ defmodule TuistWeb.AppLayoutComponents do
           }
         />
         <.sidebar_item
+          :if={TuistWeb.TestSelectionsLive.enabled?(@selected_account, @selected_project)}
+          label={dgettext("dashboard", "Test Selection")}
+          icon="filter"
+          navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-selection"}
+          selected={
+            String.starts_with?(
+              @current_path,
+              ~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-selection"
+            )
+          }
+        />
+        <.sidebar_item
           label={dgettext("dashboard", "Flaky Tests")}
           icon="progress_x"
           navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/tests/flaky-tests"}
@@ -547,8 +559,9 @@ defmodule TuistWeb.AppLayoutComponents do
               navigate={child.path}
               selected={
                 cond do
-                  item.id == "sidebar-sandboxes" ->
-                    String.starts_with?(@current_path, item.path <> "/")
+                  item.id == "sidebar-sandboxes" and child.path == item.path <> "/instances" ->
+                    String.starts_with?(@current_path, item.path <> "/") and
+                      not String.starts_with?(@current_path, item.path <> "/prebuilds")
 
                   item.id == "sidebar-pulse" ->
                     @current_path == child.path or
@@ -588,8 +601,8 @@ defmodule TuistWeb.AppLayoutComponents do
       <% tokens_path = ~p"/#{@selected_account.name}/settings/tokens" %>
       <% integrations_path = ~p"/#{@selected_account.name}/settings/integrations" %>
       <% authentication_path = ~p"/#{@selected_account.name}/settings/authentication" %>
-      <% ai_path = ~p"/#{@selected_account.name}/settings/ai" %>
-      <% organization_ai? = not is_nil(@selected_account.organization_id) %>
+      <% sandboxes_path = ~p"/#{@selected_account.name}/settings/sandboxes" %>
+      <% ai_path = ~p"/#{@selected_account.name}/settings/ai/routing" %>
       <.tab_menu_horizontal_item
         label={dgettext("dashboard", "General")}
         selected={@current_path == general_path}
@@ -614,20 +627,20 @@ defmodule TuistWeb.AppLayoutComponents do
         navigate={authentication_path}
       />
       <.tab_menu_horizontal_item
+        :if={TuistWeb.SandboxSettingsLive.available?(@current_user, @selected_account)}
+        label={dgettext("dashboard", "Sandboxes")}
+        selected={String.starts_with?(@current_path, sandboxes_path)}
+        navigate={sandboxes_path}
+      />
+      <.tab_menu_horizontal_item
         :if={
-          if organization_ai?,
-            do:
-              Authorization.authorize(:account_update, @current_user, @selected_account) == :ok and
-                FeatureFlags.organization_luft_enabled?(@selected_account),
-            else:
-              @selected_account.user_id == @current_user.id and
-                FeatureFlags.luft_enabled?(@current_user)
+          not is_nil(@selected_account.organization_id) and
+            Authorization.authorize(:account_update, @current_user, @selected_account) == :ok and
+            FeatureFlags.organization_luft_enabled?(@selected_account)
         }
         label={dgettext("dashboard", "AI")}
         selected={String.starts_with?(@current_path, ai_path)}
-        navigate={
-          if organization_ai?, do: ~p"/#{@selected_account.name}/settings/ai/routing", else: ai_path
-        }
+        navigate={ai_path}
       />
     </.tab_menu_horizontal>
     """
@@ -815,7 +828,7 @@ defmodule TuistWeb.AppLayoutComponents do
           <% end %>
         </div>
       </div>
-      <.line_divider />
+      <.content_divider />
       <div data-part="second-row">
         <.headerbar_breadcrumbs breadcrumbs={@breadcrumbs} id="mobile-headerbar-breadcrumbs" />
       </div>

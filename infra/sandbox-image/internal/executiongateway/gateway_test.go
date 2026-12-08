@@ -203,6 +203,38 @@ func TestDisabledCapabilityAndBoundedResponse(t *testing.T) {
 	}
 }
 
+func TestRequestsPastTheStreamLimitWaitForASlot(t *testing.T) {
+	g := New("https://control.example")
+	_, caps := gatewayWith(t, g, func(*http.Request) (*http.Response, error) { return response(200, `{}`), nil })
+	for range maxStreams {
+		g.slots <- struct{}{}
+	}
+	ctx, cancel := context.WithTimeout(authenticated(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := caps.GetCapabilities(ctx, &re.GetCapabilitiesRequest{InstanceName: "app"}); status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("full gateway: %v, want the request to wait until its deadline", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := caps.GetCapabilities(authenticated(), &re.GetCapabilitiesRequest{InstanceName: "app"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("answered before a slot was free: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	<-g.slots
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("after a slot was freed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting after a slot was freed")
+	}
+}
+
 func TestExecuteForwardsBazelRequestMetadata(t *testing.T) {
 	bodies := make(chan map[string]any, 2)
 	client, _ := gateway(t, func(r *http.Request) (*http.Response, error) {
@@ -437,8 +469,10 @@ type blobStore struct {
 	// fail answers every read with an error, unavailable its first reads.
 	fail        bool
 	unavailable int32
-	reads       atomic.Int32
-	treeCalls   atomic.Int32
+	// delay holds every read back, until the caller gives up.
+	delay     time.Duration
+	reads     atomic.Int32
+	treeCalls atomic.Int32
 }
 
 func (b *blobStore) GetTree(r *re.GetTreeRequest, s grpc.ServerStreamingServer[re.GetTreeResponse]) error {
@@ -480,6 +514,11 @@ func (b *blobStore) message(m proto.Message) *re.Digest {
 func (b *blobStore) BatchReadBlobs(ctx context.Context, r *re.BatchReadBlobsRequest) (*re.BatchReadBlobsResponse, error) {
 	if b.reads.Add(1) <= b.unavailable {
 		return nil, status.Error(codes.Unavailable, "cache busy")
+	}
+	select {
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
+	case <-time.After(b.delay):
 	}
 	if b.fail {
 		return nil, status.Error(codes.Internal, "cache failure")

@@ -28,23 +28,36 @@ type checkoutGrant struct {
 // decides the repository from the executed job; the guest only asks. It returns
 // a nil response while the server is still waiting for GitHub's execution binding
 // and the Pod's wait for it (`cachevolumes.ExecutionWaits`) has not ended.
-func (c *CustomVolumes) checkout(ctx context.Context, pod *corev1.Pod, uid int, asked time.Time) map[string]any {
+//
+// A macOS 27 guest asks for a block checkout: an ASIF clone Tart hot-plugs as a
+// USB disk, from the lineage's ASIF master, since it loses writes to an image
+// on its share and a Tahoe guest loses them to an ASIF one there.
+func (c *CustomVolumes) checkout(ctx context.Context, pod *corev1.Pod, uid int, block bool, asked time.Time) map[string]any {
 	// Without working git the host builds nothing, so the guest should not export.
-	if !c.Checkouts.Ready() {
+	if !c.Checkouts.Ready() || (block && (c.Disks == nil || c.Checkouts.Disks == nil)) {
 		return map[string]any{"error": "unavailable", "reason": "denied"}
 	}
+	body := map[string]any{"pod_name": pod.Name, "pod_uid": string(pod.UID), "node_name": c.Node, "architecture": "arm64", "uid": uid}
+	if block {
+		body["format"] = cachevolumes.FormatASIF
+	}
 	var grant checkoutGrant
-	status, err := c.request(ctx, "checkout", map[string]any{"pod_name": pod.Name, "pod_uid": string(pod.UID), "node_name": c.Node, "architecture": "arm64", "uid": uid}, &grant)
+	status, err := c.request(ctx, "checkout", body, &grant)
 	if status == http.StatusTooEarly && ctx.Err() == nil && time.Now().Before(c.executionWaits.Deadline(string(pod.UID), asked)) {
 		return nil
 	}
 	if err != nil {
 		return map[string]any{"error": "unavailable", "reason": "denied"}
 	}
+	// A server that ignored the format would grant the other format's lineage.
+	if block != (grant.Format == cachevolumes.FormatASIF) {
+		c.endUse(ctx, grant.ID)
+		return map[string]any{"error": "unavailable", "reason": "denied"}
+	}
 	task := cachevolumes.CheckoutTask{
 		Scope: grant.Scope, Generation: grant.Generation, CloneURL: grant.CloneURL, DefaultBranch: grant.DefaultBranch,
 		Commit: grant.Commit, DefaultBranchJob: grant.DefaultBranchJob, MayStartMaster: grant.MayStartMaster, Use: grant.ID, VolumeKey: grant.VolumeKey, UID: grant.UID,
-		BaseGeneration: grant.BaseGeneration, ImageDigest: grant.ImageDigest, ContentDigest: grant.ContentDigest,
+		BaseGeneration: grant.BaseGeneration, ImageDigest: grant.ImageDigest, ContentDigest: grant.ContentDigest, Format: grant.Format,
 	}
 	// The job's branch is a clone of this host's master; the HEAD only restores it.
 	identity := grant.Identity
@@ -75,7 +88,12 @@ func (c *CustomVolumes) checkout(ctx context.Context, pod *corev1.Pod, uid int, 
 	case err != nil:
 		return map[string]any{"error": "unavailable", "reason": "error"}
 	}
-	return map[string]any{"id": grant.ID, "directory": grant.Scope, "warm": warm}
+	response := map[string]any{"id": grant.ID, "directory": grant.Scope, "warm": warm}
+	if block {
+		// The guest finds the hot-plugged disk by its volume's name.
+		response["volume"] = cachevolumes.CheckoutDiskVolumeName
+	}
+	return response
 }
 
 // endUse reports a use that never got a branch as deleted, as reconcile does for

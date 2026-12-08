@@ -254,11 +254,15 @@ extension AsyncThrowingStream where Element == ProcessEvent {
         including: Set<ProcessEvent.Pipeline> = [.standardError, .standardOutput],
         encoding: String.Encoding = .utf8
     ) async throws -> String {
-        try await reduce(into: "") { output, event in
-            if including.contains(event.pipeline) {
-                output.append(event.string(encoding: encoding) ?? "")
+        // Decoded once at the end: a pipe chunk can end in the middle of a multi-byte character, and decoding chunks one by
+        // one dropped every chunk that did.
+        let bytes = try await reduce(into: [UInt8]()) { bytes, event in
+            guard including.contains(event.pipeline) else { return }
+            switch event {
+            case let .standardOutput(chunk), let .standardError(chunk): bytes += chunk
             }
         }
+        return String(data: Data(bytes), encoding: encoding) ?? ""
     }
 
     public func pipedStream() -> AsyncThrowingStream<Element, Error> {
@@ -266,15 +270,9 @@ extension AsyncThrowingStream where Element == ProcessEvent {
             Task {
                 do {
                     for try await event in self {
-                        switch event.pipeline {
-                        case .standardOutput:
-                            if let output = event.string(encoding: .utf8) {
-                                FileHandle.standardOutput.write(Data(output.utf8))
-                            }
-                        case .standardError:
-                            if let errorOutput = event.string(encoding: .utf8) {
-                                FileHandle.standardError.write(Data(errorOutput.utf8))
-                            }
+                        switch event {
+                        case let .standardOutput(bytes): FileHandle.standardOutput.write(Data(bytes))
+                        case let .standardError(bytes): FileHandle.standardError.write(Data(bytes))
                         }
                         continuation.yield(event)
                     }

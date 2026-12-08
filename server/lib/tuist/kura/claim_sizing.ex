@@ -9,7 +9,9 @@ defmodule Tuist.Kura.ClaimSizing do
   the ring cycled in place of elapsed time. The step a reading may take scales
   with the confirmation behind it. A step clamped below its own projection lets
   the next one confirm on a single day of the resized ring that cycled at least
-  a ring, within each rung's own window of the resize.
+  a ring, within each rung's own window of the resize. Below the fast-growth
+  size no step bound applies short of that size, so a small claim reaches it in
+  one rebuild.
 
   Shrinking has two signals. A ring that never evicts produces no shed age at
   all, so it shrinks on occupancy: every day of a month either stayed under
@@ -62,7 +64,8 @@ defmodule Tuist.Kura.ClaimSizing do
     # unread through that much writing, not time since it was last used.
     retention_floor_days: 1.5,
     ceiling: %{air: "64Gi", pro: "256Gi", enterprise: "256Gi"},
-    # Ordered shortest window first; the first rung a reading satisfies wins.
+    # Ordered shortest window first, but for the last rung; the first rung a
+    # reading satisfies wins.
     # The absolute arm does not move when the floor is recalibrated, and the
     # middle tier sits at 0.68 of the 1.5-day floor (24.5 hours) so a sub-day
     # reading still confirms within five days, before the one-day retention
@@ -77,7 +80,12 @@ defmodule Tuist.Kura.ClaimSizing do
       %{shed_age_under: {:floor_fraction, 0.1}, window_days: 2},
       %{shed_age_under: {:floor_fraction, 0.68}, window_days: 2, min_ring_turnover: 2.0},
       %{shed_age_under: {:floor_fraction, 0.68}, window_days: 5},
-      %{shed_age_under: {:floor_fraction, 1.0}, window_days: 14}
+      %{shed_age_under: {:floor_fraction, 1.0}, window_days: 14},
+      # The last resort for a sub-day reading the ladder cannot confirm across
+      # days, as when the days around it sit next to an idle weekend: two rings
+      # in one day are the same volume the two-day rung asks for. It comes last
+      # so a reading any longer window confirms keeps that window's larger step.
+      %{shed_age_under: {:floor_fraction, 0.68}, window_days: 1, min_ring_turnover: 2.0}
     ],
     grow_headroom_factor: 1.25,
     shrink_window_days: 30,
@@ -96,7 +104,11 @@ defmodule Tuist.Kura.ClaimSizing do
     retention_correction_max_reduction_percent: 25,
     retention_correction_min_reduction_percent: 10,
     max_step_factor: 2.0,
-    max_confirmed_step_factor: 4.0
+    max_confirmed_step_factor: 4.0,
+    # Up to this size a growth step lands on its projection instead of the step
+    # factor: a starting claim one warm overruns otherwise climbs it one rebuild
+    # per doubling, each rebuild emptying the cache it is growing.
+    fast_growth_until: "64Gi"
   }
 
   def default_policy, do: @default_policy
@@ -144,8 +156,13 @@ defmodule Tuist.Kura.ClaimSizing do
     * `:capped_resize_from` - the claim the last applied resize grew from when
       that growth was capped (see `capped_growth?/2`), or `nil`
     * `:today` - the evaluation date
+    * `:ceiling` - optional, the claim staff let this account grow to in
+      place of its plan's ceiling (`Tuist.Kura.ClaimCeiling`)
 
-  Returns `{:grow | :shrink, recommended_claim_size, evidence}` or `:none`.
+  Returns `{:grow | :shrink, recommended_claim_size, evidence}` or `:none`, or
+  `{:clamped, wanted_claim_size, evidence}` when a region needs to grow but
+  the claim already sits at the plan's ceiling, so no change can be
+  recommended.
   Claims are account-scoped while telemetry is per region, so regions are
   evaluated independently and merged conservatively: any growing region grows
   the account to the largest target, and shrinking needs every region with
@@ -246,7 +263,7 @@ defmodule Tuist.Kura.ClaimSizing do
   end
 
   defp grow_verdict(by_date, floor_seconds, claim_bytes, context, policy) do
-    idle_dates = idle_dates(by_date, policy)
+    idle_dates = idle_dates(by_date, context.today, policy)
 
     rung_verdict(policy.grow_windows, by_date, idle_dates, floor_seconds, claim_bytes, context, policy) ||
       capped_resize_verdict(by_date, idle_dates, floor_seconds, claim_bytes, context, policy)
@@ -446,7 +463,7 @@ defmodule Tuist.Kura.ClaimSizing do
 
   defp retention_correction_verdict(by_date, floor_seconds, claim_bytes, context, policy) do
     threshold_seconds = round(floor_seconds * policy.retention_correction_floor_multiple)
-    idle_dates = idle_dates(by_date, policy)
+    idle_dates = idle_dates(by_date, context.today, policy)
     adjusted = Map.new(by_date, fn {date, row} -> {date, discount_idle_time(row, idle_dates)} end)
 
     standing = fn row ->
@@ -580,9 +597,12 @@ defmodule Tuist.Kura.ClaimSizing do
   # already holds the retention floor sheds about one ring per floor on an
   # ordinary day, so without that anchor every day of a right-sized ring would
   # read as idle instead of saying the claim fits. A ring under the shrink
-  # line that evicted nothing is the claim fitting.
-  defp idle_dates(by_date, policy) do
-    blank_dates = for {date, rollup} <- by_date, blank_day?(rollup, policy), into: MapSet.new(), do: date
+  # line that evicted nothing is the claim fitting. Today's live row is never
+  # blank: just after midnight it has written nothing yet, and reading that as
+  # idle would pass over yesterday's quiet day as a weekend's edge.
+  defp idle_dates(by_date, today, policy) do
+    blank_dates =
+      for {date, rollup} <- by_date, date != today, blank_day?(rollup, policy), into: MapSet.new(), do: date
 
     for {date, rollup} <- by_date,
         quiet_day?(rollup, policy),
@@ -658,7 +678,7 @@ defmodule Tuist.Kura.ClaimSizing do
 
     claim_bytes
     |> projected_bytes(floor_seconds, span_seconds, policy)
-    |> min(claim_bytes * max_step_factor(rung, policy))
+    |> min(max(claim_bytes * max_step_factor(rung, policy), quantity_bytes(policy.fast_growth_until)))
     |> max(claim_bytes)
     |> round()
   end
@@ -674,7 +694,8 @@ defmodule Tuist.Kura.ClaimSizing do
   # doubling, a tier proven across days buys the projection's own answer. It
   # binds only under 22.5 hours of retention at 2x and 11.25 hours at 4x, so an
   # account near the floor is sized by the projection either way and the one
-  # furthest under it arrives in a single rebuild rather than three.
+  # furthest under it arrives in a single rebuild rather than three. Neither
+  # binds under `fast_growth_until`.
   defp max_step_factor(%{window_days: 1}, policy), do: policy.max_step_factor
   defp max_step_factor(_rung, policy), do: policy.max_confirmed_step_factor
 
@@ -702,11 +723,16 @@ defmodule Tuist.Kura.ClaimSizing do
 
   defp finalize_grow(grows, current_bytes, context, policy) do
     {region, target_bytes, _claim_bytes, evidence} = Enum.max_by(grows, &elem(&1, 1))
-    bytes = target_bytes |> min(quantity_bytes(ceiling(context.plan, policy))) |> max(current_bytes)
+    bytes = target_bytes |> min(quantity_bytes(ceiling(context, policy))) |> max(current_bytes)
 
     cond do
       bytes > current_bytes -> {:grow, to_gibibyte_quantity(bytes), Map.put(evidence, "region", region)}
       raised = raise_to_account_claim(grows, current_bytes, context, policy) -> raised
+      # A ring that needs more than the claim it holds, and nothing to do about
+      # it because the claim already sits at the plan's ceiling. Said apart from
+      # `:none` so the sweep can report it: otherwise it writes no proposal and
+      # reads exactly like an account that fits.
+      target_bytes > current_bytes -> {:clamped, to_gibibyte_quantity(target_bytes), Map.put(evidence, "region", region)}
       true -> :none
     end
   end
@@ -719,7 +745,7 @@ defmodule Tuist.Kura.ClaimSizing do
   defp raise_to_account_claim(grows, current_bytes, context, policy) do
     short = Enum.filter(grows, fn {_region, _target, claim_bytes, _evidence} -> claim_bytes < current_bytes end)
 
-    if short != [] and current_bytes <= quantity_bytes(ceiling(context.plan, policy)) do
+    if short != [] and current_bytes <= quantity_bytes(ceiling(context, policy)) do
       {region, _target_bytes, _claim_bytes, evidence} = Enum.max_by(short, &elem(&1, 1))
       {:grow, context.current_claim_size, Map.put(evidence, "region", region)}
     end
@@ -824,9 +850,11 @@ defmodule Tuist.Kura.ClaimSizing do
     |> Enum.min(fn -> nil end)
   end
 
-  # How far a claim may grow. The plan's starting claim, which bounds every
-  # shrink, is the other place a plan changes the outcome.
-  defp ceiling(plan, policy), do: Map.get(policy.ceiling, plan, policy.ceiling.air)
+  # How far a claim may grow: the account's own ceiling when staff set one,
+  # otherwise its plan's. The plan's starting claim, which bounds every shrink,
+  # is the other place a plan changes the outcome.
+  defp ceiling(%{ceiling: ceiling}, _policy) when is_binary(ceiling), do: ceiling
+  defp ceiling(context, policy), do: Map.get(policy.ceiling, context.plan, policy.ceiling.air)
 
   defp quantity_bytes(quantity) do
     {:ok, bytes} = Regions.parse_storage_quantity(quantity)

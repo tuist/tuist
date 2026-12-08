@@ -256,7 +256,7 @@ defmodule TuistWeb.PulseLive do
           label={range_label(@params["range"])}
           secondary_text={dgettext("dashboard_pulse", "Period:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={range <- ~w(15m 1h 6h 24h)}
             value={range}
             label={range_label(range)}
@@ -395,19 +395,18 @@ defmodule TuistWeb.PulseLive do
               label={sort_label(@signal, @sort_by)}
               secondary_text={dgettext("dashboard", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={{field, label} <- sort_options(@signal)}
                 value={field}
                 label={label}
                 patch={sort_patch(assigns, field)}
-                data-selected={@sort_by == field}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@sort_by == field}
+              />
             </.dropdown>
             <.filter_dropdown
               id="pulse-filter-dropdown"
               label={dgettext("dashboard", "Filter")}
+              all_used_label={dgettext("dashboard", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_filters}
             />
@@ -424,6 +423,10 @@ defmodule TuistWeb.PulseLive do
           </div>
           <div :if={@active_filters != []} data-part="active-filters">
             <.active_filter :for={filter <- @active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_filters}
+              label={dgettext("dashboard", "Clear filters")}
+            />
           </div>
           <.form
             :if={@show_query && @signal != "errors"}
@@ -833,7 +836,23 @@ defmodule TuistWeb.PulseLive do
       "environment" => dgettext("dashboard_pulse", "Environment")
     }
 
-    Enum.map(fields, &%Filter.Filter{id: &1, display_name: labels[&1], type: :text, operator: :==, value: ""})
+    placeholders = %{
+      "service" => dgettext("dashboard_pulse", "Enter service"),
+      "level" => dgettext("dashboard_pulse", "Enter level"),
+      "environment" => dgettext("dashboard_pulse", "Enter environment")
+    }
+
+    Enum.map(
+      fields,
+      &%Filter.Filter{
+        id: &1,
+        display_name: labels[&1],
+        placeholder: placeholders[&1],
+        type: :text,
+        operator: :==,
+        value: ""
+      }
+    )
   end
 
   defp table_inputs(assigns) do

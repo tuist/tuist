@@ -2,6 +2,7 @@ defmodule Tuist.GitHistoryTest do
   use TuistTestSupport.Cases.DataCase, async: true
 
   alias Tuist.GitHistory
+  alias Tuist.Leases
   alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Tests.CoverageCommit
@@ -361,6 +362,95 @@ defmodule Tuist.GitHistoryTest do
       assert GitHistory.position(repository, "d") == nil
     end
 
+    test "fork a branch again when a force-push of the default branch rewrote where it forked", %{
+      repository: repository
+    } do
+      seed(repository)
+      GitHistory.record_commits(repository, "sha1", [commit("f1", ["d"], 10), commit("x", ["c"], 11)])
+
+      GitHistory.record_commits(repository, "sha1", [commit("g1", ["d"], 12)])
+
+      GitHistory.advance_ref(repository, "main", nil, "d")
+      GitHistory.advance_ref(repository, "feature", "main", "f1")
+      GitHistory.advance_ref(repository, "other", "main", "g1")
+      assert GitHistory.ref(repository, "feature").fork_position == 4
+      assert GitHistory.ref(repository, "other").fork_position == 4
+
+      # main's d is rewritten as x, which takes position 4: both branches'
+      # history is still a, b, c, d, so they fork at c. The first created
+      # holds d, and the other forks where it does, numbering only its own.
+      GitHistory.advance_ref(repository, "main", nil, "x")
+      assert owned(repository, "main") == [{"a", 1}, {"b", 2}, {"c", 3}, {"x", 4}]
+      assert GitHistory.ref(repository, "feature").fork_position == 3
+      assert owned(repository, "feature") == [{"d", 4}, {"f1", 5}]
+      assert GitHistory.ref(repository, "other").fork_position == 3
+      assert owned(repository, "other") == [{"g1", 4}]
+    end
+
+    test "make a branch the root once it becomes the default branch, and move the others under it", %{
+      repository: repository
+    } do
+      seed(repository)
+
+      # The project said main while CI ran on develop: main never gets a
+      # head, and the first branch reported owns the shared history.
+      GitHistory.record_branch_head(repository, "feature", "e", "main")
+      GitHistory.record_branch_head(repository, "develop", "d", "main")
+      assert owned(repository, "feature") == [{"a", 1}, {"b", 2}, {"e", 3}]
+
+      # The default branch is now develop: it becomes the root and takes over
+      # its history, even though the head it reports is the one it holds.
+      GitHistory.record_branch_head(repository, "develop", "d", "develop")
+      assert GitHistory.ref(repository, "develop").parent_ref_id == nil
+      assert owned(repository, "develop") == [{"a", 1}, {"b", 2}, {"c", 3}, {"d", 4}]
+
+      develop = GitHistory.ref(repository, "develop").id
+      GitHistory.record_branch_head(repository, "feature", "e", "develop")
+      assert %{parent_ref_id: ^develop, fork_position: 2} = GitHistory.ref(repository, "feature")
+      assert owned(repository, "feature") == [{"e", 3}]
+    end
+
+    test "hand a renamed default branch's history and pull requests to the new one", %{repository: repository} do
+      seed(repository)
+      GitHistory.record_commits(repository, "sha1", [commit("p1", ["b"], 10), commit("t1", ["d"], 11)])
+
+      GitHistory.record_branch_head(repository, "main", "d", "main")
+      GitHistory.record_branch_head(repository, "pull/1", "p1", "main")
+      assert GitHistory.ref(repository, "pull/1").fork_position == 2
+
+      # The default branch is renamed to trunk, at the same commit.
+      GitHistory.record_branch_head(repository, "trunk", "d", "trunk")
+      trunk = GitHistory.ref(repository, "trunk").id
+
+      assert owned(repository, "trunk") == [{"a", 1}, {"b", 2}, {"c", 3}, {"d", 4}]
+      assert %{parent_ref_id: ^trunk} = GitHistory.ref(repository, "main")
+      assert owned(repository, "main") == []
+      assert %{parent_ref_id: ^trunk, fork_position: 2} = GitHistory.ref(repository, "pull/1")
+      assert owned(repository, "pull/1") == [{"p1", 3}]
+
+      # A project still naming main the default branch does not take the root
+      # back: trunk's history is not part of main's.
+      GitHistory.record_branch_head(repository, "main", "d", "main")
+      GitHistory.record_branch_head(repository, "trunk", "t1", "trunk")
+      GitHistory.record_branch_head(repository, "main", "d", "main")
+      assert %{parent_ref_id: ^trunk} = GitHistory.ref(repository, "main")
+      assert owned(repository, "trunk") == [{"a", 1}, {"b", 2}, {"c", 3}, {"d", 4}, {"t1", 5}]
+
+      # Nor does it move trunk under main, which forks from trunk.
+      GitHistory.record_branch_head(repository, "trunk", "t1", "main")
+      assert GitHistory.ref(repository, "trunk").parent_ref_id == nil
+    end
+
+    test "leave a ref's parent as it is on a late report", %{repository: repository} do
+      seed(repository)
+
+      GitHistory.advance_ref(repository, "develop", "main", "d", observed_at: ~U[2026-09-01 11:00:00Z])
+      main = GitHistory.ref(repository, "main").id
+
+      GitHistory.advance_ref(repository, "develop", nil, "d", root: true, observed_at: ~U[2026-09-01 10:00:00Z])
+      assert %{parent_ref_id: ^main} = GitHistory.ref(repository, "develop")
+    end
+
     test "never move a branch back on a late report of a commit the default branch took over", %{
       repository: repository
     } do
@@ -490,6 +580,48 @@ defmodule Tuist.GitHistoryTest do
       assert snapshot.() == incremental
     end
 
+    test "keep the default branch's commits when a branch that merged it in is fast-forwarded onto it", %{
+      project: project,
+      repository: repository
+    } do
+      seed(repository)
+
+      # A branch off b merges main in twice, at c and then at d, and is then
+      # pushed onto main: its own commits are main's first parents now, and
+      # c and d sit behind the merges' second parents.
+      GitHistory.record_commits(repository, "sha1", [
+        commit("s1", ["b"], 10),
+        commit("x1", ["s1", "c"], 11),
+        commit("s2", ["x1"], 12),
+        commit("x2", ["s2", "d"], 13),
+        commit("s3", ["x2"], 14)
+      ])
+
+      measure(project, repository, ["c", "d", "s3"])
+
+      GitHistory.advance_ref(repository, "main", nil, "d")
+      GitHistory.advance_ref(repository, "feature", "main", "s2")
+      GitHistory.advance_ref(repository, "main", nil, "s3")
+
+      # main follows the merge that brought d in, rather than releasing c and d.
+      assert owned(repository, "main") == [{"a", 1}, {"b", 2}, {"c", 3}, {"d", 4}, {"x2", 5}, {"s3", 6}]
+      main = GitHistory.ref(repository, "main").id
+      assert coverage_places(project) == [{"c", main, 3}, {"d", main, 4}, {"s3", main, 6}]
+
+      # A rebuild follows the same merge again, rather than s3's first parents.
+      placed = fn -> Enum.map(~w(main feature), &{&1, owned(repository, &1)}) end
+      incremental = placed.()
+      GitHistory.rebuild_refs(repository)
+      assert placed.() == incremental
+      assert coverage_places(project) == [{"c", main, 3}, {"d", main, 4}, {"s3", main, 6}]
+
+      # A force-push whose new head merges in only c still releases d.
+      GitHistory.record_commits(repository, "sha1", [commit("y", ["b"], 20), commit("z", ["y", "c"], 21)])
+      GitHistory.advance_ref(repository, "main", nil, "z")
+      assert owned(repository, "main") == [{"a", 1}, {"b", 2}, {"c", 3}, {"z", 4}]
+      assert GitHistory.position(repository, "d") == nil
+    end
+
     test "take a fast-forwarded pull request's commits onto the default branch", %{repository: repository} do
       seed(repository)
       GitHistory.record_commits(repository, "sha1", [commit("p1", ["d"], 10), commit("p2", ["p1"], 11)])
@@ -535,14 +667,16 @@ defmodule Tuist.GitHistoryTest do
                {"p2", main, 6}
              ]
 
+      # main is rewound below where pull/1 forked, so pull/1 forks again at c
+      # and holds its commits back.
       GitHistory.advance_ref(repository, "main", nil, "c")
 
       assert coverage_places(project) == [
                {"c", main, 3},
-               {"d", nil, nil},
+               {"d", pull, 4},
                {"e", main, 42},
-               {"p1", nil, nil},
-               {"p2", nil, nil}
+               {"p1", pull, 5},
+               {"p2", pull, 6}
              ]
     end
 
@@ -599,6 +733,40 @@ defmodule Tuist.GitHistoryTest do
 
       GitHistory.advance_ref(repository, "detached:d", "main", "d")
       assert GitHistory.ref(repository, "detached:d") == nil
+    end
+
+    test "the ref lock is a lease: busy without waiting, fenced at commit, joined when nested", %{
+      repository: repository
+    } do
+      seed(repository)
+      key = "git_refs:#{repository}"
+
+      # Another holder: `wait: false` answers at once and runs nothing.
+      {:ok, other} = Leases.acquire(key)
+      assert GitHistory.with_refs_lock(repository, fn -> flunk("ran while busy") end, wait: false) == :busy
+      :ok = Leases.release(key, other)
+
+      # A holder whose lease was taken over while it worked rolls back.
+      assert_raise RuntimeError, ~r/lost before its work committed/, fn ->
+        GitHistory.with_refs_lock(repository, fn ->
+          GitHistory.advance_ref(repository, "main", nil, "d")
+          Repo.update_all(from(l in "leases", where: l.key == ^key), set: [holder: Ecto.UUID.bingenerate()])
+        end)
+      end
+
+      assert GitHistory.ref(repository, "main") == nil
+      Repo.delete_all(from(l in "leases", where: l.key == ^key))
+
+      # Nested in the same process it joins the holder's transaction, which
+      # releases the lease once it committed; inside any other transaction
+      # it refuses.
+      assert GitHistory.with_refs_lock(repository, fn -> GitHistory.advance_ref(repository, "main", nil, "d") end) == :ok
+      assert owned(repository, "main") == [{"a", 1}, {"b", 2}, {"c", 3}, {"d", 4}]
+      assert {:ok, _} = Leases.acquire(key)
+
+      assert_raise ArgumentError, fn ->
+        Repo.transaction(fn -> GitHistory.sync_coverage_places(repository + 1, []) end)
+      end
     end
 
     test "leave a commit whose first parents reach no ref undetached", %{repository: repository} do
@@ -682,7 +850,9 @@ defmodule Tuist.GitHistoryTest do
         "Project.swift"
       ]
 
+      seed(repository)
       GitHistory.record_listing(repository, "c", Enum.map(paths, &%{path: &1, git_blob_id: "blob"}))
+      CoverageFixtures.write_file_changes(repository, "c")
 
       assert project |> GitHistory.tracked_files(repository, "c") |> Enum.map(& &1.path) ==
                paths |> Enum.take(7) |> Enum.sort()
@@ -692,6 +862,7 @@ defmodule Tuist.GitHistoryTest do
       project: project,
       repository: repository
     } do
+      seed(repository)
       assert GitHistory.missing_listings(repository, ["c", "d"]) == ["c", "d"]
 
       GitHistory.record_listing(
@@ -705,14 +876,16 @@ defmodule Tuist.GitHistoryTest do
       )
 
       refute GitHistory.listing_complete?(repository, "c")
+      assert GitHistory.missing_listings(repository, ["c"]) == ["c"]
 
-      GitHistory.record_listing(repository, "c", [%{path: "Tests/Fixtures/x.json", git_blob_id: "x1"}], truncated: true)
+      GitHistory.record_listing(repository, "c", [%{path: "Tests/Fixtures/x.json", git_blob_id: "x1"}])
 
-      # Stored, so not asked for again, but a path missing from it may be in
-      # the commit.
-      refute GitHistory.listing_complete?(repository, "c")
+      # Stored, so not asked for again, and read once its file changes are
+      # written.
       assert GitHistory.missing_listings(repository, ["c", "d"]) == ["d"]
-      assert %{files_count: 3, truncated: true} = CoverageFixtures.listing(repository, "c")
+      assert %{files_count: 3, truncated: false} = CoverageFixtures.listing(repository, "c")
+      CoverageFixtures.write_file_changes(repository, "c")
+      assert GitHistory.listing_complete?(repository, "c")
 
       assert Enum.map(GitHistory.commit_files(repository, "c"), & &1.path) ==
                ["Package.resolved", "Sources/A.swift", "Tests/Fixtures/x.json"]
@@ -732,8 +905,17 @@ defmodule Tuist.GitHistoryTest do
              ]
 
       # Repeating the upload changes nothing.
-      GitHistory.record_listing(repository, "c", [%{path: "Sources/A.swift", git_blob_id: "a1"}], files_count: 3)
-      assert %{files_count: 3, truncated: true} = CoverageFixtures.listing(repository, "c")
+      GitHistory.record_listing(repository, "c", [%{path: "Sources/A.swift", git_blob_id: "a2"}], files_count: 1)
+      assert %{files_count: 3} = CoverageFixtures.listing(repository, "c")
+      assert GitHistory.blobs_at(repository, "c", ["Sources/A.swift"]) == %{"Sources/A.swift" => "a1"}
+
+      # A listing cut at the file limit is stored, but a path missing from it
+      # may be in the commit, so it gives no tree.
+      GitHistory.record_listing(repository, "d", [%{path: "Sources/A.swift", git_blob_id: "a1"}], truncated: true)
+      CoverageFixtures.write_file_changes(repository, "d")
+      assert GitHistory.missing_listings(repository, ["d"]) == []
+      assert %{files_count: 1, truncated: true} = CoverageFixtures.listing(repository, "d")
+      refute GitHistory.listing_complete?(repository, "d")
     end
   end
 
@@ -747,10 +929,10 @@ defmodule Tuist.GitHistoryTest do
 
     test "count as missing once the files outlived their retention, and are stored again", %{repository: repository} do
       GitHistory.record_listing(repository, "c", [%{path: "Sources/A.swift", git_blob_id: "a1"}], files_count: 1)
-      assert GitHistory.listing_complete?(repository, "c")
+      assert GitHistory.missing_listings(repository, ["c"]) == []
 
-      # The files are kept two days: no ref owns the commit, so its file
-      # changes were never written from them.
+      # The files are kept two days: the graph doesn't know the commit, so
+      # its file changes were never written from them.
       age_listing(repository, "c", 2)
       refute GitHistory.listing_complete?(repository, "c")
       assert GitHistory.missing_listings(repository, ["c"]) == ["c"]
@@ -762,7 +944,6 @@ defmodule Tuist.GitHistoryTest do
         files_count: 2
       )
 
-      assert GitHistory.listing_complete?(repository, "c")
       assert GitHistory.missing_listings(repository, ["c"]) == []
       assert %{files_count: 2} = CoverageFixtures.listing(repository, "c")
     end
@@ -788,10 +969,12 @@ defmodule Tuist.GitHistoryTest do
     test "a truncated listing is asked for again only after the file retention", %{repository: repository} do
       GitHistory.record_listing(repository, "c", [%{path: "Sources/A.swift", git_blob_id: "a1"}], truncated: true)
 
+      now = DateTime.truncate(DateTime.utc_now(), :second)
+      Mimic.stub(DateTime, :utc_now, fn -> now end)
       age_listing(repository, "c", 30)
       assert GitHistory.missing_listings(repository, ["c"]) == []
 
-      age_listing(repository, "c", 90)
+      Mimic.stub(DateTime, :utc_now, fn -> DateTime.add(now, 1, :second) end)
       assert GitHistory.missing_listings(repository, ["c"]) == ["c"]
     end
   end

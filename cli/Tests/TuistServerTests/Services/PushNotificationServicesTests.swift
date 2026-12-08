@@ -3,8 +3,10 @@ import HTTPTypes
 import OpenAPIRuntime
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct PushNotificationServicesTests {
     private let serverURL = URL(string: "https://self-hosted.example.com")!
 

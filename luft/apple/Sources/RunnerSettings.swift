@@ -94,11 +94,19 @@
 
         private func run(_ arguments: [String], input: Data? = nil, quiet: Bool = false) async {
             guard let program = Self.program, FileManager.default.isExecutableFile(atPath: program.path) else {
-                if !quiet { error = String(localized: "This copy of Luft does not include the runner.") }
+                if !quiet {
+                    error = String(localized: "This copy of Luft does not include the runner.")
+                }
                 return
             }
-            if !quiet { busy = true }
-            defer { if !quiet { busy = false } }
+            if !quiet {
+                busy = true
+            }
+            defer {
+                if !quiet {
+                    busy = false
+                }
+            }
             let output = await Task.detached { () -> Data? in
                 let process = Process()
                 process.executableURL = program
@@ -134,17 +142,299 @@
 
     struct SettingsView: View {
         let client: AppClient
+        let updater: PreviewUpdater
+        @AppStorage("settings-pane") private var pane = "app"
+        @State private var addingAccount = false
 
         var body: some View {
-            // One pane, so no tab bar: the pane's own header names it.
-            RunnerSettingsView(client: client)
-                .frame(width: 620)
-                .tint(Noora.primary)
+            TabView(selection: $pane) {
+                RunnerSettingsView(client: client, updater: updater)
+                    .tabItem { Label("App", systemImage: "gearshape") }
+                    .tag("app")
+                AccountsSettingsView(client: client, addingAccount: $addingAccount)
+                    .tabItem { Label("Account", systemImage: "person.crop.circle") }
+                    .tag("account")
+                OrganizationsSettingsView(client: client)
+                    .tabItem { Label("Organizations", systemImage: "building.2") }
+                    .tag("organizations")
+            }
+            .frame(minWidth: 800, minHeight: 440)
+            .navigationTitle(pane == "account" ? Text("Account") : pane == "organizations" ? Text("Organizations") : Text("App"))
+            .tint(Color(nsColor: .controlAccentColor))
+            .preferredColorScheme(Themes.shared.selected.appearance)
+            .onAppear {
+                if !["app", "account", "organizations"].contains(pane) {
+                    pane = "app"
+                }
+            }
+            .sheet(isPresented: $addingAccount) {
+                NavigationStack {
+                    LogInView(client: client)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("Cancel") { addingAccount = false }
+                            }
+                        }
+                }
+                .frame(minWidth: 480, minHeight: 640)
+                .onDisappear { Task { await client.cancelSignIn() } }
+            }
+            .task { await client.start() }
+            .task(id: client.view.profiles.map(\.id)) {
+                if !client.view.profiles.isEmpty {
+                    _ = try? await client.call("organizations")
+                }
+            }
+        }
+
+    }
+
+    struct AccountsSettingsView: View {
+        let client: AppClient
+        @Binding var addingAccount: Bool
+        @State private var selectedID: String?
+        @State private var removingAccount = false
+
+        private var selected: AppProfile? {
+            client.view.profiles.first { $0.id == selectedID } ?? client.view.active ?? client.view.profiles.first
+        }
+
+        var body: some View {
+            if let selected {
+                HStack(alignment: .top, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        List(selection: Binding<String?>(get: { selected.id }, set: { selectedID = $0 })) {
+                            ForEach(client.view.profiles) { profile in
+                                HStack(spacing: 8) {
+                                    Image(systemName: "person.crop.circle")
+                                        .font(.system(size: 26))
+                                        .foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(verbatim: profile.handle ?? profile.email ?? profile.server)
+                                        Text(profile.email ?? profile.server)
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                                .tag(profile.id)
+                            }
+                        }
+                        .listStyle(.inset)
+                        .scrollContentBackground(.hidden)
+                        .accessibilityLabel("Accounts")
+                        .accessibilityIdentifier("settings-accounts")
+                        ControlGroup {
+                            Button { addingAccount = true } label: { Image(systemName: "plus") }
+                                .help("Add Account…")
+                                .accessibilityLabel("Add Account…")
+                            Button { removingAccount = true } label: { Image(systemName: "minus") }
+                                .help("Remove Account…")
+                                .accessibilityLabel("Remove Account…")
+                        }
+                        .glassButtonStyle()
+                        .fixedSize()
+                    }
+                    .frame(width: 210)
+                    .padding(.top, 10)
+                    AccountSettingsDetail(client: client, account: selected)
+                        .environment(\.settingsProfileID, selected.id)
+                        .id(selected.id)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .padding(24)
+                .alert("Remove Account?", isPresented: $removingAccount) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Sign Out", role: .destructive) {
+                        Task { await PushNotifications.shared.signOut(profileID: selected.id) }
+                    }
+                } message: {
+                    Text("This signs the account out of this Mac. It doesn't delete the account.")
+                }
+            } else {
+                ContentUnavailableView {
+                    Label("No Account", systemImage: "person.crop.circle")
+                } description: {
+                    Text("Add an account to configure your personal settings.")
+                } actions: {
+                    Button("Add Account…") { addingAccount = true }
+                }
+            }
+        }
+    }
+
+    private struct AccountSettingsDetail: View {
+        let client: AppClient
+        let account: AppProfile
+        @State private var pane = 0
+        @State private var sheet: SettingsSheet?
+        @State private var confirmingDelete = false
+
+        var body: some View {
+            SettingsPanelTabs(selection: $pane, tabs: [
+                (String(localized: "Account Information"), AnyView(information)),
+                (String(localized: "AI Subscriptions"), AnyView(connections(subscriptions: true))),
+                (String(localized: "MCP Servers"), AnyView(connections(subscriptions: false))),
+            ])
+            .sheet(item: $sheet) { $0.content }
+            .alert("Delete Account", isPresented: $confirmingDelete) {
+                Button("Cancel", role: .cancel) {}
+                Button("Delete", role: .destructive) {
+                    Task {
+                        do { _ = try await client.call("delete_account", profileID: account.id) }
+                        catch { client.error = error.localizedDescription }
+                    }
+                }
+            } message: {
+                Text("Are you sure you want to delete your account? This action cannot be undone.")
+            }
+        }
+
+        private var information: some View {
+            VStack(alignment: .leading, spacing: 16) {
+                Form {
+                    LabeledContent("Account", value: account.handle ?? account.email ?? "")
+                    LabeledContent("Email", value: account.email ?? "")
+                    LabeledContent("Server", value: account.server)
+                    ActivityDetailsSetting(profileID: account.id).id(account.id)
+                    LabeledContent("Status") {
+                        Text(account.rejected ? "Sign In Again" : "Signed In")
+                            .foregroundStyle(account.rejected ? .orange : .secondary)
+                    }
+                }
+                .formStyle(.columns)
+                .textSelection(.enabled)
+                if account.rejected {
+                    Button("Sign In Again") {
+                        Task { await client.signIn(server: account.server, provider: "tuist") }
+                    }
+                    .disabled(client.signingIn)
+                }
+                Divider()
+                HStack(spacing: 16) {
+                    Link("Terms of Service", destination: URL(string: "https://tuist.dev/terms")!)
+                    Link("Privacy Policy", destination: URL(string: "https://tuist.dev/privacy")!)
+                    Link("Get help", destination: URL(string: "mailto:contact@tuist.dev")!)
+                }
+                .buttonStyle(.link)
+                .font(.callout)
+                Spacer(minLength: 0)
+                Button("Delete Account…", role: .destructive) { confirmingDelete = true }
+                    .buttonStyle(.bordered)
+                    .tint(.red)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+
+        @ViewBuilder private func connections(subscriptions: Bool) -> some View {
+            if account.rejected {
+                ContentUnavailableView(
+                    "Sign In Again", systemImage: "person.crop.circle.badge.exclamationmark",
+                    description: Text("Your session has expired. Sign in again to keep using this profile.")
+                )
+            } else {
+                Group {
+                    if subscriptions {
+                        AISubscriptionsSection(client: client, sheet: $sheet)
+                    } else {
+                        MCPServersSection(client: client, accountHandle: nil, sheet: $sheet)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+    }
+
+    struct OrganizationsSettingsView: View {
+        let client: AppClient
+        @State private var organization = ""
+        @State private var sheet: SettingsSheet?
+        @State private var pane = 0
+
+        private var organizations: [AppAccount] {
+            client.view.accounts.filter { $0.profile_id == client.view.active?.id && !$0.personal && !$0.rejected }
+        }
+
+        private var handle: String? {
+            organizations.first(where: { $0.name == organization })?.name ?? organizations.first?.name
+        }
+
+        var body: some View {
+            VStack(spacing: 0) {
+                if let handle {
+                    HStack(alignment: .top, spacing: 16) {
+                        List(selection: Binding<String?>(get: { handle }, set: {
+                            if let name = $0 {
+                                organization = name
+                            }
+                        })) {
+                            ForEach(organizations) { account in
+                                Label(account.name, systemImage: "building.2")
+                                    .tag(account.name)
+                            }
+                        }
+                        .listStyle(.inset)
+                        .scrollContentBackground(.hidden)
+                        .accessibilityLabel("Organizations")
+                        .accessibilityIdentifier("settings-organizations")
+                        .frame(width: 210)
+                        .padding(.top, 10)
+                        SettingsPanelTabs(selection: $pane, tabs: [
+                            (String(localized: "Saved Prompts"), AnyView(
+                                SavedPromptsView(client: client, accountHandle: handle, embedded: true)
+                            )),
+                            (String(localized: "MCP Servers"), AnyView(
+                                MCPServersSection(client: client, accountHandle: handle, sheet: $sheet)
+                                    .padding(20)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            )),
+                        ])
+                        .id("\(client.view.active?.id ?? "")/\(handle)")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .padding(24)
+                } else {
+                    ContentUnavailableView(
+                        "No Organizations", systemImage: "building.2",
+                        description: Text(
+                            "Organizations you belong to appear here. Choose an account to manage its organizations."
+                        )
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .sheet(item: $sheet) { $0.content }
+            .onChange(of: client.view.active?.id) { _, _ in organization = "" }
+        }
+    }
+
+    /// A contained selector like Mail's, with current system glass on navigation only.
+    private struct SettingsPanelTabs: View {
+        @Binding var selection: Int
+        let tabs: [(title: String, content: AnyView)]
+
+        var body: some View {
+            VStack(spacing: 12) {
+                Picker(selection: $selection) {
+                    ForEach(tabs.indices, id: \.self) { index in
+                        Text(verbatim: tabs[index].title).tag(index)
+                    }
+                } label: { EmptyView() }
+                    .pickerStyle(.segmented)
+                    .fixedSize()
+                    .padding(.top, 10)
+                tabs[selection].content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .glassButtonStyle()
         }
     }
 
     struct RunnerSettingsView: View {
         let client: AppClient
+        let updater: PreviewUpdater
         @State private var runner = RunnerController()
         @State private var connecting = false
         @State private var name = ""
@@ -154,7 +444,8 @@
                 form
                     // Turning the runner on adds sections below; keep the
                     // toggle and its status in view rather than the end.
-                    .onChange(of: installed) { _, _ in
+                    .onChange(of: runner.report?.installed) { previous, _ in
+                        guard previous != nil else { return }
                         Task {
                             try? await Task.sleep(for: .milliseconds(50))
                             proxy.scrollTo("header", anchor: .top)
@@ -165,6 +456,7 @@
 
         private var form: some View {
             Form {
+                AppPreferencesSections(client: client, updater: updater)
                 Section {
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: "desktopcomputer")
@@ -197,7 +489,9 @@
                                 }
                             }
                         } footer: {
-                            Text("Until they are fixed, the runner keeps the settings it last read, or shares nothing. Resetting shares only the projects folder, with everything else off.")
+                            Text(
+                                "Until they are fixed, the runner keeps the settings it last read, or shares nothing. Resetting shares only the projects folder, with everything else off."
+                            )
                         }
                     }
                     if report.installed {
@@ -219,15 +513,14 @@
                 }
             }
             .formStyle(.grouped)
-            // Until the runner is installed the pane is two rows, so the window
-            // fits them; installed, it is a fixed height that scrolls.
-            .scrollDisabled(!installed)
-            .fixedSize(horizontal: false, vertical: !installed)
-            .frame(height: installed ? 600 : nil)
             .disabled(runner.busy)
             .alert(
                 "Something went wrong",
-                isPresented: Binding(get: { runner.error != nil }, set: { if !$0 { runner.error = nil } })
+                isPresented: Binding(get: { runner.error != nil }, set: {
+                    if !$0 {
+                        runner.error = nil
+                    }
+                })
             ) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -243,15 +536,13 @@
             .onChange(of: runner.report?.config.name, initial: true) { _, value in name = value ?? "" }
         }
 
-        private var installed: Bool { runner.report?.installed ?? false }
-
         private func binding(_ value: Bool, _ key: String) -> Binding<Bool> {
             Binding(get: { value }, set: { newValue in Task { await runner.set(key, newValue) } })
         }
 
         // MARK: Service
 
-        @ViewBuilder private func service(_ report: RunnerReport) -> some View {
+        private func service(_ report: RunnerReport) -> some View {
             Section {
                 Toggle(isOn: Binding(
                     get: { report.installed },
@@ -265,13 +556,6 @@
                         HStack(spacing: 6) {
                             Circle().fill(statusColor(report)).frame(width: 8, height: 8)
                             Text(statusText(report))
-                            Button {
-                                Task { await runner.refresh() }
-                            } label: {
-                                Image(systemName: "arrow.clockwise")
-                            }
-                            .buttonStyle(.borderless)
-                            .help("Refresh")
                         }
                     }
                     if !report.current {
@@ -297,7 +581,7 @@
 
         /// Which account's threads run here. Registering creates the runner on
         /// the server for the active profile and hands its secret to the daemon.
-        @ViewBuilder private func connection(_ report: RunnerReport) -> some View {
+        private func connection(_ report: RunnerReport) -> some View {
             Section("Connection") {
                 if let link = report.connection {
                     LabeledContent {
@@ -364,7 +648,11 @@
             }
             await runner.disconnect()
             if !removed {
-                runner.error = String(localized: "This Mac is disconnected, but Tuist still lists the runner. Remove it while signed in to the account that connected it.")
+                runner
+                    .error =
+                    String(
+                        localized: "This Mac is disconnected, but Tuist still lists the runner. Remove it while signed in to the account that connected it."
+                    )
             }
         }
 
@@ -399,7 +687,7 @@
         // MARK: Permissions
 
         /// Portals aren't offered: nothing on the server uses them yet.
-        @ViewBuilder private func permissions(_ config: RunnerReport.Config, displaySupported: Bool) -> some View {
+        private func permissions(_ config: RunnerReport.Config, displaySupported: Bool) -> some View {
             Section("Permissions") {
                 if displaySupported {
                     permissionToggle(
@@ -443,7 +731,7 @@
 
         // MARK: Folders
 
-        @ViewBuilder private func folders(_ config: RunnerReport.Config) -> some View {
+        private func folders(_ config: RunnerReport.Config) -> some View {
             Section {
                 ForEach(config.folders, id: \.self) { folder in
                     LabeledContent {
@@ -555,7 +843,7 @@
 
         // MARK: Display access
 
-        @ViewBuilder private func displayAccess(_ report: RunnerReport) -> some View {
+        private func displayAccess(_ report: RunnerReport) -> some View {
             Section {
                 permissionRow(
                     "Screen Recording",
@@ -568,7 +856,9 @@
                     pane: "Privacy_Accessibility"
                 )
             } footer: {
-                Text("Anyone who can write to a thread running here can see and control this display. Allow both for luft-runner.")
+                Text(
+                    "Anyone who can write to a thread running here can see and control this display. Allow both for luft-runner."
+                )
             }
         }
 

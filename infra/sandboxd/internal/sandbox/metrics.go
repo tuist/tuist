@@ -1,6 +1,9 @@
 package sandbox
 
 import (
+	"errors"
+	"slices"
+
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
@@ -31,11 +34,21 @@ type Metrics struct {
 	VMFileBytes     prometheus.Gauge
 	VMCurrentBytes  prometheus.Gauge
 	VMResidentShare prometheus.Histogram
+	// Deaths counts VMs lost under a sandbox, by cause: "oom" (an OOM
+	// killer killed it in its cgroup), "exited" (any other unexpected exit)
+	// or "unusable" (the daemon gave up on a VM it could not stop or serve).
+	Deaths *prometheus.CounterVec
 }
 
 func NewMetrics(registry prometheus.Registerer) *Metrics {
 	fast := prometheus.ExponentialBuckets(0.05, 2, 12)
 	slow := prometheus.ExponentialBuckets(0.25, 2, 12)
+	// Pauses take 13 s at p50 and 25 to 45 s at p90, so slow's doubling
+	// left a p90 interpolated across 32 to 64 s: a few more pauses over
+	// 32 s read as a 30.8 to 44.6 s jump on 2026-12-05, with no pause
+	// slower in its logs. These keep slow's bounds and add the ones between.
+	pause := slices.Concat(slow, []float64{12, 20, 24, 40, 48, 96})
+	slices.Sort(pause)
 	m := &Metrics{
 		Phases: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "sandboxd_lifecycle_phase_seconds", Help: "Time spent in sandbox lifecycle phases.",
@@ -48,7 +61,7 @@ func NewMetrics(registry prometheus.Registerer) *Metrics {
 			Name: "sandboxd_resume_seconds", Help: "Time to resume a paused sandbox.", Buckets: fast,
 		}),
 		Pause: prometheus.NewHistogram(prometheus.HistogramOpts{
-			Name: "sandboxd_pause_seconds", Help: "Time to pause a sandbox (full snapshot to disk).", Buckets: slow,
+			Name: "sandboxd_pause_seconds", Help: "Time to pause a sandbox (full snapshot to disk).", Buckets: pause,
 		}),
 		TemplateBuild: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name: "sandboxd_template_build_seconds", Help: "Time to boot and snapshot a template shape.", Buckets: slow,
@@ -62,6 +75,9 @@ func NewMetrics(registry prometheus.Registerer) *Metrics {
 		Operations: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "sandboxd_operations_total", Help: "Sandbox operations by op and outcome.",
 		}, []string{"op", "result"}),
+		Deaths: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "sandboxd_sandbox_deaths_total", Help: "VMs lost under a sandbox, which then moved to error, by cause.",
+		}, []string{"cause"}),
 		MemoryBudgetBytes: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "sandboxd_memory_budget_bytes", Help: "Memory limit of the daemon's cgroup, shared by every guest on the node.",
 		}),
@@ -96,7 +112,7 @@ func NewMetrics(registry prometheus.Registerer) *Metrics {
 	}
 	if registry != nil {
 		registry.MustRegister(
-			m.Create, m.Resume, m.Pause, m.TemplateBuild, m.Sandboxes, m.Workers, m.Operations, m.Phases,
+			m.Create, m.Resume, m.Pause, m.TemplateBuild, m.Sandboxes, m.Workers, m.Operations, m.Deaths, m.Phases,
 			m.MemoryBudgetBytes, m.MemoryUsedBytes, m.DiskBudgetBytes, m.DiskSandboxesBytes, m.DiskAvailableBytes,
 			m.VMReservedBytes, m.VMAnonBytes, m.VMFileBytes, m.VMCurrentBytes, m.VMResidentShare,
 		)
@@ -109,10 +125,25 @@ func (m *Metrics) observe(op string, err error) {
 		return
 	}
 	result := "ok"
-	if err != nil {
+	switch {
+	case err == nil:
+	// The node refuses these until the sandbox can take the command, and the
+	// server retries (a pause of a restore whose lazy disks still load waits
+	// minutes): counting them as errors made the pause error rate follow how
+	// many archive restores ran, not how many pauses failed.
+	case errors.Is(err, ErrDisksLoading), errors.Is(err, ErrBusy), errors.Is(err, ErrPausing):
+		result = "refused"
+	default:
 		result = "error"
 	}
 	m.Operations.WithLabelValues(op, result).Inc()
+}
+
+func (m *Metrics) died(cause string) {
+	if m == nil {
+		return
+	}
+	m.Deaths.WithLabelValues(cause).Inc()
 }
 
 // ObserveVMs records the running VMs' memory from a report's sandbox list.

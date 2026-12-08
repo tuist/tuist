@@ -5,15 +5,15 @@ on:
     workflows:
       - Android
       - App
-      - Cache
-      - Cache Deploy
-      - Cache Release
       - CLI
       - CLI Cache EE
       - CLI Canary Release
       - CLI Promote to Stable
       - CLI Release Candidate
+      - Cloudflare IP Ranges
       - CNPG Restore Drill
+      - Container Image Scan
+      - External Vulnerability Scan
       - Gradle
       - Gradle Cache Acceptance
       - Gradle Release
@@ -23,6 +23,7 @@ on:
       - Mgmt Cluster Apply
       - Noora
       - Noora Storybook Deployment
+      - OpenSSH Noble Backport
       - Processor
       - Processor Deploy
       - Runners Acceptance

@@ -62,6 +62,10 @@ actor TestImpactSelector {
         /// Whether the run uploads coverage (`UploadResultBundleService.uploadsCoverage`), as the run's
         /// report tells `GitHistoryService`.
         let coverage: Bool
+        /// `Tuist.swift`'s tracked-file patterns, absolute, a `!` in front of an exclusion.
+        var trackedFiles: [String] = []
+        /// `Tuist.swift`'s coverage paths, absolute, a `!` in front of an exclusion.
+        var coveragePaths: [String] = []
     }
 
     /// How many of the checkout's ancestors the server accepts.
@@ -106,12 +110,15 @@ actor TestImpactSelector {
     ///   - modules: The test modules left to decide; empty when every target's hash matched.
     ///   - skippedModules: The test modules hashing skipped.
     ///   - platform: The platform the tests run on, which the baseline must match.
-    ///   - affectedModules: The test modules a changed file, by absolute path, can affect: empty when
-    ///     no target owns it, nil when it can't be classified.
+    ///   - packageDirectories: The local Swift packages the graph builds, which the coverage paths add
+    ///     when they have an include (`CoveragePaths`).
+    ///   - affectedModules: The test modules whose test code a changed file, by absolute path, is:
+    ///     empty when it's none's.
     func decide(
         modules: [String],
         skippedModules: [String],
         platform: String?,
+        packageDirectories: [AbsolutePath] = [],
         affectedModules: @Sendable (AbsolutePath) -> [String]?
     ) async -> Set<String> {
         guard outcome == nil, !modules.isEmpty || !skippedModules.isEmpty,
@@ -182,7 +189,13 @@ actor TestImpactSelector {
             gitBranch: gitInfo.branch,
             scheme: invocation.scheme,
             testPlan: invocation.testPlan,
-            destination: invocation.destination
+            destination: invocation.destination,
+            trackedFiles: Self.repositoryRelative(invocation.trackedFiles, repository: repository),
+            paths: CoveragePaths(
+                configured: invocation.coveragePaths,
+                packageDirectories: packageDirectories,
+                repository: repository
+            ).patterns
         )
         let result = await createRunService.createTestImpactRun(
             fullHandle: invocation.fullHandle,
@@ -259,8 +272,9 @@ actor TestImpactSelector {
         deepening refs: [String],
         affectedModules: (AbsolutePath) -> [String]?
     ) async -> TestImpactRunRequest.Basis {
-        // A dirty checkout's diff is its own, so the server never has it.
-        let dirty = (try? await gitController.hasUncommittedChanges(workingDirectory: repository)) ?? true
+        // A dirty checkout's diff is its own, so the server never has it. Untracked files don't make
+        // it dirty, as they don't make a coverage run dirty (`GitHistoryService.isDirtyCheckout`).
+        let dirty = (try? await gitController.uncommittedTrackedFiles(workingDirectory: repository)).map { !$0.isEmpty } ?? true
         if diffCached, !dirty {
             return .baseline(sha: baselineSHA, changedFiles: nil, dirty: false)
         }
@@ -284,7 +298,8 @@ actor TestImpactSelector {
                             blob: $0.blobId,
                             affectedModules: (try? RelativePath(validating: $0.path)).flatMap {
                                 affectedModules(repository.appending($0))
-                            }
+                            },
+                            dirty: $0.dirty
                         )
                     },
                     dirty: changes.dirty
@@ -294,6 +309,23 @@ actor TestImpactSelector {
             Logger.current.debug("Coverage-based test selection couldn't diff the checkout: \(error.localizedDescription)")
             return .fallback(.historyUnavailable)
         }
+    }
+
+    /// The tracked-file or coverage patterns relative to the repository, as the server matches them. A
+    /// pattern outside the repository can't match a changed file, so it's dropped.
+    static func repositoryRelative(_ patterns: [String], repository: AbsolutePath) -> [String] {
+        let root = withoutPrivate(repository.pathString) + "/"
+        return patterns.compactMap { pattern in
+            let excluded = pattern.hasPrefix("!")
+            let path = withoutPrivate(excluded ? String(pattern.dropFirst()) : pattern)
+            guard path.hasPrefix(root) else { return nil }
+            return (excluded ? "!" : "") + path.dropFirst(root.count)
+        }
+    }
+
+    /// The path without macOS's `/private` prefix, which Git reports and the manifest loader may not.
+    private static func withoutPrivate(_ path: String) -> String {
+        path.hasPrefix("/private/") ? String(path.dropFirst("/private".count)) : path
     }
 
     private func warn(_ message: String) {

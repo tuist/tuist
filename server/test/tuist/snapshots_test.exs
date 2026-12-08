@@ -6,6 +6,7 @@ defmodule Tuist.SnapshotsTest do
   alias Tuist.Snapshots
   alias Tuist.Snapshots.Build
   alias Tuist.Snapshots.Diff
+  alias Tuist.Snapshots.Workers.StoreThumbnailsWorker
   alias Tuist.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -156,6 +157,53 @@ defmodule Tuist.SnapshotsTest do
 
       assert [%{status: "unchanged"}] = Snapshots.list_images(build)
       assert Snapshots.status(build, project) == "passed"
+    end
+  end
+
+  describe "recover_stalled_builds/1" do
+    # A completed build whose comparison job a pod took at `attempted_at` and
+    # last beat at `beat_at`, on its `attempt`th of 3 attempts.
+    defp executing_build(project, attempt, attempted_at, beat_at) do
+      binary = png(attempt)
+      Storage.put_object(Snapshots.blob_key(project, hash(binary)), binary, project.account)
+
+      {:ok, build, _} =
+        Snapshots.create_build(project, %{set_name: "phone-#{attempt}-#{beat_at.minute}"}, [
+          %{name: "a.png", content_hash: hash(binary)}
+        ])
+
+      {:ok, build} = Snapshots.complete_build(project, build)
+      Repo.update_all(from(b in Build, where: b.id == ^build.id), set: [updated_at: beat_at])
+
+      job = Repo.one!(from(j in Oban.Job, where: fragment("? ->> 'build_id'", j.args) == ^build.id))
+
+      Repo.update_all(from(j in Oban.Job, where: j.id == ^job.id),
+        set: [state: "executing", attempt: attempt, attempted_at: attempted_at]
+      )
+
+      {build, job.id}
+    end
+
+    test "requeues a comparison that stopped beating, and fails it on its last attempt", %{project: project} do
+      now = ~U[2026-11-26 15:00:00Z]
+      long_ago = ~U[2026-11-26 14:50:00Z]
+
+      {stalled, stalled_job} = executing_build(project, 1, long_ago, long_ago)
+      {last, last_job} = executing_build(project, 3, long_ago, long_ago)
+      # Taken long ago, but beat a minute ago: a big comparison still running.
+      {beating, beating_job} = executing_build(project, 2, long_ago, ~U[2026-11-26 14:59:00Z])
+
+      assert Snapshots.recover_stalled_builds(now) == 2
+
+      assert %{state: "available", scheduled_at: scheduled_at} = Repo.get!(Oban.Job, stalled_job)
+      assert DateTime.compare(scheduled_at, now) == :eq
+      assert Repo.get!(Build, stalled.id).state == "processing"
+
+      assert Repo.get!(Oban.Job, last_job).state == "discarded"
+      assert Repo.get!(Build, last.id).state == "failed"
+
+      assert Repo.get!(Oban.Job, beating_job).state == "executing"
+      assert Repo.get!(Build, beating.id).state == "processing"
     end
   end
 
@@ -498,7 +546,8 @@ defmodule Tuist.SnapshotsTest do
       assert Snapshots.library_groups(project) == [%{group: "Screens", count: 1}]
     end
 
-    test "default-branch builds store thumbnails, which pull request images fall back from", %{project: project} do
+    test "default-branch builds store thumbnails after their verdict, which pull request images fall back from",
+         %{project: project} do
       main = processed_build(project, %{git_branch: "main", git_commit_sha: @a}, [{"a.png", png(5, 1200, 800)}])
 
       pr =
@@ -508,6 +557,14 @@ defmodule Tuist.SnapshotsTest do
 
       [main_image] = Snapshots.list_images(main)
       [pr_image] = Snapshots.list_images(pr)
+
+      # The verdict doesn't wait for thumbnails: until the job renders them,
+      # the library shows the full-size image.
+      assert main.state == "processed"
+      assert Snapshots.image_binary(project, main_image, :thumbnail) == Snapshots.image_binary(project, main_image, :head)
+      assert [%{args: %{"build_id" => build_id}}] = all_enqueued(worker: StoreThumbnailsWorker)
+      assert build_id == main.id
+      assert :ok = perform_job(StoreThumbnailsWorker, %{build_id: main.id})
 
       # Scaled by 0.4 to fit 600×320.
       assert {:ok, thumbnail} = Snapshots.image_binary(project, main_image, :thumbnail)

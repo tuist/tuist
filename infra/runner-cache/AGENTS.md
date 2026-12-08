@@ -18,6 +18,15 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   Require clean guest detach, API absence AND stopped Tart VM before verifying
   and publishing. Never mount guest-written APFS on the host; use an unmounted read-only device
   and userspace fsck. Validate lease-bound guest usage separately from admission.
+- `Identity.Format` `asif` (set by the host, never a guest) is a macOS 27
+  guest's volume: an ASIF image that keeps its private name and that
+  `APFSImages.Disks` hot-plugs into the VM as a USB disk, because those guests
+  lose writes to images on their share. Everything else is the same Store:
+  journal, admission, eviction, publication and restores on other hosts. `Seal`
+  also requires `Disks.Released` (the hypervisor detached the disk after the
+  guest's clean detach; else `ErrUnreleased`) and verifies with `VerifyDisk`.
+  The server keeps an `asif` lineage per volume beside the `sparse` one, so
+  their masters never stand in for each other.
 - Only accepted publication becomes a master. Failed upload retries and restart
   recovery retain the same journal identity. Clear conflicts discard the branch.
 - Default custom capacity is 20 decimal GB; the server may choose 1 to 100 GB
@@ -126,7 +135,8 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   for its node (`/runners/cache-volumes/masters`, see `CacheVolumes.prefetch_heads/4`)
   through `PrefetchSpare`: free space above the larger of `MinFreeBytes` and
   `CheckoutCapacity` (a checkout evicts only idle masters for its room) plus
-  `Identity.RestoreBytes`, never evicting, written as a `.spare` master. macOS queues
+  `Identity.RestoreBytes`, evicting only idle masters of lineages the latest
+  listing leaves out (`Unlisted`), written as a `.spare` master. macOS queues
   prefetches (see tart-kubelet). Never create a private branch, publish, or extend
   the foreground budget from prefetch.
 - `Attach` never downloads, on either host (`LocalImages.cloneLocal`). It clones
@@ -263,18 +273,30 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   master is marked refreshed and inherits that master's last use. Without
   that, every macOS host followed every lineage it had used once (about 12,000
   background restores a day on 23 rack hosts, 2026-11-24).
-- `PrefetchSpare` admits only into free space and never evicts or reclaims; use it
-  for speculative downloads no job waits on. `HasMaster` reports a warm identity's master.
+- `PrefetchSpare` admits into free space plus the room of masters `Unlisted` reports
+  (the server's latest listing for this host leaves their lineage out, so its
+  holders keep copies) that no job holds or attaches and no refresh writes. It
+  never cancels speculative work, reclaims a sharing cache, or evicts a listed
+  lineage, so a listed download cannot push out what the host is meant to hold.
+  Without a known listing it evicts nothing. Use it for downloads no job waits on. `HasMaster` reports a warm identity's master.
 - Pressure eviction (`reserveBytes`, `evictionOrder`) removes, in order: generations a
   newer local master of their lineage supersedes; speculative masters (`<master>.spare`,
   written by a spare prefetch of a lineage with no used copy here, removed by the
-  first clone); the rest least recently used first (mtime). Lineages
+  first clone); lineages `Unlisted` reports (reason `unlisted`), except, with
+  `UnlistedRetention`, those a job used within it; the rest least recently used
+  first (mtime). macOS custom volumes retain for 24 h: jobs land on all hosts,
+  not only listed holders, and unlisted copies evicted within hours of use sent
+  the next job of the lineage cold. `PrefetchSpare` leaves retained copies too.
+  Lineages
   `LocalImages.InUse` (each host passes `Store.InUse`) reports held or attaching go
   last: their clones share the masters' blocks, and an attaching job would lose its
   base and go cold. The order never changes what admission can free, only what goes
   first. Each removal is an `evict` observation whose source is the reason.
 - `MasterNodeLabels(root)` advertises one `tuist.dev/cache-volume-<first 48 hex of
-  scope>` label per lineage with an installed `*.img` master. tart-kubelet
+  scope>` label per lineage with an installed `*.img` master, valued with the
+  newest generation installed (`true` only for a master whose name has none);
+  dispatch prefers hosts holding a volume's saved HEAD. The server must read
+  numeric values before hosts send them, since older servers only read `true`. tart-kubelet
   publishes it on the node heartbeat and the Linux agent merges it into its Node
   patch, removing labels of evicted lineages.
 - Linux refreshes a superseded master used in the last day to the new HEAD in
@@ -328,7 +350,10 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   ingests, publishes, restores and evicts checkout masters, and the host only
   wires it to its admission (`Room`, and `Spare` for a restore the server listed
   before any job asked: free space only, never evicting, never replacing a job's
-  request or waiting for room), transfer and tools. `CheckoutImages` is the
+  request or waiting for room), transfer and tools. A restore downloads inside
+  `Throttle` (macOS: background disk I/O), and a spare one waits while `Hold`
+  says the host runs a job, kept for the next `Maintain` like a build refused
+  for room. `CheckoutImages` is the
   only platform part. `APFSCheckoutImages` (macOS) keeps the tree at the image
   root and leaves ownership to the guest's `-owners off` attach.
   `Ext4CheckoutImages` (Linux) formats sparse ext4 with inode tables and journal
@@ -416,7 +441,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   different-inode guard.
 
 - `ActionsCache` (`actions_cache.go`) serves GitHub's cache v2 protocol on the
-  Linux agent's :8090: the three JSON twirp cache methods, plus Put Blob, Put
+  Linux agent's :8090 and on a rack Mac's tart-kubelet :8090 (see
+  `infra/tart-kubelet/AGENTS.md`), indexed by the server through
+  `ActionsServer` (`actions_index.go`): the three JSON twirp cache methods, plus Put Blob, Put
   Block, Put Block List and ranged reads (`Range` or `x-ms-range`) on
   `/actions-cache/blobs/<id>`, the parts of Azure Blob Storage `@actions/cache`
   and buildkit's `type=gha` client use. Every other `/twirp/` request goes to
@@ -437,8 +464,16 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
 - Entries live in a store, never on the host: the in-rack shard store's
   quota-capped bucket at the host's site, or the account's own storage, as the
   server places them. A restore relays ranged reads from the store's presigned
-  URL. `/actions-cache/healthz` fails while the store has not answered for 30
-  seconds, so the node shim leaves jobs on GitHub's cache during an outage.
+  URL. The one exception is a job restoring its own save before the copy
+  commits it (runnersbench restores 0.4 s after saving): a lookup from the
+  saving Pod for that exact key and version is answered from the staged upload
+  without asking the server, since the job's ref is read first and holds no
+  other entry for the key. Other Pods and other keys wait for the commit.
+  `finalize` never waits for the copy: on macOS a 1 GB copy takes about 15 s.
+  A failed copy stops these answers; a served upload stays until five minutes
+  after its last read. `/actions-cache/healthz` fails while the store has not
+  answered for 30 seconds, so the node shim leaves jobs on GitHub's cache
+  during an outage.
   It also fails for a Pod until the server says its job's account uses the
   mirror (`Enabled`), asked once per Pod and kept; the probe waits 100 ms of the
   shim's 150 ms for it, and the check finishes in the background for the next
@@ -446,12 +481,17 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
 - `ActionsStore` stages uploads under `actions-cache/uploads/` on the cache
   filesystem until `Run` copies them to the store (a presigned PUT bound to the
   SHA-256) and the server commits them; a failed copy drops the entry. A block
-  list commits by hard-linking its blocks into `parts/` in list order
-  and hashing them; the copy streams the parts. Never reassemble them into one
-  file before answering: the job waits on it, seconds per GB. Never fsync per
+  list commits by hard-linking its blocks into `parts/` in list order; the
+  copy hashes the parts (`Digest`) and then streams them. Never reassemble or
+  read them before answering: the job waits on it, and hashing alone cost the
+  agent 0.6 to 1.4 s per GB of a 3.7 to 7.3 s runnersbench save (2026-11-27). Never fsync per
   block either: buildx sends 1 MiB blocks one at a time, and an fsync on the
-  loop-mounted cache costs 11 ms. Each stream starts writeback every 16 MiB and
-  at its end, and the store fsyncs once all streams staged 16 MiB, which bounds
-  dirty pages the loop device's backing file still charges to the agent. It
+  loop-mounted cache costs 11 ms. Each stream writes back and waits every 16 MiB and
+  at its end. The provisioning script turns direct I/O on for the cache's loop
+  device, so written-back pages are on disk; where it is off
+  (`LoopDirectIO`, `ActionsStore.DirectIO`), the store also fsyncs once all
+  streams staged 16 MiB, since the backing file's pages still charge the agent.
+  That fsync costs about 0.5 s per GB, and buffered loop writes 4 to 8 times
+  more than direct (staging host, 2026-11-28). It
   writes at most four streams at a time and admits only above the reserve.
   Staging never evicts masters; uploads idle for an hour are removed.

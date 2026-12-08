@@ -64,8 +64,24 @@ machine kinds:
 
 All bootstrap with an operator-minted kubelet identity + SSH self-join,
 then wait for `Node.Ready`. The Linux kinds share the
-`controllers/linux` package and bind that identity to `system:node`;
-Apple Silicon uses the `tart-kubelet` role. The sections below detail the
+`controllers/linux` package and bind that identity to `system:node`, which
+reads every Secret, since the Node authorizer scopes only
+`system:node:<name>` users; `macosFleet.linuxNodeCertificates` moves the OVH
+and Vultr kubelets onto kubeadm certificate identities and drops the
+operator's `bind` on `system:node` (see
+[Linux node certificates](docs/linux-node-certificates.md));
+Apple Silicon uses the `tart-kubelet` role, with a short-lived token the host
+rotates (`credentials.EnsureTartKubeletIdentity`) and node-scoped grants the
+node access controller (`controllers/macos/node_access_controller.go`) keeps:
+see "Node access" in [`infra/tart-kubelet`](../tart-kubelet/AGENTS.md). A
+macOS host's token lives `--node-credential-ttl` (7 days). A host whose Node
+has been NotReady or Unknown with no heartbeat for half that gets a fresh
+kubeconfig through the drift push, at most once per half lifetime
+(`controllers/macos/credential_repush.go`), so one cut off longer than its
+token rejoins once it is reachable again. The chart's admission
+policy holds a host to its own Node's labels, taints and Pods; the real-API
+test is `controllers/macos/node_scope_envtest_test.go` (needs helm and
+`KUBEBUILDER_ASSETS`, skips without). The sections below detail the
 Apple Silicon kind.
 
 Scaleway Elastic Metal support (`ScalewayElasticMetalMachine`, its template
@@ -81,6 +97,31 @@ adopts preordered hosts and performs the disk conversion the provider installer
 cannot express, followed by the shared self-join. Its Ready path also reconciles
 qualified private networks. See `docs/vultr-baremetal-support.md` and the Vultr
 private-network guide above.
+
+## The operator's own credentials
+
+The operator holds Secrets and ServiceAccounts only in its release namespace
+(`<name>-credentials` Role), and its manager caches them there only, so a
+Secret this provider reads or writes lives in `--secrets-namespace`; one placed
+anywhere else is unreadable by design. In the namespaces macOS Pods run in
+(the runner and sandbox namespaces, `<name>-macos-pod-refs`) it holds `get` on
+Secrets and ConfigMaps and `create` on ServiceAccount tokens, because RBAC lets
+the node access controller write a per-node pod-refs Role only with what the
+operator holds there; a macOS Pod in any other namespace gets no grant. In
+kube-system it may create and delete `bootstrap-token-*` Secrets and read
+nothing. RBAC cannot scope a binding by name or subject, so
+`<name>-identity-writes` (a ValidatingAdmissionPolicy in
+`capi-scaleway-applesilicon.yaml`) admits only `tart-kubelet-<machine>`
+ClusterRoleBindings of the tart-kubelet role or `system:node` to the one
+ServiceAccount of that name in the release namespace, and only RoleBindings of
+a Role to one `tart-kubelet-<node>` ServiceAccount there; with `bind` on
+`system:node`, a RoleBinding of it would otherwise read any namespace's
+Secrets. Before this, a
+cluster-wide Secret rule let the operator read every Secret, the 1Password
+service account token included. `controllers/shared/operator_rbac_envtest_test.go`
+checks the boundary and `controllers/macos/node_scope_envtest_test.go` the node
+access grants under it, both against a real API server (needs helm and
+`KUBEBUILDER_ASSETS`).
 
 ## CRDs
 
@@ -320,7 +361,7 @@ own source address. Notes:
   refills within seconds, which is why hosts stayed wedged for weeks with the
   watchdog installed and firing.
 
-Two auxiliary controllers run alongside it:
+Three auxiliary controllers run alongside it:
 
 - **OrphanReclaimer** (`controllers/orphan_reclaimer.go`) — a
   leader-gated periodic sweep that returns Scaleway hosts which were
@@ -337,6 +378,15 @@ Two auxiliary controllers run alongside it:
   `scaleway_orphan_servers` gauge. Enabled by
   `macosFleet.orphanReclaim.poolPrefix`, which also serves as the
   delete path's pool-prefix fallback for legacy CRs.
+- **NodeIdentitySweep** (`controllers/shared/node_identity_gc.go`): a
+  leader-gated sweep for the `tart-kubelet-<machine>` identities every kind
+  mints (ServiceAccount, long-lived token, ClusterRoleBinding to tart-kubelet
+  or `system:node`) whose machine, RackHostLease and Node are all gone. Each
+  kind's delete path revokes its identity only while the finalizer runs, so a
+  stripped finalizer or a removed CRD left valid tokens behind (staging's
+  Elastic Metal `kura-fleet-*`, production's pre-MachineDeployment
+  `macos-fleet-0/-1`). It exports `capt_orphaned_node_identities` and revokes
+  them only with `macosFleet.nodeIdentitySweep.revoke`.
 - **FleetSpreadReconciler** (`controllers/fleetspread_controller.go`) —
   re-rolls a target Deployment when the Ready Mac mini set changes so
   Pods spread across newly-joined hosts.
@@ -362,12 +412,15 @@ carve-outs, and nothing else: not the host's listeners on any of its addresses
   link-local, multicast). The PN carve-out covers 443 as well as the
   NodePorts: the fr-par runner cache is a private gateway whose HTTPS
   hostname resolves to a PN address.
-- The cluster's node ports (8472/udp Cilium VXLAN, 4240/tcp cilium-health,
-  10250/tcp kubelet) are dropped to every destination, public ones included.
+- The cluster's node ports (8472/udp Cilium VXLAN, 51871/udp Cilium
+  WireGuard, 4240/tcp cilium-health, 10250/tcp kubelet) are dropped to every
+  destination, public ones included.
   A rack guest leaves through the rack's public address, which is also the
   storage node's cluster InternalIP, so every Cilium node takes its packets
   for that node's (`remote-node`). Cilium trusts the identity in a VXLAN
-  header from a node address.
+  header from a node address. A guest sending from 51871 to a node's 51871
+  would take the edge's masquerade mapping for that pair, and the node's
+  WireGuard replies to the storage node would reach the guest.
 - The host's own connections to a guest (the metrics forwarder, VNC relays)
   get state from an outbound pass, or the guest's reply would hit the drop.
 - IPv6 is keyed on the vmnet bridges (`bridge100`-`bridge103`; `bridge0` is
@@ -471,7 +524,12 @@ picks the lend up rather than bootstrapping over it.
    key of its own (`rack-lease-<host>-ssh`) and publishing the public half in
    `status.sshPublicKey`; any other host it refuses.
 3. The lender cordons its Node and waits for its jobs to finish (a host is
-   never handed over mid-job), revokes the host's identity here, deletes its
+   never handed over mid-job) and for its macOS sandboxes to leave the host
+   (`bootstrap.SandboxState`: journals and `sbx-` VMs in tart-kubelet's
+   store). The cordon makes the env's server archive them off the host. A
+   journal names the Node that wrote it, and tart-kubelet under any other
+   Node refuses every VM over it, as larch-runner-a05 did in staging on
+   2026-12-03. Then it revokes the host's identity here, deletes its
    Node and its per-machine egress Service, and hands the runtime over
    (`bootstrap.HandOverRuntime`): it moves the host's runtime owner marker to
    the borrower and authorizes the borrower's key, then sets `spec.phase: Lent`
@@ -497,7 +555,9 @@ picks the lend up rather than bootstrapping over it.
 
 **Returning** (clearing `lendTo`) runs Returning, Released, Reclaimed. The
 lender sets `spec.phase: Returning`; the borrower cordons its Node, waits for
-its jobs, revokes the identity, deletes the Node and reports Released. Only
+its jobs and, on a host it ran its runtime on, for its macOS sandboxes to be
+archived (`SandboxesOnHost`), revokes the identity, deletes the Node and
+reports Released. Only
 then does the lender take the runtime back: it removes the borrower's key and
 moves the marker home, deletes the tailnet devices the host ran as in both
 envs (each takeover logs it in as a new device, and the old one would keep
@@ -687,7 +747,7 @@ mode behind it:
   drops the TOFU fingerprint, so bootstrap starts over from nothing when the
   quarantine expires. Bootstrap starts tart-kubelet before its last fatal step
   (`installLogShipper`), so a host can exhaust its attempts while already
-  registering a Node and holding a working long-lived token, and a host that
+  registering a Node and holding a working token, and a host that
   was re-imaged presents a host key its old pin rejects on every dial.
 
 ### The first dial
@@ -1653,7 +1713,11 @@ presents. The Tailscale API does not say which key a device joined with, so
 the hand-out record is what tells the two apart. A host a stick installed
 after its seed was handed out is still held to the install's key and fails its
 converge with a host key mismatch; deleting `host-fingerprint` from its
-`rack-linux-<host UUID>-<device ID>-bootstrap` Secret pins it on first use.
+`rack-linux-<host UUID>-<device ID>-bootstrap` Secret pins it on first use. Rack dials ask for the host's ed25519 key first (`dialRackSSH`), the only
+key an install gives a host: openssh-server's package scripts later add ECDSA
+and RSA keys, which Go's client otherwise prefers, and the host would answer
+with a key nobody pinned. A host pinned to another key type, or with no ed25519
+key, is dialed again with the default algorithms; the pin must match either way.
 The boot MAC is `spec.bootMAC`, or the management port the
 machine announced (its `RackLinuxCandidate`, below), in `status.bootMAC`; a
 host with neither is `Registering` until its stick announces it. The host takes
@@ -1936,8 +2000,11 @@ minutes, without an error), the operator leaves the node to it; a new
 configuration it has not applied three minutes after publishing, or no live
 agent, is applied over SSH, and without an agent every hour too. The two
 never overlap on a host (`flock` on `/run/tuist-rack-node.lock`). A control
-plane on a minor other than the operator's `KubernetesMinor` holds converges
-(`ConvergeHeld`) until the operator renders for it. Before any converge over
+plane on a minor other than the operator's `KubernetesMinor` never upgrades a
+running kubelet: one already on the control plane's minor follows it, one on
+the operator's minor keeps its own version and still converges everything
+else, and only one on a third minor holds (`ConvergeHeld`) until the operator
+renders for it. Before any converge over
 SSH it refuses while `kube-system/cilium` would schedule onto a node carrying
 `cilium.io/no-schedule=true`.
 
@@ -2091,7 +2158,7 @@ configuration carrying the dummy (`clusterAddressApplied`: the agent's, or the
 SSH converge's, applied hash equals the published one). Cilium binds its health
 responder to the node IP once at start and never retries, so a Cilium that
 starts before the address exists answers no node probe until it restarts. Every edge of the host's site renders
-`tuist_cluster_forwards`: DNAT of 8472/udp, 4240/tcp and 10250/tcp on each
+`tuist_cluster_forwards`: DNAT of 8472/udp, 51871/udp (Cilium's WireGuard), 4240/tcp and 10250/tcp on each
 cluster-network host's public address to its address, from the set `nodes`.
 `RackNodeConfig.clusterNodeSets` asks the node agent to keep that set equal to
 the Cilium nodes' IPv4 InternalIPs and ExternalIPs (`racknode.ClusterNodeAddresses`): a Hetzner Cloud node, the control plane included, has only an ExternalIP. The
@@ -2322,6 +2389,97 @@ another env"). An annotation on the lender's RackAppleSiliconMachine has no
 effect on a lent host, so alder runs one Tart only when staging, canary and
 production all select it.
 
+## Host Tailscale upgrades
+
+Mac hosts' `tailscaled` moves the same way as Tart, through the drift loop.
+The image carries the default (`TAILSCALE_VERSION`) at
+`/opt/tailscale/tailscale-darwin-arm64.tar.gz` and both it and
+`TAILSCALE_NEXT_VERSION` under `/opt/tailscale/releases/<version>/`. A host
+runs:
+
+1. the release its Machine's (or lent host's `RackHostLease`'s)
+   `tuist.dev/tailscale-version` annotation names, else
+2. `macosFleet.tailscale.version` (`CAPI_TAILSCALE_VERSION`), else
+3. the image's `TAILSCALE_VERSION`.
+
+A pin never turns Tailscale on for a fleet without it, and one naming a release
+the image lacks is ignored with a `TailscaleVersionUnavailable` event. Adding a
+release to the image changes no unpinned host's hash; selecting it drifts
+exactly the hosts that select it, `--machine-max-concurrent-reconciles` (4) at a
+time. The push stops `tailscaled`, swaps the binaries and starts it again with
+the same state, so each host is off the tailnet for a few seconds: its log
+shipping, metrics scrapes, VNC relays and runner-cache routes resume when it
+reconnects, and running VMs keep running.
+
+A push that falls back to the tailnet (`SkipTailscaleInstall`) cannot swap
+`tailscaled` under its own session. It stamps the host converged anyway, so
+confirm the version rather than trusting the hash:
+
+```bash
+kubectl annotate rasm <machine> tuist.dev/tailscale-version=1.106.4   # or samm
+# on any 1.106.4 node: a link with ML-KEM-768 reads wg-v1-ts-pqh-v1
+tailscale status --json | jq '.Peer[] | {HostName, Protocol}'
+```
+
+The Tailscale admin console's Machines page (or the devices API's
+`clientVersion`) lists every device's version.
+
+The annotation is the switch and the revert, and neither needs a deploy: no
+chart renders these objects, and the operators patch them by merge, so a
+deploy keeps it. It wins over `macosFleet.tailscale.version` in either
+direction. A host borrowed from another env is pinned on its `RackHostLease`
+in the borrowing cluster.
+
+```bash
+kubectl -n <ns> annotate --overwrite samm|rasm|rackhostlease <name> tuist.dev/tailscale-version=1.106.4  # move
+kubectl -n <ns> annotate --overwrite samm|rasm|rackhostlease <name> tuist.dev/tailscale-version=1.96.5   # revert
+kubectl -n <ns> annotate --overwrite samm,rasm,rackhostlease --all tuist.dev/tailscale-version=1.96.5    # revert an env
+```
+
+The annotation starts a reconcile at once; the push takes about as long as a
+drift push, and the host is off the tailnet for a few seconds. Move each env
+by annotation, one host first, and set `macosFleet.tailscale.version` only once
+every env runs the release, then remove the annotations. A Machine created
+after a revert follows the fleet value, so annotate it too. Keep a release in
+the image until no environment selects it.
+
+Annotating a `samm` or `rasm` needs the write tier; a `rackhostlease` or `rlm`
+needs `tuist-fleet-unwedge`'s patch on them (standing on staging, an elevation
+on canary and production). RBAC cannot limit a patch to annotations, so that
+grant also lets the write tier patch a lease's spec, which belongs to the
+lender, and a RackLinuxMachine's. Patch only the annotation.
+
+Confirm a link from the 1.106.3 operator proxies, which report no `Protocol`:
+`tailscale whois --json <peer IP> | jq .Node.Cap` reads 152 for a 1.106 peer,
+and `tailscale debug metrics` counts
+`wireguard_handshake_hybrid_{initiator,responder}_completed` beside the
+classical counters. On staging on 2026-12-05, a Scaleway mini's pin took 20 to
+35 s from annotation to pushed hash and its revert 23 s; the xcresult VM's
+ConfigMap switch and restart took 60 to 90 s to a Ready VM.
+
+Rack Linux nodes install Tailscale from pkgs.tailscale.com at install time
+(`rackinstall` seed), at whatever release is newest then. Their node
+configuration pins it once `rackLinuxFleet.tailscale.version` or a
+RackLinuxMachine's `tuist.dev/tailscale-version` names a release: the node
+agent installs exactly that release, up or down, holds the package, and does it
+before restarting containerd and the kubelet (any configuration change restarts
+both). The install runs in a transient systemd unit, because the package
+restarts `tailscaled` and the operator's own apply reaches the node over the
+tailnet. An edge is one of its site's two subnet routers, so move one edge,
+check `tailscale status` on it, then its pair. The annotation moves and reverts
+a node without a deploy, as on the Macs, and wins over the fleet value:
+`kubectl -n <ns> annotate --overwrite rlm <name> tuist.dev/tailscale-version=<release>`.
+The node agent applies it within its 30-second poll; apt installs the release
+in either direction.
+
+Production's nodes ran these releases before any was pinned (read from the
+admin console on 2026-12-04). They are the revert targets for the first move:
+
+| Nodes | Release |
+| --- | --- |
+| ber1-edge-a, ber1-edge-b, ber1-store-a | 1.104.5 |
+| larch-edge-a, larch-edge-b, larch-store-a | 1.104.7 |
+
 ## Module layout
 
 ```
@@ -2371,6 +2529,8 @@ infra/cluster-api-provider-tuist/
 │       ├── kata_runtime_drift.go    # detect + repair a node that joined without the kata runtime
 │       ├── kata_shared_memory.go    # /dev/shm ceiling for Kata guest RAM + the host-config proof
 │       ├── kata_virtiofs.go         # virtiofsd file budget (fs.nr_open + Kata config.d drop-in)
+│       ├── kata_block_rootfs.go     # opt-in devmapper rootfs for kata-qemu (thin pool on /data, virtio-blk)
+│       ├── kata_block_rootfs_inplace.go # drain-and-convert a Ready box to it, one slot at a time
 │       └── kata_kvm.go              # install + prove the KVM guest kernel, label tuist.dev/kata-kvm
 ├── internal/
 │   ├── power/        # PDU / smart-plug drivers, eaton and shelly (the rack's remote reboot), the Eaton ATS reads; eatontest fakes a PDU card and an ATS card
@@ -2560,6 +2720,53 @@ label intact. Non-Kata fleets are unaffected. The Hetzner worker template in
 `infra/k8s/clusters/bare-metal.yaml` installs identical files for new workers
 (checked by a test); existing Hetzner workers do not use this OVH repair path.
 
+`spec.kataBlockRootfs` (Helm `ovhFleets.<fleet>.machine.kataBlockRootfs`, on
+in staging only) gives kata-qemu containers a devmapper rootfs, which the guest
+mounts as ext4 over virtio-blk, instead of the overlayfs snapshot shared over
+virtio-fs. A Redis `make -j5` in a 4 vCPU staging VM took 24.8 s instead of
+35.4 s. `controllers/linux/kata_block_rootfs.go` keeps the thin pool in
+preallocated loop files under `/data/kata-devmapper`, sized to leave room for the runner cache volume and brought up before
+containerd by `tuist-kata-devmapper.service`, fills in containerd's devmapper
+section, sets `snapshotter = "devmapper"` on the kata-qemu handler only, and
+installs the Kata drop-in `50-tuist-block-rootfs.toml`. The loops use direct
+I/O, and the drop-in has QEMU drop the guest's flushes (passed through, each
+was an fsync of `/data`'s md RAID1 and apt installs ran about 12 s slower than
+over virtio-fs) and open the thin devices through the host page cache
+(`block_device_cache_direct = false`): with O_DIRECT the job's work directory
+and `/tmp`, which live in this rootfs, wrote back straight to md4, and
+concurrent GitHub Actions cache saves saturated it. The drop-in names
+`/opt/kata/bin/qemu-system-x86_64-tuist` as the hypervisor, a wrapper that
+starts QEMU with `-global virtio-blk-device.write-cache=off`, so the guest stops
+sending flushes `noflush` discards anyway (fsync 44k to 75k per second), and
+with every virtio-blk device on one polling iothread, which cuts a request's
+round trip from about 8.8 to 5.8 µs (fsync 74k to about 110k). Kata's own
+`enable_iothreads` is slower; keep it off. Each idle iothread waits in
+`io_uring_enter` with poll requests in flight, which the 6.8 kernel counts as
+iowait, so host IO PSI (`node_pressure_io_*`) and CPU iowait read near one
+blocked task per running VM even on an idle disk. Judge host disk contention by
+md4/NVMe busy time and latency, or guest PSI, not host IO PSI. Write
+the wrapper before the drop-in, and never keep it without `noflush`: without it
+write-through flushes the host after every write. runc Pods keep
+overlayfs. A fresh join sets it up; on the Ready path
+`kata_block_rootfs_inplace.go` converts a box that joined without it, with no
+reinstall. It probes the box first (pool active, handler snapshotter, drop-in,
+`ctr plugins ls` shows devmapper `ok`) and stamps a passing box
+`tuist.dev/kata-block-rootfs=<revision>` without draining it. A converted box
+whose drop-in is out of date gets the new one written in place, also without a
+drain (the shim reads it for each new sandbox); bump the revision to make
+stamped boxes probe again. Otherwise it takes a
+rollout slot (`tuist.dev/kata-block-rootfs-converting` on the Node; at most
+`--linux-rollout-max-draining`, shared with the kubelet config re-push's
+`tuist.dev/kubelet-config-draining`, across the cluster), cordons, waits for
+runner jobs like a release does, runs the setup and restarts containerd, then
+stamps and uncordons. The Machine's template (`cluster.x-k8s.io/cloned-from-name`)
+decides, since the fleets are OnDelete and the Machine spec is a copy. A failed
+conversion keeps the box cordoned with `KataBlockRootfsReady=False`
+(`ConversionFailed`). `tuist.dev/kata-host-config` does not cover it. Without the `io.containerd.cri.runtime-handler`
+Pod annotation the kubelet pulls into overlayfs and containerd unpacks the image
+into devmapper on the first container start, so each runner image is stored
+twice. The Hetzner worker template does not have it.
+
 Nested virtualization (`controllers/linux/kata_kvm.go`) follows the same
 proof shape on every OVH Kata host, after the runtime and host-configuration proofs
 hold. The repair downloads the pinned `kata-kvm-kernel@` release, checks it
@@ -2706,6 +2913,40 @@ string, so the bare number would advertise 5 Mbps for a box reported as
 "5 Gbps"; and every field is nullable, so an absent bandwidth block is an
 ordinary answer that resolves to zero.
 
+## Host SSH for orbs on OVH Linux hosts
+
+`reconcileHostSSH` (`controllers/linux/host_ssh.go`) is the Linux side of
+macos-host-bootstrap's `installHostSSH`: the hidden `tuist-diag` user, the
+CA from `--host-ssh-ca-public-key`, the principal `diag@<Machine>` and an
+`sshd_config.d` drop-in. infra/AGENTS.md "SSH to a macOS host from an orb"
+describes the whole flow.
+
+- It runs last on the OVH Ready path and is never a return path: diagnostic
+  access must not hold another repair. It restarts nothing and reloads sshd
+  only after `sshd -t` and `sshd -T` pass. A script that fails exits 3 after
+  removing the CA and principals file, which sshd reads at each login.
+- `tuist.dev/host-ssh` on the Node is the hash of the script that last ran,
+  so a CA change rolls to every node on its next resync. A host that rejected
+  the script gets `tuist.dev/host-ssh-failed` with that hash and is retried
+  only when the script changes; an unreachable host is retried every resync.
+- Root may run only commands that can neither run another, write, nor print
+  a file. GNU du's `--files0-from` prints the file it reads, so du stays
+  behind its sudoers regular expression, and ctr is pinned to its listings.
+  `TestHostSSHSudoAllowlist` checks this; never add a cleanup command or a
+  content reader without the reviewers who own the host's data.
+- Nothing of tuist-diag's outlives the grant: its home is root's and
+  recreated empty on every run, the drop-in's `Match User tuist-diag` block
+  turns off `authorized_keys` and forwarding (and ends with `Match all`; the
+  install fails if `sshd -T` for another user changes), cron and at deny it,
+  and the `tuist-diag-guard` timer reloads the nftables rule that rejects its
+  sockets' packets and kills its processes unless one of them has a root
+  `sshd` parent younger than `hostSSHMaxSessionSeconds` (tuist-diag can fake
+  a title or stay young, not a root parent). Any failing step, `nft`
+  missing included, removes certificate login and exits
+  `hostSSHRejectedStatus`, so the Node is marked failed and not retried
+  until the script changes; clear `tuist.dev/host-ssh-failed` to retry one.
+  `TestHostSSHDropInConfig` and `TestHostSSHGuard` check both halves.
+
 ## sshd stays reachable on Linux hosts
 
 Every repair the operator makes to a Linux host (kubelet config, private-network
@@ -2731,6 +2972,75 @@ converge's hash, so changing them rolls to every rack host. Neither the re-push
 nor the converge restarts sshd, because both run over the session sshd serves.
 A host whose `:22` is already dead cannot receive them. Recover it out of band
 with `systemctl reset-failed ssh.service ssh.socket && systemctl start ssh.socket`.
+
+## Host OpenSSH: post-quantum key exchange
+
+The operator's SSH client (`golang.org/x/crypto/ssh`) offers
+`mlkem768x25519-sha256` but not `sntrup761x25519-sha512`, and Ubuntu 24.04's
+OpenSSH 9.6 offers only the latter, so its connections to OVH and Vultr hosts
+(public addresses, off the tailnet) use classical `curve25519-sha256`. The
+image carries `/opt/openssh-noble`: Ubuntu 26.04's OpenSSH source package
+rebuilt for noble unchanged (Dockerfile `openssh-noble-builder`, pinned by
+source sha256; same config paths, units and socket activation as noble's).
+`reconcileHostOpenSSH` (`controllers/linux/host_openssh.go`) switches a host
+by its Machine's annotation, last on the OVH and Vultr Ready paths and never
+as a return path:
+
+```bash
+# On (one host), and the no-deploy revert to noble's own packages:
+kubectl -n <ns> annotate --overwrite ovhdedicatedmachine <name> tuist.dev/openssh=backport
+kubectl -n <ns> annotate --overwrite ovhdedicatedmachine <name> tuist.dev/openssh=stock
+# (vultrmachine for Vultr hosts). Removing the annotation leaves the host as it is.
+kubectl get node <name> -o jsonpath='{.metadata.annotations.tuist\.dev/openssh-applied}{"\n"}'
+```
+
+- No annotation, an unknown value, or `backport` on an image without the
+  packages never dials the host, so the code ships dark. Annotations live on
+  the Machine, which deploys do not reset.
+- The provider pipes the packages over its pinned SSH connection, and
+  `host_openssh.sh` runs as the transient oneshot unit `tuist-openssh-switch`,
+  so a dropped connection cannot stop it half way; the next reconcile finds
+  the result. It refuses (exit 3, nothing changed) unless ssh.service has
+  `KillMode=process` and the target sshd accepts the live config (`sshd -t`
+  from the unpacked package). It keeps the stock packages it replaces in
+  `/var/lib/tuist/openssh/stock`, so the revert does not need the archive.
+  `policy-rc.d` stops dpkg restarting sshd unchecked; after the install it
+  runs `sshd -t`, restarts ssh.service (sessions survive), and needs a local
+  connection to reach user authentication, with ML-KEM for the backport.
+  Any failure reinstalls the previous packages (exit 3); exit 5 means that
+  failed too. The Node's `tuist.dev/openssh-applied` or
+  `tuist.dev/openssh-failed` holds the mode and script hash; a failed switch
+  is not retried until it changes. Log on the host:
+  `/var/lib/tuist/openssh/switch.log`.
+- A listener systemd stopped tracking (`ssh.service: Found left-over process
+  ... (sshd)` in syslog) survives every `KillMode=process` restart and keeps
+  accepting beside the new one. After a switch it runs the other version's
+  per-connection binary: a 9.6 listener re-execs `/usr/sbin/sshd -R`, which
+  10.x refuses (`sshd[...]: -R not supported here` in syslog), and the
+  connection resets before authentication. The restart therefore stops every
+  `[listener]` in ssh.service's control group but its `MainPID`, and fails
+  (rolling back) if one does not exit. A switch the provider could not reach
+  logs `OpenSSH switch did not finish; will retry` and is retried only on
+  the 10-minute resync.
+- Roll the backport beyond one host only after a staging host has gone
+  backport → stock → backport with each step stamped on the Node within a
+  minute of the annotation, and the provider's own dials reached it from an
+  exempt address (the pod subnet) with no resets.
+- OpenSSH 9.8+ penalises source addresses that fail to authenticate
+  (`PerSourcePenalties`, on by default): 5 s per failed authentication and
+  1 s per connection dropped before it, and once an address has 15 s it is
+  refused until they lapse. Callers that share an address (cluster egress,
+  the kube-impersonator's orb tunnel) would share the penalty, so `backport`
+  hosts exempt them in `/etc/ssh/sshd_config.d/005-tuist-penalty-exempt.conf`
+  (`PerSourcePenaltyExemptList`): the pod subnet from
+  `kube-system/kubeadm-config` plus `--ssh-ingress-allow-cidrs`. Changing
+  either rewrites only the drop-in; `stock` removes it, since 9.6 rejects the
+  keyword.
+- Ubuntu 26.04's security updates are not picked up by `apt`: bump
+  `OPENSSH_NOBLE_SOURCE` and its sha256s with each `resolute-security`
+  release, which rolls every `backport` host on its next resync. The weekly
+  `OpenSSH Noble Backport` workflow fails, and posts to Slack, when the pin
+  is behind, and prints the new pins.
 
 ## Node memory governance
 
@@ -2776,9 +3086,10 @@ any change here re-pushes through `kubelet_config_drift.go` to every already-Rea
 node and restarts its kubelet — no machine roll, and running pods survive (the
 re-push never touches containerd, apt, or the `/data` mounts), but it lands on
 all three Linux fleets at once. Prefer a low-traffic window. A node running
-exclusive-CPU Pods is the exception: the restart would leak their cores, so the
-re-push waits there until the node is cordoned and empty (see "Exclusive CPUs
-on Kata runner hosts").
+exclusive-CPU Pods is the exception: the restart would leak their cores, so Kata
+runner boxes drain first, a few at a time in rollout slots shared with the
+devmapper conversion, and are pushed once empty (see "Exclusive CPUs on Kata
+runner hosts" and docs/exclusive-runner-cpus.md).
 
 **Rollback is not symmetric.** Turning `MemoryQoS` back off does not reliably
 clear the `memory.min` / `memory.low` values already written to existing cgroups
@@ -2963,8 +3274,10 @@ the fleet key + a known sudo password) and marked *before* it joins the pool. Th
    retries. The state is the displayName alone, so a restart resumes from
    OVH, and none of the markers starts with a prefix, so no fleet adopts a box
    mid-prep. Its events are on the fleet's template. This is how agents prep:
-   one approved rename through Atlas (infra/AGENTS.md, "From an Amp orb"),
-   never this task, which reads the `OVH_API` token.
+   one rename through Atlas's `ovh_set_server_display_name`, which needs no
+   approval while the box still has OVH's default name (its service name) or
+   is `prep-failed-<prefix>` (infra/AGENTS.md, "From an Amp orb"), never this
+   task, which reads the `OVH_API` token.
 
    **Vultr is a conversion, not an install.** Its API exposes no partitioning
    control and its installer offers only RAID 1 across both disks (one
@@ -3252,10 +3565,7 @@ mini in every macOS fleet.
 The VNC relay is the one thing that genuinely breaks without this. Its
 port is pinned per host (so the per-Mac Tailscale egress Service can
 declare it) while a relay is per *Pod*, so a second guest needs a
-second port and the Service has to front it. The chart expresses a
-mixed fleet through `runnersFleet.machineGroups[]` — see the comments
-in `infra/helm/tuist/templates/runners-fleet.yaml` for why each group
-gets its own Machine-object label but shares the fleet's Node label.
+second port and the Service has to front it.
 
 ### Scale down
 ```bash
@@ -3288,9 +3598,9 @@ scw apple-silicon server update <server-id> schedule-deletion=true zone=fr-par-1
 A pool host scheduled for deletion is still adoptable until it goes, so
 schedule it only once nothing in that env needs a spare.
 
-Staging and canary rent no runner hosts (`runnersFleet.hostCount: 0`;
-their macOS jobs run on lent alder rack hosts, see `infra/rack-nodes/AGENTS.md`),
-and keep one `macosFleet` mini each for the xcresult processor. Their
+No env rents macOS runner hosts: macOS jobs run on the alder rack (staging
+and canary on hosts production lends them, see `infra/rack-nodes/AGENTS.md`).
+Staging and canary keep one `macosFleet` mini each for the xcresult processor. Their
 pools hold no spare, so replacing that mini means ordering a
 `tuist-pool-` host first.
 
@@ -3519,7 +3829,8 @@ another host. No release-triggered or scheduled OS policy is enabled.
 LVM installation requires the explicit `tuist.dev/kura-storage-layout: lvm-v1`
 annotation on the infrastructure Machine or rack host (or `rack-seed --kura-lvm`
 for a deliberately prepared standalone seed). For a rented pool, set it on the
-MachineDeployment's `spec.template.metadata.annotations`; CAPI passes Machine
+MachineDeployment's `spec.template.metadata.annotations` (an OVH fleet does
+this with `ovhFleets.<key>.kuraStorageLayout`); CAPI passes Machine
 annotations to the cloned infrastructure Machine. Do not put it on the outer
 infrastructure-template metadata. Select replacement pools only after planning
 landing capacity; no managed pool opts in by

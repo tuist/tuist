@@ -36,22 +36,22 @@ defmodule TuistWeb.Components.UserSecurity do
               aria-label={dgettext("dashboard_auth", "Actions")}
             >
               <:icon><.dots_vertical /></:icon>
-              <.dropdown_item
+              <.menu_item
                 label={dgettext("dashboard_auth", "Rename")}
                 value="rename"
                 on_click="open-security-modal"
                 phx-value-id={"rename-passkey-#{passkey.id}"}
               >
-                <:left_icon><.pencil /></:left_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                <:icon><.pencil /></:icon>
+              </.menu_item>
+              <.menu_item
                 label={dgettext("dashboard_auth", "Remove")}
                 value="remove"
                 on_click="open-security-modal"
                 phx-value-id={"remove-passkey-#{passkey.id}"}
               >
-                <:left_icon><.trash /></:left_icon>
-              </.dropdown_item>
+                <:icon><.trash /></:icon>
+              </.menu_item>
             </.dropdown>
             <.modal
               id={"rename-passkey-#{passkey.id}"}
@@ -162,6 +162,74 @@ defmodule TuistWeb.Components.UserSecurity do
     """
   end
 
+  attr :ssh_keys, :list, required: true
+  attr :editable, :boolean, default: true
+
+  def ssh_keys(assigns) do
+    ~H"""
+    <.table id="ssh-key-list" rows={@ssh_keys}>
+      <:col :let={key} label={dgettext("dashboard_auth", "Name")}>
+        <.text_cell label={key.name} sublabel={key.fingerprint} title={key.fingerprint} />
+      </:col>
+      <:col :let={key} label={dgettext("dashboard_auth", "Created")}>
+        <.text_cell label={Calendar.strftime(key.inserted_at, "%Y-%m-%d")} />
+      </:col>
+      <:col :let={key} label={dgettext("dashboard_auth", "Last used")}>
+        <.text_cell label={
+          if key.last_used_at,
+            do: Tuist.Utilities.DateFormatter.from_now(key.last_used_at),
+            else: dgettext("dashboard_auth", "Never used")
+        } />
+      </:col>
+      <:col :let={key} label="">
+        <.button_cell :if={@editable}>
+          <:button>
+            <.modal
+              id={"remove-ssh-key-#{key.id}"}
+              title={dgettext("dashboard_auth", "Remove SSH key?")}
+              description={
+                dgettext(
+                  "dashboard_auth",
+                  "%{name} will no longer connect to your sandboxes. Open sessions stay connected until they end.",
+                  name: key.name
+                )
+              }
+            >
+              <:trigger :let={attrs}>
+                <.button
+                  variant="secondary"
+                  size="small"
+                  label={dgettext("dashboard_auth", "Remove")}
+                  aria-label={dgettext("dashboard_auth", "Remove %{name}", name: key.name)}
+                  {attrs}
+                />
+              </:trigger>
+              <:footer>
+                <.modal_footer>
+                  <:action>
+                    <.button
+                      variant="secondary"
+                      label={dgettext("dashboard_auth", "Cancel")}
+                      phx-click="close-security-modal"
+                      phx-value-id={"remove-ssh-key-#{key.id}"}
+                    />
+                    <.button
+                      variant="destructive"
+                      label={dgettext("dashboard_auth", "Remove SSH key")}
+                      phx-click="remove_ssh_key"
+                      phx-value-id={key.id}
+                    />
+                  </:action>
+                </.modal_footer>
+              </:footer>
+            </.modal>
+          </:button>
+        </.button_cell>
+      </:col>
+    </.table>
+    """
+  end
+
   attr :recovery_modal, :string, default: nil
 
   def mfa_controls(assigns) do
@@ -176,7 +244,7 @@ defmodule TuistWeb.Components.UserSecurity do
           phx-click="open-security-modal"
           phx-value-id="regenerate-recovery-modal"
         >
-          <.dropdown_item
+          <.menu_item
             label={dgettext("dashboard_auth", "Disable")}
             value="disable"
             on_click="open-security-modal"

@@ -9,8 +9,10 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   alias Tuist.Accounts
   alias Tuist.Accounts.UserMFA
   alias Tuist.Accounts.UserPasskey
+  alias Tuist.Accounts.UserSSHKey
   alias Tuist.Authorization
   alias Tuist.Environment
+  alias Tuist.OAuth2.SSOClientAssertion
   alias Tuist.SCIM
   alias TuistWeb.Components.WorkloadIdentities
 
@@ -27,6 +29,8 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   # roles are offered here.
   @sso_default_roles Accounts.organization_role_names() -- ["admin"]
 
+  @oauth2_client_authentication_methods ["client_secret_basic", "private_key_jwt"]
+
   @impl true
   def mount(
         _params,
@@ -41,6 +45,9 @@ defmodule TuistWeb.AuthenticationSettingsLive do
      |> assign(fresh_session?: UserMFA.fresh_session?(socket.assigns.current_user_session, current_user), mfa_secret: nil)
      |> assign(:mfa_enabled?, account.user_id == current_user.id and UserMFA.enabled?(current_user))
      |> assign(:passkeys, if(account.user_id == current_user.id, do: UserPasskey.list(current_user), else: []))
+     |> assign(:ssh_keys, if(account.user_id == current_user.id, do: UserSSHKey.list(current_user), else: []))
+     |> assign(:ssh_key_form, to_form(%{"name" => "", "public_key" => ""}, as: :ssh_key))
+     |> assign(:ssh_host, Environment.sandbox_ssh_host())
      |> WorkloadIdentities.initialize()
      |> assign(:head_title, "#{dgettext("dashboard_account", "Authentication")} · #{account.name} · Tuist")}
   end
@@ -66,6 +73,9 @@ defmodule TuistWeb.AuthenticationSettingsLive do
       |> assign_form_from_organization(organization)
       |> assign_saved_state()
       |> assign(:scim_base_url, Environment.app_url(path: "/scim/v2"))
+      |> assign(:sso_client_assertion_available, SSOClientAssertion.available?())
+      |> assign(:sso_client_jwks_url, Environment.app_url(path: "/.well-known/sso-client-jwks.json"))
+      |> assign(:sso_client_certificate_urls, sso_client_certificate_urls())
       |> assign(:scim_tokens, SCIM.list_tokens(organization))
       |> assign(:new_scim_token_plaintext, nil)
       |> assign(:new_scim_token_form, to_form(%{"name" => ""}, as: "scim_token"))
@@ -129,6 +139,69 @@ defmodule TuistWeb.AuthenticationSettingsLive do
 
   def handle_event("open-security-modal", %{"id" => id}, socket) do
     {:noreply, push_event(socket, "open-modal", %{id: id})}
+  end
+
+  def handle_event("add_ssh_key", %{"ssh_key" => params}, %{assigns: %{organization: nil}} = socket) do
+    %{current_user: user, current_user_session: session, selected_account: account} = socket.assigns
+    if account.user_id != user.id, do: raise(UnauthorizedError)
+
+    case UserSSHKey.add(user, session, params["public_key"] || "", params["name"]) do
+      {:ok, _key} ->
+        {:noreply,
+         socket
+         |> assign(
+           ssh_keys: UserSSHKey.list(user),
+           flash_message: {"success", dgettext("dashboard_auth", "SSH key added.")}
+         )
+         |> assign(:ssh_key_form, to_form(%{"name" => "", "public_key" => ""}, as: :ssh_key))
+         |> push_event("close-modal", %{id: "add-ssh-key-modal"})}
+
+      {:error, %Changeset{} = changeset} ->
+        {:noreply, assign(socket, :ssh_key_form, to_form(%{changeset | action: :insert}, as: :ssh_key))}
+
+      {:error, :sign_in_requirement} ->
+        {:noreply,
+         assign(socket,
+           flash_message:
+             {"error",
+              dgettext(
+                "dashboard_auth",
+                "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
+              )}
+         )}
+
+      {:error, :too_many_keys} ->
+        {:noreply,
+         assign(socket,
+           flash_message:
+             {"error", dgettext("dashboard_auth", "You can add up to %{count} SSH keys.", count: UserSSHKey.max_keys())}
+         )}
+
+      {:error, _} ->
+        {:noreply, assign(socket, fresh_session?: false)}
+    end
+  end
+
+  def handle_event("remove_ssh_key", %{"id" => id}, %{assigns: %{organization: nil}} = socket) do
+    %{current_user: user, current_user_session: session, selected_account: account} = socket.assigns
+    if account.user_id != user.id, do: raise(UnauthorizedError)
+
+    socket = push_event(socket, "close-modal", %{id: "remove-ssh-key-#{id}"})
+
+    case UserSSHKey.delete(user, session, id) do
+      {:ok, _} ->
+        {:noreply,
+         assign(socket,
+           ssh_keys: UserSSHKey.list(user),
+           flash_message: {"success", dgettext("dashboard_auth", "SSH key removed.")}
+         )}
+
+      {:error, :reauthentication_required} ->
+        {:noreply, assign(socket, fresh_session?: false)}
+
+      {:error, _} ->
+        {:noreply, assign(socket, ssh_keys: UserSSHKey.list(user))}
+    end
   end
 
   def handle_event(event, params, socket)
@@ -208,6 +281,29 @@ defmodule TuistWeb.AuthenticationSettingsLive do
     |> then(&{:noreply, &1})
   end
 
+  def handle_event("select_oauth2_client_authentication", %{"value" => [method]}, socket)
+      when method in @oauth2_client_authentication_methods do
+    form_params = Map.put(socket.assigns.current_form_params, "oauth2_client_authentication_method", method)
+
+    socket
+    |> assign(current_form_params: form_params, form: to_form(form_params, as: "sso"), flash_message: nil)
+    |> assign(field_errors: %{})
+    |> compute_form_valid()
+    |> compute_has_changes()
+    |> then(&{:noreply, &1})
+  end
+
+  def handle_event("select_oauth2_client_authentication", _params, socket), do: {:noreply, socket}
+
+  # The banner's shortcut: selects the public-key method in the SSO form and
+  # scrolls to it. Nothing is saved until the admin saves the form.
+  def handle_event("switch_to_private_key_jwt", _params, socket) do
+    {:noreply, new_socket} =
+      handle_event("select_oauth2_client_authentication", %{"value" => ["private_key_jwt"]}, socket)
+
+    {:noreply, push_event(new_socket, "scroll-to-element", %{id: "sso-client-authentication-section"})}
+  end
+
   def handle_event("select_provider", %{"value" => [provider]}, socket) when provider in @form_providers do
     form_params = Map.put(socket.assigns.current_form_params, "provider", provider)
 
@@ -257,6 +353,15 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   end
 
   def handle_event("validate_sso", %{"sso" => form_params}, socket) do
+    # The client authentication select reports through its own event, so the
+    # form's own inputs never carry it.
+    form_params =
+      Map.put(
+        form_params,
+        "oauth2_client_authentication_method",
+        socket.assigns.current_form_params["oauth2_client_authentication_method"]
+      )
+
     verified_domain? =
       form_domain_trust(socket.assigns.selected_provider, socket.assigns.organization, form_params) in [
         :instance,
@@ -465,6 +570,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
             sso_automatic_enrollment: false,
             oauth2_client_id: nil,
             oauth2_encrypted_client_secret: nil,
+            oauth2_client_authentication_method: :client_secret_basic,
             oauth2_authorize_url: nil,
             oauth2_token_url: nil,
             oauth2_user_info_url: nil
@@ -513,7 +619,13 @@ defmodule TuistWeb.AuthenticationSettingsLive do
   end
 
   defp save_oauth2_sso(%{assigns: %{organization: organization, selected_provider: selected_provider}} = socket, params) do
-    form_params = params["sso"] || %{}
+    form_params =
+      Map.put(
+        params["sso"] || %{},
+        "oauth2_client_authentication_method",
+        socket.assigns.current_form_params["oauth2_client_authentication_method"]
+      )
+
     sso_provider = provider_atom(selected_provider)
 
     attrs =
@@ -558,6 +670,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
     oauth2_token_url: "oauth2_token_url",
     oauth2_user_info_url: "oauth2_user_info_url",
     oauth2_client_id: "oauth2_client_id",
+    oauth2_client_authentication_method: "oauth2_client_authentication_method",
     oauth2_encrypted_client_secret: "oauth2_client_secret"
   }
 
@@ -594,9 +707,30 @@ defmodule TuistWeb.AuthenticationSettingsLive do
 
     client_secret = String.trim(form["oauth2_client_secret"] || "")
 
-    if client_secret == "",
-      do: attrs,
-      else: Map.put(attrs, :oauth2_client_secret, client_secret)
+    cond do
+      private_key_jwt?(form) ->
+        Map.put(attrs, :oauth2_client_authentication_method, :private_key_jwt)
+
+      client_secret == "" ->
+        Map.put(attrs, :oauth2_client_authentication_method, :client_secret_basic)
+
+      true ->
+        Map.merge(attrs, %{oauth2_client_authentication_method: :client_secret_basic, oauth2_client_secret: client_secret})
+    end
+  end
+
+  defp private_key_jwt?(form), do: form["oauth2_client_authentication_method"] == "private_key_jwt"
+
+  defp stores_sso_client_secret?(organization, available) do
+    available and organization.sso_provider in [:okta, :oauth2] and
+      organization.oauth2_client_authentication_method == :client_secret_basic and
+      not is_nil(organization.oauth2_encrypted_client_secret)
+  end
+
+  defp sso_client_certificate_urls do
+    Enum.map(SSOClientAssertion.key_ids(), fn kid ->
+      {kid, Environment.app_url(path: "/.well-known/sso-client-certificates/#{kid}.pem")}
+    end)
   end
 
   defp extract_oauth2_urls("okta", form) do
@@ -754,7 +888,8 @@ defmodule TuistWeb.AuthenticationSettingsLive do
 
   defp oauth2_credentials_valid?(params, organization) do
     field_present?(params, "oauth2_client_id") and
-      (field_present?(params, "oauth2_client_secret") or has_existing_secret?(organization))
+      (private_key_jwt?(params) or field_present?(params, "oauth2_client_secret") or
+         has_existing_secret?(organization))
   end
 
   defp has_existing_secret?(organization) do
@@ -794,6 +929,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
       "okta_domain" => organization.sso_organization_id || "",
       "oauth2_client_id" => organization.oauth2_client_id || "",
       "oauth2_client_secret" => "",
+      "oauth2_client_authentication_method" => client_authentication_method(organization),
       "sso_login_domain" => organization.sso_login_domain || ""
     })
   end
@@ -804,6 +940,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
       "entra_tenant_id" => Accounts.entra_tenant(organization) || "",
       "oauth2_client_id" => organization.oauth2_client_id || "",
       "oauth2_client_secret" => "",
+      "oauth2_client_authentication_method" => client_authentication_method(organization),
       "sso_login_domain" => organization.sso_login_domain || ""
     })
   end
@@ -814,6 +951,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
       "oauth2_site" => organization.sso_organization_id || "",
       "oauth2_client_id" => organization.oauth2_client_id || "",
       "oauth2_client_secret" => "",
+      "oauth2_client_authentication_method" => client_authentication_method(organization),
       "oauth2_authorize_url" => organization.oauth2_authorize_url || "",
       "oauth2_token_url" => organization.oauth2_token_url || "",
       "oauth2_user_info_url" => organization.oauth2_user_info_url || "",
@@ -825,6 +963,11 @@ defmodule TuistWeb.AuthenticationSettingsLive do
     default_form_data()
   end
 
+  defp client_authentication_method(%{oauth2_client_authentication_method: method}) when not is_nil(method),
+    do: Atom.to_string(method)
+
+  defp client_authentication_method(_organization), do: "client_secret_basic"
+
   defp default_form_data do
     %{
       "provider" => "google",
@@ -833,6 +976,7 @@ defmodule TuistWeb.AuthenticationSettingsLive do
       "entra_tenant_id" => "",
       "oauth2_client_id" => "",
       "oauth2_client_secret" => "",
+      "oauth2_client_authentication_method" => "client_secret_basic",
       "oauth2_site" => "",
       "sso_login_domain" => "",
       "oauth2_authorize_url" => "",

@@ -46,6 +46,8 @@ const RackHostLeaseFinalizer = "rackhostlease.infrastructure.cluster.x-k8s.io/fi
 // this env only once it stopped pushing itself.
 type RackHostLeaseReconciler struct {
 	client.Client
+	// credentialRepush re-pushes a quiet host's kubeconfig; see its doc.
+	credentialRepush   credentialRepush
 	Scheme             *runtime.Scheme
 	Recorder           record.EventRecorder
 	CredentialsManager *credentials.Manager
@@ -60,10 +62,11 @@ type RackHostLeaseReconciler struct {
 	// for any other host is refused.
 	Hosts []string
 
-	// The same fleet config, Tart releases and rack overlay this operator
-	// pushes to every macOS host it runs.
+	// The same fleet config, Tart and Tailscale releases and rack overlay this
+	// operator pushes to every macOS host it runs.
 	FleetConfig          bootstrap.Config
 	TartReleases         map[string][]byte
+	TailscaleReleases    map[string][]byte
 	VMCacheGatewayCIDRs  []string
 	ImageMirrors         []string
 	DefaultGuestCapacity int
@@ -80,6 +83,9 @@ type RackHostLeaseReconciler struct {
 	pushRuntime func(ctx context.Context, cfg bootstrap.Config) (string, error)
 	// probeHost checks the host can be pushed to; nil is bootstrap.Probe.
 	probeHost func(ctx context.Context, cfg bootstrap.Config) (string, error)
+	// sandboxState lists a host's macOS sandbox journals and VMs; nil is
+	// bootstrap.SandboxState.
+	sandboxState func(ctx context.Context, cfg bootstrap.Config) ([]string, string, error)
 }
 
 const leaseRequeue = 5 * time.Minute
@@ -239,6 +245,7 @@ func (r *RackHostLeaseReconciler) takeOver(ctx context.Context, lease *infrav1.R
 func (r *RackHostLeaseReconciler) reconcileDrift(ctx context.Context, lease *infrav1.RackHostLease, node string, privateKey []byte) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	reportUnavailableTartPin(lease, r.FleetConfig, r.TartReleases, r.Recorder)
+	reportUnavailableTailscalePin(lease, r.TailscaleReleases, r.Recorder)
 	desired := r.desiredHostConfigHash(lease)
 	terminal := lease.Status.FailureReason != nil
 	if shouldClearTerminalFailure(desired, lease.Status.FailedHostConfigHash, terminal,
@@ -250,7 +257,21 @@ func (r *RackHostLeaseReconciler) reconcileDrift(ctx context.Context, lease *inf
 		clearUpdateFailure(lease, reason, logger, r.Recorder)
 		terminal = false
 	}
-	if !hostConfigDrift(desired, lease.Status.HostConfigHash) || terminal {
+	if terminal {
+		return ctrl.Result{}, nil
+	}
+	// A host whose Node has been quiet long enough for its token to have
+	// expired gets a fresh one through the same push (credentialRepush).
+	drift := hostConfigDrift(desired, lease.Status.HostConfigHash)
+	credentialStale := false
+	if !drift {
+		stale, err := r.credentialRepush.due(ctx, r.Client, node, r.CredentialsManager.CredentialTTL(), time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		credentialStale = stale
+	}
+	if !drift && !credentialStale {
 		return ctrl.Result{}, nil
 	}
 	if _, err := r.push(ctx, lease, node, privateKey, false); err != nil {
@@ -263,6 +284,11 @@ func (r *RackHostLeaseReconciler) reconcileDrift(ctx context.Context, lease *inf
 	lease.Status.HostConfigHash = desired
 	lease.Status.TartKubeletBinarySHA = r.TartKubeletBinarySHA
 	lease.Status.TartKubeletUpdateAttempts = 0
+	r.credentialRepush.pushed(node, time.Now())
+	if credentialStale {
+		r.Recorder.Eventf(lease, corev1.EventTypeNormal, "CredentialRepushed",
+			"Pushed a fresh kubeconfig to %s: the Node had not heartbeat for half the token lifetime", node)
+	}
 	r.Recorder.Eventf(lease, corev1.EventTypeNormal, "AgentRolled", "Rolled tart-kubelet to %s on %s", r.TartKubeletBinarySHA, lease.Name)
 	return ctrl.Result{}, nil
 }
@@ -294,11 +320,11 @@ func (r *RackHostLeaseReconciler) push(ctx context.Context, lease *infrav1.RackH
 }
 
 func (r *RackHostLeaseReconciler) perHostConfig(ctx context.Context, lease *infrav1.RackHostLease, node string, privateKey []byte) (bootstrap.PerHost, error) {
-	identity, err := r.CredentialsManager.EnsureNodeIdentity(ctx, node, "")
+	identity, err := r.CredentialsManager.EnsureTartKubeletIdentity(ctx, node, r.FleetName)
 	if err != nil {
 		return bootstrap.PerHost{}, fmt.Errorf("ensure node identity: %w", err)
 	}
-	kubeconfigYAML, err := r.Kubeconfig.Render(ctx, node, identity.Token, identity.CA)
+	kubeconfigYAML, err := r.Kubeconfig.RenderTartKubelet(ctx, node, identity.Token, identity.CA)
 	if err != nil {
 		return bootstrap.PerHost{}, fmt.Errorf("render kubeconfig: %w", err)
 	}
@@ -371,6 +397,7 @@ func (r *RackHostLeaseReconciler) hostSizing(lease *infrav1.RackHostLease) hostS
 		sizing.RunnerCacheVolumeGiB = *gib
 	}
 	sizing.TartVersion, sizing.TartTarball = hostTart(lease, r.FleetConfig, r.TartReleases)
+	sizing.TailscaleBinaries = hostTailscale(lease, r.FleetConfig, r.TailscaleReleases)
 	return sizing
 }
 
@@ -406,6 +433,20 @@ func (r *RackHostLeaseReconciler) release(ctx context.Context, lease *infrav1.Ra
 			"waiting for %d job(s) to finish before giving %s back: %v", len(active), lease.Name, active)
 		return ctrl.Result{RequeueAfter: lendingDrainRequeue}, nil
 	}
+	// A host this env ran its runtime on may hold macOS sandboxes bound to this
+	// env's Node, which the lender's tart-kubelet would refuse every VM over.
+	// The cordon makes this env's server archive them; wait until it has.
+	if lease.Status.HostConfigHash != "" {
+		if left, err := r.hostSandboxes(ctx, lease); err != nil || len(left) > 0 {
+			lease.Status.State = infrav1.LeaseDraining
+			message := fmt.Sprintf("waiting for this env's server to archive the host's macOS sandboxes before giving %s back: %v", lease.Name, left)
+			if err != nil {
+				message = fmt.Sprintf("could not list %s's macOS sandboxes, so it is not given back yet: %v", lease.Name, err)
+			}
+			conditions.MarkFalse(lease, BootstrappedCondition, "SandboxesOnHost", clusterv1.ConditionSeverityInfo, "%s", message)
+			return ctrl.Result{RequeueAfter: lendingDrainRequeue}, nil
+		}
+	}
 	if err := r.retire(ctx, lease, nodes); err != nil {
 		return ctrl.Result{}, err
 	}
@@ -425,6 +466,28 @@ func (r *RackHostLeaseReconciler) release(ctx context.Context, lease *infrav1.Ra
 	}
 	lease.Status.Phase = ""
 	return ctrl.Result{RequeueAfter: leaseRequeue}, nil
+}
+
+// hostSandboxes lists the macOS sandbox journals and VMs left on the host,
+// dialled with this env's lease key.
+func (r *RackHostLeaseReconciler) hostSandboxes(ctx context.Context, lease *infrav1.RackHostLease) ([]string, error) {
+	privateKey, _, err := r.CredentialsManager.EnsureLeaseKey(ctx, leaseKeySecretName(lease.Name), "tuist-rack-lease-"+lease.Name)
+	if err != nil {
+		return nil, err
+	}
+	list := r.sandboxState
+	if list == nil {
+		list = bootstrap.SandboxState
+	}
+	ip := lease.Spec.Host.Address
+	if h := rackEgressHost(r.egressConfig(), lease.Name); h != "" {
+		ip = h
+	}
+	left, _, err := list(ctx, bootstrap.Config{
+		IP: ip, SSHUser: lease.Spec.Host.SSHUser, SSHPrivateKey: privateKey,
+		KnownHostFingerprint: lease.Spec.Host.HostKeyFingerprint,
+	})
+	return left, err
 }
 
 // retire removes what this cluster holds for the host: the identity first, so

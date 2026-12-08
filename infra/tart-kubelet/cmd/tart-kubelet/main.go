@@ -10,6 +10,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -43,6 +44,7 @@ import (
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/macosandbox"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/nodeagent"
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/nodecred"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/podagent"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/satoken"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
@@ -63,6 +65,7 @@ func main() {
 		providerID           string
 		nodeIP               string
 		nodeIPSource         string
+		sandboxPortRelayPort int
 		scrapeAllowedCIDRs   cidrList
 		nodeLabelsRaw        string
 		hostCPU              int
@@ -79,9 +82,11 @@ func main() {
 		disableVMGC          bool
 		runnerCacheRoot      string
 		customCacheURL       string
+		actionsCacheStore    string
 		customCacheNamespace string
 		customCacheSA        string
 		customCacheMaxGB     int
+		blockCacheVolumes    bool
 		runnerCacheBudgetGiB int
 		imageMirrors         imageMirrorList
 		imageMirrorSync      time.Duration
@@ -136,6 +141,8 @@ func main() {
 			"A pinned port is a per-host resource while a relay is per-Pod, so a host that runs more than one guest "+
 			"needs one port per guest or the second guest's relay fails to bind. Every port in the range must be "+
 			"declared on whatever fronts the host. Ignored when --vnc-relay-port is 0.")
+	flag.IntVar(&sandboxPortRelayPort, "sandbox-port-relay-port", envIntOr("TART_KUBELET_SANDBOX_PORT_RELAY_PORT", 0),
+		"Port on --node-ip where the server dials with a port ticket to forward a connection to a macOS sandbox's guest loopback port, advertised under --vnc-relay-host when set. 0 disables sandbox port forwarding.")
 	flag.IntVar(&minGoldensKept, "min-goldens-kept", envIntOr("TART_KUBELET_MIN_GOLDENS_KEPT", 0),
 		"Floor on how many golden base VMs the disk-pressure reclaim may leave on the host. 0 uses the built-in "+
 			"default of 1. A host that runs guests from more than one pool wants at least one golden per pool, "+
@@ -149,6 +156,9 @@ func main() {
 			"measure against it below the volume's quota, so it can change without recreating the volume. "+
 			"0 (default) leaves the quota as the bound.")
 	flag.StringVar(&customCacheURL, "custom-cache-url", envOr("TART_KUBELET_CUSTOM_CACHE_URL", ""), "Opt-in server /api/internal/runners/cache-volumes URL")
+	flag.StringVar(&actionsCacheStore, "actions-cache-store", envOr("TART_KUBELET_ACTIONS_CACHE_STORE", ""),
+		"Endpoint of the store holding this site's GitHub Actions cache entries. Set, with --custom-cache-url, it serves the Actions cache to this host's runner VMs on "+podagent.ActionsCacheGuestURL)
+	flag.BoolVar(&blockCacheVolumes, "block-cache-volumes", false, "Serve the custom cache volumes guests ask for as USB disks Tart hot-plugs (needs a Tart built from infra/tart-build)")
 	flag.StringVar(&customCacheNamespace, "custom-cache-namespace", "tuist-runners", "Runner namespace")
 	flag.StringVar(&customCacheSA, "custom-cache-service-account", "tuist-runner-cache-volumes", "Trusted cache agent service account")
 	flag.IntVar(&customCacheMaxGB, "custom-cache-max-volume-gb", envIntOr("TART_KUBELET_CUSTOM_CACHE_MAX_VOLUME_GB", 100),
@@ -264,6 +274,17 @@ func main() {
 	//   2. KUBECONFIG env
 	//   3. in-cluster service-account mount (won't apply on Mac mini)
 	//   4. ~/.kube/config
+	// The kubeconfig names a token file the host rotates (nodecred). Seed
+	// it from the inline token first: client-go prefers the file once it
+	// exists, and an operator push carries a newer token than the file.
+	var tokenFile string
+	if f := flag.Lookup("kubeconfig"); f != nil && f.Value.String() != "" {
+		var err error
+		if tokenFile, err = nodecred.Seed(f.Value.String()); err != nil {
+			setupLog.Error(err, "seed the rotated token file; using the kubeconfig's token")
+			tokenFile = ""
+		}
+	}
 	cfg := ctrl.GetConfigOrDie()
 
 	// Every API client dials through one rotating dialer so the lease
@@ -342,6 +363,8 @@ func main() {
 			MinGoldensKept: minGoldensKept,
 			Images:         images,
 			Fleet:          nodeLabels["tuist.dev/fleet"],
+			// The runner namespace is the only one whose ConfigMaps a host may list.
+			RunnerNamespace: customCacheNamespace,
 		}
 		if err := mgr.Add(gcCollector); err != nil {
 			setupLog.Error(err, "add gc collector")
@@ -388,13 +411,29 @@ func main() {
 		nodeLabels = map[string]string{}
 	}
 	nodeLabels["tuist.dev/macos-sandbox-host"] = "v1"
+	if tokenFile != "" {
+		if err := mgr.Add(&nodecred.Rotator{Client: typedClient, File: tokenFile}); err != nil {
+			setupLog.Error(err, "add node credential rotator")
+			os.Exit(1)
+		}
+		// Tells the operator the host's long-lived token Secret can go.
+		nodeLabels[nodecred.CredentialLabel] = nodecred.CredentialToken
+	}
 	// The CI client inherits Tart's default store, as the CLI resolves it.
 	ciStore := os.Getenv("TART_HOME")
 	if ciStore == "" {
 		home, _ := os.UserHomeDir()
 		ciStore = filepath.Join(home, ".tart")
 	}
-	sandboxService := &macosandbox.Service{Kube: typedClient, Node: nodeName, Root: filepath.Join(tartClient.UserDataDir, ".macos-sandboxes"), CIStore: ciStore}
+	sandboxRoot := filepath.Join(tartClient.UserDataDir, ".macos-sandboxes")
+	sandboxService := &macosandbox.Service{Kube: typedClient, Node: nodeName, Root: sandboxRoot, CIStore: ciStore,
+		Store: &macosandbox.Store{Root: sandboxRoot, Images: filepath.Join(tartClient.UserDataDir, ".macos-sandbox-images"), Runtimes: filepath.Join(tartClient.UserDataDir, ".macos-sandbox-runtimes"), Volumes: macosandbox.NewStoreVolumes(), Key: macosandbox.NodeKey(typedClient)}}
+	if sandboxPortRelayPort > 0 && nodeIP != "" {
+		port := strconv.Itoa(sandboxPortRelayPort)
+		sandboxService.PortRelayAddr = net.JoinHostPort(nodeIP, port)
+		// The server reaches the host the way it reaches the VNC relay.
+		sandboxService.PortRelayAdvertised = net.JoinHostPort(cmp.Or(vncRelayHost, nodeIP), port)
+	}
 	tartClient.LaunchGuard = sandboxService.LaunchGuard
 	if err := mgr.Add(sandboxService); err != nil {
 		setupLog.Error(err, "add macOS sandbox service")
@@ -411,6 +450,29 @@ func main() {
 		customVolumes = &podagent.CustomVolumes{Root: filepath.Join(runnerCacheRoot, "custom"), URL: strings.TrimRight(customCacheURL, "/"), Node: nodeName, Namespace: customCacheNamespace, ServiceAccount: customCacheSA, Kube: typedClient, Tart: tartClient, Space: space, MaxVolumeBytes: int64(customCacheMaxGB) * 1_000_000_000,
 			// Checkout masters share the custom volumes' filesystem, admission and agent.
 			Checkouts: &cachevolumes.Checkouts{Root: checkoutsRoot, Images: &cachevolumes.APFSCheckoutImages{}, Tools: podagent.GitLFS(checkoutsRoot, nil)}}
+		if blockCacheVolumes {
+			// The switch is fleet-wide but only our Tart builds accept
+			// --usb-disk-requests; upstream Tart would refuse every runner VM.
+			// A host on upstream Tart keeps share-backed volumes, which macOS 27
+			// guests decline, so their jobs run cold.
+			// The patched Tart hot-plugs only on a macOS 27 host and otherwise
+			// stops the VM, whatever its guest, so older hosts keep them off.
+			versionCtx, cancelVersion := context.WithTimeout(context.Background(), 30*time.Second)
+			version, err := tartClient.Version(versionCtx)
+			hostOS, hostErr := exec.CommandContext(versionCtx, "sw_vers", "-productVersion").Output()
+			cancelVersion()
+			hostMajor, _ := strconv.Atoi(strings.SplitN(strings.TrimSpace(string(hostOS)), ".", 2)[0])
+			switch {
+			case err != nil || !strings.Contains(version, "-tuist."):
+				setupLog.Info("block cache volumes need a Tart built from infra/tart-build; leaving them off", "tart", version, "error", err)
+			case hostErr != nil || hostMajor < 27:
+				setupLog.Info("block cache volumes need a macOS 27 host; leaving them off", "host", strings.TrimSpace(string(hostOS)), "error", hostErr)
+			default:
+				customVolumes.Disks = &podagent.USBDisks{Root: filepath.Join(runnerCacheRoot, "block"), Shares: customVolumes.Root}
+				// macOS 27 guests' checkouts come from ASIF masters beside the sparse ones.
+				customVolumes.Checkouts.Disks = &cachevolumes.ASIFCheckoutImages{}
+			}
+		}
 		if err := mgr.Add(customVolumes); err != nil {
 			setupLog.Error(err, "add custom volumes")
 			os.Exit(1)
@@ -422,6 +484,12 @@ func main() {
 		if err := mgr.Add(prefetch); err != nil {
 			setupLog.Error(err, "add custom cache prefetch")
 			os.Exit(1)
+		}
+		if actionsCacheStore != "" {
+			if err := mgr.Add(&podagent.ActionsCache{Addr: ":8090", StoreURL: actionsCacheStore, Custom: customVolumes, Pods: mgr.GetClient()}); err != nil {
+				setupLog.Error(err, "add actions cache")
+				os.Exit(1)
+			}
 		}
 	}
 
@@ -450,6 +518,7 @@ func main() {
 		TokenMinter:   &satoken.ClientMinter{Client: typedClient, ExpirationSeconds: 28800},
 		GC:            gcCollector,
 		CustomVolumes: customVolumes,
+		ActionsCache:  customVolumes != nil && actionsCacheStore != "",
 		Prefetch:      prefetch,
 		Recorder:      mgr.GetEventRecorderFor("tart-kubelet"),
 		Images:        images,
@@ -493,19 +562,14 @@ func main() {
 	prewarmGate := nodeagent.NewPrewarmGate()
 	prewarmGate.FreshDisk = hostDisk.Fresh
 	if err := mgr.Add(&podagent.Prewarmer{
-		K8s:           mgr.GetAPIReader(),
-		Goldens:       reconciler,
-		Gate:          prewarmGate,
-		Fleet:         nodeLabels["tuist.dev/fleet"],
-		NodeName:      nodeName,
-		StageInterval: time.Minute,
-		DiskFree: func() (float64, error) {
-			st, err := hostdisk.Root("/")
-			if err != nil {
-				return 0, err
-			}
-			return st.FreePercent(), nil
-		},
+		K8s:             mgr.GetAPIReader(),
+		Goldens:         reconciler,
+		Gate:            prewarmGate,
+		Fleet:           nodeLabels["tuist.dev/fleet"],
+		NodeName:        nodeName,
+		RunnerNamespace: customCacheNamespace,
+		StageInterval:   time.Minute,
+		Disk:            func() (hostdisk.Stats, error) { return hostdisk.Root("/") },
 	}); err != nil {
 		setupLog.Error(err, "add runner image prewarmer")
 		os.Exit(1)
@@ -542,6 +606,8 @@ func main() {
 			{Name: "macos-sandbox-warm-host", Labels: sandboxService.WarmHostLabels},
 			// CI prefers hosts holding no session that can resume only here.
 			{Name: "macos-sandbox-sessions", Labels: sandboxService.SessionHostLabels},
+			// The sandbox encryption rollout waits for a host to convert.
+			{Name: "macos-sandbox-store", Labels: sandboxService.StoreLabels},
 			// The custom volume lineages this host holds a master of, so dispatch
 			// can prefer it for jobs that attach them.
 			{Name: "custom-cache-masters", Labels: func(context.Context) (map[string]string, error) {
@@ -818,7 +884,7 @@ const hostDiskPressureFreePercent = 10.0
 // — one bad guest shouldn't blind the others. A List error propagates so
 // the maintainer keeps the previous condition instead of flapping.
 func diskPressureFromGuests(ctx context.Context, tartClient *tart.Client, threshold int) (bool, string, error) {
-	vms, err := tartClient.List(ctx)
+	vms, err := tartClient.ListLocal(ctx)
 	if err != nil {
 		return false, "", err
 	}
@@ -882,7 +948,7 @@ func recoverState(
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	vms, err := tartClient.List(ctx)
+	vms, err := tartClient.ListLocal(ctx)
 	if err != nil {
 		return err
 	}

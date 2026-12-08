@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::client::Result;
+use crate::request::Result;
 
 /// A WebSocket the platform owns. The core calls it only from `Presence`,
 /// one connection at a time, and never blocks on it: `read` returns what has

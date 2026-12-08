@@ -57,6 +57,13 @@ defmodule Tuist.Runners.WorkflowJob do
     # the claim-generation handle and moves with the job between claims.
     field :executor_claimed_at, :utc_datetime_usec
     field :log_archived_at, :utc_datetime_usec
+    # Until when dispatch skips this queued job because its credential mint
+    # failed for a reason only the customer can fix, such as an uninstalled
+    # GitHub App. See `WorkflowJobs.hold_dispatch/2`.
+    field :dispatch_held_until, :utc_datetime_usec
+    # The account image an `-images` pool runs this job on (the profile's
+    # image source, digest-pinned). NULL for jobs on Tuist runner images.
+    field :runner_image, :string
 
     belongs_to :account, Account
 

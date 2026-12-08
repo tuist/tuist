@@ -1,6 +1,7 @@
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistEnvironment
 import TuistGit
@@ -9,6 +10,7 @@ import TuistTesting
 import XcodeGraph
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct TestImpactSelectorTests {
     private let gitController = MockGitControlling()
     private let resolveBaselineService = MockResolveTestImpactBaselineServicing()
@@ -16,6 +18,7 @@ struct TestImpactSelectorTests {
     private let gitHistoryService = MockGitHistoryServicing()
     private let repository = try! AbsolutePath(validating: "/repo")
     private let serverURL = URL(string: "https://tuist.dev")!
+    private let trackedChanges = TrackedChanges()
     private let subject: TestImpactSelector
 
     init() {
@@ -33,7 +36,8 @@ struct TestImpactSelectorTests {
             .willReturn(nil)
         given(gitController).isInGitRepository(workingDirectory: .any).willReturn(true)
         given(gitController).topLevelGitDirectory(workingDirectory: .any).willReturn(repository)
-        given(gitController).hasUncommittedChanges(workingDirectory: .any).willReturn(false)
+        given(gitController).uncommittedTrackedFiles(workingDirectory: .any)
+            .willProduce { [trackedChanges] _ in trackedChanges.paths }
         given(gitController).deepenShallowClone(workingDirectory: .any, refs: .any, limits: .any).willReturn(true)
         given(gitController).ancestorSHAs(workingDirectory: .any, limit: .any).willReturn(["parent", "grandparent"])
     }
@@ -203,6 +207,46 @@ struct TestImpactSelectorTests {
             fullHandle: .any,
             serverURL: .any,
             request: .matching { $0.basis == .baseline(sha: "baseline", changedFiles: nil, dirty: false) }
+        ).called(1)
+    }
+
+    @Test func diffs_a_checkout_that_changed_files_git_tracks_even_when_the_server_has_the_diff() async throws {
+        givenPullRequestCheckout()
+        givenBaseline(.baseline(sha: "baseline", diffCached: true))
+        trackedChanges.paths = ["Core/Money.swift"]
+        given(gitController)
+            .changedFiles(workingDirectory: .any, since: .any, deepening: .any, limits: .any)
+            .willReturn(.changed(GitChangedFiles(
+                files: [
+                    GitChangedFile(path: "Core/Money.swift", status: "M", blobId: "money", dirty: true),
+                    GitChangedFile(path: "Core/Tax.swift", status: "A", blobId: "tax"),
+                ],
+                dirty: true
+            )))
+        given(createRunService).createTestImpactRun(fullHandle: .any, serverURL: .any, request: .any)
+            .willReturn(.fallback(runID: "run", reason: .trackedFileChanged, matchedPath: "Package.resolved"))
+
+        _ = await subject.decide(modules: ["CoreTests"], skippedModules: [], platform: "ios") { _ in ["CoreTests"] }
+
+        verify(createRunService).createTestImpactRun(
+            fullHandle: .any,
+            serverURL: .any,
+            request: .matching {
+                $0.basis == .baseline(
+                    sha: "baseline",
+                    changedFiles: [
+                        TestImpactChangedFile(
+                            path: "Core/Money.swift",
+                            status: "M",
+                            blob: "money",
+                            affectedModules: ["CoreTests"],
+                            dirty: true
+                        ),
+                        TestImpactChangedFile(path: "Core/Tax.swift", status: "A", blob: "tax", affectedModules: ["CoreTests"]),
+                    ],
+                    dirty: true
+                )
+            }
         ).called(1)
     }
 
@@ -487,7 +531,8 @@ struct TestImpactSelectorTests {
         gitHistoryService: MockGitHistoryServicing,
         repository: AbsolutePath,
         serverURL: URL,
-        reportsWithoutCredentials: Bool
+        reportsWithoutCredentials: Bool,
+        coveragePaths: [String] = []
     ) -> TestImpactSelector {
         TestImpactSelector(
             invocation: TestImpactSelector.Invocation(
@@ -498,7 +543,8 @@ struct TestImpactSelectorTests {
                 testPlan: nil,
                 destination: "platform=iOS Simulator,name=iPhone 17",
                 platform: .iOS,
-                coverage: true
+                coverage: true,
+                coveragePaths: coveragePaths
             ),
             gitController: gitController,
             resolveBaselineService: resolveBaselineService,
@@ -534,4 +580,53 @@ struct TestImpactSelectorTests {
             platform: .any, scheme: .any, testPlan: .any, destination: .any
         ).willReturn(resolution)
     }
+
+    @Test func sends_the_coverage_paths_relative_to_the_repository_with_the_local_packages() async throws {
+        let subject = Self.selector(
+            gitController: gitController,
+            resolveBaselineService: resolveBaselineService,
+            createRunService: createRunService,
+            gitHistoryService: gitHistoryService,
+            repository: repository,
+            serverURL: serverURL,
+            reportsWithoutCredentials: false,
+            coveragePaths: [repository.pathString + "/App/**", "!" + repository.pathString + "/App/Legacy/**"]
+        )
+        givenPullRequestCheckout()
+        givenBaseline(.baseline(sha: "baseline", diffCached: true))
+        given(createRunService).createTestImpactRun(fullHandle: .any, serverURL: .any, request: .any)
+            .willReturn(.fallback(runID: "run", reason: nil, matchedPath: nil))
+
+        _ = await subject.decide(
+            modules: ["CoreTests"],
+            skippedModules: [],
+            platform: "ios",
+            // A package outside the repository isn't the repository's code.
+            packageDirectories: [
+                repository.appending(components: "Packages", "Money"),
+                try AbsolutePath(validating: "/elsewhere/Pkg"),
+            ]
+        ) { _ in [] }
+
+        verify(createRunService).createTestImpactRun(
+            fullHandle: .any,
+            serverURL: .any,
+            request: .matching { $0.paths == ["App/**", "!App/Legacy/**", "Packages/Money/**"] }
+        ).called(1)
+    }
+
+    @Test func sends_the_tracked_files_relative_to_the_repository() throws {
+        let repository = try AbsolutePath(validating: "/private/var/repo")
+        // `Tuist.swift`'s patterns arrive absolute, with or without macOS's `/private`; one outside
+        // the repository can't match a changed file.
+        #expect(TestImpactSelector.repositoryRelative(
+            ["/var/repo/App/Fixtures/**", "!/private/var/repo/App/Docs/*.md", "/elsewhere/**"],
+            repository: repository
+        ) == ["App/Fixtures/**", "!App/Docs/*.md"])
+    }
+}
+
+/// The files Git tracks that the checkout changed, which a test sets before deciding.
+private final class TrackedChanges: @unchecked Sendable {
+    var paths: [String] = []
 }

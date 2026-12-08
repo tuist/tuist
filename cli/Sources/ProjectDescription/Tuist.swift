@@ -106,11 +106,38 @@ public struct Tuist: Codable, Equatable, Sendable {
             /// When `false` (default), test runs are uploaded without their coverage.
             public let upload: Bool
 
+            /// The coverage paths: glob patterns (`*`, `**`, `?`, `[...]`), relative to the directory of `Tuist.swift`,
+            /// of the files code coverage and coverage-based test selection act on, for a repository that holds other
+            /// projects. A pattern starting with `!` excludes, and excludes win; with only excludes, everything else
+            /// is in scope. `..` reaches code elsewhere in the repository, such as `../Shared/**`. Files outside them
+            /// are left out of the uploaded coverage and the per-test evidence, and a change to them neither selects
+            /// a test nor runs every test. When at least one include is set, the local Swift packages the project
+            /// builds from inside the repository are added. Empty (default) is the whole repository.
+            public let paths: [String]
+
             /// Creates code coverage options.
-            /// - Parameter upload: Whether to upload the code coverage a test run gathered. Defaults to `false`.
-            ///   The `TUIST_COVERAGE_UPLOAD` environment variable takes precedence over this value.
-            public static func coverage(upload: Bool = false) -> Self {
-                Coverage(upload: upload)
+            /// - Parameters:
+            ///   - upload: Whether to upload the code coverage a test run gathered. Defaults to `false`.
+            ///     The `TUIST_COVERAGE_UPLOAD` environment variable takes precedence over this value.
+            ///   - paths: Glob patterns, relative to the directory of `Tuist.swift`, of the files coverage and
+            ///     coverage-based test selection act on; `!` excludes. Defaults to the whole repository.
+            public static func coverage(upload: Bool = false, paths: [String] = []) -> Self {
+                Coverage(upload: upload, paths: paths)
+            }
+
+            private init(upload: Bool, paths: [String]) {
+                self.upload = upload
+                self.paths = paths
+            }
+
+            private enum CodingKeys: String, CodingKey {
+                case upload, paths
+            }
+
+            public init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                upload = try container.decode(Bool.self, forKey: .upload)
+                paths = try container.decodeIfPresent([String].self, forKey: .paths) ?? []
             }
         }
 
@@ -124,6 +151,14 @@ public struct Tuist: Codable, Equatable, Sendable {
 
                 private let kind: Kind
 
+                /// The tracked files: glob patterns (`*`, `**`, `?`, `[...]`), relative to the project's root, whose
+                /// change runs every test in scope, because it can affect tests without showing up in their coverage,
+                /// such as a fixture a test reads or a generated file. They add to Tuist's defaults for the build
+                /// system, such as `**/Package.resolved` and `**/*.xcconfig`. A pattern starting with `!` excludes the
+                /// files it matches, Tuist's defaults included. A changed file that no test's coverage includes and
+                /// no pattern tracks selects no test.
+                public let trackedFiles: [String]
+
                 /// Selects tests by the code coverage of earlier runs. Test targets whose hash already passed are
                 /// skipped as with the default; in the test targets left, the tests whose recorded coverage doesn't
                 /// include a changed file are skipped too. Swift Testing tests need TestCoverageAttribution's
@@ -136,8 +171,26 @@ public struct Tuist: Codable, Equatable, Sendable {
                 /// It requires uploading coverage (`coverage: .coverage(upload: true)`), and test targets that link
                 /// [TestCoverageAttribution](https://github.com/tuist/TestCoverageAttribution) so that runs record
                 /// which files each test executes.
-                public static func coverage() -> Self {
-                    Strategy(kind: .coverage)
+                ///
+                /// - Parameter trackedFiles: Glob patterns, relative to the project's root, whose change runs every
+                ///   test in scope, on top of Tuist's defaults; `!` excludes. Defaults to none.
+                public static func coverage(trackedFiles: [String] = []) -> Self {
+                    Strategy(kind: .coverage, trackedFiles: trackedFiles)
+                }
+
+                private init(kind: Kind, trackedFiles: [String]) {
+                    self.kind = kind
+                    self.trackedFiles = trackedFiles
+                }
+
+                private enum CodingKeys: String, CodingKey {
+                    case kind, trackedFiles
+                }
+
+                public init(from decoder: Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    kind = try container.decode(Kind.self, forKey: .kind)
+                    trackedFiles = try container.decodeIfPresent([String].self, forKey: .trackedFiles) ?? []
                 }
             }
 

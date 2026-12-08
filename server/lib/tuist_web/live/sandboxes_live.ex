@@ -108,7 +108,7 @@ defmodule TuistWeb.SandboxesLive do
       sandboxes: Sandboxes.list_sandboxes(account, limit: @recent_count),
       counts: counts,
       total: counts |> Map.values() |> Enum.sum(),
-      usage: Concurrency.usage(account.id)
+      usage: %{linux: Concurrency.usage(account.id, :linux), macos: Concurrency.usage(account.id, :darwin)}
     )
   end
 
@@ -122,11 +122,12 @@ defmodule TuistWeb.SandboxesLive do
     end
   end
 
-  defp trend_label("last-24-hours"), do: dgettext("dashboard_sandboxes", "since yesterday")
-  defp trend_label("last-7-days"), do: dgettext("dashboard_sandboxes", "since last week")
-  defp trend_label("last-12-months"), do: dgettext("dashboard_sandboxes", "since last year")
-  defp trend_label("custom"), do: dgettext("dashboard_sandboxes", "since last period")
-  defp trend_label(_), do: dgettext("dashboard_sandboxes", "since last month")
+  def trend_label("last-24-hours"), do: dgettext("dashboard_sandboxes", "since yesterday")
+  def trend_label("last-7-days"), do: dgettext("dashboard_sandboxes", "since last week")
+  def trend_label("last-12-months"), do: dgettext("dashboard_sandboxes", "since last year")
+  def trend_label("custom"), do: dgettext("dashboard_sandboxes", "since last period")
+  def trend_label(preset) when preset in [nil, "last-30-days"], do: dgettext("dashboard_sandboxes", "since last month")
+  def trend_label(_), do: dgettext("dashboard_sandboxes", "since last period")
 
   @doc """
   Percentile lines for a duration that not every bucket has, such as setup,
@@ -156,10 +157,10 @@ defmodule TuistWeb.SandboxesLive do
     [
       %{
         id: "vcpus",
-        title: dgettext("dashboard_sandboxes", "vCPUs"),
+        title: dgettext("dashboard_sandboxes", "Linux vCPUs"),
         subtitle:
           dgettext("dashboard_sandboxes", "%{count} of %{limit} in use now",
-            count: Sandbox.vcpus(round(usage.vcpus * 1000)),
+            count: Sandbox.vcpus(round(usage.linux.vcpus * 1000)),
             limit: account.sandbox_vcpus_limit
           ),
         values: concurrency.vcpus,
@@ -168,15 +169,27 @@ defmodule TuistWeb.SandboxesLive do
       },
       %{
         id: "memory",
-        title: dgettext("dashboard_sandboxes", "Memory"),
+        title: dgettext("dashboard_sandboxes", "Linux memory"),
         subtitle:
           dgettext("dashboard_sandboxes", "%{count} of %{limit} in use now",
-            count: gigabytes(usage.memory_mb / 1024),
+            count: gigabytes(usage.linux.memory_mb / 1024),
             limit: gigabytes(account.sandbox_memory_gb_limit)
           ),
         values: concurrency.memory_gb,
         limit: account.sandbox_memory_gb_limit,
         usage_label: dgettext("dashboard_sandboxes", "Peak memory (GB)")
+      },
+      %{
+        id: "macos-vcpus",
+        title: dgettext("dashboard_sandboxes", "macOS vCPUs"),
+        subtitle:
+          dgettext("dashboard_sandboxes", "%{count} of %{limit} in use now",
+            count: usage.macos.vcpus,
+            limit: account.sandbox_macos_vcpus_limit
+          ),
+        values: concurrency.macos_vcpus,
+        limit: account.sandbox_macos_vcpus_limit,
+        usage_label: dgettext("dashboard_sandboxes", "Peak macOS vCPUs")
       }
     ]
   end
@@ -210,7 +223,9 @@ defmodule TuistWeb.SandboxesLive do
     hourly? = analytics_preset == "last-24-hours"
 
     %{
-      grid: %{left: 34, right: 24, top: 8, bottom: 36},
+      # Noora's charts contain their axis labels, so the label width is already
+      # reserved; any left padding is empty space beside the y axis.
+      grid: %{left: 0, right: 24, top: 8, bottom: 36},
       legend: %{
         left: "left",
         top: "bottom",

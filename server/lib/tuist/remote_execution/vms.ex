@@ -12,6 +12,7 @@ defmodule Tuist.RemoteExecution.VMs do
   import Ecto.Query
 
   alias Tuist.Cache
+  alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Projects
   alias Tuist.RemoteExecution.Settings
   alias Tuist.RemoteExecution.Usage
@@ -19,6 +20,8 @@ defmodule Tuist.RemoteExecution.VMs do
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
+
+  require Logger
 
   @lease_seconds 60
   # The node refuses a create after its deadline. A reserved row's first lease
@@ -39,43 +42,64 @@ defmodule Tuist.RemoteExecution.VMs do
   def reserve(account_id, %Settings{} = settings, memory_gb \\ Settings.default_memory_gb()) do
     shape = Settings.shape(memory_gb)
 
-    Repo.transaction(fn ->
-      lock_account(account_id)
+    step(:reserve, fn ->
+      Repo.transaction(fn ->
+        step(:account_lock, fn -> lock_account(account_id) end)
 
-      %{vcpus: vcpus, memory_mb: memory_mb} =
-        Repo.one(
-          from(s in Sandbox,
-            where: s.account_id == ^account_id and s.purpose == :remote_execution,
-            select: %{vcpus: coalesce(sum(s.vcpus), 0), memory_mb: coalesce(sum(s.memory_mb), 0)}
+        %{cpu_milli: cpu_milli, memory_mb: memory_mb} =
+          Repo.one(
+            from(s in Sandbox,
+              where: s.account_id == ^account_id and s.purpose == :remote_execution,
+              select: %{
+                # A bursting VM charges the guarantee it was reserved with, not
+                # the vCPUs it boots with.
+                cpu_milli: coalesce(sum(coalesce(s.guaranteed_cpu_milli, s.vcpus * 1000)), 0),
+                memory_mb: coalesce(sum(s.memory_mb), 0)
+              }
+            )
           )
+
+        if cpu_milli + shape.vcpus * 1000 > settings.vcpus * 1000 or
+             memory_mb + shape.memory_mb > settings.memory_gb * 1024,
+           do: Repo.rollback(:busy)
+
+        %Sandbox{}
+        |> Sandbox.create_changeset(%{
+          account_id: account_id,
+          purpose: :remote_execution,
+          template: "bazel",
+          vcpus: shape.vcpus,
+          memory_mb: shape.memory_mb,
+          workspace_gb: Settings.vm_workspace_gb()
+        })
+        |> Ecto.Changeset.change(
+          template_tag: settings.image_tag,
+          execution_lease_expires_at: DateTime.add(now(), @reserved_lease_seconds, :second)
         )
-
-      if vcpus + shape.vcpus > settings.vcpus or memory_mb + shape.memory_mb > settings.memory_gb * 1024,
-        do: Repo.rollback(:busy)
-
-      %Sandbox{}
-      |> Sandbox.create_changeset(%{
-        account_id: account_id,
-        purpose: :remote_execution,
-        template: "bazel",
-        vcpus: shape.vcpus,
-        memory_mb: shape.memory_mb,
-        workspace_gb: Settings.vm_workspace_gb()
-      })
-      |> Ecto.Changeset.change(
-        template_tag: settings.image_tag,
-        execution_lease_expires_at: DateTime.add(now(), @reserved_lease_seconds, :second)
-      )
-      |> Repo.insert!()
+        |> burst(settings, memory_gb, shape)
+        |> Repo.insert!()
+      end)
     end)
   end
 
+  # A bursting VM boots with more vCPUs than its shape, which validation does
+  # not offer, and keeps the shape's as its guarantee.
+  defp burst(changeset, %Settings{burst: true} = settings, memory_gb, shape),
+    do:
+      Ecto.Changeset.change(changeset,
+        vcpus: Settings.boot_vcpus(settings, memory_gb),
+        guaranteed_cpu_milli: shape.vcpus * 1000
+      )
+
+  defp burst(changeset, _settings, _memory_gb, _shape), do: changeset
+
   @doc """
   Places and boots a pristine VM for a reserved row. On failure, returns the
-  time before which an unconfirmed create may still arrive.
+  time before which an unconfirmed create may still arrive. `on_grow` runs
+  when no node has room until a carve-out grows (`Capacity.place_execution/3`).
   """
-  def prepare(%Sandbox{} = sandbox, %Settings{} = settings) do
-    case Capacity.place_execution(sandbox, sandbox.template_tag) do
+  def prepare(%Sandbox{} = sandbox, %Settings{} = settings, on_grow \\ fn -> :ok end) do
+    case step(:place, fn -> Capacity.place_execution(sandbox, sandbox.template_tag, on_grow) end) do
       {:ok, node} ->
         sandbox = %{sandbox | node_name: node}
         deadline = DateTime.add(now(), @create_deadline_seconds, :second)
@@ -93,7 +117,7 @@ defmodule Tuist.RemoteExecution.VMs do
           cpu_guarantee_milli: Sandbox.guaranteed_cpu_milli(sandbox)
         }
 
-        case Nodes.call(node, "create", args, timeout: @node_timeout_ms) do
+        case step(:create, fn -> Nodes.call(node, "create", args, timeout: @node_timeout_ms) end) do
           {:ok, _} ->
             Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [state: :running])
             preconnect(sandbox, settings.cas_endpoint)
@@ -111,12 +135,14 @@ defmodule Tuist.RemoteExecution.VMs do
   # Optional image capability: a transport connection only. No action input or
   # credential reaches the guest before an action is assigned to it.
   defp preconnect(sandbox, endpoint) do
-    Nodes.call(
-      sandbox.node_name,
-      "exec",
-      %{sandbox_id: sandbox.id, cmd: ["/usr/local/bin/sbx-executor", "--prepare-cas", endpoint], timeout_ms: 5000},
-      timeout: 6000
-    )
+    step(:preconnect, fn ->
+      Nodes.call(
+        sandbox.node_name,
+        "exec",
+        %{sandbox_id: sandbox.id, cmd: ["/usr/local/bin/sbx-executor", "--prepare-cas", endpoint], timeout_ms: 5000},
+        timeout: 6000
+      )
+    end)
   end
 
   @doc """
@@ -142,8 +168,12 @@ defmodule Tuist.RemoteExecution.VMs do
   and only the caller receives the output. Returns `:claimed` after that
   action ran and `:unclaimed` when the claim expired with the VM untouched,
   with the issued credential as in `execute/4`.
+
+  `scope` is the project's CAS (`endpoint`, `account`, `instance`). The
+  caller writes the request, so the node runs it only when it names this
+  scope, and serves its blob cache only for it.
   """
-  def lease(%Sandbox{} = sandbox, nonce_sha256, project_id, token) do
+  def lease(%Sandbox{} = sandbox, nonce_sha256, project_id, token, scope) do
     {token, issued} = token_for(project_id, token)
 
     args = %{
@@ -152,7 +182,7 @@ defmodule Tuist.RemoteExecution.VMs do
       env: %{"SBX_EXECUTION_TOKEN" => token},
       cwd: "/workspace",
       timeout_ms: @exec_timeout_ms,
-      claim: %{nonce_sha256: nonce_sha256, env: "SBX_EXECUTION_REQUEST", timeout_ms: @claim_timeout_ms}
+      claim: %{nonce_sha256: nonce_sha256, env: "SBX_EXECUTION_REQUEST", timeout_ms: @claim_timeout_ms, scope: scope}
     }
 
     result =
@@ -191,6 +221,9 @@ defmodule Tuist.RemoteExecution.VMs do
   end
 
   defp run(sandbox, request, project_id, token) do
+    # The action's guarantee weighs the VM while it runs (sandboxd's exec).
+    {guarantee, request} = Map.pop(request, :cpu_guarantee_milli)
+
     args = %{
       sandbox_id: sandbox.id,
       cmd: ["/usr/local/bin/sbx-executor"],
@@ -198,6 +231,8 @@ defmodule Tuist.RemoteExecution.VMs do
       cwd: "/workspace",
       timeout_ms: @exec_timeout_ms
     }
+
+    args = if guarantee, do: Map.put(args, :cpu_guarantee_milli, guarantee), else: args
 
     Process.put(:remote_execution_stdout, [])
 
@@ -296,19 +331,78 @@ defmodule Tuist.RemoteExecution.VMs do
     :ok
   end
 
-  @doc "Deletes VMs whose scheduler stopped renewing them. Failures retry on the next run."
+  @doc """
+  Deletes VMs whose scheduler stopped renewing them. Failures retry on the
+  next run. A row whose node left the cluster is dropped without a delete:
+  no node will ever acknowledge one, and the row would otherwise charge its
+  account's limits for good (2026-12-02: six such rows held 10 vCPUs and
+  20 GB of the tuist account for up to 19 days).
+  """
   def reap do
     cutoff = DateTime.add(now(), -@skew_seconds, :second)
 
-    from(s in Sandbox,
-      where: s.purpose == :remote_execution,
-      where: is_nil(s.execution_lease_expires_at) or s.execution_lease_expires_at < ^cutoff,
-      order_by: [asc: s.execution_lease_expires_at],
-      limit: 100
-    )
-    |> Repo.all()
+    rows =
+      Repo.all(
+        from(s in Sandbox,
+          where: s.purpose == :remote_execution,
+          where: is_nil(s.execution_lease_expires_at) or s.execution_lease_expires_at < ^cutoff,
+          order_by: [asc: s.execution_lease_expires_at],
+          limit: 100
+        )
+      )
+
+    removed = rows |> Enum.map(& &1.node_name) |> Enum.uniq() |> Enum.filter(&node_removed?/1) |> MapSet.new()
+    {orphaned, placed} = Enum.split_with(rows, &MapSet.member?(removed, &1.node_name))
+    Enum.each(orphaned, &drop_orphan(&1, cutoff))
+
+    placed
     |> Task.async_stream(&destroy/1, max_concurrency: 8, timeout: @node_timeout_ms + 10_000, on_timeout: :kill_task)
     |> Stream.run()
+  end
+
+  # Gone means disconnected and its Kubernetes Node answers 404, as for agent
+  # sandboxes (`Sandboxes.release_removed_nodes/0`); any other answer keeps the row.
+  defp node_removed?(nil), do: false
+
+  defp node_removed?(node_name) do
+    not Nodes.connected?(node_name) and
+      node_name
+      |> String.replace_suffix(Nodes.execution_daemon_suffix(), "")
+      |> KubernetesClient.get_node(timeout: 5_000) == {:error, :not_found}
+  end
+
+  defp drop_orphan(sandbox, cutoff) do
+    {dropped, _} =
+      Repo.delete_all(
+        from(s in Sandbox,
+          where: s.id == ^sandbox.id and s.purpose == :remote_execution and s.node_name == ^sandbox.node_name,
+          where: is_nil(s.execution_lease_expires_at) or s.execution_lease_expires_at < ^cutoff
+        )
+      )
+
+    if dropped > 0 do
+      Logger.warning("remote execution: dropped a VM row whose node left the cluster",
+        sandbox_id: sandbox.id,
+        account_id: sandbox.account_id,
+        node: sandbox.node_name
+      )
+    end
+  end
+
+  @doc """
+  What the account's rows whose lease lapsed charge against its limits, as
+  `{cpu_milli, memory_mb}`. No live scheduler renews them, so its own VMs never
+  count here: they are rows a stopped scheduler handed to the reaper, or ones
+  the reaper cannot delete yet, which `reserve/3` still charges.
+  """
+  def lapsed_charge(account_id) do
+    Repo.one(
+      from(s in Sandbox,
+        where: s.account_id == ^account_id and s.purpose == :remote_execution,
+        where: is_nil(s.execution_lease_expires_at) or s.execution_lease_expires_at < ^now(),
+        select: {coalesce(sum(coalesce(s.guaranteed_cpu_milli, s.vcpus * 1000)), 0), coalesce(sum(s.memory_mb), 0)}
+      )
+    )
   end
 
   def count(account_id) do
@@ -316,6 +410,22 @@ defmodule Tuist.RemoteExecution.VMs do
       from(s in Sandbox, where: s.account_id == ^account_id and s.purpose == :remote_execution),
       :count
     )
+  end
+
+  # Times one step of a VM's preparation; the account and node locks wait
+  # while holding a pooled connection, so these split a slow prepare into
+  # lock waits, placement and the node's calls.
+  defp step(name, fun) do
+    started = System.monotonic_time()
+    result = fun.()
+
+    :telemetry.execute(
+      [:tuist, :remote_execution, :prepare_step],
+      %{duration: System.monotonic_time() - started},
+      %{step: name, outcome: if(match?({:error, _}, result), do: "error", else: "ok")}
+    )
+
+    result
   end
 
   defp lock_account(id), do: Repo.query!("SELECT pg_advisory_xact_lock(7303, $1::integer)", [id])

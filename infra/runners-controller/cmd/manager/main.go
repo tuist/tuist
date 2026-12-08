@@ -56,11 +56,16 @@ func main() {
 		sessionsURL         string
 		watchedNS           string
 		dindImage           string
+		sidecarImage        string
 		registryMirror      string
+		executionEndpoint   string
 		clusterDNSIP        string
 		clusterDomain       string
 		sandboxesNS         string
+		encryptionRollout   string
+		macOSStoreRollout   string
 		executionFloorSlots int
+		executionMaxLearned int
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -76,17 +81,31 @@ func main() {
 		"Namespace the controller watches. Defaults to tuist-runners.")
 	flag.StringVar(&dindImage, "dind-image", envOr("TUIST_RUNNER_DIND_IMAGE", ""),
 		"OCI ref for the dockerd sidecar image stamped on Linux runner Pods (e.g. docker:28-dind@sha256:...). Required when any RunnerPool has spec.os=linux.")
+	// Env, not a chart-passed flag, so a chart that sets it never crashes an
+	// older controller binary whose flag.Parse would reject the flag.
+	flag.StringVar(&sidecarImage, "sidecar-image", envOr("TUIST_RUNNER_SIDECAR_IMAGE", ""),
+		"OCI ref of the Tuist-owned image the poller, metrics and shell sidecars of Linux runner Pods run. They hold the dispatch token, so they never run the job's image. Empty runs them on the pool's image.")
 	flag.StringVar(&registryMirror, "registry-mirror-url", envOr("TUIST_RUNNER_REGISTRY_MIRROR_URL", ""),
 		"In-cluster Docker Hub pull-through cache URL stamped into the dind dockerd's --registry-mirror (with a matching --insecure-registry, since it's http in-cluster). Optional; empty leaves dockerd pulling docker.io directly.")
 	flag.StringVar(&clusterDNSIP, "cluster-dns-ip", envOr("TUIST_RUNNER_CLUSTER_DNS_IP", ""),
 		"kube-dns ClusterIP injected into macOS pool Pods as TUIST_CLUSTER_DNS_IP. dispatch-poll.sh inside the Tart VM writes /etc/resolver/<cluster-domain> from it so the dispatch-provided cache_endpoint_url (*.svc.cluster.local) resolves in the VM. Optional; empty skips the injection (macOS runners then never receive a resolvable in-cluster cache URL — pair with the server's TUIST_RUNNERS_CLUSTER_NETWORK_PLATFORMS gate).")
 	flag.StringVar(&clusterDomain, "cluster-domain", envOr("TUIST_RUNNER_CLUSTER_DOMAIN", "cluster.local"),
 		"Cluster DNS suffix paired with --cluster-dns-ip (TUIST_CLUSTER_DOMAIN in macOS pool Pods; names the /etc/resolver file in the VM).")
+	// Env, not a chart-passed flag, for the same reason as --sidecar-image.
+	flag.StringVar(&executionEndpoint, "execution-endpoint", envOr("TUIST_RUNNER_EXECUTION_ENDPOINT", ""),
+		"In-cluster remote execution gateway (grpc://host:port) set as TUIST_EXECUTION_ENDPOINT in Linux runner containers. Optional; empty leaves clients on the endpoint the server advertises.")
 	flag.StringVar(&sandboxesNS, "sandboxes-namespace", envOr("TUIST_SANDBOXES_NAMESPACE", ""),
 		"Namespace of the sandbox daemons sharing the Linux fleet's nodes, whose memory the autoscaler keeps out of the fleet budget. Optional; empty when no sandboxes run.")
 
 	flag.IntVar(&executionFloorSlots, "remote-execution-floor-slots", envInt("TUIST_REMOTE_EXECUTION_FLOOR_SLOTS", 0),
 		"Fleet-wide floor of remote execution VM slots the compute allocator keeps on shared Linux hosts, ahead of runner warm stock. 0 leaves remote execution workers out of the allocator.")
+	flag.IntVar(&executionMaxLearned, "remote-execution-max-learned-floor-slots", envInt("TUIST_REMOTE_EXECUTION_MAX_LEARNED_FLOOR_SLOTS", 0),
+		"Cap on the remote execution floor the server learns from accounts' recent builds, which raises the floor above --remote-execution-floor-slots while builds run. 0 ignores the learned floor.")
+
+	flag.StringVar(&encryptionRollout, "sandbox-encryption-rollout-label", envOr("TUIST_SANDBOX_ENCRYPTION_ROLLOUT_LABEL", ""),
+		"Node label (encryptedData.nodeLabel) the sandbox encryption rollout sets on each node it encrypts, one at a time. Empty leaves the rollout off.")
+	flag.StringVar(&macOSStoreRollout, "sandbox-encryption-rollout-macos-label", envOr("TUIST_SANDBOX_ENCRYPTION_ROLLOUT_MACOS_LABEL", ""),
+		"With the sandbox encryption rollout, also move macOS sandbox hosts onto the encrypted store, opting each one in with this Node label. Empty leaves them alone.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -144,12 +163,19 @@ func main() {
 		SessionsClient:      sessionsClient,
 		DispatchURL:         dispatchURL,
 		DispatchInternalURL: dispatchInternalURL,
+		// Env, not flags, so a chart that sets them never crashes an older binary.
+		DispatchTLSURL:      os.Getenv("TUIST_RUNNER_DISPATCH_TLS_URL"),
+		DispatchCAConfigMap: os.Getenv("TUIST_RUNNER_DISPATCH_CA_CONFIGMAP"),
 		DindImage:           dindImage,
-		RegistryMirror:      registryMirror,
-		ClusterDNSIP:        clusterDNSIP,
-		ClusterDomain:       clusterDomain,
-		Recorder:            mgr.GetEventRecorderFor("runnerpool-controller"),
-		SignalsClient:       signalsClient,
+		SidecarImage:        sidecarImage,
+		// Env, not a flag, so a chart that sets it never crashes an older binary.
+		MacosVMResource:   os.Getenv("TUIST_RUNNER_MACOS_VM_RESOURCE") == "true",
+		RegistryMirror:    registryMirror,
+		ExecutionEndpoint: executionEndpoint,
+		ClusterDNSIP:      clusterDNSIP,
+		ClusterDomain:     clusterDomain,
+		Recorder:          mgr.GetEventRecorderFor("runnerpool-controller"),
+		SignalsClient:     signalsClient,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RunnerPool reconciler")
 		os.Exit(1)
@@ -161,13 +187,15 @@ func main() {
 	// (no scaling-driven changes), static pools work as before.
 	if signalsClient != nil {
 		if err := (&controllers.AutoscalerReconciler{
-			Client:                mgr.GetClient(),
-			Scheme:                mgr.GetScheme(),
-			SignalsClient:         signalsClient,
-			SandboxesNamespace:    sandboxesNS,
-			ReservationsNamespace: reservationsNS,
-			ExecutionFloorSlots:   int32(executionFloorSlots),
-			APIReader:             mgr.GetAPIReader(),
+			Client:                        mgr.GetClient(),
+			Scheme:                        mgr.GetScheme(),
+			SignalsClient:                 signalsClient,
+			SandboxesNamespace:            sandboxesNS,
+			ImageBuildsNamespace:          os.Getenv("TUIST_IMAGE_BUILDS_NAMESPACE"),
+			ReservationsNamespace:         reservationsNS,
+			ExecutionFloorSlots:           int32(executionFloorSlots),
+			ExecutionMaxLearnedFloorSlots: int32(executionMaxLearned),
+			APIReader:                     mgr.GetAPIReader(),
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup Autoscaler reconciler")
 			os.Exit(1)
@@ -198,6 +226,28 @@ func main() {
 			Logs:           clientset,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup PodLifecycle reconciler")
+			os.Exit(1)
+		}
+	}
+
+	if encryptionRollout != "" {
+		if signalsClient == nil || sandboxesNS == "" {
+			setupLog.Error(nil, "the sandbox encryption rollout needs --scaling-signals-url and --sandboxes-namespace")
+			os.Exit(1)
+		}
+		if err := mgr.Add(&controllers.SandboxEncryptionRollout{
+			Client:             mgr.GetClient(),
+			Reader:             mgr.GetAPIReader(),
+			Server:             controllers.ScalingDrainServer{Client: signalsClient},
+			SandboxesNamespace: sandboxesNS,
+			NodeLabel:          encryptionRollout,
+			MacOSStoreLabel:    macOSStoreRollout,
+			Interval:           30 * time.Second,
+			DrainTimeout:       6 * time.Hour,
+			StepTimeout:        15 * time.Minute,
+			Settle:             10 * time.Minute,
+		}); err != nil {
+			setupLog.Error(err, "set up sandbox encryption rollout")
 			os.Exit(1)
 		}
 	}

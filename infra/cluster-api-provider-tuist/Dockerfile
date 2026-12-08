@@ -16,6 +16,9 @@
 #     (the asset GitHub publishes on each Tart release), which the
 #     operator extracts onto each Mac mini under
 #     /usr/local/lib/tart/<version>.
+#   - a noble (Ubuntu 24.04) rebuild of Ubuntu 26.04's OpenSSH, which the
+#     operator installs on an OVH or Vultr host whose Machine is annotated
+#     tuist.dev/openssh=backport (controllers/linux/host_openssh.go).
 # One image, one URL pin in the chart, no separate release artifact.
 
 ARG ALPINE_VERSION=3.22
@@ -28,20 +31,31 @@ ARG ALPINE_VERSION=3.22
 # that release instead. Keep the version the fleet runs today in the list
 # until no environment selects it, so rolling back is a values change.
 # Before adding a release, read its changelog against the "Tart versions"
-# section of infra/tart-kubelet/AGENTS.md.
-ARG TART_RELEASES="2.32.1:8554ab4f7fc12afe52f9b7e3093a935673cbac737a83973d2db7a0683c814529 2.41.1:e680a734febccfce7d4e910c1f7f13fc3b00f19a181c945e2d746de3214c32c2"
+# section of infra/tart-kubelet/AGENTS.md. A <version>-tuist.<n> release is
+# upstream Tart with the patches in infra/tart-build, published as the
+# tart@<version> release of tuist/tuist; only a Machine annotated
+# tuist.dev/tart-version runs it until a fleet selects it.
+ARG TART_RELEASES="2.32.1:8554ab4f7fc12afe52f9b7e3093a935673cbac737a83973d2db7a0683c814529 2.41.1:e680a734febccfce7d4e910c1f7f13fc3b00f19a181c945e2d746de3214c32c2 2.41.1-tuist.1:a4dfa7046bcd46419470e16e1c6a8fef6f302ac6740fefc819f0fa4dacdf8cec 2.41.1-tuist.3:c292635ba4e1d3d20c93675d65f555e2e4285cd464cf68b43e49664bad93eab7 2.41.1-tuist.5:cc5edc738311a330df1ee3a041546b71daf9489fee4e307d63fa85e5c31afa3c"
 ARG TART_DEFAULT_VERSION=2.32.1
 
-# Tailscale upstream tag to cross-build from. The tailscale-builder
-# stage below clones github.com/tailscale/tailscale at this tag and
-# produces darwin/arm64 `tailscale` + `tailscaled` binaries. Pinning
+# Tailscale upstream tags to cross-build from. The tailscale-builder
+# stages below clone github.com/tailscale/tailscale at these tags and
+# produce darwin/arm64 `tailscale` + `tailscaled` binaries. Pinning
 # here makes the tailnet client reproducible across operator
 # deploys; bumping is a deliberate Dockerfile change, same
-# convention as TART_VERSION. Matches the tailscale-operator
-# chart's version pin in infra/helm/tailscale-operator/Chart.yaml so
-# the cluster-side operator and the host-side daemons stay in
-# lockstep.
+# convention as TART_VERSION.
+#
+# TAILSCALE_VERSION is the default a fleet runs
+# (/opt/tailscale/tailscale-darwin-arm64.tar.gz). TAILSCALE_NEXT_VERSION
+# is carried beside it, and reaches a host only once the chart sets
+# macosFleet.tailscale.version or a Machine is annotated
+# tuist.dev/tailscale-version. Both live under
+# /opt/tailscale/releases/<version>/, so a rollback never needs an image
+# build. The default's stage is left as it was, so its tarball, and with
+# it every unpinned host's config hash, does not change when the next
+# release is added. See "Host Tailscale upgrades" in AGENTS.md.
 ARG TAILSCALE_VERSION=1.96.5
+ARG TAILSCALE_NEXT_VERSION=1.106.4
 
 # node_exporter version, pulled as a pre-built darwin/arm64 binary
 # from upstream's GitHub release. Prometheus publishes per-OS/arch
@@ -52,6 +66,19 @@ ARG TAILSCALE_VERSION=1.96.5
 # TART_VERSION and TAILSCALE_VERSION: deliberate bump via the
 # Dockerfile.
 ARG NODE_EXPORTER_VERSION=1.8.2
+
+# OpenSSH for OVH and Vultr hosts: Ubuntu 26.04's own source package, rebuilt
+# for 24.04 (noble) unchanged except for its version, so config paths,
+# systemd units and socket activation stay Ubuntu's. Its sshd offers
+# mlkem768x25519-sha256, the post-quantum key exchange the operator's Go
+# SSH client offers (noble's OpenSSH 9.6 has only sntrup761, which Go lacks).
+# Pinned by the sha256 of each source file (taken from the signed .dsc).
+# Bump with Ubuntu 26.04's security updates (resolute-security), and keep
+# the ~24.04.1tuist<n> suffix: it marks a host as switched, and noble's own
+# versions sort below it.
+ARG OPENSSH_NOBLE_SOURCE=1:10.2p1-2ubuntu3.8
+ARG OPENSSH_NOBLE_REBUILD=~24.04.1tuist1
+ARG OPENSSH_NOBLE_SOURCE_SHA256S="5f83862e65677da1dcb509642feb14a55da88544283949a70d46eb1e2aef2d3d:openssh_10.2p1-2ubuntu3.8.dsc ccc42c0419937959263fa1dbd16dafc18c56b984c03562d2937ce56a60f798b2:openssh_10.2p1.orig.tar.gz 1ba81d3dc8061d6b128847030be6ce420230f81e74a9d7ababf7516a97073f51:openssh_10.2p1-2ubuntu3.8.debian.tar.xz"
 
 FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS manager-builder
 
@@ -166,8 +193,11 @@ RUN set -eu; \
     for release in ${TART_RELEASES}; do \
       version="${release%%:*}"; sha="${release#*:}"; \
       mkdir -p "${version}"; \
-      curl -fsSL -o "${version}/tart.tar.gz" \
-        "https://github.com/openai/tart/releases/download/${version}/tart.tar.gz"; \
+      url="https://github.com/openai/tart/releases/download/${version}/tart.tar.gz"; \
+      case "${version}" in *-tuist.*) \
+        url="https://github.com/tuist/tuist/releases/download/tart@${version}/tart.tar.gz";; \
+      esac; \
+      curl -fsSL -o "${version}/tart.tar.gz" "${url}"; \
       echo "${sha}  ${version}/tart.tar.gz" | sha256sum -c -; \
     done; \
     test -s "${TART_DEFAULT_VERSION}/tart.tar.gz"
@@ -208,6 +238,24 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 RUN cd /out && tar czf tailscale-darwin-arm64.tar.gz tailscale tailscaled
 
 
+# The same build at TAILSCALE_NEXT_VERSION, on the Go its go.mod
+# requires (1.106 needs Go 1.27.4; the golang images refuse to fetch
+# another toolchain).
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.23 AS tailscale-next-builder
+ARG TAILSCALE_NEXT_VERSION
+RUN apk add --no-cache git
+WORKDIR /src
+RUN git clone --depth 1 --branch "v${TAILSCALE_NEXT_VERSION}" \
+    https://github.com/tailscale/tailscale .
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 \
+    go build -trimpath -ldflags="-s -w" -o /out/tailscale ./cmd/tailscale && \
+    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 \
+    go build -trimpath -ldflags="-s -w" -o /out/tailscaled ./cmd/tailscaled
+RUN cd /out && tar czf tailscale-darwin-arm64.tar.gz tailscale tailscaled
+
+
 FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS node-exporter-fetcher
 
 # Upstream's pre-built darwin/arm64 binary. Prometheus publishes
@@ -228,6 +276,46 @@ RUN curl -fsSL \
     "https://github.com/prometheus/node_exporter/releases/download/v${NODE_EXPORTER_VERSION}/node_exporter-${NODE_EXPORTER_VERSION}.darwin-arm64.tar.gz" \
     | tar -xz --strip-components=1 "node_exporter-${NODE_EXPORTER_VERSION}.darwin-arm64/node_exporter" \
     && mv node_exporter node_exporter-darwin-arm64
+
+
+# Always linux/amd64, like the hosts it is for. Build profiles drop the GNOME
+# askpass, the installer udebs and the test suite; the three packages a host
+# runs (openssh-client, openssh-server, openssh-sftp-server) are built as in
+# the archive.
+FROM --platform=linux/amd64 ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS openssh-noble-builder
+ARG OPENSSH_NOBLE_SOURCE
+ARG OPENSSH_NOBLE_REBUILD
+ARG OPENSSH_NOBLE_SOURCE_SHA256S
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl dpkg-dev debhelper dh-exec dh-runit libaudit-dev libedit-dev \
+      libfido2-dev libkrb5-dev libpam0g-dev libselinux1-dev libssl-dev libwrap0-dev \
+      pkgconf systemd-dev zlib1g-dev
+WORKDIR /build
+RUN set -eu; \
+    for pin in ${OPENSSH_NOBLE_SOURCE_SHA256S}; do \
+      sha="${pin%%:*}"; file="${pin#*:}"; \
+      curl -fsSL -o "${file}" "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/openssh/${OPENSSH_NOBLE_SOURCE}/${file}"; \
+      echo "${sha}  ${file}" | sha256sum -c -; \
+    done; \
+    dpkg-source --no-check -x openssh_*.dsc src; \
+    cd src; \
+    version="${OPENSSH_NOBLE_SOURCE}${OPENSSH_NOBLE_REBUILD}"; \
+    date="$(dpkg-parsechangelog -S Date)"; \
+    { printf 'openssh (%s) noble; urgency=medium\n\n' "${version}"; \
+      printf '  * Rebuild of Ubuntu 26.04 openssh %s for 24.04 (noble), for\n' "${OPENSSH_NOBLE_SOURCE}"; \
+      printf '    mlkem768x25519-sha256. No source changes.\n\n'; \
+      printf ' -- Tuist <infra@tuist.dev>  %s\n\n' "${date}"; \
+      cat debian/changelog; } > debian/changelog.new; \
+    mv debian/changelog.new debian/changelog; \
+    DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)" dpkg-buildpackage -us -uc -b \
+      -Ppkg.openssh.nognome,noudeb,nocheck; \
+    mkdir /out; \
+    for p in openssh-client openssh-server openssh-sftp-server; do \
+      cp "/build/${p}_${version#*:}_amd64.deb" /out/; \
+    done; \
+    echo "${version}" > /out/VERSION; \
+    test "$(dpkg-deb -f /out/openssh-server_*.deb Version)" = "${version}"
 
 
 FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS netboot-fetcher
@@ -256,10 +344,15 @@ COPY --from=manager-builder /out/rack-node-linux-amd64 /opt/rack-node/rack-node-
 COPY --from=netboot-fetcher /out/ /opt/rack-netboot/
 COPY --from=kubelet-builder /out/tart-kubelet-darwin-arm64 /opt/tart-kubelet/tart-kubelet-darwin-arm64
 COPY --from=tart-fetcher /out/ /opt/tart/
+ARG TAILSCALE_VERSION
+ARG TAILSCALE_NEXT_VERSION
 COPY --from=tailscale-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/tailscale-darwin-arm64.tar.gz
+COPY --from=tailscale-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_VERSION}/tailscale-darwin-arm64.tar.gz
+COPY --from=tailscale-next-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_NEXT_VERSION}/tailscale-darwin-arm64.tar.gz
 COPY --from=node-exporter-fetcher /out/node_exporter-darwin-arm64 /opt/node-exporter/node_exporter-darwin-arm64
 COPY --from=log-shipper-builder /out/tuist-log-shipper-darwin-arm64 /opt/log-shipper/tuist-log-shipper-darwin-arm64
 COPY --from=host-sensors-builder /out/tuist-host-sensors-darwin-arm64 /opt/host-sensors/tuist-host-sensors-darwin-arm64
+COPY --from=openssh-noble-builder /out/ /opt/openssh-noble/
 
 # The release a fleet runs unless the chart sets CAPI_TART_VERSION.
 ARG TART_DEFAULT_VERSION

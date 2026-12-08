@@ -22,10 +22,12 @@
     import TuistXcodeBuildProducts
     import XcodeGraph
 
+    import TestCoverageAttribution
     @testable import TuistCacheEE
     @testable import TuistKit
     @testable import TuistTesting
 
+    @Suite(.coverageAttribution)
     struct CacheWarmCommandServiceTests {
         private let config = Tuist.test()
         private let cacheStorage = MockCacheStoring()
@@ -82,13 +84,17 @@
                 )
                 .called(1)
             verify(cacheStorage)
-                .fetch(
+                .lookup(
                     .matching { items in
                         items.count == 1 && items.first?.metadata.binaryCacheFingerprints == fingerprints
                     },
-                    cacheCategory: .value(.binaries)
+                    cacheCategory: .value(.binaries),
+                    preserving: .value([])
                 )
                 .called(1)
+            verify(cacheStorage)
+                .fetch(.any, cacheCategory: .any)
+                .called(0)
         }
 
         /// Hashing a target runs its `additionalHashingInputs` scripts, and excluding one also makes its
@@ -139,7 +145,7 @@
                     coverage: .value(.off)
                 )
                 .willReturn([externalGraphTarget: .test(hash: "external-hash")])
-            given(cacheStorage).fetch(.any, cacheCategory: .value(.binaries)).willReturn([:])
+            given(cacheStorage).lookup(.any, cacheCategory: .value(.binaries), preserving: .any).willReturn([:])
             given(cacheStorage).republishIfNeeded(.any, cacheCategory: .value(.binaries)).willReturn()
             given(generatorFactory)
                 .binaryCacheWarming(
@@ -740,6 +746,8 @@
                 projectSettings: .test(defaultSettings: .recommended)
             )
 
+            // A configuration that turns debug symbols off leaves a static archive with nothing to record, and
+            // admission then skips it, so the warm turns them back on for every slice.
             verify(xcodeBuildController)
                 .build(
                     .any,
@@ -748,7 +756,10 @@
                     rosetta: .any,
                     derivedDataPath: .any,
                     clean: .any,
-                    arguments: .matching { $0.contains(.xcarg("DEBUG_INFORMATION_FORMAT", "dwarf-with-dsym")) },
+                    arguments: .matching {
+                        $0.contains(.xcarg("DEBUG_INFORMATION_FORMAT", "dwarf-with-dsym"))
+                            && $0.contains(.xcarg("GCC_GENERATE_DEBUGGING_SYMBOLS", "YES"))
+                    },
                     passthroughXcodeBuildArguments: .any
                 )
                 .called(2)
@@ -1265,11 +1276,8 @@
                 )
                 .willReturn(hashes)
             given(cacheStorage)
-                .fetch(.any, cacheCategory: .value(.binaries))
-                .willReturn(fetched)
-            given(cacheStorage)
-                .fetch(.any, cacheCategory: .value(.binaries), preserving: .any)
-                .willReturn([:])
+                .lookup(.any, cacheCategory: .value(.binaries), preserving: .any)
+                .willReturn(fetched.mapValues { $0 })
             if let republishError {
                 given(cacheStorage)
                     .republishIfNeeded(.any, cacheCategory: .value(.binaries))

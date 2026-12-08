@@ -2,10 +2,12 @@ defmodule Tuist.Sandboxes.Sandbox do
   @moduledoc """
   A Firecracker sandbox VM living on one sandboxd node. Created from a
   template snapshot, paused to the node's disk when idle, resumed when
-  the next agent turn arrives. An Amp Orb paused for long enough is
-  `archived`: its disks move to object storage (`archive_*` fields), it has
-  no node, and its next spawn restores it on any node
-  (`Tuist.Sandboxes.Archives`).
+  the next agent turn arrives. An Amp Orb paused for a few minutes has its
+  disks uploaded to object storage (`archive_*` fields) and stays `paused`
+  on its node, whose jail is then only a cache (`archive_cached_epoch`);
+  once that jail is dropped, or an Orb without one has been paused long
+  enough, it is `archived`: it has no node, and its next spawn restores it
+  on any node (`Tuist.Sandboxes.Archives`).
 
   `residency_work_id` names the Anthropic work item whose worker is
   currently running inside the VM. `residency_epoch` increments every
@@ -31,6 +33,9 @@ defmodule Tuist.Sandboxes.Sandbox do
   # into its node's idle cores. Its guarantee (`guaranteed_cpu_milli/1`) is
   # what it holds, and what it is billed when idle.
   @burst_vcpus 16
+  # The memory a Linux agent sandbox's guest boots with, whatever its
+  # request: the 16 GiB shape's template, so bursting adds no template.
+  @burst_memory_mb 16_384
   # A Linux agent sandbox is guaranteed a vCPU per this much memory, the
   # hosts' own ratio (32 vCPUs to 128 GB), so the guarantees of the
   # sandboxes a host's memory holds never outgrow its cores.
@@ -56,8 +61,13 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :amp_orb_id, :string
     field :amp_base_snapshot_id, :string
     field :amp_snapshot_lineage_id, :string
+    # The Amp snapshot ID a Linux Orb last paused with when its repository
+    # has a `[sandbox.linux]` prebuild: Tuist records it, with `repository`,
+    # instead of saving the Orb's disks (`Tuist.Sandboxes.AmpOrbs`).
+    field :amp_paused_snapshot_id, :string
     # The repository a Mac created through the account API was prepared
-    # for, whose macOS snapshot it boots from or would have.
+    # for, whose macOS snapshot it boots from or would have, or the one a
+    # Linux Orb's checkout tracks.
     field :repository, :string
     field :amp_creator_user_id, :string
     field :amp_creator_username, :string
@@ -68,9 +78,17 @@ defmodule Tuist.Sandboxes.Sandbox do
     # The Xcode a create asked for, which picked `template`; not stored, the
     # template is what a macOS sandbox keeps (`Tuist.Sandboxes.Xcode`).
     field :xcode_version, :string, virtual: true
+    # The macOS release a create asked for next to it, which picked the
+    # template among the images holding that Xcode; not stored either.
+    field :os_version, :string, virtual: true
     field :template_tag, :string
     field :vcpus, :integer
+    # The memory the sandbox is guaranteed (its request) and billed for at
+    # least. A Linux agent sandbox's guest boots with `memory_limit_mb`
+    # instead, which the server sets (`put_memory_limit/1`), and bursts into
+    # it (`boot_memory_mb/1`).
     field :memory_mb, :integer
+    field :memory_limit_mb, :integer
     field :workspace_gb, :integer
     # NULL is the default guarantee (`guaranteed_cpu_milli/1`).
     field :guaranteed_cpu_milli, :integer
@@ -88,8 +106,19 @@ defmodule Tuist.Sandboxes.Sandbox do
     # metering); cleared with `guest_cpu_ms` when the sandbox pauses.
     field :metered_cpu_ms, :integer
     field :metered_at, :utc_datetime_usec
+    # The memory (Pss) the VM held at the last report, kept across a pause:
+    # placement charges a bursting sandbox the larger of it and its request
+    # (`Capacity.charge_bytes/1`), and a resume brings that memory back.
+    field :metered_memory_bytes, :integer
     field :paused_at, :utc_datetime
+    # When the sandbox last started running; nil while it is not running.
+    # `Tuist.Sandboxes.pause_long_running/0` pauses Orbs and agent sandboxes
+    # that ran too long by it.
+    field :running_since, :utc_datetime
     field :error_message, :string
+    # When a delete was asked for; kept on a row whose delete failed so a
+    # create still in flight does not bring the sandbox back.
+    field :delete_requested_at, :utc_datetime
     field :archive_key, :string
     field :archive_store, :string
     field :archive_upload_id, :string
@@ -100,8 +129,17 @@ defmodule Tuist.Sandboxes.Sandbox do
     # the snapshot compatibility of nodes that can resume it warm, and
     # `loading_since` marks a warm restore still reading memory from it.
     field :archive_memory, :map
+    # `%{"key_version" => v, "id" => id}` of a sealed archive (`Archives`).
+    field :archive_seal, :map
+    # See `Tuist.Sandboxes.CommandCredentials`: set once, never by a caller's params.
+    field :guest_grant, :map
     field :archive_attempted_at, :utc_datetime
     field :archived_at, :utc_datetime
+    # Set when a paused sandbox's archive was uploaded and its jail kept on
+    # its node as a cache: the residency epoch of that pause. The jail is a
+    # copy of the archive only while the row is still paused in this epoch
+    # (`Tuist.Sandboxes.Archives.cached?/1`); a resume makes the archive stale.
+    field :archive_cached_epoch, :integer
     # The runner cache volume and saved generation the sandbox's cache drive
     # was copied from at creation (`Tuist.Runners.CacheVolumes.sandbox_cache/2`).
     field :cache_volume_id, Ecto.UUID
@@ -117,6 +155,12 @@ defmodule Tuist.Sandboxes.Sandbox do
     belongs_to :provider_environment, Tuist.Sandboxes.ProviderEnvironment, type: :binary_id
     belongs_to :amp_integration, Tuist.Sandboxes.AmpIntegration, type: :binary_id
     belongs_to :agent_environment, AgentEnvironment
+    # The Tuist user whose per-member limit the sandbox counts against
+    # (`Tuist.Sandboxes.Concurrency`); nil when no person can be named.
+    belongs_to :created_by_user, Tuist.Accounts.User
+    # The account token that created it when no user did, which alone
+    # reaches inside under creator-only access (`Tuist.Sandboxes.creator_access?/2`).
+    field :created_by_account_token_id, Ecto.UUID
 
     timestamps(type: :utc_datetime)
   end
@@ -130,17 +174,29 @@ defmodule Tuist.Sandboxes.Sandbox do
   def guaranteed_cpu_choices, do: @guaranteed_cpu_choices
 
   @doc """
+  The memory a sandbox's guest boots with: its limit when it bursts above
+  its request, otherwise its request. The node holds it at the request with
+  the guest's balloon, which deflates when its processes need more.
+  """
+  def boot_memory_mb(%{memory_limit_mb: limit, memory_mb: request}) when is_integer(limit) and limit > request, do: limit
+
+  def boot_memory_mb(%{memory_mb: memory_mb}), do: memory_mb
+
+  @doc """
   The CPU, in millicores, a sandbox (or an agent environment's shape) is
   guaranteed, and billed for at least, while it runs. A Linux agent sandbox
   bursts past it up to its vCPUs and is guaranteed a quarter vCPU per GiB of
   memory, or what its creator picked when that is more. A macOS sandbox,
-  which cannot burst, and a remote execution VM, whose scheduler sizes
-  actions against its shape, hold every vCPU. A node whose daemon runs each
+  which cannot burst, holds every vCPU. A remote execution VM holds every
+  vCPU of its shape, or, when it bursts (`RemoteExecution.Settings.boot_vcpus/2`),
+  the shape's vCPUs it was reserved with. A node whose daemon runs each
   VM in its own cgroup holds it per sandbox; otherwise its sandboxes share
   their guarantees.
   """
   def guaranteed_cpu_milli(%{platform: :darwin, vcpus: vcpus}), do: vcpus * 1000
-  def guaranteed_cpu_milli(%{purpose: :remote_execution, vcpus: vcpus}), do: vcpus * 1000
+
+  def guaranteed_cpu_milli(%{purpose: :remote_execution, vcpus: vcpus} = sandbox),
+    do: Map.get(sandbox, :guaranteed_cpu_milli) || vcpus * 1000
 
   def guaranteed_cpu_milli(%{memory_mb: memory_mb} = sandbox),
     do: max(Map.get(sandbox, :guaranteed_cpu_milli) || 0, memory_cpu_milli(memory_mb))
@@ -198,11 +254,15 @@ defmodule Tuist.Sandboxes.Sandbox do
       :provider_environment_id,
       :template,
       :xcode_version,
+      :os_version,
       :vcpus,
       :memory_mb,
       :workspace_gb,
       :guaranteed_cpu_milli,
-      :lifetime_seconds
+      :lifetime_seconds,
+      :guest_grant,
+      :created_by_user_id,
+      :created_by_account_token_id
     ])
     |> validate_required([:account_id, :template, :vcpus, :memory_mb, :workspace_gb])
     |> validate_lifetime()
@@ -211,9 +271,11 @@ defmodule Tuist.Sandboxes.Sandbox do
     |> Tuist.Sandboxes.Xcode.validate()
     |> validate_shape()
     |> put_burst_vcpus()
+    |> put_memory_limit()
     |> unique_constraint([:agent_environment_id, :anthropic_session_id])
     |> unique_constraint([:account_id, :amp_orb_id])
     |> unique_constraint(:provider_environment_id)
+    |> foreign_key_constraint(:created_by_account_token_id)
   end
 
   @doc """
@@ -263,6 +325,21 @@ defmodule Tuist.Sandboxes.Sandbox do
     end
   end
 
+  # Every Linux agent sandbox boots its guest at `@burst_memory_mb` and
+  # bursts into it above its request; a larger request boots at itself. The
+  # ceiling is ours, not the caller's: a bursting sandbox is billed at most
+  # its ceiling.
+  defp put_memory_limit(%Ecto.Changeset{valid?: true} = changeset) do
+    request = get_field(changeset, :memory_mb)
+
+    if get_field(changeset, :platform) == :darwin or get_field(changeset, :purpose) == :remote_execution or
+         request >= @burst_memory_mb,
+       do: put_change(changeset, :memory_limit_mb, nil),
+       else: put_change(changeset, :memory_limit_mb, @burst_memory_mb)
+  end
+
+  defp put_memory_limit(changeset), do: changeset
+
   # Remote execution VMs keep their shape: their scheduler sizes actions
   # against it.
   defp put_burst_vcpus(%Ecto.Changeset{valid?: true} = changeset) do
@@ -288,17 +365,31 @@ defmodule Tuist.Sandboxes.Sandbox do
       :guest_cpu_ms,
       :paused_at,
       :error_message,
+      :delete_requested_at,
       :archive_key,
       :archive_store,
       :archive_upload_id,
       :archive_bytes,
       :archive_sha256,
       :archive_memory,
+      :archive_seal,
       :archive_attempted_at,
       :archived_at,
+      :archive_cached_epoch,
       :cache_volume_id,
       :cache_generation
     ])
     |> validate_required([:state])
+    |> stamp_running_since()
+  end
+
+  # Every write through `update_changeset/2` that changes the state keeps
+  # `running_since`: stamped on entering `running`, cleared on leaving it.
+  defp stamp_running_since(changeset) do
+    case fetch_change(changeset, :state) do
+      {:ok, :running} -> put_change(changeset, :running_since, DateTime.utc_now(:second))
+      {:ok, _other} -> put_change(changeset, :running_since, nil)
+      :error -> changeset
+    end
   end
 end

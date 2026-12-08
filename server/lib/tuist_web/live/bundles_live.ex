@@ -303,7 +303,11 @@ defmodule TuistWeb.BundlesLive do
   defp bundle_size_trend_label("last-7-days"), do: dgettext("dashboard_cache", "since last week")
   defp bundle_size_trend_label("last-12-months"), do: dgettext("dashboard_cache", "since last year")
   defp bundle_size_trend_label("custom"), do: dgettext("dashboard_cache", "since last period")
-  defp bundle_size_trend_label(_), do: dgettext("dashboard_cache", "since last month")
+
+  defp bundle_size_trend_label(preset) when preset in [nil, "last-30-days"],
+    do: dgettext("dashboard_cache", "since last month")
+
+  defp bundle_size_trend_label(_), do: dgettext("dashboard_cache", "since last period")
 
   defp bundle_size_trend_value(last_bundle, previous_bundle) do
     if last_bundle && last_bundle.download_size && last_bundle.download_size > 0 &&
@@ -945,6 +949,7 @@ defmodule TuistWeb.BundlesLive do
         id: "name",
         field: :name,
         display_name: dgettext("dashboard_cache", "Name"),
+        placeholder: dgettext("dashboard_cache", "Enter name"),
         type: :text,
         operator: :=~,
         value: ""
@@ -953,6 +958,7 @@ defmodule TuistWeb.BundlesLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_cache", "Branch"),
+        placeholder: dgettext("dashboard_cache", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""
@@ -961,6 +967,7 @@ defmodule TuistWeb.BundlesLive do
         id: "type",
         field: :type,
         display_name: dgettext("dashboard_cache", "Type"),
+        searchable: false,
         type: :option,
         options: type_options,
         options_display_names: type_display_names,
@@ -972,6 +979,7 @@ defmodule TuistWeb.BundlesLive do
         field: :install_size,
         display_name: dgettext("dashboard_cache", "Install size (MB)"),
         type: :number,
+        unit: :megabytes,
         operator: :>=,
         value: nil
       },
@@ -980,6 +988,7 @@ defmodule TuistWeb.BundlesLive do
         field: :download_size,
         display_name: dgettext("dashboard_cache", "Download size (MB)"),
         type: :number,
+        unit: :megabytes,
         operator: :>=,
         value: nil
       },
@@ -987,6 +996,7 @@ defmodule TuistWeb.BundlesLive do
         id: "custom_tags",
         field: :tag,
         display_name: dgettext("dashboard_cache", "Tags"),
+        placeholder: dgettext("dashboard_cache", "Enter tags"),
         type: :list,
         operator: :=~,
         value: nil

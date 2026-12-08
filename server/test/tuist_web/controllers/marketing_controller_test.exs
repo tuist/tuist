@@ -18,7 +18,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
   alias TuistWeb.Marketing.Localization
   alias TuistWeb.Utilities.MarketingMarkdown
 
-  @home_description "Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more."
+  @home_description "Tuist offers managed CI runners, coding agent sandboxes, build caching, and test insights for Xcode, Gradle, Bazel, and more."
 
   @iphone_user_agent "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
 
@@ -168,6 +168,26 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
 
       assert html =~ "Tuist — Faster builds and reliable tests for every build system"
       assert length(Regex.scan(~r|<h1[\s>]|, html)) == 1
+    end
+
+    test "links directly to runners and the public sandbox guide from the homepage body", %{conn: conn} do
+      document = conn |> get("/") |> html_response(200) |> Floki.parse_document!()
+
+      assert [_] = Floki.find(document, ~s(main a[href="/runners"]))
+      assert [_] = Floki.find(document, ~s(main a[href="/en/docs/guides/features/sandboxes"]))
+    end
+
+    test "preserves signup and contact actions in the homepage hero", %{conn: conn} do
+      document = conn |> get("/") |> html_response(200) |> Floki.parse_document!()
+      actions = Floki.find(document, ~s([data-part="actions"][aria-labelledby="hero-title"]))
+
+      assert Floki.attribute(actions, "a", "href") == [
+               "/users/register",
+               "https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+             ]
+
+      assert actions |> Floki.find("a") |> Enum.map(&(&1 |> Floki.text() |> String.trim())) ==
+               ["Get started", "Talk to us"]
     end
 
     test "links the get started CTA to the docs", %{conn: conn} do
@@ -441,6 +461,10 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
             "/solutions/slow-tests",
             "/solutions/flaky-tests",
             "/solutions/ci-costs",
+            "/solutions/self-hosted-mac-runners",
+            "/solutions/speed-up-ios-ci",
+            "/solutions/speed-up-gradle-ci",
+            "/solutions/test-sharding",
             "/runners/github-actions",
             "/runners/buildkite"
           ] do
@@ -507,7 +531,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
     end
 
     test "legacy feature redirects remain intact", %{conn: conn} do
-      assert conn |> get("/flaky-tests") |> redirected_to(301) == "/tests"
+      assert conn |> get("/flaky-tests") |> redirected_to(301) == "/solutions/flaky-tests"
     end
   end
 
@@ -555,7 +579,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
         assert xml =~ "<loc>#{Tuist.Environment.app_url(path: path)}</loc>"
       end
 
-      # Folded into the tests page; their URLs redirect and are not advertised.
+      # Retired pages redirect and are not advertised.
       for path <- ["/flaky-tests", "/test-insights"] do
         refute xml =~ "<loc>#{Tuist.Environment.app_url(path: path)}</loc>"
       end
@@ -640,7 +664,7 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       title = "About Tuist: build infrastructure"
 
       description =
-        "Tuist is build infrastructure for engineering teams and coding agents."
+        "Learn why Tuist builds CI runners, agent sandboxes, shared caching, and build and test insights for engineering teams."
 
       assert document |> Floki.find("title") |> Floki.text() |> String.trim() == title
       assert Floki.attribute(document, ~s(meta[property="og:title"]), "content") == [title]
@@ -658,7 +682,8 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       markdown = conn |> recycle() |> get("/marketing-markdown/about") |> response(200)
 
       for content <- [copy, markdown] do
-        assert content =~ description
+        assert content =~ "Tuist is build infrastructure for engineering teams and coding agents."
+        assert content =~ "agent sandboxes"
         assert content =~ "shared caching, build and test insights, and app previews"
         assert content =~ "open-source developer toolkit"
         refute content =~ "seconds instead of minutes"
@@ -672,6 +697,19 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
 
       html = html_response(conn, 200)
       assert html =~ "marketing-compute"
+
+      actions =
+        html
+        |> Floki.parse_document!()
+        |> Floki.find("#marketing-compute > header nav[data-part=actions] a")
+
+      assert Enum.map(actions, &Floki.text/1) == ["Get started", "Talk to us"]
+
+      assert Floki.attribute(actions, "href") == [
+               "/users/register",
+               "https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+             ]
+
       # The hero's CI switch and the migration diffs it toggles between.
       assert html =~ ~s(data-part="ci-switch")
       diff = html |> Floki.parse_document!() |> Floki.find("[data-part=diff]") |> Floki.text()
@@ -749,6 +787,36 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
   end
 
   describe "GET /pricing" do
+    test "both Markdown entry points publish the same compute prices as HTML", %{conn: conn} do
+      document = conn |> get("/pricing") |> html_response(200) |> Floki.parse_document!()
+      assert [_, _] = platforms = Floki.find(document, "#compute .sr-only > div")
+
+      for {path, headers} <- [
+            {"/pricing", [{"accept", "text/markdown"}]},
+            {"/marketing-markdown/pricing", []}
+          ] do
+        request =
+          Enum.reduce(headers, recycle(conn), fn {name, value}, request -> put_req_header(request, name, value) end)
+
+        response_conn = get(request, path)
+        markdown = response(response_conn, 200)
+
+        assert get_resp_header(response_conn, "content-type") == ["text/markdown; charset=utf-8"]
+        assert markdown =~ "| Cache egress | 100 GB | 100 GB; + $0.10 per additional GB | Custom |"
+
+        for platform <- platforms do
+          name = platform |> Floki.find("h4") |> Floki.text() |> String.trim()
+
+          assert [_ | _] = machines = Floki.find(platform, "li")
+
+          for machine <- machines do
+            [_, vcpus, memory, rate] = Regex.run(~r/(\d+) vCPU · (\d+) GB: (\$[\d.]+)\/min/, Floki.text(machine))
+            assert markdown =~ "| #{name} | #{vcpus} | #{memory} GB | #{rate} |"
+          end
+        end
+      end
+    end
+
     test "shares compute rates without rollout messaging or separate billing sections", %{conn: conn} do
       html = conn |> get("/pricing") |> html_response(200) |> Floki.parse_document!()
       compute = Floki.find(html, "#compute")

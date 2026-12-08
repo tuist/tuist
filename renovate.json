@@ -15,6 +15,7 @@
     "**/bower_components/**",
     "swifterpm/Tests/**/Fixtures/**",
     "swifterpm/e2e/fixtures/**",
+    "luft/vendor/**",
     "pulse/**"
   ],
   "customManagers": [
@@ -106,6 +107,14 @@
       "matchManagers": ["github-actions"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "GitHub Actions"
+    },
+    {
+      "description": "Luft's Zed (gpui) git revisions, in luft/Cargo.toml and the vendored luft/vendor/zed manifests, move together: one weekly PR instead of one per crate. updateNotScheduled is off because Zed's main moves every few hours and Renovate otherwise repushed each branch outside the schedule, rerunning Luft's macOS jobs about 35 times per crate in ten days.",
+      "matchManagers": ["cargo"],
+      "matchFileNames": ["luft/**"],
+      "matchUpdateTypes": ["digest"],
+      "groupName": "Luft Zed revisions",
+      "updateNotScheduled": false
     },
     {
       "description": "Digest updates for git deps in server/mix.exs. Renovate only ever proposes the default-branch head, but the ref-pinned deps there are deliberately NOT on it: ex_aws_s3 (tuist fork branch fix/presigned-url-config-defaults, makes presigned URLs honour the virtual_host/bucket_as_host config production sets), emcp (branch fix/streamable-http-inline-response-on-post, keeps JSON-RPC responses inline on the POST instead of the SSE stream), cachex (TBK145/cachex@patch-1, the Elixir 1.19 record/0 type rename from whitfin/cachex#433), and boruta (a 3.0 pre-release snapshot; moving it means running its bundled migrations and a nebulex 2->3 major). Every digest PR here would silently revert a patch or start a migration, and Renovate cannot regenerate mix.lock anyway, so the rule matches by datasource rather than by name: a new ref-pinned git dep is covered without editing this list. Tag-pinned git deps (e.g. heroicons) are version updates, not digests, and stay tracked. Those bumps are done by hand.",
@@ -234,7 +243,16 @@
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["server/Dockerfile"],
       "matchPackageNames": ["hexpm/elixir"],
+      "matchCurrentValue": "/-debian-bookworm-/",
       "versioning": "regex:^1\\.(?<major>\\d+)\\.(?<minor>\\d+)-erlang-(?<compatibility>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?(?:\\.\\d+)?-debian-bookworm-(?<revision>\\d{8})-slim$"
+    },
+    {
+      "description": "The trixie builder in the server Dockerfile, versioned like the bookworm one above. Each rule keeps its own Debian codename so Renovate never moves a pin between suites.",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["server/Dockerfile"],
+      "matchPackageNames": ["hexpm/elixir"],
+      "matchCurrentValue": "/-debian-trixie-/",
+      "versioning": "regex:^1\\.(?<major>\\d+)\\.(?<minor>\\d+)-erlang-(?<compatibility>\\d+)\\.(?<patch>\\d+)(?:\\.(?<build>\\d+))?(?:\\.\\d+)?-debian-trixie-(?<revision>\\d{8})-slim$"
     },
     {
       "description": "Dated Debian slim tags (`<codename>-<YYYYMMDD>-slim`). They are multi-arch indexes, so the runner base stays reproducible without losing arm64. The codename is the compatibility key, so a Debian major release is a manual change.",

@@ -29,8 +29,11 @@ defmodule Atlas.MCP.Proxy do
   # The Tuist server's tools read production customer data, so they sit in the
   # same "observability" ("Production systems") group as the Grafana and Tuist
   # database tools — granted by the same identity toggle. OVH's and
-  # Vultr's reads describe the production fleet, so they belong there too.
+  # Vultr's reads describe the production fleet, so they belong there too, as
+  # do Cloudflare's security events and traffic analytics of the edge.
   @server_tool_groups %{
+    "cloudflare" => "observability",
+    "cloudflare-tokens" => "observability",
     "grafana" => "observability",
     "tuist" => "observability",
     "ovh-servers" => "observability",
@@ -90,6 +93,25 @@ defmodule Atlas.MCP.Proxy do
 
   def call_tool(_server_name, _tool_name, _arguments) do
     {:error, "Proxy tool calls require a string server name, string tool name, and map arguments."}
+  end
+
+  @doc """
+  Calls an upstream tool on behalf of an Atlas tool that writes the arguments
+  itself, such as `Atlas.Integrations.CloudflareTokens`, which sends fixed
+  requests through Cloudflare's `execute`. It skips the server's tool
+  allowlist, which only limits what agents may call directly, but still uses
+  the caller's own session and admits only callers allowed on the server.
+  """
+  def call_upstream_tool(server_name, conn, tool_name, arguments) when is_map(arguments) do
+    with {:ok, server} <- fetch_server(server_name),
+         true <- caller_allowed?(server, conn) || {:error, "MCP upstream #{server_name} is not available to you."} do
+      server
+      |> with_session(
+        conn,
+        &rpc_request(server, conn, &1, "tools/call", %{"name" => tool_name, "arguments" => arguments})
+      )
+      |> public_result()
+    end
   end
 
   def call_hoisted_tool(conn, hoisted_name, arguments) when is_binary(hoisted_name) and is_map(arguments) do
@@ -252,6 +274,7 @@ defmodule Atlas.MCP.Proxy do
           client_id: get_config(raw, :client_id),
           client_secret: get_config(raw, :client_secret),
           scopes: normalize_scopes(get_config(raw, :scopes, [])),
+          max_scopes: normalize_scopes(get_config(raw, :max_scopes, [])),
           authorization_params: normalize_map(get_config(raw, :authorization_params, %{})),
           token_headers: normalize_headers(get_config(raw, :token_headers, [])),
           shared_oauth: truthy?(get_config(raw, :shared_oauth, false)),
@@ -481,9 +504,9 @@ defmodule Atlas.MCP.Proxy do
 
         {:approval_required, approval} ->
           {:error,
-           "#{server.name}/#{tool_name} needs a person's approval for this exact call. " <>
-             "Ask the person you are working for to approve request #{approval.id} at " <>
-             "#{AtlasWeb.Endpoint.url()}/approvals/#{approval.id} " <>
+           "Approval needed: #{AtlasWeb.Endpoint.url()}/approvals/#{approval.id} " <>
+             "#{server.name}/#{tool_name} needs a person's approval for this exact call. " <>
+             "Ask the person you are working for to approve request #{approval.id} at that link " <>
              "(it expires at #{DateTime.to_iso8601(approval.expires_at)}), then repeat the call with identical arguments. " <>
              "Never approve it yourself."}
       end

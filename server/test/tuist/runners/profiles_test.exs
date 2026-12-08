@@ -47,6 +47,50 @@ defmodule Tuist.Runners.ProfilesTest do
     %{account: account}
   end
 
+  describe "account images" do
+    setup %{account: account} do
+      digest = String.duplicate("c3", 32)
+      {:ok, image} = Tuist.Images.register(account, %{name: "custom", source: "ghcr.io/acme/ci@sha256:#{digest}"})
+      %{image: image}
+    end
+
+    defp convert!(image), do: image |> Ecto.Changeset.change(state: "converted") |> Tuist.Repo.update!()
+
+    defp image_profile(account, image),
+      do: Profiles.create(account, %{"name" => "custom", "vcpus" => 4, "memory_gb" => 16, "account_image_id" => image.id})
+
+    test "a profile runs one of the account's converted images on the shape's image pool", %{
+      account: account,
+      image: image
+    } do
+      stub(Environment, :runner_linux_image_pools?, fn -> true end)
+      image = convert!(image)
+
+      assert {:ok, %Profile{account_image_id: id} = profile} = image_profile(account, image)
+      assert id == image.id
+      assert Catalog.pool_name(profile) == "#{Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb-images"
+    end
+
+    test "refuses an image that has not converted or belongs to another account", %{account: account, image: image} do
+      stub(Environment, :runner_linux_image_pools?, fn -> true end)
+      other = AccountsFixtures.user_fixture().account
+      {:ok, other_image} = Tuist.Images.register(other, %{name: "custom", source: image.source})
+      convert!(other_image)
+
+      assert {:error, changeset} = image_profile(account, image)
+      assert {"must be one of this account's converted images", _} = changeset.errors[:account_image_id]
+      assert {:error, changeset} = image_profile(account, other_image)
+      assert {"must be one of this account's converted images", _} = changeset.errors[:account_image_id]
+    end
+
+    test "refuses account images where no image pool runs them", %{account: account, image: image} do
+      stub(Environment, :runner_linux_image_pools?, fn -> false end)
+
+      assert {:error, changeset} = image_profile(account, convert!(image))
+      assert {"account images are not available on runners yet", _} = changeset.errors[:account_image_id]
+    end
+  end
+
   describe "create/2" do
     test "persists a valid profile and normalises the name", %{account: account} do
       assert {:ok, %Profile{name: "default", vcpus: 4, memory_gb: 16}} =
@@ -94,6 +138,59 @@ defmodule Tuist.Runners.ProfilesTest do
 
       assert {:error, :max_profiles_reached} =
                Profiles.create(account, %{"name" => "extra", "vcpus" => 4, "memory_gb" => 16})
+    end
+  end
+
+  describe "macOS OS version" do
+    setup do
+      macos_shape = %{vcpus: 8, memory_gb: 24, key: "8vcpu-24gb", default?: true}
+
+      stub(Catalog, :shapes, fn
+        :linux -> @catalog
+        :macos -> [macos_shape]
+      end)
+
+      stub(Catalog, :xcode_versions, fn ->
+        [%{xcode_version: "27.2", tag: "27-2", default?: true}, %{xcode_version: "26.6", tag: "26-6", default?: false}]
+      end)
+
+      tahoe = %{os_version: "macos-26", label: "macOS 26 Tahoe", release: 26, xcode_versions: nil, default?: true}
+      golden_gate = %{os_version: "macos-27", label: "macOS 27 Golden Gate", release: 27, xcode_versions: ["27.2"]}
+      stub(Catalog, :macos_os_versions, fn -> [Map.put(golden_gate, :default?, false), tahoe] end)
+      stub(Catalog, :default_macos_os_version, fn -> tahoe end)
+      :ok
+    end
+
+    test "a macOS profile takes only the Xcodes built for its macOS", %{account: account} do
+      attrs = %{"platform" => "macos", "vcpus" => 8, "memory_gb" => 24, "os_version" => "macos-27"}
+
+      assert {:ok, %Profile{os_version: "macos-27", xcode_version: "27.2"}} =
+               Profiles.create(account, Map.merge(attrs, %{"name" => "gate", "xcode_version" => "27.2"}))
+
+      assert {:error, %Ecto.Changeset{errors: errors}} =
+               Profiles.create(account, Map.merge(attrs, %{"name" => "gate-old", "xcode_version" => "26.6"}))
+
+      assert {"is not available on this operating system", _} = errors[:xcode_version]
+
+      assert {:error, %Ecto.Changeset{errors: errors}} =
+               Profiles.create(account, Map.merge(attrs, %{"name" => "gate-next", "os_version" => "macos-28"}))
+
+      assert errors[:os_version]
+    end
+
+    test "a macOS profile without an OS keeps the Tahoe pool through an Xcode change", %{account: account} do
+      profile =
+        Tuist.Repo.insert!(%Profile{
+          account_id: account.id,
+          name: "legacy",
+          platform: :macos,
+          vcpus: 8,
+          memory_gb: 24,
+          xcode_version: "26.6"
+        })
+
+      assert {:ok, %Profile{os_version: nil} = updated} = Profiles.update(profile, %{"xcode_version" => "27.2"})
+      assert Catalog.pool_name(updated) == "#{Environment.runners_macos_pool_name_prefix()}-27-2"
     end
   end
 

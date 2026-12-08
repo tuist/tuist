@@ -85,15 +85,6 @@
       >
         <:actions>
           <.button
-            label={dgettext("dashboard_snapshots", "Cancel")}
-            variant="secondary"
-            phx-click={
-              JS.dispatch("phx:date-picker-cancel",
-                detail: %{id: "snapshots-analytics-date-range-picker"}
-              )
-            }
-          />
-          <.button
             label={dgettext("dashboard_snapshots", "Apply")}
             phx-click={
               JS.dispatch("phx:date-picker-apply",
@@ -217,17 +208,15 @@
             label={@set_name || dgettext("dashboard_snapshots", "All")}
             secondary_text={dgettext("dashboard_snapshots", "Set:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={set_name <- [nil | @set_names]}
               value={set_name || "all"}
               label={set_name || dgettext("dashboard_snapshots", "All")}
               patch={
                 "?#{if(set_name, do: Query.put(@uri.query, "set", set_name), else: Query.drop(@uri.query, "set")) |> Query.drop("page")}"
               }
-              data-selected={@set_name == set_name}
-            >
-              <:right_icon :if={@set_name == set_name}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@set_name == set_name}
+            />
           </.dropdown>
           <.dropdown
             :if={@groups != []}
@@ -242,24 +231,20 @@
                 data-part="search-input"
               />
             </:search>
-            <.dropdown_item
+            <.menu_item
               value="all"
               label={dgettext("dashboard_snapshots", "All")}
               patch={"?#{@uri.query |> Query.drop("group") |> Query.drop("page")}"}
-              data-selected={is_nil(@group)}
-            >
-              <:right_icon :if={is_nil(@group)}><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={is_nil(@group)}
+            />
+            <.menu_item
               :for={%{group: group, count: count} <- @groups}
               value={group}
               label={group}
-              secondary_text={format_number(count)}
+              sublabel={format_number(count)}
               patch={"?#{@uri.query |> Query.put("group", group) |> Query.drop("page")}"}
-              data-selected={@group == group}
-            >
-              <:right_icon :if={@group == group}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@group == group}
+            />
           </.dropdown>
           <span :if={(@search != "" or @set_name) || @group} data-part="count">
             {dgettext("dashboard_snapshots", "%{count} of %{total}",
@@ -293,6 +278,7 @@
                 alt={image.display_name || image.name}
                 loading="lazy"
                 decoding="async"
+                style={SnapshotBuildLive.screen_corners(image)}
               />
             </div>
             <span data-part="tile-name" title={image.name}>

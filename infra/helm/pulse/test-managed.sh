@@ -49,9 +49,11 @@ for environment in staging canary; do
     (one("ExternalSecret"; "pulse-dashboard-auth") |
       .spec.data[0].remoteRef.key == "PULSE_TOKEN/password" and
       (.spec.target.template.data.passwd | contains("dashboard:ro=", "tuist:wo=")) and
-      # values.yaml opts every managed environment into the Sentry writer.
-      (.spec.data | length) == 2 and
+      # values.yaml opts every managed environment into the Sentry writer and
+      # the Symptoms reader.
+      (.spec.data | length) == 3 and
       (.spec.target.template.data.passwd | contains("sentry")) and
+      (.spec.target.template.data.passwd | contains("\nsymptoms:ro=")) and
       .spec.target.template.data["ingest-username"] == "tuist" and
       (.spec.target.template.data["ingest-password"] | contains(".token"))) and
     # Grafana reads every workload Pulse over PostgreSQL through the PDC agent,
@@ -83,6 +85,7 @@ done
 # PULSE_SENTRY_WRITER never blocks a deploy.
 for environment in staging canary; do
   helm template pulse "$chart" -n observability --set-json 'sentryWriter.environments=["staging"]' \
+    --set-json 'symptomsReader.environments=[]' \
     --set "environment=$environment,storage.bucket=tuist-pulso-$environment,dashboard.enabled=true" |
     yq ea -o=json -I=0 'select(.kind == "ExternalSecret" and .metadata.name == "pulse-dashboard-auth")' |
     jq -e --arg environment "$environment" '
@@ -94,6 +97,22 @@ for environment in staging canary; do
         (.spec.data | length) == 1 and (.spec.target.template.data.passwd | contains("sentry") | not)
       end' > /dev/null || { echo "FAIL: Sentry writer opt-in for $environment" >&2; exit 1; }
 done
+# The evaluator's read-only identity exists only where listed, with its own
+# item, and never as a writer.
+helm template pulse "$chart" -n observability --set-json 'symptomsReader.environments=["staging"]' \
+  --set "environment=staging,storage.bucket=tuist-pulso-staging,dashboard.enabled=true" |
+  yq ea -o=json -I=0 'select(.kind == "ExternalSecret" and .metadata.name == "pulse-dashboard-auth")' |
+  jq -e '
+    (.spec.target.template.data.passwd | contains("\nsymptoms:ro={{ .symptomsReader | trim }}\n")) and
+    (.spec.target.template.data.passwd | contains("symptoms:wo") | not) and
+    any(.spec.data[]; . == {secretKey:"symptomsReader",remoteRef:{key:"PULSE_SYMPTOMS_READER/password"}})' > /dev/null ||
+  { echo "FAIL: Symptoms reader opt-in" >&2; exit 1; }
+helm template pulse "$chart" -n observability --set-json 'symptomsReader.environments=[]' \
+  --set "environment=canary,storage.bucket=tuist-pulso-canary,dashboard.enabled=true" |
+  yq ea -o=json -I=0 'select(.kind == "ExternalSecret" and .metadata.name == "pulse-dashboard-auth")' |
+  jq -e '(.spec.target.template.data.passwd | contains("symptoms") | not) and
+    all(.spec.data[]; .remoteRef.key != "PULSE_SYMPTOMS_READER/password")' > /dev/null ||
+  { echo "FAIL: Symptoms reader rendered without opt-in" >&2; exit 1; }
 # Moving an installed standalone backend: both run side by side, the standalone
 # pod keeps serving Service `pulse` until it moves to the frontends, and no
 # cluster workload changes between phases.
@@ -285,4 +304,32 @@ for refused in topology=cluster migration.standalone=serving persistence.hostPat
   fi
 done
 if helm template pulse "$chart" -n observability --set environment=management,storage.bucket=tuist-pulso-management > /dev/null 2>&1; then exit 1; fi
+# TLS: off renders none; serve and only mount the certificate and key, never
+# the CA key; only requires TLS and probes over HTTPS.
+helm template pulse "$chart" -n observability --set tls.mode.staging=off > "$tmp/tls-off.yaml"
+if yq 'select(.metadata.name == "pulse-frontend-config")' "$tmp/tls-off.yaml" | grep -q tls; then
+  echo "FAIL: TLS rendered while tls.mode is off" >&2
+  exit 1
+fi
+for mode in serve only; do
+  helm template pulse "$chart" -n observability --set tls.mode.staging=$mode > "$tmp/tls-$mode.yaml"
+  yq ea -o=json -I=0 '.' "$tmp/tls-$mode.yaml" | jq -s 'map(select(. != null))' | jq -e --arg mode $mode '
+    def one(kind; name): [.[] | select(.kind == kind and .metadata.name == name)] | .[0];
+    # The mode comes from env, the chart'"'"'s ConfigMap first and the operator'"'"'s
+    # override last, never from config.toml, which Pulse ranks above env.
+    (one("ConfigMap"; "pulse-frontend-config").data."config.toml" |
+      contains("[http.tls]\ncert_path") and (contains("mode =") | not)) and
+    (one("ConfigMap"; "pulse-frontend-tls").data ==
+      {PULSE_FRONTEND__HTTP__TLS__MODE: (if $mode == "only" then "require" else "prefer" end),
+       PULSE_FRONTEND__POSTGRES__TLS__MODE: (if $mode == "only" then "require" else "prefer" end)}) and
+    (one("Deployment"; "pulse-frontend").spec.template.spec.containers[0].envFrom ==
+      [{configMapRef: {name: "pulse-frontend-tls"}}, {configMapRef: {name: "pulse-tls-override", optional: true}}]) and
+    (one("Deployment"; "pulse-frontend").spec.template.spec |
+      ([.volumes[] | select(.name == "tls").secret.items[].key] == ["tls.crt", "tls.key"]) and ([.volumes[] | select(.name == "tls").secret.secretName] == ["pulse-frontend-cert"]) and
+      ((.containers[0].readinessProbe.httpGet.scheme // "HTTP") == (if $mode == "only" then "HTTPS" else "HTTP" end))) and
+    (one("Certificate"; "pulse-tls") | .spec.secretName == "pulse-frontend-cert" and .spec.issuerRef.name == "pulse-ca" and (.spec.dnsNames | index("pulse.observability.svc.cluster.local"))) and
+    (one("Certificate"; "pulse-tls-ca").spec.isCA) and
+    all(.[]; .kind != "Secret")
+  ' | grep -qx true
+done
 echo 'PASS: per-environment private backend, scoped auth, isolated S3 prefix, HA topology on every workload cluster, side-by-side standalone migration and hostPath management backend'

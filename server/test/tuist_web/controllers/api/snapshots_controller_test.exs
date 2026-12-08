@@ -135,4 +135,40 @@ defmodule TuistWeb.API.SnapshotsControllerTest do
     assert %{"build" => nil, "images" => []} =
              conn |> get(url <> "?set=tablet&git_commit_sha=#{String.duplicate("b", 40)}") |> json_response(:ok)
   end
+
+  test "signs a rack Mac's uploads for its site's entrance", %{conn: conn, user: user, project: project} do
+    stub(Tuist.Environment, :shard_storage_targets, fn ->
+      %{
+        "rustfs-larch" => %{
+          "endpoint" => "http://rustfs.rustfs-larch.svc.cluster.local:9000",
+          "region" => "us-east-1",
+          "bucket" => "shards",
+          "snapshots_bucket" => "snapshots",
+          "access_key_id" => "key",
+          "secret_access_key" => "secret",
+          "runner_endpoints" => %{"larch" => "https://s3-larch.tuist.dev"}
+        }
+      }
+    end)
+
+    stub(Tuist.FeatureFlags, :snapshots_rack_storage_enabled?, fn _account -> true end)
+    stub(Tuist.Runners.CacheGrant, :runner_site, fn "larch-grant", _account_id -> {:ok, :macos, "larch"} end)
+
+    stub(Storage, :generate_upload_url, fn key, actor, _opts ->
+      host = if is_struct(actor, Tuist.Storage.S3Target), do: actor.presign_config.host, else: "storage.test"
+      "https://#{host}/#{key}"
+    end)
+
+    response =
+      conn
+      |> put_req_header("x-tuist-runner-grant", "larch-grant")
+      |> post(builds_url(user, project), %{
+        set: "phone",
+        git_commit_sha: String.duplicate("a", 40),
+        images: [%{name: "Card.png", content_hash: @hash}]
+      })
+      |> json_response(:ok)
+
+    assert [%{"url" => "https://s3-larch.tuist.dev/" <> _}] = response["uploads"]
+  end
 end

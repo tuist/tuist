@@ -399,7 +399,7 @@ defmodule TuistWeb.BuildEntityLive do
 
   def handle_event("add_filter", %{"value" => id}, socket) do
     if Enum.any?(socket.assigns.available_filters, &(&1.id == id)) do
-      params = Filter.Operations.add_filter_to_query(id, socket, filter_params(socket.assigns, id))
+      params = Filter.Operations.add_filter_to_query(id, socket, filter_params(socket.assigns, [id]))
 
       {:noreply,
        socket
@@ -416,7 +416,7 @@ defmodule TuistWeb.BuildEntityLive do
       Filter.Operations.update_filters_in_query(
         params,
         socket,
-        filter_params(socket.assigns, params["payload_filter_id"])
+        filter_params(socket.assigns, Filter.Operations.payload_filter_ids(params))
       )
 
     {:noreply,
@@ -441,8 +441,8 @@ defmodule TuistWeb.BuildEntityLive do
     {:noreply, push_patch(socket, to: patch(socket.assigns, reset_pagination(values)))}
   end
 
-  defp filter_params(assigns, filter_id) do
-    params = if filter_id == "git_branch", do: Map.delete(assigns.params, "branch"), else: assigns.params
+  defp filter_params(assigns, filter_ids) do
+    params = if "git_branch" in filter_ids, do: Map.delete(assigns.params, "branch"), else: assigns.params
     Map.merge(params, Filter.Operations.encode_filters_to_query(assigns.active_filters))
   end
 
@@ -501,6 +501,7 @@ defmodule TuistWeb.BuildEntityLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_builds", "Branch"),
+        placeholder: dgettext("dashboard_builds", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""
@@ -509,6 +510,7 @@ defmodule TuistWeb.BuildEntityLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_builds", "Status"),
+        searchable: false,
         type: :option,
         operator: :==,
         options: statuses,
@@ -642,7 +644,11 @@ defmodule TuistWeb.BuildEntityLive do
   defp analytics_trend_label("last-24-hours"), do: dgettext("dashboard_builds", "since yesterday")
   defp analytics_trend_label("last-7-days"), do: dgettext("dashboard_builds", "since last week")
   defp analytics_trend_label("custom"), do: dgettext("dashboard_builds", "since last period")
-  defp analytics_trend_label(_preset), do: dgettext("dashboard_builds", "since last month")
+
+  defp analytics_trend_label(preset) when preset in [nil, "last-30-days"],
+    do: dgettext("dashboard_builds", "since last month")
+
+  defp analytics_trend_label(_), do: dgettext("dashboard_builds", "since last period")
 
   defp default_branch_module_widget(assigns) do
     result = assigns.module_inventory
@@ -1022,17 +1028,15 @@ defmodule TuistWeb.BuildEntityLive do
         label={Labels.environment(@environment)}
         secondary_text={dgettext("dashboard_builds", "Environment:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={value <- ~w(any ci local)}
           value={value}
           label={Labels.environment(value)}
           patch={
             patch(assigns, %{"environment" => value, "page" => nil, "after" => nil, "before" => nil})
           }
-          data-selected={@environment == value}
-        >
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@environment == value}
+        />
       </.dropdown>
       <.date_picker
         id="entity-period"
@@ -1058,11 +1062,6 @@ defmodule TuistWeb.BuildEntityLive do
         max={Date.utc_today()}
       >
         <:actions>
-          <.button
-            label={dgettext("dashboard_builds", "Cancel")}
-            variant="secondary"
-            phx-click={JS.dispatch("phx:date-picker-cancel", detail: %{id: "entity-period"})}
-          />
           <.button
             label={dgettext("dashboard_builds", "Apply")}
             phx-click={JS.dispatch("phx:date-picker-apply", detail: %{id: "entity-period"})}

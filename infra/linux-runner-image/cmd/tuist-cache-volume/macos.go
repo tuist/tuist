@@ -33,6 +33,9 @@ type macResponse struct {
 	Warm      bool   `json:"warm"`
 	Error     string `json:"error"`
 	Reason    string `json:"reason"`
+	// Volume names the APFS volume of a volume the host hot-plugged as a USB
+	// disk, in place of an image in the share.
+	Volume string `json:"volume"`
 }
 
 func macUnavailable(reason string) error {
@@ -53,9 +56,14 @@ func macUnavailable(reason string) error {
 func acquireMac(key string, size int64) (string, string, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	return acquireMacAt(ctx, key, size, macShare, macMountRoot, func(image, mountPoint string) error {
+	attachImage := func(image, mountPoint string) error {
 		return attachMacVolume(ctx, image, mountPoint, macRun, func(args ...string) error { return macCommandContext(ctx, args...) })
-	})
+	}
+	var mountBlock func(volume, mountPoint string) error
+	if imagesOnShareLoseWrites(ctx) {
+		mountBlock = func(volume, mountPoint string) error { return mountMacBlockVolume(ctx, volume, mountPoint, macRun) }
+	}
+	return acquireMacAt(ctx, key, size, macShare, macMountRoot, attachImage, mountBlock)
 }
 func macCommandContext(ctx context.Context, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -73,6 +81,95 @@ func macCommandContext(ctx context.Context, args ...string) error {
 		return fmt.Errorf("hdiutil %s: %w (%s)", args[0], err, output)
 	}
 	return nil
+}
+
+// imagesOnShareLoseWrites reports whether this guest's disk image driver loses
+// writes to an image whose file is on the VM's virtio-fs share, as every cache
+// volume and cached checkout is. macOS 27 guests do: files written to such an
+// image read back zeroed or stale once the guest evicts its cache, while raw
+// files on the share and images on the guest's own disk stay intact, and macOS
+// 26 guests on the same hosts never lost a write
+// (.github/workflows/golden-gate-volume-e2e.yml on 2026-11-26). They ask for no
+// volume until volumes reach guests another way.
+func imagesOnShareLoseWrites(ctx context.Context) bool {
+	out, err := macRun(ctx, nil, "sw_vers", "-productVersion")
+	major, convErr := strconv.Atoi(strings.SplitN(strings.TrimSpace(string(out)), ".", 2)[0])
+	return err == nil && convErr == nil && major >= 27
+}
+
+// mountMacBlockVolume mounts the APFS volume named volume at mountPoint once the
+// USB disk the host hot-plugged appears. The host may have enlarged the image,
+// so the container first grows to fill it, while mounted. Disk Arbitration
+// mounts a new USB volume under /Volumes, possibly again after the volume is
+// unmounted, so the volume is mounted hidden at mountPoint until it stays there.
+func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run macRunner) error {
+	var device string
+	for device == "" {
+		device, _ = macMountedVolume(ctx, run, volume)
+		if device != "" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the cache volume %s did not appear: %w", volume, ctx.Err())
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	// diskutil's unmount of a new USB volume waits about 10 s on Disk
+	// Arbitration while Spotlight and fseventsd hold it; the BSD unmount does
+	// not go through Disk Arbitration. Nothing of the job is on the volume yet,
+	// so forcing it is safe.
+	unmount := func() {
+		if _, err := run(ctx, nil, "sudo", "-n", "/sbin/umount", "/dev/"+device); err != nil {
+			_, _ = run(ctx, nil, "sudo", "-n", "/sbin/umount", "-f", "/dev/"+device)
+		}
+	}
+	unmount()
+	growMacContainer(ctx, run, apfsContainer("/dev/"+device))
+	want, err := filepath.EvalSymlinks(mountPoint)
+	if err != nil {
+		return err
+	}
+	for attempt := 1; ; attempt++ {
+		// Growing remounts the volume under /Volumes.
+		unmount()
+		_, err = run(ctx, nil, "diskutil", "mount", "nobrowse", "-mountPoint", mountPoint, device)
+		_, at := macMountedVolume(ctx, run, device)
+		if err == nil && at == want {
+			// Keep Spotlight and fseventsd off the volume, so the next job's
+			// automount holds nothing open on it.
+			_ = os.WriteFile(filepath.Join(mountPoint, ".metadata_never_index"), nil, 0644)
+			_ = os.MkdirAll(filepath.Join(mountPoint, ".fseventsd"), 0755)
+			_ = os.WriteFile(filepath.Join(mountPoint, ".fseventsd", "no_log"), nil, 0644)
+			return nil
+		}
+		if attempt == 5 {
+			return fmt.Errorf("the cache volume %s is mounted at %q, not %s: %v", volume, at, want, err)
+		}
+		fmt.Fprintf(os.Stderr, "The cache volume was mounted at %q instead of %s; mounting it again\n", at, want)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// macMountedVolume returns the device of a volume, by name or device, and where
+// it is mounted.
+func macMountedVolume(ctx context.Context, run macRunner, volume string) (device, mountPoint string) {
+	out, err := run(ctx, nil, "diskutil", "info", "-plist", volume)
+	if err != nil {
+		return "", ""
+	}
+	var info struct {
+		Device     string `json:"DeviceIdentifier"`
+		MountPoint string `json:"MountPoint"`
+	}
+	if decodePlist(ctx, run, out, &info) != nil {
+		return "", ""
+	}
+	return info.Device, info.MountPoint
 }
 
 // macRunner runs a macOS tool with optional standard input and returns its
@@ -226,10 +323,15 @@ func macImageHasRoom(ctx context.Context, run macRunner, image string) bool {
 	return false
 }
 
-func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot string, attachImage func(image, mountPoint string) error) (string, string, bool, error) {
+// acquireMacAt asks the host for the volume and mounts it. With mountBlock it
+// asks for a volume the host hot-plugs as a USB disk, and accepts no other.
+func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot string, attachImage func(image, mountPoint string) error, mountBlock func(volume, mountPoint string) error) (string, string, bool, error) {
 	request := map[string]any{"key": key, "uid": os.Getuid()}
 	if size > 0 {
 		request["requested_volume_bytes"] = size
+	}
+	if mountBlock != nil {
+		request["block"] = true
 	}
 	response, err := exchangeMac(ctx, share, request)
 	if err != nil {
@@ -250,7 +352,15 @@ func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot 
 		return "", "", false, err
 	}
 	_ = os.Remove(filepath.Join(shared, ".attach-error"))
-	if err = attachImage(filepath.Join(shared, "cache.sparseimage"), base); err != nil {
+	switch {
+	case mountBlock == nil:
+		err = attachImage(filepath.Join(shared, "cache.sparseimage"), base)
+	case response.Volume == "":
+		err = errors.New("macOS 27 loses data written to cache volumes, and this runner host cannot attach them another way, so this job runs with an empty cache")
+	default:
+		err = mountBlock(response.Volume, base)
+	}
+	if err != nil {
 		recordAttachError(shared, err)
 		return "", "", false, err
 	}
@@ -271,14 +381,30 @@ func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot 
 // Only clean detach marks a branch eligible. A force-detach, failed job,
 // cancellation or abrupt VM shutdown leaves it disposable.
 func detachMac() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second) // 30 s of it may go to waiting for a hot-plugged volume's release
 	defer cancel()
-	return detachMacAt(macShare, macMountRoot, func(args ...string) error { return macCommandContext(ctx, args...) }, measureMac, func(base string, kill bool) { releaseMac(ctx, base, kill) }, func() {
+	return detachMacAt(macShare, macMountRoot, macDetachCommand(ctx, macShare, macRun, func(args ...string) error { return macCommandContext(ctx, args...) }), measureMac, func(base string, kill bool) { releaseMac(ctx, base, kill) }, func() {
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Second):
 		}
 	})
+}
+
+// macDetachCommand runs hdiutil, except that it unmounts a volume the host
+// hot-plugged (marked .block in share) with the BSD umount: hdiutil's detach
+// waits about 10 s on Disk Arbitration, and the host unplugs the disk itself.
+// Never forced: a busy volume goes through release.
+func macDetachCommand(ctx context.Context, share string, run macRunner, hdiutil func(...string) error) func(...string) error {
+	return func(args ...string) error {
+		if args[0] == "detach" && len(args) > 1 {
+			if _, err := os.Stat(filepath.Join(share, filepath.Base(args[1]), ".block")); err == nil {
+				_, err := run(ctx, nil, "sudo", "-n", "/sbin/umount", args[1])
+				return err
+			}
+		}
+		return hdiutil(args...)
+	}
 }
 func measureMac(path string) (int64, int64, error) {
 	var stat unix.Statfs_t
@@ -384,7 +510,11 @@ func detachMacAt(share, mountRoot string, command func(...string) error, measure
 			continue
 		}
 		// Unflushed, the host would publish the image without this job's writes.
-		if err = syncSharedImage(filepath.Join(share, dir.Name(), "cache.sparseimage")); err != nil {
+		// A volume the host hot-plugged (marked .block) has no image in the share.
+		if _, statErr := os.Stat(filepath.Join(share, dir.Name(), ".block")); statErr != nil {
+			err = syncSharedImage(filepath.Join(share, dir.Name(), "cache.sparseimage"))
+		}
+		if err != nil {
 			failures = append(failures, err)
 			continue
 		}
@@ -397,9 +527,26 @@ func detachMacAt(share, mountRoot string, command func(...string) error, measure
 			failures = append(failures, err)
 			continue
 		}
+		// The host keeps a hot-plugged volume's writes only once Tart has let go
+		// of its disk, which needs this VM running: wait for its word. Without it
+		// the job's writes are dropped, which never fails the job.
+		if _, statErr := os.Stat(filepath.Join(share, dir.Name(), ".block")); statErr == nil && !waitForRelease(filepath.Join(share, dir.Name(), ".released"), id, pause, 30) {
+			fmt.Fprintln(os.Stderr, "warning: the host did not release the cache volume in time, so this job's writes are not saved")
+		}
 		_ = os.Remove(baselinePath(mountRoot, dir.Name()))
 	}
 	return errors.Join(failures...)
+}
+
+// waitForRelease waits up to attempts pauses for the host to write id to path.
+func waitForRelease(path string, id []byte, pause func(), attempts int) bool {
+	for attempt := 0; attempt < attempts; attempt++ {
+		if released, err := os.ReadFile(path); err == nil && string(released) == string(id) {
+			return true
+		}
+		pause()
+	}
+	return false
 }
 
 func attachMac(key string, targets []string, root string, size int64) error {
@@ -475,13 +622,32 @@ func exchangeMac(ctx context.Context, share string, request map[string]any) (mac
 // save on another volume in `<volume root>/.TemporaryItems`, and Xcode's task
 // sandbox refuses writes there when it is inside the project, which fails
 // CoreML compilation into a DerivedData under the workspace.
+//
+// A macOS 27 guest loses writes to an image on its share, so it asks for a block
+// checkout: the host hot-plugs the clone as a USB disk, which mounts at the
+// parent the same way.
 func checkoutMac(workspace string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	return checkoutMacAt(ctx, workspace, macShare, checkoutStatePath, func(args ...string) error { return macCommandContext(ctx, args...) })
+	var mountBlock func(volume, mountPoint string) error
+	if imagesOnShareLoseWrites(ctx) {
+		mountBlock = func(volume, mountPoint string) error { return mountMacCheckoutVolume(ctx, volume, mountPoint, macRun) }
+	}
+	return checkoutMacAt(ctx, workspace, macShare, checkoutStatePath, func(args ...string) error { return macCommandContext(ctx, args...) }, mountBlock)
 }
 
-func checkoutMacAt(ctx context.Context, workspace, share, statePath string, command func(...string) error) string {
+// mountMacCheckoutVolume mounts a hot-plugged checkout and ignores its owners,
+// as an image in the share is attached with `-owners off`: the host wrote the
+// tree as its own user.
+func mountMacCheckoutVolume(ctx context.Context, volume, mountPoint string, run macRunner) error {
+	if err := mountMacBlockVolume(ctx, volume, mountPoint, run); err != nil {
+		return err
+	}
+	_, err := run(ctx, nil, "sudo", "-n", "diskutil", "disableOwnership", mountPoint)
+	return err
+}
+
+func checkoutMacAt(ctx context.Context, workspace, share, statePath string, command func(...string) error, mountBlock func(volume, mountPoint string) error) string {
 	if !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
 		return "skipped (workspace is not an absolute path)"
 	}
@@ -492,7 +658,11 @@ func checkoutMacAt(ctx context.Context, workspace, share, statePath string, comm
 	if parent == filepath.Dir(parent) || !onlyEntry(parent, filepath.Base(workspace)) {
 		return "skipped (workspace parent is not empty)"
 	}
-	response, err := exchangeMac(ctx, share, map[string]any{"checkout": true, "uid": os.Getuid()})
+	request := map[string]any{"checkout": true, "uid": os.Getuid()}
+	if mountBlock != nil {
+		request["block"] = true
+	}
+	response, err := exchangeMac(ctx, share, request)
 	if err != nil {
 		return "unavailable (timeout)"
 	}
@@ -512,13 +682,23 @@ func checkoutMacAt(ctx context.Context, workspace, share, statePath string, comm
 	}
 	shared := filepath.Join(share, response.Directory)
 	_ = os.Remove(filepath.Join(shared, ".attach-error"))
-	if err := attachMacImage(ctx, command, filepath.Join(shared, "cache.sparseimage"), parent, "-owners", "off"); err != nil {
-		recordAttachError(shared, err)
+	var attachErr error
+	switch {
+	case mountBlock == nil:
+		attachErr = attachMacImage(ctx, command, filepath.Join(shared, "cache.sparseimage"), parent, "-owners", "off")
+	case response.Volume == "":
+		attachErr = errors.New("the host offered no USB disk for the checkout")
+	default:
+		attachErr = mountBlock(response.Volume, parent)
+	}
+	if attachErr != nil {
+		recordAttachError(shared, attachErr)
 		return "unavailable (attach)"
 	}
 	if err := moveTreeInto(parent, filepath.Base(workspace)); err != nil {
 		recordAttachError(shared, err)
-		// Detaching uncovers the empty workspace the job started with.
+		// Detaching uncovers the empty workspace the job started with; hdiutil
+		// detaches a USB disk's volume as well as an image.
 		_ = command("detach", parent, "-force")
 		return "unavailable (layout)"
 	}
@@ -543,7 +723,7 @@ func onlyEntry(dir, name string) bool {
 
 // macVolumeEntries are what macOS keeps at a volume's root. They stay there,
 // outside the workspace.
-var macVolumeEntries = map[string]bool{".fseventsd": true, ".Spotlight-V100": true, ".Trashes": true, ".TemporaryItems": true, ".DocumentRevisions-V100": true}
+var macVolumeEntries = map[string]bool{".fseventsd": true, ".Spotlight-V100": true, ".Trashes": true, ".TemporaryItems": true, ".DocumentRevisions-V100": true, ".metadata_never_index": true}
 
 // moveTreeInto moves the tree at the volume root into its subdirectory name.
 // The tree may itself hold an entry called name, so it is gathered first under a

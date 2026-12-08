@@ -11,123 +11,119 @@
 msgid ""
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:112
-#: lib/tuist_web/live/runner_volumes_live.html.heex:376
+#: lib/tuist_web/live/runner_jobs_live.html.heex:95
+#: lib/tuist_web/live/runner_volumes_live.html.heex:374
 #: lib/tuist_web/live/runner_workflow_live.html.heex:39
-#: lib/tuist_web/live/runner_workflows_live.html.heex:112
-#: lib/tuist_web/live/runners_live.html.heex:112
+#: lib/tuist_web/live/runner_workflows_live.html.heex:95
+#: lib/tuist_web/live/runners_live.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:98
-#: lib/tuist_web/live/runner_volumes_live.ex:289
-#: lib/tuist_web/live/runner_workflows_live.html.heex:98
-#: lib/tuist_web/live/runners_live.html.heex:98
+#: lib/tuist_web/live/runner_jobs_live.html.heex:81
+#: lib/tuist_web/live/runner_volumes_live.ex:280
+#: lib/tuist_web/live/runner_workflows_live.html.heex:81
+#: lib/tuist_web/live/runners_live.html.heex:81
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr ""
 
 #: lib/tuist_web/live/runner_workflows_live.ex:273
-#: lib/tuist_web/live/runner_workflows_live.html.heex:333
-#: lib/tuist_web/live/runner_workflows_live.html.heex:389
+#: lib/tuist_web/live/runner_workflows_live.html.heex:310
+#: lib/tuist_web/live/runner_workflows_live.html.heex:364
 #, elixir-autogen, elixir-format
 msgid "Avg duration"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:213
+#: lib/tuist_web/live/runner_jobs_live.html.heex:196
 #: lib/tuist_web/live/runner_workflow_live.html.heex:126
-#: lib/tuist_web/live/runners_live.html.heex:144
+#: lib/tuist_web/live/runners_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "Avg. job duration"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:162
-#: lib/tuist_web/live/runners_live.html.heex:193
+#: lib/tuist_web/live/runner_workflows_live.html.heex:145
+#: lib/tuist_web/live/runners_live.html.heex:176
 #, elixir-autogen, elixir-format
 msgid "Avg. workflow duration"
 msgstr ""
 
 #: lib/tuist/runners/analytics.ex:976
 #: lib/tuist_web/live/runner_job_live.html.heex:194
-#: lib/tuist_web/live/runner_jobs_live.ex:507
-#: lib/tuist_web/live/runner_jobs_live.html.heex:618
-#: lib/tuist_web/live/runner_workflow_live.ex:186
-#: lib/tuist_web/live/runner_workflow_live.html.heex:341
-#: lib/tuist_web/live/runners_live.html.heex:480
-#: lib/tuist_web/live/runners_live.html.heex:656
+#: lib/tuist_web/live/runner_jobs_live.ex:510
+#: lib/tuist_web/live/runner_jobs_live.html.heex:598
+#: lib/tuist_web/live/runner_workflow_live.ex:187
+#: lib/tuist_web/live/runner_workflow_live.html.heex:340
+#: lib/tuist_web/live/runners_live.html.heex:461
+#: lib/tuist_web/live/runners_live.html.heex:637
 #, elixir-autogen, elixir-format
 msgid "Branch"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:89
-#: lib/tuist_web/live/runner_profiles_live.html.heex:348
-#: lib/tuist_web/live/runner_profiles_live.html.heex:482
-#: lib/tuist_web/live/runner_volumes_live.ex:280
-#: lib/tuist_web/live/runner_volumes_live.html.heex:653
-#: lib/tuist_web/live/runner_workflows_live.html.heex:89
-#: lib/tuist_web/live/runners_live.html.heex:89
+#: lib/tuist_web/live/runner_profiles_live.html.heex:341
+#: lib/tuist_web/live/runner_profiles_live.html.heex:475
+#: lib/tuist_web/live/runner_volumes_live.html.heex:651
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr ""
 
 #: lib/tuist/runners/analytics.ex:940
 #: lib/tuist_web/live/runner_job_live.ex:268
-#: lib/tuist_web/live/runner_jobs_live.ex:498
-#: lib/tuist_web/live/runner_jobs_live.ex:523
-#: lib/tuist_web/live/runner_workflow_live.ex:177
-#: lib/tuist_web/live/runner_workflow_live.ex:315
+#: lib/tuist_web/live/runner_jobs_live.ex:501
+#: lib/tuist_web/live/runner_jobs_live.ex:527
+#: lib/tuist_web/live/runner_workflow_live.ex:178
+#: lib/tuist_web/live/runner_workflow_live.ex:317
 #: lib/tuist_web/live/runners_live.ex:411
-#: lib/tuist_web/live/runners_live.ex:746
+#: lib/tuist_web/live/runners_live.ex:747
 #, elixir-autogen, elixir-format
 msgid "Cancelled"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:276
-#: lib/tuist_web/live/runner_jobs_live.ex:494
-#: lib/tuist_web/live/runner_jobs_live.ex:516
-#: lib/tuist_web/live/runner_workflow_live.ex:173
-#: lib/tuist_web/live/runner_workflow_live.ex:308
-#: lib/tuist_web/live/runners_live.ex:739
+#: lib/tuist_web/live/runner_jobs_live.ex:497
+#: lib/tuist_web/live/runner_jobs_live.ex:520
+#: lib/tuist_web/live/runner_workflow_live.ex:174
+#: lib/tuist_web/live/runner_workflow_live.ex:310
+#: lib/tuist_web/live/runners_live.ex:740
 #, elixir-autogen, elixir-format
 msgid "Claimed"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:629
-#: lib/tuist_web/live/runner_workflow_live.html.heex:352
+#: lib/tuist_web/live/runner_jobs_live.html.heex:609
+#: lib/tuist_web/live/runner_workflow_live.html.heex:351
 #, elixir-autogen, elixir-format
 msgid "Commit"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.ex:518
-#: lib/tuist_web/live/runner_workflow_live.ex:310
-#: lib/tuist_web/live/runners_live.ex:741
+#: lib/tuist_web/live/runner_jobs_live.ex:522
+#: lib/tuist_web/live/runner_workflow_live.ex:312
+#: lib/tuist_web/live/runners_live.ex:742
 #, elixir-autogen, elixir-format
 msgid "Completed"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:292
+#: lib/tuist_web/live/runner_jobs_live.html.heex:275
 #, elixir-autogen, elixir-format
 msgid "Compute minutes"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:80
+#: lib/tuist_web/live/runner_jobs_live.html.heex:72
 #: lib/tuist_web/live/runner_volumes_live.ex:270
-#: lib/tuist_web/live/runner_workflows_live.html.heex:80
-#: lib/tuist_web/live/runners_live.html.heex:80
+#: lib/tuist_web/live/runner_workflows_live.html.heex:72
+#: lib/tuist_web/live/runners_live.html.heex:72
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr ""
 
 #: lib/tuist/runners/analytics.ex:979
-#: lib/tuist_web/live/runner_jobs_live.ex:562
-#: lib/tuist_web/live/runner_jobs_live.html.heex:553
-#: lib/tuist_web/live/runner_jobs_live.html.heex:641
-#: lib/tuist_web/live/runner_workflow_live.ex:266
-#: lib/tuist_web/live/runner_workflow_live.html.heex:297
-#: lib/tuist_web/live/runner_workflow_live.html.heex:357
-#: lib/tuist_web/live/runners_live.html.heex:491
-#: lib/tuist_web/live/runners_live.html.heex:667
+#: lib/tuist_web/live/runner_jobs_live.ex:566
+#: lib/tuist_web/live/runner_jobs_live.html.heex:531
+#: lib/tuist_web/live/runner_jobs_live.html.heex:621
+#: lib/tuist_web/live/runner_workflow_live.ex:268
+#: lib/tuist_web/live/runner_workflow_live.html.heex:294
+#: lib/tuist_web/live/runner_workflow_live.html.heex:356
+#: lib/tuist_web/live/runners_live.html.heex:472
+#: lib/tuist_web/live/runners_live.html.heex:648
 #, elixir-autogen, elixir-format
 msgid "Duration"
 msgstr ""
@@ -136,11 +132,11 @@ msgstr ""
 #: lib/tuist_web/live/runner_job_live.ex:522
 #: lib/tuist_web/live/runner_job_live.ex:559
 #: lib/tuist_web/live/runner_job_live.ex:582
-#: lib/tuist_web/live/runner_jobs_live.ex:643
-#: lib/tuist_web/live/runner_jobs_live.html.heex:195
+#: lib/tuist_web/live/runner_jobs_live.ex:647
+#: lib/tuist_web/live/runner_jobs_live.html.heex:178
 #: lib/tuist_web/live/runner_workflow_live.html.heex:220
-#: lib/tuist_web/live/runners_live.html.heex:402
-#: lib/tuist_web/live/runners_live.html.heex:562
+#: lib/tuist_web/live/runners_live.html.heex:383
+#: lib/tuist_web/live/runners_live.html.heex:543
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr ""
@@ -151,17 +147,17 @@ msgid "Failed jobs"
 msgstr ""
 
 #: lib/tuist/runners/analytics.ex:939
-#: lib/tuist_web/live/runner_jobs_live.ex:497
-#: lib/tuist_web/live/runner_jobs_live.ex:522
-#: lib/tuist_web/live/runner_workflow_live.ex:176
-#: lib/tuist_web/live/runner_workflow_live.ex:314
+#: lib/tuist_web/live/runner_jobs_live.ex:500
+#: lib/tuist_web/live/runner_jobs_live.ex:526
+#: lib/tuist_web/live/runner_workflow_live.ex:177
+#: lib/tuist_web/live/runner_workflow_live.ex:316
 #: lib/tuist_web/live/runners_live.ex:410
-#: lib/tuist_web/live/runners_live.ex:745
+#: lib/tuist_web/live/runners_live.ex:746
 #, elixir-autogen, elixir-format
 msgid "Failure"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:518
+#: lib/tuist_web/live/runner_jobs_live.html.heex:501
 #: lib/tuist_web/live/runner_workflow_live.html.heex:270
 #, elixir-autogen, elixir-format
 msgid "Filter"
@@ -169,15 +165,15 @@ msgstr ""
 
 #: lib/tuist/runners/analytics.ex:974
 #: lib/tuist_web/components/runs/ci_context_card.ex:48
-#: lib/tuist_web/live/runner_jobs_live.ex:560
-#: lib/tuist_web/live/runner_jobs_live.html.heex:537
-#: lib/tuist_web/live/runner_jobs_live.html.heex:580
-#: lib/tuist_web/live/runner_volumes_live.html.heex:529
-#: lib/tuist_web/live/runner_workflow_live.ex:265
-#: lib/tuist_web/live/runner_workflow_live.html.heex:289
-#: lib/tuist_web/live/runner_workflow_live.html.heex:324
-#: lib/tuist_web/live/runners_live.html.heex:600
-#: lib/tuist_web/live/runners_live.html.heex:626
+#: lib/tuist_web/live/runner_jobs_live.ex:564
+#: lib/tuist_web/live/runner_jobs_live.html.heex:519
+#: lib/tuist_web/live/runner_jobs_live.html.heex:560
+#: lib/tuist_web/live/runner_volumes_live.html.heex:527
+#: lib/tuist_web/live/runner_workflow_live.ex:267
+#: lib/tuist_web/live/runner_workflow_live.html.heex:288
+#: lib/tuist_web/live/runner_workflow_live.html.heex:323
+#: lib/tuist_web/live/runners_live.html.heex:581
+#: lib/tuist_web/live/runners_live.html.heex:607
 #, elixir-autogen, elixir-format
 msgid "Job"
 msgstr ""
@@ -185,15 +181,15 @@ msgstr ""
 #: lib/tuist_web/live/runner_job_live.ex:67
 #: lib/tuist_web/live/runner_job_live.html.heex:10
 #: lib/tuist_web/live/runner_jobs_live.ex:43
-#: lib/tuist_web/live/runner_jobs_live.html.heex:467
-#: lib/tuist_web/live/runner_volumes_live.html.heex:360
-#: lib/tuist_web/live/runner_volumes_live.html.heex:505
+#: lib/tuist_web/live/runner_jobs_live.html.heex:450
+#: lib/tuist_web/live/runner_volumes_live.html.heex:358
+#: lib/tuist_web/live/runner_volumes_live.html.heex:503
 #: lib/tuist_web/live/runner_workflow_live.html.heex:181
 #: lib/tuist_web/live/runner_workflow_live.html.heex:250
 #: lib/tuist_web/live/runner_workflows_live.ex:271
-#: lib/tuist_web/live/runner_workflows_live.html.heex:317
-#: lib/tuist_web/live/runner_workflows_live.html.heex:373
-#: lib/tuist_web/live/runners_live.html.heex:265
+#: lib/tuist_web/live/runner_workflows_live.html.heex:298
+#: lib/tuist_web/live/runner_workflows_live.html.heex:348
+#: lib/tuist_web/live/runners_live.html.heex:248
 #, elixir-autogen, elixir-format
 msgid "Jobs"
 msgstr ""
@@ -203,123 +199,123 @@ msgstr ""
 msgid "Jobs that completed with conclusion=failure in the last 30 days."
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:477
+#: lib/tuist_web/live/runner_jobs_live.html.heex:460
 #, elixir-autogen, elixir-format
 msgid "Jobs the runner pool is currently executing."
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:493
+#: lib/tuist_web/live/runner_jobs_live.html.heex:476
 #, elixir-autogen, elixir-format
 msgid "Jobs waiting for a runner to pick them up."
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:77
-#: lib/tuist_web/live/runner_workflows_live.html.heex:77
-#: lib/tuist_web/live/runners_live.html.heex:77
+#: lib/tuist_web/live/runner_jobs_live.html.heex:69
+#: lib/tuist_web/live/runner_workflows_live.html.heex:69
+#: lib/tuist_web/live/runners_live.html.heex:69
 #, elixir-autogen, elixir-format
 msgid "Last 12 months"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:62
+#: lib/tuist_web/live/runner_jobs_live.html.heex:54
 #: lib/tuist_web/live/runner_volumes_live.ex:257
-#: lib/tuist_web/live/runner_workflows_live.html.heex:62
-#: lib/tuist_web/live/runners_live.html.heex:62
+#: lib/tuist_web/live/runner_workflows_live.html.heex:54
+#: lib/tuist_web/live/runners_live.html.heex:54
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:72
+#: lib/tuist_web/live/runner_jobs_live.html.heex:64
 #: lib/tuist_web/live/runner_volumes_live.ex:267
-#: lib/tuist_web/live/runner_workflows_live.html.heex:72
-#: lib/tuist_web/live/runners_live.html.heex:72
+#: lib/tuist_web/live/runner_workflows_live.html.heex:64
+#: lib/tuist_web/live/runners_live.html.heex:64
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:67
+#: lib/tuist_web/live/runner_jobs_live.html.heex:59
 #: lib/tuist_web/live/runner_volumes_live.ex:262
-#: lib/tuist_web/live/runner_workflows_live.html.heex:67
-#: lib/tuist_web/live/runners_live.html.heex:67
+#: lib/tuist_web/live/runner_workflows_live.html.heex:59
+#: lib/tuist_web/live/runners_live.html.heex:59
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:400
+#: lib/tuist_web/live/runner_workflows_live.html.heex:375
 #, elixir-autogen, elixir-format
 msgid "Last run"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:350
+#: lib/tuist_web/live/runner_jobs_live.html.heex:333
 #, elixir-autogen, elixir-format
 msgid "Minutes"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:674
-#: lib/tuist_web/live/runner_volumes_live.html.heex:287
-#: lib/tuist_web/live/runner_volumes_live.html.heex:591
-#: lib/tuist_web/live/runner_workflow_live.html.heex:390
-#: lib/tuist_web/live/runner_workflows_live.html.heex:415
+#: lib/tuist_web/live/runner_jobs_live.html.heex:654
+#: lib/tuist_web/live/runner_volumes_live.html.heex:285
+#: lib/tuist_web/live/runner_volumes_live.html.heex:589
+#: lib/tuist_web/live/runner_workflow_live.html.heex:389
+#: lib/tuist_web/live/runner_workflows_live.html.heex:390
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:688
-#: lib/tuist_web/live/runner_workflow_live.html.heex:404
+#: lib/tuist_web/live/runner_jobs_live.html.heex:668
+#: lib/tuist_web/live/runner_workflow_live.html.heex:403
 #, elixir-autogen, elixir-format
 msgid "No jobs match the current filters"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:686
-#: lib/tuist_web/live/runners_live.ex:761
+#: lib/tuist_web/live/runner_jobs_live.html.heex:666
+#: lib/tuist_web/live/runners_live.ex:762
 #, elixir-autogen, elixir-format
 msgid "No jobs yet"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflow_live.html.heex:402
+#: lib/tuist_web/live/runner_workflow_live.html.heex:401
 #, elixir-autogen, elixir-format
 msgid "No jobs yet for this workflow"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:427
+#: lib/tuist_web/live/runner_workflows_live.html.heex:402
 #, elixir-autogen, elixir-format
 msgid "No workflows yet"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:666
-#: lib/tuist_web/live/runner_volumes_live.html.heex:277
-#: lib/tuist_web/live/runner_volumes_live.html.heex:581
-#: lib/tuist_web/live/runner_workflow_live.html.heex:382
-#: lib/tuist_web/live/runner_workflows_live.html.heex:407
+#: lib/tuist_web/live/runner_jobs_live.html.heex:646
+#: lib/tuist_web/live/runner_volumes_live.html.heex:275
+#: lib/tuist_web/live/runner_volumes_live.html.heex:579
+#: lib/tuist_web/live/runner_workflow_live.html.heex:381
+#: lib/tuist_web/live/runner_workflows_live.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "Prev"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:273
-#: lib/tuist_web/live/runner_jobs_live.ex:493
-#: lib/tuist_web/live/runner_jobs_live.ex:515
-#: lib/tuist_web/live/runner_jobs_live.html.heex:491
-#: lib/tuist_web/live/runner_workflow_live.ex:172
-#: lib/tuist_web/live/runner_workflow_live.ex:307
-#: lib/tuist_web/live/runners_live.ex:738
+#: lib/tuist_web/live/runner_jobs_live.ex:496
+#: lib/tuist_web/live/runner_jobs_live.ex:519
+#: lib/tuist_web/live/runner_jobs_live.html.heex:474
+#: lib/tuist_web/live/runner_workflow_live.ex:173
+#: lib/tuist_web/live/runner_workflow_live.ex:309
+#: lib/tuist_web/live/runners_live.ex:739
 #, elixir-autogen, elixir-format
 msgid "Queued"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:504
-#: lib/tuist_web/live/runners_live.html.heex:536
+#: lib/tuist_web/live/runner_volumes_live.html.heex:502
+#: lib/tuist_web/live/runners_live.html.heex:517
 #, elixir-autogen, elixir-format
 msgid "Recent jobs"
 msgstr ""
 
 #: lib/tuist/runners/analytics.ex:975
 #: lib/tuist_web/live/runner_job_live.html.heex:210
-#: lib/tuist_web/live/runner_jobs_live.html.heex:599
+#: lib/tuist_web/live/runner_jobs_live.html.heex:579
 #: lib/tuist_web/live/runner_volumes_live.ex:223
-#: lib/tuist_web/live/runner_volumes_live.html.heex:211
-#: lib/tuist_web/live/runner_volumes_live.html.heex:324
-#: lib/tuist_web/live/runner_workflows_live.html.heex:363
-#: lib/tuist_web/live/runners_live.html.heex:471
-#: lib/tuist_web/live/runners_live.html.heex:637
+#: lib/tuist_web/live/runner_volumes_live.html.heex:209
+#: lib/tuist_web/live/runner_volumes_live.html.heex:322
+#: lib/tuist_web/live/runner_workflows_live.html.heex:338
+#: lib/tuist_web/live/runners_live.html.heex:452
+#: lib/tuist_web/live/runners_live.html.heex:618
 #, elixir-autogen, elixir-format
 msgid "Repository"
 msgstr ""
@@ -330,12 +326,12 @@ msgid "Runners"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:279
-#: lib/tuist_web/live/runner_jobs_live.ex:495
-#: lib/tuist_web/live/runner_jobs_live.ex:517
-#: lib/tuist_web/live/runner_jobs_live.html.heex:474
-#: lib/tuist_web/live/runner_workflow_live.ex:174
-#: lib/tuist_web/live/runner_workflow_live.ex:309
-#: lib/tuist_web/live/runners_live.ex:740
+#: lib/tuist_web/live/runner_jobs_live.ex:498
+#: lib/tuist_web/live/runner_jobs_live.ex:521
+#: lib/tuist_web/live/runner_jobs_live.html.heex:457
+#: lib/tuist_web/live/runner_workflow_live.ex:175
+#: lib/tuist_web/live/runner_workflow_live.ex:311
+#: lib/tuist_web/live/runners_live.ex:741
 #, elixir-autogen, elixir-format
 msgid "Running"
 msgstr ""
@@ -343,50 +339,50 @@ msgstr ""
 #: lib/tuist/runners/analytics.ex:941
 #: lib/tuist_web/live/runner_job_live.ex:271
 #: lib/tuist_web/live/runner_job_live.ex:585
-#: lib/tuist_web/live/runner_jobs_live.ex:499
-#: lib/tuist_web/live/runner_jobs_live.ex:524
-#: lib/tuist_web/live/runner_workflow_live.ex:178
-#: lib/tuist_web/live/runner_workflow_live.ex:316
+#: lib/tuist_web/live/runner_jobs_live.ex:502
+#: lib/tuist_web/live/runner_jobs_live.ex:528
+#: lib/tuist_web/live/runner_workflow_live.ex:179
+#: lib/tuist_web/live/runner_workflow_live.ex:318
 #: lib/tuist_web/live/runners_live.ex:412
-#: lib/tuist_web/live/runners_live.ex:747
+#: lib/tuist_web/live/runners_live.ex:748
 #, elixir-autogen, elixir-format
 msgid "Skipped"
 msgstr ""
 
 #: lib/tuist/runners/analytics.ex:977
 #: lib/tuist_web/live/runner_job_live.html.heex:139
-#: lib/tuist_web/live/runner_jobs_live.ex:489
-#: lib/tuist_web/live/runner_jobs_live.html.heex:366
-#: lib/tuist_web/live/runner_jobs_live.html.heex:417
-#: lib/tuist_web/live/runner_jobs_live.html.heex:607
+#: lib/tuist_web/live/runner_jobs_live.ex:491
+#: lib/tuist_web/live/runner_jobs_live.html.heex:349
+#: lib/tuist_web/live/runner_jobs_live.html.heex:400
+#: lib/tuist_web/live/runner_jobs_live.html.heex:587
 #: lib/tuist_web/live/runner_workflow_live.ex:168
-#: lib/tuist_web/live/runner_workflow_live.html.heex:330
-#: lib/tuist_web/live/runners_live.html.heex:474
-#: lib/tuist_web/live/runners_live.html.heex:645
+#: lib/tuist_web/live/runner_workflow_live.html.heex:329
+#: lib/tuist_web/live/runners_live.html.heex:455
+#: lib/tuist_web/live/runners_live.html.heex:626
 #, elixir-autogen, elixir-format
 msgid "Status"
 msgstr ""
 
 #: lib/tuist/runners/analytics.ex:938
-#: lib/tuist_web/live/runner_jobs_live.ex:496
-#: lib/tuist_web/live/runner_jobs_live.ex:521
-#: lib/tuist_web/live/runner_workflow_live.ex:175
-#: lib/tuist_web/live/runner_workflow_live.ex:313
+#: lib/tuist_web/live/runner_jobs_live.ex:499
+#: lib/tuist_web/live/runner_jobs_live.ex:525
+#: lib/tuist_web/live/runner_workflow_live.ex:176
+#: lib/tuist_web/live/runner_workflow_live.ex:315
 #: lib/tuist_web/live/runners_live.ex:409
-#: lib/tuist_web/live/runners_live.ex:744
+#: lib/tuist_web/live/runners_live.ex:745
 #, elixir-autogen, elixir-format
 msgid "Success"
 msgstr ""
 
 #: lib/tuist_web/live/runner_workflows_live.ex:272
-#: lib/tuist_web/live/runner_workflows_live.html.heex:325
-#: lib/tuist_web/live/runner_workflows_live.html.heex:381
+#: lib/tuist_web/live/runner_workflows_live.html.heex:304
+#: lib/tuist_web/live/runner_workflows_live.html.heex:356
 #, elixir-autogen, elixir-format
 msgid "Success rate"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.html.heex:397
-#: lib/tuist_web/live/runners_live.html.heex:557
+#: lib/tuist_web/live/runners_live.html.heex:378
+#: lib/tuist_web/live/runners_live.html.heex:538
 #, elixir-autogen, elixir-format
 msgid "Successful"
 msgstr ""
@@ -409,21 +405,21 @@ msgstr ""
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:217
+#: lib/tuist_web/live/runner_jobs_live.html.heex:200
 #: lib/tuist_web/live/runner_workflow_live.html.heex:130
-#: lib/tuist_web/live/runners_live.html.heex:148
+#: lib/tuist_web/live/runners_live.html.heex:131
 #, elixir-autogen, elixir-format
 msgid "Time each job takes from start to completion."
 msgstr ""
 
 #: lib/tuist_web/live/runner_workflow_live.html.heex:46
-#: lib/tuist_web/live/runners_live.html.heex:119
+#: lib/tuist_web/live/runners_live.html.heex:102
 #, elixir-autogen, elixir-format
 msgid "Total jobs"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:166
-#: lib/tuist_web/live/runners_live.html.heex:197
+#: lib/tuist_web/live/runner_workflows_live.html.heex:149
+#: lib/tuist_web/live/runners_live.html.heex:180
 #, elixir-autogen, elixir-format
 msgid "Total wall-clock time from the first job start to the last job completion in a workflow run."
 msgstr ""
@@ -439,50 +435,50 @@ msgstr ""
 #: lib/tuist_web/live/runner_job_live.ex:517
 #: lib/tuist_web/live/runner_job_live.ex:567
 #: lib/tuist_web/live/runner_job_live.ex:587
-#: lib/tuist_web/live/runner_jobs_live.ex:519
-#: lib/tuist_web/live/runner_jobs_live.ex:604
+#: lib/tuist_web/live/runner_jobs_live.ex:523
 #: lib/tuist_web/live/runner_jobs_live.ex:608
-#: lib/tuist_web/live/runner_jobs_live.html.heex:594
-#: lib/tuist_web/live/runner_jobs_live.html.heex:602
-#: lib/tuist_web/live/runner_jobs_live.html.heex:623
-#: lib/tuist_web/live/runner_volumes_live.ex:691
-#: lib/tuist_web/live/runner_workflow_live.ex:303
-#: lib/tuist_web/live/runner_workflow_live.ex:304
-#: lib/tuist_web/live/runner_workflow_live.ex:311
-#: lib/tuist_web/live/runner_workflow_live.html.heex:346
-#: lib/tuist_web/live/runner_workflows_live.html.heex:358
-#: lib/tuist_web/live/runner_workflows_live.html.heex:366
+#: lib/tuist_web/live/runner_jobs_live.ex:612
+#: lib/tuist_web/live/runner_jobs_live.html.heex:574
+#: lib/tuist_web/live/runner_jobs_live.html.heex:582
+#: lib/tuist_web/live/runner_jobs_live.html.heex:603
+#: lib/tuist_web/live/runner_volumes_live.ex:687
+#: lib/tuist_web/live/runner_workflow_live.ex:305
+#: lib/tuist_web/live/runner_workflow_live.ex:306
+#: lib/tuist_web/live/runner_workflow_live.ex:313
+#: lib/tuist_web/live/runner_workflow_live.html.heex:345
+#: lib/tuist_web/live/runner_workflows_live.html.heex:333
+#: lib/tuist_web/live/runner_workflows_live.html.heex:341
 #: lib/tuist_web/live/runners_live.ex:413
-#: lib/tuist_web/live/runners_live.ex:742
+#: lib/tuist_web/live/runners_live.ex:743
+#: lib/tuist_web/live/runners_live.html.heex:447
 #: lib/tuist_web/live/runners_live.html.heex:466
-#: lib/tuist_web/live/runners_live.html.heex:485
-#: lib/tuist_web/live/runners_live.html.heex:632
-#: lib/tuist_web/live/runners_live.html.heex:640
-#: lib/tuist_web/live/runners_live.html.heex:661
+#: lib/tuist_web/live/runners_live.html.heex:613
+#: lib/tuist_web/live/runners_live.html.heex:621
+#: lib/tuist_web/live/runners_live.html.heex:642
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr ""
 
 #: lib/tuist_web/components/runs/ci_context_card.ex:27
-#: lib/tuist_web/live/runner_volumes_live.html.heex:513
-#: lib/tuist_web/live/runners_live.html.heex:384
-#: lib/tuist_web/live/runners_live.html.heex:544
+#: lib/tuist_web/live/runner_volumes_live.html.heex:511
+#: lib/tuist_web/live/runners_live.html.heex:365
+#: lib/tuist_web/live/runners_live.html.heex:525
 #, elixir-autogen, elixir-format
 msgid "View more"
 msgstr ""
 
 #: lib/tuist/runners/analytics.ex:973
 #: lib/tuist_web/components/runs/ci_context_card.ex:35
-#: lib/tuist_web/live/runner_jobs_live.ex:474
-#: lib/tuist_web/live/runner_jobs_live.ex:561
-#: lib/tuist_web/live/runner_jobs_live.html.heex:545
-#: lib/tuist_web/live/runner_jobs_live.html.heex:588
-#: lib/tuist_web/live/runner_volumes_live.html.heex:532
+#: lib/tuist_web/live/runner_jobs_live.ex:475
+#: lib/tuist_web/live/runner_jobs_live.ex:565
+#: lib/tuist_web/live/runner_jobs_live.html.heex:525
+#: lib/tuist_web/live/runner_jobs_live.html.heex:568
+#: lib/tuist_web/live/runner_volumes_live.html.heex:530
 #: lib/tuist_web/live/runner_workflows_live.ex:274
-#: lib/tuist_web/live/runner_workflows_live.html.heex:309
-#: lib/tuist_web/live/runner_workflows_live.html.heex:352
-#: lib/tuist_web/live/runners_live.html.heex:463
-#: lib/tuist_web/live/runners_live.html.heex:629
+#: lib/tuist_web/live/runner_workflows_live.html.heex:292
+#: lib/tuist_web/live/runner_workflows_live.html.heex:327
+#: lib/tuist_web/live/runners_live.html.heex:444
+#: lib/tuist_web/live/runners_live.html.heex:610
 #, elixir-autogen, elixir-format
 msgid "Workflow"
 msgstr ""
@@ -492,7 +488,7 @@ msgstr ""
 msgid "Workflow jobs enqueued in the last 30 days."
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.html.heex:122
+#: lib/tuist_web/live/runners_live.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Workflow jobs received from GitHub in the selected window."
 msgstr ""
@@ -500,46 +496,46 @@ msgstr ""
 #: lib/tuist_web/live/runner_workflow_live.ex:36
 #: lib/tuist_web/live/runner_workflow_live.html.heex:3
 #: lib/tuist_web/live/runner_workflows_live.ex:32
-#: lib/tuist_web/live/runner_workflows_live.html.heex:285
+#: lib/tuist_web/live/runner_workflows_live.html.heex:268
 #, elixir-autogen, elixir-format
 msgid "Workflows"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:212
+#: lib/tuist_web/live/runner_jobs_live.html.heex:195
 #: lib/tuist_web/live/runner_workflow_live.html.heex:125
-#: lib/tuist_web/live/runners_live.html.heex:143
+#: lib/tuist_web/live/runners_live.html.heex:126
 #, elixir-autogen, elixir-format
 msgid "p50 job duration"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:161
-#: lib/tuist_web/live/runners_live.html.heex:192
+#: lib/tuist_web/live/runner_workflows_live.html.heex:144
+#: lib/tuist_web/live/runners_live.html.heex:175
 #, elixir-autogen, elixir-format
 msgid "p50 workflow duration"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:211
+#: lib/tuist_web/live/runner_jobs_live.html.heex:194
 #: lib/tuist_web/live/runner_workflow_live.html.heex:124
-#: lib/tuist_web/live/runners_live.html.heex:142
+#: lib/tuist_web/live/runners_live.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "p90 job duration"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:160
-#: lib/tuist_web/live/runners_live.html.heex:191
+#: lib/tuist_web/live/runner_workflows_live.html.heex:143
+#: lib/tuist_web/live/runners_live.html.heex:174
 #, elixir-autogen, elixir-format
 msgid "p90 workflow duration"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:210
+#: lib/tuist_web/live/runner_jobs_live.html.heex:193
 #: lib/tuist_web/live/runner_workflow_live.html.heex:123
-#: lib/tuist_web/live/runners_live.html.heex:141
+#: lib/tuist_web/live/runners_live.html.heex:124
 #, elixir-autogen, elixir-format
 msgid "p99 job duration"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:159
-#: lib/tuist_web/live/runners_live.html.heex:190
+#: lib/tuist_web/live/runner_workflows_live.html.heex:142
+#: lib/tuist_web/live/runners_live.html.heex:173
 #, elixir-autogen, elixir-format
 msgid "p99 workflow duration"
 msgstr ""
@@ -556,13 +552,16 @@ msgid "since last month"
 msgstr ""
 
 #: lib/tuist_web/live/runner_jobs_live.ex:256
-#: lib/tuist_web/live/runner_volumes_live.ex:315
-#: lib/tuist_web/live/runner_volumes_live.ex:325
-#: lib/tuist_web/live/runner_volumes_live.ex:335
-#: lib/tuist_web/live/runner_volumes_live.ex:421
-#: lib/tuist_web/live/runner_volumes_live.ex:657
+#: lib/tuist_web/live/runner_jobs_live.ex:258
+#: lib/tuist_web/live/runner_volumes_live.ex:306
+#: lib/tuist_web/live/runner_volumes_live.ex:316
+#: lib/tuist_web/live/runner_volumes_live.ex:326
+#: lib/tuist_web/live/runner_volumes_live.ex:412
+#: lib/tuist_web/live/runner_volumes_live.ex:653
 #: lib/tuist_web/live/runner_workflows_live.ex:282
+#: lib/tuist_web/live/runner_workflows_live.ex:284
 #: lib/tuist_web/live/runners_live.ex:435
+#: lib/tuist_web/live/runners_live.ex:437
 #, elixir-autogen, elixir-format
 msgid "since last period"
 msgstr ""
@@ -588,131 +587,131 @@ msgstr ""
 msgid "since yesterday"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:255
+#: lib/tuist_web/live/runner_jobs_live.html.heex:238
 #: lib/tuist_web/live/runner_workflow_live.html.heex:84
 #, elixir-autogen, elixir-format
 msgid "Avg. queue time"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:259
+#: lib/tuist_web/live/runner_jobs_live.html.heex:242
 #: lib/tuist_web/live/runner_workflow_live.html.heex:88
 #, elixir-autogen, elixir-format
 msgid "Time each job spends waiting before a runner picks it up."
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:254
+#: lib/tuist_web/live/runner_jobs_live.html.heex:237
 #: lib/tuist_web/live/runner_workflow_live.html.heex:83
 #, elixir-autogen, elixir-format
 msgid "p50 queue time"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:253
+#: lib/tuist_web/live/runner_jobs_live.html.heex:236
 #: lib/tuist_web/live/runner_workflow_live.html.heex:82
 #, elixir-autogen, elixir-format
 msgid "p90 queue time"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:252
+#: lib/tuist_web/live/runner_jobs_live.html.heex:235
 #: lib/tuist_web/live/runner_workflow_live.html.heex:81
 #, elixir-autogen, elixir-format
 msgid "p99 queue time"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:122
+#: lib/tuist_web/live/runner_workflows_live.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Distinct workflow runs invoked in the last 30 days."
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:135
-#: lib/tuist_web/live/runner_workflows_live.html.heex:254
+#: lib/tuist_web/live/runner_workflows_live.html.heex:118
+#: lib/tuist_web/live/runner_workflows_live.html.heex:237
 #, elixir-autogen, elixir-format
 msgid "Failed runs"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:227
+#: lib/tuist_web/live/runner_workflows_live.html.heex:210
 #, elixir-autogen, elixir-format
 msgid "Runs"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:119
+#: lib/tuist_web/live/runner_workflows_live.html.heex:102
 #, elixir-autogen, elixir-format
 msgid "Workflow runs"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:138
+#: lib/tuist_web/live/runner_workflows_live.html.heex:121
 #, elixir-autogen, elixir-format
 msgid "Workflow runs with at least one job that completed with conclusion=failure."
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.ex:544
-#: lib/tuist_web/live/runner_jobs_live.ex:558
+#: lib/tuist_web/live/runner_jobs_live.ex:548
+#: lib/tuist_web/live/runner_jobs_live.ex:562
 #: lib/tuist_web/live/runner_jobs_live.html.heex:10
-#: lib/tuist_web/live/runner_jobs_live.html.heex:40
+#: lib/tuist_web/live/runner_jobs_live.html.heex:36
 #: lib/tuist_web/live/runner_workflows_live.ex:229
 #: lib/tuist_web/live/runner_workflows_live.ex:242
 #: lib/tuist_web/live/runner_workflows_live.html.heex:10
-#: lib/tuist_web/live/runner_workflows_live.html.heex:40
+#: lib/tuist_web/live/runner_workflows_live.html.heex:36
 #: lib/tuist_web/live/runners_live.ex:376
 #: lib/tuist_web/live/runners_live.ex:397
 #: lib/tuist_web/live/runners_live.html.heex:10
-#: lib/tuist_web/live/runners_live.html.heex:40
+#: lib/tuist_web/live/runners_live.html.heex:36
 #, elixir-autogen, elixir-format
 msgid "Any"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:29
-#: lib/tuist_web/live/runner_workflows_live.html.heex:29
-#: lib/tuist_web/live/runners_live.html.heex:29
+#: lib/tuist_web/live/runner_jobs_live.html.heex:25
+#: lib/tuist_web/live/runner_workflows_live.html.heex:25
+#: lib/tuist_web/live/runners_live.html.heex:25
 #, elixir-autogen, elixir-format
 msgid "Repository:"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:34
-#: lib/tuist_web/live/runner_workflows_live.html.heex:34
-#: lib/tuist_web/live/runners_live.html.heex:34
+#: lib/tuist_web/live/runner_jobs_live.html.heex:30
+#: lib/tuist_web/live/runner_workflows_live.html.heex:30
+#: lib/tuist_web/live/runners_live.html.heex:30
 #, elixir-autogen, elixir-format
 msgid "Search..."
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:429
+#: lib/tuist_web/live/runner_workflows_live.html.heex:404
 #, elixir-autogen, elixir-format
 msgid "No workflows match the current search"
 msgstr ""
 
-#: lib/tuist_web/live/runner_workflows_live.html.heex:296
+#: lib/tuist_web/live/runner_workflows_live.html.heex:279
 #, elixir-autogen, elixir-format
 msgid "Search by name..."
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:525
+#: lib/tuist_web/live/runner_jobs_live.html.heex:509
 #: lib/tuist_web/live/runner_volumes_live.html.heex:181
-#: lib/tuist_web/live/runner_workflow_live.html.heex:277
-#: lib/tuist_web/live/runner_workflows_live.html.heex:305
+#: lib/tuist_web/live/runner_workflow_live.html.heex:278
+#: lib/tuist_web/live/runner_workflows_live.html.heex:288
 #, elixir-autogen, elixir-format
 msgid "Sort by:"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.html.heex:376
+#: lib/tuist_web/live/runners_live.html.heex:357
 #, elixir-autogen, elixir-format
 msgid "Recent workflows"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.html.heex:440
+#: lib/tuist_web/live/runners_live.html.heex:421
 #, elixir-autogen, elixir-format
 msgid "Workflow run"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:295
+#: lib/tuist_web/live/runner_jobs_live.html.heex:278
 #, elixir-autogen, elixir-format
 msgid "Total compute time consumed by completed jobs in the window."
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:122
+#: lib/tuist_web/live/runner_jobs_live.html.heex:105
 #, elixir-autogen, elixir-format
 msgid "Workflow jobs received in the window, broken down by outcome."
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.ex:654
+#: lib/tuist_web/live/runner_jobs_live.ex:658
 #, elixir-autogen, elixir-format
 msgid "Failed job runs"
 msgstr ""
@@ -721,33 +720,33 @@ msgstr ""
 #: lib/tuist_web/live/runner_job_live.ex:531
 #: lib/tuist_web/live/runner_job_live.ex:556
 #: lib/tuist_web/live/runner_job_live.ex:579
-#: lib/tuist_web/live/runner_jobs_live.ex:642
-#: lib/tuist_web/live/runner_jobs_live.html.heex:178
+#: lib/tuist_web/live/runner_jobs_live.ex:646
+#: lib/tuist_web/live/runner_jobs_live.html.heex:161
 #, elixir-autogen, elixir-format
 msgid "Passed"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.ex:653
+#: lib/tuist_web/live/runner_jobs_live.ex:657
 #, elixir-autogen, elixir-format
 msgid "Passed job runs"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:161
+#: lib/tuist_web/live/runner_jobs_live.html.heex:144
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.ex:655
+#: lib/tuist_web/live/runner_jobs_live.ex:659
 #, elixir-autogen, elixir-format
 msgid "All job runs"
 msgstr ""
 
 #: lib/tuist/runners/analytics.ex:956
 #: lib/tuist_web/live/runner_job_live.ex:289
-#: lib/tuist_web/live/runner_jobs_live.ex:557
-#: lib/tuist_web/live/runner_jobs_live.ex:601
-#: lib/tuist_web/live/runner_profiles_live.ex:468
-#: lib/tuist_web/live/runner_profiles_live.ex:485
+#: lib/tuist_web/live/runner_jobs_live.ex:561
+#: lib/tuist_web/live/runner_jobs_live.ex:605
+#: lib/tuist_web/live/runner_profiles_live.ex:497
+#: lib/tuist_web/live/runner_profiles_live.ex:514
 #: lib/tuist_web/live/runner_workflows_live.ex:241
 #: lib/tuist_web/live/runners_live.ex:394
 #: lib/tuist_web/live/runners_live.ex:396
@@ -755,9 +754,9 @@ msgstr ""
 msgid "Linux"
 msgstr ""
 
+#: lib/tuist_web/live/runner_jobs_live.html.heex:149
 #: lib/tuist_web/live/runner_jobs_live.html.heex:166
 #: lib/tuist_web/live/runner_jobs_live.html.heex:183
-#: lib/tuist_web/live/runner_jobs_live.html.heex:200
 #, elixir-autogen, elixir-format
 msgid "N/A"
 msgstr ""
@@ -765,17 +764,17 @@ msgstr ""
 #: lib/tuist_web/live/runner_jobs_live.html.heex:6
 #: lib/tuist_web/live/runner_workflows_live.html.heex:6
 #: lib/tuist_web/live/runners_live.html.heex:6
-#: lib/tuist_web/live/runners_live.html.heex:318
+#: lib/tuist_web/live/runners_live.html.heex:301
 #, elixir-autogen, elixir-format
 msgid "Platform:"
 msgstr ""
 
 #: lib/tuist/runners/analytics.ex:953
 #: lib/tuist_web/live/runner_job_live.ex:286
-#: lib/tuist_web/live/runner_jobs_live.ex:556
-#: lib/tuist_web/live/runner_jobs_live.ex:598
-#: lib/tuist_web/live/runner_profiles_live.ex:469
-#: lib/tuist_web/live/runner_profiles_live.ex:486
+#: lib/tuist_web/live/runner_jobs_live.ex:560
+#: lib/tuist_web/live/runner_jobs_live.ex:602
+#: lib/tuist_web/live/runner_profiles_live.ex:498
+#: lib/tuist_web/live/runner_profiles_live.ex:515
 #: lib/tuist_web/live/runner_workflows_live.ex:240
 #: lib/tuist_web/live/runners_live.ex:393
 #: lib/tuist_web/live/runners_live.ex:395
@@ -783,8 +782,8 @@ msgstr ""
 msgid "macOS"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:402
-#: lib/tuist_web/live/runner_jobs_live.html.heex:453
+#: lib/tuist_web/live/runner_jobs_live.html.heex:385
+#: lib/tuist_web/live/runner_jobs_live.html.heex:436
 #, elixir-autogen, elixir-format
 msgid "The 10,000 entry limit has been reached, data is only included up to %{date}. Try narrowing the date range, repository, or platform."
 msgstr ""
@@ -797,13 +796,13 @@ msgstr ""
 
 #: lib/tuist/runners/analytics.ex:978
 #: lib/tuist_web/live/runner_job_live.html.heex:185
-#: lib/tuist_web/live/runner_jobs_live.html.heex:367
-#: lib/tuist_web/live/runner_jobs_live.html.heex:418
-#: lib/tuist_web/live/runner_jobs_live.html.heex:632
+#: lib/tuist_web/live/runner_jobs_live.html.heex:350
+#: lib/tuist_web/live/runner_jobs_live.html.heex:401
+#: lib/tuist_web/live/runner_jobs_live.html.heex:612
 #: lib/tuist_web/live/runner_profiles_live.html.heex:76
-#: lib/tuist_web/live/runner_profiles_live.html.heex:376
-#: lib/tuist_web/live/runner_volumes_live.html.heex:217
-#: lib/tuist_web/live/runner_volumes_live.html.heex:332
+#: lib/tuist_web/live/runner_profiles_live.html.heex:369
+#: lib/tuist_web/live/runner_volumes_live.html.heex:215
+#: lib/tuist_web/live/runner_volumes_live.html.heex:330
 #, elixir-autogen, elixir-format
 msgid "Platform"
 msgstr ""
@@ -824,12 +823,12 @@ msgstr ""
 msgid "Commit SHA"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.ex:563
-#: lib/tuist_web/live/runner_jobs_live.html.heex:529
-#: lib/tuist_web/live/runner_jobs_live.html.heex:656
-#: lib/tuist_web/live/runner_workflow_live.ex:267
-#: lib/tuist_web/live/runner_workflow_live.html.heex:281
-#: lib/tuist_web/live/runner_workflow_live.html.heex:372
+#: lib/tuist_web/live/runner_jobs_live.ex:567
+#: lib/tuist_web/live/runner_jobs_live.html.heex:513
+#: lib/tuist_web/live/runner_jobs_live.html.heex:636
+#: lib/tuist_web/live/runner_workflow_live.ex:269
+#: lib/tuist_web/live/runner_workflow_live.html.heex:282
+#: lib/tuist_web/live/runner_workflow_live.html.heex:371
 #, elixir-autogen, elixir-format
 msgid "Enqueued at"
 msgstr ""
@@ -855,28 +854,28 @@ msgstr ""
 msgid "Ran at"
 msgstr ""
 
-#: lib/tuist_web/live/runner_jobs_live.html.heex:509
+#: lib/tuist_web/live/runner_jobs_live.html.heex:492
 #: lib/tuist_web/live/runner_workflow_live.html.heex:261
 #, elixir-autogen, elixir-format
 msgid "Search by job name..."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:357
+#: lib/tuist_web/live/runner_profiles_live.html.heex:350
 #, elixir-autogen, elixir-format
 msgid "Create profile"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:419
+#: lib/tuist_web/live/runner_profiles_live.html.heex:412
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:406
+#: lib/tuist_web/live/runner_profiles_live.html.heex:399
 #, elixir-autogen, elixir-format
 msgid "Edit"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:373
+#: lib/tuist_web/live/runner_profiles_live.html.heex:366
 #, elixir-autogen, elixir-format
 msgid "Label"
 msgstr ""
@@ -892,27 +891,27 @@ msgstr ""
 msgid "New profile"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:433
+#: lib/tuist_web/live/runner_profiles_live.html.heex:426
 #, elixir-autogen, elixir-format
 msgid "No profiles yet"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:319
+#: lib/tuist_web/live/runner_profiles_live.ex:341
 #, elixir-autogen, elixir-format
 msgid "Profile %{name} created."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:273
+#: lib/tuist_web/live/runner_profiles_live.ex:295
 #, elixir-autogen, elixir-format
 msgid "Profile %{name} deleted."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:322
+#: lib/tuist_web/live/runner_profiles_live.ex:344
 #, elixir-autogen, elixir-format
 msgid "Profile %{name} updated."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:309
+#: lib/tuist_web/live/runner_profiles_live.ex:331
 #, elixir-autogen, elixir-format
 msgid "Profile limit reached (%{max})."
 msgstr ""
@@ -923,27 +922,27 @@ msgstr ""
 msgid "Profiles"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:389
+#: lib/tuist_web/live/runner_profiles_live.html.heex:382
 #, elixir-autogen, elixir-format
 msgid "RAM"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:162
+#: lib/tuist_web/live/runner_profiles_live.html.heex:160
 #, elixir-autogen, elixir-format
 msgid "Resources"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:358
+#: lib/tuist_web/live/runner_profiles_live.html.heex:351
 #, elixir-autogen, elixir-format
 msgid "Save changes"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:386
+#: lib/tuist_web/live/runner_profiles_live.html.heex:379
 #, elixir-autogen, elixir-format
 msgid "vCPU"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:435
+#: lib/tuist_web/live/runner_profiles_live.html.heex:428
 #, elixir-autogen, elixir-format
 msgid "Create one to let your workflows reference Tuist runners by name."
 msgstr ""
@@ -953,26 +952,26 @@ msgstr ""
 msgid "Edit profile"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:189
+#: lib/tuist_web/live/runner_profiles_live.html.heex:182
 #, elixir-autogen, elixir-format
 msgid "No resource catalog is configured yet. Contact support."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:170
+#: lib/tuist_web/live/runner_profiles_live.html.heex:168
 #, elixir-autogen, elixir-format
 msgid "Select resources"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:392
+#: lib/tuist_web/live/runner_profiles_live.html.heex:385
 #: lib/tuist_web/live/runner_volumes_live.ex:226
-#: lib/tuist_web/live/runner_volumes_live.html.heex:248
-#: lib/tuist_web/live/runner_volumes_live.html.heex:340
-#: lib/tuist_web/live/runner_volumes_live.html.heex:614
+#: lib/tuist_web/live/runner_volumes_live.html.heex:246
+#: lib/tuist_web/live/runner_volumes_live.html.heex:338
+#: lib/tuist_web/live/runner_volumes_live.html.heex:612
 #, elixir-autogen, elixir-format
 msgid "Last used"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:429
+#: lib/tuist_web/live/runner_profiles_live.ex:458
 #, elixir-autogen, elixir-format
 msgid "Never"
 msgstr ""
@@ -992,28 +991,28 @@ msgstr ""
 msgid "Becomes part of your runs-on label, so it can't be renamed later."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:533
+#: lib/tuist_web/live/runner_profiles_live.ex:563
 #, elixir-autogen, elixir-format
 msgid "Select platform"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:449
-#: lib/tuist_web/live/runner_profiles_live.html.heex:489
+#: lib/tuist_web/live/runner_profiles_live.html.heex:442
+#: lib/tuist_web/live/runner_profiles_live.html.heex:482
 #, elixir-autogen, elixir-format
 msgid "Delete profile"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:470
+#: lib/tuist_web/live/runner_profiles_live.html.heex:463
 #, elixir-autogen, elixir-format
 msgid "Delete profile %{name}? This can't be undone."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:462
+#: lib/tuist_web/live/runner_profiles_live.html.heex:455
 #, elixir-autogen, elixir-format
 msgid "Workflows using runs-on: %{label} will fail to dispatch until they're updated."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:280
+#: lib/tuist_web/live/runner_profiles_live.ex:302
 #, elixir-autogen, elixir-format
 msgid "This profile is a default and can't be deleted."
 msgstr ""
@@ -1050,7 +1049,7 @@ msgid "No logs were captured for this step."
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.html.heex:96
-#: lib/tuist_web/live/runner_volumes_live.html.heex:359
+#: lib/tuist_web/live/runner_volumes_live.html.heex:357
 #, elixir-autogen, elixir-format
 msgid "Overview"
 msgstr ""
@@ -1076,29 +1075,29 @@ msgstr ""
 msgid "Timestamps"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:154
+#: lib/tuist_web/live/runner_profiles_live.html.heex:152
 #, elixir-autogen, elixir-format
 msgid "No Xcode versions are configured yet. Contact support."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:95
-#: lib/tuist_web/live/runner_profiles_live.html.heex:383
+#: lib/tuist_web/live/runner_profiles_live.html.heex:94
+#: lib/tuist_web/live/runner_profiles_live.html.heex:376
 #, elixir-autogen, elixir-format
 msgid "Operating system"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:564
-#: lib/tuist_web/live/runner_profiles_live.ex:566
+#: lib/tuist_web/live/runner_profiles_live.ex:594
+#: lib/tuist_web/live/runner_profiles_live.ex:596
 #, elixir-autogen, elixir-format
 msgid "Select Xcode version"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:569
+#: lib/tuist_web/live/runner_profiles_live.ex:599
 #, elixir-autogen, elixir-format
 msgid "Xcode %{version}"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:133
+#: lib/tuist_web/live/runner_profiles_live.html.heex:134
 #, elixir-autogen, elixir-format
 msgid "Xcode version"
 msgstr ""
@@ -1240,7 +1239,7 @@ msgid "Insights"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.html.heex:290
-#: lib/tuist_web/live/runner_volumes_live.ex:527
+#: lib/tuist_web/live/runner_volumes_live.ex:518
 #, elixir-autogen, elixir-format
 msgid "Module cache"
 msgstr ""
@@ -1299,7 +1298,7 @@ msgid "Unknown scheme"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.html.heex:281
-#: lib/tuist_web/live/runner_volumes_live.ex:526
+#: lib/tuist_web/live/runner_volumes_live.ex:517
 #, elixir-autogen, elixir-format
 msgid "Xcode cache"
 msgstr ""
@@ -1366,54 +1365,49 @@ msgstr ""
 msgid "Waiting for runner shell"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.html.heex:310
+#: lib/tuist_web/live/runners_live.html.heex:293
 #, elixir-autogen, elixir-format
 msgid "Concurrency"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.ex:566
+#: lib/tuist_web/live/runners_live.ex:567
 #, elixir-autogen, elixir-format
 msgid "%{limit} GB limit"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.ex:562
+#: lib/tuist_web/live/runners_live.ex:563
 #, elixir-autogen, elixir-format
 msgid "%{limit} vCPU limit"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.ex:535
+#: lib/tuist_web/live/runners_live.ex:536
 #, elixir-autogen, elixir-format
 msgid "%{platform} memory"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.ex:528
+#: lib/tuist_web/live/runners_live.ex:529
 #, elixir-autogen, elixir-format
 msgid "%{platform} vCPU"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.ex:569
+#: lib/tuist_web/live/runners_live.ex:570
 #, elixir-autogen, elixir-format
 msgid "Peak CPU"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.ex:570
+#: lib/tuist_web/live/runners_live.ex:571
 #, elixir-autogen, elixir-format
 msgid "Peak memory"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.html.heex:683
+#: lib/tuist_web/live/runners_live.html.heex:664
 #, elixir-autogen, elixir-format
 msgid "Every recent job was skipped or cancelled"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.html.heex:506
+#: lib/tuist_web/live/runners_live.html.heex:487
 #, elixir-autogen, elixir-format
 msgid "Every recent workflow run was skipped or cancelled"
-msgstr ""
-
-#: lib/tuist_web/live/runner_profiles_live.ex:497
-#, elixir-autogen, elixir-format
-msgid "Tahoe"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.html.heex:76
@@ -1427,17 +1421,17 @@ msgid "GitLab"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:210
-#: lib/tuist_web/live/runner_volumes_live.html.heex:535
+#: lib/tuist_web/live/runner_volumes_live.html.heex:533
 #, elixir-autogen, elixir-format
 msgid "Cache"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:234
 #: lib/tuist_web/live/runner_volumes_live.ex:225
-#: lib/tuist_web/live/runner_volumes_live.ex:577
-#: lib/tuist_web/live/runner_volumes_live.html.heex:237
-#: lib/tuist_web/live/runner_volumes_live.html.heex:346
-#: lib/tuist_web/live/runner_volumes_live.html.heex:560
+#: lib/tuist_web/live/runner_volumes_live.ex:573
+#: lib/tuist_web/live/runner_volumes_live.html.heex:235
+#: lib/tuist_web/live/runner_volumes_live.html.heex:344
+#: lib/tuist_web/live/runner_volumes_live.html.heex:558
 #, elixir-autogen, elixir-format
 msgid "Capacity"
 msgstr ""
@@ -1452,47 +1446,47 @@ msgstr ""
 msgid "Could not update volume. Please retry."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:717
+#: lib/tuist_web/live/runner_volumes_live.ex:713
 #, elixir-autogen, elixir-format
 msgid "Deleted"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:716
+#: lib/tuist_web/live/runner_volumes_live.ex:712
 #, elixir-autogen, elixir-format
 msgid "Deletion pending"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:719
+#: lib/tuist_web/live/runner_volumes_live.ex:715
 #, elixir-autogen, elixir-format
 msgid "Empty"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:216
-#: lib/tuist_web/live/runner_volumes_live.html.heex:541
+#: lib/tuist_web/live/runner_volumes_live.html.heex:539
 #, elixir-autogen, elixir-format
 msgid "Hit"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:217
+#: lib/tuist_web/live/runner_volumes_live.html.heex:538
 #: lib/tuist_web/live/runner_volumes_live.html.heex:540
-#: lib/tuist_web/live/runner_volumes_live.html.heex:542
 #, elixir-autogen, elixir-format
 msgid "Miss"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:570
+#: lib/tuist_web/live/runner_volumes_live.html.heex:568
 #, elixir-autogen, elixir-format
 msgid "No recorded uses"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:718
+#: lib/tuist_web/live/runner_volumes_live.ex:714
 #, elixir-autogen, elixir-format
 msgid "Ready"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:207
 #: lib/tuist_web/live/runner_volumes_live.ex:222
-#: lib/tuist_web/live/runner_volumes_live.html.heex:203
+#: lib/tuist_web/live/runner_volumes_live.html.heex:201
 #, elixir-autogen, elixir-format
 msgid "Volume"
 msgstr ""
@@ -1500,7 +1494,7 @@ msgstr ""
 #: lib/tuist_web/components/dashboard_navigation.ex:32
 #: lib/tuist_web/live/runner_job_live.ex:177
 #: lib/tuist_web/live/runner_volumes_live.ex:31
-#: lib/tuist_web/live/runner_volumes_live.ex:575
+#: lib/tuist_web/live/runner_volumes_live.ex:571
 #: lib/tuist_web/live/runner_volumes_live.html.heex:7
 #: lib/tuist_web/live/runner_volumes_live.html.heex:32
 #: lib/tuist_web/live/runner_volumes_live.html.heex:44
@@ -1510,7 +1504,7 @@ msgstr ""
 msgid "Volumes"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:565
+#: lib/tuist_web/live/runner_volumes_live.ex:561
 #, elixir-autogen, elixir-format
 msgid "%{count} copy unmeasured"
 msgid_plural "%{count} copies unmeasured"
@@ -1524,20 +1518,20 @@ msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:231
 #: lib/tuist_web/live/runner_volumes_live.ex:224
-#: lib/tuist_web/live/runner_volumes_live.ex:576
-#: lib/tuist_web/live/runner_volumes_live.html.heex:226
-#: lib/tuist_web/live/runner_volumes_live.html.heex:400
-#: lib/tuist_web/live/runner_volumes_live.html.heex:557
+#: lib/tuist_web/live/runner_volumes_live.ex:572
+#: lib/tuist_web/live/runner_volumes_live.html.heex:224
+#: lib/tuist_web/live/runner_volumes_live.html.heex:398
+#: lib/tuist_web/live/runner_volumes_live.html.heex:555
 #, elixir-autogen, elixir-format
 msgid "Used space"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:261
+#: lib/tuist_web/live/runner_volumes_live.html.heex:259
 #, elixir-autogen, elixir-format
 msgid "Attach a volume in your workflow or try a different search."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:576
+#: lib/tuist_web/live/runner_volumes_live.html.heex:574
 #, elixir-autogen, elixir-format
 msgid "Job history pages"
 msgstr ""
@@ -1547,7 +1541,7 @@ msgstr ""
 msgid "Loading"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:259
+#: lib/tuist_web/live/runner_volumes_live.html.heex:257
 #, elixir-autogen, elixir-format
 msgid "No volumes found"
 msgstr ""
@@ -1557,17 +1551,17 @@ msgstr ""
 msgid "Search volumes or repositories"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:695
+#: lib/tuist_web/live/runner_volumes_live.ex:691
 #, elixir-autogen, elixir-format
 msgid "Summed across saved snapshots and job copies, including copies awaiting deletion. Shared data may be counted more than once; these are not unique physical bytes or a billing amount."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:318
+#: lib/tuist_web/live/runner_volumes_live.html.heex:316
 #, elixir-autogen, elixir-format
 msgid "Volume details"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:272
+#: lib/tuist_web/live/runner_volumes_live.html.heex:270
 #, elixir-autogen, elixir-format
 msgid "Volume pages"
 msgstr ""
@@ -1587,35 +1581,35 @@ msgstr ""
 msgid "Volumes with stored copies at the end of the selected period, regardless of search. Trends compare with the end of the previous period."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:444
-#: lib/tuist_web/live/runner_volumes_live.html.heex:412
+#: lib/tuist_web/live/runner_volumes_live.ex:435
+#: lib/tuist_web/live/runner_volumes_live.html.heex:410
 #, elixir-autogen, elixir-format
 msgid "Hit rate"
 msgstr ""
 
 #: lib/tuist_web/live/runner_volumes_live.html.heex:144
-#: lib/tuist_web/live/runner_volumes_live.html.heex:496
+#: lib/tuist_web/live/runner_volumes_live.html.heex:494
 #, elixir-autogen, elixir-format
 msgid "No data in this period"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:419
+#: lib/tuist_web/live/runner_volumes_live.html.heex:417
 #, elixir-autogen, elixir-format
 msgid "Share of mounts with a known cache result that reused a saved cache in the selected period."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:443
-#: lib/tuist_web/live/runner_volumes_live.html.heex:467
+#: lib/tuist_web/live/runner_volumes_live.ex:434
+#: lib/tuist_web/live/runner_volumes_live.html.heex:465
 #, elixir-autogen, elixir-format
 msgid "Job runs"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:474
+#: lib/tuist_web/live/runner_volumes_live.html.heex:472
 #, elixir-autogen, elixir-format
 msgid "Number of job runs that mounted this volume during the selected period."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:563
+#: lib/tuist_web/live/runner_volumes_live.html.heex:561
 #, elixir-autogen, elixir-format
 msgid "Mounted at"
 msgstr ""
@@ -1635,14 +1629,14 @@ msgstr ""
 msgid "Percentage of volume mounts that reused saved data during the selected period."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:319
-#: lib/tuist_web/live/runner_volumes_live.ex:412
+#: lib/tuist_web/live/runner_volumes_live.ex:310
+#: lib/tuist_web/live/runner_volumes_live.ex:403
 #, elixir-autogen, elixir-format
 msgid "No data"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:322
-#: lib/tuist_web/live/runner_volumes_live.ex:415
+#: lib/tuist_web/live/runner_volumes_live.ex:313
+#: lib/tuist_web/live/runner_volumes_live.ex:406
 #, elixir-autogen, elixir-format
 msgid "No previous data"
 msgstr ""
@@ -1657,77 +1651,77 @@ msgstr ""
 msgid "This job used %{used} of the volume's %{capacity}. Writes to a full volume fail with errors such as \"No space left on device\", which can fail the job."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:305
+#: lib/tuist_web/live/runner_volumes_live.html.heex:303
 #, elixir-autogen, elixir-format
 msgid "This volume is almost full"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:502
+#: lib/tuist_web/live/runner_volumes_live.ex:493
 #, elixir-autogen, elixir-format
 msgid "The saved snapshot uses %{used} of %{capacity}. If a job runs out of space on it, the next job starts from an empty volume and saves a new snapshot."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:436
-#: lib/tuist_web/live/runner_profiles_live.ex:443
+#: lib/tuist_web/live/runner_profiles_live.ex:465
+#: lib/tuist_web/live/runner_profiles_live.ex:472
 #, elixir-autogen, elixir-format
 msgid "Any branch"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:240
+#: lib/tuist_web/live/runner_profiles_live.html.heex:233
 #, elixir-autogen, elixir-format
 msgid "Save cache from"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:454
+#: lib/tuist_web/live/runner_profiles_live.ex:483
 #, elixir-autogen, elixir-format
 msgid "%{branches} + %{count} more"
 msgid_plural "%{branches} + %{count} more"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:322
+#: lib/tuist_web/live/runner_profiles_live.html.heex:315
 #, elixir-autogen, elixir-format
 msgid "Add"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:123
+#: lib/tuist_web/live/runner_profiles_live.ex:125
 #, elixir-autogen, elixir-format
 msgid "Use a branch name, optionally with * to match any characters."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:439
-#: lib/tuist_web/live/runner_profiles_live.html.heex:280
+#: lib/tuist_web/live/runner_profiles_live.ex:468
+#: lib/tuist_web/live/runner_profiles_live.html.heex:273
 #, elixir-autogen, elixir-format
 msgid "Default branch"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:292
+#: lib/tuist_web/live/runner_profiles_live.html.heex:285
 #, elixir-autogen, elixir-format
 msgid "Additional branches"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:331
+#: lib/tuist_web/live/runner_profiles_live.html.heex:324
 #, elixir-autogen, elixir-format
 msgid "Jobs and pull requests from these branches also save their changes. Use * as a wildcard."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:282
+#: lib/tuist_web/live/runner_profiles_live.html.heex:275
 #, elixir-autogen, elixir-format
 msgid "Jobs on each repository's default branch save their changes."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.ex:446
+#: lib/tuist_web/live/runner_profiles_live.ex:475
 #, elixir-autogen, elixir-format
 msgid "No branches"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:314
+#: lib/tuist_web/live/runner_profiles_live.html.heex:307
 #, elixir-autogen, elixir-format
 msgid "e.g. develop, release/* or *"
 msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:215
-#: lib/tuist_web/live/runner_volumes_live.html.heex:539
+#: lib/tuist_web/live/runner_volumes_live.html.heex:537
 #, elixir-autogen, elixir-format
 msgid "Older copy"
 msgstr ""
@@ -1742,32 +1736,32 @@ msgstr ""
 msgid "View the full log"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:528
+#: lib/tuist_web/live/runner_volumes_live.ex:524
 #, elixir-autogen, elixir-format
 msgid "Gradle cache"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:264
+#: lib/tuist_web/live/runner_profiles_live.html.heex:257
 #, elixir-autogen, elixir-format
 msgid "Every successful job from the repository saves its changes, including pull requests. Forks never save."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:260
+#: lib/tuist_web/live/runner_profiles_live.html.heex:253
 #, elixir-autogen, elixir-format
 msgid "Limit to specific branches"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:269
+#: lib/tuist_web/live/runner_profiles_live.html.heex:262
 #, elixir-autogen, elixir-format
 msgid "Only jobs on the branches below save their changes."
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:201
+#: lib/tuist_web/live/runner_profiles_live.html.heex:194
 #, elixir-autogen, elixir-format
 msgid "Cached checkouts"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:203
+#: lib/tuist_web/live/runner_profiles_live.html.heex:196
 #, elixir-autogen, elixir-format
 msgid "Keeps each repository checked out on a \"checkout\" cache volume, so actions/checkout only fetches what changed."
 msgstr ""
@@ -1792,12 +1786,12 @@ msgstr ""
 msgid "This step's logs couldn't be loaded. Collapse and expand the step to retry."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:314
+#: lib/tuist_web/live/runner_volumes_live.html.heex:312
 #, elixir-autogen, elixir-format
 msgid "A smaller size was requested"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:517
+#: lib/tuist_web/live/runner_volumes_live.ex:508
 #, elixir-autogen, elixir-format
 msgid "Saved at %{capacity}. New contents will use %{pending} after the next clear."
 msgstr ""
@@ -1807,74 +1801,74 @@ msgstr ""
 msgid "Runner"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:608
+#: lib/tuist_web/live/runner_volumes_live.html.heex:606
 #, elixir-autogen, elixir-format
 msgid "Image"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:363
-#: lib/tuist_web/live/runner_volumes_live.html.heex:603
+#: lib/tuist_web/live/runner_volumes_live.html.heex:361
+#: lib/tuist_web/live/runner_volumes_live.html.heex:601
 #, elixir-autogen, elixir-format
 msgid "Images"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:624
+#: lib/tuist_web/live/runner_volumes_live.html.heex:622
 #, elixir-autogen, elixir-format
 msgid "Images appear after a job that may save this repository's caches finishes and its data root is saved."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:622
+#: lib/tuist_web/live/runner_volumes_live.html.heex:620
 #, elixir-autogen, elixir-format
 msgid "No images saved yet"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:611
+#: lib/tuist_web/live/runner_volumes_live.html.heex:609
 #, elixir-autogen, elixir-format
 msgid "Size"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:216
-#: lib/tuist_web/live/runner_volumes_live.ex:529
+#: lib/tuist_web/live/runner_profiles_live.html.heex:209
+#: lib/tuist_web/live/runner_volumes_live.ex:525
 #, elixir-autogen, elixir-format
 msgid "Image cache"
 msgstr ""
 
-#: lib/tuist_web/live/runner_profiles_live.html.heex:218
+#: lib/tuist_web/live/runner_profiles_live.html.heex:211
 #, elixir-autogen, elixir-format
 msgid "Starts each job with the container images and build cache its repository's earlier jobs pulled and built, for job containers, services and Docker commands in steps."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:429
+#: lib/tuist_web/live/runner_volumes_live.ex:420
 #, elixir-autogen, elixir-format
 msgid "Avg. Initialize containers"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:448
+#: lib/tuist_web/live/runner_volumes_live.html.heex:446
 #, elixir-autogen, elixir-format
 msgid "Initialize containers step of jobs that started from saved images. For jobs that pulled every layer, the same statistic was %{cold}."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:426
+#: lib/tuist_web/live/runner_volumes_live.ex:417
 #, elixir-autogen, elixir-format
 msgid "p50 Initialize containers"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:427
+#: lib/tuist_web/live/runner_volumes_live.ex:418
 #, elixir-autogen, elixir-format
 msgid "p90 Initialize containers"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:428
+#: lib/tuist_web/live/runner_volumes_live.ex:419
 #, elixir-autogen, elixir-format
 msgid "p99 Initialize containers"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:359
+#: lib/tuist_web/live/runner_volumes_live.ex:350
 #, elixir-autogen, elixir-format
 msgid "Average"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:403
+#: lib/tuist_web/live/runner_volumes_live.html.heex:401
 #, elixir-autogen, elixir-format
 msgid "Size of the current saved cache, independent of the selected date range."
 msgstr ""
@@ -1895,13 +1889,13 @@ msgid "Open the build on Bitrise"
 msgstr ""
 
 #: lib/tuist_web/live/runner_volumes_live.html.heex:22
-#: lib/tuist_web/live/runner_volumes_live.html.heex:638
-#: lib/tuist_web/live/runner_volumes_live.html.heex:660
+#: lib/tuist_web/live/runner_volumes_live.html.heex:636
+#: lib/tuist_web/live/runner_volumes_live.html.heex:658
 #, elixir-autogen, elixir-format
 msgid "Delete volume"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.html.heex:640
+#: lib/tuist_web/live/runner_volumes_live.html.heex:638
 #, elixir-autogen, elixir-format
 msgid "Deletes the volume and its saved cache. Running jobs can finish; later jobs with the same key start empty."
 msgstr ""
@@ -1983,12 +1977,45 @@ msgid_plural "The runner's machine ran out of memory, and the system stopped %{c
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/tuist_web/live/runners_live.html.heex:352
+#: lib/tuist_web/live/runners_live.html.heex:333
 #, elixir-autogen, elixir-format
 msgid "Current: %{limit}"
 msgstr ""
 
-#: lib/tuist_web/live/runners_live.ex:587
+#: lib/tuist_web/live/runners_live.ex:588
 #, elixir-autogen, elixir-format
 msgid "Concurrency limit"
+msgstr ""
+
+#: lib/tuist_web/live/runner_volumes_live.ex:522
+#, elixir-autogen, elixir-format
+msgid "Module cache (%{name})"
+msgstr ""
+
+#: lib/tuist_web/live/runner_volumes_live.ex:519
+#, elixir-autogen, elixir-format
+msgid "Xcode cache (%{name})"
+msgstr ""
+
+#: lib/tuist_web/live/runner_jobs_live.html.heex:541
+#: lib/tuist_web/live/runner_workflow_live.html.heex:304
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr ""
+
+#: lib/tuist_web/live/runner_jobs_live.html.heex:502
+#: lib/tuist_web/live/runner_workflow_live.html.heex:271
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr ""
+
+#: lib/tuist_web/live/runner_jobs_live.ex:511
+#: lib/tuist_web/live/runner_workflow_live.ex:188
+#, elixir-autogen, elixir-format
+msgid "Enter branch"
+msgstr ""
+
+#: lib/tuist_web/live/runner_jobs_live.ex:476
+#, elixir-autogen, elixir-format
+msgid "Enter workflow"
 msgstr ""

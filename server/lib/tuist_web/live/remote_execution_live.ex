@@ -13,6 +13,7 @@ defmodule TuistWeb.RemoteExecutionLive do
   alias Tuist.Projects.Project
   alias Tuist.RemoteExecution
   alias Tuist.RemoteExecution.Analytics
+  alias Tuist.RemoteExecution.RunAnalytics
   alias Tuist.RemoteExecution.Usage
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Components.ErrorCardSection
@@ -31,7 +32,7 @@ defmodule TuistWeb.RemoteExecutionLive do
   def mount(_params, _session, %{assigns: %{selected_project: project, selected_account: account}} = socket) do
     if !(Project.bazel_project?(project) or Project.once_project?(project)), do: raise(NotFoundError)
     once? = Project.once_project?(project)
-    if connected?(socket) and !once?, do: Process.send_after(self(), :refresh_running, @running_refresh_ms)
+    if connected?(socket), do: Process.send_after(self(), :refresh_running, @running_refresh_ms)
 
     {:ok,
      socket
@@ -40,7 +41,7 @@ defmodule TuistWeb.RemoteExecutionLive do
      |> assign(:available_filters, available_filters())
      |> assign(:sort_fields, @sort_fields)
      |> assign_async(:running, fn ->
-       {:ok, %{running: if(once?, do: [], else: RemoteExecution.running_invocations(project))}}
+       {:ok, %{running: RemoteExecution.running_invocations(project)}}
      end)
      |> assign(OpenGraph.og_image_assigns("overview"))}
   end
@@ -69,9 +70,10 @@ defmodule TuistWeb.RemoteExecutionLive do
     active_filters = Filter.Operations.decode_filters_from_query(params, socket.assigns.available_filters)
     filters = Filter.Operations.convert_filters_to_flop(active_filters)
     page = Query.positive_integer(params["page"])
-    cohort = period
+    environment = environment_param(params["analytics-environment"])
+    cohort = {period, environment}
     project = socket.assigns.selected_project
-    opts = DatePicker.period_opts(period)
+    opts = analytics_opts(period, environment)
 
     socket =
       socket
@@ -79,6 +81,7 @@ defmodule TuistWeb.RemoteExecutionLive do
       |> assign(:preset, preset)
       |> assign(:period, period)
       |> assign(:trend_label, analytics_trend_label(preset))
+      |> assign(:environment, environment)
       |> assign(:search, search)
       |> assign(:sort_by, sort_by)
       |> assign(:sort_order, sort_order)
@@ -90,23 +93,21 @@ defmodule TuistWeb.RemoteExecutionLive do
         {:ok,
          %{
            activity:
-             if(!once?,
-               do:
-                 Analytics.activity(
-                   project.id,
-                   Keyword.merge(opts,
-                     page: page,
-                     search: search,
-                     filters: filters,
-                     sort_by: sort_by,
-                     sort_order: sort_order
-                   )
-                 )
+             analytics(once?).activity(
+               project.id,
+               Keyword.merge(opts,
+                 page: page,
+                 search: search,
+                 filters: filters,
+                 sort_by: sort_by,
+                 sort_order: sort_order
+               )
              )
          }}
       end)
 
-    # Search, pagination and widget selection do not change the usage.
+    # Search, pagination, widget and environment selection do not change the
+    # usage: the execution ledger does not know which runs are on CI.
     socket =
       if socket.assigns[:usage_period] == period and is_nil(socket.assigns.usage.failed) do
         socket
@@ -122,15 +123,11 @@ defmodule TuistWeb.RemoteExecutionLive do
         socket
       else
         assign_async(socket, [:summary, :series], fn ->
-          if once? do
-            {:ok, %{summary: nil, series: nil}}
-          else
-            {:ok,
-             %{
-               summary: summary_with_trends(project.id, period),
-               series: Analytics.time_series(project.id, opts)
-             }}
-          end
+          {:ok,
+           %{
+             summary: summary_with_trends(analytics(once?), project.id, period, environment),
+             series: analytics(once?).time_series(project.id, opts)
+           }}
         end)
       end
 
@@ -203,6 +200,19 @@ defmodule TuistWeb.RemoteExecutionLive do
     ~H"""
     <div id="remote-execution" class="bazel-invocations">
       <div data-part="filters">
+        <.dropdown
+          id="remote-execution-environment"
+          label={environment_label(@environment)}
+          secondary_text={dgettext("dashboard_projects", "Environment:")}
+        >
+          <.menu_item
+            :for={{value, label} <- environment_options()}
+            value={value}
+            label={label}
+            patch={"?#{Query.drop(Query.put(@uri.query, "analytics-environment", value), "page")}"}
+            selected={@environment == value}
+          />
+        </.dropdown>
         <.date_picker
           id="remote-execution-period"
           name="analytics-date-range"
@@ -213,13 +223,6 @@ defmodule TuistWeb.RemoteExecutionLive do
           max={Date.utc_today()}
         >
           <:actions>
-            <.button
-              label={dgettext("dashboard_projects", "Cancel")}
-              variant="secondary"
-              phx-click={
-                JS.dispatch("phx:date-picker-cancel", detail: %{id: "remote-execution-period"})
-              }
-            />
             <.button
               label={dgettext("dashboard_projects", "Apply")}
               phx-click={
@@ -283,7 +286,6 @@ defmodule TuistWeb.RemoteExecutionLive do
             selected={@selected_widget == "execution-time"}
           />
           <.percentile_dropdown_widget
-            :if={!@once?}
             id="remote-execution-queue"
             loading={!ready? or @timings == :loading}
             title={phase_title(:queue, @queue_type)}
@@ -308,7 +310,6 @@ defmodule TuistWeb.RemoteExecutionLive do
             empty_label={if @timings == :failed, do: dgettext("dashboard_builds", "Couldn't load")}
           />
           <.percentile_dropdown_widget
-            :if={!@once?}
             id="remote-execution-duration"
             loading={!ready? or @timings == :loading}
             title={phase_title(:execution, @execution_type)}
@@ -414,43 +415,11 @@ defmodule TuistWeb.RemoteExecutionLive do
       </.async_card>
 
       <.card
-        :if={@once?}
-        title={dgettext("dashboard_builds", "Execution diagnostics")}
-        icon="chart_arcs"
-        data-part="bazel-invocations-card"
-      >
-        <.empty_card_section
-          title={
-            dgettext("dashboard_builds", "Per-action remote timings are not available for Struo yet")
-          }
-          data-part="empty-bazel-invocations-card-section"
-          data-once-telemetry-gap
-        >
-          <:image>
-            <img src={~p"/images/empty_line_chart_light.png"} data-theme="light" loading="lazy" />
-            <img src={~p"/images/empty_line_chart_dark.png"} data-theme="dark" loading="lazy" />
-          </:image>
-        </.empty_card_section>
-        <.card_section data-part="once-telemetry-note">
-          <p>
-            {dgettext(
-              "dashboard_builds",
-              "Struo run telemetry does not yet distinguish remote actions from local ones, so queue and execution times per action and the invocations that ran them are not shown."
-            )}
-          </p>
-          <.link_button
-            navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/once/build-runs"}
-            label={dgettext("dashboard_builds", "Open build runs")}
-            variant="secondary"
-            size="medium"
-            underline
-          />
-        </.card_section>
-      </.card>
-
-      <.card
-        :if={!@once?}
-        title={dgettext("dashboard_builds", "Invocations")}
+        title={
+          if @once?,
+            do: dgettext("dashboard_builds", "Runs"),
+            else: dgettext("dashboard_builds", "Invocations")
+        }
         icon="subtask"
         data-part="bazel-invocations-card"
       >
@@ -472,25 +441,28 @@ defmodule TuistWeb.RemoteExecutionLive do
               label={sort_label(@sort_by)}
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={column <- @sort_fields}
                 value={column}
                 label={sort_label(column)}
                 patch={sort_path(assigns, column)}
-                data-selected={@sort_by == column}
-              >
-                <:right_icon :if={@sort_by == column}><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@sort_by == column}
+              />
             </.dropdown>
             <.filter_dropdown
               id="remote-execution-filter-dropdown"
               label={dgettext("dashboard_projects", "Filter")}
+              all_used_label={dgettext("dashboard_projects", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_filters}
             />
           </div>
           <div :if={Enum.any?(@active_filters)} data-part="active-filters">
             <.active_filter :for={filter <- @active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_filters}
+              label={dgettext("dashboard_projects", "Clear filters")}
+            />
           </div>
           <.async_result :let={activity} assign={@activity}>
             <:loading><.skeleton_chart /></:loading>
@@ -513,15 +485,18 @@ defmodule TuistWeb.RemoteExecutionLive do
                 row_key={
                   &if(&1[:running?], do: "running-" <> &1.invocation_id, else: &1.invocation_id)
                 }
-                row_navigate={
-                  fn row ->
-                    ~p"/#{@selected_account.name}/#{@selected_project.name}/builds/invocations/#{row.invocation_id}?tab=remote-execution"
-                  end
-                }
+                row_navigate={&invocation_path(assigns, &1)}
               >
-                <:col :let={row} label={dgettext("dashboard_projects", "Invocation")}>
+                <:col
+                  :let={row}
+                  label={
+                    if @once?,
+                      do: dgettext("dashboard_builds", "Run"),
+                      else: dgettext("dashboard_projects", "Invocation")
+                  }
+                >
                   <.text_cell label={
-                    if row[:running?], do: running_command(row), else: requested_command(row)
+                    if row[:running?], do: running_command(row), else: invocation_label(row, @once?)
                   } />
                 </:col>
                 <:col
@@ -625,7 +600,12 @@ defmodule TuistWeb.RemoteExecutionLive do
                   else: dgettext("dashboard_builds", "No invocations match your search")
               }
               get_started_href={
-                if @search == "", do: "/en/docs/guides/features/cache/bazel-cache#remote-execution"
+                if @search == "",
+                  do:
+                    if(@once?,
+                      do: "/en/docs/guides/features/runners/struo",
+                      else: "/en/docs/guides/features/cache/bazel-cache#remote-execution"
+                    )
               }
               data-part="empty-bazel-invocations-card-section"
             >
@@ -641,14 +621,14 @@ defmodule TuistWeb.RemoteExecutionLive do
     """
   end
 
-  defp summary_with_trends(project_id, {start_datetime, end_datetime} = period) do
-    summary = Analytics.summary(project_id, DatePicker.period_opts(period))
+  defp summary_with_trends(analytics, project_id, {start_datetime, end_datetime} = period, environment) do
+    summary = analytics.summary(project_id, analytics_opts(period, environment))
 
     previous =
       start_datetime
       |> previous_period(end_datetime)
-      |> DatePicker.period_opts()
-      |> then(&Analytics.summary(project_id, &1))
+      |> analytics_opts(environment)
+      |> then(&analytics.summary(project_id, &1))
 
     trends =
       for phase <- Analytics.phases(), into: %{} do
@@ -733,12 +713,33 @@ defmodule TuistWeb.RemoteExecutionLive do
   defp sort_order(%{sort_by: column, sort_order: order}, column), do: order
   defp sort_order(_assigns, _column), do: nil
 
+  defp environment_param(environment) when environment in ["ci", "local"], do: environment
+  defp environment_param(_environment), do: "any"
+
+  defp environment_label("ci"), do: dgettext("dashboard_projects", "CI")
+  defp environment_label("local"), do: dgettext("dashboard_projects", "Local")
+  defp environment_label(_environment), do: dgettext("dashboard_projects", "Any")
+
+  defp environment_options do
+    [
+      {"any", dgettext("dashboard_projects", "Any")},
+      {"ci", dgettext("dashboard_projects", "CI")},
+      {"local", dgettext("dashboard_projects", "Local")}
+    ]
+  end
+
+  # Both analytics modules take the environment of the runs: Bazel's from its
+  # invocations, Struo's from the runs its action records were stored with.
+  defp analytics_opts(period, "any"), do: DatePicker.period_opts(period)
+  defp analytics_opts(period, environment), do: Keyword.put(DatePicker.period_opts(period), :environment, environment)
+
   defp available_filters do
     [
       %Filter.Filter{
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_projects", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure"],
         options_display_names: %{
@@ -752,6 +753,7 @@ defmodule TuistWeb.RemoteExecutionLive do
         id: "command",
         field: :command,
         display_name: dgettext("dashboard_projects", "Command"),
+        placeholder: dgettext("dashboard_projects", "Enter command"),
         type: :text,
         operator: :=~,
         value: ""
@@ -760,6 +762,7 @@ defmodule TuistWeb.RemoteExecutionLive do
         id: "target_patterns",
         field: :target_patterns,
         display_name: dgettext("dashboard_projects", "Targets"),
+        placeholder: dgettext("dashboard_projects", "Enter targets"),
         type: :text,
         operator: :=~,
         value: ""
@@ -804,14 +807,37 @@ defmodule TuistWeb.RemoteExecutionLive do
     end
   end
 
-  # Once has no profile timings.
-  defp widgets(true = _once?), do: @usage_widgets
-  defp widgets(false), do: @usage_widgets ++ @profile_widgets
+  defp widgets(_once?), do: @usage_widgets ++ @profile_widgets
+
+  # Bazel reads remote phases from published profiles; Struo from the
+  # gateway's action records, which name the Struo run.
+  defp analytics(true = _once?), do: RunAnalytics
+  defp analytics(false), do: Analytics
+
+  defp invocation_path(%{once?: true} = assigns, row) do
+    if row[:run],
+      do: ~p"/#{assigns.selected_account.name}/#{assigns.selected_project.name}/once/runs/#{row.invocation_id}"
+  end
+
+  defp invocation_path(assigns, row),
+    do:
+      ~p"/#{assigns.selected_account.name}/#{assigns.selected_project.name}/builds/invocations/#{row.invocation_id}?tab=remote-execution"
+
+  defp invocation_label(row, false = _once?), do: requested_command(row)
+  defp invocation_label(%{command: command}, true) when is_binary(command) and command != "", do: command
+
+  # A run whose events never arrived has no command; name it by its ID and target.
+  defp invocation_label(%{invocation_id: id, target_patterns: targets}, true),
+    do: Enum.join([dgettext("dashboard_builds", "Run %{id}", id: String.slice(id, 0, 16)) | Enum.take(targets, 1)], " · ")
 
   # Running invocations lead the first page of the unfiltered table. The
   # table's search and filters match finished invocations' fields, so they
   # hide running ones.
-  defp running_rows(%AsyncResult{ok?: true, result: running}, 1 = _page, %{search: "", active_filters: []}), do: running
+  defp running_rows(%AsyncResult{ok?: true, result: running}, 1 = _page, %{
+         search: "",
+         active_filters: [],
+         environment: "any"
+       }), do: running
 
   defp running_rows(_running, _page, _assigns), do: []
 

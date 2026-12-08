@@ -5,30 +5,24 @@
       label={@analytics_environment_label}
       secondary_text={dgettext("dashboard_tests", "Environment:")}
     >
-      <.dropdown_item
+      <.menu_item
         value="any"
         label={dgettext("dashboard_tests", "Any")}
         patch={"?#{@uri.query |> Query.put("analytics-environment", "any") |> Query.drop("page")}"}
-        data-selected={@analytics_environment == "any"}
-      >
-        <:right_icon :if={@analytics_environment == "any"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@analytics_environment == "any"}
+      />
+      <.menu_item
         value="local"
         label={dgettext("dashboard_tests", "Local")}
         patch={"?#{@uri.query |> Query.put("analytics-environment", "local") |> Query.drop("page")}"}
-        data-selected={@analytics_environment == "local"}
-      >
-        <:right_icon :if={@analytics_environment == "local"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@analytics_environment == "local"}
+      />
+      <.menu_item
         value="ci"
         label={dgettext("dashboard_tests", "CI")}
         patch={"?#{@uri.query |> Query.put("analytics-environment", "ci") |> Query.drop("page")}"}
-        data-selected={@analytics_environment == "ci"}
-      >
-        <:right_icon :if={@analytics_environment == "ci"}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@analytics_environment == "ci"}
+      />
     </.dropdown>
     <.date_picker
       id="test-cases-date-range-picker"
@@ -62,13 +56,6 @@
       max={Date.utc_today()}
     >
       <:actions>
-        <.button
-          label={dgettext("dashboard_tests", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel", detail: %{id: "test-cases-date-range-picker"})
-          }
-        />
         <.button
           label={dgettext("dashboard_tests", "Apply")}
           phx-click={
@@ -530,41 +517,40 @@
           }
           secondary_text={dgettext("dashboard_tests", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="last_ran_at"
             label={dgettext("dashboard_tests", "Last ran at")}
             patch={sort_by_patch(@uri, "last_ran_at")}
-            data-selected={@test_cases_sort_by == "last_ran_at"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@test_cases_sort_by == "last_ran_at"}
+          />
+          <.menu_item
             value="name"
             label={dgettext("dashboard_tests", "Test Case")}
             patch={sort_by_patch(@uri, "name")}
-            data-selected={@test_cases_sort_by == "name"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@test_cases_sort_by == "name"}
+          />
+          <.menu_item
             :for={field <- Tests.duration_fields()}
             value={to_string(field)}
             label={duration_field_label(field)}
             patch={sort_by_patch(@uri, to_string(field))}
-            data-selected={@test_cases_sort_by == to_string(field)}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@test_cases_sort_by == to_string(field)}
+          />
         </.dropdown>
         <.filter_dropdown
           id="filter-dropdown"
           label={dgettext("dashboard_tests", "Filter")}
+          all_used_label={dgettext("dashboard_tests", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_tests", "Clear filters")}
+        />
       </div>
 
       <.async_section :let={ready?} results={[@test_cases_page]} chart_frame="compact">

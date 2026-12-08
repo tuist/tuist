@@ -23,9 +23,12 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/discovery"
@@ -42,6 +45,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/yaml"
 
 	infrav1 "github.com/tuist/tuist/infra/cluster-api-provider-tuist/api/v1alpha1"
 	"github.com/tuist/tuist/infra/cluster-api-provider-tuist/controllers/linux"
@@ -83,10 +87,14 @@ func main() {
 
 		apiServerURL                 string
 		nodeIdentityClusterRole      string
+		nodeIdentityRolesRaw         string
+		nodeCredentialTTL            time.Duration
 		tartKubeletBinaryPath        string
 		tartReleasesDir              string
 		tartVersion                  string
 		tailscaleBinariesPath        string
+		tailscaleReleasesDir         string
+		tailscaleVersion             string
 		nodeExporterBinaryPath       string
 		hostSensorsBinaryPath        string
 		logShipperBinaryPath         string
@@ -100,12 +108,15 @@ func main() {
 		vmCachePNName                string
 		vmCachePNCIDR                string
 		sshIngressAllowRaw           string
+		hostSSHCAPublicKey           string
 		tartKubeletHostCPU           int
 		tartKubeletHostMemory        int
 		tartKubeletMaxPods           int
 		tartKubeletGuestCapacity     int
 		runnerCacheVolumeGiB         int
 		customCacheURL               string
+		blockCacheVolumes            bool
+		sandboxPortRelay             bool
 		customCacheNamespace         string
 		customCacheSA                string
 		tartKubeletMaxUpdateAttempts int
@@ -127,7 +138,12 @@ func main() {
 		orphanReclaimClaimNamePrefix string
 		orphanReclaimZonesRaw        string
 		orphanReclaimInterval        time.Duration
+		nodeIdentitySweepInterval    time.Duration
+		nodeIdentitySweepRevoke      bool
+		linuxNodeCertificates        bool
 		ovhPoolPrepInterval          time.Duration
+		linuxRolloutMaxDraining      int
+		kataExtraEnableAnnotations   string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -153,6 +169,12 @@ func main() {
 		envOrDefault("CAPI_NODE_IDENTITY_CLUSTER_ROLE", "tart-kubelet"),
 		"Name of the chart-managed ClusterRole each per-machine ServiceAccount binds to. "+
 			"Chart's deployment template injects the rendered name.")
+	flag.StringVar(&nodeIdentityRolesRaw, "node-identity-roles", "",
+		"Comma-separated <namespace>/<role> Roles each macOS host's ServiceAccount is bound to "+
+			"(the runner namespace's ConfigMaps and cache-volume token).")
+	flag.DurationVar(&nodeCredentialTTL, "node-credential-ttl", credentials.DefaultNodeCredentialTTL,
+		"Lifetime of the token in a macOS host's kubeconfig. The host replaces it daily, so this "+
+			"is how long a host can be cut off from the API server and still rejoin on its own.")
 	flag.StringVar(&tartKubeletBinaryPath, "tartkubelet-binary-path",
 		envOrDefault("CAPI_TARTKUBELET_BINARY_PATH", "/opt/tart-kubelet/tart-kubelet-darwin-arm64"),
 		"Local path of the darwin/arm64 tart-kubelet binary baked into this image.")
@@ -174,6 +196,16 @@ func main() {
 			"install-system-daemon` — the open-source variant per Tailscale's "+
 			"own headless-server docs. Empty disables the Tailscale bootstrap "+
 			"step; kubelet then falls back to the public interface as NodeIP.")
+	flag.StringVar(&tailscaleReleasesDir, "tailscale-releases-dir",
+		envOrDefault("CAPI_TAILSCALE_RELEASES_DIR", "/opt/tailscale/releases"),
+		"Directory of the darwin/arm64 Tailscale tarballs baked into this image, one per version as "+
+			"<version>/tailscale-darwin-arm64.tar.gz. The Dockerfile's TAILSCALE_VERSION and TAILSCALE_NEXT_VERSION pin them.")
+	flag.StringVar(&tailscaleVersion, "tailscale-version",
+		envOrDefault("CAPI_TAILSCALE_VERSION", ""),
+		"Tailscale release every Mac mini runs, one of the releases in --tailscale-releases-dir. Empty runs "+
+			"--tailscale-binaries-path, the image's default. A Machine annotated tuist.dev/tailscale-version runs that "+
+			"release instead. Changing it upgrades or rolls back Tailscale in place through the host-config drift loop. "+
+			"Ignored when --tailscale-binaries-path is empty.")
 	flag.StringVar(&nodeExporterBinaryPath, "node-exporter-binary-path",
 		envOrDefault("CAPI_NODE_EXPORTER_BINARY_PATH", ""),
 		"Local path of the darwin/arm64 node_exporter binary baked into this "+
@@ -278,6 +310,12 @@ func main() {
 			"loop still converges over the tailnet fallback. The guard is skipped "+
 			"entirely when Tailscale isn't wired. Flows from the chart's "+
 			"macosFleet.sshIngressAllowCIDRs.")
+	flag.StringVar(&hostSSHCAPublicKey, "host-ssh-ca-public-key",
+		envOrDefault("CAPI_HOST_SSH_CA_PUBLIC_KEY", ""),
+		"Public half of the host SSH CA (`ssh-ed25519 …`). Set, every macOS and OVH Linux host gets "+
+			"the hidden tuist-diag user, which accepts only that CA's certificates for "+
+			"`diag@<Machine name>`, signed by tuist-ops after an Atlas approval. Empty "+
+			"removes that login. Flows from the chart's macosFleet.hostSSH.caPublicKey.")
 	flag.IntVar(&runnerCacheVolumeGiB, "runner-cache-volume-gib", 0,
 		"When > 0, bootstrap provisions a quota-bounded APFS volume of this many GiB on each Mac mini "+
 			"to hold the runner cache volumes and turns them on in tart-kubelet. "+
@@ -285,6 +323,9 @@ func main() {
 			"that keeps cache volumes from ever starving the VM image path. 0 (default) leaves the feature "+
 			"off. Flows from the chart's macosFleet.runnerCacheVolume.gib.")
 	flag.StringVar(&customCacheURL, "custom-cache-url", "", "Opt-in server URL for macOS custom cache volumes")
+	flag.BoolVar(&sandboxPortRelay, "sandbox-port-relay", false, "Turn on macOS sandbox port forwarding: tart-kubelet listens on the egress Service's sandbox-ports port. "+
+		"Needs the Tailscale egress. Changes every host's config hash, so the fleet's hosts get the new config one by one. Flows from the chart's macosFleet.sandboxPortRelay.")
+	flag.BoolVar(&blockCacheVolumes, "block-cache-volumes", false, "Serve macOS custom cache volumes as USB disks Tart hot-plugs (needs a Tart built from infra/tart-build)")
 	flag.StringVar(&customCacheNamespace, "custom-cache-namespace", "tuist-runners", "Custom cache agent namespace")
 	flag.StringVar(&customCacheSA, "custom-cache-service-account", "tuist-runner-cache-volumes", "Custom cache agent service account")
 	flag.IntVar(&tartKubeletHostCPU, "tartkubelet-host-cpu", 8, "CPU cores tart-kubelet advertises on its Node")
@@ -313,6 +354,12 @@ func main() {
 		"The rack Linux fleet whose Secrets the RackLinuxHost controller publishes installs with: <fleet>-ssh, <fleet>-boot and <fleet>-console.")
 	flag.StringVar(&rackLinuxInstallServerURL, "rack-linux-install-server-url", "",
 		"The rack boot server's HTTP address as a netbooting host reaches it. Empty, or no --rack-linux-fleet-name, publishes no installs.")
+	var rackLinuxTailscaleVersion string
+	flag.StringVar(&rackLinuxTailscaleVersion, "rack-linux-tailscale-version",
+		envOrDefault("CAPI_RACK_LINUX_TAILSCALE_VERSION", ""),
+		"Tailscale release every rack Linux node runs, such as 1.106.4, installed from pkgs.tailscale.com and held. "+
+			"A machine annotated tuist.dev/tailscale-version runs that release instead. Empty leaves each node's package as "+
+			"its install put it.")
 	var rackLinuxInternetBootServerURL string
 	flag.StringVar(&rackLinuxInternetBootServerURL, "rack-linux-internet-boot-server-url", "",
 		"The boot server preinstalled rack hosts reach over the internet before their site has one. Set, the first edge of a site is published an install once its TPM is pinned.")
@@ -347,6 +394,9 @@ func main() {
 		"The CAPI Cluster the RackLinuxHost controller makes each rack Linux host a Machine of. Empty makes none.")
 	flag.StringVar(&rackLinuxBootstrapSecretName, "rack-linux-bootstrap-secret-name", "",
 		"The Secret each rack Linux Machine names as its bootstrap data; the host joins itself, so it only has to exist.")
+	var openSSHNobleDir string
+	flag.StringVar(&openSSHNobleDir, "openssh-noble-dir", "/opt/openssh-noble",
+		"The noble OpenSSH backport the image carries (VERSION and three .deb files), installed on OVH and Vultr hosts whose Machine is annotated tuist.dev/openssh=backport.")
 	var rackNodeBinaryPath string
 	flag.StringVar(&rackNodeBinaryPath, "rack-node-binary", "/opt/rack-node/rack-node-linux-amd64",
 		"The rack-node binary (linux/amd64) the operator runs on a rack Linux host over SSH to join it.")
@@ -380,6 +430,19 @@ func main() {
 	flag.StringVar(&rackHostImageMirrorHostsRaw, "rackhost-image-mirror-hosts", "",
 		"Comma-separated RackHost names that get --rackhost-image-mirrors, or * for every rack host. Empty routes none. "+
 			"Flows from the chart's rackFleet.imageCache.routeHosts.")
+	rackHostActionsCacheStores := map[string]string{}
+	flag.Func("rackhost-actions-cache-store",
+		"<site>=<url>: the store holding the GitHub Actions cache entries of rack hosts at <site>. Each such host's tart-kubelet "+
+			"serves the Actions cache to its VMs (--actions-cache-store). Repeatable. Flows from the chart's rackFleet.actionsCacheStore "+
+			"and rackFleet.sites.<site>.actionsCacheStore.",
+		func(v string) error {
+			site, store, ok := strings.Cut(v, "=")
+			if !ok || site == "" || !strings.HasPrefix(store, "https://") {
+				return fmt.Errorf("want <site>=https://..., got %q", v)
+			}
+			rackHostActionsCacheStores[site] = store
+			return nil
+		})
 	var rackEnv string
 	flag.StringVar(&rackEnv, "rack-env", "",
 		"This operator's environment (production, canary, staging): the runtime owner every push to a rack Mac host claims, "+
@@ -495,6 +558,16 @@ func main() {
 			"unioned with the distinct zones of all live CRs. The static list keeps a "+
 			"zone covered after its last CR is deleted — the case where a strand is "+
 			"most likely and least visible.")
+	flag.DurationVar(&nodeIdentitySweepInterval, "node-identity-sweep-interval", 15*time.Minute,
+		"How often the sweep for node identities (tart-kubelet-<machine> ServiceAccounts) "+
+			"whose machine, RackHostLease and Node are all gone runs. 0 disables it.")
+	flag.BoolVar(&nodeIdentitySweepRevoke, "node-identity-sweep-revoke", false,
+		"Revoke the orphaned node identities the sweep finds. Without it the sweep "+
+			"only logs them and exports capt_orphaned_node_identities.")
+	flag.BoolVar(&linuxNodeCertificates, "linux-node-certificates", false,
+		"Join OVH and Vultr kubelets as system:node:<name> with a kubeadm bootstrap "+
+			"token and a rotated client certificate, and move joined nodes onto it, "+
+			"instead of a ServiceAccount bound to system:node (which reads every Secret).")
 	flag.DurationVar(&orphanReclaimInterval, "orphan-reclaim-interval", 15*time.Minute,
 		"How often the orphan-reclaim sweep runs. The sweep is a full Scaleway "+
 			"ListServers per zone plus a CR list, so keep it coarse.")
@@ -502,6 +575,14 @@ func main() {
 		"How often the OVH pool prep pass looks for boxes named prep-<adoptDisplayNamePrefix> "+
 			"and moves them on. Each pass reads every unclaimed box's displayName; an install "+
 			"takes 20 to 40 minutes. 0 disables it.")
+
+	flag.IntVar(&linuxRolloutMaxDraining, "linux-rollout-max-draining", linux.DefaultKataBlockRootfsMaxConverting,
+		"How many Kata runner boxes the in-place host rollouts (a kubelet config re-push, "+
+			"the devmapper rootfs conversion) may cordon and drain at once, across the cluster.")
+
+	flag.StringVar(&kataExtraEnableAnnotations, "kata-extra-enable-annotations", "",
+		"Comma-separated Kata hypervisor annotations (such as default_memory) Kata "+
+			"runner Pods may set, added to the nested-virtualization drop-in's list. Empty by default.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -560,6 +641,30 @@ func main() {
 		}
 		setupLog.Info("loaded tailscale binaries", "path", tailscaleBinariesPath, "bytes", len(tailscaleBinaries), "sha", sha256Hex(tailscaleBinaries))
 	}
+	if rackLinuxTailscaleVersion != "" && !linux.ValidTailscaleVersion(rackLinuxTailscaleVersion) {
+		setupLog.Error(fmt.Errorf("not a version"), "--rack-linux-tailscale-version is not a Tailscale release", "version", rackLinuxTailscaleVersion)
+		os.Exit(1)
+	}
+	tailscaleReleases, err := bootstrap.LoadTailscaleReleases(tailscaleReleasesDir)
+	if err != nil {
+		setupLog.Error(err, "read tailscale releases", "dir", tailscaleReleasesDir)
+		os.Exit(1)
+	}
+	for version, tarball := range tailscaleReleases {
+		setupLog.Info("loaded tailscale release", "version", version, "bytes", len(tarball), "sha", sha256Hex(tarball))
+	}
+	// The fleet's release replaces the default tarball only when the chart
+	// wired the tailnet in: a version alone must not turn Tailscale on.
+	if tailscaleVersion != "" && len(tailscaleBinaries) > 0 {
+		tarball, ok := tailscaleReleases[tailscaleVersion]
+		if !ok {
+			setupLog.Error(fmt.Errorf("no such release"), "--tailscale-version names no Tailscale release in this image",
+				"version", tailscaleVersion, "dir", tailscaleReleasesDir)
+			os.Exit(1)
+		}
+		tailscaleBinaries = tarball
+		setupLog.Info("fleet runs tailscale release", "version", tailscaleVersion, "sha", sha256Hex(tailscaleBinaries))
+	}
 	var nodeExporterBinary []byte
 	if nodeExporterBinaryPath != "" {
 		nodeExporterBinary, err = os.ReadFile(nodeExporterBinaryPath)
@@ -596,9 +701,13 @@ func main() {
 	// left empty so the hash is identical across the fleet and drift is a
 	// config change, not a host identity. The reconciler stamps it on
 	// each Machine and re-pushes the host config when it moves.
-	vncRelayPort := 0
+	vncRelayPort, sandboxPortRelayPort := 0, 0
 	if egressProxyGroup != "" && egressNamespace != "" {
 		vncRelayPort = macos.DashboardVNCRelayPort
+		// The server reaches the relay only through the egress Service.
+		if sandboxPortRelay {
+			sandboxPortRelayPort = macos.SandboxPortRelayPort
+		}
 	}
 	// One fleet config, used for both things that must agree: the hash the
 	// reconciler stamps on a Machine, and the config it pushes to the host.
@@ -632,6 +741,7 @@ func main() {
 		VMClusterDNSIP:            vmClusterDNSIP,
 		VMCachePNCIDR:             vmCachePNCIDR,
 		SSHIngressAllowCIDRs:      parseCommaList(sshIngressAllowRaw),
+		HostSSHCAPublicKey:        hostSSHCAPublicKey,
 		HostCPU:                   tartKubeletHostCPU,
 		HostMemoryMB:              tartKubeletHostMemory,
 		MaxPods:                   tartKubeletMaxPods,
@@ -639,7 +749,13 @@ func main() {
 		CustomCacheURL:            customCacheURL,
 		CustomCacheNamespace:      customCacheNamespace,
 		CustomCacheServiceAccount: customCacheSA,
+		BlockCacheVolumes:         blockCacheVolumes,
 		VNCRelayPort:              vncRelayPort,
+		SandboxPortRelayPort:      sandboxPortRelayPort,
+	}
+	if err := bootstrap.ValidateHostSSHCAPublicKey(hostSSHCAPublicKey); err != nil {
+		// Not fatal: the hosts get no certificate login, which is the safe side.
+		setupLog.Error(err, "host SSH certificate login stays off")
 	}
 	hostConfigHash := bootstrap.HostConfigHash(fleetConfig)
 	setupLog.Info("computed host config hash", "hash", hostConfigHash)
@@ -681,8 +797,14 @@ func main() {
 		// controller reads them.
 		Cache: cache.Options{
 			DefaultTransform: cache.TransformStripManagedFields(),
+			ByObject:         map[client.Object]cache.ByObject{},
 		},
 	}
+	// The node access controller and the identity code read only the Roles
+	// and RoleBindings they keep for hosts, so the cache watches only those.
+	nodeAccessObjects := cache.ByObject{Label: nodeAccessSelector()}
+	mgrOptions.Cache.ByObject[&rbacv1.Role{}] = nodeAccessObjects
+	mgrOptions.Cache.ByObject[&rbacv1.RoleBinding{}] = nodeAccessObjects
 	// When the egress reconciler is wired, scope the Services
 	// informer to the egress namespace. The cache's default is a
 	// cluster-wide LIST/WATCH on every Get'd GVK; without this
@@ -691,14 +813,25 @@ func main() {
 	// namespace can't satisfy that). The reconciler only ever
 	// touches Services there, so narrowing the cache matches both
 	// the RBAC shape and the actual access pattern.
+	//
+	// Secrets and ServiceAccounts are scoped to the operator's own namespace
+	// for the same reason: its RBAC grants them there only (a cluster-wide
+	// Secret watch reads every credential in the cluster). The kube-system
+	// bootstrap tokens are created and deleted, never read through the cache.
+	ownNamespace := map[string]cache.Config{secretsNamespace: {}}
+	mgrOptions.Cache.ByObject[&corev1.Secret{}] = cache.ByObject{Namespaces: ownNamespace}
+	mgrOptions.Cache.ByObject[&corev1.ServiceAccount{}] = cache.ByObject{Namespaces: ownNamespace}
 	if egressProxyGroup != "" && egressNamespace != "" {
-		mgrOptions.Cache.ByObject = map[client.Object]cache.ByObject{
-			&corev1.Service{}: {
-				Namespaces: map[string]cache.Config{
-					egressNamespace: {},
-				},
+		mgrOptions.Cache.ByObject[&corev1.Service{}] = cache.ByObject{
+			Namespaces: map[string]cache.Config{
+				egressNamespace: {},
 			},
 		}
+	}
+	nodeIdentityRoles, err := parseNamespacedNames(nodeIdentityRolesRaw)
+	if err != nil {
+		setupLog.Error(err, "parse --node-identity-roles")
+		os.Exit(1)
 	}
 	mgr, err := ctrl.NewManager(restConfig, mgrOptions)
 	if err != nil {
@@ -719,7 +852,17 @@ func main() {
 		Scaleway:                   scwClient,
 		Namespace:                  secretsNamespace,
 		NodeIdentityClusterRole:    nodeIdentityClusterRole,
+		NodeIdentityRoles:          nodeIdentityRoles,
+		NodeCredentialTTL:          nodeCredentialTTL,
 		TailscaleAuthKeySecretName: tailscaleAuthKeySecretName,
+	}
+
+	if err := (&macos.NodeAccessReconciler{
+		Client:      mgr.GetClient(),
+		Credentials: credsManager,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "setup NodeAccessReconciler")
+		os.Exit(1)
 	}
 
 	kubeconfigBuilder := &kubeconfig.Builder{
@@ -756,6 +899,7 @@ func main() {
 		TartKubeletBinarySHA:          binarySHA,
 		FleetConfig:                   fleetConfig,
 		TartReleases:                  tartReleases,
+		TailscaleReleases:             tailscaleReleases,
 		DefaultGuestCapacity:          tartKubeletGuestCapacity,
 		VMCachePNName:                 vmCachePNName,
 		VPC:                           vpcClient,
@@ -879,9 +1023,11 @@ func main() {
 		// target both and one operator image roll both.
 		FleetConfig:                   fleetConfig,
 		TartReleases:                  tartReleases,
+		TailscaleReleases:             tailscaleReleases,
 		VMCacheGatewayCIDRs:           parseCommaList(rackHostVMCacheGatewayCIDRsRaw),
 		ImageMirrors:                  rackHostImageMirrors,
 		ImageMirrorHosts:              parseCommaList(rackHostImageMirrorHostsRaw),
+		ActionsCacheStores:            rackHostActionsCacheStores,
 		DefaultGuestCapacity:          tartKubeletGuestCapacity,
 		TartKubeletBinarySHA:          binarySHA,
 		TartKubeletMaxUpdateAttempts:  int32(tartKubeletMaxUpdateAttempts),
@@ -897,6 +1043,7 @@ func main() {
 		Env:                           rackEnv,
 		Borrowers:                     rackBorrowers,
 		Tailnet:                       rackTailnet,
+		APIReader:                     mgr.GetAPIReader(),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "setup RackAppleSiliconMachineReconciler")
 		os.Exit(1)
@@ -920,6 +1067,7 @@ func main() {
 			Hosts:                         parseCommaList(rackLeaseHostsRaw),
 			FleetConfig:                   fleetConfig,
 			TartReleases:                  tartReleases,
+			TailscaleReleases:             tailscaleReleases,
 			VMCacheGatewayCIDRs:           parseCommaList(rackHostVMCacheGatewayCIDRsRaw),
 			ImageMirrors:                  rackHostImageMirrors,
 			DefaultGuestCapacity:          tartKubeletGuestCapacity,
@@ -955,6 +1103,18 @@ func main() {
 		rackMachines = &linux.RackMachines{ClusterName: rackLinuxClusterName, BootstrapSecret: rackLinuxBootstrapSecretName}
 	}
 	rackNodeBinary := readRackNodeBinary(rackNodeBinaryPath, rackLinuxFleetName)
+	openSSHBackport, err := linux.LoadOpenSSHBackport(openSSHNobleDir)
+	if err != nil {
+		// Not fatal: tuist.dev/openssh=backport is then ignored, and =stock still works.
+		setupLog.Error(err, "load the OpenSSH backport; hosts annotated tuist.dev/openssh=backport keep their OpenSSH", "dir", openSSHNobleDir)
+		openSSHBackport = nil
+	} else {
+		exempt := append(clusterPodSubnets(mgr.GetAPIReader()), parseCommaList(sshIngressAllowRaw)...)
+		if err := openSSHBackport.SetOpenSSHPenaltyExempt(exempt); err != nil {
+			setupLog.Error(err, "OpenSSH backport hosts get no penalty exemptions")
+		}
+		setupLog.Info("carrying an OpenSSH backport", "version", openSSHBackport.Version, "penaltyExempt", openSSHBackport.PenaltyExempt)
+	}
 	if err := (&linux.RackLinuxHostReconciler{
 		Client:             mgr.GetClient(),
 		APIReader:          mgr.GetAPIReader(),
@@ -989,6 +1149,7 @@ func main() {
 		APIServerURL:        apiServerURL,
 		KubernetesMinor:     "v1.34",
 		ControlPlaneVersion: controlPlaneVersion(restConfig),
+		TailscaleVersion:    rackLinuxTailscaleVersion,
 		EgressNamespace:     egressNamespace,
 		EgressProxyGroup:    egressProxyGroup,
 		EgressProxyTags:     egressProxyTags,
@@ -1027,6 +1188,7 @@ func main() {
 			Recorder:                 mgr.GetEventRecorderFor("ovhdedicatedmachine-controller"),
 			CredentialsManager:       credsManager,
 			Kubeconfig:               kubeconfigBuilder,
+			KubeletIdentity:          linux.KubeletIdentityMode{Certificates: linuxNodeCertificates},
 			KubernetesMinor:          "v1.34",
 			DefaultDatacenter:        "vin",
 			DefaultOS:                "ubuntu_24.04",
@@ -1034,6 +1196,12 @@ func main() {
 			PrivateNetworkNamespace:  secretsNamespace,
 			RunnerEgressConfigName:   ovhRunnerEgressConfig,
 			RunnerEgressNamespace:    secretsNamespace,
+			HostSSHCAPublicKey:       hostSSHCAPublicKey,
+			OpenSSHBackport:          openSSHBackport,
+			// Shared by the kubelet config re-push and the devmapper
+			// conversion (rolloutSlotsTaken).
+			KataBlockRootfsMaxConverting: linuxRolloutMaxDraining,
+			KataExtraEnableAnnotations:   parseCommaList(kataExtraEnableAnnotations),
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup OVHDedicatedMachineReconciler")
 			os.Exit(1)
@@ -1079,10 +1247,12 @@ func main() {
 			Recorder:                 mgr.GetEventRecorderFor("vultrmachine-controller"),
 			CredentialsManager:       credsManager,
 			Kubeconfig:               kubeconfigBuilder,
+			KubeletIdentity:          linux.KubeletIdentityMode{Certificates: linuxNodeCertificates},
 			KubernetesMinor:          "v1.34",
 			DefaultRegion:            "scl",
 			PrivateNetworkConfigName: vultrPrivateNetworkConfig,
 			PrivateNetworkNamespace:  secretsNamespace,
+			OpenSSHBackport:          openSSHBackport,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup VultrMachineReconciler")
 			os.Exit(1)
@@ -1122,6 +1292,27 @@ func main() {
 		}
 		setupLog.Info("fleet-spread controller enabled",
 			"deployment", fleetSpreadDeployment, "namespace", ns)
+	}
+
+	if nodeIdentitySweepInterval > 0 {
+		var leaseNodeName func(string) string
+		if rackLeaseFleetName != "" {
+			leaseNodeName = func(lease string) string { return rackLeaseFleetName + "-" + lease }
+		}
+		if err := mgr.Add(&shared.NodeIdentitySweep{
+			Client:        mgr.GetClient(),
+			APIReader:     mgr.GetAPIReader(),
+			Revoker:       credsManager,
+			Namespace:     secretsNamespace,
+			LeaseNodeName: leaseNodeName,
+			Interval:      nodeIdentitySweepInterval,
+			Grace:         2 * time.Hour,
+			Revoke:        nodeIdentitySweepRevoke,
+			Log:           ctrl.Log.WithName("node-identity-sweep"),
+		}); err != nil {
+			setupLog.Error(err, "setup NodeIdentitySweep")
+			os.Exit(1)
+		}
 	}
 
 	// Orphan-reclaim sweep: enabled once a pool prefix is configured
@@ -1189,6 +1380,29 @@ func parseCommaList(raw string) []string {
 		out = append(out, p)
 	}
 	return out
+}
+
+// parseNamespacedNames parses a comma-separated list of <namespace>/<name>.
+func parseNamespacedNames(raw string) ([]types.NamespacedName, error) {
+	var out []types.NamespacedName
+	for _, entry := range parseCommaList(raw) {
+		namespace, name, ok := strings.Cut(entry, "/")
+		if !ok || namespace == "" || name == "" {
+			return nil, fmt.Errorf("%q is not <namespace>/<name>", entry)
+		}
+		out = append(out, types.NamespacedName{Namespace: namespace, Name: name})
+	}
+	return out, nil
+}
+
+// nodeAccessSelector selects the Roles and RoleBindings the operator keeps
+// for macOS hosts' identities.
+func nodeAccessSelector() labels.Selector {
+	req, err := labels.NewRequirement(credentials.NodeAccessForLabel, selection.Exists, nil)
+	if err != nil {
+		panic(err)
+	}
+	return labels.NewSelector().Add(*req)
 }
 
 func sha256Hex(b []byte) string {
@@ -1272,6 +1486,27 @@ func controlPlaneVersion(cfg *rest.Config) func(context.Context) (string, error)
 // readRackNodeBinary reads the rack-node binary a rack Linux fleet joins its
 // hosts with. Without a fleet, or without the binary, it is nil, and a join
 // reports that it has none.
+// clusterPodSubnets reads the pod subnet kubeadm set the cluster up with
+// (kube-system/kubeadm-config, networking.podSubnet; comma-separated when
+// dual-stack). Nil when it cannot be read.
+func clusterPodSubnets(reader client.Reader) []string {
+	cm := &corev1.ConfigMap{}
+	if err := reader.Get(context.Background(), types.NamespacedName{Namespace: "kube-system", Name: "kubeadm-config"}, cm); err != nil {
+		setupLog.Error(err, "read the cluster's pod subnet; OpenSSH backport hosts do not exempt it from penalties")
+		return nil
+	}
+	var config struct {
+		Networking struct {
+			PodSubnet string `json:"podSubnet"`
+		} `json:"networking"`
+	}
+	if err := yaml.Unmarshal([]byte(cm.Data["ClusterConfiguration"]), &config); err != nil || config.Networking.PodSubnet == "" {
+		setupLog.Error(err, "kubeadm-config has no networking.podSubnet; OpenSSH backport hosts do not exempt it from penalties")
+		return nil
+	}
+	return parseCommaList(config.Networking.PodSubnet)
+}
+
 func readRackNodeBinary(path, fleet string) []byte {
 	if fleet == "" || path == "" {
 		return nil

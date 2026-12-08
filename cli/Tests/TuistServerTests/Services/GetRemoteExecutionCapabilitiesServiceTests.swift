@@ -3,8 +3,10 @@ import Testing
 import TuistEnvironment
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct GetRemoteExecutionCapabilitiesServiceTests {
     private let serverURL = URL(string: "https://tuist.dev")!
 

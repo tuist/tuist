@@ -21,7 +21,23 @@ defmodule Tuist.Sandboxes.Archives do
   node's snapshot compatibility and resumes warm, its memory read from the
   archive as the guest touches it, so the object stays until that node
   reports `memory_loaded`; without memory, or when no such node is
-  connected, it cold boots: files survive, processes do not.
+  connected or has room, it cold boots: files survive, processes do not.
+
+  With `Tuist.Environment.sandbox_archive_cache_after_minutes/0` set, a
+  Linux Orb paused that long is uploaded early, in the background (a lower
+  priority job on the `sandbox_archives` queue, one upload per node, paced
+  by the node), and keeps its jail: the row stays `paused` on its node with
+  `archive_cached_epoch` set to the residency epoch of the pause it was
+  uploaded from (`cached?/1`). The jail is then only a cache of the archive:
+  a resume on the node is as fast as before, and the archive becomes stale
+  (the resume clears the epoch, and the next pause bumps the residency
+  epoch past it), so `run/0` deletes it and the next pause uploads again.
+  Placement counts a cached jail as reclaimable instead of reserved
+  (`Tuist.Sandboxes.Capacity`), and disk pressure, a CI reclaim, a refused
+  resume, the archive threshold or a placement that took its room drop it
+  (`drop_cached/2`): the row becomes `archived` with no node in the time a
+  node `delete` takes, without an upload. A node that loses, errors or
+  leaves with a cached sandbox makes it `archived` too (`release_cached/1`).
 
   Any paused sandbox can also be archived on request (`request/1`, the
   dashboard's Archive button), whatever its source or pause age.
@@ -83,12 +99,15 @@ defmodule Tuist.Sandboxes.Archives do
 
   alias Tuist.Accounts.Account
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
+  alias Tuist.Kura.VolumeKeys
   alias Tuist.Repo
   alias Tuist.Runners.Sites
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.DiskSnapshot
+  alias Tuist.Sandboxes.DiskSnapshotCopy
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.MacosCapacity
@@ -107,8 +126,15 @@ defmodule Tuist.Sandboxes.Archives do
   require Logger
 
   @mib 1024 * 1024
+  # HKDF salt of archive keys, so they never equal a Kura volume passphrase
+  # derived from the same tenant key.
+  @archive_key_salt "tuist-sandbox-archive/v1"
   @gib 1024 * @mib
   @default_archive_budget_bytes 100 * @gib
+  # How long a macOS sandbox archive's image stays cached on every host
+  # (`restore_images/0`). Restores of the week to 2026-12-06 came within
+  # two days of their archive.
+  @restore_image_days 7
   @empty_sha256 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   # The archived kernel, and room for the archive's framing and an
   # incompressible worst case on top of the disk ceiling.
@@ -131,6 +157,9 @@ defmodule Tuist.Sandboxes.Archives do
   # Above the node's 30-minute archive timeout: an upload this old belongs
   # to a caller that died.
   @abandoned_after_minutes 45
+  # Cache uploads (`queue_cache_uploads/0`) wait behind every other job on
+  # the `sandbox_archives` queue, such as disk snapshot archives.
+  @cache_priority 3
   # A restore not settled by then belongs to a caller that died.
   @stuck_restore_minutes 15
   # How long a CI reclaim must last before its node's paused sandboxes move.
@@ -209,8 +238,12 @@ defmodule Tuist.Sandboxes.Archives do
         :ok
 
       hours ->
-        for node <- pressure_nodes(), do: make_node_room([node.name], disk_pressure: true)
+        for {node, excess} <- pressure_nodes(),
+            do: make_node_room([node.name], disk_pressure: true, bytes: excess)
+
+        drop_expired_caches(hours)
         hours |> candidates() |> Enum.each(&archive/1)
+        queue_cache_uploads()
         queue_disk_snapshot_archives()
     end
   end
@@ -219,8 +252,10 @@ defmodule Tuist.Sandboxes.Archives do
   Makes room on nodes whose disk refused a new sandbox, any account's:
   drops a copy of a disk snapshot made for another node's sake
   (`DiskSnapshots.drop_copy/2`; the proactive `disk_pressure` sweep only
-  drops a copy unused for an hour), else queues the archive of the least
-  recently paused idle Orb on them. Answers whether room is on its way,
+  drops a copy unused for an hour), else drops the jails of cached
+  sandboxes there, least recently paused first, until `bytes:` (default one
+  jail's worth) are freed (`drop_cached/2`), else queues the archive of the
+  least recently paused idle Orb on them. Answers whether room is on its way,
   which is also the case while an archive is uploading from one of them.
   Answers false when archiving is off or they hold no Orb to archive. With
   `disk_pressure: true`, the worker rechecks the high-water mark before
@@ -239,7 +274,7 @@ defmodule Tuist.Sandboxes.Archives do
       !Environment.sandbox_archive_after_hours() or node_names == [] ->
         false
 
-      uploading_on?(node_names) ->
+      freeing_on?(node_names, Keyword.get(opts, :bytes, 1)) ->
         true
 
       Repo.exists?(on_nodes(archivable(), node_names)) ->
@@ -251,6 +286,30 @@ defmodule Tuist.Sandboxes.Archives do
       true ->
         false
     end
+  end
+
+  # Room already on its way: cached jails dropped now, or an upload running.
+  defp freeing_on?(node_names, bytes), do: drop_cached(node_names, bytes) > 0 or uploading_on?(node_names)
+
+  @doc """
+  Whether a Linux node is about to free disk: an Orb archive uploads from
+  it, or an archive of the oldest paused Orb on some nodes is due
+  (`make_node_room/2`) and not yet uploading. A CI move-off scheduled for
+  later (`move_off_node/1`) does not count: most never run. A Linux restore
+  every node refused waits for it (`Tuist.Sandboxes`).
+  """
+  def freeing_room? do
+    worker = Oban.Worker.to_string(ArchiveSandboxesWorker)
+
+    Repo.exists?(
+      from s in Sandbox,
+        where: s.platform == :linux and not is_nil(s.node_name) and not is_nil(s.archive_upload_id)
+    ) or
+      Repo.exists?(
+        from j in Oban.Job,
+          where: j.worker == ^worker and j.state in ["available", "executing"],
+          where: not is_nil(fragment("?->>'node_names'", j.args))
+      )
   end
 
   @doc """
@@ -267,8 +326,11 @@ defmodule Tuist.Sandboxes.Archives do
   the archive tier is.
   """
   def move_off_node(node_name) when is_binary(node_name) do
-    if Environment.sandbox_archive_after_hours() && not uploading_on?([node_name]) &&
-         Repo.exists?(on_nodes(archivable(idle_paused()), [node_name])) do
+    # A cached jail is dropped without an upload, so an upload in flight
+    # does not hold it back.
+    if Environment.sandbox_archive_after_hours() &&
+         (Repo.exists?(on_nodes(cached_paused(idle_paused()), [node_name])) or
+            (not uploading_on?([node_name]) and Repo.exists?(on_nodes(archivable(idle_paused()), [node_name])))) do
       {:ok, _job} =
         %{node_names: [node_name], ci: true}
         |> ArchiveSandboxesWorker.new(schedule_in: @ci_archive_delay_seconds)
@@ -299,7 +361,9 @@ defmodule Tuist.Sandboxes.Archives do
   listed.
   """
   def node_drain(node_name, opts \\ []) when is_binary(node_name) do
-    reclaiming = Capacity.ci_reclaim?(node_name)
+    # A macOS host's denied grant (a CI reservation, or the encryption
+    # rollout's maintenance) is its reclaim.
+    reclaiming = ci_taking?(node_name)
     if reclaiming, do: move_off_node(node_name)
 
     sandboxes =
@@ -337,6 +401,70 @@ defmodule Tuist.Sandboxes.Archives do
     }
   end
 
+  @doc """
+  The runners controller's check before it encrypts a node's
+  `/data/sandboxes` (`infra/runners-controller`, the sandbox encryption
+  rollout). Stricter than `node_drain/2`: the volume is created on an empty
+  directory, so anything still on the node that is not disposable is lost.
+
+  Moves the node's sandboxes like `node_drain/2` (only while its grant asks
+  for a reclaim) and, while it does, gives up disposable disk on the node: a
+  snapshot copy, then an archived snapshot's node copy, one of each per call.
+
+  `empty` is true only when no agent sandbox row in any live or errored state
+  names the node (errored rows block: their jail cannot be archived, and a
+  person decides), no disk snapshot or copy is placed there, and the node is
+  connected and reports no sandbox and no snapshot bytes. `blocking` lists what
+  holds it. `connected` and `template_ready` let the controller check a node
+  it just encrypted.
+  """
+  def encryption_drain(node_name) when is_binary(node_name) do
+    drain = node_drain(node_name)
+
+    if drain.reclaiming do
+      DiskSnapshots.drop_copy([node_name])
+      DiskSnapshots.drop_archived_node_copy([node_name])
+    end
+
+    snapshots = Repo.aggregate(from(s in DiskSnapshot, where: s.node_name == ^node_name), :count)
+
+    copies =
+      Repo.aggregate(from(c in DiskSnapshotCopy, where: c.node_name == ^node_name), :count)
+
+    {connected, reported, snapshot_bytes, template_ready} =
+      case Nodes.lookup(node_name) do
+        {:ok, _pid, info} ->
+          {true, length(Map.get(info, :sandboxes, [])), get_in(info, [:disk, :snapshots_bytes]) || 0,
+           Enum.any?(Map.get(info, :templates, []), & &1.ready)}
+
+        {:error, _reason} ->
+          {false, 0, 0, false}
+      end
+
+    blocking =
+      if(connected, do: [], else: ["node not connected"]) ++
+        Enum.map(drain.sandboxes, &"sandbox #{&1.id} #{&1.state}") ++
+        Enum.flat_map(
+          [
+            {snapshots, "#{snapshots} disk snapshots"},
+            {copies, "#{copies} disk snapshot copies"},
+            {reported, "node reports #{reported} sandboxes"},
+            {snapshot_bytes, "node reports #{snapshot_bytes} snapshot bytes"}
+          ],
+          fn {count, reason} -> if count > 0, do: [reason], else: [] end
+        )
+
+    %{
+      node: node_name,
+      reclaiming: drain.reclaiming,
+      archive_tier: drain.archive_tier,
+      connected: connected,
+      template_ready: template_ready,
+      blocking: blocking,
+      empty: blocking == []
+    }
+  end
+
   defp pause_turn(id, node_name) do
     with %Sandbox{} = sandbox <- Sandboxes.get_sandbox_by_id(id),
          {:error, reason} <- Sandboxes.pause_turn(sandbox) do
@@ -356,7 +484,7 @@ defmodule Tuist.Sandboxes.Archives do
   """
   def move_off(%Sandbox{id: id}) do
     if Environment.sandbox_archive_after_hours() &&
-         Repo.exists?(where(archivable(idle_paused()), [s], s.id == ^id)) do
+         Repo.exists?(where(movable(idle_paused()), [s], s.id == ^id)) do
       {:ok, _job} = %{sandbox_id: id} |> ArchiveSandboxesWorker.new() |> Oban.insert()
     end
 
@@ -365,36 +493,41 @@ defmodule Tuist.Sandboxes.Archives do
 
   @doc """
   Archives the least recently paused idle Orb on the nodes, queued by
-  `make_node_room/1`. With
+  `make_node_room/1`, or drops the least recently paused cached sandbox's
+  jail there instead when there is one (`drop_cached/2`). With
   `disk_pressure: true`, only nodes still above the high-water mark qualify.
   With `ci: true` (`move_off_node/1`), any paused sandbox on the nodes CI
-  still reclaims.
+  still reclaims, after every cached jail there is dropped.
   """
   def archive_oldest_on(node_names, opts \\ []) when is_list(node_names) do
     # Recheck a queued pressure job: a delete or another archive may have
     # freed room since the sweep. On-demand jobs still make room unconditionally.
-    node_names =
-      cond do
-        opts[:disk_pressure] && Environment.sandbox_archive_after_hours() ->
-          for node <- pressure_nodes(), node.name in node_names, do: node.name
-
-        opts[:disk_pressure] ->
-          []
-
-        # A reservation released meanwhile leaves the sandboxes resumable where they are.
-        opts[:ci] ->
-          Enum.filter(node_names, &ci_taking?/1)
-
-        true ->
-          node_names
-      end
-
+    node_names = still_short(node_names, opts)
     base = if opts[:ci], do: idle_paused(), else: idle_paused_sessions()
+    # CI takes the whole node, so none of its cached jails can resume there.
+    dropped = drop_cached(node_names, if(opts[:ci], do: :all, else: 1))
 
-    if uploading_on?(node_names) do
-      {:ok, :skipped}
-    else
-      base |> archivable() |> on_nodes(node_names) |> archive_first(opts[:ci] == true)
+    cond do
+      dropped > 0 and not opts[:ci] -> {:ok, :dropped}
+      uploading_on?(node_names) -> {:ok, :skipped}
+      true -> base |> archivable() |> on_nodes(node_names) |> archive_first(opts[:ci] == true)
+    end
+  end
+
+  defp still_short(node_names, opts) do
+    cond do
+      opts[:disk_pressure] && Environment.sandbox_archive_after_hours() ->
+        for {node, _excess} <- pressure_nodes(), node.name in node_names, do: node.name
+
+      opts[:disk_pressure] ->
+        []
+
+      # A reservation released meanwhile leaves the sandboxes resumable where they are.
+      opts[:ci] ->
+        Enum.filter(node_names, &ci_taking?/1)
+
+      true ->
+        node_names
     end
   end
 
@@ -402,6 +535,9 @@ defmodule Tuist.Sandboxes.Archives do
   # host whose grant CI's host reservation revoked.
   defp ci_taking?(node_name), do: Capacity.ci_reclaim?(node_name) or MacosCapacity.ci_reserved?(node_name)
 
+  # The Linux nodes above the high-water mark, each with how far above it.
+  # Cached jails count here, though placement counts them as free: they
+  # still take the node's disk, and they are what the sweep drops first.
   defp pressure_nodes do
     case Environment.sandbox_archive_disk_high_water_percent() do
       nil ->
@@ -409,13 +545,12 @@ defmodule Tuist.Sandboxes.Archives do
 
       percent ->
         # macOS hosts budget their disk themselves (`MacosCapacity`).
-        Enum.filter(Nodes.connected_nodes(), fn node ->
-          case node[:platform] != "darwin" && Capacity.disk_budget_bytes(node) do
-            false -> false
-            :unbounded -> false
-            budget -> Capacity.reserved_disk_bytes(node) * 100 > budget * percent
-          end
-        end)
+        for node <- Nodes.connected_nodes(),
+            budget = node[:platform] != "darwin" && Capacity.disk_budget_bytes(node),
+            is_integer(budget),
+            excess = Capacity.reserved_disk_bytes(node) + Capacity.cached_disk_bytes(node) - div(budget * percent, 100),
+            excess > 0,
+            do: {node, excess}
     end
   end
 
@@ -451,14 +586,49 @@ defmodule Tuist.Sandboxes.Archives do
     Repo.exists?(from s in Sandbox, where: s.node_name in ^node_names and not is_nil(s.archive_upload_id))
   end
 
-  defp archivable(base \\ idle_paused_sessions()) do
+  defp archivable(base \\ idle_paused_sessions()), do: where(base, ^uploadable())
+
+  # Rows a move off their node takes: a cached one is dropped, any other uploaded.
+  defp movable(base), do: where(base, ^dynamic([s], ^cached_condition() or ^uploadable()))
+
+  defp cached_paused(base), do: where(base, ^cached_condition())
+
+  defp uploadable do
     retry_before = DateTime.add(now(), -@retry_after_minutes, :minute)
 
-    from s in base,
-      where:
-        is_nil(s.archived_at) and is_nil(s.archive_upload_id) and
-          (is_nil(s.archive_attempted_at) or s.archive_attempted_at < ^retry_before or
-             s.archive_attempted_at < s.paused_at)
+    dynamic(
+      [s],
+      is_nil(s.archived_at) and is_nil(s.archive_upload_id) and
+        (is_nil(s.archive_attempted_at) or s.archive_attempted_at < ^retry_before or
+           s.archive_attempted_at < s.paused_at)
+    )
+  end
+
+  @doc """
+  Whether a paused sandbox's jail is only a cache of its archive: the
+  archive was uploaded from this very pause (`archive_cached_epoch` is the
+  residency epoch, which every pause bumps) and the jail stayed on its
+  node. Dropping the jail then loses nothing (`drop_cached/2`).
+  """
+  def cached?(%Sandbox{
+        state: :paused,
+        node_name: node_name,
+        archived_at: %DateTime{},
+        archive_cached_epoch: epoch,
+        residency_epoch: epoch
+      })
+      when is_binary(node_name) and is_integer(epoch), do: true
+
+  def cached?(_sandbox), do: false
+
+  @doc "`cached?/1` as a query condition on a sandbox binding."
+  def cached_condition do
+    # Never NULL, so a negation of it keeps every uncached row.
+    dynamic(
+      [s],
+      s.state == :paused and not is_nil(s.node_name) and not is_nil(s.archived_at) and
+        not is_nil(s.archive_cached_epoch) and s.archive_cached_epoch == s.residency_epoch
+    )
   end
 
   # Orbs, Claude Code sessions' and legacy Tuist threads' sandboxes.
@@ -469,12 +639,16 @@ defmodule Tuist.Sandboxes.Archives do
   defp idle_paused_sessions do
     claude_code = from(e in AgentEnvironment, where: e.kind == :claude_code, select: e.id)
     threads = from(e in ProviderEnvironment, where: like(e.external_key, "threads/%"), select: e.id)
+    # A repository snapshot's builder (its row shares the build's ID) pauses
+    # once its script ends and then waits on its node for room to save the
+    # snapshot; archiving it fails the build (`ClaudeCodeSnapshots`).
+    builders = from(d in DiskSnapshot, where: d.state == :building, select: d.id)
 
     where(
       idle_paused(),
       [s],
-      s.platform == :darwin or not is_nil(s.amp_orb_id) or s.agent_environment_id in subquery(claude_code) or
-        s.provider_environment_id in subquery(threads)
+      (s.platform == :darwin or not is_nil(s.amp_orb_id) or s.agent_environment_id in subquery(claude_code) or
+         s.provider_environment_id in subquery(threads)) and s.id not in subquery(builders)
     )
   end
 
@@ -499,10 +673,171 @@ defmodule Tuist.Sandboxes.Archives do
     |> Repo.all()
   end
 
+  # Queues the background upload of the least recently paused Linux Orb
+  # paused longer than the cache threshold on each node that is not already
+  # uploading, loading a warm restore (which shares the node's bandwidth to
+  # the store) or taken by CI (which moves its sandboxes off at full speed).
+  defp queue_cache_uploads do
+    with minutes when is_integer(minutes) <- Environment.sandbox_archive_cache_after_minutes() do
+      paused_before = DateTime.add(now(), -minutes, :minute)
+      busy = MapSet.new(restoring_nodes() ++ uploading_nodes())
+
+      archivable()
+      |> where([s], s.platform == :linux and s.paused_at < ^paused_before)
+      |> order_by([s], asc: s.paused_at, asc: s.id)
+      |> Repo.all()
+      |> Enum.uniq_by(& &1.node_name)
+      |> Enum.reject(&(MapSet.member?(busy, &1.node_name) or Capacity.ci_reclaim?(&1.node_name)))
+      |> Enum.take(@per_run)
+      |> Enum.each(&queue_cache_upload/1)
+    end
+
+    :ok
+  end
+
+  defp queue_cache_upload(%Sandbox{id: id}) do
+    {:ok, _job} =
+      %{sandbox_id: id, cache: true}
+      |> ArchiveSandboxesWorker.new(queue: :sandbox_archives, priority: @cache_priority)
+      |> Oban.insert()
+  end
+
+  defp uploading_nodes do
+    Repo.all(from s in Sandbox, where: not is_nil(s.node_name) and not is_nil(s.archive_upload_id), select: s.node_name)
+  end
+
+  # A cached jail is kept for as long as an uncached paused Orb would have
+  # stayed on its node, so a long pause gives its disk back as before.
+  defp drop_expired_caches(hours) do
+    paused_before = DateTime.add(now(), -hours, :hour)
+
+    idle_paused()
+    |> cached_paused()
+    |> where([s], s.paused_at < ^paused_before)
+    |> order_by([s], asc: s.paused_at)
+    |> limit(@per_run)
+    |> Repo.all()
+    |> Enum.each(&drop_cached_sandbox/1)
+  end
+
+  @doc """
+  Drops the jails of cached sandboxes (`cached?/1`) on the nodes, least
+  recently paused first, until they held `bytes` (each counted as
+  `Capacity.cached_jail_bytes/2` does), or all of them with `:all`. Each row
+  becomes `archived` with no node, and its node deletes the jail; a
+  sandbox whose lock is held, such as one resuming, is passed over. Answers
+  how many it dropped.
+  """
+  def drop_cached(node_names, bytes) when is_list(node_names) and (is_integer(bytes) or bytes == :all) do
+    nodes = Map.new(node_names, &{&1, node_info(&1)})
+
+    idle_paused()
+    |> cached_paused()
+    |> on_nodes(node_names)
+    |> order_by([s], asc: s.paused_at, asc: s.id)
+    |> Repo.all()
+    |> Enum.reduce_while({0, 0}, fn sandbox, {dropped, freed} ->
+      if bytes != :all and freed >= bytes do
+        {:halt, {dropped, freed}}
+      else
+        case drop_cached_sandbox(sandbox) do
+          {:ok, %Sandbox{}} ->
+            {:cont, {dropped + 1, freed + Capacity.cached_jail_bytes(nodes[sandbox.node_name], sandbox)}}
+
+          _not_dropped ->
+            {:cont, {dropped, freed}}
+        end
+      end
+    end)
+    |> elem(0)
+  end
+
+  defp node_info(node_name) do
+    case Nodes.lookup(node_name) do
+      {:ok, _pid, info} -> Map.put(info, :name, node_name)
+      {:error, _reason} -> %{name: node_name}
+    end
+  end
+
+  defp drop_cached_sandbox(%Sandbox{id: id}) do
+    case Sandboxes.with_sandbox_lock(id, fn -> drop_cached_locked(id) end, wait: false) do
+      {:error, :locked} -> {:ok, :skipped}
+      result -> result
+    end
+  end
+
+  defp drop_cached_locked(id) do
+    with %Sandbox{} = sandbox <- Sandboxes.get_sandbox_by_id(id),
+         true <- cached?(sandbox),
+         1 <- uncache(sandbox) do
+      archived = Sandboxes.get_sandbox_by_id(id)
+      Events.record(archived, "archived")
+
+      Logger.info("sandboxes: dropped a cached sandbox's jail from its node",
+        sandbox_id: id,
+        node: sandbox.node_name,
+        archive_bytes: sandbox.archive_bytes
+      )
+
+      delete_from_node(sandbox)
+      {:ok, archived}
+    else
+      _ -> {:ok, :skipped}
+    end
+  end
+
+  @doc """
+  Makes a cached sandbox (`cached?/1`) whose node lost its jail, reported it
+  errored, or left the cluster `archived` with no node: its archive holds
+  everything the jail did, so its next spawn restores it like any archived
+  sandbox. Runs from a node's socket, which never waits on a sandbox lock,
+  so it only applies while the row is still cached on that node. Answers
+  how many rows it changed.
+  """
+  def release_cached(%Sandbox{} = sandbox) do
+    case uncache(sandbox) do
+      1 ->
+        Events.record(%{sandbox | state: :archived, node_name: nil}, "archived")
+        Logger.info("sandboxes: archived a cached sandbox its node no longer holds", sandbox_id: sandbox.id)
+        1
+
+      count ->
+        count
+    end
+  end
+
+  # The jail is a copy of the archive, which a later warm restore reads
+  # again until its node reports the memory loaded (`memory_loading_attrs/1`).
+  defp uncache(%Sandbox{id: id, node_name: node_name}) when is_binary(node_name) do
+    {count, _} =
+      Repo.update_all(
+        from(s in Sandbox,
+          where: s.id == ^id and s.node_name == ^node_name,
+          where: ^cached_condition(),
+          update: [
+            set: [
+              state: :archived,
+              node_name: nil,
+              residency_work_id: nil,
+              archive_cached_epoch: nil,
+              archive_memory: fragment("? - 'loaded'", s.archive_memory),
+              updated_at: ^now()
+            ]
+          ]
+        ),
+        []
+      )
+
+    count
+  end
+
+  defp uncache(_sandbox), do: 0
+
   @doc """
   Whether `request/1` can archive the sandbox now: it is paused on a node
-  and neither archived nor uploading. The same conditions `archive/1`
-  starts an upload under.
+  and neither archived nor uploading, or it is cached (`cached?/1`) and
+  its jail is dropped instead. The same conditions `archive/1` starts an
+  upload under.
   """
   def archivable?(%Sandbox{
         platform: :linux,
@@ -527,6 +862,7 @@ defmodule Tuist.Sandboxes.Archives do
       })
       when is_binary(node_name), do: true
 
+  def archivable?(%Sandbox{residency_work_id: nil} = sandbox), do: cached?(sandbox)
   def archivable?(%Sandbox{}), do: false
 
   @doc """
@@ -551,10 +887,15 @@ defmodule Tuist.Sandboxes.Archives do
   unsuited), or `{:error, reason}` when the upload failed; it stays paused
   on its node either way.
   """
-  def archive(%Sandbox{id: id}) do
+  def archive(%Sandbox{id: id}, opts \\ []) do
+    cache = Keyword.get(opts, :cache, false)
+
     result =
       with_upload_lock(id, fn ->
-        case Sandboxes.with_sandbox_lock(id, fn -> start(id) end, wait: false) do
+        case Sandboxes.with_sandbox_lock(id, fn -> start(id, cache) end, wait: false) do
+          {:ok, %Sandbox{}} = dropped ->
+            dropped
+
           {:ok, %{} = upload} ->
             case upload |> transfer() |> finish(upload) do
               {:error, :locked} = error ->
@@ -584,7 +925,27 @@ defmodule Tuist.Sandboxes.Archives do
     :global.trans({{__MODULE__, :upload, id}, self()}, fun, [node() | Node.list()], 0)
   end
 
-  defp start(id) do
+  # A cached sandbox is moved off by dropping its jail: its archive is
+  # current. A cache upload runs only on a Linux node with no other upload,
+  # so one node's bandwidth to the store serves one background upload.
+  defp start(id, cache) do
+    case Sandboxes.get_sandbox_by_id(id) do
+      %Sandbox{} = sandbox ->
+        cond do
+          cached?(sandbox) and not cache -> drop_cached_locked(id)
+          cache and not cache_uploadable?(sandbox) -> {:ok, :skipped}
+          true -> start_sandbox_upload(sandbox, cache)
+        end
+
+      nil ->
+        {:ok, :skipped}
+    end
+  end
+
+  defp cache_uploadable?(sandbox),
+    do: not cached?(sandbox) and sandbox.platform == :linux and not uploading_on?([sandbox.node_name])
+
+  defp start_sandbox_upload(sandbox, cache) do
     with %Sandbox{
            state: :paused,
            node_name: node_name,
@@ -592,8 +953,8 @@ defmodule Tuist.Sandboxes.Archives do
            residency_work_id: nil,
            archived_at: nil,
            archive_upload_id: nil
-         } = sandbox
-         when is_binary(node_name) <- Sandboxes.get_sandbox_by_id(id),
+         }
+         when is_binary(node_name) <- sandbox,
          %Account{} = account <- Repo.get(Account, sandbox.account_id),
          {:ok, node} <- connected_node(node_name),
          :ok <- archiving_host(sandbox, node) do
@@ -601,6 +962,9 @@ defmodule Tuist.Sandboxes.Archives do
 
       case start_upload(account, node, sandbox, key) do
         {:ok, upload} ->
+          upload = with_seal(upload, account, node)
+          recover_args = %{sandbox_id: sandbox.id, upload_id: upload.upload_id}
+          recover_args = if cache, do: Map.put(recover_args, :cache, true), else: recover_args
           # Publish ownership and its recovery job together. No connection is
           # checked out while the node transfers or object readability is polled.
           {:ok, _} =
@@ -614,12 +978,12 @@ defmodule Tuist.Sandboxes.Archives do
               })
               |> Repo.update!()
 
-              %{sandbox_id: id, upload_id: upload.upload_id}
+              recover_args
               |> RecoverArchiveUploadWorker.new(schedule_in: @retry_after_minutes * 60)
               |> Oban.insert!()
             end)
 
-          {:ok, Map.put(upload, :sandbox, sandbox)}
+          {:ok, Map.merge(upload, %{sandbox: sandbox, cache: cache})}
 
         {:error, reason} ->
           mark_attempted(Sandbox, sandbox.id)
@@ -676,8 +1040,8 @@ defmodule Tuist.Sandboxes.Archives do
 
   defp memory_allowance(%Sandbox{platform: :darwin}), do: 0
 
-  defp memory_allowance(%Sandbox{memory_mb: memory_mb}) when is_integer(memory_mb),
-    do: memory_mb * @mib + @memory_state_allowance_bytes
+  defp memory_allowance(%Sandbox{memory_mb: memory_mb} = sandbox) when is_integer(memory_mb),
+    do: Sandbox.boot_memory_mb(sandbox) * @mib + @memory_state_allowance_bytes
 
   defp memory_allowance(_subject), do: 0
 
@@ -695,12 +1059,16 @@ defmodule Tuist.Sandboxes.Archives do
   # A macOS host archives the VM's disk delta alone: its checkpoint is
   # encrypted for that Mac, so a moved session cold boots.
   defp transfer(%{sandbox: sandbox} = upload) do
-    args = %{sandbox_id: sandbox.id, part_size: upload.part_size, part_urls: upload.urls}
+    args = put_seal(%{sandbox_id: sandbox.id, part_size: upload.part_size, part_urls: upload.urls}, upload)
 
     args =
       if sandbox.platform == :darwin,
         do: Map.put(args, :node_uid, sandbox.node_uid),
         else: Map.merge(args, %{memory: true, lazy_disks: lazy_disks_node?(sandbox.node_name)})
+
+    # A cache upload frees nothing by itself: the node paces it so it never
+    # crowds out a warm restore's or a forced archive's transfer.
+    args = if upload.cache, do: Map.put(args, :background, true), else: args
 
     Nodes.call(sandbox.node_name, "archive", args, timeout: @archive_timeout)
   end
@@ -711,7 +1079,7 @@ defmodule Tuist.Sandboxes.Archives do
 
   defp finish({:ok, %{"parts" => [_ | _] = parts, "bytes" => bytes, "sha256" => sha256} = data}, upload)
        when is_integer(bytes) and is_binary(sha256) do
-    %{sandbox: sandbox, actor: actor, key: key, upload_id: upload_id} = upload
+    %{sandbox: sandbox, actor: actor, key: key, upload_id: upload_id, cache: cache} = upload
     parts = for %{"part_number" => number, "etag" => etag} <- parts, do: {number, etag}
 
     Sandboxes.with_sandbox_lock(sandbox.id, fn ->
@@ -719,6 +1087,9 @@ defmodule Tuist.Sandboxes.Archives do
 
       if unchanged?(fresh, sandbox, upload_id) do
         case complete(key, upload_id, parts, actor) do
+          :ok when cache ->
+            cache(fresh, data, upload)
+
           :ok ->
             {:ok, archived} =
               fresh
@@ -731,6 +1102,7 @@ defmodule Tuist.Sandboxes.Archives do
                 archive_bytes: bytes,
                 archive_sha256: sha256,
                 archive_memory: archive_memory(data, fresh.node_name),
+                archive_seal: archive_seal(data, upload),
                 archived_at: now()
               })
               |> Repo.update()
@@ -827,11 +1199,51 @@ defmodule Tuist.Sandboxes.Archives do
   defp archive_memory(%{"tail_offset" => offset, "tail_sha256" => sha256, "compat" => compat} = data, node)
        when is_integer(offset) and offset > 0 and is_binary(sha256) and is_binary(compat) do
     memory = %{"tail_offset" => offset, "tail_sha256" => sha256, "compat" => compat, "node" => node}
+    # What a warm restore installs before its balloon holds the guest again
+    # (`Capacity.charge_bytes/1`).
+    memory = if is_integer(data["memory_bytes"]), do: Map.put(memory, "memory_bytes", data["memory_bytes"]), else: memory
     memory = if data["lazy_disks"] == true, do: Map.put(memory, "lazy_disks", true), else: memory
     if data["disks_synced"] == false, do: Map.put(memory, "warm_only", true), else: memory
   end
 
   defp archive_memory(_data, _node), do: nil
+
+  # A cache upload keeps the sandbox paused on its node. Its archive is
+  # complete on the node (`loaded`), so `loading_disks?/1` never mistakes
+  # the archive of a sandbox resumed since for the only copy of its disks;
+  # `uncache/1` drops the mark again when the jail goes.
+  defp cache(fresh, %{"bytes" => bytes, "sha256" => sha256} = data, upload) do
+    memory =
+      case archive_memory(data, fresh.node_name) do
+        nil -> nil
+        memory -> Map.put(memory, "loaded", true)
+      end
+
+    {:ok, cached} =
+      fresh
+      |> Sandbox.update_changeset(%{
+        archive_upload_id: nil,
+        archive_attempted_at: nil,
+        archive_bytes: bytes,
+        archive_sha256: sha256,
+        archive_memory: memory,
+        archive_seal: archive_seal(data, upload),
+        archived_at: now(),
+        archive_cached_epoch: fresh.residency_epoch
+      })
+      |> Repo.update()
+
+    Logger.info("sandboxes: sandbox archive uploaded, its jail kept as a cache",
+      sandbox_id: fresh.id,
+      node: fresh.node_name,
+      archive_bytes: bytes,
+      stored_bytes: data["stored_bytes"],
+      memory_bytes: data["memory_bytes"],
+      duration_ms: data["duration_ms"]
+    )
+
+    {:ok, cached}
+  end
 
   defp unchanged?(%Sandbox{} = fresh, sandbox, upload_id) do
     fresh.state == :paused and fresh.node_name == sandbox.node_name and fresh.paused_at == sandbox.paused_at and
@@ -982,7 +1394,7 @@ defmodule Tuist.Sandboxes.Archives do
 
       case start_upload(account, node, snapshot, key) do
         {:ok, upload} ->
-          upload = Map.put(upload, :snapshot, snapshot)
+          upload = upload |> with_seal(account, node) |> Map.put(:snapshot, snapshot)
           if claim(upload), do: upload |> transfer_disks() |> finish_disks(upload), else: skip(upload)
 
         {:error, reason} ->
@@ -1016,11 +1428,10 @@ defmodule Tuist.Sandboxes.Archives do
     Nodes.call(
       snapshot.node_name,
       "archive_disks",
-      Nodes.command_args(snapshot.node_name, %{
-        snapshot_id: snapshot.id,
-        part_size: upload.part_size,
-        part_urls: upload.urls
-      }),
+      Nodes.command_args(
+        snapshot.node_name,
+        put_seal(%{snapshot_id: snapshot.id, part_size: upload.part_size, part_urls: upload.urls}, upload)
+      ),
       timeout: @archive_timeout
     )
   end
@@ -1040,6 +1451,7 @@ defmodule Tuist.Sandboxes.Archives do
                archive_upload_id: nil,
                archive_bytes: bytes,
                archive_sha256: sha256,
+               archive_seal: archive_seal(data, upload),
                archived_at: now,
                updated_at: now
              ]
@@ -1107,6 +1519,24 @@ defmodule Tuist.Sandboxes.Archives do
   def delete_disk_snapshot_archive(%DiskSnapshot{} = snapshot), do: delete_object(snapshot)
 
   @doc """
+  Deletes a completed disk snapshot archive once the URLs restores and
+  copies already signed for it have expired. The job deletes the object
+  only after the caller deletes the row.
+  """
+  def delete_disk_snapshot_archive_later(%DiskSnapshot{archive_key: nil}), do: :ok
+
+  def delete_disk_snapshot_archive_later(%DiskSnapshot{} = snapshot) do
+    case Repo.get(Account, snapshot.account_id) do
+      %Account{} = account ->
+        queue_copy_cleanup(snapshot, snapshot.archive_key, snapshot.archive_store, account)
+        :ok
+
+      nil ->
+        delete_object(snapshot)
+    end
+  end
+
+  @doc """
   What a node needs to restore the archive of an archived sandbox or of an
   archived disk snapshot: a presigned GET URL and the size and checksum it
   was uploaded with.
@@ -1126,17 +1556,21 @@ defmodule Tuist.Sandboxes.Archives do
 
   defp download_source(%{archive_key: key, archive_bytes: bytes, archive_sha256: sha256} = subject)
        when is_binary(key) and is_integer(bytes) and is_binary(sha256) do
-    with {:ok, actor} <- actor(subject) do
+    with {:ok, actor} <- actor(subject),
+         {:ok, seal} <- restore_seal(subject) do
       url = Storage.generate_download_url(key, actor, expires_in: @url_ttl_seconds)
 
-      case Map.get(subject, :archive_memory) do
-        %{"tail_offset" => offset, "tail_sha256" => tail_sha256} = memory ->
-          source = %{url: url, bytes: bytes, sha256: sha256, tail_offset: offset, tail_sha256: tail_sha256}
-          {:ok, if(memory["lazy_disks"], do: Map.put(source, :lazy_disks, true), else: source)}
+      source =
+        case Map.get(subject, :archive_memory) do
+          %{"tail_offset" => offset, "tail_sha256" => tail_sha256} = memory ->
+            source = %{url: url, bytes: bytes, sha256: sha256, tail_offset: offset, tail_sha256: tail_sha256}
+            if memory["lazy_disks"], do: Map.put(source, :lazy_disks, true), else: source
 
-        _ ->
-          {:ok, %{url: url, bytes: bytes, sha256: sha256}}
-      end
+          _ ->
+            %{url: url, bytes: bytes, sha256: sha256}
+        end
+
+      {:ok, if(seal, do: Map.put(source, :seal, seal), else: source)}
     end
   end
 
@@ -1228,7 +1662,7 @@ defmodule Tuist.Sandboxes.Archives do
   """
   def delete_restored(%Sandbox{state: state, archived_at: %DateTime{}} = sandbox)
       when state in [:running, :paused, :resuming] do
-    if loading_memory?(sandbox), do: :ok, else: delete_restored_object(sandbox)
+    if loading_memory?(sandbox) or cached?(sandbox), do: :ok, else: delete_restored_object(sandbox)
   end
 
   def delete_restored(%Sandbox{}), do: :ok
@@ -1246,8 +1680,10 @@ defmodule Tuist.Sandboxes.Archives do
             archive_bytes: nil,
             archive_sha256: nil,
             archive_memory: nil,
+            archive_seal: nil,
             archived_at: nil,
-            archive_attempted_at: nil
+            archive_attempted_at: nil,
+            archive_cached_epoch: nil
           ]
         )
 
@@ -1273,20 +1709,21 @@ defmodule Tuist.Sandboxes.Archives do
   defp loading_memory?(%Sandbox{}), do: false
 
   @doc """
-  Marks a sandbox resumed from its archive's memory image as still reading
-  it, which keeps the archive until `memory_loaded/1`. A node may report
-  the memory loaded before its create answer arrives; then the archive
-  goes now.
+  The attributes that mark a sandbox resumed from its archive's memory image
+  as still reading it, which keeps the archive until `memory_loaded/1`.
+  Write them in the same update that makes the row running: `run/0` deletes
+  the archive of a running row that is not marked, and in production
+  (2026-11-25) one ran between two separate updates and deleted a lazy-disk
+  restore's only copy under it. A node may report the memory loaded before
+  its create answer arrives; then nothing is marked and `delete_restored/1`
+  deletes the archive.
   """
-  def memory_loading(%Sandbox{archive_memory: %{"loaded" => true}} = sandbox), do: delete_restored(sandbox)
+  def memory_loading_attrs(%Sandbox{archive_memory: %{"loaded" => true}}), do: %{}
 
-  def memory_loading(%Sandbox{archive_memory: %{} = memory} = sandbox) do
-    sandbox
-    |> Sandbox.update_changeset(%{archive_memory: Map.put(memory, "loading_since", DateTime.to_iso8601(now()))})
-    |> Repo.update()
-  end
+  def memory_loading_attrs(%Sandbox{archive_memory: %{} = memory}),
+    do: %{archive_memory: Map.put(memory, "loading_since", DateTime.to_iso8601(now()))}
 
-  def memory_loading(%Sandbox{}), do: :ok
+  def memory_loading_attrs(%Sandbox{}), do: %{}
 
   @doc """
   A node reports that a warm restore holds all of its memory: the archive
@@ -1303,8 +1740,11 @@ defmodule Tuist.Sandboxes.Archives do
 
   def memory_loaded(%Sandbox{}), do: :ok
 
+  # Also the archive a cached sandbox left behind when it resumed: the jail
+  # moved past it.
   defp delete_restored_archives do
     from(s in Sandbox, where: s.state in [:running, :paused, :resuming] and not is_nil(s.archived_at))
+    |> where(^dynamic([s], not (^cached_condition())))
     |> Repo.all()
     |> Enum.each(&delete_restored/1)
   end
@@ -1314,12 +1754,12 @@ defmodule Tuist.Sandboxes.Archives do
   abandoned-upload timeout or Oban to notice a dead replica. A live
   uploader holds the upload lock and is left alone.
   """
-  def recover_upload(sandbox_id, upload_id) do
+  def recover_upload(sandbox_id, upload_id, opts \\ []) do
     result =
       with_upload_lock(sandbox_id, fn ->
         Sandboxes.with_sandbox_lock(
           sandbox_id,
-          fn -> recover_orphaned_upload(sandbox_id, upload_id) end,
+          fn -> recover_orphaned_upload(sandbox_id, upload_id, opts[:cache] == true) end,
           wait: false
         )
       end)
@@ -1327,7 +1767,9 @@ defmodule Tuist.Sandboxes.Archives do
     if result in [:aborted, {:error, :locked}], do: {:snooze, 60}, else: result
   end
 
-  defp recover_orphaned_upload(sandbox_id, upload_id) do
+  # A cache upload is not requeued as an archive, which would delete the
+  # jail: the next `run/0` queues the cache upload again.
+  defp recover_orphaned_upload(sandbox_id, upload_id, cache) do
     uploading =
       from s in Sandbox,
         where: s.id == ^sandbox_id and s.archive_upload_id == ^upload_id and is_nil(s.archived_at)
@@ -1342,7 +1784,7 @@ defmodule Tuist.Sandboxes.Archives do
         Repo.transaction(fn ->
           clear_upload(Sandbox, upload_id, cancelled: true)
           fresh = Sandboxes.get_sandbox_by_id(sandbox_id)
-          if archivable?(fresh), do: request(fresh)
+          if not cache and archivable?(fresh), do: request(fresh)
           :ok
         end)
 
@@ -1396,7 +1838,8 @@ defmodule Tuist.Sandboxes.Archives do
             node_name: nil,
             error_message: "restore interrupted",
             residency_work_id: nil,
-            archive_memory: fragment("? - 'loading_since'", s.archive_memory),
+            archive_cached_epoch: nil,
+            archive_memory: fragment("? - 'loading_since' - 'loaded'", s.archive_memory),
             updated_at: ^now()
           ],
           inc: [residency_epoch: 1]
@@ -1616,11 +2059,14 @@ defmodule Tuist.Sandboxes.Archives do
 
   defp offload_candidates(store) do
     for_result =
-      for {schema, state} <- [{Sandbox, :archived}, {DiskSnapshot, :ready}],
+      for {schema, offloadable} <- [
+            {Sandbox, dynamic([s], s.state == :archived or ^cached_condition())},
+            {DiskSnapshot, dynamic([s], s.state == :ready)}
+          ],
           subject <-
             Repo.all(
               from s in schema,
-                where: s.state == ^state,
+                where: ^offloadable,
                 where: s.archive_store == ^store and not is_nil(s.archived_at) and is_nil(s.archive_upload_id),
                 where: not is_nil(s.archive_key) and s.archive_bytes > 0 and not is_nil(s.archive_sha256),
                 order_by: [asc: s.archived_at, asc: s.id],
@@ -1744,9 +2190,10 @@ defmodule Tuist.Sandboxes.Archives do
   end
 
   @doc """
-  Deletes an unreferenced migration copy after its grace period. Both failed
-  destination copies and retired rack copies have durable cleanup jobs; the
-  active archive is never deleted by these jobs.
+  Deletes an unreferenced migration copy, or a deleted disk snapshot's
+  archive, after its grace period. Both failed destination copies and
+  retired rack copies have durable cleanup jobs; the active archive is never
+  deleted by these jobs.
   """
   def delete_archive_copy(%{"kind" => kind, "id" => id, "key" => key, "store" => store} = args) do
     schema = if kind == "sandbox", do: Sandbox, else: DiskSnapshot
@@ -1794,11 +2241,120 @@ defmodule Tuist.Sandboxes.Archives do
         do: {id, {config, target}}
   end
 
+  @doc """
+  Whether an archive was sealed on its node, which only nodes whose hello
+  sets `sealed_archives` can open.
+  """
+  def sealed?(%{archive_seal: %{"id" => _}}), do: true
+  def sealed?(_subject), do: false
+
+  # An upload is sealed when the account opted in, its node seals and the
+  # server holds root keys. The ID binds the sealed bytes to this upload, not
+  # to its object key, which an offload to account storage changes. Any
+  # failure to derive the key uploads unsealed, as before.
+  defp with_seal(upload, account, node) do
+    with true <- Map.get(node, :sealed_archives) == true,
+         true <- FeatureFlags.sandbox_sealed_archives_enabled?(account),
+         true <- VolumeKeys.available?(),
+         {:ok, tenant_key} <- VolumeKeys.ensure_active_key(account),
+         id = "#{account.id}/#{upload.upload_id}",
+         {:ok, key} <- VolumeKeys.derive_key(account, tenant_key, @archive_key_salt, id) do
+      Map.put(upload, :seal, %{key: key, id: id, key_version: tenant_key.version})
+    else
+      {:error, reason} ->
+        Logger.warning("sandboxes: archiving unsealed, no archive key", account_id: account.id, reason: inspect(reason))
+        upload
+
+      _ ->
+        upload
+    end
+  end
+
+  defp put_seal(args, %{seal: %{key: key, id: id}}), do: Map.put(args, :seal, %{key: Base.encode64(key), id: id})
+  defp put_seal(args, _upload), do: args
+
+  # Recorded only when the node says it sealed: an older daemon ignores the
+  # seal and uploads an unsealed archive, which restores as before.
+  defp archive_seal(%{"sealed" => true}, %{seal: %{id: id, key_version: version}}),
+    do: %{"id" => id, "key_version" => version}
+
+  defp archive_seal(_data, _upload), do: nil
+
+  defp restore_seal(%{archive_seal: %{"id" => id, "key_version" => version}, account_id: account_id}) do
+    with %Account{} = account <- Repo.get(Account, account_id),
+         %{} = tenant_key <- VolumeKeys.key_version(account, version),
+         {:ok, key} <- VolumeKeys.derive_key(account, tenant_key, @archive_key_salt, id) do
+      {:ok, %{key: Base.encode64(key), id: id}}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :archive_key_missing}
+    end
+  end
+
+  defp restore_seal(_subject), do: {:ok, nil}
+
   defp connected_node(node_name) do
     case Enum.find(Nodes.connected_nodes(), &(&1.name == node_name)) do
       nil -> {:error, :not_connected}
       node -> {:ok, node}
     end
+  end
+
+  @doc """
+  Tells every connected macOS host which images to keep cached for the
+  archives it may restore (`restore_images/0`), every ten minutes
+  (`Tuist.Sandboxes.Workers.KeepRestoreImagesWorker`). A host collects every
+  cached image nothing on it uses (tart-kubelet's `collectImages`), so
+  without the list a restore of an archive made on an earlier runner image
+  pulled that image again: 3 to 7.5 minutes of the slowest macOS restores
+  in the week to 2026-12-06. A host that predates the command refuses it,
+  which changes nothing there.
+  """
+  def keep_restore_images do
+    images = restore_images()
+
+    for %{name: name, platform: "darwin"} <- Nodes.connected_nodes() do
+      case Nodes.call(name, "keep_images", Nodes.command_args(name, %{images: images}), timeout: 15_000) do
+        {:ok, _data} ->
+          :ok
+
+        {:error, reason} ->
+          Logger.info("sandboxes: a macOS host did not take the images to keep for archives",
+            node: name,
+            reason: inspect(reason)
+          )
+      end
+    end
+
+    :ok
+  end
+
+  @doc """
+  The images the archives of macOS sandboxes archived within the last
+  #{@restore_image_days} days, and of ready macOS disk snapshots, were made
+  on: what their restores clone before applying the archived overlay. Older
+  sandbox archives pull theirs, so a host's disk does not keep every release.
+  """
+  def restore_images do
+    since = DateTime.add(DateTime.utc_now(), -@restore_image_days, :day)
+
+    sandboxes =
+      from(s in Sandbox,
+        where:
+          s.platform == :darwin and s.state == :archived and s.archived_at >= ^since and
+            not is_nil(s.template_tag),
+        distinct: true,
+        select: s.template_tag
+      )
+
+    snapshots =
+      from(s in DiskSnapshot,
+        where: s.platform == :darwin and s.state == :ready and not is_nil(s.archived_at) and not is_nil(s.template_tag),
+        distinct: true,
+        select: s.template_tag
+      )
+
+    (Repo.all(sandboxes) ++ Repo.all(snapshots)) |> Enum.uniq() |> Enum.sort()
   end
 
   defp now, do: DateTime.truncate(DateTime.utc_now(), :second)

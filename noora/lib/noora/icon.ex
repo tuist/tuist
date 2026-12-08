@@ -29,6 +29,9 @@ defmodule Noora.Icon do
     either icon is not a filled path (see `morphable?/1`).
   - `"crossfade"` — opacity-only crossfade between the two icons. Works for any pair.
   - `"crossfade_rotate"` — crossfade and rotate the two icons. Works for any pair.
+  - `"crossfade_scale"` — crossfade the two icons while the outgoing one shrinks
+    to half size and the incoming one grows from it, as the code window's copy
+    button confirms a copy. Works for any pair.
   - `"auto"` (default) — morph when both icons are compatible, otherwise crossfade
     with rotation.
 
@@ -128,7 +131,7 @@ defmodule Noora.Icon do
       :morph ->
         render_morph_icon(assigns)
 
-      kind when kind in [:crossfade, :crossfade_rotate] ->
+      kind when kind in [:crossfade, :crossfade_rotate, :crossfade_scale] ->
         render_crossfade_icon(assign(assigns, :resolved_transition, kind))
     end
   end
@@ -201,6 +204,8 @@ defmodule Noora.Icon do
   defp resolve_transition("crossfade", _from, _to), do: :crossfade
 
   defp resolve_transition("crossfade_rotate", _from, _to), do: :crossfade_rotate
+
+  defp resolve_transition("crossfade_scale", _from, _to), do: :crossfade_scale
 
   defp resolve_transition("auto", from, to) do
     if morphable?(from) and morphable?(to), do: :morph, else: :crossfade_rotate

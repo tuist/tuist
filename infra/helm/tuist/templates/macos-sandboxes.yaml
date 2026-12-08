@@ -4,13 +4,19 @@
 {{- $image := .Values.sandboxes.macos.image }}
 {{- $rackImage := $image }}
 {{- if not $image }}
-{{- $image = include "tuist.macosRunnerImage" (dict "root" . "xcodeVersion" .Values.sandboxes.macos.xcodeVersion) }}
+{{- /* A default Xcode a bundle holds boots the bundle's image (`tuist.macosSandboxImageKey`). */}}
+{{- $defaultKey := include "tuist.macosSandboxImageKey" (dict "root" . "xcodeVersion" .Values.sandboxes.macos.xcodeVersion) }}
+{{- $image = include "tuist.macosRunnerImage" (dict "root" . "xcodeVersion" $defaultKey) }}
 {{- $rackImage = $image }}
 {{- /* The rack boots the image its CI pools run: on a stacked rack that is the
 stacked build, which every release rebuilds, while the standalone build is
-carried between releases and can predate the guest's sandbox boot guard. */}}
-{{- if and .Values.rackFleet.enabled (dig "stackedImages" false (.Values.rackFleet.runners | default dict)) }}
-{{- with include "tuist.macosRunnerStackedImage" (dict "root" . "xcodeVersion" .Values.sandboxes.macos.xcodeVersion) }}
+carried between releases and can predate the guest's sandbox boot guard. The
+pools run it whenever the rack's runners do, also in an env that borrows the
+hosts (`tuist.rackCatalogPools`), and so do sandboxes: a stacked clone writes
+only its overlay on the encrypted store and reads the base from Tart's cache. */}}
+{{- $rackRunners := .Values.rackFleet.runners | default dict }}
+{{- if and (dig "enabled" false $rackRunners) (dig "stackedImages" false $rackRunners) }}
+{{- with include "tuist.macosRunnerStackedImage" (dict "root" . "xcodeVersion" $defaultKey) }}
 {{- $rackImage = . }}
 {{- end }}
 {{- end }}
@@ -23,20 +29,31 @@ The rack serves every `tuist.macosSandboxXcodeVersions` entry, from the images
 its CI pools run; the rented fleet only the default.
 */}}
 {{- $xcodeVersions := include "tuist.macosSandboxXcodeVersions" . | fromJsonArray }}
-{{- $stackedRack := and (not .Values.sandboxes.macos.image) .Values.rackFleet.enabled (dig "stackedImages" false (.Values.rackFleet.runners | default dict)) }}
+{{- $rackRunners := .Values.rackFleet.runners | default dict }}
+{{- $stackedRack := and (not .Values.sandboxes.macos.image) (dig "enabled" false $rackRunners) (dig "stackedImages" false $rackRunners) }}
 {{- $templateName := .Values.sandboxes.macos.templateName }}
 {{- $runnersTemplates := list (dict "template" $templateName "image" $image) }}
 {{- $rackTemplates := list (dict "template" $templateName "image" $rackImage) }}
 {{- if not .Values.sandboxes.macos.image }}
 {{- $runnersTemplates = append $runnersTemplates (dict "template" (printf "macos-xcode-%s" (first $xcodeVersions | replace "." "-")) "image" $image) }}
 {{- range $xcodeVersions }}
-{{- $xcodeImage := include "tuist.macosRunnerImage" (dict "root" $ "xcodeVersion" .) }}
+{{- $xcodeKey := include "tuist.macosSandboxImageKey" (dict "root" $ "xcodeVersion" .) }}
+{{- $xcodeImage := include "tuist.macosRunnerImage" (dict "root" $ "xcodeVersion" $xcodeKey) }}
 {{- if $stackedRack }}
-{{- with include "tuist.macosRunnerStackedImage" (dict "root" $ "xcodeVersion" .) }}
+{{- with include "tuist.macosRunnerStackedImage" (dict "root" $ "xcodeVersion" $xcodeKey) }}
 {{- $xcodeImage = . }}
 {{- end }}
 {{- end }}
 {{- $rackTemplates = append $rackTemplates (dict "template" (printf "macos-xcode-%s" (. | replace "." "-")) "image" $xcodeImage) }}
+{{- end }}
+{{- /* Each Xcode of a sandbox bundle boots the bundle's stacked image. */}}
+{{- range $bundle := (include "tuist.macosSandboxBundles" . | fromJsonArray) }}
+{{- $bundleImage := include "tuist.macosRunnerStackedImage" (dict "root" $ "xcodeVersion" $bundle.name) }}
+{{- if $bundleImage }}
+{{- range $bundle.xcodeVersions }}
+{{- $rackTemplates = append $rackTemplates (dict "template" (printf "macos-%s-xcode-%s" $bundle.name (. | toString | replace "." "-")) "image" $bundleImage) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $fleets := list (dict "key" "runners" "fleet" (include "tuist.runnersFleetName" .) "image" $image "templates" $runnersTemplates) (dict "key" "rack" "fleet" (include "tuist.rackFleetName" .) "image" $rackImage "templates" $rackTemplates) }}
@@ -103,7 +120,15 @@ spec:
         tuist.dev/macos-sandbox-role: control
         tuist.dev/macos-sandbox-fleet: {{ .key }}
       annotations:
-        tuist.dev/macos-sandbox-config: {{ dict "url" $.Values.server.appUrl "image" .image "template" $.Values.sandboxes.macos.templateName "templates" .templates | toJson | quote }}
+        {{- $config := dict "url" $.Values.server.appUrl "image" .image "template" $.Values.sandboxes.macos.templateName "templates" .templates }}
+        {{- /* Hosts labelled sandboxes.tuist.dev/macos-store=encrypted fetch their store key
+               with it ("Encrypted store" in infra/tart-kubelet/macos-sandboxes.md). Off
+               leaves the annotation, and so the control Pods, unchanged. */}}
+        {{- if $.Values.sandboxes.macos.encryptedStore.enabled }}
+        {{- $keyPublic := $.Values.sandboxes.encryptedData.keyServicePublicKey | default $.Values.kuraVolumesCSI.keyServicePublicKey | required "sandboxes.macos.encryptedStore needs a key-service public key" }}
+        {{- $_ := set $config "key_service_public_key" $keyPublic }}
+        {{- end }}
+        tuist.dev/macos-sandbox-config: {{ $config | toJson | quote }}
     spec:
       serviceAccountName: tuist-macos-sandboxd
       automountServiceAccountToken: false
@@ -125,13 +150,34 @@ spec:
 {{- if .enabled }}
 {{- $warm := . }}
 {{- $basePoolName := include "tuist.componentName" (dict "root" $ "component" "runner-pool-macos-sandbox-warm") }}
+{{- $warmFleet := $warm.fleetSelector | default (include "tuist.runnersFleetName" $) }}
+{{- $onRack := eq $warmFleet (include "tuist.rackFleetName" $) }}
+{{- /* The default image's pools, then one per `bundles` entry, which boot the
+bundle's stacked image as its templates do. The default Xcode's own bundle
+boots the default image already, so listing it would warm the image twice. */}}
+{{- $warmImages := list (dict "bundle" "" "image" (ternary $rackImage $image $onRack)) }}
+{{- /* Only a rack running stacked images has bundle templates to claim with. */}}
+{{- range $bundle := (and $stackedRack $onRack | ternary ($warm.bundles | default list) list) }}
+{{- if not (has $bundle ($.Values.sandboxes.macos.bundles | default list)) }}
+{{- fail (printf "sandboxes.macos.warm.bundles: %s is not one of sandboxes.macos.bundles" $bundle) }}
+{{- end }}
+{{- if eq $bundle (include "tuist.macosSandboxImageKey" (dict "root" $ "xcodeVersion" $.Values.sandboxes.macos.xcodeVersion)) }}
+{{- fail (printf "sandboxes.macos.warm.bundles: %s boots the default image, which the pools without a bundle warm already" $bundle) }}
+{{- end }}
+{{- /* Like the bundle's templates, its pools wait for its stacked image. */}}
+{{- with include "tuist.macosRunnerStackedImage" (dict "root" $ "xcodeVersion" $bundle) }}
+{{- $warmImages = append $warmImages (dict "bundle" $bundle "image" .) }}
+{{- end }}
+{{- end }}
+{{- range $warmImage := $warmImages }}
 {{- range $memoryMB := ($warm.memoryMB | default (list 8192)) }}
 {{- if not (has (int $memoryMB) (list 8192 16384 24576)) }}
 {{- fail (printf "sandboxes.macos.warm.memoryMB: %v is not a macOS sandbox shape (8192, 16384 or 24576)" $memoryMB) }}
 {{- end }}
-{{- /* 8 GiB keeps the pool's original name and dispatch label. CONTRACT: the
-server's Tuist.Runners.MacosSandboxWarmPools reads the shape from this name. */}}
-{{- $suffix := ternary "" (printf "-%dgb" (div (int $memoryMB) 1024)) (eq (int $memoryMB) 8192) }}
+{{- /* The default image's 8 GiB pool keeps the original name and dispatch
+label. CONTRACT: the server's Tuist.Runners.MacosSandboxWarmPools reads the
+bundle and shape from this name. */}}
+{{- $suffix := printf "%s%s" (ternary "" (printf "-%s" $warmImage.bundle) (eq $warmImage.bundle "")) (ternary "" (printf "-%dgb" (div (int $memoryMB) 1024)) (eq (int $memoryMB) 8192)) }}
 {{- $poolName := printf "%s%s" $basePoolName $suffix }}
 ---
 # Pre-booted sandbox VMs share the CI warm-pool budget: the runners-controller
@@ -153,20 +199,21 @@ metadata:
 spec:
   labels: []
   replicas: 0
-  {{- $warmFleet := $warm.fleetSelector | default (include "tuist.runnersFleetName" $) }}
-  image: {{ ternary $rackImage $image (eq $warmFleet (include "tuist.rackFleetName" $)) | quote }}
+  image: {{ $warmImage.image | quote }}
   os: darwin
   fleetSelector: {{ $warmFleet | quote }}
   dispatchLabel: {{ printf "tuist-internal-macos-sandbox-warm%s" $suffix | quote }}
   runnerLabels: []
-  # Only a create of exactly this shape claims one; other shapes cold-boot.
+  # Only a create of exactly this image and shape claims one; others cold-boot.
   podCPUMilli: 8000
   podMemoryMB: {{ int $memoryMB }}
   autoscaling:
     enabled: true
     # Rendered explicitly: the CRD defaults an absent floor to 1.
     minWarmPoolFloor: {{ $warm.minWarmPoolFloor | default 0 }}
+    maxLearnedWarmPoolFloor: {{ $warm.maxLearnedWarmPoolFloor | default 0 }}
     maxReplicas: {{ $warm.maxReplicas | default 1 }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

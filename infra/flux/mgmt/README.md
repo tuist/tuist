@@ -102,7 +102,7 @@ kubeconfig and confirm you are on mgmt before anything else; only the mgmt
 cluster serves the CAPI CRDs:
 
 ```bash
-op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt \
+op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin \
   --output ./mgmt.kubeconfig && chmod 600 ./mgmt.kubeconfig
 export KUBECONFIG=./mgmt.kubeconfig
 kubectl get clusters.cluster.x-k8s.io -A   # errors on a workload cluster
@@ -170,8 +170,15 @@ scale-down:
 
 ```bash
 kubectl -n flux-system patch kustomization cluster-<name> --type=merge \
-  -p '{"spec":{"suspend":true}}'
+  --field-manager=flux-client-side-apply -p '{"spec":{"suspend":true}}'
 ```
+
+Keep `--field-manager=flux-client-side-apply`. The `cluster-<name>`
+Kustomizations are themselves applied by the `flux-system` one, whose
+kustomize-controller takes over every field manager whose name starts with
+`kubectl` (`kubectl patch` writes as `kubectl-patch`) and then drops the
+`suspend` it does not declare. Without it the suspend lasts until the next
+push to main.
 
 **Before resuming, force the source to fetch and confirm the revision.** The
 GitRepository polls on its own interval, so immediately after a fix merges the
@@ -185,7 +192,7 @@ kubectl -n flux-system get gitrepository flux-system \
   -o jsonpath='{.status.artifact.revision}{"\n"}'   # must be the commit with the fix
 
 kubectl -n flux-system patch kustomization cluster-<name> --type=merge \
-  -p '{"spec":{"suspend":false}}'
+  --field-manager=flux-client-side-apply -p '{"spec":{"suspend":false}}'
 ```
 
 ### Harden the source (optional)

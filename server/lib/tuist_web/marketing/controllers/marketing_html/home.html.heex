@@ -40,7 +40,7 @@
         <p>
           {dgettext(
             "marketing",
-            "Faster machines run wasted work faster. Tuist helps you skip it, with faster builds and reliable tests for Xcode, Gradle, Bazel, and more. One platform for your team and coding agents."
+            "Managed CI runners, sandboxes for coding agents, build caching, and test insights. Use Tuist with Xcode, Gradle, Bazel, Cargo, Mix, and Struo, with support varying by feature."
           )}
         </p>
         <div data-part="actions" role="group" aria-labelledby="hero-title">
@@ -174,14 +174,22 @@
           <p>
             {dgettext(
               "marketing",
-              "Runners that spin up in seconds and scale with your team and your agents."
+              "Runners that start in seconds, scale with your team, and access your shared cache on the same private network."
             )}
           </p>
           <.button
             href={localized_href("/runners")}
             variant="secondary"
             size="medium"
-            label={dgettext("marketing", "Learn more")}
+            label={dgettext("marketing", "Explore CI runners")}
+          >
+            <:icon_right><.chevron_right /></:icon_right>
+          </.button>
+          <.button
+            href={~p"/en/docs/guides/features/sandboxes"}
+            variant="secondary"
+            size="medium"
+            label={dgettext("marketing", "Explore agent sandboxes")}
           >
             <:icon_right><.chevron_right /></:icon_right>
           </.button>
@@ -1058,7 +1066,7 @@
           target="_blank"
           rel="noopener noreferrer"
           variant="secondary"
-          label={dgettext("marketing", "Talk to us")}
+          label={dgettext("marketing", "Book a call")}
         />
       </div>
     </section>

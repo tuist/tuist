@@ -21,6 +21,10 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
   @base String.duplicate("a", 40)
   @head String.duplicate("b", 40)
 
+  defmodule Admission do
+    def admit(_, _, _, _), do: :ok
+  end
+
   setup do
     {token, session} = session()
 
@@ -53,8 +57,143 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
       people: []
     }
 
+    LuftServer.FakeOpenAI.connect(1)
     stub(thread)
     %{thread: thread, token: token, session: session, scope: scope}
+  end
+
+  test "Ship runs its prompt before publication and flags only a confirmed push", ctx do
+    request = %{"request_id" => Ecto.UUID.generate()}
+
+    response =
+      build_conn()
+      |> put_req_header("content-type", "application/json")
+      |> put_req_header("origin", Config.public_url())
+      |> put_req_cookie(Auth.cookie_name(), ctx.token)
+      |> put_private(:threads_execution, Admission)
+      |> post("/api/accounts/team/threads/#{ctx.thread.id}/ship-prompt", request)
+      |> json_response(200)
+
+    assert response["ship_status"] == "shipping"
+    prompt = Repo.one!(Run)
+    assert prompt.kind == "ship_prompt"
+    assert Repo.get!(Message, prompt.message_id).prompt["name"] == "ship"
+    assert {:ok, _} = Threads.ship_prompt(ctx.scope, ctx.session, ctx.thread.id, request)
+    assert Repo.aggregate(Run, :count) == 1
+
+    [%{epoch: epoch}] = Lease.claim("prompt-host", 1)
+    assert {:ok, {prompt, _}} = Threads.claim(prompt.id, epoch)
+    assert {:ok, %{status: "prepared"}} = Threads.publish_changes(prompt)
+    assert {:ok, %{status: "prepared"}} = Threads.publish_changes(prompt)
+    assert Repo.aggregate(Approval, :count) == 1
+    refute_received {:published, _}
+    assert Repo.aggregate(Run, :count) == 1
+
+    assert {:ok, _} = Threads.finish(prompt, {:ok, "Checks passed; publication prepared."})
+    publication = Repo.get_by!(Run, kind: "ship")
+    assert publication.message_id == prompt.message_id
+    assert {:ok, thread} = Threads.get(ctx.scope, ctx.thread.id)
+    assert Threads.serialize(thread).ship_status == "shipping"
+    Lease.release(thread.id, epoch, wanted: false)
+
+    assert :ok = ShipWorker.perform(%Oban.Job{args: %{"run_id" => publication.id}})
+    assert_received {:published, _}
+    assert {:ok, thread} = Threads.get(ctx.scope, ctx.thread.id)
+    assert Threads.serialize(thread).ship_status == "shipped"
+    assert :ok = ShipWorker.perform(%Oban.Job{args: %{"run_id" => publication.id}})
+    refute_received {:published, _}
+
+    assert {:ok, followup} =
+             Threads.message(
+               ctx.scope,
+               ctx.session,
+               thread.id,
+               %{
+                 "request_id" => Ecto.UUID.generate(),
+                 "content" => "Make another change."
+               },
+               execution: Admission
+             )
+
+    assert Threads.serialize(followup).ship_status == nil
+    ordinary = Repo.get_by!(Run, kind: "inference")
+    [%{epoch: next}] = Lease.claim("ordinary-host", 1)
+    assert {:ok, {ordinary, _}} = Threads.claim(ordinary.id, next)
+    assert {:error, :forbidden} = Threads.publish_changes(ordinary)
+  end
+
+  test "prompt-driven uncertain push reconciles the publication, not its preparation run", ctx do
+    assert {:ok, _} =
+             Threads.ship_prompt(
+               ctx.scope,
+               ctx.session,
+               ctx.thread.id,
+               %{"request_id" => Ecto.UUID.generate()},
+               execution: Admission
+             )
+
+    [%{epoch: epoch}] = Lease.claim("prompt-host", 1)
+    assert {:ok, {run, _}} = Threads.claim(Repo.one!(Run).id, epoch)
+    assert {:ok, _} = Threads.publish_changes(run)
+    assert {:ok, _} = Threads.finish(run, {:ok, "Prepared."})
+    Lease.release(ctx.thread.id, epoch, wanted: false)
+    publication = Repo.get_by!(Run, kind: "ship")
+    stub(ctx.thread, :uncertain)
+    assert :ok = ShipWorker.perform(%Oban.Job{args: %{"run_id" => publication.id}})
+    assert_received {:published, _}
+    assert {:ok, thread} = Threads.get(ctx.scope, ctx.thread.id)
+    assert Threads.serialize(thread).ship_status == "outcome_unknown"
+    request_id = Threads.serialize(thread).ship_request_id
+    assert is_binary(request_id)
+
+    assert %{"ship_status" => "shipped"} =
+             ctx.token
+             |> request(ctx.thread, "/ship-reconcile", %{request_id: request_id})
+             |> json_response(200)
+
+    assert_received {:reconciled, _}
+    refute_received {:published, _}
+  end
+
+  test "finishing a Ship prompt without publication does not claim it shipped", ctx do
+    assert {:ok, thread} =
+             Threads.ship_prompt(
+               ctx.scope,
+               ctx.session,
+               ctx.thread.id,
+               %{
+                 "request_id" => Ecto.UUID.generate()
+               },
+               execution: Admission
+             )
+
+    [%{epoch: epoch}] = Lease.claim("prompt-host", 1)
+    assert {:ok, {run, _}} = Threads.claim(Repo.one!(Run).id, epoch)
+    assert {:ok, _} = Threads.finish(run, {:ok, "I could not complete the checks."})
+    assert {:ok, thread} = Threads.get(ctx.scope, thread.id)
+    assert Threads.serialize(thread).ship_status == "incomplete"
+    assert Repo.aggregate(Approval, :count) == 0
+    refute_received {:published, _}
+  end
+
+  test "failed Ship prompt never dispatches a prepared publication", ctx do
+    assert {:ok, _} =
+             Threads.ship_prompt(
+               ctx.scope,
+               ctx.session,
+               ctx.thread.id,
+               %{
+                 "request_id" => Ecto.UUID.generate()
+               },
+               execution: Admission
+             )
+
+    [%{epoch: epoch}] = Lease.claim("prompt-host", 1)
+    assert {:ok, {run, _}} = Threads.claim(Repo.one!(Run).id, epoch)
+    assert {:ok, _} = Threads.publish_changes(run)
+    assert {:ok, _} = Threads.finish(run, {:error, :failed})
+    assert Repo.get_by(Run, kind: "ship") == nil
+    refute_received {:published, _}
   end
 
   test "real routes persist the review and exact consent, and an Oban job publishes only once",
@@ -65,6 +204,9 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
     assert approval.diff == "reviewed diff"
     assert approval.approved_at == nil
     assert preview["jam_id"] == ctx.thread.id
+    assert {:ok, reviewable} = Threads.get(ctx.scope, ctx.thread.id)
+    assert Threads.serialize(reviewable).can_ship
+    assert Threads.serialize(reviewable).ship_request_id == nil
     assert %{"status" => "shipping"} = ctx |> approve(preview) |> json_response(200)
     assert %{"status" => "shipping"} = ctx |> approve(preview) |> json_response(200)
     run = Repo.get_by!(Run, approval_id: approval.id)
@@ -99,6 +241,8 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
     assert Repo.get!(Run, run.id).status == "outcome_unknown"
     assert Repo.get!(Approval, run.approval_id).status == :executing
     assert Repo.get!(Thread, ctx.thread.id).base_sha == @base
+    assert {:ok, uncertain} = Threads.get(ctx.scope, ctx.thread.id)
+    assert Threads.serialize(uncertain).ship_request_id == preview["request_id"]
 
     assert %{"code" => "shipping_uncertain"} =
              ctx.token
@@ -227,7 +371,9 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
   test "participants may see history but cannot approve or obtain a Ship review", ctx do
     Repo.insert!(%Participant{thread_id: ctx.thread.id, user_id: 2, added_by_id: 1})
     member = %{ctx.scope | user_id: 2, organization_id: 10, can_create_threads: false}
-    assert {:ok, _} = Threads.get(member, ctx.thread.id)
+    assert {:ok, history} = Threads.get(member, ctx.thread.id)
+    refute Threads.serialize(history).can_ship
+    assert Threads.serialize(history).ship_request_id == nil
     assert {:error, :forbidden} = Threads.ship_preview(member, ctx.thread.id)
     assert {:error, :forbidden} = Threads.ship(member, ctx.session, ctx.thread.id, %{})
   end
@@ -381,6 +527,7 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
 
   defp stub(thread, mode \\ :success) do
     test = self()
+    LuftServer.FakeOpenAI.stub(models: ["model"])
 
     Req.Test.stub(LuftServer.Tuist, fn conn ->
       assert get_req_header(conn, "authorization") == ["Bearer owner-token"]
@@ -394,9 +541,6 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
             can_create_threads: true,
             people: []
           })
-
-        "/api/me/ai-subscriptions/models" ->
-          Req.Test.json(conn, %{models: [%{id: "model", provider: "chatgpt"}], errors: []})
 
         "/api/accounts/team/workspace-capabilities" ->
           {:ok, raw, conn} = read_body(conn)
@@ -437,7 +581,7 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
       "repository_publish" ->
         approval = Repo.get_by!(Approval, request_id: body["request_id"])
         assert approval.status == :executing
-        run = Repo.get_by!(Run, approval_id: approval.id)
+        run = Repo.get_by!(Run, approval_id: approval.id, kind: "ship")
         assert run.status == "running"
         assert Threads.owns_run?(run.id, run.attempt)
         assert body["diff"] == approval.diff

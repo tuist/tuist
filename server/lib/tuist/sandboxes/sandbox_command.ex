@@ -17,6 +17,7 @@ defmodule Tuist.Sandboxes.SandboxCommand do
     field :command, :string
     field :cwd, :string
     field :stdin, :boolean, default: false
+    field :track_activation, :boolean, default: false
     field :status, Ecto.Enum, values: @statuses, default: :running
     field :exit_code, :integer
     field :deadline_at, :utc_datetime

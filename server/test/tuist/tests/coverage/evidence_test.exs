@@ -7,6 +7,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
   alias Tuist.IngestRepo
   alias Tuist.Tests.Coverage.Evidence
   alias Tuist.Tests.CoverageFile
+  alias Tuist.Tests.TestCaseRun
   alias TuistTestSupport.Fixtures.CoverageFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
@@ -42,7 +43,9 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
     %{project: project, test_run: test}
   end
 
-  test "stores each scope's files, leaving out unknown kinds and files the report does not have", %{test_run: test_run} do
+  test "stores each scope's files, leaving out target scopes, unknown kinds and files the report does not have", %{
+    test_run: test_run
+  } do
     Evidence.record(test_run, @evidence)
 
     rows = test_run |> CoverageFixtures.evidence_rows() |> Enum.map(&{&1.scope_kind, &1.scope_id, &1.path})
@@ -53,16 +56,26 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
     assert Enum.sort(rows) ==
              Enum.sort([
                {"suite", suite, "Sources/Bootstrap.swift"},
-               {"target", "AppTests", "Sources/Bootstrap.swift"},
-               {"target", "AppTests", "Sources/Math.swift"},
-               {"target", "AppTests", "Sources/Text.swift"},
-               {"target", "AppTests", "Tests/MathTests.swift"},
                {"test", add, "Sources/Math.swift"},
                {"test", add, "Tests/MathTests.swift"},
                {"test", resolves, "Sources/Math.swift"},
                {"test", resolves, "Sources/Text.swift"},
                {"test", resolves, "Tests/MathTests.swift"}
              ])
+  end
+
+  test "stores no file outside the project's coverage paths, an exclude winning over an include", %{
+    test_run: test_run
+  } do
+    Evidence.record(test_run, @evidence, nil, paths: ["Sources/**", "Tests/**", "!Sources/Text.swift"])
+
+    paths = test_run |> CoverageFixtures.evidence_rows() |> Enum.map(& &1.path) |> Enum.uniq() |> Enum.sort()
+    assert paths == ["Sources/Bootstrap.swift", "Sources/Math.swift", "Tests/MathTests.swift"]
+
+    {:ok, other} = RunsFixtures.test_fixture(project_id: test_run.project_id, test_modules: @test_modules)
+    Evidence.record(other, @evidence, nil, paths: ["!Sources/**"])
+
+    assert other |> CoverageFixtures.evidence_rows() |> Enum.map(& &1.path) |> Enum.uniq() == ["Tests/MathTests.swift"]
   end
 
   test "keeps a module and a name that hold slashes apart, as a Bazel label does", %{test_run: test_run} do
@@ -77,7 +90,6 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
 
     assert test_run |> CoverageFixtures.evidence_rows() |> Enum.map(&{&1.scope_kind, &1.scope_id}) |> Enum.sort() == [
              {"suite", Evidence.suite_scope_id("//app/core:tests", "Math/Add")},
-             {"target", "//app/core:tests"},
              {"test", Evidence.test_scope_id("//app/core:tests", "Math/Add", "adds(1/2)")}
            ]
 
@@ -96,7 +108,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
           files: [0, 1],
           lines: [[3, 5, 9, 9], []]
         },
-        %{kind: "target", module: "AppTests", suite: "", name: "", files: [0], lines: [[9, 3, -1, 2, 7]]}
+        %{kind: "suite", module: "AppTests", suite: "MathTests", name: "", files: [0], lines: [[9, 3, -1, 2, 7]]}
       ]
     })
 
@@ -110,7 +122,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
       )
 
     assert rows == [
-             {"target", "Sources/Math.swift", [], 0},
+             {"suite", "Sources/Math.swift", [], 0},
              {"test", "Sources/Math.swift", [3, 4, 5, 9], 4},
              {"test", "Sources/Text.swift", [], 0}
            ]
@@ -208,7 +220,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
 
     flags =
       Tuist.ClickHouseRepo.all(
-        from(r in Tuist.Tests.TestCaseRun,
+        from(r in TestCaseRun,
           where: r.test_run_id == ^measured.id,
           order_by: r.name,
           select: {r.name, r.coverage_evidence}
@@ -216,6 +228,239 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
       )
 
     assert flags == [{"testAdd()", "own"}, {"testNone()", "none"}, {"testOverlap()", "overlapped"}]
+  end
+
+  test "an evidence insert that fails leaves no test with evidence of its own, and the run failed", %{
+    project: project
+  } do
+    modules = [
+      %{
+        name: "AppTests",
+        status: "success",
+        duration: 10,
+        test_cases: [
+          %{name: "testAdd()", test_suite_name: "MathTests", status: "success", duration: 5},
+          %{name: "testOverlap()", test_suite_name: "MathTests", status: "success", duration: 5}
+        ]
+      }
+    ]
+
+    evidence = %{
+      paths: ["Sources/Math.swift"],
+      scopes: [%{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[3, 5]]}],
+      overlapped_tests: [%{module: "AppTests", suite: "MathTests", name: "testOverlap()"}],
+      status: "collected"
+    }
+
+    # As in production, where the insert's connection closed after a minute.
+    stub(IngestRepo, :query!, fn sql, params, opts ->
+      if is_binary(sql) and sql =~ "INSERT INTO coverage_files",
+        do: raise(DBConnection.ConnectionError, "socket closed"),
+        else: call_original(IngestRepo, :query!, [sql, params, opts])
+    end)
+
+    {:ok, run} = RunsFixtures.test_fixture(project_id: project.id, test_modules: modules, coverage_evidence: evidence)
+
+    assert CoverageFixtures.evidence_rows(run) == []
+    assert case_flags(run) == [{"testAdd()", "none"}, {"testOverlap()", "overlapped"}]
+    assert run.coverage_evidence_status == "failed"
+    assert {:ok, %{coverage_evidence_status: "failed"}} = Tuist.Tests.get_test(run.id)
+  end
+
+  describe "evidence the client uploaded" do
+    @modules [
+      %{
+        name: "AppTests",
+        status: "success",
+        duration: 10,
+        test_cases: [
+          %{name: "testAdd()", test_suite_name: "MathTests", status: "success", duration: 5},
+          %{name: "testNone()", test_suite_name: "MathTests", status: "success", duration: 5},
+          %{name: "testOverlap()", test_suite_name: "MathTests", status: "success", duration: 5}
+        ]
+      }
+    ]
+
+    @tag :tmp_dir
+    test "is read while the run is created, each scope naming its files by path", %{project: project, tmp_dir: tmp_dir} do
+      lines = [
+        %{
+          kind: "test",
+          module: "AppTests",
+          suite: "MathTests",
+          name: "testAdd()",
+          files: ["Sources/Math.swift"],
+          lines: [[3, 5]]
+        },
+        %{
+          kind: "target",
+          module: "AppTests",
+          suite: "",
+          name: "",
+          files: ["Sources/Boot.swift", "Sources/Math.swift"],
+          lines: [[1, 1], [3, 6]]
+        }
+      ]
+
+      upload = deflated(tmp_dir, Enum.map_join(lines, "\n", &JSON.encode!/1) <> "\n")
+
+      serve(upload)
+
+      {:ok, run} =
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          test_modules: @modules,
+          coverage_evidence: %{
+            storage_key: "key",
+            overlapped_tests: [%{module: "AppTests", suite: "MathTests", name: "testOverlap()"}],
+            status: "collected"
+          }
+        )
+
+      rows = run |> CoverageFixtures.evidence_rows() |> Enum.map(&{&1.scope_kind, &1.path, &1.line_numbers})
+
+      assert Enum.sort(rows) == [
+               {"test", "Sources/Math.swift", [3, 4, 5]}
+             ]
+
+      assert case_flags(run) == [{"testAdd()", "own"}, {"testNone()", "none"}, {"testOverlap()", "overlapped"}]
+      assert run.coverage_evidence_status == "collected"
+      assert [] = Path.wildcard(Path.join(System.tmp_dir!(), "coverage_evidence_*"))
+    end
+
+    @tag :tmp_dir
+    test "that can't be read leaves the run without evidence, its status failed", %{project: project, tmp_dir: tmp_dir} do
+      upload = deflated(tmp_dir, ~s({"kind":"test","module":"AppTests"}\nnot json\n))
+
+      truncated = Path.join(tmp_dir, "truncated.deflate")
+
+      lines =
+        Enum.map_join(
+          1..2_000,
+          "\n",
+          &JSON.encode!(%{kind: "test", module: "AppTests", name: "testAdd()", files: ["Sources/#{&1}.swift"]})
+        )
+
+      compressed = :zlib.zip(lines <> "\n")
+      File.write!(truncated, binary_part(compressed, 0, div(byte_size(compressed), 2)))
+
+      for serve <- [
+            fn -> serve(upload) end,
+            fn -> serve(truncated) end,
+            fn -> expect(Tuist.Storage, :get_object_size, fn _key, _account -> {:error, :not_found} end) end
+          ] do
+        serve.()
+
+        {:ok, run} =
+          RunsFixtures.test_fixture(
+            project_id: project.id,
+            test_modules: @modules,
+            coverage_evidence: %{storage_key: "key", status: "collected"}
+          )
+
+        assert CoverageFixtures.evidence_rows(run) == []
+        assert Enum.all?(case_flags(run), &(elem(&1, 1) == "none"))
+        assert run.coverage_evidence_status == "failed"
+      end
+    end
+
+    @tag :tmp_dir
+    test "reads a scope spread over many reads, and none larger than the inline request may be", %{
+      project: project,
+      tmp_dir: tmp_dir
+    } do
+      # Past one 64 KB read, then past the 50 MB a whole inline request may hold.
+      for {padding, status} <- [{200_000, "collected"}, {50_000_000, "failed"}] do
+        scope = %{
+          kind: "test",
+          module: "AppTests",
+          suite: "MathTests",
+          name: "testAdd()",
+          files: ["Sources/Math.swift"],
+          lines: [[3, 5]],
+          padding: String.duplicate("x", padding)
+        }
+
+        upload = deflated(tmp_dir, JSON.encode!(scope) <> "\n")
+
+        serve(upload)
+
+        {:ok, run} =
+          RunsFixtures.test_fixture(
+            project_id: project.id,
+            test_modules: @modules,
+            coverage_evidence: %{storage_key: "key", status: "collected"}
+          )
+
+        assert run.coverage_evidence_status == status
+
+        assert run |> CoverageFixtures.evidence_rows() |> Enum.map(&{&1.path, &1.line_numbers}) ==
+                 if(status == "collected", do: [{"Sources/Math.swift", [3, 4, 5]}], else: [])
+      end
+    end
+
+    test "past 250 MB compressed is refused before it is fetched", %{project: project} do
+      # Sized past the limit: nothing is downloaded.
+      expect(Tuist.Storage, :get_object_size, fn "key", _account -> {:ok, 250_000_001} end)
+      reject(&Tuist.Storage.stream_object/2)
+
+      {:ok, run} =
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          test_modules: @modules,
+          coverage_evidence: %{storage_key: "key", status: "collected"}
+        )
+
+      assert run.coverage_evidence_status == "failed"
+    end
+
+    test "sized within 250 MB but replaced since is never fetched past that", %{project: project} do
+      chunk = :binary.copy("x", 1_000_000)
+      pulled = :counters.new(1, [])
+      expect(Tuist.Storage, :get_object_size, fn "key", _account -> {:ok, 1_000} end)
+
+      expect(Tuist.Storage, :stream_object, fn "key", _account ->
+        Stream.repeatedly(fn ->
+          :counters.add(pulled, 1, 1)
+          chunk
+        end)
+      end)
+
+      {:ok, run} =
+        RunsFixtures.test_fixture(
+          project_id: project.id,
+          test_modules: @modules,
+          coverage_evidence: %{storage_key: "key", status: "collected"}
+        )
+
+      assert run.coverage_evidence_status == "failed"
+      assert :counters.get(pulled, 1) == 251
+      assert [] = Path.wildcard(Path.join(System.tmp_dir!(), "coverage_evidence_*"))
+    end
+
+    defp serve(upload) do
+      expect(Tuist.Storage, :get_object_size, fn _key, _account -> {:ok, File.stat!(upload).size} end)
+      expect(Tuist.Storage, :stream_object, fn _key, _account -> File.stream!(upload, 65_536) end)
+    end
+
+    defp deflated(tmp_dir, ndjson) do
+      z = :zlib.open()
+      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+      path = Path.join(tmp_dir, "evidence.ndjson.deflate")
+      File.write!(path, [:zlib.deflate(z, ndjson), :zlib.deflate(z, "", :finish)])
+      :zlib.close(z)
+      path
+    end
+
+    defp case_flags(run) do
+      Tuist.ClickHouseRepo.all(
+        from(r in TestCaseRun,
+          where: r.test_run_id == ^run.id,
+          order_by: r.name,
+          select: {r.name, r.coverage_evidence}
+        )
+      )
+    end
   end
 
   test "a report's rows share one timestamp, later than the shard's earlier report", %{test_run: test_run} do
@@ -233,7 +478,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
       |> Enum.sort_by(&elem(&1, 0), NaiveDateTime)
       |> Enum.map(&elem(&1, 1))
 
-    assert length(first) == 10
+    assert length(first) == 6
     assert [%{scope_kind: "test", path: "Sources/Math.swift"}] = second
   end
 
@@ -242,7 +487,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
 
     Evidence.record(test_run, %{
       paths: paths,
-      scopes: [%{kind: "target", module: "AppTests", files: Enum.to_list(0..11_999)}]
+      scopes: [%{kind: "suite", module: "AppTests", suite: "MathTests", files: Enum.to_list(0..11_999)}]
     })
 
     assert IngestRepo.query!(

@@ -5,9 +5,13 @@ import org.gradle.api.Action
 import org.gradle.api.IsolatedAction
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.configuration.BuildFeatures
+import org.gradle.api.flow.FlowScope
 import org.gradle.api.initialization.Settings
 import org.gradle.api.logging.Logger
 import org.gradle.api.logging.Logging
+import org.gradle.api.tasks.testing.Test
+import javax.inject.Inject
 
 /**
  * Main Tuist Gradle Settings Plugin.
@@ -35,6 +39,14 @@ import org.gradle.api.logging.Logging
  *         enabled = true
  *         push = System.getenv("CI") != null
  *     }
+ *
+ *     coverage {
+ *         enabled = true
+ *     }
+ *
+ *     selectiveTesting {
+ *         strategy = "coverage" // optional: skip the tests a change can't affect
+ *     }
  * }
  * ```
  */
@@ -57,8 +69,19 @@ data class TuistGradleConfig(
     val shard: Shard? = null,
     val shardIndex: Int? = null,
     val coverageEnabled: Boolean = false,
+    /** Whether coverage also records what the Gradle TestKit builds of tests run (`coverage { testKit }`). */
+    val coverageTestKit: Boolean = true,
+    /**
+     * Whether the build selects its tests by coverage: the `coverage` strategy, with coverage on
+     * and `TUIST_TEST_SELECTIVE_TESTING` not turning it off.
+     */
+    val testSelection: Boolean = false,
     /** Each module, named as test insights names it, and its directory relative to the root project's. */
     val moduleDirectories: Map<String, String> = emptyMap(),
+    /** The tracked-file patterns `selectiveTesting { trackedFiles }` declares, relative to the root project. */
+    val trackedFiles: List<String> = emptyList(),
+    /** The coverage paths `coverage { paths }` declares, relative to the root project, without what [CoveragePaths] adds. */
+    val coveragePaths: List<String> = emptyList(),
     val snapshots: Snapshots? = null
 ) {
     data class Network(val proxy: Boolean)
@@ -81,8 +104,12 @@ data class TuistGradleConfig(
         internal const val STRESS_FILTERS_PROPERTY = "tuist.stressNewTests.filters"
         internal const val STRESS_OUTPUT_PROPERTY = "tuist.stressNewTests.output"
 
-        fun from(settings: Settings, extension: TuistExtension): TuistGradleConfig =
-            TuistGradleConfig(
+        fun from(settings: Settings, extension: TuistExtension): TuistGradleConfig {
+            val coverageEnabled = CoverageSettings.enabled(
+                environmentValue = System.getenv(CoverageSettings.ENVIRONMENT_VARIABLE),
+                extensionValue = extension.coverage.enabled
+            )
+            return TuistGradleConfig(
                 url = ServerUrlResolver.resolve(
                     extensionUrl = extension.url,
                     projectDir = settings.settingsDir
@@ -108,10 +135,13 @@ data class TuistGradleConfig(
                 ),
                 rootProjectName = settings.rootProject.name,
                 projectPaths = projectPaths(settings.rootProject),
-                coverageEnabled = CoverageSettings.enabled(
-                    environmentValue = System.getenv(CoverageSettings.ENVIRONMENT_VARIABLE),
-                    extensionValue = extension.coverage.enabled
-                ),
+                coverageEnabled = coverageEnabled,
+                coverageTestKit = extension.coverage.testKit ?: true,
+                testSelection = SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy) &&
+                    coverageEnabled &&
+                    !SelectiveTestingSettings.disabledByEnvironment(System.getenv(SelectiveTestingSettings.ENVIRONMENT_VARIABLE)),
+                trackedFiles = extension.selectiveTesting.trackedFiles.toList(),
+                coveragePaths = extension.coverage.paths.toList(),
                 moduleDirectories = projectDescriptors(settings.rootProject).associate { descriptor ->
                     val module = if (descriptor.path == ":") settings.rootProject.name else descriptor.path
                     module to descriptor.projectDir.relativeTo(settings.rootProject.projectDir).invariantSeparatorsPath
@@ -129,6 +159,7 @@ data class TuistGradleConfig(
                     )
                 }
             )
+        }
 
         private fun projectPaths(project: org.gradle.api.initialization.ProjectDescriptor): List<String> =
             projectDescriptors(project).map { it.path }
@@ -145,7 +176,10 @@ data class TuistGradleConfig(
     }
 }
 
-class TuistPlugin : Plugin<Settings> {
+abstract class TuistPlugin @Inject constructor(
+    private val buildFeatures: BuildFeatures,
+    private val flowScope: FlowScope
+) : Plugin<Settings> {
 
     private val logger: Logger = Logging.getLogger(TuistPlugin::class.java)
 
@@ -191,6 +225,7 @@ class TuistPlugin : Plugin<Settings> {
             baseConfig.copy(shard = shard, shardIndex = shardIndex)
         } else baseConfig
         configureBuildCache(settings, config, extension.buildCache)
+        configureTestSelection(settings, config, extension)
         settings.gradle.lifecycle.beforeProject(ConfigureTuistProject(config))
         settings.gradle.lifecycle.afterProject(PublishTuistTestModule())
         val projectLabel = config.project ?: "(from tuist.toml)"
@@ -200,6 +235,50 @@ class TuistPlugin : Plugin<Settings> {
             logger.lifecycle("Tuist: Stress-testing new tests configured in $mode mode")
         }
         if (config.coverageEnabled) logger.lifecycle("Tuist: Code coverage configured")
+    }
+
+    /**
+     * Selects an unsharded build's tests once its task graph is known, so only builds that run test
+     * tasks ask, and the filters are configured before execution. A sharded build's plan job
+     * selects instead (`tuistPrepareTestShards`), and its shards read their skip lists with their
+     * shard. Selection reads every project's test source sets, so it needs every project configured.
+     */
+    private fun configureTestSelection(settings: Settings, config: TuistGradleConfig, extension: TuistExtension) {
+        if (config.stressRepetition != null) return
+        if (!config.testSelection) {
+            if (SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy)) {
+                logger.lifecycle(
+                    if (config.coverageEnabled) "Tuist: Coverage-based test selection is off for this build; every test runs."
+                    else "Tuist: Coverage-based test selection needs coverage, which is off; every test runs."
+                )
+            }
+            return
+        }
+        if (!TestSelectionSupport.supported(buildFeatures, settings.startParameter.isConfigureOnDemand)) {
+            logger.lifecycle(TestSelectionSupport.UNSUPPORTED_MESSAGE)
+            return
+        }
+        logger.lifecycle("Tuist: Coverage-based test selection configured")
+        if (config.shardIndex != null) return
+        flowScope.always(TestSelectionDecision.Forget::class.java) {}
+        settings.gradle.taskGraph.whenReady {
+            val testTasks = allTasks.filterIsInstance<Test>()
+            if (testTasks.isEmpty()) return@whenReady
+            val modules = testTasks.map { testModuleName(it.project) }.distinct().sorted()
+            val testDirectories = ModuleTestDirectories.of(settings.gradle.rootProject)
+            val skips = settings.providers.of(TuistTestSelectionValueSource::class.java) {
+                parameters.serverUrl.set(config.url)
+                config.project?.let { parameters.tuistProject.set(it) }
+                parameters.useEnvironmentProxy.set(config.network.proxy)
+                parameters.rootDirectory.set(settings.rootDir)
+                parameters.rootProjectName.set(config.rootProjectName)
+                parameters.modules.set(modules)
+                parameters.moduleTestDirectories.set(testDirectories.mapValues { it.value.joinToString("\n") })
+                parameters.trackedFiles.set(config.trackedFiles)
+                parameters.coveragePaths.set(CoveragePaths.of(settings.gradle, config))
+            }.get()
+            testTasks.forEach { skips.apply(it, testModuleName(it.project)) }
+        }
     }
 
     private fun configureBuildCache(
@@ -314,6 +393,18 @@ open class TuistExtension {
      */
     fun stressNewTests(action: Action<StressNewTestsExtension>) {
         action.execute(stressNewTests)
+    }
+
+    /**
+     * Selective testing configuration.
+     */
+    val selectiveTesting: SelectiveTestingExtension = SelectiveTestingExtension()
+
+    /**
+     * Configure selective testing.
+     */
+    fun selectiveTesting(action: Action<SelectiveTestingExtension>) {
+        action.execute(selectiveTesting)
     }
 
     /**

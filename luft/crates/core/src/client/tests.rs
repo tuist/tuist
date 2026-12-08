@@ -1,7 +1,887 @@
 use super::*;
 use crate::THREADS_UNAVAILABLE;
+use crate::ai_subscriptions::{CLAUDE_TOKEN_REFUSED, UNAVAILABLE as AI_SUBSCRIPTIONS_UNAVAILABLE};
+use crate::mcp_servers::{ADMINS_ONLY, CANCELLED as MCP_CANCELLED};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use std::collections::VecDeque;
+
+mod releases;
+mod resources;
+
+#[test]
+fn slow_thread_read_does_not_block_cached_navigation_or_cross_account_boundaries() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    struct Slow {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+        response: Value,
+    }
+    impl Host for Slow {
+        fn perform(&mut self, action: Value) -> std::result::Result<Value, String> {
+            assert_eq!(action["type"], "http");
+            self.entered.send(()).unwrap();
+            self.release.recv().unwrap();
+            Ok(json!({"status":200,"body":self.response.to_string()}))
+        }
+    }
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let first = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let second = login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    let switched = call(&mut c, &mut h, "switch_profile", json!({"id":first}));
+    assert!(switched.get("error").is_none(), "{switched}");
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    h.responses.push_back((
+        200,
+        json!({"id":id,"revision":1,"status":"idle","messages":[{"content":"Cached answer"}]}),
+    ));
+    call(&mut c, &mut h, "thread", json!({"id":id}));
+    let client = Arc::new(Mutex::new(c));
+    let (entered, waiting) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let reader = client.clone();
+    let request = std::thread::spawn(move || {
+        crate::bridge::dispatch(
+            &reader,
+            &json!({"operation":"thread","args":{"id":id}}).to_string(),
+            &mut Slow {
+                entered,
+                release: released,
+                response: json!({"id":id,"revision":2,"status":"idle","messages":[{"content":"Old account answer"}]}),
+            },
+        )
+    });
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (completed, completion) = mpsc::channel();
+    let controls = client.clone();
+    let control = std::thread::spawn(move || {
+        let cached: Value = serde_json::from_str(&crate::bridge::dispatch(
+            &controls,
+            &json!({"operation":"cached_thread","args":{"id":id}}).to_string(),
+            &mut h,
+        ))
+        .unwrap();
+        let navigated: Value = serde_json::from_str(&crate::bridge::dispatch(
+            &controls,
+            &json!({"operation":"navigate","args":{"url":format!("/threads/{id}")}}).to_string(),
+            &mut h,
+        ))
+        .unwrap();
+        let switched: Value = serde_json::from_str(&crate::bridge::dispatch(
+            &controls,
+            &json!({"operation":"switch_profile","args":{"id":second}}).to_string(),
+            &mut h,
+        ))
+        .unwrap();
+        assert!(switched.get("error").is_none(), "{switched}");
+        completed.send((cached, navigated)).unwrap();
+        h
+    });
+    let result = completion.recv_timeout(Duration::from_secs(2));
+    // Always release the HTTP thread, including on the serialized regression.
+    release.send(()).unwrap();
+    let response: Value = serde_json::from_str(&request.join().unwrap()).unwrap();
+    let mut h = control.join().unwrap();
+    let (cached, navigated) = result.expect("local cache and navigation waited for HTTP");
+    assert_eq!(cached["data"]["messages"][0]["content"], "Cached answer");
+    assert_eq!(navigated["view"]["navigation"]["thread_id"], id);
+    assert!(response["error"].is_string(), "{response}");
+    assert!(response["data"].is_null());
+    let cached = call(
+        &mut client.lock().unwrap(),
+        &mut h,
+        "cached_thread",
+        json!({"id":id}),
+    );
+    assert_eq!(cached["data"]["freshness"]["state"], "never_loaded");
+}
+
+#[test]
+fn inbox_response_from_before_boot_cannot_replace_the_reopened_store() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    struct Slow {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+    impl Host for Slow {
+        fn perform(&mut self, action: Value) -> std::result::Result<Value, String> {
+            assert_eq!(action["type"], "http");
+            self.entered.send(()).unwrap();
+            self.release.recv().unwrap();
+            Ok(json!({"status":200,"body":json!({"threads":[{
+                "id":"6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53","title":"Old inbox","status":"idle"
+            }],"next_cursor":null}).to_string()}))
+        }
+    }
+
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let before = call(&mut c, &mut h, "boot", json!({}));
+    assert!(before.get("error").is_none(), "{before}");
+    let client = Arc::new(Mutex::new(c));
+    let (entered, waiting) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let reader = client.clone();
+    let request = std::thread::spawn(move || {
+        crate::bridge::dispatch(
+            &reader,
+            r#"{"operation":"threads","args":{}}"#,
+            &mut Slow {
+                entered,
+                release: released,
+            },
+        )
+    });
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let reopened = call(&mut client.lock().unwrap(), &mut h, "boot", json!({}));
+    h.responses.push_back((
+        200,
+        json!({"threads":[{
+        "id":"7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53","title":"New inbox","status":"idle"
+    }],"next_cursor":"new-cursor"}),
+    ));
+    let newer = call(&mut client.lock().unwrap(), &mut h, "threads", json!({}));
+    let saved = call(
+        &mut client.lock().unwrap(),
+        &mut h,
+        "cached_threads",
+        json!({}),
+    );
+    release.send(()).unwrap();
+    let late: Value = serde_json::from_str(&request.join().unwrap()).unwrap();
+    assert!(reopened.get("error").is_none(), "{reopened}");
+    assert_eq!(before["view"]["generation"], reopened["view"]["generation"]);
+    assert_eq!(newer["data"]["threads"][0]["title"], "New inbox");
+    assert_eq!(late["data"]["threads"], saved["data"]["threads"]);
+    let cached = call(
+        &mut client.lock().unwrap(),
+        &mut h,
+        "cached_threads",
+        json!({}),
+    );
+    assert_eq!(cached["data"], saved["data"]);
+    assert_eq!(cached["data"]["next_cursor"], "new-cursor");
+}
+
+#[test]
+fn late_inbox_response_preserves_successful_thread_mutations() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    struct Slow {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+        body: Value,
+    }
+    impl Host for Slow {
+        fn perform(&mut self, action: Value) -> std::result::Result<Value, String> {
+            assert_eq!(action["type"], "http");
+            self.entered.send(()).unwrap();
+            self.release.recv().unwrap();
+            Ok(json!({"status":200,"body":self.body.to_string()}))
+        }
+    }
+
+    for operation in [
+        "start_thread",
+        "archive_thread",
+        "snooze_thread",
+        "flush_outbox",
+    ] {
+        let (mut c, mut h) = (MobileClient::new(), Fake::default());
+        login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+        let old_id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+        let new_id = "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+        let old = json!({"threads":[{"id":old_id,"title":"Existing","status":"idle"}],"next_cursor":null});
+        h.responses.push_back((200, old.clone()));
+        call(&mut c, &mut h, "threads", json!({}));
+        if operation == "flush_outbox" {
+            h.offline = true;
+            call(
+                &mut c,
+                &mut h,
+                "start_thread",
+                json!({"content":"Created offline"}),
+            );
+            h.offline = false;
+        }
+        let client = Arc::new(Mutex::new(c));
+        let (entered, waiting) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let reader = client.clone();
+        let request = std::thread::spawn(move || {
+            crate::bridge::dispatch(
+                &reader,
+                r#"{"operation":"threads","args":{}}"#,
+                &mut Slow {
+                    entered,
+                    release: released,
+                    body: old,
+                },
+            )
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        let created = matches!(operation, "start_thread" | "flush_outbox");
+        let thread = if created {
+            json!({"id":new_id,"title":"Created","status":"idle","messages":[]})
+        } else {
+            json!({"id":old_id,"title":"Updated","status":"idle","archive_status":if operation == "archive_thread" { "archived" } else { "active" },
+                "snoozed_until": if operation == "snooze_thread" { json!("2099-01-01T00:00:00Z") } else { Value::Null },"messages":[]})
+        };
+        if created {
+            h.responses
+                .push_back((200, json!({"models":[{"provider":"chatgpt","id":"gpt-a"}]})));
+        }
+        h.responses.push_back((200, thread));
+        let args = match operation {
+            "start_thread" => json!({"content":"Created"}),
+            "snooze_thread" => json!({"id":old_id,"snooze":"2099-01-01T00:00:00Z"}),
+            _ => json!({"id":old_id}),
+        };
+        let mutation = call(&mut client.lock().unwrap(), &mut h, operation, args);
+        release.send(()).unwrap();
+        let completed: Value = serde_json::from_str(&request.join().unwrap()).unwrap();
+        assert!(mutation.get("error").is_none(), "{operation}: {mutation}");
+        let cached = call(
+            &mut client.lock().unwrap(),
+            &mut h,
+            "cached_threads",
+            json!({}),
+        );
+        assert_eq!(completed["data"]["threads"], cached["data"]["threads"]);
+        let rows = cached["data"]["threads"].as_array().unwrap();
+        if created {
+            assert_eq!(rows.len(), 2, "{operation}: {cached}");
+            assert!(
+                rows.iter().any(|row| row["id"] == new_id),
+                "{operation}: {cached}"
+            );
+        } else {
+            assert_eq!(rows[0]["title"], "Updated", "{operation}: {cached}");
+            assert_eq!(
+                rows[0]["section"],
+                if operation == "archive_thread" {
+                    "archived"
+                } else {
+                    "snoozed"
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn inbox_recording_preserves_the_newer_response_when_http_finishes_out_of_order() {
+    let (mut store, _) = Store::open(":memory:").unwrap();
+    let old = store.begin_inbox_read();
+    let newer = store.begin_inbox_read();
+    let old_page =
+        json!({"threads":[{"id":"old","title":"Old list","status":"idle"}],"next_cursor":null});
+    let new_page = json!({"threads":[{"id":"new","title":"New list","status":"idle"}],"next_cursor":"new-cursor"});
+    let fresh = store::record(
+        &mut store,
+        "threads",
+        "ana",
+        &json!({}),
+        Ok(new_page),
+        20,
+        Some(newer),
+    )
+    .unwrap();
+    assert_eq!(fresh["freshness"]["state"], "live");
+    let late = store::record(
+        &mut store,
+        "threads",
+        "ana",
+        &json!({}),
+        Ok(old_page),
+        30,
+        Some(old),
+    )
+    .unwrap();
+    assert_eq!(late["threads"], fresh["threads"]);
+    let cached = store.inbox("ana").unwrap();
+    assert_eq!(cached["threads"][0]["id"], "new");
+    assert_eq!(cached["next_cursor"], "new-cursor");
+    assert_eq!(cached["freshness"]["as_of"], 20);
+
+    // A subsequent current refresh must still be able to replace the cache.
+    let latest = store.begin_inbox_read();
+    // Conversation reads and rejected writes must not supersede an inbox GET.
+    store::record(
+        &mut store,
+        "thread",
+        "ana",
+        &json!({"id":"new"}),
+        Ok(json!({"id":"new","status":"idle","messages":[]})),
+        35,
+        None,
+    )
+    .unwrap();
+    assert!(
+        store::record(
+            &mut store,
+            "archive_thread",
+            "ana",
+            &json!({"id":"new"}),
+            Err("Access denied"),
+            36,
+            None
+        )
+        .is_err()
+    );
+    let refreshed = store::record(
+        &mut store,
+        "threads",
+        "ana",
+        &json!({}),
+        Ok(json!({"threads":[{"id":"latest","status":"idle"}],"next_cursor":null})),
+        40,
+        Some(latest),
+    )
+    .unwrap();
+    assert_eq!(refreshed["threads"][0]["id"], "latest");
+    assert_eq!(store.inbox("ana").unwrap()["freshness"]["as_of"], 40);
+}
+
+#[test]
+fn prefetch_is_bounded_freshness_aware_and_reads_offline_without_navigating() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let ids = [
+        "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+        "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+        "8f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+        "9f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+    ];
+    h.responses.push_back((
+        200,
+        json!({"threads":ids.map(|id| json!({"id":id,"status":"idle"})),"next_cursor":null}),
+    ));
+    call(&mut c, &mut h, "navigate", json!({"url":"/threads"}));
+    let inbox = call(&mut c, &mut h, "threads", json!({}));
+    let generation = inbox["view"]["generation"].clone();
+    let navigation = inbox["view"]["navigation"].clone();
+    let args = json!({"if_generation":generation});
+    for id in &ids[..3] {
+        h.responses.push_back((200, json!({"id":id,"revision":7,"status":"idle","messages":[{"content":format!("Warm {id}")}]})));
+    }
+    let warmed = call(&mut c, &mut h, "prefetch_threads", args.clone());
+    assert_eq!(warmed["data"]["prefetched"], 3, "{warmed}");
+    assert_eq!(warmed["view"]["navigation"], navigation);
+    let requests = h.actions.len();
+    assert_eq!(
+        call(&mut c, &mut h, "prefetch_threads", args)["data"]["prefetched"],
+        0
+    );
+    assert_eq!(h.actions.len(), requests);
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":ids[3]}))["data"]["freshness"]["state"],
+        "never_loaded"
+    );
+    h.offline = true;
+    assert_eq!(
+        call(&mut c, &mut h, "thread", json!({"id":ids[0]}))["data"]["messages"][0]["content"],
+        format!("Warm {}", ids[0])
+    );
+    assert!(
+        call(
+            &mut c,
+            &mut h,
+            "prefetch_threads",
+            json!({"if_generation":0})
+        )["error"]
+            .is_string()
+    );
+}
+
+#[test]
+fn registered_non_thread_feature_uses_the_bridge_cache_and_navigation_prefetch() {
+    use crate::sync::{Candidate, Context, Feature, Request};
+    use std::sync::{Arc, Mutex};
+
+    // A different API shape and cache implementation: neither the engine nor
+    // the bridge can assume a thread ID, messages, or a `freshness` field.
+    #[derive(Default)]
+    struct Catalog(Mutex<Option<Value>>);
+    impl Feature for Catalog {
+        fn operations(&self) -> &'static [&'static str] {
+            &["catalog"]
+        }
+        fn load(
+            &self,
+            server: &Url,
+            _: &str,
+            request: &Request,
+            _: i64,
+            transport: &mut dyn Transport,
+        ) -> Result<Value> {
+            successful(transport.send(
+                request.args["method"].as_str().unwrap_or("GET"),
+                endpoint(server, "api/catalog"),
+                None,
+            )?)
+        }
+        fn cached(&self, _: &mut Store, _: &str, _: &Request, _: i64) -> Result<Value> {
+            self.0.lock().unwrap().clone().ok_or("No catalog cached")
+        }
+        fn record(
+            &self,
+            _: &mut Store,
+            _: &str,
+            _: &Request,
+            result: Result<Value>,
+            _: i64,
+            _: Option<u64>,
+        ) -> Result<Value> {
+            match result {
+                Ok(data) => {
+                    *self.0.lock().unwrap() = Some(data.clone());
+                    Ok(data)
+                }
+                Err(OFFLINE) => self.0.lock().unwrap().clone().ok_or(OFFLINE),
+                Err(error) => Err(error),
+            }
+        }
+        fn candidates(&self, context: &mut Context<'_>) -> Result<Vec<Candidate>> {
+            Ok(if context.navigation.tab == "home" {
+                vec![Candidate {
+                    request: Request {
+                        operation: "catalog".into(),
+                        args: json!({}),
+                    },
+                    cached_at: None,
+                    max_age_seconds: 60,
+                }]
+            } else {
+                vec![]
+            })
+        }
+    }
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    c.register_sync_feature(Arc::new(Catalog::default()))
+        .unwrap();
+    let client = Mutex::new(c);
+    let navigate: Value = serde_json::from_str(&crate::bridge::dispatch(
+        &client,
+        r#"{"operation":"navigate","args":{"url":"/home"}}"#,
+        &mut h,
+    ))
+    .unwrap();
+    let request = json!({"operation":"prefetch","args":{"if_generation":navigate["view"]["generation"],"if_revision":navigate["view"]["navigation"]["revision"]}}).to_string();
+    h.responses
+        .push_back((200, json!({"entries":["design", "engineering"]})));
+    let warmed: Value =
+        serde_json::from_str(&crate::bridge::dispatch(&client, &request, &mut h)).unwrap();
+    assert_eq!(warmed["data"]["prefetched"], 1, "{warmed}");
+    assert_eq!(warmed["view"]["navigation"], navigate["view"]["navigation"]);
+    let actions = h.actions.len();
+    let cached: Value = serde_json::from_str(&crate::bridge::dispatch(
+        &client,
+        r#"{"operation":"cached","args":{"operation":"catalog","args":{}}}"#,
+        &mut h,
+    ))
+    .unwrap();
+    assert_eq!(cached["data"]["entries"], json!(["design", "engineering"]));
+    assert_eq!(h.actions.len(), actions, "cached read used the network");
+    h.offline = true;
+    let offline: Value = serde_json::from_str(&crate::bridge::dispatch(
+        &client,
+        r#"{"operation":"read","args":{"operation":"catalog","args":{}}}"#,
+        &mut h,
+    ))
+    .unwrap();
+    assert_eq!(offline["data"], cached["data"]);
+    let unavailable: Value =
+        serde_json::from_str(&crate::bridge::dispatch(&client, &request, &mut h)).unwrap();
+    assert_eq!(
+        unavailable["data"]["prefetched"], 0,
+        "offline cache is not a successful prefetch"
+    );
+    let actions = h.actions.len();
+    for operation in ["read", "cached"] {
+        let stale: Value = serde_json::from_str(&crate::bridge::dispatch(&client, &json!({"operation":operation,"args":{"operation":"catalog","args":{},"if_generation":0}}).to_string(), &mut h)).unwrap();
+        assert_eq!(stale["error"], "The account changed. Load again.");
+    }
+    let mutation: Value = serde_json::from_str(&crate::bridge::dispatch(
+        &client,
+        r#"{"operation":"read","args":{"operation":"catalog","args":{"method":"POST"}}}"#,
+        &mut h,
+    ))
+    .unwrap();
+    assert_eq!(mutation["error"], "Invalid background read");
+    let unregistered: Value = serde_json::from_str(&crate::bridge::dispatch(&client, r#"{"operation":"read","args":{"operation":"start_thread","args":{"content":"Do not send"}}}"#, &mut h)).unwrap();
+    assert!(unregistered["error"].is_string());
+    assert_eq!(h.actions.len(), actions, "rejected reads performed HTTP");
+}
+
+#[test]
+fn feature_read_reservations_are_independent_and_cannot_survive_store_replacement() {
+    let (mut store, _) = Store::open(":memory:").unwrap();
+    let notes = store.begin_read("notes/ana");
+    let tasks = store.begin_read("tasks/ana");
+    assert!(store.is_current_read("notes/ana", notes));
+    assert!(store.is_current_read("tasks/ana", tasks));
+    assert!(!store.is_current_read("tasks/ana", notes));
+    let newer = store.begin_read("notes/ana");
+    assert!(!store.is_current_read("notes/ana", notes));
+    assert!(store.is_current_read("notes/ana", newer));
+    assert!(store.is_current_read("tasks/ana", tasks));
+    drop(store);
+    let (mut reopened, _) = Store::open(":memory:").unwrap();
+    assert!(!reopened.is_current_read("notes/ana", newer));
+    let current = reopened.begin_read("notes/ana");
+    assert!(!reopened.is_current_read("notes/ana", newer));
+    assert!(reopened.is_current_read("notes/ana", current));
+}
+
+#[test]
+fn prefetch_stops_on_cancellation_or_navigation_without_waiting_for_http() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+    struct Slow {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+    impl Host for Slow {
+        fn perform(&mut self, action: Value) -> std::result::Result<Value, String> {
+            assert_eq!(action["type"], "http");
+            self.entered.send(()).unwrap();
+            self.release.recv().unwrap();
+            Ok(
+                json!({"status":200,"body":json!({"id":"6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53","revision":1,"status":"idle","messages":[]}).to_string()}),
+            )
+        }
+    }
+    for operation in ["cancel_prefetch", "navigate"] {
+        let (mut c, mut h) = (MobileClient::new(), Fake::default());
+        login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+        let ids = [
+            "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+            "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+        ];
+        h.responses.push_back((
+            200,
+            json!({"threads":ids.map(|id| json!({"id":id,"status":"idle"})),"next_cursor":null}),
+        ));
+        let view = call(&mut c, &mut h, "navigate", json!({"url":"/threads"}));
+        call(&mut c, &mut h, "threads", json!({}));
+        let args = json!({"if_generation":view["view"]["generation"]});
+        let client = Arc::new(Mutex::new(c));
+        let (entered, waiting) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let reader = client.clone();
+        let request = json!({"operation":"prefetch_threads","args":args}).to_string();
+        let worker = std::thread::spawn(move || {
+            crate::bridge::dispatch(
+                &reader,
+                &request,
+                &mut Slow {
+                    entered,
+                    release: released,
+                },
+            )
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        let controls = client.clone();
+        let (completed, completion) = mpsc::channel();
+        let control = std::thread::spawn(move || {
+            let duplicate: Value = serde_json::from_str(&crate::bridge::dispatch(
+                &controls,
+                &json!({"operation":"prefetch_threads","args":args}).to_string(),
+                &mut h,
+            ))
+            .unwrap();
+            assert_eq!(duplicate["error"], "Prefetch already running");
+            let stop_args = if operation == "navigate" {
+                json!({"url":"/threads/6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53"})
+            } else {
+                args
+            };
+            let stopped = crate::bridge::dispatch(
+                &controls,
+                &json!({"operation":operation,"args":stop_args}).to_string(),
+                &mut h,
+            );
+            completed.send(stopped).unwrap();
+        });
+        let cancelled = completion.recv_timeout(Duration::from_secs(2));
+        release.send(()).unwrap();
+        drop(release);
+        control.join().unwrap();
+        assert!(
+            serde_json::from_str::<Value>(&cancelled.expect("cancellation waited for HTTP"))
+                .unwrap()
+                .get("error")
+                .is_none()
+        );
+        let result: Value = serde_json::from_str(&worker.join().unwrap()).unwrap();
+        assert_eq!(result["data"]["prefetched"], 1);
+        assert!(
+            waiting.try_recv().is_err(),
+            "cancelled burst fetched another thread"
+        );
+    }
+}
+
+#[test]
+fn background_sync_warms_reads_without_navigating_and_rejects_stale_accounts() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let selected = call(
+        &mut c,
+        &mut h,
+        "navigate",
+        json!({"url":format!("/threads/{id}")}),
+    );
+    let generation = selected["view"]["generation"].clone();
+    let navigation = selected["view"]["navigation"].clone();
+    h.responses.extend([
+        (200, json!({"threads":[{"id":id,"title":"Fresh title","status":"idle","archive_status":"active"}],"next_cursor":null})),
+        (200, json!({"id":id,"status":"idle","archive_status":"active","messages":[{"id":"reply","role":"assistant","content":"Finished while away"}]})),
+    ]);
+    let synced = call(&mut c, &mut h, "sync", json!({"if_generation":generation}));
+    assert_eq!(synced["data"]["fresh"], true, "{synced}");
+    assert_eq!(synced["view"]["navigation"], navigation);
+    assert_eq!(
+        call(&mut c, &mut h, "cached_threads", json!({}))["data"]["threads"][0]["title"],
+        "Fresh title"
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["messages"][0]["content"],
+        "Finished while away"
+    );
+
+    h.offline = true;
+    let offline = call(&mut c, &mut h, "sync", json!({"if_generation":generation}));
+    assert_eq!(offline["data"]["fresh"], false, "{offline}");
+    assert_eq!(offline["view"]["navigation"], navigation);
+    let before = h.actions.len();
+    assert!(call(&mut c, &mut h, "sync", json!({"if_generation":0}))["error"].is_string());
+    assert_eq!(h.actions.len(), before);
+}
+
+#[test]
+fn home_uses_selected_scope_and_never_the_offline_thread_store() {
+    let (mut client, mut host) = (MobileClient::new(), Fake::default());
+    login(&mut client, &mut host, "https://one.test", 1, i64::MAX);
+    let generation =
+        call(&mut client, &mut host, "snapshot", json!({}))["view"]["generation"].clone();
+    let args = json!({"if_generation":generation,"account_handle":"another-account"});
+    let before = host.actions.len();
+    host.responses.push_back((
+        200,
+        json!({"status":"refreshing","snapshot":null,"refresh_after_seconds":3}),
+    ));
+    let result = call(&mut client, &mut host, "home", args.clone());
+    assert_eq!(result["data"]["status"], "refreshing");
+    assert_eq!(host.actions[before]["method"], "GET");
+    assert!(
+        host.actions[before]["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/api/accounts/ana/home")
+    );
+    assert!(host.directory.is_none());
+    host.responses.push_back((403, json!({})));
+    let result = call(&mut client, &mut host, "refresh_home", args.clone());
+    assert_eq!(result["data"]["reason"], "sign_in_required");
+    assert!(result["data"]["snapshot"].is_null());
+    assert_eq!(host.actions.last().unwrap()["method"], "POST");
+    host.offline = true;
+    assert!(call(&mut client, &mut host, "home", args.clone())["error"].is_string());
+    host.offline = false;
+    let before = host.actions.len();
+    assert!(call(&mut client, &mut host, "home", json!({"if_generation":0}))["error"].is_string());
+    assert_eq!(host.actions.len(), before);
+    assert!(host.directory.is_none());
+}
+
+#[test]
+fn home_routes_to_login_on_the_first_refused_refresh() {
+    for wrapped in [false, true] {
+        for status in [400, 401, 503] {
+            let (mut client, mut host) = (MobileClient::new(), Fake::default());
+            login(&mut client, &mut host, "https://one.test", 1, 1);
+            let generation =
+                call(&mut client, &mut host, "snapshot", json!({}))["view"]["generation"].clone();
+            host.responses
+                .push_back((status, json!({"error":"invalid_grant"})));
+            let args = json!({"if_generation":generation});
+            let request = if wrapped {
+                json!({"operation":"read","args":{"operation":"home","args":{},"if_generation":generation}})
+            } else {
+                json!({"operation":"home","args":args})
+            };
+            let response: Value = serde_json::from_str(&crate::bridge::dispatch(
+                &std::sync::Mutex::new(client),
+                &request.to_string(),
+                &mut host,
+            ))
+            .unwrap();
+            if status == 503 {
+                assert_eq!(response["error"], "Token service unavailable");
+                assert!(response["data"].is_null());
+                assert!(response["view"]["active_profile_id"].is_string());
+                continue;
+            }
+            assert!(response.get("error").is_none(), "{response}");
+            assert_eq!(response["data"]["reason"], "sign_in_required");
+            assert!(response["data"]["snapshot"].is_null());
+            assert!(response["view"]["active_profile_id"].is_null());
+            assert!(response["view"]["generation"].as_u64() > generation.as_u64());
+            assert!(host.directory.is_none(), "Home opened an offline store");
+            assert!(host.responses.is_empty());
+        }
+    }
+}
+
+#[test]
+fn ship_reviews_are_online_only_and_approval_replays_the_exact_review() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let request = "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let original =
+        json!({"id":id,"status":"idle","can_ship":true,"archive_status":"active","messages":[]});
+    h.responses.push_back((200, original.clone()));
+    assert_eq!(
+        call(&mut c, &mut h, "thread", json!({"id":id}))["data"]["can_ship"],
+        true
+    );
+    let review = json!({"request_id":request,"head_sha":"a".repeat(40),"base_sha":"b".repeat(40),
+        "target_branch":"threads/review","mode":"branch","diff":"reviewed diff"});
+    h.responses.push_back((200, review.clone()));
+    assert_eq!(
+        call(
+            &mut c,
+            &mut h,
+            "ship_preview",
+            json!({"id":id,"generation":generation})
+        )["data"],
+        review
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["state"],
+        "completed"
+    );
+    let mut approval = review.clone();
+    approval["id"] = json!(id);
+    approval["generation"] = generation.clone();
+    assert!(call(&mut c, &mut h, "ship_thread", approval.clone())["error"].is_string());
+    approval["consent"] = json!(true);
+    h.offline = true;
+    for (op, args) in [
+        ("ship_preview", json!({"id":id,"generation":generation})),
+        ("ship_thread", approval.clone()),
+        ("reconcile_ship", approval.clone()),
+    ] {
+        assert!(call(&mut c, &mut h, op, args)["error"].is_string());
+    }
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["state"],
+        "completed"
+    );
+    h.offline = false;
+    assert_eq!(
+        call(&mut c, &mut h, "flush_outbox", json!({}))["data"]["sent"],
+        0
+    );
+    h.responses.push_back((0, Value::Null));
+    assert!(call(&mut c, &mut h, "ship_thread", approval.clone())["error"].is_string());
+    let lost_body = sent_body(&h);
+    let mut shipping = original.clone();
+    shipping["status"] = json!("shipping");
+    h.responses.push_back((200, shipping));
+    let shipped = call(&mut c, &mut h, "ship_thread", approval.clone());
+    assert_eq!(shipped["data"]["working"], true, "{shipped}");
+    assert_eq!(shipped["data"]["can_ship"], false);
+    assert_eq!(sent_body(&h), lost_body);
+    assert_eq!(
+        lost_body,
+        json!({"request_id":request,"head_sha":"a".repeat(40),"base_sha":"b".repeat(40),
+        "target_branch":"threads/review","mode":"branch"})
+    );
+    h.responses.push_back((200, original));
+    let reconciled = call(&mut c, &mut h, "reconcile_ship", approval.clone());
+    assert_eq!(reconciled["data"]["working"], false);
+    assert_eq!(sent_body(&h), json!({"request_id":request}));
+    assert!(
+        h.actions.last().unwrap()["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/ship-reconcile")
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["working"],
+        false
+    );
+    approval["generation"] = json!(u64::MAX);
+    let count = h.actions.len();
+    for op in ["ship_preview", "ship_thread", "reconcile_ship"] {
+        assert!(call(&mut c, &mut h, op, approval.clone())["error"].is_string());
+    }
+    assert_eq!(
+        h.actions.len(),
+        count,
+        "A stale screen cannot use another session"
+    );
+}
+
+#[test]
+fn ship_prompt_retries_without_duplicate_messages_and_keeps_confirmed_state() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    let args = json!({"id":SERVER_ID,"generation":generation});
+    let count = h.actions.len();
+    assert!(
+        call(
+            &mut c,
+            &mut h,
+            "ship_prompt",
+            json!({"id":SERVER_ID,"generation":0})
+        )["error"]
+            .is_string()
+    );
+    assert_eq!(h.actions.len(), count);
+    h.offline = true;
+    assert!(call(&mut c, &mut h, "ship_prompt", args.clone())["error"].is_string());
+    h.offline = false;
+    assert_eq!(
+        call(&mut c, &mut h, "flush_outbox", json!({}))["data"]["sent"],
+        0
+    );
+    h.responses.push_back((0, Value::Null));
+    assert!(call(&mut c, &mut h, "ship_prompt", args.clone())["error"].is_string());
+    let lost = sent_body(&h);
+    h.responses.push_back((200, json!({"id":SERVER_ID,"status":"queued","ship_status":"shipping","can_ship":true,"messages":[]})));
+    let started = call(&mut c, &mut h, "ship_prompt", args);
+    assert_eq!(sent_body(&h), lost);
+    assert!(lost["request_id"].is_string());
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        format!("https://one.test/api/accounts/ana/threads/{SERVER_ID}/ship-prompt")
+    );
+    assert_eq!(started["data"]["working"], true);
+    assert_eq!(started["data"]["can_ship"], false);
+    h.responses.push_back((200, json!({"id":SERVER_ID,"status":"idle","ship_status":"shipped","can_ship":true,"can_archive":true,"messages":[]})));
+    let shipped = call(&mut c, &mut h, "thread", json!({"id":SERVER_ID}));
+    assert_eq!(shipped["data"]["can_ship"], false);
+    assert_eq!(shipped["data"]["can_archive"], true);
+    h.offline = true;
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":SERVER_ID}))["data"]["ship_status"],
+        "shipped"
+    );
+}
 
 #[derive(Default)]
 struct Fake {
@@ -71,6 +951,184 @@ impl Host for Fake {
         }
     }
 }
+
+#[test]
+fn organization_prompt_settings_use_the_saved_accounts_authority_without_switching() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let one = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let two = login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    let before = call(&mut c, &mut h, "snapshot", json!({}))["view"].clone();
+    let args = json!({
+        "profile_id":one, "account_handle":"team", "name":"ship", "title":"Ship",
+        "body":"Check Linux first", "if_generation":before["generation"]
+    });
+    for operation in ["prompts", "prompt", "save_prompt", "delete_prompt"] {
+        h.responses
+            .push_back((200, json!({"prompts":[], "can_edit":true})));
+        let result = call(&mut c, &mut h, operation, args.clone());
+        assert!(result.get("error").is_none(), "{result}");
+        let request = h
+            .actions
+            .iter()
+            .rev()
+            .find(|a| a["type"] == "http")
+            .unwrap();
+        assert!(
+            request["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://one.test/api/accounts/team/prompts")
+        );
+        assert_eq!(
+            request["headers"]["Authorization"],
+            format!("Bearer {}", token(i64::MAX, 1))
+        );
+        assert_eq!(result["view"]["active_profile_id"], two);
+        assert_eq!(result["view"]["navigation"], before["navigation"]);
+        assert_eq!(result["view"]["generation"], before["generation"]);
+    }
+    let before_requests = h.actions.len();
+    assert!(
+        call(
+            &mut c,
+            &mut h,
+            "prompts",
+            json!({"profile_id":"missing", "account_handle":"team"})
+        )["error"]
+            .is_string()
+    );
+    assert_eq!(h.actions.len(), before_requests);
+}
+
+#[test]
+fn prompt_editors_cannot_use_a_new_profiles_authority_after_switching() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    for operation in ["prompts", "save_prompt", "delete_prompt"] {
+        let result = call(
+            &mut c,
+            &mut h,
+            operation,
+            json!({
+                "account_handle":"team", "name":"ship", "title":"Ship", "body":"Check Linux first",
+                "if_generation":generation
+            }),
+        );
+        assert_eq!(
+            result["error"],
+            "The account changed. Reopen Saved Prompts."
+        );
+    }
+    // Fake would panic on an unplanned request, so none of the stale operations
+    // reached the second server. A freshly opened library can still load there.
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    h.responses
+        .push_back((200, json!({"prompts":[], "can_edit":false})));
+    let result = call(
+        &mut c,
+        &mut h,
+        "prompts",
+        json!({"account_handle":"team", "if_generation":generation}),
+    );
+    assert_eq!(result["data"], json!({"prompts":[], "can_edit":false}));
+}
+
+#[test]
+fn session_records_use_authenticated_message_routes_and_fail_closed_after_revocation_or_switch() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let thread = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let message = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let id = "11111111-1111-4111-8111-111111111111";
+    let mut catalog: Value = serde_json::from_str(include_str!(
+        "../../../../apps/customer-management/app.json"
+    ))
+    .unwrap();
+    catalog["title"] = json!("Accounts");
+    catalog["ui_modules"][0]["source"] = json!("// installed source");
+    let row = json!({"id":id,"revision":1,"name":"Northstar","email":null,"status":"active"});
+    let entry = json!({"workspace":catalog,"module":"accounts.customers","reference":{"model":"accounts.customer","id":id}});
+    let args = json!({"thread":thread,"message":message,"generation":c.vault.generation,"surface":"dddddddd-dddd-4ddd-8ddd-dddddddddddd"});
+    h.responses.push_back((200, entry.clone()));
+    h.responses.push_back((200, json!({"record":row})));
+    let opened = call(&mut c, &mut h, "record_open", args.clone());
+    assert!(opened.get("error").is_none(), "{opened}");
+    assert_eq!(opened["data"]["view"]["record"], row);
+    assert_eq!(opened["data"]["entry"], entry["reference"]);
+    let http: Vec<_> = h.actions.iter().filter(|a| a["type"] == "http").collect();
+    let base = format!("https://one.test/api/accounts/ana/threads/{thread}/records/{message}");
+    assert_eq!(http[http.len() - 2]["url"], base);
+    assert_eq!(http.last().unwrap()["url"], format!("{base}/query"));
+    let body: Value = serde_json::from_str(http.last().unwrap()["body"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        body,
+        json!({"module":"accounts.customers","query":"accounts.customer.get","input":{"id":id}})
+    );
+    assert!(!opened.to_string().contains(&c.vault.profiles[0].access));
+
+    let mut stale_surface = args.clone();
+    stale_surface["surface"] = json!("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+    let count = h.actions.len();
+    assert!(call(&mut c, &mut h, "record_close", stale_surface)["error"].is_string());
+    assert_eq!(h.actions.len(), count);
+
+    // A retained request is retried under the same authenticated message, never
+    // sent to the preview API or queued for a different profile.
+    let mut update = args.clone();
+    update["action"] = json!("accounts.customer.update");
+    update["request_id"] = json!("cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+    update["input"] = json!({"id":id,"expected_revision":1,"values":{"status":"paused"}});
+    h.responses
+        .push_back((500, json!({"error":{"code":"UNAVAILABLE"}})));
+    let unknown = call(&mut c, &mut h, "record_action", update);
+    assert_eq!(unknown["data"]["view"]["can_retry"], true);
+    let original = h.actions.last().unwrap()["body"].clone();
+
+    // Foregrounding/remounting revalidates access and current data, but cannot
+    // turn an uncertain submission into a fresh write with a different UUID.
+    call(&mut c, &mut h, "record_close", args.clone());
+    h.responses.push_back((200, entry.clone()));
+    h.responses.push_back((200, json!({"record":row})));
+    let reopened = call(&mut c, &mut h, "record_open", args.clone());
+    assert_eq!(reopened["data"]["view"]["can_retry"], true);
+
+    // A dropped response receives one byte-identical transport retry. A second
+    // loss clears all rendered data, retaining only the unresolved submission.
+    h.responses.extend([(0, Value::Null), (0, Value::Null)]);
+    let disconnected = call(&mut c, &mut h, "record_retry", args.clone());
+    assert_eq!(disconnected["data"]["view"]["connected"], false);
+    assert!(disconnected["data"]["view"]["modules"].is_null());
+    let attempts: Vec<_> = h.actions.iter().rev().take(2).collect();
+    assert!(attempts.iter().all(|request| request["body"] == original));
+    h.responses.push_back((200, entry.clone()));
+    h.responses.push_back((200, json!({"record":row})));
+    let reopened = call(&mut c, &mut h, "record_open", args.clone());
+    assert_eq!(reopened["data"]["view"]["can_retry"], true);
+    h.responses
+        .push_back((403, json!({"error":{"code":"FORBIDDEN"}})));
+    let denied = call(&mut c, &mut h, "record_retry", args.clone());
+    assert_eq!(h.actions.last().unwrap()["body"], original);
+    assert_eq!(denied["data"]["view"]["connected"], false);
+    assert!(denied["data"]["view"]["record"].is_null());
+    assert!(denied["data"]["view"]["modules"].is_null());
+
+    h.responses.push_back((200, entry));
+    h.responses.push_back((200, json!({"record":row})));
+    call(&mut c, &mut h, "record_open", args.clone());
+    call(&mut c, &mut h, "select_organization", json!({"name":"ana"}));
+    // Change to another actual signed-in profile, then send the old surface's command.
+    login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    let count = h.actions.len();
+    assert!(call(&mut c, &mut h, "record_retry", args)["error"].is_string());
+    assert_eq!(h.actions.len(), count);
+    assert_eq!(
+        call(&mut c, &mut h, "flush_outbox", json!({}))["data"]["sent"],
+        0
+    );
+}
+
 #[test]
 fn decision_answers_are_online_only_retry_idempotently_and_cache_terminal_metadata() {
     let (mut c, mut h) = (MobileClient::new(), Fake::default());
@@ -259,6 +1317,95 @@ fn pkce_tamper_and_cancel_are_single_use_and_preserve_selection() {
     assert!(c.attempt.is_none());
 }
 #[test]
+fn connecting_github_saves_a_tuist_connection_without_signing_in() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let id = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    // A link opens Profile with Connect GitHub offered; it never starts the browser itself.
+    let opened = call(
+        &mut c,
+        &mut h,
+        "navigate",
+        json!({"url":"luft://app/profile/github?server=https%3A%2F%2Fone.test"}),
+    );
+    assert_eq!(opened["view"]["navigation"]["tab"], "profile");
+    assert_eq!(opened["view"]["navigation"]["connect_github"], true);
+    assert_eq!(opened["view"]["navigation"]["path"], "/profile/github");
+    assert!(c.attempt.is_none());
+    let begin = |c: &mut MobileClient, h: &mut Fake| {
+        h.responses.push_back((
+            200,
+            json!({"url":"https://tuist.test/integrations/github/connect?attempt=a"}),
+        ));
+        // The profile decides the server, not the caller.
+        let begun = call(
+            c,
+            h,
+            "begin_sign_in",
+            json!({"provider":"github","profile_id":id,"server":"https://two.test"}),
+        );
+        assert_eq!(
+            begun["data"]["url"],
+            "https://tuist.test/integrations/github/connect?attempt=a"
+        );
+        let request = h.actions.last().unwrap().clone();
+        assert_eq!(request["method"], "POST");
+        assert_eq!(
+            request["url"],
+            "https://one.test/api/me/github-connection/attempts"
+        );
+        let body: Value = serde_json::from_str(request["body"].as_str().unwrap()).unwrap();
+        assert_eq!(body["redirect_uri"], CALLBACK);
+        let attempt = c.attempt.as_ref().unwrap();
+        assert_eq!(body["code_challenge"], attempt.pkce.challenge.as_str());
+        (
+            body["state"].as_str().unwrap().to_string(),
+            attempt.pkce.verifier.clone(),
+        )
+    };
+    let (state, verifier) = begin(&mut c, &mut h);
+    h.responses
+        .push_back((200, json!({"connected":true,"login":"ana"})));
+    let finished = call(
+        &mut c,
+        &mut h,
+        "finish_sign_in",
+        json!({"url":format!("{CALLBACK}?code=one-time&state={state}")}),
+    );
+    assert_eq!(finished["data"]["github"]["login"], "ana", "{finished}");
+    let request = h.actions.last().unwrap();
+    assert_eq!(request["url"], "https://one.test/api/me/github-connection");
+    let body: Value = serde_json::from_str(request["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body, json!({"code":"one-time","code_verifier":verifier}));
+    // Connecting never adds, switches or replaces a profile's sign-in.
+    assert_eq!(finished["view"]["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(finished["view"]["active_profile_id"], id);
+    assert_eq!(c.vault.profiles[0].refresh, "refresh-1");
+    // A code Tuist no longer accepts asks to connect again.
+    let (state, _) = begin(&mut c, &mut h);
+    h.responses.push_back((422, json!({"message":"expired"})));
+    let expired = call(
+        &mut c,
+        &mut h,
+        "finish_sign_in",
+        json!({"url":format!("{CALLBACK}?code=old&state={state}")}),
+    );
+    assert_eq!(expired["error"], GITHUB_CONNECTION_EXPIRED);
+    assert!(c.attempt.is_none());
+    // Profile shows the connection and can remove it.
+    h.responses
+        .push_back((200, json!({"connected":true,"login":"ana"})));
+    let shown = call(&mut c, &mut h, "github_connection", json!({}));
+    assert_eq!(shown["data"]["login"], "ana");
+    assert_eq!(h.actions.last().unwrap()["method"], "GET");
+    h.responses
+        .push_back((200, json!({"connected":false,"login":null})));
+    let removed = call(&mut c, &mut h, "disconnect_github", json!({}));
+    assert_eq!(removed["data"]["connected"], false);
+    let request = h.actions.last().unwrap();
+    assert_eq!(request["method"], "DELETE");
+    assert_eq!(request["url"], "https://one.test/api/me/github-connection");
+}
+#[test]
 fn callbacks_require_exact_route_and_unique_parameters() {
     for suffix in ["/", "/other", ":123", "@evil.test", ""] {
         let (mut c, mut h) = (MobileClient::new(), Fake::default());
@@ -297,7 +1444,8 @@ fn membership_refresh_preserves_navigation_unless_selected_organization_changes(
         "select_organization",
         json!({"id":id,"name":"team"}),
     );
-    assert_eq!(selected["view"]["navigation"]["path"], "/threads");
+    // Profile, where the account menu is, stays selected.
+    assert_eq!(selected["view"]["navigation"]["path"], "/profile");
     call(&mut c, &mut h, "navigate", json!({"url":path}));
     h.responses.push_back((200, json!({"organizations":[]})));
     let removed = call(&mut c, &mut h, "organizations", json!({}));
@@ -326,7 +1474,7 @@ fn multiple_origins_dedup_and_selection_are_durable() {
         assert_eq!(restored["view"][field], result["view"][field]);
     }
     // Screen state is deliberately process-local, unlike saved accounts.
-    assert_eq!(restored["view"]["navigation"]["path"], "/threads");
+    assert_eq!(restored["view"]["navigation"]["path"], "/home");
 }
 #[test]
 fn accounts_flatten_memberships_across_profiles_through_the_active_one() {
@@ -414,20 +1562,47 @@ fn rotated_pair_survives_failed_write_and_retries_before_any_network() {
 }
 #[test]
 fn transient_refresh_keeps_pair_definitive_rejection_blocks_profile() {
-    for (status, body, rejected) in [
-        (503, json!({}), false),
-        (400, json!({"error":"invalid_grant"}), true),
-        (401, json!({}), true),
-        (200, json!({"access_token":"only"}), true),
+    for (status, body, reason) in [
+        (503, json!({}), None),
+        (400, json!({"error":"invalid_grant"}), Some("invalid_grant")),
+        (401, json!({}), Some("unauthorized")),
+        (
+            200,
+            json!({"access_token":"only"}),
+            Some("incomplete_token_response"),
+        ),
+        (
+            200,
+            json!({"access_token":"malformed","refresh_token":"rotated-secret"}),
+            Some("invalid_access_token"),
+        ),
+        (
+            200,
+            json!({"access_token":token(i64::MAX,2),"refresh_token":"rotated-secret"}),
+            Some("identity_mismatch"),
+        ),
     ] {
         let (mut c, mut h) = (MobileClient::new(), Fake::default());
         let id = login(&mut c, &mut h, "https://one.test", 1, 1);
+        let before = call(&mut c, &mut h, "snapshot", json!({}));
         h.responses.push_back((status, body));
         let result = call(&mut c, &mut h, "projects", json!({}));
         assert!(result["error"].is_string());
-        assert_eq!(c.vault.profiles[0].rejected, rejected);
-        assert_eq!(c.vault.profiles[0].refresh, "refresh-1");
-        if rejected {
+        assert_eq!(result["view"]["profiles"][0]["id"], id);
+        assert_eq!(result["view"]["profiles"][0]["rejected"], reason.is_some());
+        let messages: Vec<_> = h
+            .logs
+            .iter()
+            .filter(|message| message.starts_with("session:"))
+            .map(String::as_str)
+            .collect();
+        if let Some(reason) = reason {
+            assert_eq!(
+                messages,
+                [format!("session: refresh rejected reason={reason}")]
+            );
+            assert!(result["view"]["active_profile_id"].is_null());
+            assert!(result["view"]["generation"].as_u64() > before["view"]["generation"].as_u64());
             assert!(
                 call(
                     &mut c,
@@ -437,6 +1612,19 @@ fn transient_refresh_keeps_pair_definitive_rejection_blocks_profile() {
                 )["error"]
                     .is_string()
             );
+            let mut reopened = MobileClient::new();
+            let snapshot = call(&mut reopened, &mut h, "snapshot", json!({}));
+            assert!(snapshot["view"]["active_profile_id"].is_null());
+            assert_eq!(
+                login(&mut reopened, &mut h, "https://one.test", 1, i64::MAX),
+                id
+            );
+            let snapshot = call(&mut reopened, &mut h, "snapshot", json!({}));
+            assert_eq!(snapshot["view"]["active_profile_id"], id);
+        } else {
+            assert!(messages.is_empty());
+            assert_eq!(result["view"]["active_profile_id"], id);
+            assert_eq!(c.vault.profiles[0].refresh, "refresh-1");
         }
     }
 }
@@ -761,6 +1949,57 @@ fn conversations_start_on_the_server_without_a_repository_and_retry_idempotently
     let disabled = call(&mut c, &mut h, "start_thread", content);
     assert_eq!(disabled["error"], THREADS_UNAVAILABLE);
     assert_eq!(posts(&h).len(), 4);
+}
+
+#[test]
+fn workspace_retry_preserves_saved_request_and_updates_cached_status() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let run = "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let message = json!({"id":"saved-message","role":"user","content":"are you there?"});
+    h.responses.push_back((200, json!({"id":id,"status":"workspace_unavailable",
+        "archive_status":"active","can_retry_workspace":true,"workspace_retry_run_id":run,"messages":[message.clone()]})));
+    let blocked = call(&mut c, &mut h, "thread", json!({"id":id}));
+    assert_eq!(blocked["data"]["state"], "workspace_unavailable");
+    assert_eq!(blocked["data"]["working"], false);
+    assert_eq!(blocked["data"]["can_retry_workspace"], true);
+    h.offline = true;
+    assert!(
+        call(
+            &mut c,
+            &mut h,
+            "retry_workspace",
+            json!({"id":id,"run_id":run})
+        )["error"]
+            .is_string()
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["state"],
+        "workspace_unavailable"
+    );
+    h.offline = false;
+    h.responses.push_back((200,json!({"id":id,"status":"resuming_workspace","archive_status":"active","messages":[message.clone()]})));
+    let retried = call(
+        &mut c,
+        &mut h,
+        "retry_workspace",
+        json!({"id":id,"run_id":run}),
+    );
+    assert_eq!(retried["data"]["working"], true);
+    assert_eq!(retried["data"]["can_retry_workspace"], false);
+    assert_eq!(retried["data"]["messages"], json!([message]));
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        format!("https://one.test/api/accounts/ana/threads/{id}/retry-workspace")
+    );
+    let body: Value =
+        serde_json::from_str(h.actions.last().unwrap()["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body, json!({"run_id":run}));
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["state"],
+        "resuming_workspace"
+    );
 }
 
 #[test]
@@ -1228,6 +2467,29 @@ fn url_navigation_survives_login_preserves_tab_stacks_and_resets_between_profile
         call(&mut c, &mut h, "switch_profile", json!({"id":first}))["view"]["navigation"]["path"],
         "/threads"
     );
+    // Switching from Profile, where the account menu is, stays on Profile.
+    let second = call(&mut c, &mut h, "snapshot", json!({}))["view"]["profiles"][1]["id"].clone();
+    call(&mut c, &mut h, "select_tab", json!({"tab":"profile"}));
+    let nav =
+        call(&mut c, &mut h, "switch_profile", json!({"id":second}))["view"]["navigation"].clone();
+    assert_eq!(
+        (nav["tab"].as_str(), nav["path"].as_str()),
+        (Some("profile"), Some("/profile"))
+    );
+    // Another account's open lounge closes, but Lounges stays selected.
+    call(
+        &mut c,
+        &mut h,
+        "navigate",
+        json!({"url":"/lounges/12345678-1234-5678-9abc-123456789abc"}),
+    );
+    let nav =
+        call(&mut c, &mut h, "switch_profile", json!({"id":first}))["view"]["navigation"].clone();
+    assert_eq!(
+        (nav["tab"].as_str(), nav["path"].as_str()),
+        (Some("lounges"), Some("/lounges"))
+    );
+    assert!(nav["lounge_id"].is_null());
 }
 
 #[test]
@@ -1252,7 +2514,7 @@ fn pending_navigation_revalidates_server_and_is_consumed_after_sign_in() {
     );
     assert!(result["error"].is_string());
     assert!(result["view"]["active_profile_id"].is_string());
-    assert_eq!(result["view"]["navigation"]["path"], "/threads");
+    assert_eq!(result["view"]["navigation"]["path"], "/home");
     assert!(
         call(&mut c, &mut h, "snapshot", json!({}))
             .get("error")
@@ -1273,7 +2535,7 @@ fn pending_link_survives_reauthentication_of_the_same_profile() {
         json!({"url":"https://one.test/luft/profile"}),
     );
     assert!(queued.get("error").is_none());
-    assert_eq!(queued["view"]["navigation"]["path"], "/threads");
+    assert_eq!(queued["view"]["navigation"]["path"], "/home");
     assert_eq!(login(&mut c, &mut h, "https://one.test", 1, i64::MAX), id);
     let resumed = call(&mut c, &mut h, "snapshot", json!({}));
     assert_eq!(resumed["view"]["navigation"]["path"], "/profile");
@@ -1355,6 +2617,8 @@ fn luft_route_catalog_roundtrips_and_rejects_ambiguous_urls() {
     let server = Url::parse("https://one.test/base/").unwrap();
     for (path, destination) in [
         ("/profile", Destination::Profile),
+        ("/profile/github", Destination::ConnectGitHub),
+        ("/ops", Destination::Ops),
         ("/threads", Destination::THREADS),
         ("/threads/new", Destination::NewThread { dictate: false }),
         (
@@ -1931,6 +3195,25 @@ fn an_inbox_the_server_refuses_keeps_what_was_stored() {
     assert_eq!(refused["data"]["reason"], "sign_in_required");
     let cached = call(&mut c, &mut h, "cached_threads", json!({}));
     assert_eq!(cached["data"]["threads"][0]["title"], "Release plan");
+    call(&mut c, &mut h, "navigate", json!({"url":"/threads"}));
+    let args = json!({"if_generation":refused["view"]["generation"]});
+    let before = h.actions.len();
+    assert_eq!(
+        call(&mut c, &mut h, "prefetch", args.clone())["data"]["prefetched"],
+        0
+    );
+    assert_eq!(
+        h.actions.len(),
+        before,
+        "disabled Threads prefetched cached rows"
+    );
+    h.responses.push_back((200, json!({"threads":[{"id":SERVER_ID,"title":"Release plan","status":"idle","archive_status":"active"}],"next_cursor":null})));
+    call(&mut c, &mut h, "threads", json!({}));
+    h.responses.push_back((200, server_thread(json!([]))));
+    assert_eq!(
+        call(&mut c, &mut h, "prefetch", args)["data"]["prefetched"],
+        1
+    );
 }
 
 #[test]
@@ -2220,6 +3503,54 @@ fn cards_get_the_height_of_their_size_class_and_unshowable_ones_fall_back_to_tex
     // Offline, the stored conversation keeps the same frames.
     let cached = call(&mut c, &mut h, "cached_thread", json!({"id":SERVER_ID}));
     assert_eq!(shown(&cached), expected, "{cached}");
+}
+
+#[test]
+fn checkout_activity_distinguishes_refusals_from_an_unavailable_permission_check() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let messages = [
+        ("running", "", json!({"state": "running"})),
+        (
+            "complete",
+            "Checked out tuist/tuist (main) at /workspace/repository on threads/example.",
+            json!({"state": "succeeded", "repository": "tuist/tuist", "branch": "main"}),
+        ),
+        (
+            "complete",
+            "Tool failed: The thread's owner has no linked GitHub identity.",
+            json!({"state": "missing_identity"}),
+        ),
+        (
+            "complete",
+            "Tool failed: GitHub reports that the thread's owner's linked GitHub account cannot read this repository.",
+            json!({"state": "access_denied"}),
+        ),
+        (
+            "complete",
+            "Tool failed: The thread owner's GitHub repository permission could not be verified.",
+            json!({"state": "access_unavailable"}),
+        ),
+        (
+            "complete",
+            "Tool failed: The owner hasn't linked GitHub or doesn't have access.",
+            json!({"state": "blocked"}),
+        ),
+        (
+            "complete",
+            "Cancelled: the run ended before this call finished.",
+            json!({"state": "unknown"}),
+        ),
+    ];
+    h.responses.push_back((200, server_thread(json!(messages.iter().map(|(status, content, _)| {
+        json!({"role": "tool", "toolName": "request_repository", "toolStatus": status, "content": content})
+    }).collect::<Vec<_>>()))));
+    let thread = call(&mut c, &mut h, "thread", json!({"id": SERVER_ID}));
+    for (index, (_, content, expected)) in messages.iter().enumerate() {
+        let result = &thread["data"]["messages"][index]["toolResult"];
+        assert_eq!(&result["checkout"], expected);
+        assert_eq!(result["raw"], *content);
+    }
 }
 
 #[test]
@@ -3262,4 +4593,635 @@ fn a_refreshed_first_page_keeps_the_pages_loaded_after_it() {
     let whole = call(&mut c, &mut h, "threads", json!({}));
     assert_eq!(ids(&whole), ["d", "a"]);
     assert_eq!(whole["data"]["next_cursor"], Value::Null);
+}
+
+#[test]
+fn ai_subscriptions_connect_claude_and_sign_in_to_chatgpt() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let list = |claude: bool| {
+        json!({"subscriptions":[
+            {"provider":"claude","connected":claude,"updated_at":null,"login_available":true,"runs_threads":false},
+            {"provider":"chatgpt","connected":false,"updated_at":null,"login_available":true,"runs_threads":true}]})
+    };
+
+    h.responses.push_back((200, list(false)));
+    let listed = call(&mut c, &mut h, "ai_subscriptions", json!({}));
+    assert_eq!(listed["data"], list(false));
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        "https://one.test/api/me/ai-subscriptions"
+    );
+
+    // An API key instead of the setup token: the server refuses it, and the person hears why.
+    h.responses
+        .push_back((422, json!({"message":"Provide the subscription token"})));
+    let refused = call(
+        &mut c,
+        &mut h,
+        "connect_claude",
+        json!({"token":"sk-ant-api03"}),
+    );
+    assert_eq!(refused["error"], CLAUDE_TOKEN_REFUSED);
+
+    h.responses.push_back((200, list(true)));
+    let connected = call(
+        &mut c,
+        &mut h,
+        "connect_claude",
+        json!({"token":"  sk-ant-oat01-x \n"}),
+    );
+    assert_eq!(connected["data"], list(true));
+    let request = h.actions.last().unwrap();
+    assert_eq!(request["method"], "PUT");
+    assert_eq!(
+        request["url"],
+        "https://one.test/api/me/ai-subscriptions/claude"
+    );
+    // Pasted tokens keep no surrounding whitespace.
+    assert_eq!(sent_body(&h), json!({"token":"sk-ant-oat01-x"}));
+    // The token never reaches a view or the vault.
+    assert!(!connected.to_string().contains("sk-ant-oat01-x"));
+    assert!(!h.vault.as_ref().unwrap().contains("sk-ant-oat01-x"));
+
+    h.responses.push_back((
+        200,
+        json!({"login_id":"l&1","user_code":"ABCD-EFGH","verification_url":"https://auth.openai.com/codex/device","interval":5,"expires_at":"2026-11-25T23:00:00Z"}),
+    ));
+    let started = call(&mut c, &mut h, "start_chatgpt_login", json!({}));
+    assert_eq!(started["data"]["user_code"], "ABCD-EFGH");
+
+    h.responses.push_back((200, json!({"status":"pending"})));
+    let pending = call(
+        &mut c,
+        &mut h,
+        "poll_chatgpt_login",
+        json!({"login_id":"l&1"}),
+    );
+    assert_eq!(pending["data"]["status"], "pending");
+    assert_eq!(sent_body(&h), json!({"login_id":"l&1"}));
+
+    h.responses.push_back((410, json!({"message":"expired"})));
+    let expired = call(
+        &mut c,
+        &mut h,
+        "poll_chatgpt_login",
+        json!({"login_id":"l&1"}),
+    );
+    assert_eq!(expired["data"]["status"], "failed");
+
+    // Cancelling a sign-in the server already forgot is done.
+    h.responses
+        .push_back((404, json!({"message":"Not found."})));
+    let cancelled = call(
+        &mut c,
+        &mut h,
+        "cancel_chatgpt_login",
+        json!({"login_id":"l&1"}),
+    );
+    assert!(cancelled.get("error").is_none(), "{cancelled}");
+    let request = h.actions.last().unwrap();
+    assert_eq!(request["method"], "DELETE");
+    assert_eq!(
+        request["url"],
+        "https://one.test/api/me/ai-subscriptions/chatgpt/login?login_id=l%261"
+    );
+
+    h.responses.push_back((200, list(false)));
+    call(
+        &mut c,
+        &mut h,
+        "disconnect_ai_subscription",
+        json!({"provider":"claude"}),
+    );
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        "https://one.test/api/me/ai-subscriptions/claude"
+    );
+    let requests = h.actions.len();
+    let unknown = call(
+        &mut c,
+        &mut h,
+        "disconnect_ai_subscription",
+        json!({"provider":"../x"}),
+    );
+    assert!(unknown["error"].is_string());
+    assert_eq!(h.actions.len(), requests);
+
+    // A server or account without the feature.
+    h.responses
+        .push_back((404, json!({"message":"Not found."})));
+    let unavailable = call(&mut c, &mut h, "ai_subscriptions", json!({}));
+    assert_eq!(unavailable["error"], AI_SUBSCRIPTIONS_UNAVAILABLE);
+}
+
+#[test]
+fn account_settings_use_the_selected_identity_without_switching_workspace() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let one = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let two = login(&mut c, &mut h, "https://one.test", 2, i64::MAX);
+    let before = call(&mut c, &mut h, "navigate", json!({"url":"/profile"}))["view"].clone();
+    let id = "0192f0a0-0000-7000-8000-000000000001";
+    for (operation, mut args, response) in [
+        (
+            "ai_subscriptions",
+            json!({}),
+            json!({"subscriptions":[{"provider":"chatgpt","connected":true}]}),
+        ),
+        (
+            "disconnect_ai_subscription",
+            json!({"provider":"chatgpt"}),
+            json!({"subscriptions":[]}),
+        ),
+        ("mcp_servers", json!({}), json!({"servers":[]})),
+        (
+            "add_mcp_server",
+            json!({"url":"https://tools.test/mcp"}),
+            json!({"server":{"id":id,"connected":false}}),
+        ),
+        (
+            "authorize_mcp_server",
+            json!({"id":id}),
+            json!({"url":"https://auth.example/authorize?state=s"}),
+        ),
+        (
+            "complete_mcp_server",
+            json!({"url":"luft://mcp-callback?state=s&code=c"}),
+            json!({"server":{"id":id,"connected":true}}),
+        ),
+        ("remove_mcp_server", json!({"id":id}), Value::Null),
+    ] {
+        args["profile_id"] = json!(one);
+        h.responses.push_back((200, response));
+        let result = call(&mut c, &mut h, operation, args);
+        assert!(result.get("error").is_none(), "{operation}: {result}");
+        assert_eq!(
+            h.actions.last().unwrap()["headers"]["Authorization"],
+            format!("Bearer {}", token(i64::MAX, 1))
+        );
+        for field in ["active_profile_id", "navigation", "generation"] {
+            assert_eq!(result["view"][field], before[field], "{operation}: {field}");
+        }
+    }
+    let live = call(
+        &mut c,
+        &mut h,
+        "live_connect",
+        json!({"profile_id":one,"id":"ai_subscriptions","socket":"settings"}),
+    );
+    assert!(live.get("error").is_none(), "{live}");
+    assert!(
+        live["data"]["protocols"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(format!(
+                "base64url.bearer.phx.{}",
+                URL_SAFE_NO_PAD.encode(token(i64::MAX, 1))
+            )))
+    );
+    let count = h.actions.len();
+    for profile in [json!("missing"), Value::Null] {
+        assert!(
+            call(&mut c, &mut h, "mcp_servers", json!({"profile_id":profile}))["error"].is_string()
+        );
+    }
+    assert_eq!(h.actions.len(), count);
+    h.responses.push_back((200, json!({"subscriptions":[]})));
+    call(&mut c, &mut h, "ai_subscriptions", json!({}));
+    assert_eq!(
+        h.actions.last().unwrap()["headers"]["Authorization"],
+        format!("Bearer {}", token(i64::MAX, 2))
+    );
+    let signed_out = call(&mut c, &mut h, "sign_out", json!({"profile_id":one}));
+    assert_eq!(signed_out["view"]["active_profile_id"], two);
+    assert_eq!(signed_out["view"]["navigation"], before["navigation"]);
+    assert_eq!(signed_out["view"]["profiles"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn sign_out_removes_expired_accounts_and_is_idempotent() {
+    for explicit in [false, true] {
+        let (mut c, mut h) = (MobileClient::new(), Fake::default());
+        let one = login(&mut c, &mut h, "https://one.test", 1, 1);
+        h.responses.push_back((401, json!({})));
+        let rejected = call(&mut c, &mut h, "ai_subscriptions", json!({}));
+        assert_eq!(rejected["view"]["profiles"][0]["rejected"], true);
+        let args = if explicit {
+            json!({"profile_id":one})
+        } else {
+            json!({})
+        };
+        let removed = call(&mut c, &mut h, "sign_out", args);
+        assert!(removed.get("error").is_none(), "{removed}");
+        assert_eq!(removed["view"]["profiles"], json!([]));
+        let again = call(&mut c, &mut h, "sign_out", json!({}));
+        assert!(again.get("error").is_none(), "{again}");
+    }
+}
+
+#[test]
+fn deleting_an_inactive_account_preserves_the_active_workspace() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let one = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let two = login(&mut c, &mut h, "https://one.test", 2, i64::MAX);
+    let before = call(&mut c, &mut h, "navigate", json!({"url":"/profile"}))["view"].clone();
+    h.responses.push_back((204, Value::Null));
+    let removed = call(&mut c, &mut h, "delete_account", json!({"profile_id":one}));
+    assert!(removed.get("error").is_none(), "{removed}");
+    let request = h
+        .actions
+        .iter()
+        .rev()
+        .find(|a| a["type"] == "http")
+        .unwrap();
+    assert_eq!(request["url"], "https://one.test/api/accounts/ana");
+    assert_eq!(
+        request["headers"]["Authorization"],
+        format!("Bearer {}", token(i64::MAX, 1))
+    );
+    assert_eq!(removed["view"]["active_profile_id"], two);
+    assert_eq!(removed["view"]["navigation"], before["navigation"]);
+    assert_eq!(removed["view"]["profiles"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn mcp_servers_are_listed_changed_and_signed_in_to_per_list() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let id = "0192f0a0-0000-7000-8000-000000000001";
+
+    h.responses.push_back((200, json!({"servers":[]})));
+    let listed = call(&mut c, &mut h, "mcp_servers", json!({}));
+    assert_eq!(listed["data"], json!({"servers":[]}));
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        "https://one.test/api/me/mcp-servers"
+    );
+
+    h.responses.push_back((
+        422,
+        json!({"code":"invalid_url","message":"Enter the server's HTTPS URL."}),
+    ));
+    let refused = call(
+        &mut c,
+        &mut h,
+        "add_mcp_server",
+        json!({"url":"http://x","account_handle":"team"}),
+    );
+    assert_eq!(refused["error"], "Enter the server's HTTPS URL.");
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        "https://one.test/api/accounts/team/mcp-servers"
+    );
+
+    h.responses.push_back((403, json!({"code":"forbidden"})));
+    let members = call(
+        &mut c,
+        &mut h,
+        "remove_mcp_server",
+        json!({"id":id,"account_handle":"team"}),
+    );
+    assert_eq!(members["error"], ADMINS_ONLY);
+
+    // Handles and IDs never reach the URL unchecked.
+    let requests = h.actions.len();
+    for args in [json!({"account_handle":"../x"}), json!({"id":"../x"})] {
+        let op = if args.get("id").is_some() {
+            "remove_mcp_server"
+        } else {
+            "mcp_servers"
+        };
+        assert!(call(&mut c, &mut h, op, args)["error"].is_string());
+    }
+    assert_eq!(h.actions.len(), requests);
+
+    // Nothing started: a callback completes nothing.
+    let stray = call(
+        &mut c,
+        &mut h,
+        "complete_mcp_server",
+        json!({"url":"luft://mcp-callback?state=s&code=c"}),
+    );
+    assert!(stray["error"].is_string());
+    assert_eq!(h.actions.len(), requests);
+
+    h.responses
+        .push_back((200, json!({"url":"https://auth.example/authorize?state=s"})));
+    let started = call(
+        &mut c,
+        &mut h,
+        "authorize_mcp_server",
+        json!({"id":id,"account_handle":"team"}),
+    );
+    assert_eq!(
+        started["data"],
+        json!({"url":"https://auth.example/authorize?state=s","callback_scheme":"luft"})
+    );
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        format!("https://one.test/api/accounts/team/mcp-servers/{id}/authorize")
+    );
+
+    // The core remembers the list: the callback goes to the organization's.
+    h.responses
+        .push_back((200, json!({"server":{"id":id,"connected":true}})));
+    let completed = call(
+        &mut c,
+        &mut h,
+        "complete_mcp_server",
+        json!({"url":"luft://mcp-callback?state=s&code=c%26d&iss=https%3A%2F%2Fauth.example"}),
+    );
+    assert_eq!(completed["data"]["server"]["connected"], true);
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        "https://one.test/api/accounts/team/mcp-servers/complete"
+    );
+    assert_eq!(
+        sent_body(&h),
+        json!({"state":"s","code":"c&d","iss":"https://auth.example"})
+    );
+
+    // Used once.
+    let requests = h.actions.len();
+    let again = call(
+        &mut c,
+        &mut h,
+        "complete_mcp_server",
+        json!({"url":"luft://mcp-callback?state=s&code=c"}),
+    );
+    assert!(again["error"].is_string());
+
+    // A refused sign-in says so without asking the server.
+    h.responses
+        .push_back((200, json!({"url":"https://auth.example/authorize"})));
+    call(&mut c, &mut h, "authorize_mcp_server", json!({"id":id}));
+    let denied = call(
+        &mut c,
+        &mut h,
+        "complete_mcp_server",
+        json!({"url":"luft://mcp-callback?state=s&error=access_denied"}),
+    );
+    assert_eq!(denied["error"], MCP_CANCELLED);
+    assert_eq!(h.actions.len(), requests + 1);
+}
+
+#[test]
+fn an_mcp_sign_in_survives_another_profiles_mcp_operations() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let one = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let two = login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    let id = "0192f0a0-0000-7000-8000-000000000001";
+
+    call(&mut c, &mut h, "switch_profile", json!({"id":one}));
+    h.responses
+        .push_back((200, json!({"url":"https://auth.example/authorize?state=s"})));
+    call(&mut c, &mut h, "authorize_mcp_server", json!({"id":id}));
+
+    // The other profile can't complete it, and listing its servers keeps it.
+    call(&mut c, &mut h, "switch_profile", json!({"id":two}));
+    let elsewhere = call(
+        &mut c,
+        &mut h,
+        "complete_mcp_server",
+        json!({"url":"luft://mcp-callback?state=s&code=c"}),
+    );
+    assert!(elsewhere["error"].is_string());
+    h.responses.push_back((200, json!({"servers":[]})));
+    call(&mut c, &mut h, "mcp_servers", json!({}));
+
+    call(&mut c, &mut h, "switch_profile", json!({"id":one}));
+    h.responses
+        .push_back((200, json!({"server":{"id":id,"connected":true}})));
+    let completed = call(
+        &mut c,
+        &mut h,
+        "complete_mcp_server",
+        json!({"url":"luft://mcp-callback?state=s&code=c"}),
+    );
+    assert_eq!(
+        completed["data"]["server"]["connected"], true,
+        "{completed}"
+    );
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        "https://one.test/api/me/mcp-servers/complete"
+    );
+}
+
+#[test]
+fn live_diffs_merge_into_the_store_and_queued_replies_stay_unsent_until_the_server_has_them() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let message = |id: &str, position: u64, role: &str, content: &str| json!({"id":id,"position":position,"role":role,"content":content});
+    let mut loaded = server_thread(json!([
+        message("m1", 1, "assistant", "first"),
+        message("m2", 2, "assistant", "second"),
+    ]));
+    loaded["revision"] = json!(2);
+    loaded["has_more"] = json!(true);
+    loaded["next_before"] = json!(1);
+    h.responses.push_back((200, loaded.clone()));
+    call(&mut c, &mut h, "thread", json!({"id":SERVER_ID}));
+
+    // The socket resumes from the stored revision.
+    let plan = call(
+        &mut c,
+        &mut h,
+        "live_connect",
+        json!({"id":SERVER_ID,"socket":"s"}),
+    );
+    let join: Value = serde_json::from_str(plan["data"]["join"].as_str().unwrap()).unwrap();
+    assert_eq!(join[4]["sync"], true);
+    assert_eq!(join[4]["since"], 2);
+
+    h.offline = true;
+    let queued = call(
+        &mut c,
+        &mut h,
+        "send_message",
+        json!({"id":SERVER_ID,"content":"Ship it"}),
+    );
+    let unsent = queued["data"]["messages"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .clone();
+    assert_eq!(unsent["send_state"], "offline", "{queued}");
+    h.offline = false;
+
+    let receive = |c: &mut MobileClient, h: &mut Fake, event: &str, payload: Value| {
+        let frame = json!(["1", "1", format!("threads:ana:{SERVER_ID}"), event, payload]);
+        let out = call(
+            c,
+            h,
+            "live_receive",
+            json!({"socket":"s","id":SERVER_ID,"message":frame.to_string()}),
+        );
+        assert!(out.get("error").is_none(), "{out}");
+        out["data"].clone()
+    };
+    let joined = receive(
+        &mut c,
+        &mut h,
+        "phx_reply",
+        json!({"status":"ok","response":{}}),
+    );
+    assert_eq!(joined["changed"], false, "{joined}");
+
+    // An edit to a stored message, the queued reply as the server stored it,
+    // and an edit to a message before the stored page.
+    let mut reply = message("m3", 4, "user", "Ship it");
+    reply["request_id"] = unsent["id"].clone();
+    let diff = json!({"reset":false,"cursor":4,"thread":{
+        "id":SERVER_ID,"status":"running","archive_status":"active","revision":4,
+        "messages":[message("m0", 0, "assistant", "older"), message("m1", 1, "assistant", "edited"), reply]
+    }});
+    let out = receive(&mut c, &mut h, "diff", diff.clone());
+    assert_eq!(out["changed"], true, "{out}");
+    assert!(out.get("diff").is_none());
+
+    let cached = call(&mut c, &mut h, "cached_thread", json!({"id":SERVER_ID}))["data"].clone();
+    let contents: Vec<_> = cached["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["content"].clone())
+        .collect();
+    assert_eq!(
+        contents,
+        [json!("edited"), json!("second"), json!("Ship it")],
+        "{cached}"
+    );
+    assert!(cached["messages"][2].get("send_state").is_none());
+    assert_eq!(cached["freshness"]["state"], "live");
+    assert_eq!(cached["working"], true);
+    assert_eq!(cached["has_more"], true);
+    assert_eq!(cached["next_before"], 1);
+
+    // A repeated diff and a slower load of an older revision change nothing.
+    assert_eq!(receive(&mut c, &mut h, "diff", diff)["changed"], false);
+    h.responses.push_back((200, loaded));
+    let load = call(&mut c, &mut h, "thread", json!({"id":SERVER_ID}));
+    assert_eq!(load["data"]["messages"][0]["content"], "edited", "{load}");
+
+    let plan = call(
+        &mut c,
+        &mut h,
+        "live_connect",
+        json!({"id":SERVER_ID,"socket":"s"}),
+    );
+    let join: Value = serde_json::from_str(plan["data"]["join"].as_str().unwrap()).unwrap();
+    assert_eq!(join[4]["since"], 4);
+
+    // A delta the store can't apply (the conversation was dropped since the
+    // join) reconnects, and the next join asks for the latest page.
+    let directory = h.directory.clone().unwrap();
+    let file = std::fs::read_dir(&directory)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|e| e == "sqlite3"))
+        .unwrap();
+    rusqlite::Connection::open(file)
+        .unwrap()
+        .execute("DELETE FROM conversations WHERE id = ?1", [SERVER_ID])
+        .unwrap();
+    let out = receive(
+        &mut c,
+        &mut h,
+        "diff",
+        json!({"reset":false,"cursor":5,"thread":{"id":SERVER_ID,"messages":[]}}),
+    );
+    assert_eq!(
+        (out["changed"].clone(), out["reconnect"].clone()),
+        (json!(false), json!(true))
+    );
+    let plan = call(
+        &mut c,
+        &mut h,
+        "live_connect",
+        json!({"id":SERVER_ID,"socket":"s"}),
+    );
+    let join: Value = serde_json::from_str(plan["data"]["join"].as_str().unwrap()).unwrap();
+    assert_eq!(join[4]["since"], Value::Null);
+}
+
+#[test]
+fn live_refreshes_reach_the_edge_while_refresh_tokens_stay_scrubbed() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    call(
+        &mut c,
+        &mut h,
+        "live_connect",
+        json!({"id":"inbox","socket":"i"}),
+    );
+    let frame = json!([null, null, "threads:ana:inbox", "snapshot", {"revision": 7}]);
+    let out = call(
+        &mut c,
+        &mut h,
+        "live_receive",
+        json!({"socket":"i","id":"inbox","message":frame.to_string()}),
+    );
+    assert_eq!(out["data"]["refresh"], true, "{out}");
+    let profile = &out["view"]["profiles"][0];
+    assert!(profile.is_object(), "{out}");
+    assert!(profile.get("refresh").is_none() && profile.get("access").is_none());
+    assert!(!out.to_string().contains("refresh-1"));
+}
+
+#[test]
+fn failure_matches_a_new_clients_envelope() {
+    // Swift decodes `view` strictly before it reads `error`, so a field the
+    // constant lacks turns every bridge failure into a decoding error.
+    let failure: Value = serde_json::from_str(crate::bridge::FAILURE).unwrap();
+    let fresh: Value =
+        serde_json::from_str(&MobileClient::new().read_error("Native bridge failed")).unwrap();
+    assert_eq!(failure, fresh);
+}
+
+#[test]
+fn a_panicked_operation_does_not_disable_the_bridge() {
+    use std::sync::{Arc, Mutex};
+
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let id = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let client = Arc::new(Mutex::new(c));
+    let holder = client.clone();
+    let panicked = std::thread::spawn(move || {
+        let _guard = holder.lock().unwrap();
+        panic!("an operation panicked while holding the client");
+    })
+    .join();
+    assert!(panicked.is_err() && client.is_poisoned());
+
+    let request = json!({"operation":"snapshot","args":{}}).to_string();
+    let after: Value =
+        serde_json::from_str(&crate::bridge::dispatch(&client, &request, &mut h)).unwrap();
+
+    // The recovered client reads the vault from the host again.
+    assert!(after.get("error").is_none(), "{after}");
+    assert_eq!(after["view"]["active_profile_id"], id.as_str(), "{after}");
+    assert!(!client.is_poisoned());
+}
+
+#[test]
+fn a_socket_without_a_stored_thread_keeps_the_active_profiles_store() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let other = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let active = login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    let cached = call(&mut c, &mut h, "cached_threads", json!({}));
+    assert!(cached.get("error").is_none(), "{cached}");
+    assert_eq!(c.store.as_ref().map(|(profile, _)| profile), Some(&active));
+
+    // Settings follows another profile's AI subscriptions while the active
+    // profile's inbox stays open.
+    let plan = call(
+        &mut c,
+        &mut h,
+        "live_connect",
+        json!({"id":crate::live::AI_SUBSCRIPTIONS,"socket":"a","profile_id":other}),
+    );
+    assert!(plan.get("error").is_none(), "{plan}");
+    assert_eq!(c.store.as_ref().map(|(profile, _)| profile), Some(&active));
 }

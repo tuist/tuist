@@ -31,6 +31,7 @@ defmodule TuistWeb.Noora.Pages do
        Pages.Button,
        Pages.ButtonGroup,
        Pages.Checkbox,
+       Pages.ContentDivider,
        Pages.DatePicker,
        Pages.DigitInput,
        Pages.DismissIcon,
@@ -38,7 +39,6 @@ defmodule TuistWeb.Noora.Pages do
        Pages.Filter,
        Pages.HintText,
        Pages.Label,
-       Pages.LineDivider,
        Pages.LinkButton,
        Pages.Menu,
        Pages.MiddleTruncate,
@@ -55,13 +55,43 @@ defmodule TuistWeb.Noora.Pages do
        Pages.Table,
        Pages.Tag,
        Pages.TextArea,
-       Pages.TextDivider,
        Pages.TextInput,
        Pages.Time,
        Pages.Toggle,
        Pages.Tooltip
      ]}
   ]
+
+  # Components brought in line with the new Figma designs, marked with a
+  # green dot in the sidebar for the Tuist team (`team_member?/1`). Add a page
+  # here once its component is redesigned.
+  @redesigned_pages [
+    # https://github.com/tuist/tuist/pull/15768
+    Pages.Alert,
+    Pages.Avatar,
+    Pages.Badge,
+    Pages.Banner,
+    Pages.Breadcrumbs,
+    Pages.Button,
+    Pages.ButtonGroup,
+    Pages.Checkbox,
+    Pages.Menu,
+    Pages.MiddleTruncate,
+    Pages.Radio,
+    Pages.Spinner,
+    Pages.Toggle,
+    # Line divider and text divider merged into one component
+    Pages.ContentDivider,
+    Pages.DatePicker,
+    # Dropdown, Button dropdown, Select and Filter list Menu's items
+    Pages.Dropdown,
+    Pages.Filter
+  ]
+
+  @doc """
+  Whether the page's component matches the new designs, shown in the sidebar.
+  """
+  def redesigned?(page), do: page in @redesigned_pages
 
   @doc """
   The sidebar groups the user can see: the public ones, plus the team's own

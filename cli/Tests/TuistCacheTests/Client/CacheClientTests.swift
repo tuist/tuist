@@ -4,8 +4,10 @@ import OpenAPIRuntime
 import Testing
 import TuistServer
 
+import TestCoverageAttribution
 @testable import TuistCache
 
+@Suite(.coverageAttribution)
 struct CacheClientTests {
     @Test func authenticated_client_retries_legacy_service_unavailable_responses() async throws {
         let configuration = URLSessionConfiguration.ephemeral

@@ -9,6 +9,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.Audit
   alias Atlas.Automations.Interfaces
   alias Atlas.CodingRepositories
+  alias Atlas.Integrations.CloudflareTokens
   alias Atlas.MCP.Automation
   alias Atlas.MCP.Prompts.GenerateEnterpriseContract, as: GenerateEnterpriseContractPrompt
   alias Atlas.MCP.Proxy
@@ -33,10 +34,12 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.CancelChatGPTProviderLogin
   alias Atlas.MCP.Tools.CancelHoliday
   alias Atlas.MCP.Tools.CancelInsurancePolicy
+  alias Atlas.MCP.Tools.CancelSocialPublication
   alias Atlas.MCP.Tools.CategorizeFinanceTransaction
   alias Atlas.MCP.Tools.CheckLetterDelivery
   alias Atlas.MCP.Tools.CheckOutAirGappedLicense
   alias Atlas.MCP.Tools.ClaimNudge
+  alias Atlas.MCP.Tools.CloseOVHSupportTicket
   alias Atlas.MCP.Tools.CompleteOutreachNextStep
   alias Atlas.MCP.Tools.CompleteTask
   alias Atlas.MCP.Tools.ConfirmTaxCertificateDelivery
@@ -66,16 +69,19 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.CreateMoodboardResource
   alias Atlas.MCP.Tools.CreateMyGmailDraft
   alias Atlas.MCP.Tools.CreateNote
+  alias Atlas.MCP.Tools.CreateOVHSupportTicket
   alias Atlas.MCP.Tools.CreatePOC
   alias Atlas.MCP.Tools.CreatePostmortem
   alias Atlas.MCP.Tools.CreatePostmortemActionItem
   alias Atlas.MCP.Tools.CreateSocialChannelIdea
+  alias Atlas.MCP.Tools.CreateSocialMediaUpload
   alias Atlas.MCP.Tools.CreateSocialPostRevision
   alias Atlas.MCP.Tools.CreateSpec
   alias Atlas.MCP.Tools.CreateStripeDraftInvoice
   alias Atlas.MCP.Tools.CreateTask
   alias Atlas.MCP.Tools.CreateTimeOffLocation
   alias Atlas.MCP.Tools.DecommissionDataCenter
+  alias Atlas.MCP.Tools.DeleteAccountInvoice
   alias Atlas.MCP.Tools.DeleteAccountTerm
   alias Atlas.MCP.Tools.DeleteAsset
   alias Atlas.MCP.Tools.DeleteDataCenter
@@ -107,6 +113,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.DismissNudge
   alias Atlas.MCP.Tools.DismissOutreachNextStep
   alias Atlas.MCP.Tools.DisposeAsset
+  alias Atlas.MCP.Tools.DownloadMySlackFile
   alias Atlas.MCP.Tools.EditAssetMetadata
   alias Atlas.MCP.Tools.EditDataCenter
   alias Atlas.MCP.Tools.EditFinancingMetadata
@@ -124,6 +131,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.ExtendLicense
   alias Atlas.MCP.Tools.FinalizeDocumentUpload
   alias Atlas.MCP.Tools.FinalizeLetterDocumentUpload
+  alias Atlas.MCP.Tools.FinalizeSocialMediaUpload
   alias Atlas.MCP.Tools.FinanceAddTransactionAttachment
   alias Atlas.MCP.Tools.FinanceCreateTransferRequest
   alias Atlas.MCP.Tools.FinanceDeleteTransactionAttachment
@@ -134,6 +142,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GenerateOutreachNextStep
   alias Atlas.MCP.Tools.GetAccount
   alias Atlas.MCP.Tools.GetAccountFeatureUsage
+  alias Atlas.MCP.Tools.GetAcquisitionCollectionStatus
   alias Atlas.MCP.Tools.GetAsset
   alias Atlas.MCP.Tools.GetAssetBookValue
   alias Atlas.MCP.Tools.GetAuditActivity
@@ -142,6 +151,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetContractTemplate
   alias Atlas.MCP.Tools.GetDataCenter
   alias Atlas.MCP.Tools.GetDocument
+  alias Atlas.MCP.Tools.GetDocumentDownloadUrl
   alias Atlas.MCP.Tools.GetDomainErrorDsn
   alias Atlas.MCP.Tools.GetEmailAudience
   alias Atlas.MCP.Tools.GetEngineeringDomain
@@ -167,6 +177,8 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetNudgeAnalyticsStatus
   alias Atlas.MCP.Tools.GetOutreachContact
   alias Atlas.MCP.Tools.GetOutreachNextStep
+  alias Atlas.MCP.Tools.GetOutreachResults
+  alias Atlas.MCP.Tools.GetOVHSupportTicket
   alias Atlas.MCP.Tools.GetPOC
   alias Atlas.MCP.Tools.GetPostmortem
   alias Atlas.MCP.Tools.GetPostmortemActionItem
@@ -180,10 +192,15 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetTimeOffOverview
   alias Atlas.MCP.Tools.GetTuistAccount
   alias Atlas.MCP.Tools.GetTuistAccountPlan
+  alias Atlas.MCP.Tools.GetTuistAcquisitionFunnel
+  alias Atlas.MCP.Tools.GetTuistActivationTimeline
   alias Atlas.MCP.Tools.GetTuistFeatureFlag
   alias Atlas.MCP.Tools.GetTuistKuraRollout
   alias Atlas.MCP.Tools.GetTuistRunnerBilling
   alias Atlas.MCP.Tools.GetTuistRunnerConcurrencyLimits
+  alias Atlas.MCP.Tools.GetWebJourneys
+  alias Atlas.MCP.Tools.GetWebTraffic
+  alias Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEdit
   alias Atlas.MCP.Tools.IgnoreErrorIssue
   alias Atlas.MCP.Tools.ImportFinancingSchedule
   alias Atlas.MCP.Tools.ImportPublicHolidays
@@ -209,6 +226,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.ListAuditActivities
   alias Atlas.MCP.Tools.ListBlogPostIdeas
   alias Atlas.MCP.Tools.ListBriefs
+  alias Atlas.MCP.Tools.ListCloudflareAccountTokens
   alias Atlas.MCP.Tools.ListCodingRepositories
   alias Atlas.MCP.Tools.ListContractTemplates
   alias Atlas.MCP.Tools.ListCrossDomainClaims
@@ -240,13 +258,16 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.ListOutreachCandidates
   alias Atlas.MCP.Tools.ListOutreachContacts
   alias Atlas.MCP.Tools.ListOVHInvoices
+  alias Atlas.MCP.Tools.ListOVHSupportTickets
   alias Atlas.MCP.Tools.ListPeople
   alias Atlas.MCP.Tools.ListPOCs
   alias Atlas.MCP.Tools.ListPostmortemActionItems
   alias Atlas.MCP.Tools.ListPostmortems
   alias Atlas.MCP.Tools.ListProductTraces
   alias Atlas.MCP.Tools.ListSocialChannelIdeas
+  alias Atlas.MCP.Tools.ListSocialPostPerformance
   alias Atlas.MCP.Tools.ListSocialPostRevisions
+  alias Atlas.MCP.Tools.ListSocialPublications
   alias Atlas.MCP.Tools.ListSpecComments
   alias Atlas.MCP.Tools.ListSpecs
   alias Atlas.MCP.Tools.ListSupportThreads
@@ -263,15 +284,18 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.MarkAssetRepaired
   alias Atlas.MCP.Tools.MarkAssetReturnedToLessor
   alias Atlas.MCP.Tools.MarkFinancingPaidOff
+  alias Atlas.MCP.Tools.MarkStripeInvoicePaid
   alias Atlas.MCP.Tools.MatchFinancingPayment
   alias Atlas.MCP.Tools.NotifyGTMOpportunity
   alias Atlas.MCP.Tools.PlaceAssetInService
   alias Atlas.MCP.Tools.PollChatGPTProviderLogin
+  alias Atlas.MCP.Tools.PostMySlackMessage
   alias Atlas.MCP.Tools.PrepareGTMOpportunityOutreach
   alias Atlas.MCP.Tools.PreviewErrorAlertRule
   alias Atlas.MCP.Tools.PublishPOC
   alias Atlas.MCP.Tools.QueryTuistClickhouse
   alias Atlas.MCP.Tools.QueryTuistPostgres
+  alias Atlas.MCP.Tools.ReadMySlackConversation
   alias Atlas.MCP.Tools.RecallMemory
   alias Atlas.MCP.Tools.RecordAssetIncident
   alias Atlas.MCP.Tools.RecordAssetNote
@@ -279,19 +303,22 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.RecordAssetWarrantyExtension
   alias Atlas.MCP.Tools.RecordFeatureInterest
   alias Atlas.MCP.Tools.RecordInsuranceClaim
-  alias Atlas.MCP.Tools.RecordOutreachEvent
+  alias Atlas.MCP.Tools.RecordOutreachEventV2
   alias Atlas.MCP.Tools.RecoverAsset
   alias Atlas.MCP.Tools.RejectOutreachCandidate
   alias Atlas.MCP.Tools.ReleaseNudge
   alias Atlas.MCP.Tools.RemoveAssetFromInsurance
   alias Atlas.MCP.Tools.RemovePOCScopeFeature
   alias Atlas.MCP.Tools.RemovePublicHoliday
+  alias Atlas.MCP.Tools.ReplyOVHSupportTicket
   alias Atlas.MCP.Tools.ReplyToSupportThread
   alias Atlas.MCP.Tools.ReportHoliday
   alias Atlas.MCP.Tools.RequestClusterElevation
+  alias Atlas.MCP.Tools.RequestHostSSH
   alias Atlas.MCP.Tools.RequestSpecReview
   alias Atlas.MCP.Tools.RequestTaxCertificateLetter
   alias Atlas.MCP.Tools.ResolveErrorIssue
+  alias Atlas.MCP.Tools.ResumeTuistKuraRollout
   alias Atlas.MCP.Tools.RetireAsset
   alias Atlas.MCP.Tools.ReturnAsset
   alias Atlas.MCP.Tools.ReturnFinancing
@@ -304,6 +331,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.SaveMemory
   alias Atlas.MCP.Tools.SaveMyGmailAttachment
   alias Atlas.MCP.Tools.SaveOVHInvoice
+  alias Atlas.MCP.Tools.SaveSocialPublication
   alias Atlas.MCP.Tools.SearchApolloOutreach
   alias Atlas.MCP.Tools.SearchAtlas
   alias Atlas.MCP.Tools.SearchDocuments
@@ -323,14 +351,18 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.SetPOCContext
   alias Atlas.MCP.Tools.StartChatGPTProviderLogin
   alias Atlas.MCP.Tools.SuggestMoodboardResource
+  alias Atlas.MCP.Tools.SyncAcquisitionData
   alias Atlas.MCP.Tools.SyncPublicHolidays
+  alias Atlas.MCP.Tools.SyncSocialPosts
   alias Atlas.MCP.Tools.TerminateFinancing
+  alias Atlas.MCP.Tools.TopUpTuistRunnerPrepaidPool
   alias Atlas.MCP.Tools.UnlinkAssetFromInsuranceClaim
   alias Atlas.MCP.Tools.UnlinkProjectDomain
   alias Atlas.MCP.Tools.UnlinkProjectRepository
   alias Atlas.MCP.Tools.UnpublishPOC
   alias Atlas.MCP.Tools.UnsubscribeEmailAudienceSubscriber
   alias Atlas.MCP.Tools.UpdateAccount
+  alias Atlas.MCP.Tools.UpdateAccountInvoice
   alias Atlas.MCP.Tools.UpdateAccountTerm
   alias Atlas.MCP.Tools.UpdateCodingRepositorySettings
   alias Atlas.MCP.Tools.UpdateContact
@@ -409,7 +441,10 @@ defmodule Atlas.MCP.Server do
   pending request in Qonto and pays nothing until someone with review rights
   approves it there with strong customer authentication. It acts with the caller's
   own Qonto connection; if it reports one is missing, send them to Connections in
-  Atlas settings.
+  Atlas settings. It refuses IBANs Tuist has never paid; never work around that
+  by retrying with other details. Tell the user to confirm new or changed bank
+  details with the vendor and make the first payment in Qonto directly. Each
+  transfer is capped at 80,000 EUR; larger payments are made in Qonto directly.
 
   For any request to create, draft, prepare, generate, or fill an order form, enterprise contract, Master Services Agreement, or contract package:
   1. Call `generate_enterprise_contract` with `document_scope` set to `order_form` or `contract_package`. Follow the workflow it returns.
@@ -456,6 +491,9 @@ defmodule Atlas.MCP.Server do
     ListAccountInvoices,
     CreateStripeDraftInvoice,
     EditStripeDraftInvoice,
+    MarkStripeInvoicePaid,
+    UpdateAccountInvoice,
+    DeleteAccountInvoice,
     FinanceGetTransaction,
     FinanceListTransactionAttachments,
     CategorizeFinanceTransaction,
@@ -466,6 +504,7 @@ defmodule Atlas.MCP.Server do
   @document_tools [
     ListDocuments,
     GetDocument,
+    GetDocumentDownloadUrl,
     SearchDocuments,
     CreateDocumentUpload,
     FinalizeDocumentUpload,
@@ -543,6 +582,7 @@ defmodule Atlas.MCP.Server do
     TerminateFinancing
   ]
   @admin_write_tools [
+    SyncAcquisitionData,
     CreateMCPServer,
     DeleteMCPServer,
     CreateTimeOffLocation,
@@ -553,6 +593,7 @@ defmodule Atlas.MCP.Server do
     SyncPublicHolidays
   ]
   @admin_tools [
+    SyncAcquisitionData,
     CreateTimeOffLocation,
     AssignTimeOffLocation,
     AddPublicHoliday,
@@ -599,8 +640,14 @@ defmodule Atlas.MCP.Server do
     UpdateTuistAccountPlan,
     GetTuistRunnerBilling,
     ActivateTuistRunnerPrepaidPool,
+    TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
-    GetTuistKuraRollout
+    GetTuistKuraRollout,
+    ResumeTuistKuraRollout,
+    GetTuistAcquisitionFunnel,
+    GetTuistActivationTimeline,
+    GetWebTraffic,
+    GetWebJourneys
   ]
   # Tuist account tools (runner limits, plans) share the flag tools' scopes and Slack/interface rules.
   @feature_flag_read_tools [
@@ -617,7 +664,9 @@ defmodule Atlas.MCP.Server do
     UpdateTuistRunnerConcurrencyLimits,
     UpdateTuistAccountPlan,
     ActivateTuistRunnerPrepaidPool,
-    UpdateTuistRunnerTrial
+    TopUpTuistRunnerPrepaidPool,
+    UpdateTuistRunnerTrial,
+    ResumeTuistKuraRollout
   ]
   @error_alert_read_tools [ListErrorAlertRules, PreviewErrorAlertRule]
   @error_alert_write_tools [SaveErrorAlertRule, DeleteErrorAlertRule]
@@ -627,6 +676,8 @@ defmodule Atlas.MCP.Server do
                     Automation.signal_operation?(operation.operation),
                     do: operation.tool
   @static_tools [
+    GetAcquisitionCollectionStatus,
+    SyncAcquisitionData,
     GetMCPConnectionStatus,
     GetMyProfile,
     UpdateMyProfile,
@@ -641,10 +692,21 @@ defmodule Atlas.MCP.Server do
     UpdateMyGmailDraft,
     SendMyGmailDraft,
     SearchMySlack,
+    ReadMySlackConversation,
+    DownloadMySlackFile,
+    PostMySlackMessage,
     SetOVHServerDisplayName,
+    ListCloudflareAccountTokens,
+    GrantCloudflareTokenZoneDNSEdit,
+    ListOVHSupportTickets,
+    GetOVHSupportTicket,
+    CreateOVHSupportTicket,
+    ReplyOVHSupportTicket,
+    CloseOVHSupportTicket,
     ListOVHInvoices,
     SaveOVHInvoice,
     RequestClusterElevation,
+    RequestHostSSH,
     ListCodingRepositories,
     UpdateCodingRepositorySettings,
     ListLLMProviderConnections,
@@ -795,6 +857,9 @@ defmodule Atlas.MCP.Server do
     ListAccountInvoices,
     CreateStripeDraftInvoice,
     EditStripeDraftInvoice,
+    MarkStripeInvoicePaid,
+    UpdateAccountInvoice,
+    DeleteAccountInvoice,
     ClaimNudge,
     DismissNudge,
     ReleaseNudge,
@@ -803,6 +868,7 @@ defmodule Atlas.MCP.Server do
     ListAccountServiceLevels,
     ListDocuments,
     GetDocument,
+    GetDocumentDownloadUrl,
     SearchDocuments,
     CreateDocumentUpload,
     FinalizeDocumentUpload,
@@ -830,6 +896,13 @@ defmodule Atlas.MCP.Server do
     CreateBlogPostIdea,
     CreateBlogPostIdeaComment,
     ListSocialChannelIdeas,
+    ListSocialPostPerformance,
+    SyncSocialPosts,
+    CancelSocialPublication,
+    CreateSocialMediaUpload,
+    FinalizeSocialMediaUpload,
+    ListSocialPublications,
+    SaveSocialPublication,
     GetSocialChannelIdea,
     CreateSocialChannelIdea,
     UpdateSocialChannelIdea,
@@ -854,12 +927,13 @@ defmodule Atlas.MCP.Server do
     EnrollOutreachCandidate,
     RejectOutreachCandidate,
     ListOutreachContacts,
+    GetOutreachResults,
     GetOutreachContact,
     GetOutreachNextStep,
     GenerateOutreachNextStep,
     CompleteOutreachNextStep,
     DismissOutreachNextStep,
-    RecordOutreachEvent,
+    RecordOutreachEventV2,
     RecordFeatureInterest,
     UpdateFeatureInterestAccountContext,
     RunGTMSignalSearch,
@@ -892,8 +966,14 @@ defmodule Atlas.MCP.Server do
     UpdateTuistAccountPlan,
     GetTuistRunnerBilling,
     ActivateTuistRunnerPrepaidPool,
+    TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
     GetTuistKuraRollout,
+    ResumeTuistKuraRollout,
+    GetTuistAcquisitionFunnel,
+    GetTuistActivationTimeline,
+    GetWebTraffic,
+    GetWebJourneys,
     ListAssets,
     GetAsset,
     ListAssetFinancings,
@@ -1084,10 +1164,14 @@ defmodule Atlas.MCP.Server do
 
   defp dispatch_tool_call(conn, request, id, name, arguments) do
     Audit.with_context(Audit.context_from_conn(conn), fn ->
+      # A refused or failed proxied call is a tool result with `isError`, as
+      # Atlas's own tools answer, not a JSON-RPC error: clients show tool
+      # results whole, while some cut JSON-RPC error messages short, which
+      # cut approval links off after `/approvals/`.
       response =
         case Proxy.call_hoisted_tool(conn, name, arguments) do
           {:ok, result} -> result_response(id, result)
-          {:error, message} -> error_response(id, -32_603, message)
+          {:error, message} -> result_response(id, EMCP.Tool.error(message))
           :not_proxy_tool -> EMCP.Server.handle_message(server(), conn, request)
         end
 
@@ -1112,16 +1196,31 @@ defmodule Atlas.MCP.Server do
               SaveMyGmailAttachment,
               ListOVHInvoices,
               SaveOVHInvoice,
+              ListOVHSupportTickets,
+              GetOVHSupportTicket,
+              CreateOVHSupportTicket,
+              ReplyOVHSupportTicket,
+              CloseOVHSupportTicket,
               GetMyGmailDraft,
               CreateMyGmailDraft,
               UpdateMyGmailDraft,
               SendMyGmailDraft,
-              SearchMySlack
+              SearchMySlack,
+              ReadMySlackConversation,
+              DownloadMySlackFile,
+              PostMySlackMessage,
+              SyncSocialPosts
             ], do: ManageAccountConnections.allowed_context?(conn)
 
   defp personal_connection_tool_allowed?(conn, module)
        when module in [ListCodingRepositories, UpdateCodingRepositorySettings],
        do: CodingRepositories.allowed_context?(conn)
+
+  # Only the people the cloudflare-tokens connection is reserved for, over
+  # their own MCP connection, see the token tools.
+  defp personal_connection_tool_allowed?(conn, module)
+       when module in [ListCloudflareAccountTokens, GrantCloudflareTokenZoneDNSEdit],
+       do: CloudflareTokens.allowed_context?(conn)
 
   defp personal_connection_tool_allowed?(conn, ManageLabelSession), do: ManageLabelSession.allowed_context?(conn)
 
@@ -1156,9 +1255,21 @@ defmodule Atlas.MCP.Server do
     do: "observability"
 
   defp tool_group(GetErrorEventContexts), do: "observability"
-  # Same group as the proxied OVH tools it sits beside.
-  defp tool_group(SetOVHServerDisplayName), do: "observability"
+  # Same group as the proxied OVH tools they sit beside.
+  defp tool_group(module)
+       when module in [
+              SetOVHServerDisplayName,
+              ListOVHSupportTickets,
+              GetOVHSupportTicket,
+              CreateOVHSupportTicket,
+              ReplyOVHSupportTicket,
+              CloseOVHSupportTicket,
+              ListCloudflareAccountTokens,
+              GrantCloudflareTokenZoneDNSEdit
+            ], do: "observability"
+
   defp tool_group(RequestClusterElevation), do: "observability"
+  defp tool_group(RequestHostSSH), do: "observability"
   defp tool_group(_tool_module), do: "default"
 
   defp error_context_tool_allowed?(conn, GetErrorEventContexts),
@@ -1241,8 +1352,29 @@ defmodule Atlas.MCP.Server do
     Map.drop(arguments, ["bearer_token", :bearer_token])
   end
 
+  # The target is evidence of where a post went; its text and files are not kept.
+  defp audit_arguments("post_my_slack_message", arguments) when is_map(arguments) do
+    arguments
+    |> Map.take(~w(channel_id thread_timestamp reply_broadcast))
+    |> Map.put("file_count", length(List.wrap(arguments["files"])))
+  end
+
+  # Which Atlas documents went into which draft, and which draft was sent, are
+  # evidence of what left Atlas; recipients, subjects and bodies are not kept.
+  defp audit_arguments(name, arguments)
+       when name in ~w(create_my_gmail_draft update_my_gmail_draft send_my_gmail_draft) and is_map(arguments) do
+    document_ids =
+      for %{"document_id" => id} <- List.wrap(arguments["attachments"]), is_binary(id), uniq: true, do: id
+
+    arguments
+    |> Map.take(["draft_id"])
+    |> then(&if(document_ids == [], do: &1, else: Map.put(&1, "document_ids", document_ids)))
+  end
+
+  defp audit_arguments("download_my_slack_file", arguments) when is_map(arguments), do: Map.take(arguments, ["file_id"])
+
   defp audit_arguments(name, _arguments)
-       when name in ~w(manage_label_session create_signal_source ingest_signal decide_signal update_my_business_profile update_coding_repository_settings save_error_alert_rule update_my_profile connect_claude_provider start_chatgpt_provider_login poll_chatgpt_provider_login cancel_chatgpt_provider_login search_my_gmail get_my_gmail_message save_my_gmail_attachment get_my_gmail_draft create_my_gmail_draft update_my_gmail_draft send_my_gmail_draft search_my_slack),
+       when name in ~w(manage_label_session create_signal_source ingest_signal decide_signal update_my_business_profile update_coding_repository_settings save_error_alert_rule update_my_profile connect_claude_provider start_chatgpt_provider_login poll_chatgpt_provider_login cancel_chatgpt_provider_login search_my_gmail get_my_gmail_message save_my_gmail_attachment get_my_gmail_draft search_my_slack read_my_slack_conversation),
        do: %{}
 
   defp audit_arguments(_name, arguments), do: arguments

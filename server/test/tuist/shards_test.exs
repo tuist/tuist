@@ -6,7 +6,10 @@ defmodule Tuist.ShardsTest do
 
   alias Tuist.ClickHouseRepo
   alias Tuist.IngestRepo
+  alias Tuist.Repo
   alias Tuist.Shards
+  alias Tuist.Shards.RecentShardPlan
+  alias Tuist.Shards.ShardPlan
   alias Tuist.Shards.ShardPlanTestSuite
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
@@ -104,6 +107,51 @@ defmodule Tuist.ShardsTest do
   end
 
   describe "create_shard_plan/2" do
+    test "leaves no Postgres copy that shards could resolve when the ClickHouse insert fails" do
+      project = ProjectsFixtures.project_fixture()
+      previous = Shards.create_shard_plan(project, %{reference: "github-123-1", modules: ["AppTests"]})
+
+      stub(IngestRepo, :insert_all, fn _schema, _rows -> raise DBConnection.ConnectionError, "closed" end)
+
+      assert_raise DBConnection.ConnectionError, fn ->
+        Shards.create_shard_plan(project, %{reference: "github-123-1", modules: ["CoreTests"]})
+      end
+
+      assert [previous.plan.id] ==
+               Repo.all(from(r in RecentShardPlan, where: r.project_id == ^project.id, select: r.plan_id))
+    end
+
+    # Plans younger than a day are read from their Postgres copy, so a plan field the copy misses
+    # would silently be lost for them. Every field gets a value here so a new one fails until it is
+    # copied; `test_impact_run_id` is covered by the impact-run controller tests.
+    test "copies every plan field to Postgres" do
+      project = ProjectsFixtures.project_fixture()
+
+      %{plan: %{id: plan_id}} =
+        Shards.create_shard_plan(project, %{
+          reference: "github-123-1",
+          granularity: "suite",
+          modules: ["AppTests"],
+          test_suites: ["AppTests/LoginTests", "AppTests/HomeTests"],
+          shard_total: 2,
+          build_run_id: Ecto.UUID.generate(),
+          gradle_build_id: Ecto.UUID.generate()
+        })
+
+      {:ok, copy} = Shards.get_shard_plan(plan_id)
+      row = IngestRepo.one(from(s in ShardPlan, where: s.id == ^plan_id))
+
+      assert [] ==
+               for(
+                 field <- ShardPlan.__schema__(:fields) -- [:test_impact_run_id],
+                 is_nil(Map.get(row, field)),
+                 do: field
+               )
+
+      assert copy.assignments != ""
+      assert Map.delete(copy, :__meta__) == Map.delete(row, :__meta__)
+    end
+
     test "creates a shard plan with module-level granularity" do
       project = ProjectsFixtures.project_fixture()
 

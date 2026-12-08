@@ -206,6 +206,8 @@ shared credentials.
 Then stash the SA token in the cluster and register the
 ClusterSecretStore — the `vault:` field below is what scopes ESO
 lookups; per-`ExternalSecret` `remoteRef.key` is just `<item>/<field>`.
+`conditions` limit which namespaces may use the store; add one there
+before an ExternalSecret in it can sync.
 
 ```bash
 kubectl create namespace onepassword --dry-run=client -o yaml | kubectl apply -f -
@@ -219,6 +221,8 @@ kind: ClusterSecretStore
 metadata:
   name: onepassword
 spec:
+  conditions:
+    - namespaces: [atlas-production]
   provider:
     onepasswordSDK:
       vault: atlas-k8s-production
@@ -271,10 +275,9 @@ GHCR pull secret block. Adding a new app secret means: add an item in
 | `atlas-tuist-gmbh`                | `sender_name`, `sender_street`, `sender_postal_code`, `sender_city`, `sender_country` | Tuist GmbH sender profile for tax-certificate requests |
 | `atlas-tuist-gmbh`                | `tax_id`, `vat_id`, `signatory_title`, `foundation_date`, `legal_form`, `signing_location` | Tuist GmbH company details for tax-certificate requests |
 | `atlas-tuist-gmbh`                | `tax_office_name`, `tax_office_street`, `tax_office_postal_code`, `tax_office_city` | Default German tax-office recipient for tax-certificate requests |
-| `atlas-ghcr-pull`                 | `notesPlain`    | base64 of `~/.docker/config.json` for `ghcr.io` (see below)          |
 
-These map 1:1 to `externalSecrets.items` / `postgres.backup.externalSecret` /
-`externalSecrets.pullSecret` in `infra/helm/atlas/values.yaml`. If you add a
+These map 1:1 to `externalSecrets.items` / `postgres.backup.externalSecret`
+in `infra/helm/atlas/values.yaml`. If you add a
 new app secret, add it both there and here.
 
 To rotate any of these, update the field in 1P. ESO re-syncs on the
@@ -320,7 +323,8 @@ Register these additional redirect URLs on the corresponding existing OAuth apps
 preserving their sign-in, installation and webhook settings:
 
 - Slack: `https://atlas.tuist.dev/connections/slack/callback`. Enable the user scopes
-  `search:read` and `chat:write`; the personal flow stores a user token, not a bot token.
+  `search:read`, `chat:write`, `channels:history`, `groups:history`, `im:history`,
+  `mpim:history` and `files:read`; the personal flow stores a user token, not a bot token.
 - GitHub App: `https://atlas.tuist.dev/connections/github/callback`. User authorization
   uses the App's registered permissions, not a new OAuth scope grant.
 - Google web OAuth client: `https://atlas.tuist.dev/connections/google/callback`.
@@ -346,19 +350,8 @@ references, runtime/migration Secret inheritance, lack of environment shadowing,
 and standalone/demo isolation without credentials. It does not verify 1Password
 field existence, provider registrations or real-account consent.
 
-Generate the GHCR pull-secret payload:
-
-```bash
-# Create a GitHub Personal Access Token (classic) with `read:packages`,
-# scoped to the `tuist` org. Store the token itself in 1P too if you
-# want — only the dockerconfigjson is referenced by the chart.
-USER='<your-gh-username>'
-PAT='<the-pat>'
-AUTH=$(printf '%s:%s' "$USER" "$PAT" | base64)
-DCJ=$(printf '{"auths":{"ghcr.io":{"auth":"%s"}}}' "$AUTH" | base64)
-echo "$DCJ"
-# Paste into the `notesPlain` field of `atlas-ghcr-pull` in 1P.
-```
+The image `ghcr.io/tuist/atlas` is public, so the cluster pulls it without
+a pull secret or token.
 
 ## 6. Hetzner Object Storage bucket
 
@@ -378,64 +371,25 @@ transfer free.
 #   Access keys: create a new pair, save to 1P (item `atlas-object-storage`).
 ```
 
-## 7. CI ServiceAccount + kubeconfig in 1Password
+## 7. CI deployer (GitHub OIDC)
 
-Same pattern tuist/tuist uses: the deployer kubeconfig is stored as a
-Document item in the per-cluster 1P vault (`atlas-k8s-production`),
-fetched at deploy time via the read-only `atlas-k8s-production-sa`
-Service Account. Nothing cluster-shaped lives in GitHub repo/env
-secrets — the only GH secret is `OP_SERVICE_ACCOUNT_TOKEN`, which
-gates access to the vault.
+`atlas-release.yml` holds no cluster credential. It authenticates with a
+short-lived GitHub OIDC token that the API server trusts through the
+`githubActionsOIDC*` variables in
+`infra/k8s/clusters/workloads/atlas/cluster.yaml`; see
+[`../ci-deployers.md`](../ci-deployers.md).
 
 ```bash
 export KUBECONFIG=~/.kube/atlas-production.yaml
-kubectl apply -f infra/k8s/ci-service-account.yaml
-
-SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
-CA=$(kubectl -n atlas-production get secret github-actions-deployer-token \
-  -o jsonpath='{.data.ca\.crt}')
-TOKEN=$(kubectl -n atlas-production get secret github-actions-deployer-token \
-  -o jsonpath='{.data.token}' | base64 -d)
-
-cat > /tmp/atlas-ci-kubeconfig.yaml <<EOF
-apiVersion: v1
-kind: Config
-clusters:
-  - name: atlas-production
-    cluster:
-      server: $SERVER
-      certificate-authority-data: $CA
-contexts:
-  - name: ci
-    context:
-      cluster: atlas-production
-      namespace: atlas-production
-      user: github-actions-deployer
-users:
-  - name: github-actions-deployer
-    user:
-      token: $TOKEN
-current-context: ci
-EOF
-
-KUBECONFIG=/tmp/atlas-ci-kubeconfig.yaml kubectl -n atlas-production get pods   # sanity
-
-# Upload to 1Password as a Document item.
-# Uses your own (admin-level) op session, not the read-only SA token —
-# the SA can't write.
-op document create /tmp/atlas-ci-kubeconfig.yaml \
-  --title "kubeconfig: atlas-production" \
-  --vault atlas-k8s-production
-shred -u /tmp/atlas-ci-kubeconfig.yaml
-
-# In the GitHub repo, set OP_SERVICE_ACCOUNT_TOKEN on the `production`
-# environment to the SA token from
-# `op://Founders/Service Account Auth Token: atlas-k8s-production-sa/credential`.
-# That's the only deploy-time secret CI needs; the workflow fetches the
-# kubeconfig itself with `op document get` (see .github/workflows/deploy.yml).
-gh secret set OP_SERVICE_ACCOUNT_TOKEN --env production --repo tuist/atlas \
-  --body "$(op read 'op://Founders/Service Account Auth Token: atlas-k8s-production-sa/credential')"
+kubectl apply -f infra/k8s/atlas/ci-deployers.yaml
+# The endpoint and CA are public; add them to the atlas-production entry
+# in .github/actions/kube-oidc/clusters.json.
+kubectl -n kube-public get configmap cluster-info -o jsonpath='{.data.kubeconfig}'
 ```
+
+Keep the cluster-admin kubeconfig from step 1 in a vault the ESO
+service account cannot read (`atlas-k8s-production-admin`), never in
+`atlas-k8s-production`.
 
 ## 8. First deploy
 

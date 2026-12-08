@@ -369,8 +369,9 @@ struct SchemeDescriptorsGenerator: SchemeDescriptorsGenerating {
                 var identifier = locationScenario.identifier
 
                 if case let .gpxFile(gpxPath) = locationScenario {
+                    // Xcode resolves this path relative to the .xcworkspace bundle path.
                     let fileRelativePath = gpxPath.relative(
-                        to: graphTraverser.workspace.xcWorkspacePath.parentDirectory
+                        to: graphTraverser.workspace.xcWorkspacePath
                     )
                     identifier = fileRelativePath.pathString
                 }
@@ -710,8 +711,9 @@ struct SchemeDescriptorsGenerator: SchemeDescriptorsGenerating {
             var identifier = locationScenario.identifier
 
             if case let .gpxFile(gpxPath) = locationScenario {
+                // Xcode resolves this path relative to the .xcworkspace bundle path.
                 let fileRelativePath = gpxPath.relative(
-                    to: graphTraverser.workspace.xcWorkspacePath.parentDirectory
+                    to: graphTraverser.workspace.xcWorkspacePath
                 )
                 identifier = fileRelativePath.pathString
             }

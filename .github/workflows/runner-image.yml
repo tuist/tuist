@@ -12,8 +12,9 @@ name: Runner Image
 # until its first release exists. Do not rebuild the same Xcode/SHA
 # while that bootstrap tag is pinned; record its digest in the PR.
 #
-# Builds on top of `ghcr.io/tuist/macos-tahoe-xcode:<xcode-version-dashes>`
-# (built by `infra/macos-xcode-image`). Xcode + dev tools + WWDR certs
+# Builds on top of `ghcr.io/tuist/macos-tahoe-xcode:<xcode-version-dashes>`,
+# or for a `<xcode>-macos-27` profile `ghcr.io/tuist/macos-golden-gate-xcode`
+# (`.github/scripts/runner-image-base.sh`; built by `infra/macos-xcode-image`). Xcode + dev tools + WWDR certs
 # live in the base; this build just adds the GitHub Actions runner
 # agent and dispatch loop on top, so a rebuild is ~2 min instead of
 # the ~30 min an all-in-one rebuild used to cost.
@@ -26,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       xcode_version:
-        description: "Xcode version of the profile to (re)build (e.g. 26.5, 26.4.1, 27.0-beta-6). Use this to refresh a profile that's not in profiles.json without cutting a release."
+        description: "Xcode version of the profile to (re)build (e.g. 26.5, 26.4.1, 27.0-beta-6, or 27.2-macos-27 for a macOS 27 guest). Use this to refresh a profile that's not in profiles.json without cutting a release."
         required: true
       runner_version:
         description: "Override the actions/runner version baked into the image. Leave empty to use `runner_version`'s default in runner.pkr.hcl, which is the Renovate-tracked pin."
@@ -81,9 +82,7 @@ jobs:
           STACKED: ${{ inputs.stacked }}
         run: |
           set -euo pipefail
-          BASE_XCODE="$(jq -r --arg xcode "$XCODE" '.[$xcode] // $xcode' base-xcode-versions.json)"
-          BASE_TAG="${BASE_XCODE//./-}"
-          BASE_IMAGE="ghcr.io/tuist/macos-tahoe-xcode:${BASE_TAG}"
+          BASE_IMAGE="$(../../.github/scripts/runner-image-base.sh "$XCODE" base-xcode-versions.json)"
           PROFILE="macos-${XCODE//./-}"
           echo "Xcode:      ${XCODE}"
           echo "Base image: ${BASE_IMAGE}"
@@ -91,6 +90,9 @@ jobs:
           if [ "$STACKED" = "true" ]; then
             export PATH="$PWD/stacked-tart:$PATH"
           fi
+          # Xcode bundles need the bigger job disk, as in runner-image-release.yml.
+          DISK_SIZE_GB=200
+          case "$XCODE" in bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           # `runner_version` is passed only when the dispatch input is
           # non-empty; otherwise packer falls back to the Renovate-tracked
           # default in runner.pkr.hcl. Duplicating that default here is how
@@ -99,10 +101,19 @@ jobs:
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
             -var "stacked=${STACKED}" \
+            -var "disk_size_gb=${DISK_SIZE_GB}" \
             ${RUNNER_VERSION_OVERRIDE:+-var runner_version=$RUNNER_VERSION_OVERRIDE} \
             runner.pkr.hcl
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "base=${BASE_IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload post-reboot desktop
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: runner-desktop-after-reboot
+          path: infra/runner-image/build/desktop-after-reboot.png
+          if-no-files-found: ignore
 
       - name: Restore nvram.bin if missing
         env:
@@ -137,6 +148,13 @@ jobs:
           suffix=""
           if [ "$STACKED" = "true" ]; then suffix="-stacked"; fi
           echo "value=${GITHUB_SHA::8}${suffix}" >> "$GITHUB_OUTPUT"
+
+      - name: Mount the base's layers into tuist-runner
+        env:
+          BASE_IMAGE: ${{ steps.build.outputs.base }}
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner
 
       - name: Push image to GHCR
         timeout-minutes: 90

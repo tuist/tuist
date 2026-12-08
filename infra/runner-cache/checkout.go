@@ -74,7 +74,12 @@ type CheckoutImages interface {
 type Checkouts struct {
 	Root   string
 	Images CheckoutImages
-	Run    func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error)
+	// Disks keeps the masters of FormatASIF lineages, which the host hot-plugs
+	// into macOS 27 guests as USB disks: those guests lose writes to an image
+	// on their share, and a Tahoe guest loses them to an ASIF one, so each
+	// format has its own lineage. Nil refuses ASIF checkouts.
+	Disks CheckoutImages
+	Run   func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error)
 	// Room reserves disk for a build until the returned release is called.
 	Room func(context.Context, uint64) (func(), error)
 	// Spare reserves disk for a restore no job asked for (CheckoutTask.Spare)
@@ -84,20 +89,32 @@ type Checkouts struct {
 	// master. Pressure eviction skips those: the clone shares the master's blocks,
 	// so removing it frees nothing, and an attaching job would lose its seed.
 	InUse func(scope string) bool
-	Now   func() time.Time
+	// Unlisted reports whether the server's latest listing for this host leaves
+	// out a volume's checkout: pressure eviction takes those masters first, since
+	// the volume's other holders keep theirs. False while no listing is known.
+	Unlisted func(scope string) bool
+	Now      func() time.Time
 	// Tools installs what the populator runs before git is probed, if anything.
 	Tools func(context.Context) error
 	// Path is the PATH git runs with; Root/.bin, /usr/bin and /bin by default.
 	Path string
 	// Transfer publishes masters and restores the volume's HEAD.
 	Transfer ImageTransfer
-	Observe  Observer
-	Log      *slog.Logger
+	// Throttle runs a restore's download and expansion, which it calls, at
+	// background disk priority, so they yield to the host's running jobs.
+	// Without it they run as any other work.
+	Throttle func(func())
+	// Hold reports whether a restore no job asked for (CheckoutTask.Spare)
+	// waits for the host's jobs; a held restore is retried on Maintain.
+	Hold    func(context.Context) bool
+	Observe Observer
+	Log     *slog.Logger
 
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
 	pending map[string]CheckoutTask
-	// waiting holds builds refused for disk room until a reconcile retries them.
+	// waiting holds builds refused for disk room, and spare restores Hold
+	// deferred, until a reconcile retries them.
 	waiting map[string]CheckoutTask
 	busy    map[string]bool
 	// refused holds when a cold build last refused each lineage's export.
@@ -133,6 +150,8 @@ type CheckoutTask struct {
 	// Spare marks a restore the server listed for this host before any job asked
 	// for it. It takes free space only and never replaces a job's request.
 	Spare bool
+	// Format is FormatASIF for a lineage kept in Disks, "" for Images.
+	Format string
 }
 
 // Subject names the task's volume by IDs.
@@ -198,12 +217,23 @@ func (c *Checkouts) dir(scope string, generation int64) string {
 	return filepath.Join(c.Root, scope, strconv.FormatInt(generation, 10))
 }
 
-func (c *Checkouts) masterPath(scope string, generation int64) string {
-	return filepath.Join(c.dir(scope, generation), c.Images.MasterName())
+// images is the backend of a lineage's format, nil when this host has none.
+func (c *Checkouts) images(format string) CheckoutImages {
+	switch format {
+	case "":
+		return c.Images
+	case FormatASIF:
+		return c.Disks
+	}
+	return nil
 }
 
-func (c *Checkouts) nextPath(scope string, generation int64) string {
-	return filepath.Join(c.dir(scope, generation), "next"+filepath.Ext(c.Images.MasterName()))
+func (c *Checkouts) masterPath(scope string, generation int64, format string) string {
+	return filepath.Join(c.dir(scope, generation), c.images(format).MasterName())
+}
+
+func (c *Checkouts) nextPath(task CheckoutTask) string {
+	return filepath.Join(c.dir(task.Scope, task.Generation), "next"+filepath.Ext(c.images(task.Format).MasterName()))
 }
 
 // Incoming is where the host moves a finished job's export before it builds from it.
@@ -217,11 +247,17 @@ func (c *Checkouts) Master(scope string, generation int64) string {
 	if c == nil || !checkoutScope.MatchString(scope) || generation < 0 {
 		return ""
 	}
-	path := c.masterPath(scope, generation)
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		return ""
+	// A scope is one lineage, so it has a master in at most one format.
+	for _, format := range []string{"", FormatASIF} {
+		if c.images(format) == nil {
+			continue
+		}
+		path := c.masterPath(scope, generation, format)
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path
+		}
 	}
-	return path
+	return ""
 }
 
 // Seed clones the master into a guest's private branch under the scope lock,
@@ -233,11 +269,13 @@ func (c *Checkouts) Seed(ctx context.Context, slot Slot, dst string) error {
 	lock := c.lock(slot.Scope)
 	lock.Lock()
 	defer lock.Unlock()
+	// The branch is in the slot's format, so only a master in that format seeds it.
+	images := c.images(slot.Format)
 	master := c.Master(slot.Scope, slot.Generation)
-	if master == "" {
+	if images == nil || master == "" || master != c.masterPath(slot.Scope, slot.Generation, slot.Format) {
 		return errors.New("checkout master unavailable")
 	}
-	if err := c.Images.Clone(ctx, master, dst); err != nil {
+	if err := images.Clone(ctx, master, dst); err != nil {
 		return err
 	}
 	now := c.now()
@@ -405,7 +443,7 @@ func (c *Checkouts) validTask(task CheckoutTask) bool {
 		checkoutBranch.MatchString(branch) && !strings.Contains(branch, "..") && !strings.HasPrefix(branch, "-") &&
 		!strings.HasPrefix(branch, "/") && !strings.HasSuffix(branch, "/") &&
 		(task.Commit == "" || checkoutCommit.MatchString(task.Commit)) && checkoutUse.MatchString(task.Use) && task.BaseGeneration >= 0 &&
-		task.UID >= 0
+		task.UID >= 0 && c.images(task.Format) != nil
 	if task.BaseGeneration > 0 {
 		valid = valid && checkoutImageDigest.MatchString(task.ImageDigest) && checkoutOID.MatchString(task.ContentDigest)
 	}
@@ -437,6 +475,10 @@ func (c *Checkouts) Process(ctx context.Context, task CheckoutTask) {
 	case cold:
 		operation, budget, room = "checkout_build", 45*time.Minute, uint64(checkoutBuildRoom)
 	}
+	if task.Export == "" && task.Spare && c.Hold != nil && c.Hold(ctx) {
+		keep = c.wait(task)
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	done := c.Observe.With(task.Subject()).Start(operation, source)
@@ -449,15 +491,7 @@ func (c *Checkouts) Process(ctx context.Context, task CheckoutTask) {
 	done(err)
 	if errors.Is(err, ErrCapacity) && !task.Spare && c.now().Sub(task.Since) < checkoutWaitFor {
 		// The requesting job usually holds the room; every reconcile retries for a while.
-		c.mu.Lock()
-		if c.waiting == nil {
-			c.waiting = map[string]CheckoutTask{}
-		}
-		if _, queued := c.pending[task.Scope]; !queued {
-			c.waiting[task.Scope] = task
-			keep = true
-		}
-		c.mu.Unlock()
+		keep = c.wait(task)
 		return
 	}
 	if errors.Is(err, errCheckoutNotJobCheckout) || errors.Is(err, errCheckoutLFSMissing) {
@@ -471,6 +505,21 @@ func (c *Checkouts) Process(ctx context.Context, task CheckoutTask) {
 	if err != nil && !errors.Is(err, ErrWithheld) {
 		c.logError(err, "checkout master not updated", "operation", operation)
 	}
+}
+
+// wait keeps a task for the next Maintain unless a newer one for its scope is
+// already queued, and reports whether it kept it.
+func (c *Checkouts) wait(task CheckoutTask) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, queued := c.pending[task.Scope]; queued {
+		return false
+	}
+	if c.waiting == nil {
+		c.waiting = map[string]CheckoutTask{}
+	}
+	c.waiting[task.Scope] = task
+	return true
 }
 
 // Refusing reports whether this host refused to start the lineage's master from
@@ -491,6 +540,7 @@ func (c *Checkouts) Refusing(scope string) bool {
 }
 
 func (c *Checkouts) build(ctx context.Context, task CheckoutTask, cold bool, meta *checkoutMeta, room uint64) (err error) {
+	images := c.images(task.Format)
 	export, err := openCheckoutExport(task.Export)
 	if err != nil {
 		return err
@@ -517,32 +567,32 @@ func (c *Checkouts) build(ctx context.Context, task CheckoutTask, cold bool, met
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	next := c.nextPath(task.Scope, task.Generation)
+	next := c.nextPath(task)
 	mount := filepath.Join(dir, "next.mnt")
-	c.Images.Abandon(ctx, next, mount)
+	images.Abandon(ctx, next, mount)
 	_ = os.Remove(next)
 	defer os.Remove(next)
 	if cold {
 		meta = &checkoutMeta{BuiltAt: c.now(), Recent: map[string]time.Time{}}
-		if err := c.Images.Create(ctx, next, CheckoutCapacity); err != nil {
+		if err := images.Create(ctx, next, CheckoutCapacity); err != nil {
 			return err
 		}
-	} else if err := c.Images.Clone(ctx, c.masterPath(task.Scope, task.Generation), next); err != nil {
+	} else if err := images.Clone(ctx, c.masterPath(task.Scope, task.Generation, task.Format), next); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(mount, 0700); err != nil {
 		return err
 	}
-	if err := c.Images.Attach(ctx, next, mount, false); err != nil {
+	if err := images.Attach(ctx, next, mount, false); err != nil {
 		return err
 	}
 	attached := true
 	defer func() {
 		if attached {
-			c.Images.Abandon(context.WithoutCancel(ctx), next, mount)
+			images.Abandon(context.WithoutCancel(ctx), next, mount)
 		}
 	}()
-	repo := c.Images.Repository(mount)
+	repo := images.Repository(mount)
 	if err := os.MkdirAll(repo, 0755); err != nil {
 		return err
 	}
@@ -550,10 +600,10 @@ func (c *Checkouts) build(ctx context.Context, task CheckoutTask, cold bool, met
 	if err != nil {
 		return err
 	}
-	if err := c.Images.Own(ctx, repo, task.UID); err != nil {
+	if err := images.Own(ctx, repo, task.UID); err != nil {
 		return err
 	}
-	if err := c.Images.Detach(ctx, next, mount); err != nil {
+	if err := images.Detach(ctx, next, mount); err != nil {
 		return err
 	}
 	attached = false
@@ -576,7 +626,7 @@ func (c *Checkouts) install(task CheckoutTask, next string, meta *checkoutMeta) 
 	lock := c.lock(task.Scope)
 	lock.Lock()
 	defer lock.Unlock()
-	if err := checkoutRename(next, c.masterPath(task.Scope, task.Generation)); err != nil {
+	if err := checkoutRename(next, c.masterPath(task.Scope, task.Generation, task.Format)); err != nil {
 		return err
 	}
 	return c.writeMeta(task.Scope, task.Generation, meta)
@@ -840,6 +890,7 @@ func writeShallow(repo string, known map[string]bool) error {
 // by a host from verified exports, and its archive is checked against the HEAD's
 // digest before it is installed.
 func (c *Checkouts) restore(ctx context.Context, task CheckoutTask, room uint64) error {
+	images := c.images(task.Format)
 	if c.Transfer == nil {
 		return errors.New("checkout transfer unavailable")
 	}
@@ -864,31 +915,38 @@ func (c *Checkouts) restore(ctx context.Context, task CheckoutTask, room uint64)
 	// path names the HEAD: a restart never appends another HEAD's archive to it.
 	next := c.restorePath(task)
 	mount := filepath.Join(dir, "next.mnt")
-	c.discardOtherDownloads(ctx, dir, next, mount)
-	c.Images.Abandon(ctx, next, mount)
+	c.discardOtherDownloads(ctx, images, dir, next, mount)
+	images.Abandon(ctx, next, mount)
 	_ = os.Remove(next)
 	defer os.Remove(next)
-	if err := c.Transfer.Download(ctx, c.headSlot(task), next); err != nil {
+	download := func() error { return c.Transfer.Download(ctx, c.headSlot(task), next) }
+	var err error
+	if c.Throttle != nil {
+		c.Throttle(func() { err = download() })
+	} else {
+		err = download()
+	}
+	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(mount, 0700); err != nil {
 		return err
 	}
-	if err := c.Images.Attach(ctx, next, mount, true); err != nil {
+	if err := images.Attach(ctx, next, mount, true); err != nil {
 		return err
 	}
-	repo := c.Images.Repository(mount)
+	repo := images.Repository(mount)
 	tip, err := c.run(ctx, repo, c.gitEnv(), "git", "rev-parse", "HEAD")
 	var recent []byte
 	if err == nil {
 		// The publisher's job commits age out here from now on.
 		recent, err = c.run(ctx, repo, c.gitEnv(), "git", "for-each-ref", "--format=%(objectname)", "refs/tuist/recent")
 	}
-	if detachErr := c.Images.Detach(ctx, next, mount); err == nil {
+	if detachErr := images.Detach(ctx, next, mount); err == nil {
 		err = detachErr
 	}
 	if err != nil {
-		c.Images.Abandon(context.WithoutCancel(ctx), next, mount)
+		images.Abandon(context.WithoutCancel(ctx), next, mount)
 		return err
 	}
 	_ = os.Remove(mount)
@@ -909,7 +967,7 @@ func (c *Checkouts) publish(ctx context.Context, task CheckoutTask) error {
 	}
 	archive := filepath.Join(c.dir(task.Scope, task.Generation), "master.zst")
 	defer os.Remove(archive)
-	digest, content, err := CompressImage(c.masterPath(task.Scope, task.Generation), archive)
+	digest, content, err := CompressImage(c.masterPath(task.Scope, task.Generation, task.Format), archive)
 	if err != nil {
 		return err
 	}
@@ -1049,10 +1107,13 @@ type checkoutMaster struct {
 }
 
 func (c *Checkouts) masters() []checkoutMaster {
-	if c.Images == nil {
-		return nil
+	var paths []string
+	for _, images := range []CheckoutImages{c.Images, c.Disks} {
+		if images != nil {
+			found, _ := filepath.Glob(filepath.Join(c.Root, "*", "*", images.MasterName()))
+			paths = append(paths, found...)
+		}
 	}
-	paths, _ := filepath.Glob(filepath.Join(c.Root, "*", "*", c.Images.MasterName()))
 	masters := make([]checkoutMaster, 0, len(paths))
 	for _, path := range paths {
 		scope := filepath.Base(filepath.Dir(filepath.Dir(path)))
@@ -1062,7 +1123,18 @@ func (c *Checkouts) masters() []checkoutMaster {
 		}
 		masters = append(masters, checkoutMaster{scope: scope, path: path, used: info.ModTime()})
 	}
-	sort.Slice(masters, func(i, j int) bool { return masters[i].used.Before(masters[j].used) })
+	unlisted := map[string]bool{}
+	if c.Unlisted != nil {
+		for _, master := range masters {
+			unlisted[master.scope] = c.Unlisted(master.scope)
+		}
+	}
+	sort.Slice(masters, func(i, j int) bool {
+		if a, b := unlisted[masters[i].scope], unlisted[masters[j].scope]; a != b {
+			return a
+		}
+		return masters[i].used.Before(masters[j].used)
+	})
 	return masters
 }
 
@@ -1225,14 +1297,14 @@ func (c *Checkouts) DiscardWaiting() int {
 
 // restorePath is where a restore downloads the volume's HEAD.
 func (c *Checkouts) restorePath(task CheckoutTask) string {
-	name := fmt.Sprintf("restore-%020d-%s%s", task.BaseGeneration, task.ContentDigest, filepath.Ext(c.Images.MasterName()))
+	name := fmt.Sprintf("restore-%020d-%s%s", task.BaseGeneration, task.ContentDigest, filepath.Ext(c.images(task.Format).MasterName()))
 	return filepath.Join(c.dir(task.Scope, task.Generation), name)
 }
 
 // discardOtherDownloads removes what earlier restores of other HEADs, or a build,
 // left beside the master, so only this HEAD's own partial download is resumed.
-func (c *Checkouts) discardOtherDownloads(ctx context.Context, dir, keep, mount string) {
-	ext := filepath.Ext(c.Images.MasterName())
+func (c *Checkouts) discardOtherDownloads(ctx context.Context, images CheckoutImages, dir, keep, mount string) {
+	ext := filepath.Ext(images.MasterName())
 	candidates, _ := filepath.Glob(filepath.Join(dir, "restore-*"))
 	candidates = append(candidates, filepath.Join(dir, "next"+ext+".part"))
 	for _, path := range candidates {
@@ -1240,7 +1312,7 @@ func (c *Checkouts) discardOtherDownloads(ctx context.Context, dir, keep, mount 
 			continue
 		}
 		if image := strings.TrimSuffix(path, ".part"); image == path {
-			c.Images.Abandon(ctx, image, mount)
+			images.Abandon(ctx, image, mount)
 		}
 		_ = os.Remove(path)
 	}

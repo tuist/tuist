@@ -166,13 +166,12 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     refute has_element?(lv, "[data-part='empty-targets']")
   end
 
-  test "lists a run from a dirty checkout as discarded, and says why the commit is incomplete", %{
+  test "counts a run from a dirty checkout like any run, labelled Uncommitted in the Test Runs tab", %{
     conn: conn,
     base: base,
     organization: organization,
     project: project
   } do
-    # Lands after the commit's clean run, and still folds it.
     dirty =
       CoverageFixtures.run_with_coverage(project, organization.account, [file("Sources/C.swift", [1, 1])], %{
         git_commit_sha: "b",
@@ -183,41 +182,12 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     Commits.signal_complete(project, "b")
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b")
-    status = lv |> element("#coverage-detail [data-part='badges']") |> render()
-    assert status =~ "Incomplete"
-    assert status =~ "uncommitted changes"
-    assert has_element?(lv, "#coverage-dirty-runs", "commit or discard those changes")
-    assert has_element?(lv, "#widget-coverage", "66.7%")
+    refute lv |> element("#coverage-detail [data-part='badges']") |> render() =~ "Incomplete"
+    assert has_element?(lv, "#widget-coverage", "75.0%")
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
-    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}", "Discarded")
-  end
-
-  test "shows a commit only dirty CI runs measured as incomplete, with the same banner, and its runs", %{
-    conn: conn,
-    base: base,
-    organization: organization,
-    project: project
-  } do
-    dirty =
-      CoverageFixtures.run_with_coverage(project, organization.account, [file("Sources/A.swift", [1, 0])], %{
-        git_commit_sha: "d",
-        git_dirty: true
-      })
-
-    Commits.signal_complete(project, "d")
-
-    {:ok, lv, _html} = live(conn, base <> "/commits/d")
-    assert lv |> element("#coverage-detail [data-part='badges']") |> render() =~ "Incomplete"
-    assert has_element?(lv, "#coverage-dirty-runs", "commit or discard those changes")
-    assert has_element?(lv, "#widget-coverage", "0.0%")
-
-    {:ok, lv, _html} = live(conn, base <> "/commits/d?tab=runs")
-    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}", "Discarded")
-
-    # A clean commit shows no banner.
-    {:ok, lv, _html} = live(conn, base <> "/commits/b")
-    refute has_element?(lv, "#coverage-dirty-runs")
+    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}", "Full")
+    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}-uncommitted", "Uncommitted")
   end
 
   test "reloads for the commit's own runs only, and keeps the page when its coverage is gone", %{
@@ -248,7 +218,12 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     assert has_element?(lv, "#coverage-files-table", "B.swift")
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
-    assert has_element?(lv, "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']")
+    # A run opens with this tab as `from`, for its back button to return here.
+    run_href =
+      String.replace_suffix(base, "/coverage", "/test-runs/#{run.id}?") <>
+        URI.encode_query(from: base <> "/commits/b?tab=runs")
+
+    assert has_element?(lv, "#coverage-runs-table a[href='#{run_href}']")
     # One page still shows its buttons, disabled, as every list paged by cursor does.
     assert has_element?(lv, "[data-part='runs-table'] .tuist-pagination button[disabled]", "Next")
   end
@@ -346,7 +321,7 @@ defmodule TuistWeb.CoverageDetailLiveTest do
         })
       end
 
-    href = fn run -> "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']" end
+    href = fn run -> "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']" end
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
     rows = lv |> element("#coverage-runs-table") |> render()
@@ -382,6 +357,54 @@ defmodule TuistWeb.CoverageDetailLiveTest do
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs&runs-search=missing")
     assert has_element?(lv, "#coverage-runs-table", "No run matches these filters")
+  end
+
+  test "lists the runs selective testing skipped whole as Partial, on the commit and on its branch, and not those with coverage off",
+       %{
+         conn: conn,
+         base: base,
+         organization: organization,
+         project: project,
+         run: run
+       } do
+    # Selective testing hit every target, so the run measured nothing and has no coverage row.
+    unmeasured = fn attrs ->
+      CoverageFixtures.run_with_coverage(
+        project,
+        organization.account,
+        [],
+        Map.merge(%{git_commit_sha: "b", xcode_coverage: nil, recompute: false}, attrs)
+      )
+    end
+
+    skipped = unmeasured.(%{scheme: "Acceptance", coverage_enabled: true})
+    # Another pipeline's job, not set up to collect coverage, is not the coverage's.
+    off = unmeasured.(%{scheme: "Deploy", coverage_enabled: false})
+    href = fn run -> "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']" end
+
+    {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
+    assert has_element?(lv, "#coverage-run-kind-#{skipped.id}", "Partial")
+    assert has_element?(lv, "#coverage-run-kind-#{run.id}", "Full")
+    # The run's own coverage, not the commit's: it measured nothing.
+    assert has_element?(lv, "#coverage-runs-table thead", "Run coverage")
+    assert lv |> element("#coverage-runs-table tr", "Acceptance") |> render() =~ "0.0%"
+    refute has_element?(lv, href.(off))
+
+    {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs&filter_run_kind_op=%3D%3D&filter_run_kind_val=partial")
+    assert has_element?(lv, href.(skipped))
+    refute has_element?(lv, href.(run))
+
+    # The Scheme filter offers a skipped run's scheme.
+    {:ok, lv, _html} =
+      live(conn, base <> "/commits/b?tab=runs&filter_run_scheme_op=%3D%3D&filter_run_scheme_val=Acceptance")
+
+    assert has_element?(lv, href.(skipped))
+    refute has_element?(lv, href.(run))
+
+    {:ok, lv, _html} = live(conn, base <> "/branches/main?tab=runs")
+    assert has_element?(lv, "#coverage-run-kind-#{skipped.id}", "Partial")
+    assert has_element?(lv, href.(run))
+    refute has_element?(lv, href.(off))
   end
 
   test "names Mix runs and their Command filter options after the command", %{
@@ -502,7 +525,7 @@ defmodule TuistWeb.CoverageDetailLiveTest do
       assert has_element?(lv, "[data-part='back-button'][href='#{base}']", "Code Coverage")
 
       {:ok, lv, _html} = live(conn, base <> "/branches/main?tab=runs")
-      assert has_element?(lv, "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']")
+      assert has_element?(lv, "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']")
     end
 
     test "opens its files on their own page, over the branch and the period shown", %{
@@ -631,8 +654,8 @@ defmodule TuistWeb.CoverageDetailLiveTest do
 
       # An explicit tab is kept, and its runs are the pull request's only.
       {:ok, lv, _html} = live(conn, base <> "/pulls/7?tab=runs")
-      assert has_element?(lv, "#coverage-runs-table a[href$='/tests/test-runs/#{p2_run.id}']")
-      refute has_element?(lv, "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']")
+      assert has_element?(lv, "#coverage-runs-table a[href*='/tests/test-runs/#{p2_run.id}?from=']")
+      refute has_element?(lv, "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']")
     end
 
     test "falls back to the commits whose runs named it when its ref owns none", %{

@@ -30,8 +30,15 @@ defmodule Mix.Tasks.Tuist.Test.Build do
       set it, or `TUIST_SHARD_REFERENCE`, anywhere else
     * `--no-upload` - plan the shards without uploading the build; each shard
       then compiles for itself
+    * `--no-selective-testing` - plan every test module, even when the
+      project selects tests by coverage; see "Coverage-based test selection"
+      in `mix tuist.test`
     * `--cover` - instrument the build for native coverage once, so shards
-      running `mix tuist.test --cover` don't each do it; see "Coverage" below
+      running `mix tuist.test --cover` don't each do it; see "Coverage" below.
+      Only a `--cover` plan selects tests, as only a `--cover` run does
+    * `--scheme LABEL` - the execution variant the shards run as, which
+      `mix tuist.test --scheme` also names: selection then decides from
+      runs of the same variant
     * `--url`, `--project` - as in `mix tuist.test`
 
   Every other argument is forwarded to `mix compile`.
@@ -60,13 +67,16 @@ defmodule Mix.Tasks.Tuist.Test.Build do
 
   alias TuistEx.Analytics.Args
   alias TuistEx.Analytics.Coverage
+  alias TuistEx.Analytics.Isolated
   alias TuistEx.Analytics.Shards
+  alias TuistEx.Analytics.TestSelection
 
   @preferred_cli_env :test
 
   @switches [
     url: :string,
     project: :string,
+    scheme: :string,
     shard_max: :integer,
     shard_min: :integer,
     shard_total: :integer,
@@ -91,6 +101,7 @@ defmodule Mix.Tasks.Tuist.Test.Build do
 
     {options, compile_args} = Args.split(args, @switches)
     {upload?, compile_args} = pop_flag(compile_args, "--no-upload")
+    {select?, compile_args} = pop_flag(compile_args, "--no-selective-testing")
     cover? = "--cover" in compile_args
     compile_args = List.delete(compile_args, "--cover")
     options = Keyword.put_new(options, :shard_max, 2)
@@ -117,7 +128,14 @@ defmodule Mix.Tasks.Tuist.Test.Build do
       )
     end
 
-    plan = unwrap(Shards.create_plan(reference, Map.keys(units), concurrent, options))
+    {modules, options} =
+      select(
+        units,
+        options,
+        Mix.Tasks.Tuist.Test.selects?(coverage: cover?, no_selective_testing: not select?)
+      )
+
+    plan = unwrap(Shards.create_plan(reference, modules, concurrent, options))
     shards = plan["shards"] || []
 
     Mix.shell().info(
@@ -137,6 +155,47 @@ defmodule Mix.Tasks.Tuist.Test.Build do
 
     write_matrix(reference, shards)
     :ok
+  end
+
+  # Coverage-based test selection decides once, here, for every shard. A
+  # selection plans only the modules with something selected, and each shard
+  # leaves the rest of the run's skip list out of its files. One that left
+  # nothing still plans every module, so each shard reports the run. A run
+  # with a reason plans every module, and the shards run everything and
+  # still report the run, so the test runs show why nothing was skipped.
+  defp select(units, options, false), do: {Map.keys(units), options}
+
+  defp select(units, options, true) do
+    # The commit's history goes up first, as in `mix tuist.test`: the shards
+    # upload it only once they report, long after this selection.
+    history = Mix.Tasks.Tuist.Test.selection_history(Keyword.put(options, :coverage, true))
+    decide_options = Mix.Tasks.Tuist.Test.selection_options(options, history)
+    index = TestSelection.index(TestSelection.test_files())
+
+    outcome =
+      case Isolated.run(fn -> TestSelection.decide(index, decide_options) end, 600_000) do
+        {:error, reason} -> {:failed, reason}
+        outcome -> outcome
+      end
+
+    TestSelection.report(outcome)
+
+    case outcome do
+      {:selected, %{run_id: run_id, skipped_tests: skipped}} ->
+        modules =
+          case TestSelection.selected_units(units, index, skipped) do
+            [] -> Map.keys(units)
+            selected -> selected
+          end
+
+        {modules, Keyword.put(options, :test_impact_run_id, run_id)}
+
+      {:fallback, %{run_id: run_id}} ->
+        {Map.keys(units), Keyword.put(options, :test_impact_run_id, run_id)}
+
+      _outcome ->
+        {Map.keys(units), options}
+    end
   end
 
   defp pop_flag(args, flag), do: {flag not in args, List.delete(args, flag)}

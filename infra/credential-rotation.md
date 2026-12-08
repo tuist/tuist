@@ -101,6 +101,25 @@ below it, so rotating a lower tier first only hands the attacker the new value.
 Within a tier, do staging first when time allows: it proves the procedure on
 the same charts.
 
+## Splitting reused secrets
+
+One value used for two purposes means one leak exposes both, and one rotation
+breaks both. Each purpose gets its own secret, and each split keeps the old
+value valid until every consumer has moved, as the OWASP
+[Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html)
+recommends ("Often, services share the same secrets, which makes identifying the
+source of compromise or leak challenging"; §2.4 gradual rotation, new keys for
+writes and old keys for reads). The code for each split is in place and is a
+no-op until the steps below are taken. Every step that creates a 1Password item
+or changes production needs Pedro's or Marek's approval.
+
+| Reuse | Split to | Steps, in order |
+| --- | --- | --- |
+| Server `SECRET_KEYS`: `password` and `tokens` fall back to `base` when unset (`Tuist.Environment.secret_key_password/1`, `secret_key_tokens/1`) | Three distinct fields | Fields are synced in production and canary; whether any equals `base` is unverified. (1) A person compares `base`, `password` and `tokens` in 1Password without copying them anywhere. (2) If `tokens` equals `base`: rotate `tokens` with `tokens_previous` ([Tier 4](#tier-4-server-root-keys)). (3) If `password` equals `base`: change **`base`** instead (`password` is the bcrypt pepper and cannot change); it signs everyone out of the dashboard and invalidates everything else `Phoenix.Token` signs or encrypts under `base`: queued `DeleteAccountArtifactsWorker` and sandbox archive-copy deletion jobs (their storage argument is encrypted; drain those queues first or deleted accounts' artifacts are not purged), runner job report tokens (GitHub, Buildkite, Bitrise; up to 12 h), queued confirmation emails, preview install and build-trace links, and GitHub or Slack connections in progress. (4) Only then push and deploy the boot guard (`Tuist.Environment.validate_secret_keys!/2`, shipped as its own commit after the rest); it fails in the canary migration Job before any pod restarts if a step was missed. Staging is not guarded, so it gives no early warning. |
+| `SECRET_KEYS/tokens` is still stored as `GUARDIAN_SECRET_KEY` in vault `cache`, left over from the Tuist-hosted legacy cache fleet (retired 2026-12-02): whoever reads vault `cache` can mint server user tokens | Nothing outside the server holds the tokens key | (1) Delete `GUARDIAN_SECRET_KEY` from vault `cache`; no hosted cache reads it anymore. (2) Rotate `SECRET_KEYS/tokens` in the [Tier 4](#tier-4-server-root-keys) order, since the old value was readable from vault `cache`. |
+| `CACHE_API_KEY/password` is also Kura's `KURA_ANALYTICS_SIGNING_KEY` | Kura gets its own keys (`kuraController.analytics.signingKeyItem`) | (1) Create an item (e.g. `KURA_ANALYTICS_SIGNING_KEY`) in each env's vault whose field `keys` is `<current CACHE_API_KEY>,<new key>` (`openssl rand -hex 32`). (2) Set `signingKeyItem` and deploy: Kura's key is unchanged, so Kura does not roll, and every server pod now accepts the new key. (3) Reorder `keys` to `<new key>,<current CACHE_API_KEY>` and force-sync; Kura rolls onto the new key. Kura signs when it sends, and Bazel invocations are posted without an outbox, so a server pod that did not hold the key would drop them: that is why step 2 comes first. (4) Once every Kura pod has rolled, drop the old value from `keys` and rotate `CACHE_API_KEY`, since Kura nodes held it. |
+| Atlas `GUARDIAN_SECRET_KEY` and `SECRET_KEY_BASE` both read `atlas-secret-key-base/password`; the Atlas ClickHouse password defaults to `SECRET_KEY_BASE` | `atlas-guardian-secret-key`, `atlas-clickhouse` | (1a) Map `GUARDIAN_SECRET_KEY_PREVIOUS` to `atlas-secret-key-base/password`, the value `GUARDIAN_SECRET_KEY` already reads, deploy: nothing changes. (1b) Create `atlas-guardian-secret-key` (`openssl rand -base64 64`), point `GUARDIAN_SECRET_KEY` at it, deploy. MCP tokens keep working; during the roll, tokens the new replica issues fail on the old one until it restarts. (1c) Remove the PREVIOUS mapping a day later. (2a) Create `atlas-clickhouse` holding a copy of the **current** `atlas-secret-key-base` value (copy it within 1Password only), map `ATLAS_CLICKHOUSE_PASSWORD` to it, set `clickhouse.passwordSecretKey: ATLAS_CLICKHOUSE_PASSWORD`, deploy: the password does not change, so nothing loses its connection. (2b) Rotate `atlas-clickhouse` later in a quiet window: change it, force-sync, then restart the ClickHouse StatefulSet and the Atlas Deployment by hand (`kubectl rollout restart`); the chart does not restart Atlas when the password changes, and queries fail until both have restarted. (3) Then rotate `atlas-secret-key-base`: signs everyone out and makes saved AI provider keys (`Atlas.Inference`, `MessageEncryptor` keyed by `SECRET_KEY_BASE`) unreadable until re-entered. |
+
 ## Inventory
 
 Columns: **Where** is the source of truth; **Lands in** is the Kubernetes
@@ -114,7 +133,8 @@ takes for a rotated value to be used.
 | Per-env ESO service account token | 1Password `Founders`, referenced by item UUID (`bootstrap-workload.sh` step 9, `op://Founders/${OP_TOKEN_ID}/credential`) | `onepassword/onepassword-sa-token` in each workload cluster; read by ESO's `onepassword` ClusterSecretStore (vault `tuist-k8s-<env>`, [`k8s/mgmt/bootstrap/onepassword-secretstore.yaml`](k8s/mgmt/bootstrap/onepassword-secretstore.yaml)) | **Restart ESO**: its 1Password SDK client caches the token for the controller's lifetime | Same service account as the env's GitHub Environment `OP_SERVICE_ACCOUNT_TOKEN` ([`eso-token-refresh.yml`](../.github/workflows/eso-token-refresh.yml)), which also reads `kubeconfig: tuist-<env>`. Recovery workflow: **ESO Token Refresh**. |
 | Mgmt ESO service account token (`tuist-mgmt-k8s`) | 1Password `Founders`, item `sfbjwcktutbhtilzjatwx3rkdy` | `onepassword/onepassword-sa-token` on the mgmt cluster; read-only on `tuist-k8s-mgmt` | Restart ESO on mgmt | Procedure in the header of [`k8s/mgmt/external-secrets.yaml`](k8s/mgmt/external-secrets.yaml). |
 | GitHub Environment `OP_SERVICE_ACCOUNT_TOKEN` (`server-k8s-<env>`, `mgmt-hetzner`, others) | GitHub Environment secrets | Deploy and mgmt workflows (`op document get "kubeconfig: tuist-<env>"`, `op read`) | Next workflow run | Scope per token is **unverified** from the repo. |
-| Repo-level `OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secret | 53 workflow references; reads vault `tuist` (Cloudflare, Tuist Automation GitHub App, Play keystore, Sparkle key, Gradle publish keys) | Next run | Available to same-repo PR workflows; see the CI thread below. |
+| Repo-level `OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secret | No workflow on main uses it: every job that reads 1Password runs in an environment with its own token (`main-only-secrets-check.py`). Delete it once the Cloudflare cut-over below is done | Next run | Signing and publish keys moved out to per-environment tokens; see [Release signing and publishing credentials](#release-signing-and-publishing-credentials). Until that rollout's step 6, the vault still holds them. |
+| Release environment `RELEASE_OP_SERVICE_ACCOUNT_TOKEN` (`apple-signing`, `app-release`, `google-play`, `gradle-plugin-portal`) | GitHub Environment secrets | One read-only service account per environment | Next run | Rotate with 1Password's Rotate Token (sets an overlap), then `gh secret set RELEASE_OP_SERVICE_ACCOUNT_TOKEN --env <environment>`. |
 | `CACHE_OP_SERVICE_ACCOUNT_TOKEN`, `ATLAS_OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secrets | Cache and Atlas deploy workflows (vaults `cache`, `atlas-k8s-production`) | Next run | |
 | 1Password `Founders` vault | 1Password | Humans; bootstrap scripts read `tuist-workloads` (Hetzner), `cloudflare-tuist-dns`, `cloudflare-origin-cert-tuist-dev`, the ESO tokens | n/a | Root of trust for every env. A Founders compromise means rotating everything below. |
 | GitHub org owners, Google Workspace admins, Tailscale admins, cloud-console users | Each provider | Humans | n/a | Reset passwords and sessions, re-enroll 2FA, review admins. Outside the repo. |
@@ -169,11 +189,14 @@ separately. Update this section when that lands.
 | Scaleway IAM (`SCALEWAY_API`) | `tuist-k8s-<env>` → `<release>-capi-scaleway-applesilicon` | CAPI provider, env vars | Restart provider | |
 | Cloudflare DNS token (cert-manager, external-dns) | 1Password `Founders/cloudflare-tuist-dns` → `platform/cloudflare-api-token`, created out-of-band by `install-platform.sh` | cert-manager DNS01, external-dns | Restart both | Not ESO-managed: replace the Secret by hand (`kubectl -n platform create secret generic cloudflare-api-token --from-literal=api-token=... --dry-run=client -o yaml \| kubectl apply -f -`). |
 | Cloudflare operator token | mgmt `tuist-k8s-mgmt` item `cloudflare-operator` → `cloudflare-operator/cloudflare-operator-token` | Cloudflare operator on mgmt (WAF/bot rules) | Restart operator | |
-| Cloudflare deploy tokens | Vault `tuist` item `Cloudflare`; `atlas-k8s-production/cloudflare-inbox-worker` | `wrangler` deploys in CI | Next run | |
+| Cloudflare certificates token | mgmt `tuist-k8s-mgmt` item `cloudflare-operator-certificates` (field `password`) → `cloudflare-operator/cloudflare-operator-certificates-token` | Cloudflare operator's `CloudflareCustomCertificate` reconciler and the `letsencrypt-edge` DNS-01 Issuer on mgmt | None: both read it on use once ESO syncs it (refresh 1h, or force-sync the ExternalSecret) | Zone:Read, SSL and Certificates:Edit, DNS:Edit on tuist.dev |
+| Cloudflare deploy tokens | Vault `tuist-cloudflare` item `Cloudflare`, read with the `OP_SERVICE_ACCOUNT_TOKEN` of the main-only `cloudflare` environment; `atlas-k8s-production/cloudflare-inbox-worker` | `wrangler` deploys in CI (`docs-tuist-dev.yml`, `handbook.yml`, `project-description-docs.yml`, `status-deploy.yml`) | Next run | |
 | Cloudflare origin certificate | `Founders/cloudflare-origin-cert-tuist-dev` | Ingress default certificate set up by `bootstrap-workload.sh` | Ingress reload | Revoke and re-issue in Cloudflare if the key leaked. |
 | AWS Route53 (cache DNS) | `tuist-k8s-<env>` item `cache-dns-controller` → `kura/kura-cache-dns`; platform `cacheDNS` credentials | Kura controller, cert-manager/external-dns for `cache.tuist.dev` | Restart | Separate identities by design; see [`cache-dns/README.md`](cache-dns/README.md). |
 | Tigris/S3 workload keys (`S3_CREDENTIALS`, `REGISTRY` S3 fields) | `tuist-k8s-<env>` → `<release>-object-storage-external-secrets`, `<release>-registry-runtime`, `<release>-swift-registry-sync-external-secrets` | Server, processor, registry, swift-registry-sync | Restart all of them | Create the new key in Tigris before revoking the old one. |
-| Tigris backup keys (`S3_BACKUP_CREDENTIALS`, `atlas-*-backup`, tuist-ops, MDM backups) | per vault | CNPG/barman, ClickHouse backup | CNPG picks up on reconcile; verify the next WAL archive | Scoped to the backup buckets only ([`cnpg/README.md`](cnpg/README.md#backup-configuration)). |
+| Luft Git Tigris key (`LUFT_GIT_S3`, fields `access_key_id`, `secret_access_key`) | `tuist-k8s-production` → `luft/luft-git-s3` via the standalone Git chart's optional ExternalSecret | StatefulSet `luft-git`, env vars | Sync ESO, restart StatefulSet, verify API round trip, then revoke old key | Dedicated read/write key for `luft-git-production` only; default organization permissions disabled. See [`helm/luft-git/README.md`](helm/luft-git/README.md#provision-before-installation). Never reuse Tuist's key. |
+| Tigris backup keys (`S3_BACKUP_CREDENTIALS`, `atlas-*-backup`) | per vault | Server CNPG/barman, ClickHouse backup | CNPG picks up on reconcile; verify the next WAL archive | Scoped to the backup buckets only ([`cnpg/README.md`](cnpg/README.md#backup-configuration)), not to prefixes. |
+| Per-app backup keys (`SYMPTOMS_PG_BACKUP`, `TUIST_OPS_PG_BACKUP`, `MDM_PG_BACKUP`) | `tuist-k8s-<env>` → `<app>-backup-credentials` | Symptoms, tuist-ops, MDM CNPG/barman | CNPG picks up on reconcile; verify the next WAL archive | Each its own Tigris key, policy limited to `tuist-<env>-pg-backups/<app>/*` ([`helm/symptoms/README.md`](helm/symptoms/README.md#backup-key)). The charts refuse `S3_BACKUP_CREDENTIALS`. |
 | Pulse S3 (`PULSE_S3_CREDENTIALS`) | `tuist-k8s-<env>` | Pulse | Restart Pulse | |
 | Grafana Cloud tokens (`PROMETHEUS_TOKEN`, `LOKI_TOKEN`, `TEMPO_TOKEN`) | `tuist-k8s-<env>` / `tuist-k8s-mgmt` → `observability/k8s-monitoring-grafana-cloud` | Alloy collectors | Restart Alloy | Create the new access-policy token in Grafana Cloud first; logs are evidence, so do not leave a gap during an incident. |
 | `PDC_AGENT` | `tuist-k8s-<env>` → `<release>-pdc-agent` | Grafana private datasource connect agent | Restart | |
@@ -195,8 +218,8 @@ environments (`values-managed-common.yaml`); there is nothing to rotate there.
 
 | Field | Env var | Protects | Effect of rotating | Rotatable today? |
 | --- | --- | --- | --- | --- |
-| `base` | `TUIST_SECRET_KEY_BASE` | Phoenix `secret_key_base`: session cookies, signed and encrypted cookies, LiveView tokens; dev fallbacks of the keys below | Signs everyone out of the dashboard | Yes. Generate with `openssl rand -base64 64`. |
-| `tokens` | `TUIST_SECRET_KEY_TOKENS` | `Tuist.Guardian` JWT signing (`runtime.exs`) | Every Guardian-issued token (sessions, CLI access/refresh tokens) stops verifying; users and CI log in again | Yes, with that impact. There is no second verification key, so it is a hard cut. |
+| `base` | `TUIST_SECRET_KEY_BASE` | Phoenix `secret_key_base`: session cookies, signed and encrypted cookies, LiveView tokens; dev fallbacks of the keys below | Signs everyone out of the dashboard, and invalidates every `Phoenix.Token`: queued account-artifact and archive-copy deletion jobs, runner job report tokens (12 h), queued confirmation emails, preview install and build-trace links, GitHub/Slack connections in progress | Yes, after draining the `DeleteAccountArtifactsWorker` and archive-copy deletion queues. Generate with `openssl rand -base64 64`. Hosted production and canary refuse to boot when `password` or `tokens` is unset, blank or equal to `base`, or the two are equal (`Tuist.Environment.validate_secret_keys!/2`); [split them first](#splitting-reused-secrets). |
+| `tokens` and `tokens_previous` | `TUIST_SECRET_KEY_TOKENS`, `TUIST_SECRET_KEY_TOKENS_PREVIOUS` (when `server.config.previousTokensKey.enabled`) | `Tuist.Guardian` JWT signing (sessions, CLI and OAuth access/refresh tokens, account tokens). Tokens carry a `kid`; `tokens_previous` only verifies (`Tuist.Guardian.SecretFetcher`). A copy is still stored as `GUARDIAN_SECRET_KEY` in vault `cache`, left over from the retired hosted legacy cache | Without `tokens_previous`, every issued token stops verifying. Two other consumers derive from `tokens` and ignore `tokens_previous`: sandbox command credentials (`Tuist.Sandboxes.CommandCredentials`, 7 h) stop verifying, and the P-256 keys derived by `Tuist.Accounts.AgentAuthSigningKey` (auth.md assertions, Anthropic federation and Claude linked-billing JWTs, each published through a JWKS) change at once | **Yes, without logging anyone out** (running sandbox commands may need a retry; Anthropic and auth.md verifiers must refetch the JWKS, so in-flight assertions fail once): (a) copy `tokens` into `tokens_previous`, enable `previousTokensKey`, deploy: nothing changes, because the previous key equals the current one. (b) Immediately before a deploy, set a new `tokens` (`openssl rand -base64 64`), force-sync the server config ExternalSecret, deploy. During that rolling restart, tokens issued by new pods fail on old pods until the rollout ends; clients retry or log in again. Never change `tokens` without `tokens_previous` already synced: the ExternalSecret refreshes hourly, and a pod that starts with the new key and no previous key rejects every live token. (c) After 30 days, clear the field, disable the flag, deploy. If the old key leaked, skip `tokens_previous` and accept the hard cut. Delete `GUARDIAN_SECRET_KEY` from vault `cache` first (see [Cache](#splitting-reused-secrets)). |
 | `cache_tokens` | `TUIST_SECRET_KEY_CACHE_TOKENS` (when `server.config.cacheTokenKey.enabled`) | ES256 keypair for cache tokens (`Tuist.CacheGuardian`) | Outstanding cache tokens fail; Kura re-exchanges | Yes. Keep `cache_token.signing_enabled` semantics in mind: install the key everywhere before switching issuance (see `Tuist.Environment.cache_token_signing_enabled?/1`). |
 | `password` | `TUIST_SECRET_KEY_PASSWORD` | **Pepper** appended before bcrypt for user passwords, project tokens, Kura self-hosted client secrets, and the HMAC key of the authentication subject cache | **Every user password and every hashed project token and Kura client secret stops matching.** | **No.** Rotating it is a mass credential reset: users reset passwords, customers re-issue project tokens. Only do it with a customer notice. A pepper leak alone does not expose passwords (they are still bcrypt), so it is rarely worth it. |
 | `encryption` (legacy key `V1`) and `encryption_keys` | `TUIST_SECRET_KEY_ENCRYPTION`, `TUIST_SECRET_KEY_ENCRYPTION_KEYS`; `TUIST_SECRET_KEY_ENCRYPTION_CURRENT_KEY` from the Helm value `server.config.encryptionKeys.currentKeyId` | Cloak AES-GCM keys for every encrypted DB column (GitHub/GitLab/Bitrise/Buildkite tokens, customer S3 keys, OAuth client secrets, Slack tokens, MFA secrets, runner payloads). `encryption_keys` is a ring of comma-separated `id:base64` entries (32-byte keys, `openssl rand -base64 32`, id not `V1`); `encryption` stays readable as key `V1`. Values carry their key id in the tag `AES.GCM.<id>` | Removing a key that values are still encrypted under makes those values unreadable | **Yes, in three deploys.** Follow the runbook in the `Tuist.Vault` moduledoc (`server/lib/tuist/vault.ex`): (1) add the new key to `encryption_keys` (`server.config.encryptionKeys.enabled: true` the first time) with `currentKeyId` pinned to the key in use, deploy; (2) set `currentKeyId` to the new id, deploy; (3) run `bin/tuist eval 'Tuist.Release.reencrypt_vault("<id>")'` until it passes, let Oban jobs queued before step 2 drain, remove the old key (`legacyKey: false` for `V1`), deploy. If the old key is compromised, ship steps 1 and 2 together and accept read failures on old pods during that rollout. Hosted production and canary refuse to boot when no key is configured, when the current key is `V1` and shorter than 32 bytes, or when the current key is derived from `SECRET_KEYS/base`; staging still falls back to `base`. |
@@ -207,7 +230,10 @@ Other server keys:
 | --- | --- | --- | --- |
 | `KURA_VOLUME_ROOT_KEYS`, `KURA_VOLUME_TRANSPORT_KEYS` | `tuist-k8s-<env>` → server config Secret | Server restart; CSI node plugins pin the transport public key | Versioned, newest first; follow [`kura-volumes-csi/security/key-management.md`](kura-volumes-csi/security/key-management.md#rewrap-retirement-and-recovery). |
 | `TUIST_CACHE_GRANT_PRIVATE_KEY`, `TUIST_LICENSE_CERTIFICATE_BASE64` | `tuist-k8s-<env>` → `<release>-server-external-secrets` | Server restart | The license certificate is issued by Tuist; re-issue only if the signing side leaked. |
-| `CACHE_API_KEY` | → server config Secret and `kura/kura-shared-secrets` | Restart server **and** Kura | Shared between server and Kura: switch both in one window. |
+| `CACHE_API_KEY` | → server config Secret; `kura/kura-shared-secrets` as `KURA_ANALYTICS_SIGNING_KEY` until `kuraController.analytics.signingKeyItem` is set | Restart server **and** Kura | The legacy cache service's webhook signing key (the hosted fleet is retired; self-hosted installs of the `cache` chart component still use it). Kura signed with it too; give Kura its own key first ([split](#splitting-reused-secrets)), then this rotates without touching Kura. |
+| Kura analytics signing keys (`<kuraController.analytics.signingKeyItem>/keys`, item to be created, e.g. `KURA_ANALYTICS_SIGNING_KEY`) | → server config Secret (`TUIST_KURA_ANALYTICS_SIGNING_KEYS`, all of them) and `kura/kura-analytics` (first one) | Server restart, then Kura rolls on the Secret change | Comma-separated, Kura signs with the first. Rotate: append the new key, deploy the server (every pod must hold it before Kura signs with it); move it to the front and force-sync (Kura rolls); drop the old one once every Kura pod has rolled. |
+| `OIDC_PROVIDER/signing-key.pem` | `tuist-k8s-production` → server config Secret (`TUIST_OIDC_SIGNING_KEY`, when `luftServerOidc.enabled`) | Server restart; luft-server refetches `/oauth2/jwks` | Signs the ID tokens Tuist issues to luft-server (RS256, `kid` derived from the key). The file may hold several PEM blocks: the first signs, `/oauth2/jwks` publishes all. Rotate: append the new key after the current one with `cat current.pem new.pem` (no blank line, LF endings: the `kid` is an MD5 of the exact PEM text, so any whitespace change to the current block changes its `kid`), deploy; an hour later (luft-server's JWKS cache) move it first, deploy; drop the old block once ID tokens signed with it have expired (`id_token_ttl` is one hour). Generate with `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048`. |
+| `LUFT_SERVER` (`oauth_client_id`, `oauth_client_secret`) | `tuist-k8s-production` → server config Secret (`TUIST_LUFT_SERVER_OAUTH_*`) and `luft-server` runtime Secret | Restart server **and** luft-server | One client secret held by both sides; the server seeds it into its OAuth client. A rotation is a coordinated switch: users who start a login during it retry. `secret_key_base` in the same item is luft-server's own, see [Tier 5](#tier-5-databases-storage-and-internal-apps). |
 | `kura-introspection-oauth-client` | → `<release>-server-external-secrets`, `kura/kura-shared-secrets` | Restart server and Kura | |
 | `SERVER_CLUSTER_COOKIE` | → `tuist-server-cluster-cookie` (`OnChange`) | Coordinated replacement of every web pod | [onboarding §5e](k8s/onboarding.md#5e-durable-server-distribution-cookies). |
 
@@ -218,12 +244,34 @@ Other server keys:
 | Postgres roles (`WEB_DATABASE_PASSWORD`, `PROCESSOR_DATABASE_PASSWORD`, `OPS_DATABASE_PASSWORD`, `GRAFANA_DATABASE_PASSWORD`, `SWIFT_REGISTRY_SYNC_DATABASE_PASSWORD`) | `tuist-k8s-<env>` → `<release>-pg-<role>` | CNPG runs `ALTER ROLE` on reconcile; then restart the role's clients | [`cnpg/README.md` → Password rotation](cnpg/README.md#password-rotation). The superuser and replication certificates are CNPG-generated; rotate by deleting the CNPG-managed Secret (CNPG regenerates it) if the cluster is suspected. |
 | ClickHouse users (app, `CLICKHOUSE_GRAFANA`, ops) | `tuist-k8s-<env>`; managed ClickHouse renders users from values | Restart server/processor; ClickHouse pods roll on the config checksum | Restricted identity: [`clickhouse/README.md`](clickhouse/README.md). |
 | Redis | In-cluster, no external credential | n/a | |
+| `ssh tuist.run` host key (generated in the cluster by the `tuist-sandbox-ssh-host-key` SSHKey generator) | Secret `tuist-sandbox-ssh-host-key` in the server namespace | Delete the Secret and the ExternalSecret of the same name, redeploy, then restart the `sandbox-ssh` Deployment | Every client's `known_hosts` then warns of a changed host key, so rotate only on suspicion and announce the new fingerprint. Staging only so far. |
 | tuist-ops (`TUIST_OPS_BOT`, synced whole: the JIT bot's Slack credentials and `secret_key_base`; its CNPG cluster and backup key) | `tuist-k8s-production` → tuist-ops Secrets | Restart tuist-ops | Rotate Slack credentials in the Slack app config first. tuist-ops serves the impersonation policy for every env, so restart it in a quiet window. |
-| Atlas (~30 items: `atlas-secret-key-base`, `atlas-encryption-key`, `atlas-github-app`, `atlas-google-oauth`, `atlas-slack-company`, `atlas-stripe-api-key`, `atlas-mercury`, `atlas-qonto`, `atlas-apns`, `atlas-license-signing-key`, `atlas-super-admin`, …) | `atlas-k8s-production` → `atlas-app` | Restart Atlas | Atlas holds bank and finance API credentials and the license signing key: treat them as Tier 4. Whether `atlas-encryption-key` can be rotated without losing data is not established here; the server's key-ring mechanism does not cover Atlas. |
+| Atlas core (`atlas-secret-key-base`, `atlas-encryption-key`, `atlas-github-app`, `atlas-google-oauth`, `atlas-slack-company`, `atlas-stripe-api-key`, `atlas-mercury`, `atlas-qonto`, `atlas-apns`, `atlas-license-signing-key`, `atlas-super-admin`, …) | `atlas-k8s-production` → `atlas-app` (`refreshInterval: 1h`); also the ClickHouse StatefulSet and backup CronJob | Restart Atlas (and ClickHouse while it reads `SECRET_KEY_BASE`) | Atlas holds bank and finance API credentials and the license signing key: treat them as Tier 4. `atlas-encryption-key` (`ENCRYPTION_KEY`, key `V1`) rotates through a key ring like the server's: add `ENCRYPTION_KEYS` (`atlas-encryption-keys/password`, `<id>:<base64 32-byte key>`) and `ENCRYPTION_KEY_IDS: "V1,<id>"` with `ENCRYPTION_CURRENT_KEY: "V1"` in `env:`, deploy; set `ENCRYPTION_CURRENT_KEY` to the new id, deploy; run `bin/atlas eval 'Atlas.Release.reencrypt_vault("<id>")'` until it exits zero; drop `ENCRYPTION_KEY` and `V1` from `ENCRYPTION_KEY_IDS`, deploy (`Atlas.Vault` moduledoc). `GUARDIAN_SECRET_KEY` rotates with `GUARDIAN_SECRET_KEY_PREVIOUS` (one-day overlap). Both still read `atlas-secret-key-base` today: [split it](#splitting-reused-secrets). |
+| `atlas-object-storage` | → `atlas-app` and the vector Deployment's `<vector>-storage` | Restart Atlas and vector | Hetzner Object Storage key. |
+| `atlas-openai-ads-api-key/password` | `atlas-k8s-production` → `atlas-app` (`OPENAI_ADS_API_KEY`) | Restart Atlas after ESO reconciliation | Account-scoped OpenAI Ads API key from Ads Manager → Settings. Create the replacement in Ads Manager, update the field, verify the ExternalSecret is Ready and the next delivery sync succeeds, then revoke the old key. Atlas uses it only for reporting reads; it is not an OpenAI developer or Conversions API key. Never mount in the demo. |
+| `atlas-postgres-backup`, `atlas-clickhouse-backup` | → `atlas-postgres-backup-credentials` (CNPG barman), `atlas-clickhouse-backup-credentials` | CNPG on the next backup (verify a WAL archive); the CronJob's next run | Hetzner Object Storage keys. |
+| `atlas-inbox-webhook-secret/password` | → `atlas-app`; also the Cloudflare Worker `atlas/workers/inbox` (`wrangler secret put`) | Restart Atlas and redeploy the Worker together | Shared HMAC: hard cut, mail in between is rejected ([`k8s/atlas/onboarding.md`](k8s/atlas/onboarding.md)). |
+| `atlas-gtm-ingest-token/password` | → `atlas-app` | Restart Atlas | Bearer token for the Loops-compatible ingest endpoints. Hard cut; its callers are not recorded, find them first. |
+| `atlas-pulse-sentry/password` | → `atlas-app` | Restart Atlas | Tuist account token (`account:pulse:write`) on production: new token, restart, revoke the old one. |
+| `atlas-ses` | → `atlas-app` | Restart Atlas | AWS IAM key: two keys allow an overlap. |
+| `atlas-hive-inference-token`, `atlas-hive-embedding-token`, `atlas-granola-api-key`, `atlas-qonto-oauth`, `atlas-mailgun`, `atlas-brave-search-api-key`, `atlas-apollo-api-key`, `atlas-pingen` | → `atlas-app` | Restart Atlas | Rotate at each issuer, update, restart. Saved AI provider keys entered in the app are encrypted under `SECRET_KEY_BASE`, not these. |
+| `atlas-slack-agent-identities`, `atlas-slack-agent-channel-policies`, `atlas-chatgpt-oauth/client_id`, `atlas-tuist-gmbh/*` | → `atlas-app` | n/a | Not credentials: the first two are synced but unread (remove them), the client ID is public, `atlas-tuist-gmbh` is company data. |
 | MDM (`MDM` item: NanoMDM and NanoDEP API keys, webhook HMAC key, SCEP CA key, Apple assets) | `tuist-k8s-production` → `<release>-mdm-runtime`, `-scep-ca`, `-assets` | Restart MDM | API and HMAC keys rotate freely. Apple push and DEP material is renewed through Apple's portals ([`mdm/`](mdm/AGENTS.md)). Rotating the SCEP CA re-enrolls every Mac. |
 | Slack invite app (`SLACK_INVITATION_APP`) | → `slack-runtime` | Restart | |
 | Typesense (`TYPESENSE_API_KEY`, `SEARCH_GITHUB_TOKEN`) | → `typesense-runtime` | Restart Typesense and indexers | |
-| Pulse (`PULSE_TOKEN`, `PULSE_SENTRY_WRITER`) | → `pulse-dashboard-auth` | Restart Pulse and Alloy | |
+| `PULSE_TOKEN/password` (all envs and mgmt) | → `observability/pulse-dashboard-auth` (`dashboard:ro` and `tuist:wo` share it), server `TUIST_PULSE_TOKEN` (production, staging), staging `pulse-grafana-staging` | Restart the Pulse frontends, then server and processors and pulse-grafana; Alloy reads it through the API | Hard cut: Pulse loads static users at startup. No `=` or newlines in the value. One password for a read user and a write user; give each its own field when next rotated. The symptoms evaluator does not hold it. |
+| `PULSE_SYMPTOMS_READER/password` (envs in the pulse chart's `symptomsReader.environments`) | → `pulse-dashboard-auth` (`symptoms:ro`), `symptoms-<env>/symptoms-runtime` | Restart the Pulse frontends, then symptoms | Hard cut. Letters and digits only. Read-only. |
+| `PULSE_SENTRY_WRITER/password` | → `pulse-dashboard-auth` (`sentry:wo`), server `TUIST_SENTRY_PULSE_DSN`, `tuist-tuist-registry-runtime`, `kura/kura-sentry-pulse-secrets` | Restart Pulse frontends, server and processors, registry; Kura rolls on the Secret change | Hard cut; only error reports are lost in between. Letters and digits only. |
+| `PULSE_SENTRY_XCRESULT/token` (production, staging) | → server config Secret as `TUIST_SENTRY_PULSE_PUBLIC_DSN` | Restart `xcresult-processor` (Tart VMs) | A Tuist account token on the `tuist` account (`account:pulse:write`). Overlap: create a new token on that env's server, update, sync, restart, revoke the old one. |
+| `PULSE_S3_CREDENTIALS` (all envs and mgmt) | → `observability/pulse-credentials` | Rolling restart of `pulse-datanode` (standalone Pulse on mgmt) | Tigris key. Overlap: create a key, update, restart, revoke the old one. Staging also has an ExternalSecret `pulse-storage-44877167204-2` on this item that is not in the repository: find its owner before revoking. |
+| symptoms | No 1Password item of its own: API calls are authenticated with the server's ServiceAccount (TokenReview); Pulse reads use `PULSE_SYMPTOMS_READER` above; backups use `SYMPTOMS_PG_BACKUP` | | |
+| luft-server (`LUFT_SERVER/secret_key_base`; `LUFT_SERVER_CLUSTER_COOKIE/password`) | `tuist-k8s-production` → `luft/luft-server-runtime`, `luft/luft-server-cluster-cookie` (`OnChange`) | Replace both replicas at once | **`secret_key_base` is not rotatable without data loss:** keys derived from it encrypt stored Tuist tokens, thread checkpoints and tool results, push tokens and session journals, with no re-encryption tool. Rotating it signs everyone out and leaves their Tuist refresh tokens live for 30 days (luft-server cannot decrypt them to revoke), so revoke those on the Tuist server. The cookie is a hard cut ([`luft-server/README.md`](helm/luft-server/README.md)). The OAuth client fields are in [Tier 4](#tier-4-server-root-keys). |
+| Shard storage, Garage (canary; staging by hand; production retired) | Generated in-cluster (`kura/shard-storage`, `CreatedOnce`), not in 1Password; access keys copied to `tuist-canary/shard-storage-targets` | Restart the store, its lifecycle CronJob and the server | `GARAGE_ADMIN_TOKEN` **is** the `rpc-secret`. Rotate: delete the Secret so the generator makes a new seed (the S3 keys change too), restart all of the above; revoke old S3 keys with Garage's key commands. Staging's Secret has no known source. |
+| Shard storage, RustFS (production) | Generated in-cluster: `rustfs-production/rustfs-root`, `rustfs-service`, `rustfs-docker-mirror-service`; staging `RUSTFS_STAGING_ROOT` (no workload) | Restart every RustFS member and `rustfs-setup` | The server holds only the service user (`tuist/rustfs-targets`), never root. **Unverified:** whether RustFS accepts new root credentials without re-initialising IAM; rehearse on a scratch install first. |
+| OpenObserve `root-password`, `internal-token` (staging, canary) | Generated once by CI into `openobserve-auth`, not in 1Password | Restart all pods at once | Not deployed live. The internal token is shared by every node (hard cut); the root password is probably applied only at first boot (users live in the metadata DB). Unverified. |
+| Managed ClickHouse `interserver-password` | Helm-generated, kept in `<release>-clickhouse-credentials` | Replicas roll one at a time on the checksum | Rotate: delete only that key from the Secret (deleting the Secret also regenerates `password`), deploy. Hard cut: part fetches and `clusterAllReplicas` between old and new replicas fail during the roll. |
+| `ops-slack-webhook-url` | `kuraRuntime.rollout.opsSlackWebhookSecret` (unset in every env) | Server restart | Not in use. If enabled: new incoming webhook, update, restart, delete the old webhook. |
+| `TUIST_LICENSE_KEY` (Keygen) | `tuist-k8s-preview`, `tuist-k8s-pentest` → `server-license-key` | Server restart | Not used in managed envs (they use `TUIST_LICENSE_CERTIFICATE_BASE64`). Re-issue in Keygen. The pentest vault looks retired; delete it rather than rotate. `docsearch-forum` is a ConfigMap, not a credential. |
 | `kura-sentry-atlas` | → `kura/kura-shared-secrets` | Restart Kura | DSN, low value. |
 
 ### Tier 6: third-party integrations
@@ -237,8 +285,11 @@ then revoke the old value.
 | `GITHUB_APP` | app_id, client_id, client_secret, webhook_secret, `private-key.pem` | GitHub App settings (Tuist GitHub App) | Separate Secret `<release>-github-external-secrets`. GitHub allows two private keys at once: generate the new key, deploy, then delete the old one. The webhook secret is a hard cut. Key rotation and permission review: [GitHub App thread](https://ampcode.com/threads/T-01a1e430-e75d-72d2-b718-9c50ba61d9c3). |
 | `BUILDERS_FLEET_GITHUB_APP` | app-id, installation-id, private-key | GitHub App | VM image builder runners. |
 | `FLUX_GITHUB_APP` (mgmt) | app_id, installation_id, `private-key.pem` | GitHub App | `flux-system/flux-system`; Flux reconnects on the next fetch. |
-| Tuist Automation GitHub App | vault `tuist` | GitHub App | CI only. |
-| `GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES`, `GITHUB_TOKEN_UPDATE_PACKAGES`, `REGISTRY/REGISTRY_GITHUB_TOKEN` | PATs | GitHub | Prefer replacing PATs with App tokens. |
+| Tuist Automation GitHub App | Environment secret `TUIST_AUTOMATION_APP_PRIVATE_KEY` of `github-automation`, `gradle-plugin-portal` and `hex-publish` (all main-only); app ID 4086013 | GitHub App | CI release and deploy jobs on main; see [GitHub tokens in CI](#github-tokens-in-ci). |
+| Tuist CI GitHub App | repository variable `TUIST_CI_APP_CLIENT_ID`, secret `TUIST_CI_APP_PRIVATE_KEY` | GitHub App | Read-only, reachable from pull requests; see [GitHub tokens in CI](#github-tokens-in-ci). |
+| `GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES` | PAT | GitHub | Stays for now; see [PATs that remain](#pats-that-remain). |
+| `REGISTRY/REGISTRY_GITHUB_TOKEN` | PAT | GitHub | Fallback for the registry mirror; see [PATs that remain](#pats-that-remain). |
+| `GITHUB_TOKEN_UPDATE_PACKAGES` | PAT | GitHub | Unused: nothing read it, and the chart no longer syncs it. Revoke it and delete the item once that chart is deployed everywhere. |
 | `ORIGIN_APP` | app_id, private_key (Ed25519) | Tuist-registered app | Per env. |
 | `OAUTH` | client_id, client_secret, `jwt-public-key.pem` | Tuist OAuth/OIDC | |
 | `GOOGLE_OAUTH` | client_id, client_secret | Google Cloud console | `<release>-google-external-secrets`. |
@@ -272,21 +323,366 @@ action, so the platform's job is to revoke and tell them.
 
 ### CI and GitHub repository secrets
 
-Referenced by `.github/workflows` (count of references): `TUIST_RELEASE_GITHUB_TOKEN`
-(117), `OP_SERVICE_ACCOUNT_TOKEN` (53), `TUIST_CLI_GITHUB_TOKEN` (20),
-`TUIST_DEPLOY_GITHUB_TOKEN` (13), `TUIST_APP_GITHUB_TOKEN` (7), `KUBECONFIG` (5),
-`HEX_API_KEY` (4), `CACHE_OP_SERVICE_ACCOUNT_TOKEN` (4), `CACHE_SSH_PRIVATE_KEY`,
-`CACHE_KAMAL_SECRETS`, `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`,
+Referenced by `.github/workflows` (count of references): `OP_SERVICE_ACCOUNT_TOKEN`
+(62), `TUIST_CI_APP_PRIVATE_KEY` (12), `KUBECONFIG` (5),
+`HEX_API_KEY` (being retired), `CACHE_OP_SERVICE_ACCOUNT_TOKEN` (2), `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`,
 `COMMUNITY_SLACK_WEBHOOK_URL`, `PENTEST_USER_*`, `SPEC95_STAGING_CACHE_TOKEN`,
-`AMP_ORB_ISOLATED_VALIDATION_TOKEN`. Vault `tuist` also feeds CI the Play
-keystore, the Sparkle key and the Gradle publish keys.
+`AMP_ORB_ISOLATED_VALIDATION_TOKEN`, and per release environment
+`RELEASE_OP_SERVICE_ACCOUNT_TOKEN`. Signing and publishing credentials have
+their own section below.
 
 Rotate each at its issuer and with `gh secret set` (repository or
-`--env <environment>`). Signing keys (Sparkle, Play upload key, Gradle/Maven
-signing) cannot be revoked silently: a leaked Sparkle key needs a client update
-that trusts a new key, and the Play upload key is reset through Google Play
-support. Workflow hardening (token scope, pinning, guards) is in
+`--env <environment>`). Workflow hardening (token scope, pinning, guards) is in
 [the CI thread](https://ampcode.com/threads/T-01a1e431-33d5-71a0-9548-f69639c2c9bb).
+
+### Release signing and publishing credentials
+
+These sign or publish what customers install: the CLI, the macOS and iOS
+apps, the Android app, Luft previews, the Gradle plugin and the Hex packages.
+Someone holding one of them can ship code that customers' machines trust as
+Tuist's, so treat them as Tier 4. They live outside the clusters, so the
+ESO path above does not apply: each one is read by a CI job at release time,
+and the procedures below replace it at its issuer.
+
+**Where they live.** Each credential has its own 1Password vault, and each
+GitHub environment has its own read-only 1Password service account. The
+service account's token is that environment's `RELEASE_OP_SERVICE_ACCOUNT_TOKEN`.
+No repository-level secret has that name, so a job outside the environment
+gets an empty value instead of falling back to a broader token. Every one of
+these environments must allow deployments from `main` only. On a pull request
+or a pushed branch, the jobs that sign run without an environment.
+
+| Environment | 1Password service account reads | Jobs |
+| --- | --- | --- |
+| `apple-signing` | `tuist-apple-signing` | `cli-build-publish.yml` `release-cli` (CLI and backports), `app-release.yml` `release-ios`, `app.yml` `app-device-build` (main only), `luft.yml` `apple` (signed legs on main only) |
+| `app-release` | `tuist-apple-signing`, `tuist-sparkle` | `app-release.yml` `release-app` (macOS app, appcast) |
+| `google-play` | `tuist-google-play` | `app-release.yml` `release-android` |
+| `gradle-plugin-portal` | `tuist-gradle-plugin-portal` | `gradle-release.yml` `release` |
+| `hex-publish` | none (Hex Workload Identity) | `publish` in `condukt-release.yml`, `noora-release.yml`, `tuist-ex-release.yml` |
+
+1Password service accounts cannot gain or lose vault access after creation,
+so changing what an environment reads means creating a new service account.
+`app-release` reads two vaults because one job builds the DMG and signs the
+appcast. Splitting the appcast into its own job and environment would mean
+no single token holds both of the anchors Sparkle trusts (see below).
+
+**Expiry.** The repository records no expiry date for any of these. The Luft
+iOS bundle script refuses an expired ad-hoc profile at build time, and that
+is the only check. Record the dates here after reading them in the Apple
+Developer portal (Certificates, Profiles) and Google Play Console. Validity
+periods set by the issuers:
+
+| Credential | Validity | Expires |
+| --- | --- | --- |
+| Developer ID Application certificate (`tuist-apple-signing`, and the separate copy in vault `swifterpm`) | 5 years from creation | _record_ |
+| Apple Distribution certificate | 1 year | _record_ |
+| Ad-hoc and App Store provisioning profiles (Tuist App, Tuist Code, Tuist Code Live Activity) | 1 year, or less if the certificate expires sooner | _record_ |
+| App Store Connect API key | No expiry; revoke to end it | n/a |
+| Sparkle EdDSA key | No expiry | n/a |
+| Google Play upload key | Validity of the keystore's certificate | _record_ |
+| Google Cloud service-account key (Play publishing) | No expiry unless an org policy sets one | _record_ |
+| Gradle Plugin Portal key and secret | No expiry | n/a |
+| 1Password service-account tokens (`RELEASE_OP_SERVICE_ACCOUNT_TOKEN`) | None. 1Password caps `--expires-in` at 90 days, and an expired token fails the next release with no warning, so these were created without one. Rotate them once a year and after any suspected leak | n/a |
+
+A person with the portal open can read a certificate's date from the portal
+list. To read one from the 1Password copy without printing the key, read the
+`.p12` to a file and run
+`openssl pkcs12 -in certificate.p12 -nokeys -legacy | openssl x509 -noout -enddate -subject`.
+Do this on a laptop, not in CI or an agent thread.
+
+#### Developer ID Application certificate
+
+Signs and, with notarization, makes Gatekeeper accept the CLI (`mise/tasks/cli/bundle.sh`),
+the macOS app (`mise/tasks/app/bundle.sh`), Luft for macOS
+(`luft/macos/distribution/bundle.sh`) and SwifterPM (`swifterpm/mise/tasks/release/package.sh`,
+vault `swifterpm`). A leak lets someone sign software as "Tuist GmbH (U6LC622NKF)".
+They would also need a notarization credential to get it past Gatekeeper on a
+default Mac.
+
+- **Rotate** (Account Holder; up to five Developer ID Application certificates
+  can exist at once): create a new certificate from a CSR made on a trusted
+  Mac, export it with its key as `.p12`, and replace the `certificate.p12`
+  and `password` fields in `tuist-apple-signing` (and `swifterpm` if it is the
+  same certificate). The next release signs with it. Nothing else changes:
+  the scripts select the identity by name, and Sparkle accepts an update
+  signed with a new certificate as long as the EdDSA key stays the same.
+- **Revoke** (leak): email `product-security@apple.com` to ask Apple to
+  revoke it. **Once it is revoked, every installed copy signed with it stops
+  launching**, which includes every CLI, macOS app and SwifterPM release
+  since the certificate was created. So rotate first, ship re-signed releases
+  of each product, tell customers to update, then revoke. If the key is being
+  used to sign malware, revoke at once and accept the outage.
+
+#### Apple Distribution certificate and provisioning profiles
+
+Sign the iOS app for App Store Connect and the ad-hoc device builds
+(`mise/tasks/app/bundle-ios.sh`, `luft/ios/distribution/bundle.sh`). A leak
+alone does not reach the App Store, because an upload also needs an App Store
+Connect credential. It does let someone sign an ad-hoc build that installs on
+the registered devices.
+
+- **Rotate**: create a new Apple Distribution certificate (Account Holder or
+  Admin), regenerate the four profiles against it (Tuist App Ad Hoc, Tuist App
+  Store Connect, Tuist Code Ad Hoc, Tuist Code Live Activity Ad Hoc), and
+  replace the items in `tuist-apple-signing`.
+- **Revoke**: revoke the certificate in the portal. App Store builds already
+  live are not affected. Ad-hoc builds signed with it stop installing.
+
+#### App Store Connect API key (notarization and iOS upload)
+
+Notarizes every macOS artifact (`notarytool --key`) and uploads the iOS app
+(`altool --apiKey`). This replaces the app-specific password on Pedro's
+personal Apple ID, which signed in to Apple as a person and, per Apple, also
+works for that account's iCloud Mail, Contacts and Calendars in third-party
+apps. Item `App Store Connect API Key` in `tuist-apple-signing` holds `key-id`,
+`issuer-id` and the `AuthKey.p8` file. Vault `swifterpm` needs an item with
+the same fields.
+
+- **Create**: App Store Connect → Users and Access → Integrations → Team Keys
+  (Account Holder or Admin), role **Developer**. That role can notarize and
+  upload builds but cannot submit for review, release, or manage users. Apple
+  shows the `.p8` once.
+- **Rotate**: create a second key, replace the item's three fields, run a
+  release, then revoke the old key.
+- **Revoke**: revoke it on the same page. It stops working at once.
+- **After the switch**: revoke the app-specific password at account.apple.com
+  → Sign-In and Security → App-Specific Passwords, and delete item
+  `App Specific Password` from vaults `tuist` and `swifterpm`.
+
+#### Sparkle EdDSA key
+
+Signs the macOS app's update feed entries (`app-release.yml`, item
+`Tuist App Private Sparkle Key` in `tuist-sparkle`). Installed apps trust the
+public key in `app/Project.swift` (`SUPublicEDKey`). Sparkle installs an
+update when it is signed by that key **or** when it is signed with the same
+Developer ID as the installed app, and it lets one update change one of the
+two, never both.
+
+- **Rotate or revoke** (leak): generate a new key pair with Sparkle's
+  `generate_keys`, put the new public key in `SUPublicEDKey`, sign that
+  release with the **old** key or rely on the unchanged Developer ID, and
+  replace the vault item. Installed copies move to the new key when they take
+  that update. Delete the old private key everywhere afterwards.
+- If the EdDSA key and the Developer ID certificate leaked together, an
+  attacker who can also write the feed (the `appcast` release asset on
+  `tuist/tuist`) can push an update every installed copy accepts. Treat that
+  as the Developer ID case above, with a forced re-download.
+
+#### Google Play upload key and publishing service account
+
+`release-android` signs the bundle with the upload key (`Google Play
+release.keystore` document and `password` field in `tuist-google-play`) and
+publishes with a Google Cloud service-account JSON key (same item). The app
+uses Play App Signing, so users' devices only see Google's app signing key.
+
+- **Upload key, rotate or revoke**: make a new keystore, export its
+  certificate (`keytool -export -rfc -keystore … -alias tuist -file upload_certificate.pem`),
+  and request an upload key reset in Play Console → Play app signing (account
+  owner). Google takes about two days. Replace the keystore and password in
+  the vault once the email confirms the new key.
+- **Service account, rotate**: create a new JSON key in Google Cloud, replace
+  the vault field, publish, then delete the old key. **Revoke**: delete the
+  key in Google Cloud. Removing the account from Play Console → Users and
+  permissions also takes its Play access away whatever credential it uses.
+- **Better**: Gradle Play Publisher supports Application Default Credentials,
+  so the job can use Workload Identity Federation from GitHub's OIDC token
+  and the JSON key can go. Not done yet: it needs a workload identity pool in
+  Google Cloud.
+
+#### Gradle Plugin Portal key and secret
+
+`gradle-release.yml` publishes `dev.tuist` with `GRADLE_PUBLISH_KEY` and
+`GRADLE_PUBLISH_SECRET` from `tuist-gradle-plugin-portal`. The key belongs to
+the `tuist` portal account (contact@tuist.dev), which owns `dev.tuist`. The
+portal has no trusted publishing.
+
+- **Rotate**: while no Gradle Release run is in progress, open the account's
+  API Keys tab on plugins.gradle.org, choose "Generate new publishing key",
+  write the new key and secret to both items, then delete the old key with
+  its edit button. The next Gradle Release run proves the new key.
+- **Revoke** (leak): delete the key on the API Keys tab right away, then
+  generate a new one as above. Check the plugin's versions on
+  plugins.gradle.org against our `gradle@` tags for releases we did not make,
+  and email `security@gradle.com` about any you find.
+
+#### Hex packages (condukt, noora, tuist_ex)
+
+The three publish jobs use Hex Workload Identity (Hex 2.6+, OTP 27+): hex.pm
+exchanges the job's GitHub OIDC token for a 15-minute token that can publish
+one package, and only when the token names `tuist/tuist`, the package's
+workflow file and the `hex-publish` environment. There is no stored key.
+
+- **Set up** (a full owner with 2FA, once per package): on hex.pm, package →
+  Settings → Workload identities, add repository owner `tuist`, repository
+  `tuist`, the workflow file (`condukt-release.yml`, `noora-release.yml` or
+  `tuist-ex-release.yml`) and environment `hex-publish`. Then turn on
+  Settings → Staged publishing, so a release CI publishes waits for a person
+  with 2FA to approve it. With staging on, `tuist-ex-release.yml` and
+  `condukt-hex.sh` see the package as unpublished (404) until it is approved.
+- **Revoke**: remove the workload identity on hex.pm. Tokens already issued
+  expire within 15 minutes.
+- **After the switch**: revoke the key behind the old `HEX_API_KEY` on
+  hex.pm (Dashboard → Keys) and delete the repository secret. It was one key
+  for all three packages, and any key set in a job takes precedence over
+  Workload Identity.
+
+#### Rollout from the shared `tuist` vault
+
+Done by a person, in this order, because a workflow change that lands before
+its environment exists fails that release:
+
+1. Create vaults `tuist-apple-signing`, `tuist-sparkle`, `tuist-google-play` and
+   `tuist-gradle-plugin-portal`, and move each item there, keeping its item and
+   field names.
+2. Create the App Store Connect API key and its item in `tuist-apple-signing`
+   (and `swifterpm`).
+3. Create one read-only service account per environment in the table, and the
+   GitHub environments with a `main`-only deployment branch policy and the
+   `RELEASE_OP_SERVICE_ACCOUNT_TOKEN` secret.
+4. Add the Hex workload identities.
+5. Push the workflow and script changes, then watch the next release of each
+   product.
+6. Revoke the app-specific password and the Hex key, delete `HEX_API_KEY`,
+   and delete the moved items from vault `tuist`. The repository-level
+   `OP_SERVICE_ACCOUNT_TOKEN` then reaches only the Cloudflare token and the
+   Tuist Automation GitHub App key.
+7. Because every item here was readable by the old repository-level token
+   from push jobs without an environment, rotate each of them once by the
+   procedures above (the Developer ID and Distribution certificates, the
+   Sparkle key, the Play service-account key, the Gradle key) and fill in the
+   expiry table.
+
+### GitHub tokens in CI
+
+No workflow holds a personal access token. The four former PATs
+(`TUIST_RELEASE_GITHUB_TOKEN`, `TUIST_CLI_GITHUB_TOKEN`,
+`TUIST_APP_GITHUB_TOKEN`, `TUIST_DEPLOY_GITHUB_TOKEN`) belonged to the machine
+user `tuistit`, never expired, and were exposed to every step of up to 60
+workflows, including jobs that build pull request code. A job now uses the
+first of these that is enough:
+
+1. **`GITHUB_TOKEN`** (`github.token`), with the job's `permissions:`. It covers
+   everything inside `tuist/tuist`: checkouts, mise downloads, releases and tags
+   on main's current commit, GHCR pushes, and dispatching this repository's
+   workflows.
+2. **Tuist CI GitHub App**, read-only, for pull-request-reachable jobs.
+   `actions/create-github-app-token` mints the token from the repository
+   variable `TUIST_CI_APP_CLIENT_ID` and secret `TUIST_CI_APP_PRIVATE_KEY`.
+   Uses: cloning the private `tuist/TuistCacheEE` submodule (`contents: read`
+   on `tuist` and `TuistCacheEE`) in `cli.yml`, `tuist-project-tests.yml`,
+   `tuist-project-coverage-backfill.yml`, the CLI release build and the deploy
+   cascade's acceptance job; and team-membership checks (`members: read`) in
+   `app.yml` and `community-notifications.yml`. Fork pull requests get no
+   secrets and skip those steps, as before.
+3. **Tuist Automation GitHub App**, for writes `GITHUB_TOKEN` cannot make, only
+   in release and deploy jobs that run on main. The key is
+   `TUIST_AUTOMATION_APP_PRIVATE_KEY`, a secret of the main-only environments
+   `github-automation`, `gradle-plugin-portal` and `hex-publish` and of
+   nothing else, so a job outside them, or on any branch but main, gets an
+   empty key. Each job below names one of them (`github-automation` unless it
+   already needed another), passes the secret to the
+   `.github/actions/github-app-token` composite, and names every repository
+   and permission. `main-only-secrets.yml` runs
+   `.github/scripts/main-only-secrets-check.py`, which fails when a job uses
+   the composite or the secret without naming one of those environments, or
+   when anything reads the key from 1Password:
+
+| Need | Workflows | Repositories | Permissions |
+| --- | --- | --- | --- |
+| Create a tag or ref at a commit whose workflow files differ from main's (release branches, patch releases, a main that moved during the run) | `cli-`, `server-`, `kura-`, `pulse-build-publish.yml`, the four `*-rc.yml` branch cuts, `app-release.yml`, `gradle-release.yml`, `tuist-ex-release.yml`, `condukt-release.yml`, `runner-image-release.yml`, `linux-runner-image-release.yml`, `atlas-release.yml`, `server-release-stage.yml` (`tag-infra-releases` and `publish-releases`, called by `server-production-deployment.yml`) | `tuist` | contents, workflows: write |
+| Dispatch the Homebrew formula and cask workflows | `cli-build-publish.yml`, `app-release.yml` | `homebrew-tuist` | actions: write |
+| Push distributions | `install-action.yml` | `install` | contents: write |
+| | `cache-volume-action.yml` | `cache-volume`, `cache-volume-buildkite-plugin`, `cache-volume-gitlab` | contents: write |
+| | `runner-cache-actions.yml` | the nine in `ci/runner-caches/distributions` | contents: write |
+| | `skills-release.yml` | `agent-skills`, `agent-plugin`, `cursor-plugin`, `claude-plugin` | contents: write |
+
+`mise-lock.yml` (Renovate's branches, through `pull_request_target`, which
+runs main's copy and enters the environment as main) and `update-tuist-cli.yml`
+also use this App, with the App's full permission set; narrowing them is a
+follow-up.
+
+Installation tokens expire after an hour and the action revokes them when the
+job ends, so jobs mint them right before use. Publish jobs that check out a
+release branch load the composite from the workflow's own revision
+(`.github-app-token/`), since older branches do not contain it.
+
+Why an environment and not 1Password: the key used to live in vault `tuist`,
+read with the repository-level `OP_SERVICE_ACCOUNT_TOKEN`. Repository secrets
+reach every workflow run in this repository except fork pull requests, so a
+branch with a modified `push` or `pull_request` workflow could read the key
+and mint contents and workflows write tokens on every repository the App is
+installed on. The App is a bypass actor on the `main` and `releases/**`
+rulesets, so that was an unreviewed push to main for anyone with write access.
+A main-only environment's branch policy is enforced by GitHub before the job
+starts, so a modified workflow on a branch cannot get the secret.
+
+Cut-over (each step needs a maintainer with admin access; nothing else can do
+it):
+
+1. Create environment `github-automation` with a deployment branch policy of
+   `main` only (custom branch policies, one `main` branch rule), no reviewers.
+2. Generate a new private key in the App's settings (the old one was readable
+   from any branch) and set it as `TUIST_AUTOMATION_APP_PRIVATE_KEY` in
+   `github-automation`, `gradle-plugin-portal` and `hex-publish`:
+   `gh secret set TUIST_AUTOMATION_APP_PRIVATE_KEY --env <environment> < key.pem`.
+   Delete the downloaded file.
+3. Land the workflow change and watch one release (a canary or the deploy
+   cascade's Publish releases job).
+4. Delete every older private key in the App's settings, then delete the
+   `Tuist Automation GitHub App` item from vault `tuist`.
+5. Review the App's recent activity (the organization audit log, filtered to
+   the App) for pushes or tag creations no workflow on main explains.
+
+Rotation: each App holds up to 25 private keys. Generate a new key, set it
+with `gh secret set TUIST_AUTOMATION_APP_PRIVATE_KEY --env <environment>` in
+all three environments (Automation) or `gh secret set TUIST_CI_APP_PRIVATE_KEY`
+(CI), run one release or pull request, then delete the old key in the App's
+settings.
+There is nothing to revoke per run.
+
+#### Cloudflare deploy token
+
+The Pages and Workers deploys used to read `op://tuist/Cloudflare` with the
+repository-level `OP_SERVICE_ACCOUNT_TOKEN`, so any branch could deploy over
+`docs.tuist.dev`, the handbook, the ProjectDescription docs or the status
+page. The item now lives in vault `tuist-cloudflare`, read only by the
+service account "GitHub tuist/tuist cloudflare", whose token is the
+`OP_SERVICE_ACCOUNT_TOKEN` of the main-only `cloudflare` environment. Cut-over:
+
+1. Create environment `cloudflare` with a deployment branch policy of `main`
+   only, no reviewers.
+2. Create vault `tuist-cloudflare`, move the `Cloudflare` item into it, create
+   the read-only service account for that vault and set its token in the
+   environment (`op service-account create ... --raw | gh secret set
+   OP_SERVICE_ACCOUNT_TOKEN --env cloudflare`).
+3. Roll the Cloudflare API token (the old value was readable from any branch)
+   and update the item's `CLOUDFLARE_API_TOKEN` field.
+4. Land the workflow change and watch one deploy (dispatch
+   `docs-tuist-dev.yml` or `status-deploy.yml`).
+5. Delete the repository secret `OP_SERVICE_ACCOUNT_TOKEN` and its service
+   account in the 1Password admin console. First
+   check that every environment whose jobs read 1Password has its own
+   `OP_SERVICE_ACCOUNT_TOKEN`; their vaults are not in `tuist`, so they
+   already cannot be using the repository-level one.
+6. Review the Cloudflare audit log for deploys no workflow on main explains.
+
+Rotation: roll the token in Cloudflare and update the item; nothing in GitHub
+changes. Rotate the service account token yearly with 1Password's Rotate Token,
+then `gh secret set OP_SERVICE_ACCOUNT_TOKEN --env cloudflare`.
+
+#### PATs that remain
+
+Each needs a named owner, a fine-grained token, and an expiry of at most 90
+days. Record the owner and expiry here when you create or rotate it.
+
+| Item | Consumer | Scope it needs | Owner | Expiry | Why it stays |
+| --- | --- | --- | --- | --- | --- |
+| `GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES` (`tuist-k8s-<env>`) | Server: `Tuist.GitHub.Releases`, `Tuist.Docs.ReleaseStatus` | Public repositories, read-only; no permissions | unassigned | unset | Only raises the API rate limit for public reads. An installation token of the server's GitHub App would do; that needs server code. |
+| `REGISTRY/REGISTRY_GITHUB_TOKEN` (`tuist-k8s-<env>`) | `swift-registry-sync` | Public repositories, read-only | unassigned | unset | Fallback only once `swiftRegistrySync.githubAppInstallation` is set, which the managed overlays do not set yet. Remove the fallback after that runs green. |
+| `SEARCH_GITHUB_TOKEN` (`tuist-k8s-<env>`) | Typesense indexers (`search/bin/index-github*`) | Public repositories, read-only | unassigned | unset | Shell indexers cannot mint App tokens. |
+
+A read-only public PAT cannot write anything, so a leak costs rate limit, not
+integrity.
 
 ## Cluster CAs and ServiceAccount signing keys
 
@@ -307,14 +703,64 @@ does not rotate them. Pick by what leaked:
   move traffic (DNS and load balancers), then delete the old cluster. Postgres
   and ClickHouse move by backup restore; Kura caches rebuild. This is the long
   pole of a full rotation; estimate it during a rehearsal.
-- **SA signing key only.** The API server accepts several
-  `--service-account-key-file`s, so an in-place rotation is possible: add the
-  new public key next to the old one through a ClusterClass `files` patch, roll
-  the control plane, switch `--service-account-signing-key-file`, wait out the
-  longest projected token lifetime, drop the old key, roll again. Untested here;
-  rehearse on staging before relying on it. Every pod gets a fresh projected
-  token automatically; long-lived token Secrets (CI deployer, tart-kubelet) must
-  be re-minted.
+- **SA signing key only.** The API server verifies tokens against every
+  `--service-account-key-file` and signs with one key, so the key rotates in
+  place, in three control-plane rolls. kubeadm 1.36 renders a repeated
+  `service-account-key-file` in `apiServer.extraArgs` as repeated flags in
+  place of its own `sa.pub` flag, so the extra key needs a ClusterClass patch
+  (a `files` entry from a Secret plus both flags in
+  `KubeadmControlPlaneKubeletAddressTypes`); it does not exist yet.
+  1. Generate the new pair (ECDSA P-256:
+     `openssl ecparam -name prime256v1 -genkey -noout`), store it in
+     1Password, and give every member the new public key as the extra
+     verification key. Roll. Every member must have it before any member
+     signs with it: a member that knows only the old key rejects new tokens.
+  2. Replace `org-tuist/<cluster>-sa` (`tls.crt` the public key, `tls.key` the
+     private key; Cluster API creates it only when missing and never
+     overwrites it) with the new pair, and make the old public key the extra
+     one. Roll. New members' API server and controller-manager sign with the
+     new key; old tokens stay valid.
+  3. Wait until running Pods have refreshed their projected tokens (the
+     kubelet refreshes at 80% of the requested lifetime, usually under an
+     hour, although `--service-account-extend-token-expiration` makes those
+     tokens valid for a year) and re-mint long-lived tokens: token Secrets
+     (CI deployer, Atlas), tokens from `kubectl create token` with long
+     durations, and the tart-kubelet tokens (7 days, or a re-push). Then drop
+     the extra key and roll. Old tokens are rejected from then on.
+
+  **Aborting.** Always go back exactly one step, member by member, and never
+  skip one: a member that stops verifying a key rejects every live token that
+  key signed. Each abort is meant to be a runtime change on the management
+  cluster plus a roll (set the KCP's `spec.rollout.after` to now), about ten
+  minutes, with no deploy, once the patch below exists:
+
+  | Abort during | Go back to | Change |
+  | --- | --- | --- |
+  | Step 1 | Before step 1 | Drop the extra verification key. Nothing has signed with the new key yet. |
+  | Step 2 | Step 1 | Put the old pair back in `org-tuist/<cluster>-sa` (from 1Password) and make the **new** public key the extra one. Tokens the new key already signed stay valid; new tokens are signed with the old key. |
+  | Step 3 | Step 2 | Make the old public key the extra one again. Old tokens that have not expired are valid again. |
+
+  Going from step 2 straight back to before step 1 rejects every token the
+  new key signed until a member verifies it again.
+
+  **Not possible yet; do not start a rotation.** The extra-key ClusterClass
+  patch is still to come: it has to ship dark, as a variable unset everywhere
+  whose key comes from a management-cluster Secret, so that
+  `mise run k8s:cluster-variable` can set and unset it without a deploy (see
+  "Changing a variable without a deploy" in `k8s/clusters/README.md`). Until
+  then neither step 1 nor its abort can be done without a deploy.
+  **Cleanup later:** once a rotation finishes, unset the variable and delete
+  its Secret.
+
+  Rehearsed on 2026-12-04 against Kubernetes 1.36.6 API servers only
+  (no controller-manager, no Cluster API): with members changed one at a
+  time, tokens of both keys verified during step 2, a new-key token was
+  refused by a member without the extra key, and after step 3 old-key tokens
+  were refused. The aborts were rehearsed the same way: each one-step abort,
+  from a mixed state, kept every unexpired token of both keys valid on every
+  member, and skipping from step 2 to before step 1 rejected new-key tokens
+  until the member verified the new key again. Rehearse on staging before
+  relying on it.
 
 Until a CA is replaced, an API server audit log is the only way to see what a
 leaked identity did; see below.
@@ -340,9 +786,12 @@ cluster.
 ## API server audit log
 
 The workload clusters can record **who read which Secret and who requested
-which ServiceAccount token**, at Metadata level: user, groups, source IP, verb,
-object name and response code, never the object body. Nothing else is
-recorded. Both halves default off:
+which ServiceAccount token**, who exec'd, attached or added an ephemeral
+container to a pod, who changed RBAC or admission policy, and every request a
+GitHub Actions deployer made (its user extras name the run, commit, actor,
+event, ref and calling workflow), at Metadata level: user, groups,
+impersonated user, source IP, verb, object name and response code, never the
+object body. Nothing else is recorded. Both halves default off:
 
 1. **Policy (ClusterClass).** Set the `apiServerAuditLog` variable to `true` on
    one Cluster CR (`infra/k8s/clusters/workloads/<cluster>/cluster.yaml`,
@@ -406,11 +855,57 @@ Limits:
   disables logs and has no Loki token. Shipping it needs a decision to add
   one; do not set `apiServerAuditLogs` on mgmt, which has no `alloy-receiver`.
 
+## Organization SSO client-assertion keys
+
+This is Tuist authenticating to a customer's identity provider, not the separate
+`OIDC_PROVIDER` key used to issue ID tokens. Existing client-secret organizations
+are not migrated automatically.
+
+Source: `SSO_CLIENT_ASSERTION/private_keys`, a multiline RSA private-key PEM
+bundle in each environment's own `tuist-k8s-<env>` 1Password vault. ESO maps it
+to `TUIST_SSO_CLIENT_ASSERTION_PRIVATE_KEYS` in the server-config Secret when
+`server.config.ssoClientAssertion.enabled` is true (default false). Preserve
+newlines. Never put the bundle in Git, Helm values, logs or a thread.
+
+### Initial activation
+
+1. A person generates and stores an independent RSA key of at least 2048 bits
+   for each environment in the item above. Do not reuse another signing key.
+2. Enable the chart setting only after the item exists; a missing item fails
+   the server-config sync. Start with canary, deploy through the normal path,
+   and wait for all web replicas to restart with the key.
+3. Check `/.well-known/sso-client-jwks.json` on that environment: expect a
+   nonempty public key set, consistent key IDs across replicas and no private
+   RSA parameters. Check the certificate download in Authentication settings.
+4. Pilot with a controlled identity-provider application before production:
+   test secret-based sign-in unchanged, key-based sign-in, failed key sign-in
+   retaining the old secret, and successful key sign-in clearing it. Okta can
+   use JWKS; Entra ID requires uploading the certificate rather than fetching
+   the JWKS URL. A real-provider pilot is required, not just a local JWT check.
+5. Repeat with production's independent key, then verify the public endpoints
+   and opt-in settings before notifying customer admins. Activation makes the
+   option and legacy-secret banner available; it does not switch organizations.
+
+### Overlap rotation and rollback
+
+The first key in the bundle signs; every key is published. Append the new key
+and roll all web replicas first. Wait for JWKS consumers to refresh and for
+organizations using pasted keys or uploaded certificates to register the new
+public key. Entra ID organizations always need this manual registration.
+Only then move the new key to the front and roll again. Exercise sign-in before
+removing the old key, and retain the old key until no organization depends on it.
+
+During overlap, reverting the bundle order can restore the old signer if
+providers still trust it. Do not remove all keys or disable this setting once
+an organization uses key authentication. Do not roll back to a release without
+`private_key_jwt` support: the first successful key-based token exchange deletes
+that organization's saved client secret.
+
 ## Gaps
 
 What a full rotation cannot do yet, with the owner where one exists:
 
-1. Rotating the server Cloak key takes three deploys (`Tuist.Vault` moduledoc); there is no single-deploy path that keeps old pods able to read new values. Atlas's encryption key has no documented rotation.
+1. Rotating the server and Atlas Cloak keys takes three deploys (`Tuist.Vault` and `Atlas.Vault` moduledocs); there is no single-deploy path that keeps old pods able to read new values. The [secret splits](#splitting-reused-secrets) are coded but not yet applied in 1Password and production.
 2. Rotate `SECRET_KEYS/password` without a mass reset: no owner.
 3. Revoke a leaked admin kubeconfig without replacing the cluster: short-lived
    deploy credentials and the vault split shrink the number of them
@@ -422,3 +917,8 @@ What a full rotation cannot do yet, with the owner where one exists:
    in the repository; record them here after checking the consoles.
 7. A timed rehearsal of this document on staging, which is the only way to know
    how long a full rotation takes.
+8. Release signing: no single job should hold both Sparkle anchors (the
+   `app-release` environment reads the Developer ID and the Sparkle key), the
+   Play service-account key should give way to Workload Identity Federation, and
+   the Gradle Plugin Portal has no keyless publishing. See
+   [Release signing and publishing credentials](#release-signing-and-publishing-credentials).

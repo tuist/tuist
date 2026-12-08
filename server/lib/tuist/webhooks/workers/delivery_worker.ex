@@ -44,9 +44,14 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
   # six values pair with max_attempts: 7 (initial + 6 retries).
   @backoff_seconds [60, 300, 1800, 7200, 28_800, 86_400]
 
+  @max_rate_limited_attempts 30
+  @max_retry_after_seconds 600
+
   @impl Oban.Worker
-  def backoff(%Oban.Job{attempt: attempt}) do
-    Enum.at(@backoff_seconds, attempt - 1, List.last(@backoff_seconds))
+  # Counts recorded failures rather than `attempt`, which also grows with
+  # every rate-limit snooze.
+  def backoff(%Oban.Job{errors: errors}) do
+    Enum.at(@backoff_seconds, length(errors), List.last(@backoff_seconds))
   end
 
   @impl Oban.Worker
@@ -79,7 +84,10 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
       {"User-Agent", @user_agent},
       {"Tuist-Signature", signature},
       {"Tuist-Event-Id", event_id},
-      {"Tuist-Event-Type", event_type}
+      {"Tuist-Event-Type", event_type},
+      # Receivers that queue requests, such as Amp webhooks, use this to
+      # recognise a retry of a request they already accepted.
+      {"Idempotency-Key", event_id}
     ]
 
     started_at = System.monotonic_time(:millisecond)
@@ -102,7 +110,7 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
               connect_options: SSRFGuard.connect_options(hostname)
             )
 
-          {classify(resp), resp}
+          {classify(resp, attempt), resp}
 
         {:error, reason} ->
           # Reject before the request leaves the process — an account
@@ -128,9 +136,19 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
     result
   end
 
-  defp classify({:ok, %Req.Response{status: status}}) when status in 200..299, do: :ok
-  defp classify({:ok, %Req.Response{status: status}}), do: {:error, "HTTP #{status}"}
-  defp classify({:error, reason}), do: {:error, reason}
+  # Rate-limited receivers say when to come back. Snoozing doesn't use up one
+  # of the seven attempts, so cap both the wait and how often it happens; after
+  # that, 429s follow the normal retry schedule.
+  defp classify({:ok, %Req.Response{status: 429} = response}, attempt) when attempt <= @max_rate_limited_attempts do
+    case response |> Req.Response.get_header("retry-after") |> List.first("") |> Integer.parse() do
+      {seconds, ""} when seconds > 0 -> {:snooze, min(seconds, @max_retry_after_seconds)}
+      _ -> {:snooze, 60}
+    end
+  end
+
+  defp classify({:ok, %Req.Response{status: status}}, _attempt) when status in 200..299, do: :ok
+  defp classify({:ok, %Req.Response{status: status}}, _attempt), do: {:error, "HTTP #{status}"}
+  defp classify({:error, reason}, _attempt), do: {:error, reason}
 
   defp record_attempt(endpoint, fields) do
     %{response: response, result: result} = fields
@@ -173,6 +191,7 @@ defmodule Tuist.Webhooks.Workers.DeliveryWorker do
   defp response_body({:ok, %Req.Response{body: body}}), do: body |> inspect() |> truncate()
   defp response_body(_), do: ""
 
+  defp error_message({:snooze, seconds}), do: "rate limited; retrying in #{seconds}s"
   defp error_message({:error, reason}) when is_binary(reason), do: reason
   defp error_message({:error, reason}), do: inspect(reason)
   defp error_message(:ok), do: ""

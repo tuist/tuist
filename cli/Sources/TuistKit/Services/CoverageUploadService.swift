@@ -36,13 +36,16 @@ public struct PreparedCoverage: Equatable {
 @Mockable
 public protocol CoverageUploadServicing {
     /// `testRunId` is the id the run will be created with, for an upload that must be made under
-    /// it; nil lets the service choose one, which the caller then has to use.
+    /// it; nil lets the service choose one, which the caller then has to use. `paths` are the
+    /// project's coverage paths (`CoveragePaths`): files outside them are left out, and the
+    /// coverage carries them for the server to store the run under.
     func prepare(
         resultBundlePath: AbsolutePath,
         manifest: XcodeCoverageManifest,
         fullHandle: String,
         serverURL: URL,
-        testRunId: String?
+        testRunId: String?,
+        paths: [String]
     ) async -> PreparedCoverage?
 }
 
@@ -74,7 +77,8 @@ public struct CoverageUploadService: CoverageUploadServicing {
         manifest: XcodeCoverageManifest,
         fullHandle: String,
         serverURL: URL,
-        testRunId: String? = nil
+        testRunId: String? = nil,
+        paths: [String] = []
     ) async -> PreparedCoverage? {
         do {
             return try await fileSystem.runInTemporaryDirectory(prefix: "tuist-coverage") { directory -> PreparedCoverage? in
@@ -97,6 +101,8 @@ public struct CoverageUploadService: CoverageUploadServicing {
                     ) else { return nil }
                     summary = parsed
                 }
+                // The server drops files outside the paths too; dropping them here saves sending them.
+                try Self.scope(ndjson, to: CoveragePaths(patterns: paths), in: directory)
                 await keep(ndjson, of: resultBundlePath)
                 let platform = await RunMetadataStorage.current.testPlatform?.rawValue
 
@@ -118,7 +124,13 @@ public struct CoverageUploadService: CoverageUploadServicing {
                 if inflatedSize <= threshold {
                     let files = try XcodeCoverageParser.readFiles(at: ndjson).sorted { $0.path < $1.path }
                     return PreparedCoverage(
-                        coverage: TestRunCoverage(tool: tool, partial: summary.partial, files: files, platform: platform),
+                        coverage: TestRunCoverage(
+                            tool: tool,
+                            partial: summary.partial,
+                            files: files,
+                            platform: platform,
+                            paths: paths
+                        ),
                         testRunId: testRunId
                     )
                 }
@@ -136,7 +148,8 @@ public struct CoverageUploadService: CoverageUploadServicing {
                         tool: tool,
                         partial: summary.partial,
                         storageKey: upload.storageKey,
-                        platform: platform
+                        platform: platform,
+                        paths: paths
                     ),
                     testRunId: testRunId
                 )
@@ -163,6 +176,30 @@ public struct CoverageUploadService: CoverageUploadServicing {
                 )
             )
         }
+    }
+
+    /// Rewrites a tied report with only the files inside `paths`, unchanged when there are none.
+    static func scope(_ ndjson: AbsolutePath, to paths: CoveragePaths, in directory: AbsolutePath) throws {
+        guard !paths.isEmpty else { return }
+        struct File: Decodable { let path: String }
+        let matcher = CoveragePaths.Matcher(paths.patterns)
+        let scoped = directory.appending(component: "coverage.scoped.ndjson")
+        guard FileManager.default.createFile(atPath: scoped.pathString, contents: nil) else {
+            throw CoverageUploadError.cannotWrite(scoped)
+        }
+        let output = try FileHandle(forWritingTo: URL(fileURLWithPath: scoped.pathString))
+        let decoder = JSONDecoder()
+        try CoverageExport.forEachLine(of: ndjson) { line in
+            guard !line.isEmpty else { return }
+            try autoreleasepool {
+                let data = Data(line.utf8)
+                guard matcher.contains(try decoder.decode(File.self, from: data).path) else { return }
+                try output.write(contentsOf: data + Data([UInt8(ascii: "\n")]))
+            }
+        }
+        try output.close()
+        try FileManager.default.removeItem(atPath: ndjson.pathString)
+        try FileManager.default.moveItem(atPath: scoped.pathString, toPath: ndjson.pathString)
     }
 
     /// The product files of a tied report as LCOV sections, with repository-relative paths. Test

@@ -61,18 +61,6 @@ func (in *KuraInstanceList) DeepCopyObject() runtime.Object {
 
 func (in *KuraInstanceSpec) DeepCopyInto(out *KuraInstanceSpec) {
 	*out = *in
-	if in.PlannedHandover != nil {
-		out.PlannedHandover = new(PlannedHandoverRequest)
-		*out.PlannedHandover = *in.PlannedHandover
-	}
-	if in.PrimaryPromotion != nil {
-		out.PrimaryPromotion = new(PrimaryPromotionRequest)
-		*out.PrimaryPromotion = *in.PrimaryPromotion
-	}
-	if in.ReplicaRecovery != nil {
-		out.ReplicaRecovery = new(ReplicaRecoveryRequest)
-		*out.ReplicaRecovery = *in.ReplicaRecovery
-	}
 	if in.ClientHostAliases != nil {
 		out.ClientHostAliases = append([]string{}, in.ClientHostAliases...)
 	}
@@ -140,10 +128,6 @@ func (in *KuraInstanceSpec) DeepCopy() *KuraInstanceSpec {
 
 func (in *KuraInstanceStatus) DeepCopyInto(out *KuraInstanceStatus) {
 	*out = *in
-	if in.ReplicaRecovery != nil {
-		out.ReplicaRecovery = new(ReplicaRecoveryStatus)
-		*out.ReplicaRecovery = *in.ReplicaRecovery
-	}
 	if in.StableEndpoint != nil {
 		out.StableEndpoint = new(StableEndpointStatus)
 		*out.StableEndpoint = *in.StableEndpoint
@@ -170,6 +154,9 @@ func (in *KuraInstanceStatus) DeepCopyInto(out *KuraInstanceStatus) {
 	}
 	if in.CPUAutosize != nil {
 		out.CPUAutosize = in.CPUAutosize.DeepCopy()
+	}
+	if in.MemoryAutosize != nil {
+		out.MemoryAutosize = in.MemoryAutosize.DeepCopy()
 	}
 }
 
@@ -208,6 +195,33 @@ func (in *KuraInstanceCPUAutosize) DeepCopy() *KuraInstanceCPUAutosize {
 		return nil
 	}
 	out := new(KuraInstanceCPUAutosize)
+	in.DeepCopyInto(out)
+	return out
+}
+
+func (in *KuraInstanceMemoryAutosize) DeepCopyInto(out *KuraInstanceMemoryAutosize) {
+	*out = *in
+	if in.BucketStartedAt != nil {
+		out.BucketStartedAt = in.BucketStartedAt.DeepCopy()
+	}
+	if in.BucketFloorsMib != nil {
+		out.BucketFloorsMib = make([]int32, len(in.BucketFloorsMib))
+		copy(out.BucketFloorsMib, in.BucketFloorsMib)
+	}
+	if in.PodTimeouts != nil {
+		out.PodTimeouts = make([]KuraInstanceMemoryPodCounter, len(in.PodTimeouts))
+		copy(out.PodTimeouts, in.PodTimeouts)
+	}
+	if in.ScheduleCapSetAt != nil {
+		out.ScheduleCapSetAt = in.ScheduleCapSetAt.DeepCopy()
+	}
+}
+
+func (in *KuraInstanceMemoryAutosize) DeepCopy() *KuraInstanceMemoryAutosize {
+	if in == nil {
+		return nil
+	}
+	out := new(KuraInstanceMemoryAutosize)
 	in.DeepCopyInto(out)
 	return out
 }

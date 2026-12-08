@@ -7,11 +7,6 @@
 ---
 # Amp {#amp}
 
-> [!IMPORTANT]
-> **Invite-only**
->
-> Tuist Sandboxes, both Linux and macOS, are currently invite-only. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access for your account.
-
 [Amp](https://ampcode.com) runs each thread's tools in an [orb](https://ampcode.com/docs/orbs), a machine with the thread's repository checked out. Tuist can be your Amp workspace's [self-hosted orb provider](https://ampcode.com/docs/orbs/self-hosted): every thread that picks it runs in its own Tuist <.localized_link href="/guides/features/sandboxes">sandbox</.localized_link>, on Linux or macOS. You don't run or host anything yourself.
 
 To keep your threads on their current orbs and only build, test and run Apple-platform code on a Mac, use the [Tuist Mac plugin](#remote-mac) instead.
@@ -72,7 +67,7 @@ When a thread goes idle, Amp pauses its orb. The next message resumes it with it
 
 An orb that stays idle without Amp pausing it, for example because a pause never arrived, is paused after ten minutes with almost no CPU use.
 
-## Use a Mac from any Amp thread {#remote-mac}
+## Use a Mac sidecar from any Amp thread {#remote-mac}
 
 The Tuist Mac plugin gives an Amp thread a macOS sandbox with Xcode, the iOS simulators and Homebrew while the thread keeps running where it is, for example on one of Amp's own Linux orbs. Ask Amp for the work, and it starts a Mac when it needs one:
 
@@ -90,7 +85,7 @@ Amp keeps editing code where it runs. Before each command on the Mac, the plugin
 
 The Mac has the Tuist CLI, and runs the project's own version when it pins one through mise; `tuist_mac_shell` puts mise's shims first on `PATH`. Each command on the Mac is <.localized_link href="/guides/features/sandboxes#tuist-in-sandbox">signed in to your account's cache</.localized_link> on its own with Tuist 4.218.0 or later; with 4.215.0 to 4.217.x, Amp runs `tuist auth login` first.
 
-A thread uses one Mac. Amp passes `tuist_mac_start` the <.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link> the repository pins, such as in `.xcode-version`, or you can ask for one ("use Xcode 26.1.1"); without one, the Mac runs the default. The Mac keeps its Xcode, so switching means stopping it and starting another. Tuist pauses it when it's idle and the next command resumes it. Amp deletes it when the task is done; a Mac left behind is deleted after 14 days paused. Macs count toward your Tuist account like any other sandbox.
+A thread uses one Mac. Amp passes `tuist_mac_start` the <.localized_link href="/guides/features/sandboxes#xcode">Xcode</.localized_link> the repository pins, such as in `.xcode-version`, or you can ask for one ("use Xcode 26.1.1"); without one, the Mac runs the Xcode and macOS the repository <.localized_link href="/guides/features/sandboxes#repository-toolchain">pins in its `tuist.toml`</.localized_link>, else the default. The Mac keeps its Xcode, so switching means stopping it and starting another. Tuist pauses it when it's idle and the next command resumes it. Amp deletes it when the task is done; a Mac left behind is deleted after 14 days paused. Macs count toward your Tuist account like any other sandbox.
 
 ### Set it up {#remote-mac-setup}
 
@@ -105,7 +100,7 @@ A thread uses one Mac. Amp passes `tuist_mac_start` the <.localized_link href="/
 
 The CLI reaches the Mac only through `tuist.dev`, so an environment that restricts network access needs to allow only that domain. To use a CLI that isn't on `PATH`, set `TUIST_MAC_CLI` to its path.
 
-Agents that don't support Amp plugins, such as Claude Code or Cursor, can do the same through the Tuist MCP server and the CLI, as described in <.localized_link href="/guides/features/sandboxes#coding-agents">Build on a Mac from a coding agent</.localized_link>.
+Agents that don't support Amp plugins, such as Claude Code or Cursor, can do the same through the Tuist MCP server and the CLI, as described in <.localized_link href="/guides/features/sandboxes#coding-agents">Mac sidecar for coding agents</.localized_link>.
 
 ### Use Tuist Macs instead of Amp's macOS Satellites {#remote-mac-satellites}
 

@@ -26,8 +26,16 @@ type linuxCloudInitOptions struct {
 	NodeName string
 
 	// KubeconfigYAML is the rendered kubelet kubeconfig (token-based, from
-	// kubeconfig.Builder).
+	// kubeconfig.Builder). Empty with NodeCertificates.
 	KubeconfigYAML string
+
+	// NodeCertificates joins the kubelet as system:node:<NodeName> with a
+	// client certificate it requests with BootstrapKubeconfigYAML (a one-hour
+	// kubeadm bootstrap token) and rotates, instead of a ServiceAccount bound
+	// to system:node. The Node authorizer and NodeRestriction scope only that
+	// identity; a ServiceAccount bound to system:node reads every Secret.
+	NodeCertificates        bool
+	BootstrapKubeconfigYAML string
 
 	// ClusterCAPEM is the cluster CA bundle (PEM). When set, the bootstrap
 	// writes it to kubeletClientCAPath and points the kubelet's
@@ -59,6 +67,16 @@ type linuxCloudInitOptions struct {
 	// download. See kataSetup for why this is safe to append to the distro
 	// containerd's config rather than replacing the runtime.
 	KataRuntime bool
+
+	// KataBlockRootfs gives kata-qemu containers a devmapper rootfs over
+	// virtio-blk instead of virtiofs. Bootstrap-time only; see
+	// kataBlockRootfsSetup.
+	KataBlockRootfs bool
+
+	// KataExtraEnableAnnotations adds Kata hypervisor annotations Pods may
+	// set, beyond the nested-virtualization drop-in's base list
+	// (kataKVMDropInContent). Empty everywhere but staging.
+	KataExtraEnableAnnotations []string
 
 	// BootstrapUser is the OS login user the install lands on. Empty (the
 	// Instance default) means the bootstrap runs directly as root with no
@@ -163,9 +181,9 @@ RebootWatchdogSec=5min
 // on every box until the disk was full: on 2026-11-04 the Gravelines runners
 // held 51 linux-runner versions each, about 300 GB unpacked, and one crossed
 // the eviction threshold. A day matches tart-kubelet's idle retention for
-// macOS goldens. The percentage thresholds stay at their defaults because the
-// Kura cache boxes share this config and run /data near 80% by design: a lower
-// threshold would empty their image store on every GC pass. The kubelet keeps
+// macOS goldens. Kura cache boxes keep the default percentage thresholds because
+// they run /data near 80% by design: a lower threshold would empty their image
+// store on every GC pass. Kata hosts override them in kubeletConfig. The kubelet keeps
 // last-use times in memory, so a restart (including this config's re-push)
 // starts every unused image's day over.
 // kubeletConfigContent writes it ahead of the reservations, where it sat before
@@ -239,7 +257,17 @@ featureGates:
   MemoryQoS: true
 `
 	if podLevelResourceManagers {
-		block += "  PodLevelResourceManagers: true\n"
+		// InPlacePodLevelResourcesVerticalScaling (beta, on by default in
+		// v1.36) has the kubelet report a Pod-level budget in status.resources
+		// and status.allocatedResources from the Pod's cgroup, which already
+		// holds the RuntimeClass overhead. The scheduler takes the larger of
+		// spec and status and then adds the overhead again (component-helpers
+		// resource.PodRequests), so every running Kata runner with a Pod-level
+		// budget held its overhead twice: a 2 vCPU / 8 GiB runner counted
+		// 16 GiB, not 12. Nothing resizes Pod-level budgets here (sandboxd
+		// resizes containers), so the kubelet leaves those fields unset and
+		// the scheduler counts spec plus overhead once.
+		block += "  PodLevelResourceManagers: true\n  InPlacePodLevelResourcesVerticalScaling: false\n"
 	}
 	block += "memoryThrottlingFactor: 1.0\n"
 	if kubeletMinorAtLeast(k8sMinor, 36) {
@@ -279,13 +307,6 @@ func podLevelResourceManagers(k8sMinor string, kata bool) bool {
 	return kata && kubeletMinorAtLeast(k8sMinor, 36)
 }
 
-// reservedSystemCPUsPlaceholder stands in for the reserved CPU list in the
-// rendered config. Which logical CPUs share a physical core depends on the box
-// (cpu0's sibling is cpu16 on a 16-core Ryzen, cpu1 elsewhere), so
-// kubeletCPUManagerSetup substitutes it from the host's topology. Keeping the
-// placeholder in the rendered text keeps desiredKubeletConfigHash host-agnostic.
-const reservedSystemCPUsPlaceholder = "__TUIST_RESERVED_SYSTEM_CPUS__"
-
 // kubeletReservationBlock holds daemon CPU and memory back from allocatable.
 //
 // On Kata runner hosts (exclusiveCPUs) the kubelet runs the static CPU manager,
@@ -293,11 +314,15 @@ const reservedSystemCPUsPlaceholder = "__TUIST_RESERVED_SYSTEM_CPUS__"
 // keeps every other container on the shared pool. full-pcpus-only makes those
 // cores whole physical cores, so a runner never shares a hyperthread sibling,
 // and rejects a request that is not a multiple of the SMT level. The daemon CPU
-// reservation becomes one whole core (cpu0 and its sibling) instead of
-// 500m + 500m spread across the box: the static policy reserves CPUs by id, and
-// kubeletCPUManagerSetup pins system.slice to that core so kubelet, containerd
-// and sshd stay off the cores Pods get. Allocatable CPU drops by one on a box
-// with two threads per core.
+// reservation is cpu0 alone instead of 500m + 500m spread across the box, and
+// kubeletCPUManagerSetup pins system.slice to cpu0's whole core so kubelet,
+// containerd and sshd stay off the cores Pods get. The kubelet keeps cpu0's
+// sibling out of exclusive assignment too (it counts every core with a
+// reserved thread as reserved), so the sibling stays in the shared pool:
+// allocatable is 31 of 32 and exclusive Pods can take the other 15 whole
+// cores, which is what a 16 vCPU runner with 15 dedicated cores needs.
+// Reserving the whole core made allocatable 30, one CPU short of 15 cores
+// beside the shared Pods.
 //
 // podLevelResourceManagers adds the Topology Manager with pod scope, which is
 // what makes the CPU manager allocate a Pod's `.spec.resources` as one set
@@ -320,7 +345,7 @@ kubeReserved:
   memory: 1Gi
 kubeReserved:
   memory: 1Gi
-reservedSystemCPUs: "` + reservedSystemCPUsPlaceholder + `"
+reservedSystemCPUs: "0"
 cpuManagerPolicy: static
 cpuManagerPolicyOptions:
   full-pcpus-only: "true"
@@ -338,8 +363,9 @@ topologyManagerScope: pod
 const kubeletCPUStatePath = "/var/lib/kubelet/cpu_manager_state"
 
 // kubeletCPUManagerSetup finishes the static CPU manager config written to
-// /var/lib/kubelet/config.yaml just before it: it resolves the reserved core
-// from the host's topology and pins system.slice to it. It runs after the
+// /var/lib/kubelet/config.yaml just before it: it pins system.slice to cpu0's
+// whole core, read from the host's topology (cpu0's sibling is cpu16 on a
+// 16-core Ryzen, cpu1 elsewhere). It runs after the
 // self-join's config write and after the drift loop's re-push.
 //
 // The checkpoint guard is what makes the re-push safe on nodes that joined
@@ -362,14 +388,13 @@ if [ -e "$state" ] && ! grep -q '"policyName":"static"' "$state"; then
 %[3]sTUIST_KUBELET_SHARED_CPUS
   exit 0
 fi
-reserved="$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list)"
-case "$reserved" in
-  ''|*[!0-9,-]*) echo "tuist: unexpected cpu0 siblings '$reserved'" >&2; exit 1 ;;
+core="$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list)"
+case "$core" in
+  ''|*[!0-9,-]*) echo "tuist: unexpected cpu0 siblings '$core'" >&2; exit 1 ;;
 esac
-sed -i "s/%[4]s/$reserved/" "$config"
-systemctl set-property system.slice AllowedCPUs="$reserved"
+systemctl set-property system.slice AllowedCPUs="$core"
 TUIST_KUBELET_CPUS
-`, sudo, kubeletCPUStatePath, ensureTrailingNewline(sharedConfig), reservedSystemCPUsPlaceholder)
+`, sudo, kubeletCPUStatePath, ensureTrailingNewline(sharedConfig))
 }
 
 // kubeletCPUSetupFor renders kubeletCPUManagerSetup for hosts that run the
@@ -378,7 +403,7 @@ func kubeletCPUSetupFor(sudo string, opts linuxCloudInitOptions) string {
 	if !opts.KataRuntime {
 		return ""
 	}
-	return kubeletCPUManagerSetup(sudo, kubeletConfigContent(opts.ClusterDNS, clientCAFilePath(opts), opts.K8sMinor, false))
+	return kubeletCPUManagerSetup(sudo, opts.kubeletConfig(opts.ClusterDNS, false))
 }
 
 // kubeletConfigContent renders the KubeletConfiguration for the self-join
@@ -448,10 +473,45 @@ func clientCAFilePath(opts linuxCloudInitOptions) string {
 	return kubeletClientCAPath
 }
 
+// kubeletConfig renders config.yaml for these options. With NodeCertificates
+// the kubelet rotates its client certificate; every writer of config.yaml goes
+// through here, so none drops the rotation and lets the certificate lapse.
+func (opts linuxCloudInitOptions) kubeletConfig(clusterDNS string, exclusiveCPUs bool) string {
+	config := kubeletConfigContent(clusterDNS, clientCAFilePath(opts), opts.K8sMinor, exclusiveCPUs) + kubeletIdentityConfig(opts.NodeCertificates)
+	if opts.KataRuntime {
+		// Reclaim unused images before the host's disk guard holds admission at
+		// 80% used (cleared at 75%). Age-based GC alone cannot do this after a
+		// kubelet restart resets last-use times. Keep this on legacy shared-CPU
+		// Kata hosts too: CPU policy does not change their disk consumers.
+		// Images are at most about 2% of /data; the runner-cache image, the Kata
+		// pool and sandbox data hold these hosts at 55-75% on their own. At
+		// 70/65 GC could never reach its target, so every 5-minute pass deleted
+		// every idle runner image, and the next runner on the host pulled it
+		// again (2026-12-07). 77/74 keeps them cached until the guard is close.
+		config += "imageGCHighThresholdPercent: 77\nimageGCLowThresholdPercent: 74\n"
+	}
+	return config
+}
+
+func kubeletIdentityConfig(certificates bool) string {
+	if !certificates {
+		return ""
+	}
+	return "rotateCertificates: true\n"
+}
+
+// kubeletBootstrapKubeconfigPath is where a certificate-joined kubelet finds
+// the bootstrap token it requests its first client certificate with.
+const kubeletBootstrapKubeconfigPath = "/var/lib/kubelet/bootstrap-kubeconfig"
+
 // kubeletUnitContent renders the kubelet systemd unit with the node's
 // hostname-override, any register-with-taints argument, and the
 // node.cluster.x-k8s.io/instance-type label (provider-specific).
-func kubeletUnitContent(nodeName, taintArg, instanceType, extraNodeLabels string) string {
+func kubeletUnitContent(nodeName, taintArg, instanceType, extraNodeLabels string, certificates bool) string {
+	bootstrapArg := ""
+	if certificates {
+		bootstrapArg = "  --bootstrap-kubeconfig=" + kubeletBootstrapKubeconfigPath + " \\\n"
+	}
 	return fmt.Sprintf(`[Unit]
 Description=kubelet (tuist runner-cache node)
 After=containerd.service network-online.target
@@ -459,15 +519,15 @@ Wants=containerd.service network-online.target
 [Service]
 ExecStart=/usr/bin/kubelet \
   --kubeconfig=/var/lib/kubelet/kubeconfig \
-  --config=/var/lib/kubelet/config.yaml \
+%[5]s  --config=/var/lib/kubelet/config.yaml \
   --container-runtime-endpoint=unix:///run/containerd/containerd.sock \
-  --hostname-override=%s \
-  %s--node-labels=node.cluster.x-k8s.io/instance-type=%s%s
+  --hostname-override=%[1]s \
+  %[2]s--node-labels=node.cluster.x-k8s.io/instance-type=%[3]s%[4]s
 Restart=always
 RestartSec=5
 [Install]
 WantedBy=multi-user.target
-`, nodeName, taintArg, instanceType, extraNodeLabels)
+`, nodeName, taintArg, instanceType, extraNodeLabels, bootstrapArg)
 }
 
 // instanceTypeOrDefault keeps the Scaleway kinds rendering the original
@@ -649,7 +709,7 @@ func renderLinuxCloudInitWithOptions(opts linuxCloudInitOptions) string {
 	sudo, sudoE := escalation(opts.BootstrapUser)
 	writeFile := writeFileFunc(sudo)
 	podLevel := podLevelResourceManagers(opts.K8sMinor, opts.KataRuntime)
-	body := indent(bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts)), "      ")
+	body := indent(bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel, opts.KataBlockRootfs), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts)), "      ")
 
 	// Optional cluster-CA write_files entry: written so the kubelet's
 	// clientCAFile can verify the apiserver's client cert (see
@@ -697,8 +757,8 @@ runcmd:
 		kubelet,
 		indent(modulesLoadContent, "      "),
 		indent(sysctlContent, "      "),
-		indent(kubeletUnitContent(opts.NodeName, taintArg, instanceTypeOrDefault(opts.InstanceType), kataNodeLabelsArg(opts.KataRuntime, podLevel)), "      "),
-		indent(kubeletConfigContent(opts.ClusterDNS, clientCAFilePath(opts), opts.K8sMinor, opts.KataRuntime), "      "),
+		indent(kubeletUnitContent(opts.NodeName, taintArg, instanceTypeOrDefault(opts.InstanceType), kataNodeLabelsArg(opts.KataRuntime, podLevel), opts.NodeCertificates), "      "),
+		indent(opts.kubeletConfig(opts.ClusterDNS, opts.KataRuntime), "      "),
 		body,
 		caEntry,
 	)
@@ -714,7 +774,7 @@ func renderLinuxBootstrapScript(opts linuxCloudInitOptions) string {
 	sudo, sudoE := escalation(opts.BootstrapUser)
 	writeFile := writeFileFunc(sudo)
 	podLevel := podLevelResourceManagers(opts.K8sMinor, opts.KataRuntime)
-	body := bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts))
+	body := bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel, opts.KataBlockRootfs), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts))
 
 	heredoc := func(path, content string) string {
 		// `<<'EOF'` keeps the body literal (no shell expansion of $ or `).
@@ -743,19 +803,18 @@ set -euxo pipefail
 # the mount lands (which left the kubelet crash-looping on a missing config).
 %[9]s
 %[2]s
-%[1]schmod 0600 /var/lib/kubelet/kubeconfig
 %[10]s%[3]s
 %[4]s
 %[5]s
 %[6]s
 %[7]s
-%[13]s`,
+%[15]s%[13]s`,
 		sudo,
-		heredoc("/var/lib/kubelet/kubeconfig", opts.KubeconfigYAML),
+		kubeletCredentialWrite(sudo, opts, heredoc),
 		heredoc("/etc/modules-load.d/k8s.conf", modulesLoadContent),
 		heredoc("/etc/sysctl.d/99-k8s.conf", sysctlContent),
-		heredoc("/etc/systemd/system/kubelet.service", kubeletUnitContent(opts.NodeName, taintArg, instanceTypeOrDefault(opts.InstanceType), kataNodeLabelsArg(opts.KataRuntime, podLevel))),
-		heredoc("/var/lib/kubelet/config.yaml", kubeletConfigContent(opts.ClusterDNS, clientCAFilePath(opts), opts.K8sMinor, opts.KataRuntime)),
+		heredoc("/etc/systemd/system/kubelet.service", kubeletUnitContent(opts.NodeName, taintArg, instanceTypeOrDefault(opts.InstanceType), kataNodeLabelsArg(opts.KataRuntime, podLevel), opts.NodeCertificates)),
+		heredoc("/var/lib/kubelet/config.yaml", opts.kubeletConfig(opts.ClusterDNS, opts.KataRuntime)),
 		body,
 		nopasswdSetup(opts.BootstrapUser, opts.SudoPassword),
 		dataKubeletMount(sudo),
@@ -764,8 +823,53 @@ set -euxo pipefail
 		joinedGuard(sudo, opts.NodeName),
 		joinedMarker(sudo, opts.NodeName),
 		kuraLVMSetup(sudo, opts.KuraLVM && hostsKuraLVMVolumes(opts.Taints)),
+		kubeletCertificateWait(sudo, opts.NodeCertificates),
 	)
 }
+
+// kubeletCredentialWrite writes what a joining kubelet authenticates with:
+// the operator's ServiceAccount kubeconfig, or with NodeCertificates the
+// bootstrap kubeconfig. A certificate join drops whatever identity the box
+// holds unless it already joined under this name: a ServiceAccount kubeconfig
+// (the kubelet would keep using it) or a certificate for another node name (a
+// box re-adopted without a wipe, which NodeRestriction would refuse), with
+// the serving certificate it generated for that name.
+func kubeletCredentialWrite(sudo string, opts linuxCloudInitOptions, heredoc func(path, content string) string) string {
+	if !opts.NodeCertificates {
+		return heredoc("/var/lib/kubelet/kubeconfig", opts.KubeconfigYAML) + "\n" + sudo + "chmod 0600 /var/lib/kubelet/kubeconfig"
+	}
+	return fmt.Sprintf(`if [ "$(%[1]scat %[4]s 2>/dev/null || true)" != %[5]s ]; then
+  %[1]ssh -c 'rm -f /var/lib/kubelet/kubeconfig /var/lib/kubelet/pki/kubelet-client-* /var/lib/kubelet/pki/kubelet.crt /var/lib/kubelet/pki/kubelet.key'
+elif %[1]stest -f /var/lib/kubelet/kubeconfig && ! %[1]sgrep -q client-certificate /var/lib/kubelet/kubeconfig; then
+  %[1]srm -f /var/lib/kubelet/kubeconfig
+fi
+%[2]s
+%[1]schmod 0600 %[3]s`, sudo, heredoc(kubeletBootstrapKubeconfigPath, opts.BootstrapKubeconfigYAML), kubeletBootstrapKubeconfigPath,
+		joinedMarkerPath, shellSingleQuote(opts.NodeName))
+}
+
+// kubeletCertificateWait holds the script until the kubelet holds its client
+// certificate and runs on it, so the caller can delete the bootstrap token
+// right after, and fails the script with kubeletNoCertificateExit when none
+// came in two minutes (no CSR approval).
+func kubeletCertificateWait(sudo string, certificates bool) string {
+	if !certificates {
+		return ""
+	}
+	return fmt.Sprintf(`tuist_certified() { %[1]stest -s /var/lib/kubelet/pki/kubelet-client-current.pem && %[1]sgrep -qs client-certificate /var/lib/kubelet/kubeconfig; }
+for _ in $(seq 1 60); do tuist_certified && break; sleep 2; done
+if ! tuist_certified; then
+  echo "the kubelet got no client certificate; is its CSR approved?" >&2
+  exit %[3]d
+fi
+%[1]srm -f %[2]s
+`, sudo, kubeletBootstrapKubeconfigPath, kubeletNoCertificateExit)
+}
+
+// kubeletNoCertificateExit is the script's exit status when the kubelet got
+// no certificate, which the drift loop backs off on; any other failure, such
+// as a dropped SSH session, retries at the next resync.
+const kubeletNoCertificateExit = 75
 
 // joinedMarkerPath records the node name a completed self-join registered as.
 const joinedMarkerPath = "/var/lib/tuist/joined-node"
@@ -1017,7 +1121,14 @@ func dataKubeletMount(sudo string) string {
 // Pods actually boot. Keep it in lockstep with the Hetzner bare-metal worker
 // (`infra/k8s/clusters/bare-metal.yaml`), which pre-bakes the same version, so a
 // job behaves the same whichever fleet it lands on.
-const kataVersion = "3.30.0"
+//
+// From 4.0 the release's kata-static tarball carries only the Rust runtime
+// (runtime-rs); the Go runtime, which every drop-in here configures, ships as
+// kata-go-static with 3.x's layout (/opt/kata/bin/containerd-shim-kata-v2,
+// configuration-qemu.toml). 4.x is needed for the guest kernel: 3.x's 6.18.15
+// oopses when a virtiofs submount is unmounted with FUSE releases in flight
+// (CVE-2026-53381, fixed in 6.18.37), which wedged runner teardown on staging.
+const kataVersion = "4.4.0"
 
 // kataVersionStampPath records which kata release the box has unpacked, so the
 // install block above is a no-op on a box that already carries it.
@@ -1044,13 +1155,19 @@ const kataVersionStampPath = "/opt/kata/.tuist-kata-version"
 //
 // staticSandboxSizing adds the static-sizing drop-in that hosts running the
 // pod-level resource managers need (kataStaticSandboxSetup).
-func kataSetup(sudo, sudoE string, enabled, staticSandboxSizing bool) string {
+//
+// blockRootfs moves the handler's container rootfs from virtiofs to a
+// devmapper thin device (kataBlockRootfsSetup).
+func kataSetup(sudo, sudoE string, enabled, staticSandboxSizing, blockRootfs bool) string {
 	if !enabled {
 		return ""
 	}
-	dropIns := kataSharedMemorySetup(sudo) + kataVirtiofsSetup(sudo) + kataSandboxCgroupSetup(sudo) + kataNeedrestartSetup(sudo)
+	dropIns := kataSharedMemorySetup(sudo) + kataVirtiofsSetup(sudo) + kataSandboxCgroupSetup(sudo) + kataGuestEmptyDirSetup(sudo) + kataNeedrestartSetup(sudo)
 	if staticSandboxSizing {
 		dropIns += kataStaticSandboxSetup(sudo)
+	}
+	if blockRootfs {
+		dropIns += "apt_retry " + sudoE + "apt-get install -y thin-provisioning-tools\n" + kataBlockRootfsSetup(sudo)
 	}
 	return fmt.Sprintf(`# ---- Kata Containers %[3]s (runner fleets only) ----
 # Fail loud if containerd predates the v3 config syntax the handler below is
@@ -1059,14 +1176,14 @@ func kataSetup(sudo, sudoE string, enabled, staticSandboxSizing bool) string {
 %[1]sgrep -q '^version = 3' /etc/containerd/config.toml || { echo "tuist: containerd config is not version 3; the kata-qemu handler would be ignored. Refusing to join a runner node that cannot run microVM Pods." >&2; exit 1; }
 %[5]s
 apt_retry %[2]sapt-get install -y zstd
-# kata-static expands with a top-level opt/, so extracting at / lands the shim
+# kata-go-static expands with a top-level opt/, so extracting at / lands the shim
 # and its bundled qemu under /opt/kata/{bin,libexec,share}. Guarded on a version
 # stamp so a re-run costs nothing: the repair loop re-runs this block on every
 # retry against a box whose verification keeps failing, and an unguarded pull
-# would drag ~250 MiB off GitHub each time. Stamping the version (rather than
+# would drag ~1.3 GiB off GitHub each time. Stamping the version (rather than
 # just testing for the shim) keeps a kataVersion bump reinstalling.
 if [ "$(cat %[4]s 2>/dev/null)" != "%[3]s" ]; then
-  curl -fsSL -o /tmp/kata.tar.zst "https://github.com/kata-containers/kata-containers/releases/download/%[3]s/kata-static-%[3]s-amd64.tar.zst"
+  curl -fsSL -o /tmp/kata.tar.zst "https://github.com/kata-containers/kata-containers/releases/download/%[3]s/kata-go-static-%[3]s-amd64.tar.zst"
   %[1]star --zstd -xf /tmp/kata.tar.zst -C /
   rm -f /tmp/kata.tar.zst
   printf '%%s' "%[3]s" | %[1]stee %[4]s > /dev/null
@@ -1079,7 +1196,7 @@ runtime_type = "io.containerd.kata-qemu.v2"
 runtime_path = "/opt/kata/bin/containerd-shim-kata-v2"
 privileged_without_host_devices = true
 pod_annotations = ["io.katacontainers.*"]
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.kata-qemu.options]
+%[6]s[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.kata-qemu.options]
 ConfigPath = "/opt/kata/share/defaults/kata-containers/configuration-qemu.toml"
 # SystemdCgroup is set on the handler itself to match kubelet's
 # cgroupDriver: systemd, since the SystemdCgroup rewrite above only touches
@@ -1087,7 +1204,7 @@ ConfigPath = "/opt/kata/share/defaults/kata-containers/configuration-qemu.toml"
 # cgroups at the root; sandbox_cgroup_only does (kataSandboxCgroupSetup).
 SystemdCgroup = true
 TUIST_KATA_EOF
-`, sudo, sudoE, kataVersion, kataVersionStampPath, dropIns)
+`, sudo, sudoE, kataVersion, kataVersionStampPath, dropIns, kataHandlerSnapshotter(blockRootfs))
 }
 
 // kataNodeLabels are appended to the kubelet's --node-labels when the fleet runs

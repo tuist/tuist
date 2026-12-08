@@ -1,9 +1,10 @@
 defmodule LuftServer.Threads.Shipping do
   @moduledoc """
-  Host-controlled Ship. Never registered as a model tool.
+  Host-controlled publication. The model can prepare a snapshot through its
+  owner-invoked Ship run, but cannot dispatch publication or access credentials.
 
-  The caller persists the complete preview before showing it, and passes only
-  a database-loaded, explicitly approved record and owning run to execute/3. Approval fields:
+  The caller persists the complete preview and its owner authorization, and passes only
+  a database-loaded, approved record and owning run to execute/3. Approval fields:
   request_id, thread_id, account_id, repository, sandbox_id, head_sha, base_sha,
   target_branch, mode, status (:approved or :executing), approved_by_id,
   approved_at. Preview creates immutable

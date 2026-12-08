@@ -69,6 +69,10 @@ public enum PackageManifestEnvironment {
             "SECURITYSESSIONID",
             "TMUX_PANE",
             "XPC_SERVICE_NAME",
+            // launchd gives the agent socket a new path at each macOS login or boot,
+            // so a machine restored from a disk snapshot never matched the manifests
+            // its snapshot cached. Native resolution keeps it for fetching.
+            "SSH_AUTH_SOCK",
             "__MISE_*",
             // mise sets these for the hooks and tasks it runs, such as a
             // postinstall hook running `tuist install`, and the shell lacks them.
@@ -88,6 +92,12 @@ public enum PackageManifestEnvironment {
             "TUIST_OIDC_TOKEN",
             "STRUO_PROGRESS",
             "ONCE_PROGRESS",
+            // Set only on the Mac that builds a repository's disk snapshot, so with it
+            // the sessions restored from the snapshot never matched its manifests.
+            "TUIST_SANDBOX_SNAPSHOT",
+            // Test sharding identifies each run (`TUIST_SHARD_REFERENCE`, `TUIST_SHARD_PLAN_ID`)
+            // and shard (`TUIST_SHARD_INDEX`), and CI exports them job-wide.
+            "TUIST_SHARD_*",
         ].filter { pattern in variables.keys.contains { matches(key: $0, patterns: [pattern]) } }
 
         if variables["GITLAB_CI"] == "true" {
@@ -112,7 +122,7 @@ public enum PackageManifestEnvironment {
         }
 
         if variables["GITHUB_ACTIONS"] == "true" {
-            patterns += ["ACTIONS_*", "GITHUB_*", "MISE_GITHUB_TOKEN", "RUNNER_*", "SSH_AUTH_SOCK"]
+            patterns += ["ACTIONS_*", "GITHUB_*", "MISE_GITHUB_TOKEN", "RUNNER_*"]
         }
 
         if variables["BITRISE_IO"] == "true" {

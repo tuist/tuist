@@ -96,7 +96,11 @@ defmodule Symptoms.Baselines do
     Enum.reduce(history_streams(name), {%{}, []}, fn stream, {streams, errors} ->
       case source.history(entity.key, stream, DateTime.to_unix(now), opts) do
         {:ok, windows} ->
-          {Map.put(streams, stream, {:history, Enum.map(windows, &history_window/1)}), errors}
+          # Keep each history off the process heap while collecting the rest.
+          # Four weeks of DateTime maps across the metric inventory otherwise
+          # exceed the evaluator's memory budget during snapshot replacement.
+          history = pack_history({:history, Enum.map(windows, &history_window/1)})
+          {Map.put(streams, stream, history), errors}
 
         {:error, reason} ->
           {streams, [%{entity: entity, stream: stream, reason: reason} | errors]}
@@ -117,7 +121,7 @@ defmodule Symptoms.Baselines do
     merged =
       Enum.reduce(frozen, tuples, fn tuple, acc ->
         case Map.fetch(previous, tuple) do
-          {:ok, baseline} -> Map.put(acc, tuple, baseline)
+          {:ok, baseline} -> Map.put(acc, tuple, pack_baseline(baseline))
           :error -> acc
         end
       end)
@@ -162,20 +166,31 @@ defmodule Symptoms.Baselines do
 
   defp stream_map?(map), do: map_size(map) > 0 and Enum.all?(Map.keys(map), &is_binary/1)
 
+  defp pack_baseline(%{} = baseline) do
+    if stream_map?(baseline),
+      do: Map.new(baseline, fn {stream, history} -> {stream, pack_history(history)} end),
+      else: baseline
+  end
+
+  defp pack_baseline(baseline), do: baseline
+
+  defp pack_history({:history, windows}) when is_list(windows),
+    do: {:history, :erlang.term_to_binary(windows, [:compressed])}
+
+  defp pack_history(baseline), do: baseline
+
+  defp by_stream({:history, data}, at) when is_binary(data), do: by_stream({:history, :erlang.binary_to_term(data)}, at)
+
   defp by_stream({:history, windows}, at), do: non_empty(Statistics.hour_of_week_baseline(windows, at))
   defp by_stream(baseline, _at), do: baseline
 
   defp observed_history(entity, stream, at) do
     with id when is_integer(id) <- Store.entity_id(entity) do
-      earliest = DateTime.shift(at, week: -4)
-      dow = Date.day_of_week(DateTime.to_date(at))
+      in_hours = Store.hour_of_week_filter(at)
 
       from(w in StreamWindow,
-        where:
-          w.entity_id == ^id and w.source == ^stream and w.window_start >= ^earliest and w.window_start < ^at and
-            not w.open_symptom and not is_nil(w.observed) and
-            fragment("extract(isodow from ?)::int = ?", w.window_start, ^dow) and
-            fragment("extract(hour from ?)::int = ?", w.window_start, ^at.hour),
+        where: w.entity_id == ^id and w.source == ^stream and not w.open_symptom and not is_nil(w.observed),
+        where: ^in_hours,
         select: w.observed
       )
       |> Repo.all()

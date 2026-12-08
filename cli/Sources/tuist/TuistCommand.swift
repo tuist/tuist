@@ -12,6 +12,7 @@ import TuistBundleCommand
 import TuistCacheCommand
 import TuistCargoCommand
 import TuistConfigLoader
+import TuistCoverageCommand
 import TuistEnvironment
 import TuistGenerateCommand
 import TuistInitCommand
@@ -39,7 +40,7 @@ import TuistVersionCommand
     import TuistServer
 #endif
 
-public struct TuistCommand: AsyncParsableCommand {
+public struct TuistCommand: AsyncParsableCommand { // swiftlint:disable:this type_body_length
     public init() {}
 
     public static var configuration: CommandConfiguration {
@@ -78,6 +79,7 @@ public struct TuistCommand: AsyncParsableCommand {
                         RunCommand.self,
                         RunnerCommand.self,
                         SandboxCommand.self,
+                        SimulatorCommand.self,
                         ScaffoldCommand.self,
                         SetupCommand.self,
                         SnapshotsCommand.self,
@@ -116,9 +118,11 @@ public struct TuistCommand: AsyncParsableCommand {
                     RunCommand.self,
                     RunnerCommand.self,
                     SandboxCommand.self,
+                    SimulatorCommand.self,
                     SnapshotsCommand.self,
                     TestCommand.self,
                     InspectCommand.self,
+                    CoverageCommand.self,
                 ]
             ))
             groups.append(CommandGroup(
@@ -161,7 +165,13 @@ public struct TuistCommand: AsyncParsableCommand {
         _ arguments: [String]? = nil,
         parseAsRoot: ((_ arguments: [String]?) throws -> ParsableCommand) = Self.parseAsRoot
     ) async throws {
-        if let cargoArguments = CargoCommand.delegatedArguments(in: arguments ?? Array(Environment.current.arguments)) {
+        var arguments = arguments ?? Array(Environment.current.arguments)
+        if let coverageComplete = CargoCommand.coverageCompleteArguments(
+            in: arguments, environment: Environment.current.variables
+        ) {
+            arguments = coverageComplete
+        }
+        if let cargoArguments = CargoCommand.delegatedArguments(in: arguments) {
             // Cargo owns its flags and exit status. Compiler hooks must never enter CLI analytics/authentication.
             do {
                 let command = try CargoCommand.parse(cargoArguments)
@@ -183,6 +193,9 @@ public struct TuistCommand: AsyncParsableCommand {
                     try await ScaffoldCommand.preprocess(processedArguments)
                 }
                 let command = try parseAsRoot(processedArguments)
+                if let versionCommand = command as? VersionCommand {
+                    return try versionCommand.run()
+                }
                 let path = try await CommandArguments.path(in: processedArguments, command: command)
                 let config = try await ConfigLoader().loadConfig(path: path)
                 let serverURL = try ServerEnvironmentService().url(configServerURL: config.url)

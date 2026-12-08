@@ -2,8 +2,10 @@ import FileSystem
 import FileSystemTesting
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistSupport
 
+@Suite(.coverageAttribution)
 struct CacheWarmScratchDirectoryPreparerTests {
     private let fileSystem = FileSystem()
 

@@ -29,7 +29,7 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: {{ .Values.serverNamespace | quote }}}
           podSelector:
             matchLabels: {app.kubernetes.io/component: server}
-      ports: [{protocol: TCP, port: {{ .Values.serverPort }}}]
+      ports: [{protocol: TCP, port: {{ .Values.serverPort }}}{{ if .Values.serverTLS.enabled }}, {protocol: TCP, port: {{ .Values.serverTLS.serverTLSPort }}}{{ end }}]
     - to:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: kura}
@@ -39,6 +39,6 @@ spec:
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8]
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 127.0.0.0/8]
       ports: [{protocol: TCP, port: 443}]
 {{- end }}

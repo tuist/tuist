@@ -350,6 +350,187 @@ defmodule Tuist.LicenseTest do
     end
   end
 
+  describe "resolve_certificate/2 with the hybrid ed25519+mldsa65 format" do
+    setup do
+      {ed_public, ed_private} = :crypto.generate_key(:eddsa, :ed25519)
+      mldsa_seed = MLDSA.generate_seed()
+      {:ok, mldsa_public} = MLDSA.public_key(mldsa_seed)
+
+      trust = %{
+        ed25519: [Base.encode16(ed_public, case: :lower)],
+        mldsa65: [Base.encode16(mldsa_public, case: :lower)],
+        algorithms: [License.legacy_algorithm(), License.hybrid_algorithm()]
+      }
+
+      %{trust: trust, ed_private: ed_private, mldsa_seed: mldsa_seed}
+    end
+
+    test "accepts a license with both signatures", %{trust: trust} = keys do
+      assert {:ok, license} = License.resolve_certificate(trust, hybrid_certificate(keys))
+      assert license.id == "hybrid-license-id"
+      assert license.valid == true
+    end
+
+    test "refuses a valid Ed25519 signature without a valid ML-DSA signature", %{trust: trust} = keys do
+      {:ok, other_seed_signature} = MLDSA.sign("license/" <> encoded_license(), MLDSA.generate_seed())
+
+      for mldsa_sig <- [:omit, "", "not base64!", Base.encode64(other_seed_signature)] do
+        certificate = hybrid_certificate(keys, mldsa_sig: mldsa_sig)
+        assert {:error, _} = License.resolve_certificate(trust, certificate), inspect(mldsa_sig)
+      end
+    end
+
+    test "refuses a valid ML-DSA signature without a valid Ed25519 signature", %{trust: trust} = keys do
+      {_public, other_private} = :crypto.generate_key(:eddsa, :ed25519)
+      forged = :crypto.sign(:eddsa, :none, "license/" <> encoded_license(), [other_private, :ed25519])
+
+      for ed_sig <- [:omit, Base.encode64(forged)] do
+        certificate = hybrid_certificate(keys, ed_sig: ed_sig)
+        assert {:error, _} = License.resolve_certificate(trust, certificate), inspect(ed_sig)
+      end
+    end
+
+    test "refuses signatures over another license", %{trust: trust} = keys do
+      valid = keys |> hybrid_certificate() |> decode_envelope()
+      tampered = %{valid | "enc" => encoded_license("another-license-id")}
+
+      assert {:error, "Invalid signature"} = License.resolve_certificate(trust, encode_envelope(tampered))
+    end
+
+    test "refuses a hybrid license when no ML-DSA key is trusted", %{trust: trust} = keys do
+      assert {:error, "Invalid signature"} =
+               License.resolve_certificate(%{trust | mldsa65: []}, hybrid_certificate(keys))
+    end
+
+    # A release that cannot check ML-DSA (no pinned key, or the NIF failed to
+    # load) must keep booting once Atlas issues hybrid files, as releases from
+    # before the format do.
+    test "verifies hybrid files on Ed25519 alone in a release that cannot check ML-DSA", %{trust: trust} = keys do
+      {_public, other_private} = :crypto.generate_key(:eddsa, :ed25519)
+      forged = :crypto.sign(:eddsa, :none, "license/" <> encoded_license(), [other_private, :ed25519])
+
+      for reason <- [:unpinned, :nif_not_loaded] do
+        unchecked = Map.put(%{trust | mldsa65: []}, :mldsa65_unavailable, reason)
+
+        assert {:ok, %{id: "hybrid-license-id"}} = License.resolve_certificate(unchecked, hybrid_certificate(keys))
+        assert {:ok, _} = License.resolve_certificate(unchecked, hybrid_certificate(keys, mldsa_sig: :omit))
+
+        assert {:error, "Invalid signature"} =
+                 License.resolve_certificate(unchecked, hybrid_certificate(keys, ed_sig: Base.encode64(forged)))
+
+        assert {:error, "Invalid signature"} =
+                 License.resolve_certificate(
+                   %{unchecked | algorithms: [License.hybrid_algorithm()]},
+                   hybrid_certificate(keys)
+                 )
+      end
+    end
+
+    test "refuses algorithms outside the accepted list", %{trust: trust} = keys do
+      legacy = keys |> hybrid_certificate() |> decode_envelope() |> Map.put("alg", "base64+ed25519")
+
+      assert {:ok, _} = License.resolve_certificate(trust, encode_envelope(legacy))
+
+      assert {:error, "Unsupported license algorithm" <> _} =
+               License.resolve_certificate(%{trust | algorithms: [License.hybrid_algorithm()]}, encode_envelope(legacy))
+
+      for alg <- ["base64+mldsa65", "none", "BASE64+ED25519"] do
+        certificate = legacy |> Map.put("alg", alg) |> encode_envelope()
+        assert {:error, "Unsupported license algorithm" <> _} = License.resolve_certificate(trust, certificate)
+      end
+    end
+
+    test "applies TUIST_LICENSE_ALGORITHMS when given Ed25519 keys alone", %{trust: trust} = keys do
+      legacy = keys |> hybrid_certificate() |> decode_envelope() |> Map.put("alg", "base64+ed25519") |> encode_envelope()
+
+      stub(Tuist.Environment, :license_algorithms, fn -> nil end)
+      assert {:ok, _} = License.resolve_certificate(trust.ed25519, legacy)
+
+      stub(Tuist.Environment, :license_algorithms, fn -> "base64+ed25519+mldsa65" end)
+      assert {:error, "Unsupported license algorithm" <> _} = License.resolve_certificate(trust.ed25519, legacy)
+    end
+
+    test "requires both signatures in the legacy data-shaped envelope", %{trust: trust} = keys do
+      envelope = keys |> hybrid_certificate() |> decode_envelope()
+      {enc, envelope} = Map.pop(envelope, "enc")
+      data_shaped = Map.put(envelope, "data", enc)
+
+      assert {:ok, _} = License.resolve_certificate(trust, encode_envelope(data_shaped))
+
+      assert {:error, "Invalid signature"} =
+               License.resolve_certificate(trust, data_shaped |> Map.delete("mldsa65_sig") |> encode_envelope())
+    end
+
+    # Reissuing a license in the other format, as when Atlas turns hybrid
+    # issuance on or off, must give the same license either way.
+    test "resolves a license reissued in either format to the same license", %{trust: trust} = keys do
+      hybrid = hybrid_certificate(keys)
+      legacy = hybrid |> decode_envelope() |> Map.delete("mldsa65_sig") |> Map.put("alg", "base64+ed25519")
+
+      assert {:ok, from_hybrid} = License.resolve_certificate(trust, hybrid)
+      assert {:ok, from_legacy} = License.resolve_certificate(trust, encode_envelope(legacy))
+      assert from_hybrid == from_legacy
+
+      # An operator who required the hybrid format refuses a reissued Ed25519-only file.
+      assert {:error, "Unsupported license algorithm" <> _} =
+               License.resolve_certificate(%{trust | algorithms: [License.hybrid_algorithm()]}, encode_envelope(legacy))
+    end
+  end
+
+  describe "accepted_algorithms/0" do
+    test "accepts both formats by default" do
+      stub(Tuist.Environment, :license_algorithms, fn -> nil end)
+
+      assert License.accepted_algorithms() == ["base64+ed25519", "base64+ed25519+mldsa65"]
+    end
+
+    test "narrows to the algorithms TUIST_LICENSE_ALGORITHMS names" do
+      stub(Tuist.Environment, :license_algorithms, fn -> " base64+ed25519+mldsa65 , made-up " end)
+
+      assert License.accepted_algorithms() == ["base64+ed25519+mldsa65"]
+    end
+
+    test "accepts nothing when it names no known algorithm" do
+      stub(Tuist.Environment, :license_algorithms, fn -> "made-up" end)
+
+      assert License.accepted_algorithms() == []
+    end
+  end
+
+  defp encoded_license(id \\ "hybrid-license-id") do
+    %{
+      "data" => %{
+        "id" => id,
+        "attributes" => %{
+          "expiry" => DateTime.utc_now() |> DateTime.shift(day: 30) |> DateTime.to_iso8601(),
+          "metadata" => %{"signingKey" => "signing-key"}
+        }
+      }
+    }
+    |> JSON.encode!()
+    |> Base.encode64()
+  end
+
+  defp hybrid_certificate(%{ed_private: ed_private, mldsa_seed: mldsa_seed}, overrides \\ []) do
+    enc = encoded_license()
+    message = "license/" <> enc
+    {:ok, mldsa_signature} = MLDSA.sign(message, mldsa_seed)
+
+    signatures = %{
+      "sig" =>
+        Keyword.get(overrides, :ed_sig, Base.encode64(:crypto.sign(:eddsa, :none, message, [ed_private, :ed25519]))),
+      "mldsa65_sig" => Keyword.get(overrides, :mldsa_sig, Base.encode64(mldsa_signature))
+    }
+
+    signatures
+    |> Map.reject(fn {_field, value} -> value == :omit end)
+    |> Map.merge(%{"enc" => enc, "alg" => "base64+ed25519+mldsa65"})
+    |> encode_envelope()
+  end
+
+  defp encode_envelope(envelope), do: envelope |> JSON.encode!() |> Base.encode64()
+  defp decode_envelope(certificate), do: certificate |> Base.decode64!() |> JSON.decode!()
+
   describe "get_license/1 dispatching on TUIST_LICENSE" do
     setup do
       stub(Tuist.KeyValueStore, :get_or_update, fn _key, _opts, func -> func.() end)

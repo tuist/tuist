@@ -29,14 +29,24 @@ defmodule TuistWeb.API.CoverageControllerTest do
            |> json_response(:ok) == %{"inline_threshold_bytes" => 42}
   end
 
-  test "uploads return the run's key and a signed URL for it", %{conn: conn, user: user, project: project} do
+  test "uploads return the run's keys, for its coverage and its evidence, and a signed URL for each", %{
+    conn: conn,
+    user: user,
+    project: project
+  } do
     run_id = UUIDv7.generate()
     key = "#{user.account.name}/#{project.name}/runs/#{run_id}/coverage.ndjson.deflate"
-    expect(Storage, :generate_upload_url, fn ^key, _account -> "https://storage/#{key}?signed" end)
+    evidence_key = "#{user.account.name}/#{project.name}/runs/#{run_id}/coverage_evidence.ndjson.deflate"
+    stub(Storage, :generate_upload_url, fn key, _account -> "https://storage/#{key}?signed" end)
 
     assert conn
            |> post("/api/projects/#{user.account.name}/#{project.name}/tests/coverage/uploads", %{test_run_id: run_id})
-           |> json_response(:ok) == %{"storage_key" => key, "upload_url" => "https://storage/#{key}?signed"}
+           |> json_response(:ok) == %{
+             "storage_key" => key,
+             "upload_url" => "https://storage/#{key}?signed",
+             "evidence_storage_key" => evidence_key,
+             "evidence_upload_url" => "https://storage/#{evidence_key}?signed"
+           }
   end
 
   describe "completing a commit" do
@@ -79,24 +89,25 @@ defmodule TuistWeb.API.CoverageControllerTest do
       assert %{complete: true, completeness: "signal"} = Commits.summary(project.id, "q")
     end
 
-    test "completes a commit only dirty runs measured, whose figure stays a lower bound and says why", %{
+    test "completes a commit only dirty runs measured, counting them like any run", %{
       conn: conn,
       prefix: prefix,
       user: user,
       project: project
     } do
-      CoverageFixtures.run_with_coverage(project, user.account, [CoverageFixtures.file("Sources/A.swift", [1])], %{
-        git_commit_sha: "d",
-        git_dirty: true,
-        is_ci: false
-      })
+      run =
+        CoverageFixtures.run_with_coverage(project, user.account, [CoverageFixtures.file("Sources/A.swift", [1])], %{
+          git_commit_sha: "d",
+          git_dirty: true,
+          is_ci: false
+        })
 
       completed = conn |> post("#{prefix}/commits/d/complete") |> json_response(:ok)
 
       assert_schema(completed, "CommitCoverage", Spec.spec())
 
       assert {completed["coverage"], completed["complete"], completed["test_run_ids"], completed["reported"]} ==
-               {0.0, true, [], %{completed["reported"] | "kind" => "partial", "gap_reasons" => ["dirty_run_excluded"]}}
+               {100.0, true, [run.id], %{completed["reported"] | "kind" => "measured", "gap_reasons" => []}}
     end
 
     test "also completes the commit's snapshots", %{conn: conn, prefix: prefix, project: project} do
@@ -307,19 +318,29 @@ defmodule TuistWeb.API.CoverageControllerTest do
         scheme: "Other"
       })
 
+      # Selective testing skipped every test of this one, so it measured nothing.
+      CoverageFixtures.run_with_coverage(project, user.account, [], %{
+        git_commit_sha: "b",
+        scheme: "Acceptance",
+        coverage_enabled: true,
+        xcode_coverage: nil,
+        recompute: false
+      })
+
       page = conn |> get(prefix <> "/runs?git_commit_sha=b") |> json_response(:ok)
 
       assert_schema(page, "CoverageRuns", Spec.spec())
 
-      assert page["runs"] |> Enum.map(&{&1["scheme"], &1["status"]}) |> Enum.sort() == [
-               {"App", "full"},
-               {"Other", "discarded"}
+      assert page["runs"] |> Enum.map(&{&1["scheme"], &1["status"], &1["coverage"], &1["git_dirty"]}) |> Enum.sort() == [
+               {"Acceptance", "partial", 0.0, false},
+               {"App", "full", 25.0, false},
+               {"Other", "full", 100.0, true}
              ]
 
       assert %{"runs" => [%{"scheme" => "App", "git_commit_sha" => "b", "coverage" => 25.0}]} =
                conn |> get(prefix <> "/runs?git_commit_sha=b&scheme=App") |> json_response(:ok)
 
-      assert conn |> get(prefix <> "/runs") |> json_response(:ok) |> Map.fetch!("runs") |> length() == 3
+      assert conn |> get(prefix <> "/runs") |> json_response(:ok) |> Map.fetch!("runs") |> length() == 4
     end
 
     test "a commit's targets are listed a page at a time", %{conn: conn, prefix: prefix} do

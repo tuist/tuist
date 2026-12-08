@@ -126,12 +126,11 @@ class Menu extends Component {
       }
 
       const disabled = item.hasAttribute("data-disabled");
-      // Noora.Menu checkbox items toggle in place and keep the menu open, so
-      // several can be toggled in a row. A re-render with a new `checked`
-      // from the LiveView still wins. Dropdown checkbox items keep their own
-      // behavior.
+      // Checkbox items in a Noora.Menu, and in the dropdowns built on it,
+      // toggle in place and keep the menu open, so several can be toggled in
+      // a row. A re-render with a new `checked` from the LiveView still wins.
       const menuCheckbox =
-        item.classList.contains("noora-menu-item") &&
+        this.el.classList.contains("noora-menu") &&
         item.hasAttribute("data-checkbox");
       const props = menuCheckbox
         ? this.api.getOptionItemProps({
@@ -225,9 +224,11 @@ export default {
         if (this.el.dataset.onSelect) {
           // A Noora.Menu checkbox item also sends the state it's toggling
           // to; the select fires just before the item flips.
-          const checkbox = this.el.querySelector(
-            `.noora-menu-item[data-checkbox][data-value="${CSS.escape(details.value)}"]`,
-          );
+          const checkbox =
+            this.el.classList.contains("noora-menu") &&
+            this.el.querySelector(
+              `[data-part="item"][data-checkbox][data-value="${CSS.escape(details.value)}"]`,
+            );
           this.pushEvent(this.el.dataset.onSelect, {
             ...this.metadata,
             ...details,
@@ -277,10 +278,31 @@ export default {
 
     // Whether the highlight is moving from the keyboard; see
     // scrollToHighlightedItem.
-    this.trackKeyboard = () => (this.keyboardNavigation = true);
+    this.trackKeyboard = () => {
+      this.keyboardNavigation = true;
+      this.setPointerFocus(false);
+    };
     this.trackPointer = () => (this.keyboardNavigation = false);
     this.el.addEventListener("keydown", this.trackKeyboard, true);
     this.el.addEventListener("pointermove", this.trackPointer);
+
+    // Zag focuses the trigger from code when the menu closes, and browsers
+    // draw their keyboard focus ring for that focus even after a click. While
+    // the pointer drives the menu the trigger is marked, and the styles leave
+    // the ring off it; a key press brings the ring back.
+    this.trackPointerDown = () => this.setPointerFocus(true);
+    this.el.addEventListener("pointerdown", this.trackPointerDown, true);
+    // Focus leaving the component ends that, so tabbing back shows the ring.
+    // Closing the menu blurs it before zag focuses the trigger again, so
+    // where focus went is read once that has settled.
+    this.trackFocusOut = () => {
+      requestAnimationFrame(() => {
+        if (!this.el.contains(document.activeElement)) {
+          this.setPointerFocus(false);
+        }
+      });
+    };
+    this.el.addEventListener("focusout", this.trackFocusOut);
 
     // Portaled options can be patched after this hook's updated callback.
     const items = this.el.querySelector('[data-part="items"]');
@@ -315,6 +337,14 @@ export default {
       // highlighted at a time.
       this.breadcrumbPointerMove = () => this.clearBreadcrumbHighlight();
       this.el.addEventListener("pointermove", this.breadcrumbPointerMove);
+    }
+  },
+
+  setPointerFocus(pointer) {
+    for (const trigger of this.el.querySelectorAll(
+      ':scope > [data-part="trigger"]',
+    )) {
+      trigger.toggleAttribute("data-pointer-focus", pointer);
     }
   },
 
@@ -493,6 +523,9 @@ export default {
   updated() {
     this.menu.render();
     this.applySearchFilter();
+    // A patch replaces the positioner's inline style, dropping the position
+    // Zag wrote there, so an open menu would jump to the page's corner.
+    if (this.menu.api.open) this.menu.api.reposition();
   },
 
   beforeDestroy() {
@@ -505,6 +538,8 @@ export default {
     this.el.removeEventListener("keydown", this.handleSearchKeydown);
     this.el.removeEventListener("keydown", this.trackKeyboard, true);
     this.el.removeEventListener("pointermove", this.trackPointer);
+    this.el.removeEventListener("pointerdown", this.trackPointerDown, true);
+    this.el.removeEventListener("focusout", this.trackFocusOut);
     if (this.breadcrumbKeydown) {
       this.el.removeEventListener("keydown", this.breadcrumbKeydown, true);
       this.el.removeEventListener("pointermove", this.breadcrumbPointerMove);

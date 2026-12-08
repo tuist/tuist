@@ -205,12 +205,15 @@ defmodule Tuist.Kura.RunnerCacheTest do
     assert server_regions(off_site) == []
   end
 
-  test "a site's region counts the jobs of its pool claimed at the site, not those claimed at another" do
+  test "a site's region counts the jobs of its pool claimed at the sites it serves, not those claimed at another" do
     stub(Tuist.Environment, :kura_available_region_ids, fn -> ["ber1-runners"] end)
     at_site = account_with_profiles([:macos], site_job: false)
     build_in_job(at_site, @site_macos_pool, site: "ber1")
+    # The merged region serves larch's runners through larch's gateway.
+    at_larch = account_with_profiles([:macos], site_job: false)
+    build_in_job(at_larch, @site_macos_pool, site: "larch")
     elsewhere = account_with_profiles([:macos], site_job: false)
-    build_in_job(elsewhere, @site_macos_pool, site: "larch")
+    build_in_job(elsewhere, @site_macos_pool, site: "elm")
     before_sites = account_with_profiles([:macos], site_job: false)
     build_in_job(before_sites, @site_macos_pool)
     stub(FeatureFlags, :runner_site_cache_enabled?, fn _ -> false end)
@@ -219,6 +222,7 @@ defmodule Tuist.Kura.RunnerCacheTest do
     assert :ok = RunnerCache.reconcile()
 
     assert server_regions(at_site) == ["ber1-runners"]
+    assert server_regions(at_larch) == ["ber1-runners"]
     assert server_regions(elsewhere) == []
     assert server_regions(before_sites) == ["ber1-runners"]
   end
@@ -247,7 +251,7 @@ defmodule Tuist.Kura.RunnerCacheTest do
     assert server_regions(no_jobs) == []
   end
 
-  test "traffic from one site admits the account at every site's region" do
+  test "traffic from either site admits the account at the merged region alone" do
     stub(Tuist.Environment, :kura_available_region_ids, fn -> ["ber1-runners", "larch-runners"] end)
     at_ber1 = account_with_profiles([:macos], site_job: false)
     build_in_job(at_ber1, @site_macos_pool, site: "ber1")
@@ -257,22 +261,24 @@ defmodule Tuist.Kura.RunnerCacheTest do
 
     assert :ok = RunnerCache.reconcile()
 
-    assert server_regions(at_ber1) == ["ber1-runners", "larch-runners"]
-    assert server_regions(at_larch) == ["ber1-runners", "larch-runners"]
+    # larch-runners is a retired tombstone, so even with the gate still naming
+    # it, larch's traffic admits the account only at ber1-runners.
+    assert server_regions(at_ber1) == ["ber1-runners"]
+    assert server_regions(at_larch) == ["ber1-runners"]
     assert server_regions(no_traffic) == []
   end
 
   test "keeps every site's nodes when one site's traffic cannot be read" do
     stub(Tuist.Environment, :kura_available_region_ids, fn -> ["ber1-runners", "larch-runners"] end)
     account = account_with_profiles([:macos], site_job: false)
-    build_in_job(account, @site_macos_pool, site: "ber1")
+    build_in_job(account, @site_macos_pool, site: "larch")
     assert :ok = RunnerCache.reconcile()
-    assert server_regions(account) == ["ber1-runners", "larch-runners"]
+    assert server_regions(account) == ["ber1-runners"]
 
     stub(Builds, :ci_runs_with_remote_cache_hits, fn _project_ids, _ci_run_ids, _since -> {:error, :timeout} end)
     assert :ok = RunnerCache.reconcile()
 
-    assert server_regions(account) == ["ber1-runners", "larch-runners"]
+    assert server_regions(account) == ["ber1-runners"]
   end
 
   test "keeps a site's node while it serves hits and tears it down once they stop" do
@@ -289,6 +295,25 @@ defmodule Tuist.Kura.RunnerCacheTest do
     assert :ok = RunnerCache.reconcile()
 
     assert server_regions(account) == []
+  end
+
+  test "keeps a site's node without traffic while the account's jobs still run at the site" do
+    stub(Tuist.Environment, :kura_available_region_ids, fn -> ["ber1-runners"] end)
+    with_site_jobs = account_with_profiles([:macos], site_job: false)
+    without_site_jobs = account_with_profiles([:macos], site_job: false)
+    rollups = Enum.map([with_site_jobs, without_site_jobs], &served_hits(&1, "ber1-runners", Date.utc_today()))
+
+    assert :ok = RunnerCache.reconcile()
+    assert server_regions(with_site_jobs) == ["ber1-runners"]
+    assert server_regions(without_site_jobs) == ["ber1-runners"]
+
+    Enum.each(rollups, &Repo.update!(Ecto.Changeset.change(&1, date: Date.add(Date.utc_today(), -8))))
+    claimed_job(with_site_jobs, @site_macos_pool, site: "ber1", workflow_run_id: System.unique_integer([:positive]))
+    claimed_job(without_site_jobs, @rented_macos_pool, workflow_run_id: System.unique_integer([:positive]))
+    assert :ok = RunnerCache.reconcile()
+
+    assert server_regions(with_site_jobs) == ["ber1-runners"]
+    assert server_regions(without_site_jobs) == []
   end
 
   test "keeps a site's nodes when its traffic cannot be read" do
@@ -400,13 +425,14 @@ defmodule Tuist.Kura.RunnerCacheTest do
     assert Repo.get!(Server, server.id).status == :destroying
   end
 
-  test "a drained site node waits only for the jobs claimed at its site" do
+  test "a drained site node waits only for the jobs claimed at the sites it serves" do
     account = account_with_profiles([:macos])
     assert :ok = RunnerCache.reconcile()
     server = activate(account)
     an_hour_ago = DateTime.add(DateTime.utc_now(), -3600, :second)
     at_site = claimed_job(account, @site_macos_pool, status: "running", claimed_at: an_hour_ago, site: "ber1")
-    claimed_job(account, @site_macos_pool, status: "running", claimed_at: an_hour_ago, site: "larch")
+    at_larch = claimed_job(account, @site_macos_pool, status: "running", claimed_at: an_hour_ago, site: "larch")
+    claimed_job(account, @site_macos_pool, status: "running", claimed_at: an_hour_ago, site: "elm")
     set_runners_available(false)
     assert :ok = RunnerCache.reconcile()
     drained_for(server, 20 * 60)
@@ -415,6 +441,11 @@ defmodule Tuist.Kura.RunnerCacheTest do
     assert Repo.get!(Server, server.id).status == :drain_pending
 
     Repo.update!(Ecto.Changeset.change(at_site, status: "completed"))
+    assert :ok = RunnerCache.reconcile()
+    # A larch job holds the merged region's endpoint through larch's entrance.
+    assert Repo.get!(Server, server.id).status == :drain_pending
+
+    Repo.update!(Ecto.Changeset.change(at_larch, status: "completed"))
     assert :ok = RunnerCache.reconcile()
 
     assert Repo.get!(Server, server.id).status == :destroying
@@ -713,12 +744,12 @@ defmodule Tuist.Kura.RunnerCacheTest do
              Repo.get_by!(Deployment, kura_server_id: server.id, status: :pending)
   end
 
-  defp activate(account) do
+  defp activate(account, region \\ "ber1-runners") do
     Server
-    |> Repo.get_by!(account_id: account.id, region: "ber1-runners")
+    |> Repo.get_by!(account_id: account.id, region: region)
     |> Server.observation_changeset(%{
       status: :active,
-      url: "https://#{account.id}.runners.example.com",
+      url: "https://#{account.id}.#{region}.example.com",
       current_image_tag: "0.5.2",
       last_ready_at: DateTime.truncate(DateTime.utc_now(), :second)
     })

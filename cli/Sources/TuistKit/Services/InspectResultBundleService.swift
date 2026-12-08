@@ -178,11 +178,13 @@ public struct UploadResultBundleService: UploadResultBundleServicing {
         var coverage: TestRunCoverage?
         var testRunId: String?
         var manifest: XcodeCoverageManifest?
+        let coveragePaths = await coveragePaths(config: config, repository: gitInfoDirectory)
         if !networkPublishing, let resultBundlePath {
             manifest = await coverageManifest(
                 resultBundlePath: resultBundlePath,
                 config: config,
                 rootDirectory: gitInfoDirectory,
+                coveragePaths: coveragePaths,
                 onlyTestIdentifiers: onlyTestIdentifiers,
                 skipTestIdentifiers: skipTestIdentifiers
             )
@@ -200,7 +202,8 @@ public struct UploadResultBundleService: UploadResultBundleServicing {
                 manifest: manifest,
                 fullHandle: fullHandle,
                 serverURL: serverURL,
-                testRunId: nil
+                testRunId: nil,
+                paths: coveragePaths.patterns
             ) {
                 coverage = prepared.coverage
                 testRunId = prepared.testRunId
@@ -411,10 +414,12 @@ extension UploadResultBundleService {
         // the bundle's own report against the manifest, as it always did.
         var coverage: TestRunCoverage?
         let coverageManifestPath = resolvedResultBundlePath.appending(component: XcodeCoverageManifest.fileName)
+        let coveragePaths = await coveragePaths(config: config, repository: gitInfoDirectory)
         let manifest = await coverageManifest(
             resultBundlePath: resolvedResultBundlePath,
             config: config,
             rootDirectory: gitInfoDirectory,
+            coveragePaths: coveragePaths,
             onlyTestIdentifiers: onlyTestIdentifiers,
             skipTestIdentifiers: skipTestIdentifiers
         )
@@ -426,7 +431,8 @@ extension UploadResultBundleService {
                     manifest: manifest,
                     fullHandle: fullHandle,
                     serverURL: serverURL,
-                    testRunId: testRunId
+                    testRunId: testRunId,
+                    paths: coveragePaths.patterns
                 )?.coverage
                 // The export is the client's intermediate, not part of the bundle it uploads.
                 if try await fileSystem.exists(export) { try await fileSystem.remove(export) }
@@ -564,10 +570,21 @@ extension UploadResultBundleService {
     /// Nil when the bundle has no coverage, which is every run that did not enable it. Coverage
     /// only enriches a run, so a manifest that cannot be built costs the run its coverage and
     /// nothing else.
+    /// The project's coverage paths, repository-relative, with the local Swift packages of the
+    /// graph the run loaded (restored from the build's snapshot in a split build and test).
+    private func coveragePaths(config: Tuist, repository: AbsolutePath) async -> CoveragePaths {
+        CoveragePaths(
+            configured: config.testInsights.coverage.paths,
+            packageDirectories: CoveragePaths.localPackageDirectories(graph: await RunMetadataStorage.current.graph),
+            repository: repository
+        )
+    }
+
     private func coverageManifest(
         resultBundlePath: AbsolutePath,
         config: Tuist,
         rootDirectory: AbsolutePath,
+        coveragePaths: CoveragePaths,
         onlyTestIdentifiers: [String],
         skipTestIdentifiers: [String]
     ) async -> XcodeCoverageManifest? {
@@ -621,6 +638,10 @@ extension UploadResultBundleService {
             } else {
                 blobIds = [:]
             }
+            // The manifest lists the files coverage is tied to, so whoever reads the bundle's own
+            // report, the server included, leaves the files outside the coverage paths out too.
+            let matcher = CoveragePaths.Matcher(coveragePaths.patterns)
+            let scopedBlobIds = coveragePaths.isEmpty ? blobIds : blobIds.filter { matcher.contains($0.key) }
 
             // The run's coverage only describes the tests that ran. A selective-testing hit is a
             // test target skipped because nothing it depends on changed.
@@ -631,7 +652,7 @@ extension UploadResultBundleService {
             return XcodeCoverageManifest(
                 rootDirectories: rootSpellings,
                 partial: partial,
-                files: blobIds.map { XcodeCoverageSourceFile(path: $0.key, gitBlobId: $0.value) }
+                files: scopedBlobIds.map { XcodeCoverageSourceFile(path: $0.key, gitBlobId: $0.value) }
                     .sorted { $0.path < $1.path }
             )
         } catch {

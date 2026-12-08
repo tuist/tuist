@@ -641,8 +641,9 @@ A host with `publicAddress` in `rackLinuxFleet.hosts` (`spec.clusterNetwork`)
 is an ordinary Cilium node. ber1-store-a is one, so the `ber1-runners` Kura
 region runs on the cluster network and replicates pod to pod with each
 account's other regions. Every Cilium node tunnels to every other at its
-InternalIP (VXLAN on 8472/udp), probes their health on 4240/tcp, and the API
-server reaches its kubelet on 10250/tcp. So:
+InternalIP (VXLAN on 8472/udp, and WireGuard on 51871/udp where the env's
+Cilium encrypts), probes their health on 4240/tcp, and the API server reaches
+its kubelet on 10250/tcp. So:
 
 - **Its InternalIP is the site's WAN address**, 149.6.170.31 at alder, which
   the operator publishes as the node's address. There is no kubelet proxy and no
@@ -650,7 +651,7 @@ server reaches its kubelet on 10250/tcp. So:
   so the kubelet takes it as `--node-ip` and Cilium can bind its health
   responder to it. An nft rule (`tuist_cluster_health`) hands health probes,
   which the edge delivers to the host's machines address, to it.
-- **The edges forward those three ports** on the WAN address to the host's
+- **The edges forward those four ports** on the WAN address to the host's
   machines address, from the cluster's Cilium nodes only. The forwards are the
   edge's `tuist_cluster_forwards` table, in its node configuration. The node
   agent on each edge keeps the table's `nodes` set equal to the Linux nodes'
@@ -787,10 +788,14 @@ takes the Kura region with it.
 - **What it holds.** zot syncs an image of `repositories` from `upstream` on
   its first manifest request and answers only once all of it is local, with
   the upstream's manifest bytes, so the digest is ghcr.io's. Requests for an
-  image that is already being fetched share that one fetch, and the fetch
+  image by the same reference share that one fetch (a request by tag and one
+  by digest of the same image are two fetches, each staged whole), and the fetch
   carries on when a requester gives up. A `prewarm` container asks for each
   `prewarm` Xcode's image every `syncInterval`, one at a time, so a release's
-  images are fetched as soon as a deploy names them. zot's own periodic sync
+  images are fetched within a pass of a deploy naming them. It reads the list
+  from a ConfigMap of its own each pass, so a release changes neither zot's
+  config nor its pod and restarts nothing: until 2026-11-30 each release
+  recreated zot, which cut the hosts' pulls in flight over to ghcr.io. zot's own periodic sync
   cannot be used: it starts from the registry's repository listing, which
   ghcr.io refuses. The tags come from the same catalog values as the pools'
   images; the deploy passes `runnersFleet.runnerImageSemver` to this release
@@ -802,10 +807,20 @@ takes the Kura region with it.
   Xcode outside `prewarm` is synced on demand by digest, which zot stores
   untagged, so retention frees it at the next garbage collection: list every
   Xcode the rack keeps warm in `prewarm`.
-- **Eviction.** A retention policy keeps the `prewarm` tags and any tag pulled
-  within `keepPulledWithin`, and deletes the rest; garbage collection then
-  frees their blobs. A release's previous images go a day after the rack has
-  rolled off them.
+- **Bases.** A sync reuses only blobs the repository it syncs into already
+  holds (zot's `StatBlob` on that repository, never another's, even with
+  dedupe on), so the first runner image on a new Layer 1 base was fetched
+  whole: 98 minutes for bundle-26's 135 new GB in release 0.80.0, against 3
+  for 0.81.0 on the same base. The runner image workflows keep each profile's
+  base in `tuist-runner` under `base-<profile>` (`ghcr-mount-base.sh`), and the
+  prewarm asks for those tags after the runner images', so the cache holds a
+  base before a runner image on it is pushed. Retention keeps those tags.
+- **Eviction.** A retention policy matches each `prewarm` Xcode's tags of
+  every release by one pattern, keeps the one zot synced last (this
+  release's, once the prewarm has it) and any pulled within
+  `keepPulledWithin`, and deletes the rest, as it does every other tag not
+  pulled within that; garbage collection then frees their blobs. A release's
+  previous images go a day after the rack has rolled off them.
 - **How the minis use it.** Tart has no mirror configuration, only `--insecure`
   for plain HTTP, so tart-kubelet chooses the reference. Each host named in
   `routeHosts` (`["*"]` for all of them) gets, through the operator's
@@ -837,16 +852,23 @@ takes the Kura region with it.
   credential stays on the storage node; the minis keep pulling unauthenticated
   from the segment.
 
-Sizing, as of the 0.32.0 runner images: each is 55 to 62 GB compressed (263
-layers of up to 512 MiB). All nine catalog images are 537 GB, 404 GB of
-distinct blobs; a release shares about 57% of its blobs with the one before,
-so a release beside its predecessor is 578 GB. zot stages a whole image
-before writing it into storage, so a fetch also needs room for the largest
-image twice: at 64 GiB on ber1-store-a every fetch of a 58.8 GiB image ran
-out of space and was retried, about 200 GB/h over the WAN from 2026-10-16 to
-10-18 (#14320). ber1-store-a's 928 GB `/data` belongs to its Kura region, so
-production's cache is on larch-store-a, whose `/data` is 12.7 TB: 1 TiB,
-prewarming every Xcode the rack keeps warm. larch-store-a has 12.2 GiB of
+Sizing, as of the 0.70.0 stacked runner images: the rack runs 20 images (10
+Xcodes on macOS 26 and 27), 58 to 76 GB compressed each and 1,109 GB of
+distinct blobs. A runner release changes only the stacked overlay, about 50
+to 60 GB across all 20. zot (v2.1.22) stages every fetch whole in
+`<repo>/.sync/<uuid>`: it copies the blobs it already holds into the session,
+then copies the new ones into storage, and removes the session when the fetch
+ends, failed or not. So a fetch needs room for its whole image, even when it
+adds only an overlay. Nothing limits how many fetches run at once. A release
+makes the hosts ask for all its digests at once, so staging peaks at about
+the sum of the images (~1.4 TB). On 2026-11-27, 15 such sessions beside the
+stored images filled the 1 TiB volume. At 64 GiB on ber1-store-a every fetch
+of a 58.8 GiB image ran out of space and was retried, about 200 GB/h over the
+WAN from 2026-10-16 to 10-18 (#14320). ber1-store-a's 928 GB `/data` belongs
+to its Kura region, so production's cache is on larch-store-a, whose `/data`
+is 12.7 TB: 4 TiB, prewarming every image a rack pool runs, sized for the
+Xcode bundles beside the per-Xcode images (the arithmetic is beside `sizeGi`
+in `values-managed-production.yaml`). larch-store-a has 12.2 GiB of
 allocatable memory, most of it requested by Kura, so production caps zot at
 2 GiB (`resources`).
 
@@ -910,8 +932,8 @@ STORE_A=3a898800-6402-11f1-ab1d-b1bd5a0f6400
 
 ### Before the move
 
-1. **Merge the first pull request and paste the ACL** (remote). Paste
-   `infra/tailscale/acls.json` into the admin console's Access controls.
+1. **Merge the first pull request and apply the ACL** (remote). Approve the
+   Tailnet policy apply for its change to `infra/tailscale/acls.json`.
 
 2. **Copy the rack's 1Password items** (remote) from `tuist-k8s-staging` to
    `tuist-k8s-production`, byte for byte, with 1Password's own copy to another
@@ -1178,16 +1200,12 @@ them.
 `rackFleet.runners` renders the runner catalog a second time onto the rack:
 for each Xcode, a pool named `<release>-runner-pool-macos-<site>-<xcode>`
 (plus the shapes `rackFleet.runners.shapes` names) that selects the rack
-fleet, with the same image as the rented fleet's pool for that Xcode. The
-server learns them through `TUIST_RUNNERS_SITE_POOLS`. An account on the
-`runner_site` flag (`https://tuist.dev/ops/flags`) has its macOS profiles
-(`tuist-macos` and the rest) routed to the rack's pool for the profile's Xcode
-and shape, and to the rented fleet when the rack has none. While the rack is
-up, the account's jobs run only there: they queue for as long as the rack is
-busy, and no rented runner is minted for them, so none can pick one up. GitHub
-hands a queued job to any idle runner of the org that carries its labels, and
-a rack runner carries the same label as a rented one, so keeping rented
-runners from being minted is what keeps the jobs on the rack.
+fleet. The server learns them through `TUIST_RUNNERS_SITE_POOLS`. Every
+account's macOS profiles (`tuist-macos` and the rest) are routed to the rack's
+pool for the profile's Xcode and shape (`Tuist.Runners.Dispatch`). There is no
+other macOS runner fleet: a job queues for as long as the rack is busy or
+down, and a profile whose Xcode or shape the rack runs no pool for waits until
+it does.
 
 ### Several sites
 
@@ -1224,23 +1242,18 @@ guest slots together. Until then the site's minis get no runners.
   second site's runners on, with the queued jobs on the old names moved in the
   same deploy.
 
-Staging and canary rent no macOS runner hosts: their only macOS runners are
-the rack hosts production lends them (b01 and b02, "Lending a host to
-another env" below), and `runner_site` is on for every account there
-(`Tuist.FeatureFlags.runner_site_enabled?/1`). Their `runnersFleet.hostCount`
-is 0, so the chart renders no rented macOS pools and sets
-`TUIST_RUNNERS_RENTED_MACOS_FLEET=false`: dispatch sends every macOS profile
-to the rack's pool, and nothing spills over. A job waits while its env's host
-is down, cordoned or busy. Their Scaleway minis only run the xcresult
-processor (`macosFleet`).
+Staging's and canary's only macOS runners are the rack hosts production lends
+them (b01 and b02, "Lending a host to another env" below). A job waits while
+its env's host is down, cordoned or busy. Every env's Scaleway minis run only
+the xcresult processor (`macosFleet`) and, in production, the VM image
+builders (`buildersFleet`).
 
-A catalog shape can run a bigger guest on the rack than on the rented fleet
+A catalog shape can run a bigger guest than the shape itself
 (`rackFleet.runners.guestShapes`): in production the 6 vCPU / 14 GB shape runs
 8 vCPU / 24 GB guests and the 12 vCPU / 28 GB shape 16 vCPU / 48 GB, which the
 hosts' 16 CPU / 48 GB sizing fits two and one of. The pool keeps the shape's
 name, so a job is still recorded, billed and counted against the account's
-concurrency limit at the shape its profile names, and one that spills over to
-the rented fleet runs at that shape.
+concurrency limit at the shape its profile names.
 
 The rack's pools (one per Xcode and shape, plus the `ber1` smoke pool) share
 its guest slots through the runners-controller's compute allocator. When one of
@@ -1249,29 +1262,13 @@ the others give up idle warm runners straight away instead of after their
 scale-down cooldown (`infra/runners-controller/AGENTS.md`, "Cross-pool
 preemption").
 
-The rented fleet is the rack's backup while it is down (`Tuist.Runners.Sites`):
-
-- **No capacity:** no Node of the rack fleet is Ready, schedulable and large
-  enough for the pool's guest. Power, the uplink and a drain all show up this
-  way within the node-monitor grace period.
-- **Stalled:** a pool's oldest queued job has waited 10 minutes and nothing at
-  the rack held or took a claim in that time; 30 minutes while no eligible
-  Node holds the pool's golden image, so a cold pull is not an outage.
-
-While a pool is down, dispatch routes new jobs to the rented pool for the same
-Xcode and shape, and `SiteSpilloverWorker` moves its queued ones there every
-minute. A cluster the server cannot read leaves the rack up. An env that
-rents no macOS fleet (staging, canary) has no backup, so neither happens there.
-
-The flag also gives the account a node in the site's runner-cache region
-(`ber1-runners`, `larch-runners`), as `runner_site_cache` does. With the
-flag off for everyone, the rack's pools idle at their floors and nothing a
-customer runs lands on them.
+The `runner_site` flag (`https://tuist.dev/ops/flags`) gives the account a
+node in the site's runner-cache region (`ber1-runners`, which spans every
+site), as `runner_site_cache` does. It no longer decides where jobs run.
 
 The rack's pools autoscale against the rack's own guest slots: the
 runners-controller apportions a fleet's capacity among the autoscaling pools
-that share its `fleetSelector`, so the rack and the rented fleet are separate
-budgets. That is also why the `ber1` smoke pool autoscales from zero instead
+that share its `fleetSelector`. That is also why the `ber1` smoke pool autoscales from zero instead
 of holding a fixed count: the allocator counts only autoscaling pools, and a
 fixed count would hold slots it believes free.
 
@@ -1362,13 +1359,15 @@ first.
 2. In production's `rackFleet.hosts`, set the host's `lendTo` to the borrowing
    env and deploy.
 3. Watch it: `kubectl get rh` in production shows the lease's state (Offered,
-   Draining while production's jobs on the host finish, then Lent), and
+   Draining while production's jobs on the host finish and its server
+   archives the host's macOS sandboxes, then Lent), and
    `kubectl $S get rhl` in the borrowing env shows the borrower's (Accepted,
    then Active once its runtime is on the host, with the Node it registers as
    `<rackFleet.name>-<host>`).
 
 **Return it**: drop `lendTo` in production and deploy. The borrower drains its
-Node, so its running jobs finish, and releases the host; production then takes
+Node, so its running jobs finish, waits for its server to archive the host's
+macOS sandboxes, and releases the host; production then takes
 the runtime back and bootstraps its own (Returning, then Reclaimed). It also
 deletes the tailnet devices the host ran as; if its tailnet API cannot, a
 `TailnetCleanupFailed` event names them for the Tailscale admin console.
@@ -1416,7 +1415,7 @@ Until its item exists and its env runs the change, a host stays exactly as it
 is: production pushes nothing to it, and its old Node keeps running jobs. The
 borrower drains that Node (`tuist-tuist-rack-fleet-<host>`) only once it has
 reached the host with its own key, which needs the staging and canary grants in
-`infra/tailscale/acls.json` pasted, then takes the host over and deletes it.
+`infra/tailscale/acls.json` applied, then takes the host over and deletes it.
 Each env's rack jobs wait out that drain and the push, a few minutes.
 
 Afterwards, in a later change: drop canary's `joiningNodes`, staging's leftover

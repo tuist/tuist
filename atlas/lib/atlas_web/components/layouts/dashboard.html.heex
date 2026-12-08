@@ -10,7 +10,7 @@
     current_path={@current_path}
     mobile_navigation?
   />
-  <.line_divider />
+  <.content_divider />
   <section class="layout__main">
     <.sidebar id="dashboard-sidebar">
       <label
@@ -112,6 +112,12 @@
           default_open={String.starts_with?(@current_path, "/commercial/gtm")}
         >
           <.sidebar_item
+            label={gettext("Acquisition")}
+            icon="filter"
+            navigate={~p"/commercial/gtm/acquisition"}
+            selected={String.starts_with?(@current_path, "/commercial/gtm/acquisition")}
+          />
+          <.sidebar_item
             label={gettext("Content")}
             icon="file_text"
             navigate={~p"/commercial/gtm/content"}
@@ -127,7 +133,23 @@
             label={gettext("Social")}
             icon="message_circle"
             navigate={~p"/commercial/gtm/social"}
-            selected={String.starts_with?(@current_path, "/commercial/gtm/social")}
+            selected={
+              String.starts_with?(@current_path, "/commercial/gtm/social") and
+                not String.starts_with?(@current_path, "/commercial/gtm/social/performance") and
+                not String.starts_with?(@current_path, "/commercial/gtm/social/publishing")
+            }
+          />
+          <.sidebar_item
+            label={gettext("Publishing")}
+            icon="calendar_week"
+            navigate={~p"/commercial/gtm/social/publishing"}
+            selected={String.starts_with?(@current_path, "/commercial/gtm/social/publishing")}
+          />
+          <.sidebar_item
+            label={gettext("Post performance")}
+            icon="chart_column"
+            navigate={~p"/commercial/gtm/social/performance"}
+            selected={String.starts_with?(@current_path, "/commercial/gtm/social/performance")}
           />
         </.sidebar_group>
         <.sidebar_item

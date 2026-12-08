@@ -516,19 +516,27 @@ defmodule Tuist.Kura.Rollouts do
     end
   end
 
-  defp supersede(%Rollout{status: status} = rollout, tag) when status in [:running, :paused] do
-    rollout
-    |> Rollout.update_changeset(%{status: :superseded})
-    |> Repo.update!()
+  # `active` was read without the row lock, so an operator verb can have
+  # ended it since: re-read it under the lock the verbs take, and leave a
+  # rollout an operator aborted with the status its record and Slack carry.
+  # The new rollout is created either way, as it would be for no active one.
+  defp supersede(%Rollout{id: id}, tag) do
+    with_locked_rollout(id, fn
+      %Rollout{status: status} = rollout when status in [:running, :paused] ->
+        rollout
+        |> Rollout.update_changeset(%{status: :superseded})
+        |> Repo.update!()
 
-    cancel_open_rollout_deployments(rollout, "superseded by rollout of #{tag}")
+        cancel_open_rollout_deployments(rollout, "superseded by rollout of #{tag}")
 
-    record_event(rollout, "superseded", "system", nil, %{superseded_by: tag})
-    Notifier.notify(:superseded, rollout, %{superseded_by: tag})
-    :ok
+        record_event(rollout, "superseded", "system", nil, %{superseded_by: tag})
+        Notifier.notify(:superseded, rollout, %{superseded_by: tag})
+        :ok
+
+      %Rollout{} ->
+        :ok
+    end)
   end
-
-  defp supersede(%Rollout{}, _tag), do: :ok
 
   defp create_rollout(tag, previous) do
     mode = initial_mode(tag)
@@ -1621,10 +1629,17 @@ defmodule Tuist.Kura.Rollouts do
   infrastructure reason would stay a dead end until an unrelated Kura
   release re-triggered scheduling.
   """
-  def resume(%Rollout{} = rollout, actor, reason) when is_binary(actor) do
+  def resume(%Rollout{} = rollout, actor, reason, opts \\ []) when is_binary(actor) do
     reset_tick_health_cache()
+    expected_paused_at = Keyword.get(opts, :expected_paused_at)
 
     with_locked_rollout(rollout.id, fn
+      # A caller that read the pause (Atlas) names it, so a resume decided
+      # for one pause never lifts a later one.
+      %Rollout{status: :paused, paused_at: paused_at}
+      when not is_nil(expected_paused_at) and paused_at != expected_paused_at ->
+        {:error, :stale_revision}
+
       %Rollout{status: :paused} = rollout ->
         reattempt_non_converged(rollout)
 

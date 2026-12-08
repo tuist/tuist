@@ -46,4 +46,17 @@ defmodule TuistWeb.SandboxAllocationsControllerTest do
       assert conn |> post("/api/internal/sandboxes/allocation", Map.put(payload, field, 123)) |> response(400)
     end
   end
+
+  test "only the controller service account reads a node's encryption drain", %{conn: conn} do
+    path = "/api/internal/sandboxes/nodes/drain-node/encryption-drain"
+    stub(K8sClient, :create_controller_token_review, fn "other" -> {:ok, %{namespace: "tuist", name: "other"}} end)
+    assert conn |> put_req_header("authorization", "Bearer other") |> get(path) |> response(401)
+
+    stub(K8sClient, :create_controller_token_review, fn "controller" ->
+      {:ok, %{namespace: "tuist", name: "tuist-runners-controller"}}
+    end)
+
+    assert %{"node" => "drain-node", "empty" => false, "blocking" => ["node not connected"]} =
+             conn |> put_req_header("authorization", "Bearer controller") |> get(path) |> json_response(200)
+  end
 end

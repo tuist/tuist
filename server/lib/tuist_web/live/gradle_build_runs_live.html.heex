@@ -33,40 +33,39 @@
           }
           secondary_text={dgettext("dashboard_gradle", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="failure-category"
             label={dgettext("dashboard_builds", "Failure category")}
             patch={TuistWeb.GradleBuildRunsLive.column_patch_sort(assigns, "failure-category")}
-            data-selected={@build_runs_sort_by == "failure-category"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@build_runs_sort_by == "failure-category"}
+          />
+          <.menu_item
             value="duration"
             label={dgettext("dashboard_gradle", "Duration")}
             patch={TuistWeb.GradleBuildRunsLive.column_patch_sort(assigns, "duration")}
-            data-selected={@build_runs_sort_by == "duration"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@build_runs_sort_by == "duration"}
+          />
+          <.menu_item
             value="ran-at"
             label={dgettext("dashboard_gradle", "Ran at")}
             patch={TuistWeb.GradleBuildRunsLive.column_patch_sort(assigns, "ran-at")}
-            data-selected={@build_runs_sort_by == "ran-at"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@build_runs_sort_by == "ran-at"}
+          />
         </.dropdown>
         <.filter_dropdown
           id="gradle-filter-dropdown"
           label={dgettext("dashboard_gradle", "Filter")}
+          all_used_label={dgettext("dashboard_gradle", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_gradle", "Clear filters")}
+        />
       </div>
       <div :if={not Enum.empty?(@build_runs)} data-part="build-runs-table">
         <.table

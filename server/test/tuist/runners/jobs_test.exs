@@ -1,5 +1,6 @@
 defmodule Tuist.Runners.JobsTest do
   use TuistTestSupport.Cases.DataCase, async: true
+  use Mimic
 
   import Ecto.Query
   import TuistTestSupport.Fixtures.AccountsFixtures
@@ -1937,6 +1938,51 @@ defmodule Tuist.Runners.JobsTest do
       assert candidate.requested_dispatch_label == "tuist-linux"
 
       assert {:ok, ^candidate} = Jobs.pick_queued("fleet-pg-reads", [])
+    end
+
+    test "a line's pool takes candidate profile jobs but not jobs pinned to the candidate pool" do
+      account = account_fixture()
+      now = DateTime.utc_now()
+
+      stub(Tuist.Environment, :runners_site_pools, fn ->
+        %{
+          "pool-line" => %{site: "ber1", platform: :macos},
+          "pool-line-candidate" => %{site: "ber1", platform: :macos}
+        }
+      end)
+
+      for {workflow_job_id, fleet_name, label, age} <- [
+            {9629, "pool-line-candidate", "shape-macos-ber1-line-candidate", 180},
+            {9630, "pool-line-candidate", "tuist-macos", 120},
+            {9631, "pool-line", "shape-macos-ber1-line", 60}
+          ] do
+        :ok =
+          WorkflowJobs.upsert_queued(%{
+            workflow_job_id: workflow_job_id,
+            account_id: account.id,
+            fleet_name: fleet_name,
+            platform: "macos",
+            vcpus: 8,
+            memory_gb: 24,
+            repository: "acme/app",
+            workflow_run_id: workflow_job_id * 10,
+            workflow_name: "CI",
+            run_attempt: 1,
+            job_name: "build",
+            head_branch: "main",
+            head_sha: "deadbeef",
+            requested_dispatch_label: label,
+            enqueued_at: DateTime.add(now, -age, :second)
+          })
+      end
+
+      assert {:ok, [%{workflow_job_id: 9630, fleet_name: "pool-line-candidate"}, %{workflow_job_id: 9631}]} =
+               Jobs.pick_queued_top_k("pool-line", [], [], [], 20)
+
+      assert {:ok, %{workflow_job_id: 9630}} = Jobs.pick_queued("pool-line")
+
+      assert {:ok, [%{workflow_job_id: 9629}, %{workflow_job_id: 9630}]} =
+               Jobs.pick_queued_top_k("pool-line-candidate", [], [], [], 20)
     end
 
     test "queued counts come from the Postgres lifecycle table" do

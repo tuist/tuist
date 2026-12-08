@@ -94,8 +94,9 @@ defmodule Tuist.Tests.Selections.Query do
   @doc """
   A page of the files that changed between the run's baseline and its
   checkout, those that selected the most tests first, each with whether it is
-  a tracked file. Empty when the run had no baseline, ran from a dirty
-  checkout (whose diff isn't stored) or its diff expired. Options: `search`
+  a tracked file and the pattern that tracks it, and whether it was an
+  uncommitted change of a dirty checkout. Empty when the run had no baseline
+  or its diff expired. Options: `search`
   (part of the path), `page` and `page_size`.
   """
   def changed_files(project, test_run, opts) do
@@ -177,7 +178,9 @@ defmodule Tuist.Tests.Selections.Query do
       path: file.path,
       status: file.status,
       tracked: file.tracked,
-      selected_tests_count: file.selected_tests_count
+      matched_pattern: file.matched_pattern,
+      selected_tests_count: file.selected_tests_count,
+      uncommitted: Map.get(file, :dirty) == true
     }
   end
 

@@ -1,7 +1,7 @@
 ---
 title: Privacy policy
 description: This privacy policy governs your use of the application located at https://tuist.dev and any related services provided by Tuist.
-last_updated: 2026-11-19
+last_updated: 2026-12-04
 ---
 
 Your privacy is important to us. It is Tuist’s policy to respect your privacy and comply with any applicable law and regulation regarding any personal information we may collect about you, including across our application, [https://tuist.dev](https://tuist.dev), and other sites we own and operate.
@@ -24,6 +24,28 @@ Our servers may log standard data provided by your web browser, such as IP addre
 ### Device Data
 
 We may collect information about your device, including device type and operating system. This information depends on the individual settings of your device.
+
+### Website Analytics
+
+This section applies to the public pages of tuist.dev (our marketing pages, blog and documentation). It does not apply to the signed-in Tuist dashboard.
+
+To understand how our website is used, we count page views without cookies, local storage or any identifier stored on your device. After a page loads, your browser sends us the page address and the address of the page that linked to it, including any campaign parameters (such as `utm_source`) in the link.
+
+To tell whether views on the same day come from the same browser, we combine a random value that changes every day with the website's domain, your IP address and your browser's user agent, and turn them into a one-way hash. We store the hash with the page address, the domain of the linking site (not its full address), the campaign parameters and the time of the view. We never store your IP address or user agent; we read them only to compute the hash, to limit how many views one address can send, and to leave out traffic from browsers that identify themselves as crawlers or automated tools. The random value is deleted shortly after each day ends (UTC), after which nobody, including us, can link a hash to an IP address, and the same browser gets a different hash the next day. This means we cannot follow a visitor from one day to the next or across other websites.
+
+We use this data only for aggregate statistics, such as how many visitors a page had each day, where visits came from, which page a visit started on and which pages visitors moved between within a day. Our reports show groups, never an individual visitor's pages. We process it on the basis of our legitimate interest in understanding and improving our website. It is kept for up to two years.
+
+We also count sign-ups and clicks on links to book a call with us by the page of our website that led to them. When you open our sign-up page from one of our pages, the address of that page is added to the sign-up link, like campaign parameters, so the sign-up can be counted by it; it is not stored with your account. These counts hold only the website, the page and the week: no time, hash, IP address, user agent or account identifier, so they cannot be linked to a visitor's page views or to an account.
+
+You can object to this processing at any time by emailing [contact@tuist.dev](mailto:contact@tuist.dev). Browser extensions that block analytics requests also prevent your browser from sending page views to us.
+
+### Signup Attribution and Advertising Measurement
+
+When you sign up through a campaign link or a referring website, we associate the campaign parameters or referring website's host with your account. We carry campaign parameters through links and sign-in redirects without tracking cookies or local storage. Links from our website to our call-booking page and to struo.run carry the same campaign parameters or, without them, our domain and the address of the page the link is on; our booking provider, Cal.com, keeps them with the call you book. We keep this signup attribution for as long as your user account exists and delete it when you delete your user account.
+
+We use our internal Atlas system to compare aggregate reports about our own advertisements, including impressions, clicks, spend and currency, with attributed signups and billing records. For accounts linked to an attributed signup, Atlas reads Stripe invoice history and retains the Stripe customer and first paid invoice identifiers, payment date, history freshness and whether an invoice was settled outside Stripe. We use these records to distinguish new paying accounts from existing customers and measure acquisition costs. Atlas removes its payment-history copy after the next successful scheduled refresh finds no remaining attributed account owner, including after deletion of the linked account. Advertising reports contain no visitor identifiers and remain until we delete them.
+
+We process this data on the basis of our legitimate interest in measuring advertising effectiveness. We do not send signup, account or payment data to advertising platforms for this measurement. Anonymous campaign landing events contain no account identifier; we cannot match them to an individual signup or platform click. Our account-linked signup and billing analysis is separate from the aggregate website analytics described above.
 
 ### Personal Information
 

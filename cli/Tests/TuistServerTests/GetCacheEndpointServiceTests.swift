@@ -8,8 +8,10 @@ import TuistEnvironment
     import Synchronization
 #endif
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct GetCacheEndpointServiceTests {
     #if canImport(Network)
         @Test(arguments: [200, 302, 307])

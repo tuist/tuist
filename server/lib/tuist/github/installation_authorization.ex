@@ -9,6 +9,27 @@ defmodule Tuist.GitHub.InstallationAuthorization do
   alias Tuist.Environment
 
   def verify(code, installation_id, redirect_uri) do
+    case exchange(code, redirect_uri) do
+      {:ok, token} -> verify_installation(token, installation_id, 1)
+      :error -> {:error, :invalid_github_installation}
+    end
+  end
+
+  @doc """
+  The github.com user who authorized `code`: `{:ok, %{id: id, login: login}}`.
+  The user token proves who they are once and is then dropped.
+  """
+  def identify(code, redirect_uri) do
+    with {:ok, token} <- exchange(code, redirect_uri),
+         {:ok, %{status: 200, body: %{"id" => id, "login" => login}}} when is_integer(id) and is_binary(login) <-
+           user_request(token, "/user") do
+      {:ok, %{id: to_string(id), login: login}}
+    else
+      _ -> {:error, :invalid_github_authorization}
+    end
+  end
+
+  defp exchange(code, redirect_uri) do
     with client_id when is_binary(client_id) <- Environment.github_app_client_id(),
          client_secret when is_binary(client_secret) <- Environment.github_app_client_secret(),
          {:ok, %{status: 200, body: %{"access_token" => token}}} when is_binary(token) <-
@@ -21,9 +42,9 @@ defmodule Tuist.GitHub.InstallationAuthorization do
              retry: false,
              receive_timeout: 5000
            ) do
-      verify_installation(token, installation_id, 1)
+      {:ok, token}
     else
-      _ -> {:error, :invalid_github_installation}
+      _ -> :error
     end
   end
 

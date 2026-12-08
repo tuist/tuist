@@ -13,6 +13,8 @@ defmodule TuistWeb.API.AuthController do
   alias TuistWeb.API.Schemas.AuthenticationTokens
   alias TuistWeb.RemoteIp
 
+  require Logger
+
   plug(TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
     render_error: TuistWeb.RenderAPIErrorPlug
@@ -383,7 +385,18 @@ defmodule TuistWeb.API.AuthController do
   end
 
   defp authenticate_with_password(conn, email, password) do
-    case Accounts.get_user_by_email_and_password(email, password) do
+    result = Accounts.get_user_by_email_and_password(email, password)
+
+    # Same record as the browser sign-in, so a username spray split across
+    # the CLI and the web form is counted together per client_address.
+    Logger.info("authentication attempt",
+      auth_outcome: password_outcome(result),
+      auth_principal: Tuist.ThreatIndicators.principal(email),
+      # This pipeline has no observability context, so attach the source here.
+      client_address: conn |> RemoteIp.get() |> Tuist.ThreatIndicators.client_address()
+    )
+
+    case result do
       {:error, :not_confirmed} ->
         conn
         |> put_status(:unauthorized)
@@ -398,6 +411,10 @@ defmodule TuistWeb.API.AuthController do
         issue_user_tokens(conn, user)
     end
   end
+
+  defp password_outcome({:ok, _user}), do: "success"
+  defp password_outcome({:error, :not_confirmed}), do: "unconfirmed"
+  defp password_outcome({:error, _reason}), do: "invalid_credentials"
 
   defp issue_user_tokens(conn, user) do
     # Direct credential endpoints cannot silently skip an enrolled factor.
@@ -416,6 +433,13 @@ defmodule TuistWeb.API.AuthController do
         conn
         |> put_status(:unauthorized)
         |> json(%{message: "Your organization requires single sign-on. Sign in through your identity provider instead."})
+
+      # A password exchange proves no second factor, so it can't satisfy an
+      # organization that requires one.
+      Accounts.mfa_requirement(user, nil) != :ok ->
+        conn
+        |> put_status(:unauthorized)
+        |> json(%{message: "Your organization requires two-factor authentication. Use browser sign-in."})
 
       true ->
         claims =

@@ -66,7 +66,7 @@ defmodule LuftServer.NotificationsTest do
     thread = thread(ctx.session, "running")
     Repo.update!(Ecto.Changeset.change(thread, title: thread.goal))
     {document, _} = LiveActivities.content(ctx.actor)
-    assert [%{"headline" => "Your thread"}] = document["threads"]
+    assert [%{"headline" => "Untitled thread"}] = document["threads"]
   end
 
   test "shows just-finished rows once and excludes snoozed work", ctx do
@@ -76,7 +76,10 @@ defmodule LuftServer.NotificationsTest do
     Repo.update!(Ecto.Changeset.change(snoozed, snoozed_until_needed: true))
     {document, ids} = LiveActivities.content(ctx.actor, [finished.id, snoozed.id])
     assert ids == [working.id]
-    assert [%{"phase" => "done"}, %{"phase" => "thinking"}] = document["threads"]
+    assert [%{"phase" => "done"} = done, %{"phase" => "thinking"}] = document["threads"]
+    # A reply without tool calls has no step count to show.
+    assert done["detail"] == "Replied" and done["progress"] == nil
+    assert document["summary"]["headline"] == "1 thread working"
     assert {%{"threads" => [_]}, [_]} = LiveActivities.content(ctx.actor, ids)
   end
 

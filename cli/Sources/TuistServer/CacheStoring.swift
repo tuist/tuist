@@ -51,19 +51,29 @@
     public struct CacheStorableItemMetadata: Hashable, Equatable, Codable {
         public var binaryCacheFingerprints: [String: String]
         public var requiresSDKSlices: Bool
+        /// The architectures a consumer builds for an SDK, keyed like `binaryCacheFingerprints`, when its
+        /// build settings provably build fewer than the SDK's standard set. Absent means the standard set.
+        public var binaryCacheArchitectures: [String: [String]]
 
-        public init(binaryCacheFingerprints: [String: String] = [:], requiresSDKSlices: Bool = false) {
+        public init(
+            binaryCacheFingerprints: [String: String] = [:],
+            requiresSDKSlices: Bool = false,
+            binaryCacheArchitectures: [String: [String]] = [:]
+        ) {
             self.binaryCacheFingerprints = binaryCacheFingerprints
             self.requiresSDKSlices = requiresSDKSlices
+            self.binaryCacheArchitectures = binaryCacheArchitectures
         }
 
-        private enum CodingKeys: String, CodingKey { case binaryCacheFingerprints, requiresSDKSlices }
+        private enum CodingKeys: String, CodingKey { case binaryCacheFingerprints, requiresSDKSlices, binaryCacheArchitectures }
 
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             binaryCacheFingerprints = try container
                 .decodeIfPresent([String: String].self, forKey: .binaryCacheFingerprints) ?? [:]
             requiresSDKSlices = try container.decodeIfPresent(Bool.self, forKey: .requiresSDKSlices) ?? false
+            binaryCacheArchitectures = try container
+                .decodeIfPresent([String: [String]].self, forKey: .binaryCacheArchitectures) ?? [:]
         }
     }
 
@@ -107,6 +117,13 @@
             cacheCategory: RemoteCacheCategory,
             preserving resolvedHashes: Set<String>
         ) async throws -> [CacheItem: AbsolutePath]
+        /// Which of `items` the storage has, without downloading remote ones: a local hit maps to its path, like
+        /// `fetch`, and a remote hit to `nil`. For callers such as cache warming that only need to know what to build.
+        func lookup(
+            _ items: Set<CacheStorableItem>,
+            cacheCategory: RemoteCacheCategory,
+            preserving resolvedHashes: Set<String>
+        ) async throws -> [CacheItem: AbsolutePath?]
         /// A remote storage attempts every item and then throws `CacheUploadError` if any of them failed to upload.
         func store(
             _ items: [CacheStorableItem: [AbsolutePath]],
@@ -134,6 +151,15 @@
             preserving _: Set<String>
         ) async throws -> [CacheItem: AbsolutePath] {
             try await fetch(items, cacheCategory: cacheCategory)
+        }
+
+        /// A storage that cannot tell what its remote has without downloading it fetches.
+        public func lookup(
+            _ items: Set<CacheStorableItem>,
+            cacheCategory: RemoteCacheCategory,
+            preserving resolvedHashes: Set<String>
+        ) async throws -> [CacheItem: AbsolutePath?] {
+            try await fetch(items, cacheCategory: cacheCategory, preserving: resolvedHashes).mapValues { $0 }
         }
 
         public func fetch(

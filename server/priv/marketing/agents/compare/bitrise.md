@@ -6,7 +6,7 @@ Choose Tuist when you want separately adoptable, toolchain-aware caching and ins
 
 Bitrise's [Build Cache](https://bitrise.io/platform/build-cache) supports Gradle, Bazel, Xcode, and React Native build outputs. It explicitly supports other CI providers and local development, with local usage subject to plan terms. The currently cited page lists local invocations under Enterprise+; verify the applicable plan rather than assuming local use is included everywhere. Its page also describes cache analytics and AI-assisted invocation comparisons. It would be wrong to say Bitrise caching requires Bitrise CI or only accelerates CI.
 
-The Build Cache page also documents Bazel remote execution, which executes actions on remote workers rather than merely reusing cached outputs. Tuist's cache and its Linux remote execution are also distinct choices; for enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist) to enable it), execution is turned on with `tuist bazel setup --remote-execution`.
+The Build Cache page also documents Bazel remote execution, which executes actions on remote workers rather than merely reusing cached outputs. Tuist's cache and its Linux remote execution are also distinct choices; for enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-compare-bitrise) to enable it), execution is turned on with `tuist bazel setup --remote-execution`.
 
 Bitrise also publishes [build and test Insights](https://bitrise.io/platform/bitrise-insights) and an [MCP integration](https://docs.bitrise.io/en/bitrise-platform/ai/bitrise-mcp). Agent access and insights are not unique to Tuist. Compare the actual data, integration requirements, and workflows rather than whether a product advertises AI.
 
@@ -18,14 +18,14 @@ Bitrise also publishes [build and test Insights](https://bitrise.io/platform/bit
 | Reuse outputs locally and in agent environments | Tuist uses toolchain keys and regional endpoints for compatible clients. Configure trusted cache producers and readers. | Bitrise documents local usage with plan-specific limits. Verify which clients, invocations, and charges are included for the required workflow. |
 | Investigate build-system work | Tuist exposes Xcode steps and cache tasks, Gradle tasks and transforms, and Bazel invocation and profile data through [Build Insights](/en/docs-markdown/guides/features/build-insights). | Bitrise documents build and cache analytics. Compare the exact records needed to explain your bottleneck, including local versus CI coverage. |
 | Investigate with agents | Tuist [MCP tools](/en/docs-markdown/guides/features/agentic-coding/mcp) expose authorized build records, test attempts, and documented integration workflows. | Bitrise also offers MCP. Test whether each integration exposes the data and actions your agent needs; an MCP endpoint alone is not a depth comparison. |
-| Reduce test work | Tuist supports sharding for Xcode, Gradle, and Elixir, plus test-target selective testing for generated Xcode projects. | Evaluate current Bitrise test-acceleration capabilities for the same toolchain and test scope; similar names do not imply equivalent selection behavior. |
+| Reduce test work | Tuist supports sharding for Xcode, Gradle, and Elixir, plus test-target selective testing for generated Xcode projects and account-enabled early-access [Gradle coverage selection](/en/docs-markdown/guides/features/selective-testing/gradle). | Evaluate current Bitrise test-acceleration capabilities for the same toolchain and test scope; similar names do not imply equivalent selection behavior. |
 | Inspect and contribute to the implementation | Tuist publishes [source](https://github.com/tuist/tuist), [issues](https://github.com/tuist/tuist/issues), and [pull requests](https://github.com/tuist/tuist/pulls). | Distinguish public workflow steps or SDKs from the core service. Check which components can actually be inspected or contributed to and under what terms. |
 
 ## Choose Tuist when
 
 Your priority is an inspectable development-infrastructure layer that follows work across machines, with toolchain-native integrations rather than a required CI-platform migration. You want agents to investigate recorded build operations and test attempts and propose changes with evidence. You may also need Elixir build and test insights alongside Xcode, Gradle, or Bazel projects.
 
-Begin with the [problem guide](/marketing-markdown/solutions/slow-builds) matching the bottleneck and adopt one capability. You do not need generated Xcode projects for most server features; the module cache and selective testing specifically require them.
+Begin with the [problem guide](/marketing-markdown/solutions/slow-builds) matching the bottleneck and adopt one capability. You do not need generated Xcode projects for most server features; the module cache and Xcode selective testing specifically require them.
 
 ## First experiment
 

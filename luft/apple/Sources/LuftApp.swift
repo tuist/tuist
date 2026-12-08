@@ -10,42 +10,69 @@ struct LuftApp: App {
         @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     #endif
 
-    /// One client for the window and, on the Mac, Settings, which registers runners.
+    /// Account and update state shared by workspace windows and the Mac's Settings window.
     @State private var client = AppClient.shared
+    @State private var updater = PreviewUpdater(client: AppClient.shared)
 
     var body: some Scene {
         WindowGroup(id: WorkspaceCommands.window) {
             #if targetEnvironment(simulator)
-                if ProcessInfo.processInfo.arguments.contains("-LuftToolPreview") {
+                if ModuleBuilderPreview.requested {
+                    ModuleBuilderPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") {
+                    NavigationStack { HomeView(client: client, preview: homePreviewState) }
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftComposerPreview") {
+                    ComposerPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftShipPreview") {
+                    ShipScreenPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftWorkspaceRecoveryPreview") {
+                    WorkspaceRecoveryPreview()
+                } else if WorkspacePreview.requested {
+                    WorkspacePreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftToolPreview") {
                     ToolPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftCardPreview") ||
-                    ProcessInfo.processInfo.arguments.contains("-LuftDecisionPreview") {
+                    ProcessInfo.processInfo.arguments.contains("-LuftDecisionPreview")
+                {
                     CardPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftSandboxPreview") {
                     SandboxReadyPreview()
                 } else {
-                    AppWorkspace(client: client)
+                    AppWorkspace(client: client, updater: updater)
                 }
             #elseif os(macOS)
-                if ProcessInfo.processInfo.arguments.contains("-LuftCardPreview") ||
-                    ProcessInfo.processInfo.arguments.contains("-LuftDecisionPreview") {
+                if ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") {
+                    NavigationStack { HomeView(client: client, preview: homePreviewState) }
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftShipPreview") {
+                    ShipScreenPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftWorkspaceRecoveryPreview") {
+                    WorkspaceRecoveryPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftCardPreview") ||
+                    ProcessInfo.processInfo.arguments.contains("-LuftDecisionPreview")
+                {
                     CardPreview()
                 } else {
-                    AppWorkspace(client: client)
+                    AppWorkspace(client: client, updater: updater)
                 }
             #else
-                AppWorkspace(client: client)
+                AppWorkspace(client: client, updater: updater)
             #endif
         }
         .commands { WorkspaceCommands() }
         #if os(macOS)
-        .defaultSize(width: 960, height: 640)
+            .defaultSize(width: 960, height: 640)
         #endif
         #if os(macOS)
-            // Luft ▸ Settings… (⌘,): runs threads on this Mac.
-            Settings { SettingsView(client: client) }
-                // The window follows the pane: short until the runner is installed.
-                .windowResizability(.contentSize)
+            // Luft ▸ Settings… (⌘,): app, account and organization preferences.
+            Settings { SettingsView(client: client, updater: updater) }
+                .defaultSize(width: 800, height: 600)
+                .windowResizability(.contentMinSize)
         #endif
+    }
+
+    private var homePreviewState: String {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-LuftHomeState"), args.indices.contains(index + 1) else { return "ready" }
+        return args[index + 1]
     }
 }

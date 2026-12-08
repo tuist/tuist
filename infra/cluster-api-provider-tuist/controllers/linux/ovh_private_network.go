@@ -451,7 +451,10 @@ while read -r destination gateway; do
  if ping -n -c 1 -W 2 %[8]s-I '%[2]s' "$gateway" >/dev/null 2>&1; then
   ip -4 route replace "$destination/32" via "$gateway" dev "$iface" onlink src '%[4]s' metric 50 proto 242
  else
-  ip -4 route del "$destination/32" metric 50 proto 242 2>/dev/null || true
+  # Keep a route this host already has: one lost ping would otherwise leave
+  # only the unreachable guard and black-hole the peer until the next run,
+  # and a peer that is really down loses its traffic either way. A peer
+  # with no route yet still waits for its first reply.
   failed=1
  fi
 done < /etc/tuist/private-network-peers

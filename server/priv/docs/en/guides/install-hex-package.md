@@ -13,7 +13,7 @@ The package requires Elixir 1.18 or later. It does not need the Tuist command-li
 
 ## 1. Create the project {#create-the-project}
 
-Create a project in the Tuist dashboard and choose **Mix (Elixir)** as its build system. Its handle, `account/project`, is what connects your Mix project to it.
+Create or reuse the project through MCP: `list_accounts` selects an authorized account, `create_organization` creates a team account when needed, and `create_project` with `account_handle`, `project_handle` and `build_system: "mix"` creates the project. Check `list_projects` before creating it and confirm the result with `get_project`. Follow <.localized_link href="/guides/get-started#account-and-project">account and project setup</.localized_link> for MCP authentication and permissions. No Tuist CLI is needed. The dashboard is an alternative. The handle, `account/project`, connects your Mix project to it.
 
 ## 2. Add the package {#add-the-package}
 
@@ -36,6 +36,8 @@ Each teammate runs the following to get access to the Tuist features on their ma
 ```bash
 mix tuist.login
 ```
+
+If an authorized `TUIST_TOKEN` or a supported OpenID Connect identity is already supplied, no login command is needed: compile and test authenticate automatically. A Tuist MCP connection does not supply credentials to local Mix tasks.
 
 It prints a short sign-in code, opens a browser where you enter it, and waits for you to authorize. To log in without a browser, pass your credentials:
 

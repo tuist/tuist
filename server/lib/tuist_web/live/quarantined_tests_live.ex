@@ -48,6 +48,7 @@ defmodule TuistWeb.QuarantinedTestsLive do
         id: "module_name",
         field: "module_name",
         display_name: module_label(project),
+        placeholder: module_placeholder(project),
         type: :text,
         operator: :=~,
         value: ""
@@ -56,6 +57,7 @@ defmodule TuistWeb.QuarantinedTestsLive do
         id: "suite_name",
         field: "suite_name",
         display_name: suite_label(project),
+        placeholder: suite_placeholder(project),
         type: :text,
         operator: :=~,
         value: ""
@@ -64,6 +66,7 @@ defmodule TuistWeb.QuarantinedTestsLive do
         id: "state",
         field: "state",
         display_name: dgettext("dashboard_tests", "Mode"),
+        searchable: false,
         type: :option,
         options: ["muted", "skipped"],
         options_display_names: %{
@@ -284,7 +287,11 @@ defmodule TuistWeb.QuarantinedTestsLive do
   defp analytics_trend_label("last-7-days"), do: dgettext("dashboard_tests", "since last week")
   defp analytics_trend_label("last-12-months"), do: dgettext("dashboard_tests", "since last year")
   defp analytics_trend_label("custom"), do: dgettext("dashboard_tests", "since last period")
-  defp analytics_trend_label(_), do: dgettext("dashboard_tests", "since last month")
+
+  defp analytics_trend_label(preset) when preset in [nil, "last-30-days"],
+    do: dgettext("dashboard_tests", "since last month")
+
+  defp analytics_trend_label(_), do: dgettext("dashboard_tests", "since last period")
 
   defp selected_count(%{count: count}, "quarantined"), do: count
   defp selected_count(%{muted_count: count}, "muted"), do: count

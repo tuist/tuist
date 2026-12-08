@@ -12,35 +12,7 @@ kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-gateway
 data:
-  default.conf: |
-    upstream storage {
-      server {{ .Release.Name }}-s3:9000;
-      keepalive 32;
-    }
-    server {
-      listen 8080;
-      # Neither access nor error logs may leak presigned query credentials.
-      access_log off;
-      error_log /dev/null;
-      client_max_body_size 0;
-      client_body_timeout 120s;
-      location = /ready { return 200; }
-      # Only the listed buckets. No console, admin, metrics or peer APIs.
-      location ~ ^/({{ join "|" .Values.gateway.buckets }})(?:/|$) {
-        proxy_http_version 1.1;
-        proxy_set_header Host $http_host;
-        proxy_set_header Connection "";
-        proxy_request_buffering off;
-        proxy_buffering off;
-        proxy_connect_timeout 5s;
-        proxy_read_timeout 120s;
-        proxy_send_timeout 120s;
-        proxy_next_upstream off;
-        # No URI rewrite: preserve the signed path, query and Host.
-        proxy_pass http://storage;
-      }
-      location / { return 404; }
-    }
+  {{- include "rustfs.gatewayConfig" . | nindent 2 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -57,6 +29,9 @@ spec:
       labels:
         app: {{ .Release.Name }}
         component: gateway
+      annotations:
+        # nginx reads its config only at start, so a config change rolls the pods.
+        checksum/config: {{ include "rustfs.gatewayConfig" . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       nodeSelector:
@@ -66,13 +41,17 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       affinity:
+        # Preferred, not required: each site has one node the gateway may run
+        # on, and a rolling update starts the new pod beside the old one.
         podAntiAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - labelSelector:
-                matchLabels:
-                  app: {{ .Release.Name }}
-                  component: gateway
-              topologyKey: kubernetes.io/hostname
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: {{ .Release.Name }}
+                    component: gateway
+                topologyKey: kubernetes.io/hostname
       containers:
         - name: nginx
           image: {{ .Values.gateway.image | quote }}
@@ -130,17 +109,7 @@ metadata:
     {{- with .Values.ingress.clusterIssuer }}
     cert-manager.io/cluster-issuer: {{ . | quote }}
     {{- end }}
-    nginx.ingress.kubernetes.io/proxy-body-size: "0"
-    # Unbuffered HTTP/2 stream receive windows otherwise stay near 64 KiB.
-    # Keep streaming; bound the larger receive buffer to this bucket's locations.
-    nginx.ingress.kubernetes.io/client-body-buffer-size: "1m"
-    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
-    nginx.ingress.kubernetes.io/proxy-buffering: "off"
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "120"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "120"
-    nginx.ingress.kubernetes.io/proxy-next-upstream: "off"
-    nginx.ingress.kubernetes.io/enable-access-log: "false"
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    {{- include "rustfs.streamingIngressAnnotations" . | nindent 4 }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
   tls:

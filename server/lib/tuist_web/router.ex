@@ -17,6 +17,7 @@ defmodule TuistWeb.Router do
   alias TuistWeb.Marketing.MarketingController
   alias TuistWeb.Noora.NooraLive
   alias TuistWeb.Plugs.AtlasRateLimitPlug
+  alias TuistWeb.Plugs.AttributionPlug
   alias TuistWeb.Plugs.LegacyRedirectsPlug
   alias TuistWeb.Plugs.LocalePlug
   alias TuistWeb.Plugs.MarkdownNegotiationPlug
@@ -159,6 +160,10 @@ defmodule TuistWeb.Router do
     plug :google_one_tap_content_security_policy
   end
 
+  pipeline :signup_attribution do
+    plug AttributionPlug, :signup
+  end
+
   # Marketing pages are stored by shared caches without Set-Cookie, so the
   # CSRF token embedded in the HTML belongs to whichever session produced the
   # cached copy and never validates for the visitors it is served to. Requests
@@ -207,6 +212,9 @@ defmodule TuistWeb.Router do
     plug :protect_from_forgery
     plug :put_secure_browser_headers
     plug UeberauthHostPlug
+    # Before OAuthReturnToPlug, so its response hook runs after that plug
+    # versions the state.
+    plug AttributionPlug, :oauth_request
     plug OAuthReturnToPlug
     plug Ueberauth
   end
@@ -266,6 +274,7 @@ defmodule TuistWeb.Router do
   pipeline :browser_marketing do
     plug :enable_robot_indexing
     plug :mark_public_marketing_page
+    plug AttributionPlug, :landing
     plug LegacyRedirectsPlug
     plug :fetch_session
     plug :fetch_live_flash
@@ -295,6 +304,7 @@ defmodule TuistWeb.Router do
     plug MarkdownNegotiationPlug
     plug :accepts, ["html"]
     plug :enable_robot_indexing
+    plug AttributionPlug, :landing
     plug LegacyRedirectsPlug
     plug :fetch_session
     plug :fetch_live_flash
@@ -512,8 +522,12 @@ defmodule TuistWeb.Router do
     redirect("/rss.xml", "/blog/rss.xml", :permanent, preserve_query_string: true)
     redirect("/case-studies", "/customers", :permanent, preserve_query_string: true)
     redirect("/case-studies/:slug", "/customers/:slug", :permanent, preserve_query_string: true)
-    # The flaky-tests and test-insights pages folded into the tests page.
-    redirect("/flaky-tests", "/tests", :permanent, preserve_query_string: true)
+    # The test-insights page folded into the tests page. /flaky-tests still ranks for
+    # "flaky test" searches, so it points at the guide that answers them.
+    redirect("/flaky-tests", "/solutions/flaky-tests", :permanent, preserve_query_string: true)
+    # The per-toolchain sharding guides merged into one page.
+    redirect("/solutions/xcode-test-sharding", "/solutions/test-sharding", :permanent, preserve_query_string: true)
+    redirect("/solutions/gradle-test-sharding", "/solutions/test-sharding", :permanent, preserve_query_string: true)
     redirect("/test-insights", "/tests", :permanent, preserve_query_string: true)
 
     # The compute page became the runners page, named for what people search.
@@ -567,6 +581,12 @@ defmodule TuistWeb.Router do
 
     # Steps for the build timeline embedded in the Bazel announcement post.
     get "/blog/bazel/timeline.json", BazelShowcaseController, :timeline, metadata: %{type: :marketing, robots_txt: false}
+  end
+
+  # The pageview beacon of tuist.dev and struo.run. No pipeline: it reads no
+  # session or cookie, and its `text/plain` body is read by the controller.
+  scope "/", TuistWeb.Marketing do
+    post "/api/marketing/pageviews", PageviewController, :create, metadata: %{robots_txt: false}
   end
 
   scope "/", TuistWeb do
@@ -848,7 +868,6 @@ defmodule TuistWeb.Router do
     get "/claude/start", ClaudeLinkedBillingController, :start
     # The queries carry authorization codes and state; keep them out of request logs.
     get "/claude/callback", ClaudeLinkedBillingController, :callback, log: false
-    get "/mcp/callback", MCPServerOAuthController, :callback, log: false
   end
 
   scope "/integrations", TuistWeb do
@@ -857,6 +876,13 @@ defmodule TuistWeb.Router do
     get "/github/manifest/start", GitHubAppManifestController, :start
     get "/github/manifest/callback", GitHubAppManifestController, :callback
     get "/slack/callback", SlackOAuthController, :callback
+    # The browser half of a GitHub connection the Luft app started. The
+    # controller requires this browser to be signed in as the attempt's user.
+    # Queries carry the attempt and GitHub's code; keep them out of logs.
+    get "/github/connect", GitHubConnectController, :start, log: false
+    get "/github/connect/callback", GitHubConnectController, :callback, log: false
+    post "/github/connect", GitHubConnectController, :confirm
+    delete "/github/connect", GitHubConnectController, :cancel
   end
 
   scope "/.well-known", TuistWeb do
@@ -873,6 +899,10 @@ defmodule TuistWeb.Router do
     get "/oauth-protected-resource", WellKnownController, :oauth_protected_resource
     get "/oauth-protected-resource/*resource_path", WellKnownController, :oauth_protected_resource
     get "/jwks.json", WellKnownController, :jwks
+    get "/sso-client-jwks.json", WellKnownController, :sso_client_jwks, metadata: %{robots_txt: false}
+
+    get "/sso-client-certificates/:kid", WellKnownController, :sso_client_certificate, metadata: %{robots_txt: false}
+
     get "/mcp/server-card.json", WellKnownController, :mcp_server_card
     get "/registry.json", WellKnownController, :registry_discovery, metadata: %{robots_txt: false}
     get "/struo", WellKnownController, :once_discovery, metadata: %{robots_txt: false}
@@ -990,6 +1020,15 @@ defmodule TuistWeb.Router do
       patch "/", AccountController, :update_account
       delete "/", AccountController, :delete_account
 
+      scope "/images" do
+        get "/", ImagesController, :index
+        # Reject credentials without recording them in request parameter logs.
+        post "/", ImagesController, :create, log: false
+        get "/:image_id", ImagesController, :show
+        post "/:image_id/build", ImagesController, :build, log: false
+        delete "/:image_id", ImagesController, :delete
+      end
+
       scope "/pulse" do
         get "/errors/issues/:fingerprint", PulseController, :error_issue
         get "/:signal/analytics", PulseController, :analytics
@@ -1051,7 +1090,7 @@ defmodule TuistWeb.Router do
             :show_delivery_attempt
       end
 
-      # The literal analytics, agent-environments and agent-sessions routes
+      # The literal analytics, simulators, settings, agent-environments and agent-sessions routes
       # must precede `/:sandbox_id`.
       scope "/sandboxes" do
         post "/amp-orbs/:orb_id", SandboxesController, :dispatch_amp_orb
@@ -1065,11 +1104,32 @@ defmodule TuistWeb.Router do
         post "/agent-sessions/:agent_session_id/messages", AgentSessionsController, :create_message
         get "/agent-sessions/:agent_session_id/events", AgentSessionsController, :index_events
         post "/agent-sessions/:agent_session_id/archive", AgentSessionsController, :archive
+        get "/prebuilds", SandboxesController, :list_prebuilds
+        post "/prebuilds", SandboxesController, :create_prebuild
+        get "/prebuilds/:prebuild_id", SandboxesController, :show_prebuild
         get "/analytics", SandboxesController, :analytics
+        get "/simulators", SandboxesController, :index_simulators
+        post "/simulators", SandboxesController, :create_simulator
+        delete "/simulators/:simulator_id", SandboxesController, :delete_simulator
+        post "/simulators/:simulator_id/input", SandboxesController, :simulator_input
+        get "/simulators/:simulator_id/ui", SandboxesController, :simulator_ui
+        get "/simulators/:simulator_id/screenshot", SandboxesController, :simulator_screenshot
+        post "/simulators/:simulator_id/launch", SandboxesController, :simulator_launch
+        post "/simulators/:simulator_id/open-url", SandboxesController, :simulator_open_url
+        post "/simulators/:simulator_id/install", SandboxesController, :simulator_install
+        post "/simulators/:simulator_id/uploads", SandboxesController, :simulator_upload
+        get "/settings", SandboxesController, :show_settings
+        patch "/settings", SandboxesController, :update_settings
         get "/", SandboxesController, :index
         post "/", SandboxesController, :create
         get "/:sandbox_id", SandboxesController, :show
         post "/:sandbox_id/exec", SandboxesController, :exec
+        get "/:sandbox_id/ports/:port/connect", SandboxesController, :connect_port
+        get "/:sandbox_id/ports/:port/listen", SandboxesController, :listen_port
+        get "/:sandbox_id/ports/:port/tunnel", SandboxesController, :tunnel_port
+        get "/:sandbox_id/ports", SandboxPortsController, :index
+        put "/:sandbox_id/ports/:port", SandboxPortsController, :expose
+        delete "/:sandbox_id/ports/:port", SandboxPortsController, :delete
         post "/:sandbox_id/commands", SandboxesController, :start_command
         get "/:sandbox_id/commands", SandboxesController, :index_commands
         get "/:sandbox_id/commands/:command_id", SandboxesController, :show_command
@@ -1077,6 +1137,8 @@ defmodule TuistWeb.Router do
         post "/:sandbox_id/commands/:command_id/stdin", SandboxesController, :write_command_stdin
         post "/:sandbox_id/commands/:command_id/cancel", SandboxesController, :cancel_command
         post "/:sandbox_id/uploads", SandboxesController, :create_upload
+        put "/:sandbox_id/files", SandboxesController, :write_file
+        get "/:sandbox_id/files", SandboxesController, :read_file
         post "/:sandbox_id/pause", SandboxesController, :pause
         post "/:sandbox_id/resume", SandboxesController, :resume
         post "/:sandbox_id/extend", SandboxesController, :extend
@@ -1089,6 +1151,8 @@ defmodule TuistWeb.Router do
 
     post "/runners/interactive/shell", RunnerInteractiveShellSessionController, :create
     get "/runners/interactive/shell/connect", RunnerInteractiveShellController, :connect
+    post "/runners/interactive/vnc", RunnerInteractiveVNCSessionController, :create
+    get "/runners/interactive/vnc/connect", RunnerInteractiveVNCController, :connect
     post "/runs/:run_id/start", AnalyticsController, :multipart_start
 
     post "/runs/:run_id/generate-url",
@@ -1209,6 +1273,10 @@ defmodule TuistWeb.Router do
             post "/commits", GitHistoryController, :upload_commits
             post "/listings/missing", GitHistoryController, :missing_listings
             post "/listings", GitHistoryController, :upload_listing
+            post "/files/missing", GitHistoryController, :missing_files
+            post "/files", GitHistoryController, :upload_files
+            post "/missing", GitHistoryController, :missing
+            post "/", GitHistoryController, :upload
           end
 
           scope "/shards" do
@@ -1403,6 +1471,11 @@ defmodule TuistWeb.Router do
         OrganizationsController,
         :update_member
 
+    get "/me/github-connection", GitHubConnectionController, :show
+    post "/me/github-connection/attempts", GitHubConnectionController, :start
+    # The body carries a short-lived code and its PKCE verifier.
+    post "/me/github-connection", GitHubConnectionController, :create, log: false
+    delete "/me/github-connection", GitHubConnectionController, :delete
     get "/me/push-devices", PushDevicesController, :index
     put "/me/push-devices/:installation_id", PushDevicesController, :update
     delete "/me/push-devices/:installation_id", PushDevicesController, :delete
@@ -1427,16 +1500,6 @@ defmodule TuistWeb.Router do
     get "/me/feature-flags", FeatureFlagsController, :index
     post "/me/luft-notifications", LuftNotificationsController, :create, log: false
     get "/me/mcp-servers/transport", MCPTransportController, :index, log: false
-    get "/me/mcp-servers/transport/:server_id/tools", MCPTransportController, :discover, log: false
-    post "/me/mcp-servers/transport/:server_id/tools/call", MCPTransportController, :invoke, log: false
-    get "/me/ai-subscriptions", AISubscriptionsController, :index
-    get "/me/ai-subscriptions/models", AIInferenceController, :models, log: false
-    post "/me/ai-subscriptions/chat/completions", AIInferenceController, :complete, log: false
-    put "/me/ai-subscriptions/claude", AISubscriptionsController, :connect_claude
-    post "/me/ai-subscriptions/chatgpt/login", AISubscriptionsController, :start_chatgpt_login
-    post "/me/ai-subscriptions/chatgpt/login/poll", AISubscriptionsController, :poll_chatgpt_login
-    delete "/me/ai-subscriptions/chatgpt/login", AISubscriptionsController, :cancel_chatgpt_login
-    delete "/me/ai-subscriptions/:provider", AISubscriptionsController, :delete
   end
 
   scope "/api" do
@@ -1495,6 +1558,7 @@ defmodule TuistWeb.Router do
     post "/runners/cache-volumes/docker", RunnerCacheVolumesController, :docker
     post "/runners/cache-volumes/docker-seen", RunnerCacheVolumesController, :docker_seen
     post "/runners/cache-volumes/execution", RunnerCacheVolumesController, :execution
+    post "/runners/cache-volumes/grant", RunnerCacheVolumesController, :grant
     post "/runners/cache-volumes/report", RunnerCacheVolumesController, :report
     post "/runners/cache-volumes/image", RunnerCacheVolumesController, :image
     get "/runners/cache-volumes/masters", RunnerCacheVolumesController, :masters
@@ -1522,6 +1586,7 @@ defmodule TuistWeb.Router do
     post "/claude-code-runners/spawn", ClaudeCodeRunnersController, :spawn
     get "/sandboxes/nodes/connect", SandboxNodesController, :connect
     post "/sandboxes/allocation", SandboxAllocationsController, :update
+    get "/sandboxes/nodes/:node_name/encryption-drain", SandboxAllocationsController, :drain
     # The symptoms evaluator reads human state back (projected token, TokenReview).
     get "/symptoms/state", Internal.SymptomsStateController, :show
   end
@@ -1558,9 +1623,15 @@ defmodule TuistWeb.Router do
 
     get "/atlas/accounts/:account_id/runner-billing", AtlasAccountsController, :runner_billing
     put "/atlas/accounts/:account_id/runner-billing", AtlasAccountsController, :activate_runner_prepaid_pool
+
+    put "/atlas/accounts/:account_id/runner-billing/top-ups",
+        AtlasAccountsController,
+        :top_up_runner_prepaid_pool
+
     put "/atlas/accounts/:account_id/runner-trial", AtlasAccountsController, :update_runner_trial
 
     get "/atlas/kura/rollout", AtlasKuraRolloutsController, :show
+    post "/atlas/kura/rollout/:id/resume", AtlasKuraRolloutsController, :resume
 
     post "/atlas/db/query", AtlasDatabaseController, :query
     get "/atlas/db/tables", AtlasDatabaseController, :tables
@@ -1582,6 +1653,22 @@ defmodule TuistWeb.Router do
     get "/kura/mesh/peers", KuraMeshController, :peers
     post "/kura/mesh/registrations", KuraMeshController, :register
     post "/kura/volume-keys", KuraVolumeKeysController, :create
+    post "/sandboxes/node-key", SandboxNodeKeysController, :create
+    post "/sandboxes/ports", SandboxPortsController, :create, log: false
+    post "/sandboxes/ssh", SandboxSSHController, :create, log: false
+  end
+
+  # The runner image release workflow, authenticated by its GitHub Actions
+  # OIDC token (`Tuist.Runners.ImageReleases`).
+  scope "/api/internal", TuistWeb.Internal do
+    pipe_through [:non_authenticated_api]
+
+    post "/runners/image-releases", RunnerImageReleasesController, :create
+  end
+
+  scope "/sandbox-ports", TuistWeb do
+    pipe_through [:browser_app, :require_authenticated_user]
+    get "/:id/authorize", SandboxPortLoginController, :authorize
   end
 
   scope "/oauth2", TuistWeb.Oauth do
@@ -1699,7 +1786,7 @@ defmodule TuistWeb.Router do
   ## Authentication routes
 
   scope "/", TuistWeb do
-    pipe_through [:browser_app, :redirect_if_user_is_authenticated, :google_one_tap]
+    pipe_through [:browser_app, :redirect_if_user_is_authenticated, :google_one_tap, :signup_attribution]
 
     live_session :redirect_if_user_is_authenticated,
       session: {TuistWeb.UserForgotPasswordLive, :password_reset_session, []},
@@ -1826,6 +1913,19 @@ defmodule TuistWeb.Router do
     end
 
     post "/device", AuthController, :confirm_user_code
+  end
+
+  # `ssh tuist.run` shows this link for a key no profile holds yet.
+  # require_authenticated_user remembers the link, so signing in (again)
+  # returns to it instead of the dashboard.
+  scope "/auth", TuistWeb do
+    pipe_through [:browser_app, :require_authenticated_user]
+
+    live_session :ssh_key_link,
+      session: {TuistWeb.RemoteIp, :live_session, []},
+      on_mount: [{TuistWeb.Authentication, :ensure_authenticated}, {TuistWeb.Locale, :assign_locale}] do
+      live "/ssh/:code", SSHKeyLinkLive, :new
+    end
   end
 
   # Anonymous Turnstile challenge shown before public-project and
@@ -2032,6 +2132,8 @@ defmodule TuistWeb.Router do
       live "/runners/volumes/:id", RunnerVolumesLive
       live "/sandboxes", SandboxesLive
       live "/sandboxes/instances", SandboxInstancesLive
+      live "/sandboxes/prebuilds", PrebuildsLive
+      live "/sandboxes/prebuilds/:prebuild_id", PrebuildsLive
       live "/sandboxes/:sandbox_id", SandboxLive
       live "/members", MembersLive
       live "/webhooks", WebhooksLive
@@ -2047,7 +2149,7 @@ defmodule TuistWeb.Router do
       live "/settings/integrations", IntegrationsLive
       live "/settings/authentication", AuthenticationSettingsLive
       live "/settings/authentication/workload-identities", AuthenticationSettingsLive, :workload_identities
-      live "/settings/ai", AISubscriptionsSettingsLive
+      live "/settings/sandboxes", SandboxSettingsLive
       live "/settings/ai/routing", OrganizationAISettingsLive
     end
   end
@@ -2087,6 +2189,10 @@ defmodule TuistWeb.Router do
       live "/tests/coverage/files/*path", CoverageFileLive, :show
       live "/tests/test-selection", TestSelectionsLive
       live "/tests/test-runs/:test_run_id", TestRunLive, metadata: @public_project_route_metadata
+
+      live "/tests/test-runs/:test_run_id/test-cases/:test_case_id", TestRunTestCaseLive,
+        metadata: @public_project_route_metadata
+
       live "/tests/test-cases", TestCasesLive, metadata: @public_project_route_metadata
       live "/tests/test-cases/:test_case_id", TestCaseLive, metadata: @public_project_route_metadata
       live "/tests/test-cases/runs/:test_case_run_id", TestCaseRunLive, metadata: @public_project_route_metadata

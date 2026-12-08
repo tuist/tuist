@@ -84,42 +84,37 @@
         <:icon>
           <.icon name={state_icon(@test_case_detail.state || "enabled")} />
         </:icon>
-        <.dropdown_item
+        <.menu_item
           value="enabled"
           label={dgettext("dashboard_tests", "Enabled")}
           on_click="set-state"
-          data-selected={(@test_case_detail.state || "enabled") == "enabled"}
+          phx-value-data="enabled"
+          selected={(@test_case_detail.state || "enabled") == "enabled"}
         >
-          <:left_icon><.icon name="player_play" /></:left_icon>
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          <:icon><.icon name="player_play" /></:icon>
+        </.menu_item>
+        <.menu_item
           value="muted"
           label={dgettext("dashboard_tests", "Muted")}
           on_click="set-state"
-          data-selected={(@test_case_detail.state || "enabled") == "muted"}
+          phx-value-data="muted"
+          selected={(@test_case_detail.state || "enabled") == "muted"}
         >
-          <:left_icon><.icon name="volume_3" /></:left_icon>
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          <:icon><.icon name="volume_3" /></:icon>
+        </.menu_item>
+        <.menu_item
           value="skipped"
           label={dgettext("dashboard_tests", "Skipped")}
-          size={
-            if Tuist.Projects.Project.bazel_project?(@selected_project),
-              do: "large",
-              else: "small"
-          }
           description={
             if Tuist.Projects.Project.bazel_project?(@selected_project),
               do: dgettext("dashboard_tests", "Skips the entire target, including healthy tests.")
           }
           on_click="set-state"
-          data-selected={(@test_case_detail.state || "enabled") == "skipped"}
+          phx-value-data="skipped"
+          selected={(@test_case_detail.state || "enabled") == "skipped"}
         >
-          <:left_icon><.icon name="player_track_next" /></:left_icon>
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
+          <:icon><.icon name="player_track_next" /></:icon>
+        </.menu_item>
       </.dropdown>
       <.button
         :if={@can_update_test_case and @test_case_detail.is_flaky}
@@ -213,13 +208,6 @@
       >
         <:actions>
           <.button
-            label={dgettext("dashboard_tests", "Cancel")}
-            variant="secondary"
-            phx-click={
-              JS.dispatch("phx:date-picker-cancel", detail: %{id: "test-case-date-range-picker"})
-            }
-          />
-          <.button
             label={dgettext("dashboard_tests", "Apply")}
             phx-click={
               JS.dispatch("phx:date-picker-apply", detail: %{id: "test-case-date-range-picker"})
@@ -282,7 +270,7 @@
             empty={ready? && @analytics.result.total_count == 0}
           >
             <:select>
-              <.dropdown_item
+              <.menu_item
                 value="total"
                 phx-click="select_runs_type"
                 phx-value-type="total"
@@ -298,8 +286,8 @@
                       else: dgettext("dashboard_tests", "N/A")}
                   </span>
                 </div>
-              </.dropdown_item>
-              <.dropdown_item
+              </.menu_item>
+              <.menu_item
                 value="failed"
                 phx-click="select_runs_type"
                 phx-value-type="failed"
@@ -315,8 +303,8 @@
                       else: dgettext("dashboard_tests", "N/A")}
                   </span>
                 </div>
-              </.dropdown_item>
-              <.dropdown_item
+              </.menu_item>
+              <.menu_item
                 value="flaky"
                 phx-click="select_runs_type"
                 phx-value-type="flaky"
@@ -332,7 +320,7 @@
                       else: dgettext("dashboard_tests", "N/A")}
                   </span>
                 </div>
-              </.dropdown_item>
+              </.menu_item>
             </:select>
           </.widget>
           <.widget
@@ -860,7 +848,12 @@
                     />
                     <.link
                       navigate={
-                        ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{run.test_run_id}"
+                        TestRunLive.href(
+                          @selected_project.account,
+                          @selected_project,
+                          run.test_run_id,
+                          @current_path_and_query
+                        )
                       }
                       data-part="test-run-link"
                     >
@@ -908,7 +901,7 @@
                   context={%{project: @selected_project, git_commit_sha: run.git_commit_sha}}
                 />
               </div>
-              <.line_divider :if={index < length(group.runs) - 1} />
+              <.content_divider :if={index < length(group.runs) - 1} />
             </div>
           </div>
         </div>
@@ -945,32 +938,33 @@
           }
           secondary_text={dgettext("dashboard_tests", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="ran_at"
             label={dgettext("dashboard_tests", "Ran at")}
             patch={sort_by_patch(@uri, "ran_at")}
-            data-selected={@test_case_runs_sort_by == "ran_at"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@test_case_runs_sort_by == "ran_at"}
+          />
+          <.menu_item
             value="duration"
             label={dgettext("dashboard_tests", "Duration")}
             patch={sort_by_patch(@uri, "duration")}
-            data-selected={@test_case_runs_sort_by == "duration"}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@test_case_runs_sort_by == "duration"}
+          />
         </.dropdown>
         <.filter_dropdown
           id="test-case-runs-filter-dropdown"
           label={dgettext("dashboard_tests", "Filter")}
+          all_used_label={dgettext("dashboard_tests", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_tests", "Clear filters")}
+        />
       </div>
       <.table
         id="test-case-runs-table"

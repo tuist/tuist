@@ -12,8 +12,10 @@ import TuistTesting
 import TuistUserInputReader
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct AppBundleTargetResolverTests {
     private let manifestLoader = MockManifestLoading()
     private let manifestGraphLoader = MockManifestGraphLoading()

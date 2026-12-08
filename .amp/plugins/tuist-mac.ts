@@ -37,6 +37,8 @@ const CLI = process.env.TUIST_MAC_CLI ?? 'tuist'
 const PATH_PREFIX =
 	'export PATH="$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH:/opt/tuist/cli/bin" PAGER=cat GIT_PAGER=cat\n'
 const MAX_OUTPUT = 30_000
+// How long tuist_mac_start waits for a Mac when every one is busy, well inside a tool call.
+const HOST_WAIT_MINUTES = 5
 
 const SKILL = `---
 name: remote-mac
@@ -165,7 +167,9 @@ export default async function (amp: PluginAPI) {
 			'Use it when the task needs macOS: Xcode builds, Apple-platform tests, or the iOS Simulator. ' +
 			'It mirrors the worktree onto the Mac, including unpushed commits, uncommitted and untracked (non-ignored) changes, and tuist_mac_shell mirrors it again before each command. ' +
 			'Tuist pauses an idle Mac and resumes it on the next command; tuist_mac_stop deletes it. ' +
-			'Pass `xcode` with the exact Xcode version the project pins (.xcode-version, mise.toml, CI config) so the Mac boots it; without it the Mac boots the default Xcode.',
+			`When every Mac is busy, it waits up to ${HOST_WAIT_MINUTES} minutes for one; if it then fails with fleet_busy, tell the user rather than calling it again right away. ` +
+			'When the `[sandbox.macos]` table of the repository\'s root tuist.toml pins `xcode` or `os`, omit `xcode`: the Mac boots that Xcode and macOS, the pair its ready snapshot is built on. ' +
+			'Otherwise pass `xcode` with the exact Xcode version the project pins (.xcode-version, mise.toml, CI config) so the Mac boots it; without it the Mac boots the default Xcode.',
 		inputSchema: {
 			type: 'object',
 			properties: {
@@ -177,7 +181,7 @@ export default async function (amp: PluginAPI) {
 				xcode: {
 					type: 'string',
 					description:
-						"Exact Xcode version, such as 26.1.1, from the versions Tuist's macOS sandboxes serve; an unserved one fails with the list. Read the project's pin to choose it. Default: the server's default Xcode. A Mac keeps its Xcode: stop it to switch.",
+						"Exact Xcode version, such as 26.1.1, from the versions Tuist's macOS sandboxes serve; an unserved one fails with the list. Read the project's pin to choose it. Default: the Xcode the repository's tuist.toml pins (`[sandbox.macos] xcode`), else the server's default Xcode. A Mac keeps its Xcode: stop it to switch.",
 				},
 				memory_gb: {
 					type: 'number',
@@ -211,21 +215,39 @@ export default async function (amp: PluginAPI) {
 			const workspaceGB = typeof input.workspace_gb === 'number' ? Math.min(100, Math.max(1, Math.round(input.workspace_gb))) : 30
 			return withKeepAlive(async () => {
 				const started = Date.now()
-				const created = await sandboxJSON<Sandbox>(
-					[
-						'create',
-						'--platform',
-						'macos',
-						...(xcode ? ['--xcode', xcode] : []),
-						'--vcpus',
-						'8',
-						'--memory-gb',
-						String(memoryGB),
-						'--workspace-gb',
-						String(workspaceGB),
-					],
-					{ cwd, account, signal: ctx.signal },
-				)
+				const create = [
+					'create',
+					'--platform',
+					'macos',
+					...(xcode ? ['--xcode', xcode] : []),
+					'--vcpus',
+					'8',
+					'--memory-gb',
+					String(memoryGB),
+					'--workspace-gb',
+					String(workspaceGB),
+				]
+				// A Mac for the worktree's github.com repository boots from its ready snapshot when the
+				// repository's tuist.toml names a `[sandbox.macos]` prebuild, and bare otherwise. When every
+				// Mac is busy (they are shared with CI), wait a few minutes for one instead of failing after
+				// the server's 25 seconds. CLIs before --repository or --wait-timeout create without them.
+				const repository = await githubRepository(cwd)
+				const optional = [
+					...(repository ? [['--repository', repository]] : []),
+					['--wait-timeout', `${HOST_WAIT_MINUTES}m`],
+				]
+				const created = await (async () => {
+					for (;;) {
+						try {
+							return await sandboxJSON<Sandbox>([...create, ...optional.flat()], { cwd, account, signal: ctx.signal })
+						} catch (error) {
+							const unknown = /Unknown option '(--[a-z-]+)'/.exec((error as Error).message)?.[1]
+							const index = optional.findIndex(([flag]) => flag === unknown)
+							if (index < 0) throw error
+							optional.splice(index, 1)
+						}
+					}
+				})()
 				const record: SessionRecord = { sandboxId: created.id, account, xcode }
 				sessions.set(thread, record)
 				await persist()
@@ -377,6 +399,21 @@ export default async function (amp: PluginAPI) {
 		const result = await run(record, ['delete', record.sandboxId, '--yes'])
 		if (result.exitCode !== 0) throw new Error(`Deleting the Mac failed:\n${truncate(result.output)}`)
 	}
+}
+
+// The worktree's `origin` as a github.com `owner/name`, or none for another host or no remote.
+function githubRepository(cwd: string): Promise<string | undefined> {
+	return new Promise((resolve) => {
+		const child = spawn('git', ['remote', 'get-url', 'origin'], { cwd, stdio: ['ignore', 'pipe', 'ignore'] })
+		let url = ''
+		child.stdout.on('data', (chunk: Buffer) => (url += chunk.toString()))
+		child.on('error', () => resolve(undefined))
+		child.on('close', () => {
+			const match = /github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url.trim())
+			const repository = match ? `${match[1]}/${match[2]}` : undefined
+			resolve(repository && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(repository) ? repository : undefined)
+		})
+	})
 }
 
 function defaultAccount(): string | undefined {

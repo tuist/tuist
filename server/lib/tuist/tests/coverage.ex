@@ -60,14 +60,14 @@ defmodule Tuist.Tests.Coverage do
   alias Tuist.ClickHouse.Inserts
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
-  alias Tuist.GitHistory
   alias Tuist.IngestRepo
   alias Tuist.Projects
   alias Tuist.Projects.Project
-  alias Tuist.Tests
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Evidence
   alias Tuist.Tests.Coverage.ExcludedPaths
+  alias Tuist.Tests.Coverage.RunInputs
+  alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.Coverage.Workers.TotalsWorker
   alias Tuist.Tests.CoverageFileLayout
@@ -96,27 +96,30 @@ defmodule Tuist.Tests.Coverage do
   @max_query_parameters 900
 
   @doc """
-  Refolds the commit of the run a command event belongs to once the targets
-  the event reported are stored, when any target was skipped or a repository
-  target came from the binary cache. Reported coverage reads them to know
-  which targets a run left out and whether it ran code without coverage
-  counters, and they are written through a buffer after the run itself, so a
-  fold triggered by the run or by the completion signal can run without them.
-  The refold waits out the buffer.
+  Records the targets a run's command event stored (`stored_graph`, from
+  `Tuist.Xcode.create_xcode_graph/1`) as an input of the fold of the run's
+  commit when a fold reads them (`Tuist.Tests.Coverage.RunInputs.event_written/3`),
+  and refolds the commit when any target was skipped or a repository target
+  came from the binary cache.
+  Reported coverage reads them to know which targets a run left out and
+  whether it ran code without coverage counters. The event usually lands
+  after the run, whose fold went without them; the refold waits until every
+  replica holds them. The commit is the event's, which names the same
+  checkout as its run.
   """
-  def refold_after_selective_testing(%{test_run_id: test_run_id, project_id: project_id}, xcode_graph)
-      when is_binary(test_run_id) and test_run_id != "" do
-    with true <- selective_testing_hit?(xcode_graph) or binary_cache_hit?(xcode_graph),
-         true <- enabled_for_project?(project_id),
-         {:ok, %Test{git_commit_sha: sha, git_dirty: dirty}} when is_binary(sha) and sha != "" and dirty != true <-
-           Tests.get_test(test_run_id) do
-      CommitWorker.enqueue_refold(project_id, sha, div(Environment.clickhouse_flush_interval_ms(), 1000) + 5)
+  def refold_after_selective_testing(command_event, xcode_graph, stored_graph) do
+    hit? = selective_testing_hit?(xcode_graph) or binary_cache_hit?(xcode_graph)
+    RunInputs.event_written(command_event, stored_graph, hit?)
+
+    with %{test_run_id: run_id, git_commit_sha: sha, project_id: project_id}
+         when is_binary(run_id) and run_id != "" and is_binary(sha) and sha != "" <- command_event,
+         true <- hit?,
+         true <- enabled_for_project?(project_id) do
+      CommitWorker.enqueue(project_id, sha)
     else
       _ -> :skipped
     end
   end
-
-  def refold_after_selective_testing(_command_event, _xcode_graph), do: :skipped
 
   defp selective_testing_hit?(xcode_graph) do
     xcode_graph
@@ -220,6 +223,9 @@ defmodule Tuist.Tests.Coverage do
   end
 
   defp rows(coverage) do
+    paths = Scope.patterns(value(coverage, :paths, []))
+    scope = Scope.new(paths)
+
     files =
       case value(coverage, :path, nil) do
         nil ->
@@ -233,11 +239,16 @@ defmodule Tuist.Tests.Coverage do
           |> Stream.map(&(&1 |> JSON.decode!() |> file_row()))
       end
 
+    # Files outside the project's scope are never stored, so no figure or
+    # reader has to leave them out.
+    files = if scope, do: Stream.filter(files, &Scope.in_scope?(scope, &1.path)), else: files
+
     %{
       partial: value(coverage, :partial, false),
       tool: value(coverage, :tool, ""),
       tool_version: value(coverage, :tool_version, ""),
       platform: value(coverage, :platform, ""),
+      paths: paths,
       files: files
     }
   end
@@ -312,6 +323,15 @@ defmodule Tuist.Tests.Coverage do
   end
 
   @doc """
+  Where a client uploads a run's per-test coverage evidence when it doesn't
+  send it inline (`Tuist.Tests.Coverage.Evidence.with_uploaded/2`), beside
+  the run's coverage.
+  """
+  def evidence_storage_key(%{account: %{name: account}, name: project}, test_run_id) do
+    "#{account}/#{project}/runs/#{test_run_id}/coverage_evidence.ndjson.deflate"
+  end
+
+  @doc """
   Schedules the publication of coverage a client uploaded for the run, once
   the run exists. `coverage` is the run's block, naming the upload's
   `storage_key`, the tool that measured it, and whether the run was `partial`;
@@ -330,6 +350,7 @@ defmodule Tuist.Tests.Coverage do
         tool: value(coverage, :tool, ""),
         tool_version: value(coverage, :tool_version, ""),
         platform: value(coverage, :platform, ""),
+        paths: Scope.patterns(value(coverage, :paths, [])),
         shard_index: shard_index,
         expected_shards: expected_shards
       }
@@ -514,8 +535,20 @@ defmodule Tuist.Tests.Coverage do
   # past `max_insert_block_size` rows (about a million), far above any report.
   defp insert_encoded_file(schema, path) do
     %{header: header, insert_sql: sql, insert_opts: opts} = Bufferable.compile_time_prepare(schema)
-    IngestRepo.query!(sql, Stream.concat([header], File.stream!(path, 1_048_576)), opts)
+
+    IngestRepo.query!(
+      sql,
+      Stream.concat([header], File.stream!(path, 1_048_576)),
+      Keyword.put(opts, :timeout, insert_timeout())
+    )
   end
+
+  @doc """
+  How long one streamed coverage insert may hold its ClickHouse connection. A
+  report's rows go in as a single insert so readers see all of them or none,
+  and a large one takes longer to send than the pool's 15 s default.
+  """
+  def insert_timeout, do: to_timeout(minute: 2)
 
   defp with_scratch_file(fun) do
     path = Path.join(System.tmp_dir!(), "tuist-coverage-#{UUIDv7.generate()}.rowbinary")
@@ -591,6 +624,7 @@ defmodule Tuist.Tests.Coverage do
       git_object_format: folded.object_format,
       scheme: test.scheme || "",
       platform: Map.get(coverage, :platform) || "",
+      paths: Map.get(coverage, :paths) || [],
       git_commit_sha: test.git_commit_sha || "",
       covered_lines: covered,
       executable_lines: executable,
@@ -741,7 +775,7 @@ defmodule Tuist.Tests.Coverage do
 
   @retention_tables %{
     files: ["coverage_files", "coverage_run_files", "coverage_file_layouts", "test_impact_diffs"],
-    runs: ["coverage_runs", "test_impact_runs"]
+    runs: ["coverage_runs"]
   }
 
   @commit_retention_tables ["coverage_file_deltas", "coverage_commit_targets"]
@@ -753,9 +787,9 @@ defmodule Tuist.Tests.Coverage do
   deltas and targets with the commit totals, by when the commit was made
   (`Tuist.Environment.coverage_commit_retention_days/1`). The tables get it
   at creation; this re-applies it after the configuration changed. The
-  commits' uploaded listings, the per-test evidence in `coverage_files`
-  (`Tuist.Tests.Coverage.Evidence.retention_days/0`) and the target sources
-  keep their own fixed days (`Tuist.GitHistory.listing_retention_days/0`).
+  per-test evidence in `coverage_files`
+  (`Tuist.Tests.Coverage.Evidence.retention_days/0`) keeps its own fixed
+  days.
   """
   def apply_retention do
     detail =
@@ -772,10 +806,7 @@ defmodule Tuist.Tests.Coverage do
         {table, days}
       end
 
-    listing_days = GitHistory.listing_retention_days()
-    IngestRepo.query!("ALTER TABLE git_commit_files MODIFY TTL toDateTime(inserted_at) + INTERVAL #{listing_days} DAY")
-
-    detail ++ commits ++ [{"git_commit_files", listing_days}]
+    detail ++ commits
   end
 
   # The run's own rows keep the file retention; its evidence (every other
@@ -977,7 +1008,7 @@ defmodule Tuist.Tests.Coverage do
 
   @doc """
   `report_files_for_runs/3`'s choice of reports as raw SQL, for raw queries
-  that read `coverage_run_files` themselves (`Tuist.TestImpactAnalysis.Snapshots`):
+  that read `coverage_run_files` themselves (`Tuist.TestImpactAnalysis.TestEvidence`):
   the `(test_run_id, shard_index, inserted_at)` of each shard's report the
   runs' newest totals pin, read from `coverage_runs` alone. It reads the
   parameters `{project_id:Int64}` and `{run_ids:Array(UUID)}`, so a query
@@ -1056,7 +1087,9 @@ defmodule Tuist.Tests.Coverage do
   """
   def merged_files_query_for_runs(project_id, test_run_ids, excluded) do
     from(f in without_excluded(report_files_for_runs(project_id, test_run_ids), excluded),
-      where: not f.is_test,
+      # A file without executable lines, such as an external resource a Mix
+      # module read at compile time, is only there as evidence.
+      where: not f.is_test and f.executable_lines > 0,
       group_by: f.path,
       select: %{
         path: f.path,

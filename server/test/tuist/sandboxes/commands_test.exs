@@ -43,6 +43,19 @@ defmodule Tuist.Sandboxes.CommandsTest do
     })
   end
 
+  test "expiry preserves a command result recorded while cancellation is in flight" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+    command = running_command(sandbox)
+
+    expect(Nodes, :call, fn "node-a", "exec", _args, _opts ->
+      assert %SandboxCommand{status: :exited, exit_code: 0} = Commands.record(sandbox, command, :exited, 0)
+      {:ok, %{"exit_code" => 0}}
+    end)
+
+    assert :ok = Commands.cancel_expired(sandbox, "expired")
+    assert %SandboxCommand{status: :exited, exit_code: 0} = Repo.reload!(command)
+  end
+
   describe "start/2" do
     test "runs several commands under one shared residency" do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
@@ -141,6 +154,7 @@ defmodule Tuist.Sandboxes.CommandsTest do
     end
 
     test "waits out a pause the start raced with, then resumes the sandbox and starts the command" do
+      node_visible()
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
 
       # The idle pause reached the node first; by the time the start retries,
@@ -158,7 +172,21 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert [%SandboxCommand{id: ^id}] = Repo.all(SandboxCommand)
     end
 
+    test "resumes a sandbox whose idle pause landed on its row before the start held it" do
+      node_visible()
+      paused = sandbox_fixture(state: :paused, node_name: "node-a")
+
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, started())
+
+      # The caller still holds the row it read before the pause.
+      assert {:ok, %{id: id, status: "running"}} = Commands.start(%{paused | state: :running}, %{command: "true"})
+      assert %Sandbox{state: :running, residency_work_id: "commands"} = Repo.reload!(paused)
+      assert [%SandboxCommand{id: ^id}] = Repo.all(SandboxCommand)
+    end
+
     test "adopts a pause the node made whose caller died, then resumes the sandbox and starts the command" do
+      node_visible()
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
       paused = {:error, "sandbox is not running: #{sandbox.id} is paused"}
 
@@ -236,7 +264,7 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert [_pause] = all_enqueued(worker: PauseSandboxWorker)
     end
 
-    test "on a node shared with CI, pauses 20 seconds after the last command, and at once after other work" do
+    test "on a node shared with CI, pauses 20 seconds after the last command or a read, and at once after other work" do
       Repo.insert!(%Tuist.Sandboxes.SandboxNode{
         name: "node-a",
         pod_name: "sandboxd-a",
@@ -248,6 +276,15 @@ defmodule Tuist.Sandboxes.CommandsTest do
 
       expect(Nodes, :call, guest_read("exited 0 0 0 -", ""))
       assert {:ok, %{status: "exited"}} = Commands.read(sandbox, command.id)
+
+      assert [%Oban.Job{scheduled_at: scheduled_at}] = all_enqueued(worker: PauseSandboxWorker)
+      assert DateTime.diff(scheduled_at, DateTime.utc_now()) in 15..20
+
+      # The client reads the ended command's output again, an exec outside
+      # any residency: pausing at once made every read resume the sandbox.
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{}} end)
+      expect(Nodes, :call, guest_read("exited 0 0 0 -", ""))
+      assert {:ok, %{status: "exited"}} = Commands.read(Repo.reload!(sandbox), command.id)
 
       assert [%Oban.Job{scheduled_at: scheduled_at}] = all_enqueued(worker: PauseSandboxWorker)
       assert DateTime.diff(scheduled_at, DateTime.utc_now()) in 15..20
@@ -569,4 +606,8 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert %Sandbox{residency_work_id: nil} = Repo.reload!(sandbox)
     end
   end
+
+  # Resume admission budgets only a node it can see, so these tests, which
+  # mock the node's commands, make it visible with nothing to budget against.
+  defp node_visible, do: stub(Nodes, :await_lookup, fn _node -> {:ok, self(), %{}} end)
 end

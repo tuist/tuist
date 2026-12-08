@@ -37,6 +37,10 @@ defmodule TuistWeb.Endpoint do
 
   plug TuistWeb.Plugs.DrainingPlug
 
+  # Static responses halt the pipeline too, so detect before serving assets.
+  plug Plug.RequestId
+  plug TuistWeb.Plugs.ThreatIndicatorPlug
+
   # Serve at "/" the static files from "priv/static" directory.
   #
   # You should set gzip to true if you are running phx.digest
@@ -69,7 +73,6 @@ defmodule TuistWeb.Endpoint do
     param_key: "request_logger",
     cookie_key: "request_logger"
 
-  plug Plug.RequestId
   plug TuistCommon.OtelRequestIdPlug
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: false
   plug TuistCommon.RequestLoggerPlug
@@ -104,52 +107,52 @@ defmodule TuistWeb.Endpoint do
   plug WebhookPlug,
     at: "/webhooks/cache",
     handler: TuistWeb.Webhooks.CacheController,
-    secret: {Tuist.Environment, :cache_api_key, []},
+    secret: {Tuist.Environment, :cache_webhook_secrets, []},
     signature_header: "x-cache-signature"
 
   plug WebhookPlug,
     at: "/webhooks/gradle-cache",
     handler: TuistWeb.Webhooks.GradleCacheController,
-    secret: {Tuist.Environment, :cache_api_key, []},
+    secret: {Tuist.Environment, :cache_webhook_secrets, []},
     signature_header: "x-cache-signature"
 
   plug WebhookPlug,
     at: "/webhooks/reapi-cache",
     handler: TuistWeb.Webhooks.ReapiCacheController,
-    secret: {Tuist.Environment, :cache_api_key, []},
+    secret: {Tuist.Environment, :cache_webhook_secrets, []},
     signature_header: "x-cache-signature"
 
   plug WebhookPlug,
     at: "/webhooks/bazel-invocations",
     handler: TuistWeb.Webhooks.BazelInvocationsController,
-    secret: {Tuist.Environment, :cache_api_key, []},
+    secret: {Tuist.Environment, :cache_webhook_secrets, []},
     signature_header: "x-cache-signature"
 
   plug WebhookPlug,
     at: "/webhooks/bazel-actions/batch",
     handler: BazelActionsController,
-    secret: {Tuist.Environment, :cache_api_key, []},
+    secret: {Tuist.Environment, :cache_webhook_secrets, []},
     signature_header: "x-cache-signature",
     body_length: 12_000_000
 
   plug WebhookPlug,
     at: "/webhooks/bazel-actions",
     handler: BazelActionsController,
-    secret: {Tuist.Environment, :cache_api_key, []},
+    secret: {Tuist.Environment, :cache_webhook_secrets, []},
     signature_header: "x-cache-signature",
     body_length: 512_000
 
   plug WebhookPlug,
     at: "/webhooks/bazel-profiles",
     handler: TuistWeb.Webhooks.BazelProfilesController,
-    secret: {Tuist.Environment, :cache_api_key, []},
+    secret: {Tuist.Environment, :cache_webhook_secrets, []},
     signature_header: "x-cache-signature",
     body_length: 45_000_000
 
   plug WebhookPlug,
     at: "/webhooks/bazel-test-artifacts",
     handler: TuistWeb.Webhooks.BazelTestArtifactsController,
-    secret: {Tuist.Environment, :cache_api_key, []},
+    secret: {Tuist.Environment, :cache_webhook_secrets, []},
     signature_header: "x-cache-signature",
     body_length: 512_000
 

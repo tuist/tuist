@@ -56,6 +56,26 @@ Keep the hostname spelling consistent. For example, a login stored for `localhos
 
 For automated runners, follow the <.localized_link href="/guides/server/authentication#continuous-integration">continuous integration authentication guide</.localized_link> to configure authentication for your environment.
 
+On GitHub Actions, CircleCI, and Bitrise, the plugin authenticates with the CI provider's <.localized_link href="/guides/server/authentication#oidc-tokens">OpenID Connect token</.localized_link> on its own, so CI needs neither a `TUIST_TOKEN` secret nor the Tuist CLI. Connect the repository to your Tuist project and give the job an identity token. On GitHub Actions that is `permissions: id-token: write`:
+
+```yaml
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: ./gradlew build
+```
+
+When neither `TUIST_TOKEN` nor a login from `tuist auth login` is present, the plugin exchanges the identity token on its first request to Tuist and keeps the resulting session in memory for the build. It never writes that session to disk. A workload identity from another provider can be passed through `TUIST_OIDC_TOKEN`, together with `TUIST_OIDC_ACCOUNT`, as described in <.localized_link href="/guides/server/authentication#workload-identity-trust-policies">workload identity trust policies</.localized_link>.
+
 ## Configuration cache and Isolated Projects {#configuration-cache-and-isolated-projects}
 
 The plugin supports Gradle's configuration cache and [Isolated Projects](https://docs.gradle.org/current/userguide/isolated_projects.html). Keep the plugin in `settings.gradle.kts`; you do not need to apply it separately to each subproject.

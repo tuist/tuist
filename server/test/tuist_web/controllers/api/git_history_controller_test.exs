@@ -1,9 +1,16 @@
 defmodule TuistWeb.API.GitHistoryControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: true
+  use Mimic
+
+  import Ecto.Query
 
   alias Tuist.GitHistory
+  alias Tuist.GitHistory.CommitListing
+  alias Tuist.GitHistory.FileChanges
   alias Tuist.Projects
+  alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Storage
+  alias Tuist.Tests.Workers.PublishCoverageWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -113,6 +120,10 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
 
     repository = GitHistory.repository_id(user.account.id, @remote)
     assert %{files_count: 2, truncated: false} = CoverageFixtures.listing(repository, @a)
+
+    # Read once the graph places the commit and its file changes are written.
+    GitHistory.record_commits(repository, "sha1", [CoverageFixtures.commit(@a, [], 0)])
+    CoverageFixtures.write_file_changes(repository, @a)
     assert Enum.map(GitHistory.commit_files(repository, @a), & &1.path) == ["Package.resolved", "Sources/A.swift"]
   end
 
@@ -158,6 +169,276 @@ defmodule TuistWeb.API.GitHistoryControllerTest do
 
     repository = GitHistory.repository_id(user.account.id, @remote)
     assert GitHistory.commit_files(repository, @b) == [%{path: "Sources/A.swift", git_blob_id: "a2"}]
+  end
+
+  test "takes a commit's files as a tree, then the next commit's as a diff from a base it offers", %{
+    conn: conn,
+    user: user,
+    project: project
+  } do
+    commits = %{
+      repository_url: @remote,
+      object_format: "sha1",
+      commits: [
+        %{sha: @a, parents: [], committed_at: "2026-09-01T00:00:00Z"},
+        %{sha: @b, parents: [@a], committed_at: "2026-09-01T00:01:00Z"}
+      ],
+      branch_heads: [%{branch: "main", sha: @b}]
+    }
+
+    assert conn |> post(git_history_url(user, project, "/commits"), commits) |> response(:no_content)
+
+    # What the client PUTs, by key: Git's output, raw-DEFLATE compressed.
+    uploads = %{
+      a: deflate("100644 blob a1\tSources/A.swift\0" <> "100644 blob r1\tREADME.md\0"),
+      b: deflate(":100644 100644 a1 a2 M\0Sources/A.swift\0:000000 100755 #{String.duplicate("0", 40)} s1 A\0run.sh\0")
+    }
+
+    stub(Tuist.Storage, :generate_upload_url, fn key, _account -> "https://storage.test/" <> key end)
+    # A written commit's uploads are kept, so it can be written again once it moves.
+    reject(&Tuist.Storage.delete_object/2)
+
+    missing = fn shas ->
+      conn
+      |> post(git_history_url(user, project, "/files/missing"), %{repository_url: @remote, shas: shas})
+      |> json_response(:ok)
+      |> Map.fetch!("missing")
+    end
+
+    upload = fn sha, which, base ->
+      [%{"storage_key" => key, "upload_url" => url}] = missing.([sha])
+      assert url == "https://storage.test/" <> key
+
+      stub(PublishCoverageWorker, :download, fn ^key, path, _account, _limit ->
+        File.write!(path, uploads[which])
+      end)
+
+      body = %{repository_url: @remote, sha: sha, storage_key: key}
+      body = if base, do: Map.put(body, :base_sha, base), else: body
+      conn |> post(git_history_url(user, project, "/files"), body) |> json_response(:ok)
+    end
+
+    assert [%{"sha" => @a, "bases" => []}] = missing.([@a])
+    assert upload.(@a, :a, nil) == %{"status" => "written"}
+
+    assert [%{"sha" => @b, "bases" => [@a]}] = missing.([@b])
+    assert upload.(@b, :b, @a) == %{"status" => "written"}
+    assert [@a, @b, @c] |> missing.() |> Enum.map(& &1["sha"]) == [@c]
+
+    repository = GitHistory.repository_id(user.account.id, @remote)
+
+    assert GitHistory.commit_files(repository, @b) == [
+             %{path: "README.md", git_blob_id: "r1"},
+             %{path: "Sources/A.swift", git_blob_id: "a2"},
+             %{path: "run.sh", git_blob_id: "s1"}
+           ]
+
+    # Its rows gone, as when it moves up its own ref, it is written again from its upload.
+    stub(PublishCoverageWorker, :download, fn _key, path, _account, _limit -> File.write!(path, uploads.b) end)
+
+    Repo.update_all(from(l in CommitListing, where: l.repository_id == ^repository and l.sha == @b),
+      set: [changes_ref_id: nil, changes_position: nil, changes_expires_at: nil]
+    )
+
+    assert FileChanges.write(repository, @b) == :written
+    assert repository |> GitHistory.commit_files(@b) |> Enum.map(& &1.git_blob_id) == ["r1", "a2", "s1"]
+
+    # A released client asking for the listing finds it known.
+    assert conn
+           |> post(git_history_url(user, project, "/listings/missing"), %{repository_url: @remote, shas: [@b]})
+           |> json_response(:ok) == %{"missing" => []}
+  end
+
+  describe "the combined endpoints" do
+    setup do
+      stub(Tuist.Storage, :generate_upload_url, fn key, _account -> "https://storage.test/" <> key end)
+      stub(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
+      :ok
+    end
+
+    defp commit(sha, parents, minute), do: %{sha: sha, parents: parents, committed_at: "2026-09-01T00:0#{minute}:00Z"}
+
+    defp stub_upload(key, data) do
+      stub(PublishCoverageWorker, :download, fn ^key, path, _account, _limit ->
+        File.write!(path, deflate(data))
+      end)
+    end
+
+    test "take a new branch's commits and its head's files as a diff from a commit only the client's history reaches",
+         %{conn: conn, user: user, project: project} do
+      missing = fn body -> conn |> post(git_history_url(user, project, "/missing"), body) |> json_response(:ok) end
+      upload = fn body -> conn |> post(git_history_url(user, project, ""), body) |> json_response(:ok) end
+
+      assert %{"missing_commits" => [@a], "missing_files" => [%{"sha" => @a, "bases" => [], "storage_key" => key}]} =
+               missing.(%{repository_url: @remote, shas: [@a], files_sha: @a})
+
+      stub_upload(key, "100644 blob a1\tSources/A.swift\0" <> "100644 blob r1\tREADME.md\0")
+
+      assert upload.(%{
+               repository_url: @remote,
+               object_format: "sha1",
+               commits: [commit(@a, [], 0)],
+               branch_heads: [%{branch: "main", sha: @a}],
+               files: %{sha: @a, storage_key: key}
+             }) == %{"files_status" => "written"}
+
+      # @c and @b are new: the graph can't place @b through its parent, but
+      # the history the client listed reaches @a.
+      # A root commit is always reported missing: it has no parent edges.
+      assert %{"missing_commits" => [@b, @c, @a], "missing_files" => [%{"bases" => [@a], "storage_key" => key}]} =
+               missing.(%{repository_url: @remote, shas: [@b, @c, @a], files_sha: @b, parent_shas: [@c]})
+
+      stub_upload(key, ":100644 100644 a1 a2 M\0Sources/A.swift\0")
+
+      assert upload.(%{
+               repository_url: @remote,
+               object_format: "sha1",
+               commits: [commit(@c, [@a], 1), commit(@b, [@c], 2)],
+               branch_heads: [%{branch: "feature", sha: @b}],
+               files: %{sha: @b, storage_key: key, base_sha: @a}
+             }) == %{"files_status" => "written"}
+
+      repository = GitHistory.repository_id(user.account.id, @remote)
+      assert GitHistory.parents(repository, @b) == [@c]
+
+      assert GitHistory.commit_files(repository, @b) == [
+               %{path: "README.md", git_blob_id: "r1"},
+               %{path: "Sources/A.swift", git_blob_id: "a2"}
+             ]
+
+      assert missing.(%{repository_url: @remote, shas: [@b, @c, @a], files_sha: @b}) == %{
+               "missing_commits" => [@a],
+               "missing_files" => [],
+               "pending_files" => []
+             }
+    end
+
+    test "store the commits but say nothing of files for a project that doesn't measure coverage", %{
+      conn: conn,
+      user: user
+    } do
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id, build_system: :bazel)
+
+      assert conn
+             |> post(git_history_url(user, project, "/missing"), %{repository_url: @remote, shas: [@a], files_sha: @a})
+             |> json_response(:ok) == %{"missing_commits" => [@a], "missing_files" => [], "pending_files" => []}
+
+      body = %{
+        repository_url: @remote,
+        object_format: "sha1",
+        commits: [commit(@a, [], 0)],
+        files: %{sha: @a, storage_key: "#{user.account.name}/#{project.name}/runs/x/commit-files.deflate"}
+      }
+
+      assert conn |> post(git_history_url(user, project, ""), body) |> json_response(:ok) == %{}
+      assert GitHistory.known?(GitHistory.repository_id(user.account.id, @remote), @a)
+    end
+
+    test "read a deflated body, as new clients send it", %{conn: conn, user: user, project: project} do
+      body = deflate(JSON.encode!(%{repository_url: @remote, shas: [@a]}))
+
+      assert conn
+             |> put_req_header("content-encoding", "deflate")
+             |> post(git_history_url(user, project, "/missing"), body)
+             |> json_response(:ok) == %{"missing_commits" => [@a], "missing_files" => [], "pending_files" => []}
+    end
+
+    test "take at most the project's window of commits, in one request", %{conn: conn, user: user, project: project} do
+      {:ok, project} = Projects.update_project(project, %{git_history_window_commits: 1})
+      shas = [@a, @b]
+
+      assert conn
+             |> post(git_history_url(user, project, "/missing"), %{repository_url: @remote, shas: shas})
+             |> json_response(:unprocessable_entity)
+
+      body = %{repository_url: @remote, object_format: "sha1", commits: [commit(@a, [], 0), commit(@b, [@a], 1)]}
+      assert conn |> post(git_history_url(user, project, ""), body) |> json_response(:unprocessable_entity)
+      refute GitHistory.known?(GitHistory.repository_id(user.account.id, @remote), @a)
+
+      assert conn
+             |> post(git_history_url(user, project, "/missing"), %{repository_url: @remote, shas: [@a]})
+             |> json_response(:ok)
+    end
+
+    test "store the commits even when the files' key isn't the project's", %{conn: conn, user: user, project: project} do
+      body = %{
+        repository_url: @remote,
+        object_format: "sha1",
+        commits: [commit(@a, [], 0)],
+        files: %{sha: @a, storage_key: "other/project/runs/x/commit-files.deflate"}
+      }
+
+      assert %{"files_status" => "invalid"} =
+               conn |> post(git_history_url(user, project, ""), body) |> json_response(:ok)
+
+      assert GitHistory.known?(GitHistory.repository_id(user.account.id, @remote), @a)
+    end
+  end
+
+  test "reports a diff whose write is queued as pending, neither missing nor known, and writes it on the next upload",
+       %{conn: conn, user: user, project: project} do
+    commits = fn commits, head ->
+      body = %{
+        repository_url: @remote,
+        object_format: "sha1",
+        commits: commits,
+        branch_heads: [%{branch: "main", sha: head}]
+      }
+
+      assert conn |> post(git_history_url(user, project, "/commits"), body) |> response(:no_content)
+    end
+
+    commits.([%{sha: @a, parents: [], committed_at: "2026-09-01T00:00:00Z"}], @a)
+    stub(Tuist.Storage, :generate_upload_url, fn key, _account -> "https://storage.test/" <> key end)
+    stub(Tuist.Storage, :delete_object, fn _key, _account -> :ok end)
+
+    files_missing = fn shas ->
+      conn
+      |> post(git_history_url(user, project, "/files/missing"), %{repository_url: @remote, shas: shas})
+      |> json_response(:ok)
+    end
+
+    upload = fn sha, data, base ->
+      %{"missing" => [%{"storage_key" => key}]} = files_missing.([sha])
+
+      stub(PublishCoverageWorker, :download, fn ^key, path, _account, _limit ->
+        File.write!(path, deflate(data))
+      end)
+
+      body = Map.reject(%{repository_url: @remote, sha: sha, storage_key: key, base_sha: base}, &is_nil(elem(&1, 1)))
+      conn |> post(git_history_url(user, project, "/files"), body) |> json_response(:ok)
+    end
+
+    assert upload.(@a, "100644 blob a1\tSources/A.swift\0", nil) == %{"status" => "written"}
+
+    # The graph doesn't place the commit yet.
+    assert upload.(@b, ":100644 100644 a1 a2 M\0Sources/A.swift\0", @a) == %{"status" => "queued"}
+    assert files_missing.([@b]) == %{"missing" => [], "pending" => [@b]}
+
+    # The job, or an upload once it is placed, writes it.
+    commits.([%{sha: @b, parents: [@a], committed_at: "2026-09-01T00:01:00Z"}], @b)
+
+    stub(PublishCoverageWorker, :download, fn _key, path, _account, _limit ->
+      File.write!(path, deflate(""))
+    end)
+
+    key = "#{user.account.name}/#{project.name}/runs/#{UUIDv7.generate()}/commit-files.deflate"
+    body = %{repository_url: @remote, sha: @b, storage_key: key, base_sha: @a}
+    assert conn |> post(git_history_url(user, project, "/files"), body) |> json_response(:ok) == %{"status" => "written"}
+    assert files_missing.([@b]) == %{"missing" => [], "pending" => []}
+  end
+
+  test "refuses an upload under a key it didn't give", %{conn: conn, user: user, project: project} do
+    body = %{repository_url: @remote, sha: @a, storage_key: "other/project/runs/x/commit-files.deflate"}
+    assert conn |> post(git_history_url(user, project, "/files"), body) |> json_response(:unprocessable_entity)
+  end
+
+  defp deflate(data) do
+    z = :zlib.open()
+    :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+    compressed = IO.iodata_to_binary(:zlib.deflate(z, data, :finish))
+    :zlib.close(z)
+    compressed
   end
 
   test "rejects a SHA that is not a full commit id", %{conn: conn, user: user, project: project} do

@@ -23,8 +23,10 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/md5"
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
@@ -57,9 +59,28 @@ type config struct {
 	svcShortName    string
 	svcFullName     string
 	svcPasswordHash []byte
-	assetsDir       string
-	orgName         string
+	accountPassword string
+	// accountPasswordProviders records which envs' CAPI providers had the
+	// password reset on when the switch went on (see loadConfig).
+	accountPasswordProviders string
+	assetsDir                string
+	orgName                  string
 }
+
+// Values of ENROLLER_ACCOUNT_PASSWORD, which decides the password hash
+// AccountConfiguration sends. "fleet" sends the stored hash of the fleet
+// password, the same on every Mac, so any device identity our CA signs
+// can enroll and receive it. "per-enrollment" sends the hash of a random
+// password generated for that one command and never stored; the operator
+// SSH bootstrap then sets the fleet password (ensureUserPassword in
+// infra/macos-host-bootstrap), which it does only where that env's CAPI
+// provider has resetUserPassword on. Read from the mdm-enroller-overrides
+// ConfigMap, which the chart never renders; see "Service account
+// password" in infra/mdm/README.md for the order that makes it safe.
+const (
+	accountPasswordFleet         = "fleet"
+	accountPasswordPerEnrollment = "per-enrollment"
+)
 
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
@@ -70,18 +91,32 @@ func envOr(key, def string) string {
 
 func loadConfig() (config, error) {
 	c := config{
-		listen:         envOr("ENROLLER_LISTEN", ":9004"),
-		publicURL:      strings.TrimRight(os.Getenv("ENROLLER_PUBLIC_URL"), "/"),
-		nanomdmURL:     strings.TrimRight(envOr("ENROLLER_NANOMDM_URL", "http://localhost:9000"), "/"),
-		nanomdmAPIKey:  os.Getenv("ENROLLER_NANOMDM_API_KEY"),
-		pushTopic:      os.Getenv("ENROLLER_PUSH_TOPIC"),
-		scepChallenge:  os.Getenv("ENROLLER_SCEP_CHALLENGE"),
-		enrollToken:    os.Getenv("ENROLLER_ENROLL_TOKEN"),
-		webhookHMACKey: os.Getenv("ENROLLER_WEBHOOK_HMAC_KEY"),
-		svcShortName:   envOr("ENROLLER_SVC_ACCOUNT_SHORTNAME", "tuist"),
-		svcFullName:    envOr("ENROLLER_SVC_ACCOUNT_FULLNAME", "Tuist Runner Operator"),
-		assetsDir:      envOr("ENROLLER_ASSETS_DIR", "/assets"),
-		orgName:        envOr("ENROLLER_ORG_NAME", "Tuist"),
+		listen:                   envOr("ENROLLER_LISTEN", ":9004"),
+		publicURL:                strings.TrimRight(os.Getenv("ENROLLER_PUBLIC_URL"), "/"),
+		nanomdmURL:               strings.TrimRight(envOr("ENROLLER_NANOMDM_URL", "http://localhost:9000"), "/"),
+		nanomdmAPIKey:            os.Getenv("ENROLLER_NANOMDM_API_KEY"),
+		pushTopic:                os.Getenv("ENROLLER_PUSH_TOPIC"),
+		scepChallenge:            os.Getenv("ENROLLER_SCEP_CHALLENGE"),
+		enrollToken:              os.Getenv("ENROLLER_ENROLL_TOKEN"),
+		webhookHMACKey:           os.Getenv("ENROLLER_WEBHOOK_HMAC_KEY"),
+		svcShortName:             envOr("ENROLLER_SVC_ACCOUNT_SHORTNAME", "tuist"),
+		svcFullName:              envOr("ENROLLER_SVC_ACCOUNT_FULLNAME", "Tuist Runner Operator"),
+		accountPassword:          envOr("ENROLLER_ACCOUNT_PASSWORD", accountPasswordFleet),
+		accountPasswordProviders: os.Getenv("ENROLLER_ACCOUNT_PASSWORD_PROVIDERS"),
+		assetsDir:                envOr("ENROLLER_ASSETS_DIR", "/assets"),
+		orgName:                  envOr("ENROLLER_ORG_NAME", "Tuist"),
+	}
+	if c.accountPassword != accountPasswordFleet && c.accountPassword != accountPasswordPerEnrollment {
+		return c, fmt.Errorf("ENROLLER_ACCOUNT_PASSWORD is %q; want %q or %q", c.accountPassword, accountPasswordFleet, accountPasswordPerEnrollment)
+	}
+	// The enroller cannot see the clusters a Mac is bootstrapped from, so
+	// it does not take per-enrollment on its own say-so: the switch task
+	// (mise -C infra run k8s:mdm-account-password enroller-on) writes this
+	// key only after it has read resetUserPassword=true from every env's
+	// provider. Without the reset, a Mac enrolled with a throwaway
+	// password fails its bootstrap and has to be enrolled again.
+	if c.accountPassword == accountPasswordPerEnrollment && strings.TrimSpace(c.accountPasswordProviders) == "" {
+		return c, fmt.Errorf("ENROLLER_ACCOUNT_PASSWORD=%s needs ENROLLER_ACCOUNT_PASSWORD_PROVIDERS, which `mise -C infra run k8s:mdm-account-password enroller-on` sets once every env's CAPI provider has resetUserPassword on", accountPasswordPerEnrollment)
 	}
 	if c.publicURL == "" {
 		return c, fmt.Errorf("ENROLLER_PUBLIC_URL is required")
@@ -242,16 +277,57 @@ func commandPlist(requestType string, fields map[string]any) ([]byte, error) {
 	return plist.MarshalIndent(envelope, plist.XMLFormat, "\t")
 }
 
-func accountConfigurationCommand(c config) ([]byte, error) {
+func accountConfigurationCommand(c config, passwordHash []byte) ([]byte, error) {
 	return commandPlist("AccountConfiguration", map[string]any{
 		"SkipPrimarySetupAccountCreation": true,
 		"AutoSetupAdminAccounts": []map[string]any{{
 			"shortName":    c.svcShortName,
 			"fullName":     c.svcFullName,
-			"passwordHash": c.svcPasswordHash,
+			"passwordHash": passwordHash,
 			"hidden":       false,
 		}},
 	})
+}
+
+// shadowHashData builds the SALTED-SHA512-PBKDF2 ShadowHashData blob
+// AccountConfiguration takes, the construction the README's generator
+// (and macadmins/pycreateuserpkg) uses.
+func shadowHashData(password, salt []byte, iterations int) ([]byte, error) {
+	entropy, err := pbkdf2.Key(sha512.New, string(password), salt, iterations, 128)
+	if err != nil {
+		return nil, err
+	}
+	return plist.Marshal(map[string]any{
+		"SALTED-SHA512-PBKDF2": map[string]any{
+			"entropy":    entropy,
+			"salt":       salt,
+			"iterations": iterations,
+		},
+	}, plist.BinaryFormat)
+}
+
+// throwawayPasswordHash hashes a random password that is dropped on
+// return, so whoever receives the command learns nothing that unlocks
+// any Mac, this one included.
+func throwawayPasswordHash() ([]byte, error) {
+	password := make([]byte, 32)
+	salt := make([]byte, 32)
+	if _, err := rand.Read(password); err != nil {
+		return nil, err
+	}
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	return shadowHashData(password, salt, 39999)
+}
+
+// accountPasswordHash is the hash this enrollment's AccountConfiguration
+// carries, or nil when there is none to send.
+func (c config) accountPasswordHash() ([]byte, error) {
+	if c.accountPassword == accountPasswordPerEnrollment {
+		return throwawayPasswordHash()
+	}
+	return c.svcPasswordHash, nil
 }
 
 func installProfileCommand(profile []byte) ([]byte, error) {
@@ -448,9 +524,15 @@ func (s *server) runEnrollSequence(id string) {
 	// the package guard at the wrong command.
 	steps := []step{
 		{
-			name:  "AccountConfiguration",
-			build: func() ([]byte, error) { return accountConfigurationCommand(s.cfg) },
-			skip:  skipIf(len(s.cfg.svcPasswordHash) == 0, "no service-account password hash configured"),
+			name: "AccountConfiguration(" + s.cfg.accountPassword + " password)",
+			build: func() ([]byte, error) {
+				hash, err := s.cfg.accountPasswordHash()
+				if err != nil {
+					return nil, err
+				}
+				return accountConfigurationCommand(s.cfg, hash)
+			},
+			skip: skipIf(s.cfg.accountPassword == accountPasswordFleet && len(s.cfg.svcPasswordHash) == 0, "no service-account password hash configured"),
 		},
 		{
 			name:  "InstallProfile(usb)",
@@ -528,6 +610,9 @@ func main() {
 	cfg, err := loadConfig()
 	if err != nil {
 		log.Fatal(err)
+	}
+	if cfg.accountPassword == accountPasswordPerEnrollment {
+		log.Printf("AccountConfiguration sends a per-enrollment throwaway password; providers checked: %s", cfg.accountPasswordProviders)
 	}
 	if cfg.pushTopic == "" {
 		log.Printf("WARNING: ENROLLER_PUSH_TOPIC is empty; the enrollment profile is not usable until the APNs ceremony has run")

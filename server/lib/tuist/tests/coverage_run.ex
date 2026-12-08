@@ -4,7 +4,9 @@ defmodule Tuist.Tests.CoverageRun do
   coverage trend, with what measured them: the build system, the coverage
   tool and its version, the repository's Git object format, the scheme
   (the configuration the figures belong to) and the platform the tests ran
-  on, which coverage-based test selection matches baselines by, and how many
+  on, which coverage-based test selection matches baselines by, the
+  project's coverage `paths` (`Tuist.Tests.Coverage.Scope`) the run was
+  stored under, and how many
   files the reports
   listed, test files included: what says a run gathered coverage when its
   product code all came prebuilt and no product line was measured. Every
@@ -30,6 +32,7 @@ defmodule Tuist.Tests.CoverageRun do
     field :git_object_format, Ch, type: "LowCardinality(String)", default: ""
     field :scheme, Ch, type: "String", default: ""
     field :platform, Ch, type: "LowCardinality(String)", default: ""
+    field :paths, Ch, type: "Array(String)", default: []
     field :git_commit_sha, Ch, type: "String", default: ""
     field :covered_lines, Ch, type: "UInt64"
     field :executable_lines, Ch, type: "UInt64"

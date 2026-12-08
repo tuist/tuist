@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -166,6 +167,8 @@ type Reconciler struct {
 	GC *Collector
 
 	CustomVolumes *CustomVolumes
+	// ActionsCache tells runner guests this host serves their Actions cache.
+	ActionsCache bool
 	// Prefetch learns the server's endpoint from runner Pods; nil without custom volumes.
 	Prefetch *PrefetchPoller
 
@@ -205,6 +208,11 @@ type Reconciler struct {
 
 	// now is the clock for the golden retry interval. Nil uses time.Now.
 	now func() time.Time
+
+	// accessWaits counts the 403s each Pod met in a row while its node
+	// access grant had not landed (nodeAccessRetry).
+	accessMu    sync.Mutex
+	accessWaits map[types.UID]int
 
 	// requeueEvents re-enqueues a Pod whose readiness probe result changed
 	// or whose golden base finished materializing, without waiting for the
@@ -310,9 +318,21 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		} else if waiting {
 			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
+		hadVM := r.Store.Get(pod.Namespace, pod.Name) != nil
+		teardownStart := time.Now()
 		if err := r.deletePod(ctx, pod); err != nil {
 			logger.Error(err, "delete failed; will retry")
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		}
+		// The host's sandbox capacity check counts a deleted Pod until its
+		// finalizer comes off just below, so this is when its VM slot is
+		// free. On 2026-12-04 a create on larch b03 was refused 39 s after
+		// the warm runner it waited for was retired, and nothing said how
+		// long that runner's VM took to go.
+		if hadVM {
+			logger.Info("pod VM torn down",
+				"teardown", time.Since(teardownStart).Round(time.Millisecond).String(),
+				"sinceDeletion", time.Since(pod.DeletionTimestamp.Time).Round(time.Millisecond).String())
 		}
 		if err := r.completePodDeletion(ctx, pod); err != nil {
 			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
@@ -395,6 +415,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 				logger.Info("runner log", "vm", entry.VMName, "runnerLog", tail)
 			}
 			logJobStart(ctx, entry)
+			recordXcodeSelection(pod.Labels["tuist.dev/runner-pool"], entry.StatusDir)
 			_ = r.deleteByKey(ctx, pod.Namespace, pod.Name)
 
 			status := &corev1.PodStatus{Reason: "TartRunExited"}
@@ -421,7 +442,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		}
 	}
 
-	if err := r.createPod(ctx, pod); err != nil {
+	err := r.createPod(ctx, pod)
+	if !apierrors.IsForbidden(err) {
+		r.nodeAccessGranted(pod.UID)
+	}
+	if err != nil {
 		reason := "TartCreateFailed"
 		switch {
 		case errors.Is(err, errGoldenPulling):
@@ -430,6 +455,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		case errors.Is(err, errMirrorSyncing):
 			reason = "ImageCacheSyncing"
 			logger.Info("waiting for the rack image cache", "reason", err.Error())
+		case apierrors.IsForbidden(err):
+			// The operator grants a host the Secrets, ConfigMaps and
+			// ServiceAccount tokens its Pods name once it sees the Pod bound
+			// here (node access), which can trail this reconcile by a moment.
+			// Ask again soon, backing off while the 403 lasts (the operator
+			// is down, or the Pod names something it was not granted).
+			retry := r.nodeAccessRetry(pod.UID)
+			logger.Info("waiting for this node's access to the Pod's references", "reason", err.Error(), "retryIn", retry)
+			_ = r.publishStatus(ctx, pod, &corev1.PodStatus{Phase: corev1.PodPending, Message: err.Error(), Reason: "WaitingForNodeAccess"})
+			return ctrl.Result{RequeueAfter: retry}, nil
 		default:
 			logger.Error(err, "create failed; will retry")
 		}
@@ -490,6 +525,12 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 	env, err := r.Resolver.Resolve(ctx, pod, c)
 	if err != nil {
 		return fmt.Errorf("resolve env: %w", err)
+	}
+
+	// The runner image's node shim points a job's Actions cache at this host
+	// while it answers (ActionsCache).
+	if r.ActionsCache && pod.Labels[runnerPodLabel] == "true" {
+		env["TUIST_ACTIONS_CACHE_URL"] = ActionsCacheGuestURL
 	}
 
 	vmName := VMNameForPod(pod)
@@ -597,6 +638,18 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 			return fmt.Errorf("tart set: %w", err)
 		}
 	}
+	// A pool can give its guests a bigger disk than the image's
+	// (RunnerPoolSpec.PodDiskGB, rendered as this annotation). The guest
+	// grows its APFS container into the space at boot, before it polls.
+	// Best-effort: on error the VM boots on the image's disk, which is what
+	// every guest had before, rather than leaving the Pod stuck.
+	diskGB, err := guestDiskGBFromPod(pod)
+	if err == nil && diskGB > 0 {
+		err = r.Tart.ResizeDisk(ctx, vmName, diskGB)
+	}
+	if err != nil && r.Recorder != nil {
+		r.Recorder.Event(pod, corev1.EventTypeWarning, "DiskResizeSkipped", fmt.Sprintf("grow VM disk: %v", err))
+	}
 
 	// Record provisioning duration once, on the path that actually starts
 	// the VM: Pod creation → here (after pull + clone + set). Recording
@@ -607,9 +660,15 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 	podProvisionDelaySeconds.WithLabelValues(pool).Observe(time.Since(pod.CreationTimestamp.Time).Seconds())
 
 	sharedDirs := []string{"env:" + envDir + ":ro"}
+	var usbDiskRequests string
 	if r.CustomVolumes != nil && pod.Labels[runnerPodLabel] == "true" {
 		if share, e := r.CustomVolumes.Share(pod); e == nil {
 			sharedDirs = append(sharedDirs, "custom-cache:"+share)
+		}
+		if r.CustomVolumes.Disks != nil {
+			if dir, e := r.CustomVolumes.Disks.RequestDir(pod); e == nil {
+				usbDiskRequests = dir
+			}
 		}
 	}
 	statusDir := StatusDirForPod(r.Tart, pod, vmName)
@@ -636,8 +695,9 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 	r.Store.Put(pod.Namespace, pod.Name, entry)
 
 	handle, err := r.Tart.RunWithOptions(ctx, vmName, tart.RunOptions{
-		SharedDirs: sharedDirs,
-		VNC:        vncCapableRunnerPod(pod),
+		SharedDirs:      sharedDirs,
+		VNC:             vncCapableRunnerPod(pod),
+		USBDiskRequests: usbDiskRequests,
 	})
 	if err != nil {
 		// Roll back the Store entry — the VM either never started
@@ -711,7 +771,7 @@ func goldenNodeLabel(vmName string) (string, bool) {
 // restarts and GC evictions without any shared in-memory state to keep
 // consistent.
 func GoldenNodeLabels(ctx context.Context, t *tart.Client) (map[string]string, error) {
-	vms, err := t.List(ctx)
+	vms, err := t.ListLocal(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -857,7 +917,7 @@ func (r *Reconciler) ensureGolden(ctx context.Context, image string) (name strin
 func (r *Reconciler) materializeGolden(ctx context.Context, image, name string) error {
 	r.pullMu.Lock()
 	defer r.pullMu.Unlock()
-	pulled, err := r.pullGoldenImage(ctx, image)
+	pulled, err := r.pullGoldenImage(ctx, image, true)
 	if err != nil {
 		return err
 	}
@@ -886,14 +946,14 @@ func (r *Reconciler) recordGolden(ctx context.Context) {
 // does or a cache's pull fails. The golden keeps the name image gives it, so
 // where the bytes came from changes nothing a Pod, a Node label or the GC
 // keys on.
-func (r *Reconciler) pullGoldenImage(ctx context.Context, image string) (imagePull, error) {
+func (r *Reconciler) pullGoldenImage(ctx context.Context, image string, reclaim bool) (imagePull, error) {
 	logger := log.FromContext(ctx)
 	mirrors, err := r.Images.sources(ctx, image)
 	if err != nil {
 		return imagePull{}, err
 	}
 	for _, pull := range mirrors {
-		err := r.pullWithReclaim(ctx, pull)
+		err := r.pullWithReclaim(ctx, pull, reclaim)
 		if err == nil {
 			return pull, nil
 		}
@@ -903,7 +963,7 @@ func (r *Reconciler) pullGoldenImage(ctx context.Context, image string) (imagePu
 		logger.Error(err, "pull from the rack image cache failed; pulling from the upstream", "image", image, "mirror", pull.mirror)
 	}
 	upstream := imagePull{ref: image}
-	if err := r.pullWithReclaim(ctx, upstream); err != nil {
+	if err := r.pullWithReclaim(ctx, upstream, reclaim); err != nil {
 		return imagePull{}, err
 	}
 	return upstream, nil
@@ -914,7 +974,7 @@ func (r *Reconciler) pullGoldenImage(ctx context.Context, image string) (imagePu
 // the digest's first provision. RunOnceReclaim is the aggressive variant:
 // under genuine no-space it evicts even within-retention unreferenced
 // goldens, which a non-aggressive pass would keep.
-func (r *Reconciler) pullWithReclaim(ctx context.Context, pull imagePull) error {
+func (r *Reconciler) pullWithReclaim(ctx context.Context, pull imagePull, reclaim bool) error {
 	source := "upstream"
 	if pull.mirror != "" {
 		source = "mirror"
@@ -925,7 +985,7 @@ func (r *Reconciler) pullWithReclaim(ctx context.Context, pull imagePull) error 
 	if err == nil {
 		return nil
 	}
-	if r.GC == nil || !IsNoSpaceError(err) {
+	if !reclaim || r.GC == nil || !IsNoSpaceError(err) {
 		return fmt.Errorf("tart pull: %w", err)
 	}
 	r.GC.RunOnceReclaim(ctx)
@@ -1553,6 +1613,7 @@ func (r *Reconciler) podStatus(ctx context.Context, pod *corev1.Pod) (*corev1.Po
 			log.FromContext(ctx).Info("runner log", "vm", entry.VMName, "runnerLog", tail)
 		}
 		logJobStart(ctx, entry)
+		recordXcodeSelection(pod.Labels["tuist.dev/runner-pool"], entry.StatusDir)
 		// Tear down the Tart clone + Store entry so the host state mirrors what
 		// the API server will see post-update, then mark the Pod Succeeded so
 		// the watcher refills the warm pool.
@@ -1816,6 +1877,16 @@ func (r *Reconciler) stopWedgedGuest(ctx context.Context, pod *corev1.Pod) {
 }
 
 func (r *Reconciler) publishStatus(ctx context.Context, pod *corev1.Pod, status *corev1.PodStatus) error {
+	// Keep the scheduler's PodScheduled condition: its transition time is the
+	// only record of when the Pod bound. The runners-controller protects a
+	// macOS Pod still pulling its golden for 20 minutes from that time; with
+	// the condition gone it measured from creation, so a Pod that waited for a
+	// seat first was retired mid-pull (2026-11-25, 26.5's warm runner on b08:
+	// unschedulable 12 minutes, retired 15 minutes into its pull).
+	scheduled := slices.IndexFunc(status.Conditions, func(c corev1.PodCondition) bool { return c.Type == corev1.PodScheduled })
+	if previous := slices.IndexFunc(pod.Status.Conditions, func(c corev1.PodCondition) bool { return c.Type == corev1.PodScheduled }); scheduled < 0 && previous >= 0 {
+		status.Conditions = append([]corev1.PodCondition{pod.Status.Conditions[previous]}, status.Conditions...)
+	}
 	pod.Status = *status
 	return r.CachedClient.Status().Update(ctx, pod)
 }
@@ -1950,6 +2021,27 @@ func vmResourcesFromPod(c corev1.Container) (cpu int, memoryMB int) {
 	cpu = pickIntCPU(c.Resources.Limits, c.Resources.Requests)
 	memoryMB = pickIntMemoryMB(c.Resources.Limits, c.Resources.Requests)
 	return cpu, memoryMB
+}
+
+// guestDiskGBAnnotation sizes the VM's disk in decimal GB (Tart's
+// `--disk-size` unit). The runners-controller renders it from
+// RunnerPoolSpec.PodDiskGB; keep the name in step with
+// internal/podtemplate there.
+const guestDiskGBAnnotation = "tuist.dev/guest-disk-gb"
+
+// guestDiskGBFromPod returns the disk size the Pod asks for, 0 when it
+// asks for none. A malformed value is an error rather than a silent
+// default: the Pod's jobs were sized for the bigger disk.
+func guestDiskGBFromPod(pod *corev1.Pod) (int, error) {
+	value, ok := pod.Annotations[guestDiskGBAnnotation]
+	if !ok {
+		return 0, nil
+	}
+	gb, err := strconv.Atoi(value)
+	if err != nil || gb <= 0 {
+		return 0, fmt.Errorf("annotation %s=%q is not a positive whole number of GB", guestDiskGBAnnotation, value)
+	}
+	return gb, nil
 }
 
 func pickIntCPU(lists ...corev1.ResourceList) int {
@@ -2094,4 +2186,29 @@ func (s *Store) Snapshot() map[string]*Entry {
 		out[k] = v
 	}
 	return out
+}
+
+// nodeAccessRetry is how long to wait before retrying a Pod whose references
+// this host may not read yet: 2 s, doubling with each 403 in a row, up to
+// the usual 30 s.
+func (r *Reconciler) nodeAccessRetry(uid types.UID) time.Duration {
+	r.accessMu.Lock()
+	defer r.accessMu.Unlock()
+	if r.accessWaits == nil {
+		r.accessWaits = map[types.UID]int{}
+	}
+	n := r.accessWaits[uid]
+	r.accessWaits[uid] = n + 1
+	retry := 2 * time.Second
+	for i := 0; i < n && retry < 30*time.Second; i++ {
+		retry *= 2
+	}
+	return min(retry, 30*time.Second)
+}
+
+// nodeAccessGranted resets the backoff once the Pod got past its references.
+func (r *Reconciler) nodeAccessGranted(uid types.UID) {
+	r.accessMu.Lock()
+	defer r.accessMu.Unlock()
+	delete(r.accessWaits, uid)
 }

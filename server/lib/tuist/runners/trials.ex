@@ -1,7 +1,8 @@
 defmodule Tuist.Runners.Trials do
   @moduledoc """
   Runner trials: an account that uses runners without being billed for
-  them, until someone deliberately ends it.
+  them, until someone deliberately ends it or the end date set for it
+  passes.
 
   ## What a trial is
 
@@ -20,6 +21,11 @@ defmodule Tuist.Runners.Trials do
   metering path stay ignorant of commercial arrangements.
 
   ## Ending one
+
+  A trial runs until `cancel/2`, or until its `runner_trial_ends_at` when
+  one is set (`start/2` or `schedule_end/2`). `end_due/1`, run hourly,
+  cancels a trial whose end has passed as of that instant, so the billing
+  split below falls on the scheduled time rather than on when the job ran.
 
   Ending a trial adds the runner items to the account's live
   subscription, which is what makes its usage billable from then on.
@@ -65,17 +71,64 @@ defmodule Tuist.Runners.Trials do
   def on_trial?(_account), do: false
 
   @doc """
-  Puts `account` on a runner trial, open-ended until `cancel/1`.
+  Puts `account` on a runner trial, open-ended until `cancel/2` unless
+  `ends_at` schedules its end.
 
   Restarting a trial for an account whose previous one was cancelled is
-  allowed: the new start replaces both timestamps, so the account reads
+  allowed: the new start replaces the timestamps, so the account reads
   as on trial again.
   """
-  def start(%Account{} = account) do
+  def start(%Account{} = account, ends_at \\ nil) do
     transition(account, %{
       runner_trial_started_at: DateTime.utc_now(),
-      runner_trial_ended_at: nil
+      runner_trial_ended_at: nil,
+      runner_trial_ends_at: ends_at
     })
+  end
+
+  @doc """
+  Sets when `account`'s running trial ends, or with `nil` makes it
+  open-ended again. Stripe is not touched until the trial actually ends.
+
+  Returns `{:error, :not_on_trial}` when the account is not on a trial.
+  """
+  def schedule_end(%Account{} = account, ends_at) do
+    if on_trial?(account) do
+      account |> Account.runner_trial_changeset(%{runner_trial_ends_at: ends_at}) |> Repo.update()
+    else
+      {:error, :not_on_trial}
+    end
+  end
+
+  @doc """
+  Cancels every running trial whose scheduled end is at or before `now`,
+  each as of its scheduled end, and returns how many it ended.
+
+  A trial whose cancellation fails, for example because Stripe refused the
+  runner items, stays running and is retried on the next run.
+  """
+  def end_due(%DateTime{} = now \\ DateTime.utc_now()) do
+    from(a in Account,
+      where: not is_nil(a.runner_trial_started_at) and is_nil(a.runner_trial_ended_at),
+      where: a.runner_trial_ends_at <= ^now,
+      select: a.id
+    )
+    |> Repo.all()
+    |> Enum.count(fn account_id ->
+      Repo.transaction(fn ->
+        # Re-read under a lock: an operator may have cancelled or rescheduled
+        # the trial since the query above.
+        account = Repo.one!(from(a in Account, where: a.id == ^account_id, lock: "FOR UPDATE"))
+
+        with true <- on_trial?(account) and not is_nil(account.runner_trial_ends_at),
+             false <- DateTime.after?(account.runner_trial_ends_at, now),
+             {:ok, _account} <- cancel(account, account.runner_trial_ends_at) do
+          true
+        else
+          _ -> false
+        end
+      end) == {:ok, true}
+    end)
   end
 
   @doc """
@@ -86,9 +139,43 @@ defmodule Tuist.Runners.Trials do
   """
   def cancel(%Account{} = account, ended_at \\ DateTime.utc_now()) do
     if on_trial?(account) do
-      transition(account, %{runner_trial_ended_at: ended_at})
+      transition(account, %{runner_trial_ended_at: ended_at, runner_trial_ends_at: nil})
     else
       {:error, :not_on_trial}
+    end
+  end
+
+  @doc """
+  Makes the runner usage of `account`, which is not on a trial, billable
+  from now by adding the runner items its subscription lacks, such as a
+  subscription that predates runner Prices on an account never put on a
+  trial.
+
+  Stamps `runner_trial_ended_at` as `cancel/1` does, because that instant
+  is where `Billing.usage_windows/3` splits the day: without it, the day's
+  usage from before the items existed would be invoiced too.
+
+  Changes nothing and returns `{:error, :runner_items_present}` when the
+  subscription already carries every runner item, or
+  `{:error, :no_subscription}` when the account has none.
+  """
+  def start_billing(%Account{} = account) do
+    if on_trial?(account) do
+      {:error, :on_trial}
+    else
+      Repo.transaction(fn ->
+        account =
+          account
+          |> Account.runner_trial_changeset(%{runner_trial_ended_at: DateTime.utc_now()})
+          |> Repo.update!()
+
+        case Billing.sync_runner_subscription_items(account) do
+          {:ok, :unchanged} -> Repo.rollback(:runner_items_present)
+          {:ok, :no_subscription} -> Repo.rollback(:no_subscription)
+          {:ok, _subscription} -> account
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
     end
   end
 

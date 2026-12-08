@@ -363,6 +363,56 @@ defmodule Tuist.Accounts.UserNotifier do
     ArgumentError -> {:error, :invalid_mailer_configuration}
   end
 
+  def deliver_ssh_key_change_notification(user, added?) do
+    subject =
+      if added?,
+        do: dgettext("dashboard_account", "SSH key added"),
+        else: dgettext("dashboard_account", "SSH key removed")
+
+    user.email
+    |> build_email(subject, %{
+      title: subject,
+      paragraphs: [
+        dgettext(
+          "dashboard_account",
+          "The SSH keys that can connect to your accounts' sandboxes were changed."
+        ),
+        dgettext(
+          "dashboard_account",
+          "If you did not make this change, contact Tuist support immediately and secure your account."
+        )
+      ]
+    })
+    |> Mailer.deliver_now()
+  rescue
+    ArgumentError -> {:error, :invalid_mailer_configuration}
+  end
+
+  def deliver_github_connection_notification(user, connected?) do
+    subject =
+      if connected?,
+        do: dgettext("dashboard_account", "GitHub account connected"),
+        else: dgettext("dashboard_account", "GitHub account disconnected")
+
+    user.email
+    |> build_email(subject, %{
+      title: subject,
+      paragraphs: [
+        dgettext(
+          "dashboard_account",
+          "The GitHub account whose repository access your Tuist account uses was changed."
+        ),
+        dgettext(
+          "dashboard_account",
+          "If you did not make this change, contact Tuist support immediately and secure your account."
+        )
+      ]
+    })
+    |> Mailer.deliver_now()
+  rescue
+    ArgumentError -> {:error, :invalid_mailer_configuration}
+  end
+
   def deliver_recovery_notification(user, event) do
     {subject, message} =
       case event do

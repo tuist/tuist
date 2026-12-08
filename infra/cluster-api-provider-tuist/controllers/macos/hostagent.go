@@ -216,6 +216,9 @@ type hostSizing struct {
 	// overridable per Machine (see hostTart). Empty keeps the fleet's.
 	TartVersion string
 	TartTarball []byte
+	// TailscaleBinaries is resolved like Tart (see hostTailscale). Nil keeps
+	// the fleet's.
+	TailscaleBinaries []byte
 }
 
 // TartVersionAnnotation pins one Machine's Tart to a release the operator
@@ -256,6 +259,45 @@ func reportUnavailableTartPin(machine client.Object, fleet bootstrap.Config, rel
 		TartVersionAnnotation, pinned, strings.Join(available, ", "), fleet.TartVersion)
 }
 
+// TailscaleVersionAnnotation pins one Machine's Tailscale to a release the
+// operator image carries, over the fleet's (--tailscale-version). It is how a
+// new Tailscale reaches one host before the fleet, and how one host is rolled
+// back.
+const TailscaleVersionAnnotation = "tuist.dev/tailscale-version"
+
+// hostTailscale resolves the Tailscale binaries a Machine should run: the
+// release its TailscaleVersionAnnotation names, or the fleet's (nil). A pin
+// never turns Tailscale on for a fleet that runs without it, and a pin naming a
+// release the image does not carry is ignored here and reported by
+// reportUnavailableTailscalePin.
+func hostTailscale(machine client.Object, fleet bootstrap.Config, releases map[string][]byte) []byte {
+	pinned := machine.GetAnnotations()[TailscaleVersionAnnotation]
+	if pinned == "" || len(fleet.TailscaleBinaries) == 0 {
+		return nil
+	}
+	return releases[pinned]
+}
+
+// reportUnavailableTailscalePin warns on a Machine whose
+// TailscaleVersionAnnotation names a release the operator image does not carry.
+func reportUnavailableTailscalePin(machine client.Object, releases map[string][]byte, recorder record.EventRecorder) {
+	pinned := machine.GetAnnotations()[TailscaleVersionAnnotation]
+	if pinned == "" {
+		return
+	}
+	if _, ok := releases[pinned]; ok {
+		return
+	}
+	available := make([]string, 0, len(releases))
+	for version := range releases {
+		available = append(available, version)
+	}
+	slices.Sort(available)
+	recorder.Eventf(machine, corev1.EventTypeWarning, "TailscaleVersionUnavailable",
+		"%s=%s names no Tailscale release in this operator image (it carries %s); the host stays on the fleet's",
+		TailscaleVersionAnnotation, pinned, strings.Join(available, ", "))
+}
+
 // applyHostSizing overlays one host's sizing onto the fleet config. It is the
 // one seam between fleet-wide and per-host: everything else in a
 // bootstrap.Config is either identical fleet-wide or lives in PerHost.
@@ -271,6 +313,9 @@ func applyHostSizing(fleet bootstrap.Config, sizing hostSizing, perHost bootstra
 	if sizing.TartVersion != "" {
 		cfg.TartVersion = sizing.TartVersion
 		cfg.TartTarball = sizing.TartTarball
+	}
+	if sizing.TailscaleBinaries != nil {
+		cfg.TailscaleBinaries = sizing.TailscaleBinaries
 	}
 
 	// Both of these are per-guest host resources, so they follow the host's
@@ -432,7 +477,11 @@ func reconcileEgressService(
 				Protocol: corev1.ProtocolTCP,
 			})
 		}
+		// sandbox-ports is declared whether or not the fleet turned sandbox
+		// port forwarding on: nothing listens on it until a host's
+		// tart-kubelet gets --sandbox-port-relay-port.
 		svc.Spec.Ports = append(svc.Spec.Ports,
+			corev1.ServicePort{Name: "sandbox-ports", Port: SandboxPortRelayPort, Protocol: corev1.ProtocolTCP},
 			corev1.ServicePort{Name: "ssh", Port: 22, Protocol: corev1.ProtocolTCP})
 		return nil
 	})

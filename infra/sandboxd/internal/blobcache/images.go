@@ -51,9 +51,16 @@ type imageState struct {
 
 // Image returns the scope's inputs image for a workspace of the given size,
 // if one is built, and starts a rebuild in the background when the scope's
-// hot blobs changed since the last one.
+// hot blobs changed since the last one. It builds none while the cache still
+// restores what a previous daemon left (see restore), which would leave the
+// first image without most of those blobs for rebuildInterval.
 func (c *Cache) Image(s Scope, workspaceBytes int64) (string, bool) {
-	ns := s.key()
+	select {
+	case <-c.restored:
+	default:
+		return "", false
+	}
+	ns := s.Key()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.images == nil {

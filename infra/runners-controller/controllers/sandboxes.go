@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -13,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/metrics"
@@ -26,6 +28,12 @@ import (
 // retires idle warm runners on a node whose growth the kubelet deferred for
 // lack of room. Runners executing a job are never chosen.
 //
+// While a growth waits, the node carries a PreferNoSchedule growth taint
+// (sandboxGrowthTaintKey), so the pools refill the runners they retired on
+// other nodes rather than on the one the growth waits on. A runner that lands
+// there anyway is retired without the usual grace once it has stayed
+// unclaimed for arrivalGrace.
+//
 // A remote execution worker (infra/helm/remote-execution) on a shared host
 // is a second daemon on the node with its own carve-out. It connects to the
 // server as `<node>.remote-execution`, so its grants carry that name.
@@ -34,9 +42,28 @@ const (
 	executionDaemonLabel    = "tuist.dev/remote-execution-daemon"
 	executionDaemonSuffix   = ".remote-execution"
 	sandboxdContainer       = "sandboxd"
+	vmmContainer            = "vmm"
 	preemptedForSandboxes   = "sandboxes"
 	podResizePendingType    = corev1.PodConditionType("PodResizePending")
 	podResizeDeferredReason = "Deferred"
+
+	// sandboxGrowthTaintKey marks a node whose sandbox growth the kubelet
+	// deferred. PreferNoSchedule: the scheduler places runners elsewhere
+	// while another node has room, and still uses the node when none has.
+	sandboxGrowthTaintKey = "tuist.dev/sandbox-growth"
+	// sandboxGrowthSinceAnnotation is when the node was tainted, the start
+	// of its growth episode (see sandboxGrowthSince).
+	sandboxGrowthSinceAnnotation = "tuist.dev/sandbox-growth-since"
+	// sandboxGrowthTaintLinger keeps the taint after a growth goes through,
+	// because the server grows a carve-out in steps and the next one is
+	// usually deferred again within seconds.
+	sandboxGrowthTaintLinger = 30 * time.Second
+	// arrivalGrace replaces preemptionGrace for a runner scheduled onto a
+	// node after its growth was deferred. It took memory the growth was
+	// already waiting for, so the churn the grace guards against has
+	// already happened; it only gets long enough, several 2 s dispatch
+	// polls, to claim a job it was created for.
+	arrivalGrace = 10 * time.Second
 )
 
 // sandboxDaemon is one sandboxd Pod as the autoscaler sees it.
@@ -46,9 +73,16 @@ type sandboxDaemon struct {
 	native bool
 	// memory is the largest of the request, allocated resources and applied
 	// container resources, so an incomplete shrink never frees memory early.
-	memory      int64
-	cpuMilli    int64
-	terminating bool
+	memory   int64
+	cpuMilli int64
+	// floorMemory and floorCPUMilli are what the daemon still holds once
+	// the server has paused every sandbox on its host, as it does for a
+	// reservation's reclaim: its resized container back at its chart floor
+	// (MEMORY_FLOOR_GIB, CPU_FLOOR_MILLI). A daemon whose floor is unknown,
+	// or a native macOS execution, holds all of memory and cpuMilli.
+	floorMemory   int64
+	floorCPUMilli int64
+	terminating   bool
 	// deferred is how many more bytes a growth the kubelet deferred is
 	// waiting for on the node.
 	deferred int64
@@ -97,6 +131,7 @@ func listSandboxDaemons(ctx context.Context, reader client.Reader, namespace str
 		return nil, fmt.Errorf("list sandbox daemons: %w", err)
 	}
 	daemons := make([]sandboxDaemon, 0, len(pods.Items))
+	configs := map[string]map[string]string{}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		native := pod.Labels[macosSandboxRole] == "execution"
@@ -113,12 +148,24 @@ func listSandboxDaemons(ctx context.Context, reader client.Reader, namespace str
 		}
 		daemon := sandboxDaemon{native: native, name: pod.Name, node: pod.Spec.NodeName, memory: max(asked, allocated)}
 		daemon.execution = pod.Labels[executionDaemonLabel] == "true"
+		var config map[string]string
+		if !native {
+			config = daemonConfig(ctx, reader, pod, configs)
+		}
 		if daemon.execution {
-			daemon.floorBytes, daemon.ceilingBytes = envGiB(pod, "MEMORY_FLOOR_GIB"), envGiB(pod, "MEMORY_CEILING_GIB")
+			daemon.floorBytes, daemon.ceilingBytes = configGiB(pod, config, "MEMORY_FLOOR_GIB"), configGiB(pod, config, "MEMORY_CEILING_GIB")
 		}
 		daemon.terminating = !pod.DeletionTimestamp.IsZero()
 		footprint := podFootprint(pod)
 		daemon.cpuMilli = footprint.Cpu().MilliValue()
+		cpuAsked, cpuAllocated := daemonCPU(pod)
+		if !native {
+			daemon.cpuMilli = max(daemon.cpuMilli, cpuAsked, cpuAllocated)
+		}
+		daemon.floorMemory, daemon.floorCPUMilli = daemon.memory, daemon.cpuMilli
+		if !native && !daemon.terminating {
+			daemon.floorMemory, daemon.floorCPUMilli = daemonFloor(pod, config, daemon.memory, daemon.cpuMilli)
+		}
 		if native && pod.Status.Phase != corev1.PodRunning {
 			daemon.deferred = asked
 		}
@@ -126,12 +173,53 @@ func listSandboxDaemons(ctx context.Context, reader client.Reader, namespace str
 		if pod.DeletionTimestamp.IsZero() && resizeDeferred(pod) && asked > allocated {
 			daemon.deferred = asked - allocated
 		}
-		if cpuAsked, cpuAllocated := daemonCPU(pod); !native && pod.DeletionTimestamp.IsZero() && resizeDeferred(pod) && cpuAsked > cpuAllocated {
+		if !native && pod.DeletionTimestamp.IsZero() && resizeDeferred(pod) && cpuAsked > cpuAllocated {
 			daemon.deferredCPU = cpuAsked - cpuAllocated
 		}
 		daemons = append(daemons, daemon)
 	}
 	return daemons, nil
+}
+
+// daemonFloor is what a daemon Pod holds once the server has paused every
+// sandbox on its host: the container the server resizes (vmm when the Pod has
+// one, else sandboxd) back at its chart floor, the other containers at their
+// requests. Without a known floor, or above what the Pod holds now, it is
+// what the Pod holds now.
+func daemonFloor(pod *corev1.Pod, config map[string]string, memory, cpuMilli int64) (int64, int64) {
+	floorMemory := configGiB(pod, config, "MEMORY_FLOOR_GIB")
+	floorCPU := configInt(pod, config, "CPU_FLOOR_MILLI")
+	if floorMemory == 0 || floorCPU == 0 {
+		return memory, cpuMilli
+	}
+	resized := sandboxdContainer
+	for _, c := range pod.Spec.Containers {
+		if c.Name == vmmContainer {
+			resized = vmmContainer
+		}
+	}
+	for _, c := range pod.Spec.Containers {
+		if c.Name == resized {
+			continue
+		}
+		floorMemory += c.Resources.Requests.Memory().Value()
+		floorCPU += c.Resources.Requests.Cpu().MilliValue()
+	}
+	return min(floorMemory, memory), min(floorCPU, cpuMilli)
+}
+
+// nodeAfterSandboxReclaim is nodeWithoutSandboxes with each daemon at its
+// floor (daemonFloor): what a reservation can expect of the host, since a
+// reserved host's grant asks the server to pause its idle sandboxes, move
+// them off and shrink the daemons. Sandboxes in a turn stay until it ends,
+// which the reservation waits out like a running job.
+func nodeAfterSandboxReclaim(node *corev1.Node, daemons []sandboxDaemon) *corev1.Node {
+	reclaimed := make([]sandboxDaemon, len(daemons))
+	for i, d := range daemons {
+		d.memory, d.cpuMilli = d.floorMemory, d.floorCPUMilli
+		reclaimed[i] = d
+	}
+	return nodeWithoutSandboxes(node, reclaimed)
 }
 
 // nodeWithoutSandboxes is a calculation-only copy. Runner occupancy is still
@@ -207,17 +295,6 @@ func resizeDeferred(pod *corev1.Pod) bool {
 		}
 	}
 	return false
-}
-
-// sandboxMemoryOnNodes sums the daemons' memory on the given nodes.
-func sandboxMemoryOnNodes(daemons []sandboxDaemon, nodes map[string]bool) int64 {
-	var total int64
-	for _, d := range daemons {
-		if nodes[d.node] {
-			total += d.memory
-		}
-	}
-	return total
 }
 
 // sandboxCandidate is an idle warm runner that could make room on a node.
@@ -325,6 +402,13 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 		inFleet[nodes.Items[i].Name] = !isReserved(&nodes.Items[i]) && !nodes.Items[i].Spec.Unschedulable
 	}
 	deficits := map[string]sandboxRoom{}
+	// When the node's current growth episode began, from its growth taint.
+	growthSince := map[string]time.Time{}
+	for i := range nodes.Items {
+		if since, ok := sandboxGrowthSince(&nodes.Items[i]); ok {
+			growthSince[nodes.Items[i].Name] = since
+		}
+	}
 	daemons, err := r.sandboxDaemons(ctx)
 	if err != nil {
 		return false, err
@@ -364,11 +448,40 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 		room.cpuMilli += cpu
 		freeing[node] = room
 	}
-	for node, runners := range retired {
-		for _, runner := range runners {
-			free(node, runner.memory, runner.cpuMilli)
-		}
+	present := map[types.UID]bool{}
+	for i := range pods.Items {
+		present[pods.Items[i].UID] = true
 	}
+	for node, runners := range retired {
+		// A runner retired and already gone gave its memory back to the
+		// node, and a runner bound there after it took that memory, not the
+		// growth: it no longer counts as on its way back.
+		var gone sandboxRoom
+		var since time.Time
+		for uid, runner := range runners {
+			if present[uid] {
+				free(node, runner.memory, runner.cpuMilli)
+				continue
+			}
+			gone.memory += runner.memory
+			gone.cpuMilli += runner.cpuMilli
+			if since.IsZero() || runner.at.Before(since) {
+				since = runner.at
+			}
+		}
+		if since.IsZero() {
+			continue
+		}
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			if pod.Spec.NodeName == node && isAlive(pod) && podScheduledAt(pod).After(since) {
+				gone.memory -= podMemory(pod)
+				gone.cpuMilli -= allocationPodRequest(pod, corev1.ResourceCPU)
+			}
+		}
+		free(node, max(gone.memory, 0), max(gone.cpuMilli, 0))
+	}
+	protected := sandboxProtectedRunners(pods.Items, pools)
 	candidates := map[string][]sandboxCandidate{}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
@@ -392,11 +505,11 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 			continue
 		}
 		owner, ok := pools[pod.Labels["tuist.dev/runner-pool"]]
-		if !ok || !isIdle(pod) || isStaleRunner(pod, owner) || !isWarmCapacity(pod, owner) {
+		if !ok || !isIdle(pod) || isStaleRunner(pod, owner) || !isWarmCapacity(pod, owner) || protected[pod.UID] {
 			continue
 		}
 		since, ok := warmSince(pod)
-		if !ok || now.Sub(since) < preemptionGrace {
+		if !ok || now.Sub(since) < sandboxPreemptionGrace(pod, growthSince[node]) {
 			continue
 		}
 		candidates[node] = append(candidates[node], sandboxCandidate{pod: pod, pool: owner.Name, since: since})
@@ -419,6 +532,9 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 			}
 		}
 		plan = planNativeSandboxPreemption(nodes.Items, allPods.Items, memory, candidates, now)
+		if r.reportsSandboxAllocations(pool, fleet) {
+			logWaitingNativeReservations(logger, memory, candidates, plan)
+		}
 	}
 	var mine []*corev1.Pod
 	for _, c := range plan {
@@ -462,6 +578,35 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 	logger.Info("retiring idle runners for a sandbox carve-out's growth",
 		"from", current, "to", target, "pods", len(mine), "nodes", len(deficits))
 	return true, nil
+}
+
+// logWaitingNativeReservations records which macOS hosts the planner sees a
+// sandbox reservation waiting on, and why it retires nothing on a host. On
+// 2026-12-02 a create on larch a03 waited two minutes for CI while both of
+// the host's runners sat idle and warm, and no log said whether the planner
+// saw the host waiting at all. Only the fleet's reporting pool logs it, so a
+// waiting reservation is one line per tick, not one per pool.
+func logWaitingNativeReservations(logger logr.Logger, waiting map[string]int64, candidates map[string][]sandboxCandidate, plan []sandboxCandidate) {
+	planned := map[string]int{}
+	for _, c := range plan {
+		planned[c.pod.Spec.NodeName]++
+	}
+	nodes := make([]string, 0, len(waiting))
+	for node := range waiting {
+		nodes = append(nodes, node)
+	}
+	sort.Strings(nodes)
+	var unplanned []string
+	for _, node := range nodes {
+		switch {
+		case planned[node] > 0:
+		case len(candidates[node]) == 0:
+			unplanned = append(unplanned, node+"=no_idle_warm_runner")
+		default:
+			unplanned = append(unplanned, node+"=would_not_fit")
+		}
+	}
+	logger.Info("macOS sandbox reservations waiting for CI", "nodes", nodes, "retiring", len(plan), "unplanned", unplanned)
 }
 
 // retiredRunner is a runner retired for a sandbox growth, remembered after
@@ -508,4 +653,111 @@ func (r *AutoscalerReconciler) rememberRetiredForSandboxes(pod *corev1.Pod, now 
 		r.sandboxRetired[pod.Spec.NodeName] = map[types.UID]retiredRunner{}
 	}
 	r.sandboxRetired[pod.Spec.NodeName][pod.UID] = retiredRunner{memory: podMemory(pod), cpuMilli: allocationPodRequest(pod, corev1.ResourceCPU), at: now}
+}
+
+// sandboxPreemptionGrace is how long `pod` must have been warm before a
+// growth episode on its node that began at `growthSince` can retire it.
+func sandboxPreemptionGrace(pod *corev1.Pod, growthSince time.Time) time.Duration {
+	if !growthSince.IsZero() && podScheduledAt(pod).After(growthSince) {
+		return arrivalGrace
+	}
+	return preemptionGrace
+}
+
+// podScheduledAt is when the Pod was bound to its node, or its creation
+// when the scheduler has not reported it.
+func podScheduledAt(pod *corev1.Pod) time.Time {
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionTrue {
+			return condition.LastTransitionTime.Time
+		}
+	}
+	return pod.CreationTimestamp.Time
+}
+
+// sandboxGrowthSince is when the node's current growth episode began: the
+// time the reporter tainted it, kept in an annotation beside the taint. The
+// PodResizePending condition cannot say it, because the kubelet resets its
+// transition time whenever the deferral's message changes, which it does as
+// Pods come and go.
+func sandboxGrowthSince(node *corev1.Node) (time.Time, bool) {
+	if !hasSandboxGrowthTaint(node) {
+		return time.Time{}, false
+	}
+	since, err := time.Parse(time.RFC3339, node.Annotations[sandboxGrowthSinceAnnotation])
+	return since, err == nil
+}
+
+// markSandboxGrowthNodes taints the nodes whose sandbox growth waits for
+// room, and lifts the taint sandboxGrowthTaintLinger after the last one
+// went through. Runner Pods do not tolerate it, so replacements for the
+// runners retired for a growth prefer other nodes. Nodes are patched with
+// an optimistic lock so a taint another writer added since the read is
+// never dropped.
+func (r *AutoscalerReconciler) markSandboxGrowthNodes(ctx context.Context, nodes []corev1.Node, daemons []sandboxDaemon, now time.Time) error {
+	waiting := map[string]bool{}
+	for _, d := range daemons {
+		if d.deferred > 0 || d.deferredCPU > 0 {
+			waiting[d.node] = true
+		}
+	}
+	r.sandboxMu.Lock()
+	if r.sandboxGrowthSeen == nil {
+		r.sandboxGrowthSeen = map[string]time.Time{}
+	}
+	want := map[string]bool{}
+	for i := range nodes {
+		name := nodes[i].Name
+		if waiting[name] {
+			r.sandboxGrowthSeen[name] = now
+		}
+		if seen, ok := r.sandboxGrowthSeen[name]; ok {
+			if now.Sub(seen) < sandboxGrowthTaintLinger {
+				want[name] = true
+			} else {
+				delete(r.sandboxGrowthSeen, name)
+			}
+		}
+	}
+	r.sandboxMu.Unlock()
+
+	var errs []error
+	for i := range nodes {
+		node := &nodes[i]
+		if hasSandboxGrowthTaint(node) == want[node.Name] {
+			continue
+		}
+		patched := node.DeepCopy()
+		taints := make([]corev1.Taint, 0, len(patched.Spec.Taints)+1)
+		for _, taint := range patched.Spec.Taints {
+			if taint.Key != sandboxGrowthTaintKey {
+				taints = append(taints, taint)
+			}
+		}
+		if want[node.Name] {
+			taints = append(taints, corev1.Taint{Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule})
+			if patched.Annotations == nil {
+				patched.Annotations = map[string]string{}
+			}
+			patched.Annotations[sandboxGrowthSinceAnnotation] = now.UTC().Format(time.RFC3339)
+		} else {
+			delete(patched.Annotations, sandboxGrowthSinceAnnotation)
+		}
+		patched.Spec.Taints = taints
+		if err := r.Patch(ctx, patched, optimisticPatch(node)); err != nil {
+			errs = append(errs, fmt.Errorf("sandbox growth taint on %s: %w", node.Name, err))
+			continue
+		}
+		log.FromContext(ctx).Info("sandbox growth taint", "node", node.Name, "tainted", want[node.Name])
+	}
+	return errors.Join(errs...)
+}
+
+func hasSandboxGrowthTaint(node *corev1.Node) bool {
+	for _, taint := range node.Spec.Taints {
+		if taint.Key == sandboxGrowthTaintKey {
+			return true
+		}
+	}
+	return false
 }

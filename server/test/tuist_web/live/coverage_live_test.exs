@@ -434,7 +434,7 @@ defmodule TuistWeb.CoverageLiveTest do
       refute table =~ "Release"
 
       newest = List.last(runs)
-      assert has_element?(lv, "#coverage-recent-runs-table a[href$='/tests/test-runs/#{newest.id}']")
+      assert has_element?(lv, "#coverage-recent-runs-table a[href*='/tests/test-runs/#{newest.id}?from=']")
 
       more =
         lv
@@ -475,6 +475,27 @@ defmodule TuistWeb.CoverageLiveTest do
         |> Enum.map(&(&1 |> Floki.text() |> String.trim()))
 
       assert labels == ["mix test · clickhouse-current", "mix test"]
+    end
+
+    test "lists a run selective testing skipped whole as Partial", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      measured = main_run(project, organization, "a", [file("Sources/A.swift", [1, 0])])
+
+      skipped =
+        main_run(project, organization, "b", [], %{
+          scheme: "Acceptance",
+          coverage_enabled: true,
+          xcode_coverage: nil,
+          recompute: false,
+          complete: false
+        })
+
+      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/coverage")
+      assert has_element?(lv, "#coverage-recent-run-kind-#{skipped.id}", "Partial")
+      assert has_element?(lv, "#coverage-recent-run-kind-#{measured.id}", "Full")
     end
 
     test "says when no run named the branch in the period", %{conn: conn, organization: organization, project: project} do

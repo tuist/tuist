@@ -3,8 +3,10 @@ import Mockable
 import Testing
 import TuistProcess
 
+import TestCoverageAttribution
 @testable import TuistSupport
 
+@Suite(.coverageAttribution)
 struct SecurityControllerTests {
     private let subject: SecurityController
     private let commandRunner = MockCommandRunning()

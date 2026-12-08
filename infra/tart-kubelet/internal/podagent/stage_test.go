@@ -2,6 +2,9 @@ package podagent
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -9,6 +12,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
 )
 
 const (
@@ -35,7 +41,122 @@ func heldGoldensOf(images ...string) map[string]struct{} {
 }
 
 func stagingPrewarmer(pools *poolLister, goldens *recordingGoldens) *Prewarmer {
-	return &Prewarmer{K8s: pools, Goldens: goldens, Fleet: rackFleet, DiskFree: plentyOfDisk}
+	return &Prewarmer{K8s: pools, Goldens: goldens, Fleet: rackFleet, Disk: plentyOfDisk}
+}
+
+func TestStagePrewarmsStandaloneBasesBeforeTheirRunnerPublishes(t *testing.T) {
+	const base = "ghcr.io/tuist/tuist-runner@sha256:base26"
+	const other = "ghcr.io/tuist/tuist-runner@sha256:base27"
+	for _, tc := range []struct {
+		name        string
+		budget      string
+		held        []string
+		want        []string
+		wantGoldens int
+	}{
+		{"budget selects the warm line even without a held golden", "1", nil, []string{base}, 1},
+		{"zero budget", "0", []string{img266, img270}, nil, 0},
+		{"without a budget only served lines", "", []string{img270}, []string{other}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pools := &poolLister{
+				pools: []unstructured.Unstructured{
+					bundlePool("warm", img266, "bundle-26", "stacked", 1, 1),
+					bundlePool("warm-12vcpu", img266, "bundle-26", "stacked", 0, 0),
+					bundlePool("other", img270, "bundle-27", "stacked", 0, 0),
+					catalogPool("standalone", img261, "26.1", "standalone", 0, 0),
+				},
+				bases: map[string]string{"bundle-26.stacked": base, "bundle-27.stacked": other, "26.1.standalone": base},
+			}
+			if tc.budget != "" {
+				pools.budgets = map[string]string{rackFleet: tc.budget}
+			}
+			goldens := &recordingGoldens{held: heldGoldensOf(tc.held...)}
+			p := stagingPrewarmer(pools, goldens)
+			p.stage(context.Background())
+			if !reflect.DeepEqual(goldens.bases, tc.want) || len(goldens.pulled) != tc.wantGoldens {
+				t.Fatalf("prewarmed bases %v, want %v (goldens %v)", goldens.bases, tc.want, goldens.pulled)
+			}
+			// A cached base is not pulled again on the next staging pass.
+			goldens.cached = map[string]bool{base: true, other: true}
+			goldens.bases = nil
+			p.stage(context.Background())
+			if len(goldens.bases) != 0 {
+				t.Fatalf("re-pulled cached bases %v", goldens.bases)
+			}
+		})
+	}
+}
+
+func TestStageBasePrewarmKeepsColdDiskAndJobSafeguards(t *testing.T) {
+	const base = "ghcr.io/tuist/tuist-runner@sha256:base26"
+	pool := bundlePool("warm", img266, "bundle-26", "stacked", 1, 1)
+	labels := pool.GetLabels()
+	labels[goldenPullGiBLabel] = "220"
+	pool.SetLabels(labels)
+	for _, tc := range []struct {
+		name     string
+		free     float64
+		busy     bool
+		awaiting bool
+		want     bool
+	}{
+		{"full base does not fit though an overlay would", 25, false, false, false},
+		{"full base fits", 30, false, false, true},
+		{"a Pod is waiting", 30, false, true, false},
+		{"a job is running", 30, true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pools := &poolLister{pools: []unstructured.Unstructured{pool}, bases: map[string]string{"bundle-26.stacked": base}}
+			if tc.busy {
+				pools.pods = []corev1.Pod{runnerPodOnHost("job", map[string]string{runnerPoolOwnerLabel: "tuist"}, nil)}
+			}
+			goldens := &recordingGoldens{held: heldGoldensOf(img266), awaiting: tc.awaiting}
+			p := stagingPrewarmer(pools, goldens)
+			p.Disk = func() (hostdisk.Stats, error) { return diskAt(tc.free), nil }
+			p.stage(context.Background())
+			if got := len(goldens.bases) == 1; got != tc.want {
+				t.Fatalf("prewarmed %v, want pull=%v", goldens.bases, tc.want)
+			}
+			if tc.want && !reflect.DeepEqual(goldens.background, []bool{true}) {
+				t.Fatal("base pull did not run in the background")
+			}
+		})
+	}
+}
+
+func TestStageBaseNoSpaceDoesNotReclaimServingImages(t *testing.T) {
+	dir := t.TempDir()
+	golden := goldenVMName(img266)
+	marker := filepath.Join(dir, golden)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "tart")
+	body := fmt.Sprintf(`#!/bin/sh
+case "$1" in
+  list) printf '%%s' '[{"Name":%q,"Source":"local"},{"Name":%q,"Source":"OCI"}]' ;;
+  pull) echo 'No space left on device' >&2; exit 1 ;;
+  delete) rm -f %q/"$2" ;;
+esac
+`, golden, img266, dir)
+	if err := os.WriteFile(bin, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pools := &poolLister{
+		pools: []unstructured.Unstructured{bundlePool("warm", img266, "bundle-26", "stacked", 1, 1)},
+		bases: map[string]string{"bundle-26.stacked": "ghcr.io/tuist/tuist-runner@sha256:base26"},
+	}
+	cli := &tart.Client{Binary: bin}
+	r := &Reconciler{Tart: cli, GC: &Collector{
+		K8s: pools, Tart: cli, Fleet: rackFleet, HostDisk: plentyOfDisk,
+		IsRunning: func(context.Context, string) (bool, error) { return false, nil },
+	}}
+	p := &Prewarmer{K8s: pools, Goldens: r, Fleet: rackFleet, Disk: plentyOfDisk}
+	p.stage(context.Background())
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("speculative base prewarm reclaimed the serving golden: %v", err)
+	}
 }
 
 // On 2026-10-21 ber1-runner-b04 and b08 pulled a new runner image from
@@ -97,23 +218,35 @@ func TestStageYieldsToAPodsGoldenPull(t *testing.T) {
 	}
 }
 
-func TestStageStopsAtTheDiskFloor(t *testing.T) {
-	pools := &poolLister{
-		pools: []unstructured.Unstructured{
-			catalogPool("macos-ber1-26-6-6vcpu", img266, "26.6", "stacked", 0, 0),
-			catalogPool("macos-ber1-27-0-6vcpu", img270, "27.0", "stacked", 0, 0),
-		},
-		upcoming: map[string]string{"26.6.stacked": stackedNext, "27.0.stacked": img270Next},
+// On 2026-11-27 hosts sat at 18 to 30% free, under the 30% floor staging
+// then kept, and most never staged a release. A stacked release of an Xcode
+// the host holds is an overlay of a few GB, and fits there; a whole image
+// fits only while it leaves the golden reclaim floor, and refusing it does
+// not hold back the overlay after it.
+func TestStageSizesTheDiskCheckToThePull(t *testing.T) {
+	stage := func(free float64) []string {
+		pools := &poolLister{
+			pools: []unstructured.Unstructured{
+				catalogPool("macos-ber1-26-6-6vcpu", img266, "26.6", "standalone", 0, 0),
+				catalogPool("macos-ber1-27-0-6vcpu", img270, "27.0", "stacked", 0, 0),
+			},
+			upcoming: map[string]string{"26.6.standalone": img266Next, "27.0.stacked": img270Next},
+		}
+		goldens := &recordingGoldens{held: heldGoldensOf(img266, img270)}
+		p := stagingPrewarmer(pools, goldens)
+		p.Disk = func() (hostdisk.Stats, error) { return diskAt(free), nil }
+		p.stage(context.Background())
+		return goldens.pulled
 	}
-	free := 80.0
-	goldens := &recordingGoldens{held: heldGoldensOf(img266, img270), onPull: func() { free = prewarmMinFreePercent - 1 }}
-	p := stagingPrewarmer(pools, goldens)
-	p.DiskFree = func() (float64, error) { return free, nil }
 
-	p.stage(context.Background())
-
-	if len(goldens.pulled) != 1 {
-		t.Fatalf("staged %v, want one image before the disk floor", goldens.pulled)
+	if got, want := stage(18), []string{img270Next}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("at 18%% free staged %v, want only the overlay %v", got, want)
+	}
+	if got := stage(25); len(got) != 2 {
+		t.Fatalf("at 25%% free staged %v, want both images", got)
+	}
+	if got := stage(defaultGoldenReclaimFreeFloor); len(got) != 0 {
+		t.Fatalf("at the reclaim floor staged %v, want nothing", got)
 	}
 }
 
@@ -215,5 +348,57 @@ func TestStagePullsBesideJobsAfterTheWaitCap(t *testing.T) {
 	p.stage(context.Background())
 	if want := []string{stackedNext}; !reflect.DeepEqual(goldens.pulled, want) {
 		t.Fatalf("staged %v after the wait cap, want %v", goldens.pulled, want)
+	}
+}
+
+// bundlePool is a RunnerPool of an Xcode bundle, as the chart renders it.
+func bundlePool(name, image, bundle, variant string, replicas, floor int64) unstructured.Unstructured {
+	pool := runnerPool(name, image, rackFleet, replicas, floor)
+	pool.SetLabels(map[string]string{xcodeBundleLabel: bundle, runnerImageVariantLabel: variant})
+	return pool
+}
+
+// A bundle's image holds several Xcodes and is about 105 GB in the registry,
+// so staging sizes its pull to that: at 21% free one Xcode's image fits above
+// the 15% floor and the bundle does not. A bundle whose pool names a bigger
+// bound needs more: at 25% free bundle-27's 140 GiB fits on a 1858 GiB disk
+// and 220 GiB does not.
+func TestStageSizesBundlePullsToTheBundle(t *testing.T) {
+	const bundleNext = "ghcr.io/tuist/tuist-runner@sha256:bundle27next"
+	stageWith := func(free float64, pullGiB string) []string {
+		bundle := bundlePool("macos-ber1-bundle-27", "ghcr.io/tuist/tuist-runner@sha256:bundle27", "bundle-27", "standalone", 0, 0)
+		if pullGiB != "" {
+			labels := bundle.GetLabels()
+			labels[goldenPullGiBLabel] = pullGiB
+			bundle.SetLabels(labels)
+		}
+		pools := &poolLister{
+			pools: []unstructured.Unstructured{
+				bundle,
+				catalogPool("macos-ber1-26-6-6vcpu", img266, "26.6", "standalone", 0, 0),
+			},
+			upcoming: map[string]string{"bundle-27.standalone": bundleNext, "26.6.standalone": img266Next},
+		}
+		goldens := &recordingGoldens{held: heldGoldensOf(img266, "ghcr.io/tuist/tuist-runner@sha256:bundle27")}
+		p := stagingPrewarmer(pools, goldens)
+		p.Disk = func() (hostdisk.Stats, error) { return diskAt(free), nil }
+		p.stage(context.Background())
+		return goldens.pulled
+	}
+
+	if got, want := stageWith(21, ""), []string{img266Next}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("at 21%% free staged %v, want only %v", got, want)
+	}
+	if got := stageWith(30, ""); len(got) != 2 {
+		t.Fatalf("at 30%% free staged %v, want the bundle too", got)
+	}
+	if got := stageWith(25, ""); len(got) != 2 {
+		t.Fatalf("at 25%% free staged %v, want the 140 GiB bundle too", got)
+	}
+	if got, want := stageWith(25, "220"), []string{img266Next}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("at 25%% free staged %v with a 220 GiB bundle, want only %v", got, want)
+	}
+	if got := stageWith(30, "220"); len(got) != 2 {
+		t.Fatalf("at 30%% free staged %v, want the 220 GiB bundle too", got)
 	}
 }

@@ -1,9 +1,20 @@
 environment: canary
 host: symptoms-canary.taild6d7bb.ts.net
 
+# TLS to canary's Pulse, which serves it (infra/helm/pulse tls.mode serve).
+# See README.md, "Pulse TLS", for the no-deploy revert.
+pulse:
+  tls: true
+
+# Temporary headroom while the first packed-history refresh reads legacy snapshots.
+resources:
+  limits:
+    memory: 2Gi
+
 tuist:
   url: http://tuist-tuist-server.tuist-canary.svc.cluster.local
   namespace: tuist-canary
+  serviceAccount: tuist-server
 
 service:
   tailscale:

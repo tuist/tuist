@@ -44,7 +44,15 @@ defmodule TuistWeb.DashboardNavigation do
           dgettext("dashboard_sandboxes", "Sandboxes"),
           root <> "/sandboxes",
           "box_model_2",
-          [item(dgettext("dashboard_sandboxes", "Instances"), root <> "/sandboxes/instances", "stack_2")]
+          [
+            item(dgettext("dashboard_sandboxes", "Instances"), root <> "/sandboxes/instances", "stack_2"),
+            item(
+              dgettext("dashboard_sandboxes", "Prebuilds"),
+              root <> "/sandboxes/prebuilds",
+              "hammer",
+              Authorization.authorize(:sandboxes_update, user, account) == :ok
+            )
+          ]
         ),
         item(
           dgettext("dashboard", "Members"),

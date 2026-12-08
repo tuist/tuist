@@ -30,7 +30,8 @@ defmodule Tuist.Runners.WorkflowJobsTest do
       head_branch: "main",
       head_sha: "deadbeef",
       requested_dispatch_label: "tuist-linux",
-      enqueued_at: Keyword.get(opts, :enqueued_at)
+      enqueued_at: Keyword.get(opts, :enqueued_at),
+      runner_image: Keyword.get(opts, :runner_image)
     }
   end
 
@@ -679,33 +680,39 @@ defmodule Tuist.Runners.WorkflowJobsTest do
     end
   end
 
-  describe "move_queued/3" do
-    test "moves only the fleet's queued rows enqueued before the cutoff" do
+  describe "recent_volume_candidates/3" do
+    test "bounds recent served identities, preserves recency and excludes unserved demand" do
       account = account_fixture()
       now = DateTime.utc_now()
-      cutoff = DateTime.add(now, -120, :second)
+      since = DateTime.add(now, -24, :hour)
 
-      :ok =
-        WorkflowJobs.upsert_queued(attrs(account, 910_401, fleet: "site", enqueued_at: DateTime.add(now, -300, :second)))
+      for {name, status, conclusion, fleet, enqueued_at} <- [
+            {"old", "completed", "success", "fleet-a", DateTime.add(since, -1, :second)},
+            {"boundary", "completed", "success", "fleet-a", since},
+            {"queued", "queued", nil, "fleet-a", now},
+            {"cancelled", "cancelled", "cancelled", "fleet-a", now},
+            {"skipped", "completed", "skipped", "fleet-a", now},
+            {"other-fleet", "completed", "success", "fleet-b", now},
+            {"build", "completed", "success", "fleet-a", DateTime.add(now, -60, :second)},
+            {"test", "completed", "failure", "fleet-a", DateTime.add(now, -30, :second)},
+            {"build", "running", nil, "fleet-a", now}
+          ] do
+        Repo.insert!(%WorkflowJob{
+          workflow_job_id: System.unique_integer([:positive]),
+          account_id: account.id,
+          fleet_name: fleet,
+          repository: "acme/cli",
+          workflow_name: "CI",
+          job_name: name,
+          status: status,
+          conclusion: conclusion,
+          enqueued_at: enqueued_at
+        })
+      end
 
-      :ok =
-        WorkflowJobs.upsert_queued(attrs(account, 910_402, fleet: "site", enqueued_at: DateTime.add(now, -30, :second)))
-
-      :ok =
-        WorkflowJobs.upsert_queued(attrs(account, 910_403, fleet: "site", enqueued_at: DateTime.add(now, -300, :second)))
-
-      :ok =
-        WorkflowJobs.upsert_queued(attrs(account, 910_404, fleet: "other", enqueued_at: DateTime.add(now, -300, :second)))
-
-      :ok = WorkflowJobs.transition_claimed(910_403, "site-pod", now)
-
-      assert WorkflowJobs.move_queued("site", "rented", cutoff) == 1
-
-      assert get_row!(910_401).fleet_name == "rented"
-      assert get_row!(910_401).status == "queued"
-      assert get_row!(910_402).fleet_name == "site"
-      assert get_row!(910_403).fleet_name == "site"
-      assert get_row!(910_404).fleet_name == "other"
+      assert Enum.map(WorkflowJobs.recent_volume_candidates("fleet-a", since, 5), & &1.job_name) == ["build", "test"]
+      assert Enum.map(WorkflowJobs.recent_volume_candidates("fleet-a", since, 1), & &1.job_name) == ["build"]
+      assert WorkflowJobs.recent_volume_candidates("missing-fleet", since, 5) == []
     end
   end
 
@@ -768,6 +775,36 @@ defmodule Tuist.Runners.WorkflowJobsTest do
       :ok = WorkflowJobs.upsert_queued(attrs(account, 910_081, enqueued_at: DateTime.add(now, -8 * 86_400, :second)))
 
       assert {:error, :empty} = WorkflowJobs.pick_queued_top_k("fleet-a", [], [], [], 20, floor)
+    end
+
+    test "hands an image pool's runner only jobs of its own image" do
+      account = account_fixture()
+      now = DateTime.utc_now()
+      floor = DateTime.add(now, -7 * 86_400, :second)
+
+      :ok =
+        WorkflowJobs.upsert_queued(
+          attrs(account, 910_090, runner_image: "img-a", enqueued_at: DateTime.add(now, -90, :second))
+        )
+
+      :ok =
+        WorkflowJobs.upsert_queued(
+          attrs(account, 910_091, runner_image: "img-b", enqueued_at: DateTime.add(now, -60, :second))
+        )
+
+      :ok =
+        WorkflowJobs.upsert_queued(
+          attrs(account, 910_092, runner_image: "img-a", enqueued_at: DateTime.add(now, -30, :second))
+        )
+
+      assert {:ok, [%{workflow_job_id: 910_091}]} =
+               WorkflowJobs.pick_queued_top_k("fleet-a", [], [], [], 20, floor, runner_image: "img-b")
+
+      # A runner whose image could not be read takes nothing.
+      assert {:error, :empty} = WorkflowJobs.pick_queued_top_k("fleet-a", [], [], [], 20, floor, runner_image: nil)
+
+      assert WorkflowJobs.queued_images("fleet-a", floor, 10) ==
+               [{account.id, "img-a"}, {account.id, "img-b"}, {account.id, "img-a"}]
     end
   end
 
@@ -834,6 +871,43 @@ defmodule Tuist.Runners.WorkflowJobsTest do
       assert %{"fleet-a" => %{count: 3, by_account: by_account}} = stats
       assert DateTime.compare(Map.fetch!(by_account, account.id), oldest) == :eq
       assert DateTime.compare(Map.fetch!(by_account, other_account.id), newer) == :eq
+    end
+  end
+
+  describe "hold_dispatch/2" do
+    test "keeps a parked job out of dispatch and every queue count until its hold lapses or is released" do
+      account = account_fixture()
+      other_account = account_fixture()
+      now = DateTime.utc_now()
+      floor = DateTime.add(now, -7 * 86_400, :second)
+      oldest = DateTime.add(now, -3600, :second)
+
+      :ok = WorkflowJobs.upsert_queued(attrs(account, 910_300, enqueued_at: oldest))
+      :ok = WorkflowJobs.upsert_queued(attrs(account, 910_301, enqueued_at: DateTime.add(now, -60, :second)))
+      :ok = WorkflowJobs.upsert_queued(attrs(other_account, 910_302, enqueued_at: DateTime.add(now, -1800, :second)))
+      :ok = WorkflowJobs.upsert_queued(attrs(account, 910_303))
+      :ok = WorkflowJobs.transition_claimed(910_303, "pod-1", now)
+
+      assert :ok = WorkflowJobs.hold_dispatch(910_300, DateTime.add(now, 1800, :second))
+      # A hold that already lapsed parks nothing.
+      assert :ok = WorkflowJobs.hold_dispatch(910_302, DateTime.add(now, -1, :second))
+      # Only a queued row can be parked.
+      assert :noop = WorkflowJobs.hold_dispatch(910_303, DateTime.add(now, 1800, :second))
+
+      assert {:ok, candidates} = WorkflowJobs.pick_queued_top_k("fleet-a", [], [], [], 20, floor)
+      assert Enum.map(candidates, & &1.workflow_job_id) == [910_302, 910_301]
+      assert WorkflowJobs.queued_count_by_fleet("fleet-a", floor) == 2
+      assert WorkflowJobs.queued_count_by_fleet_and_account("fleet-a", floor) == %{account.id => 1, other_account.id => 1}
+
+      assert %{"fleet-a" => %{count: 2, by_account: by_account}} = WorkflowJobs.queue_stats_by_fleet(floor)
+      assert DateTime.compare(Map.fetch!(by_account, account.id), DateTime.add(now, -60, :second)) == :eq
+
+      # Another account's holds are not released.
+      assert WorkflowJobs.release_dispatch_holds(account.id) == 1
+
+      assert {:ok, [%{workflow_job_id: 910_300} | _]} = WorkflowJobs.pick_queued_top_k("fleet-a", [], [], [], 20, floor)
+      assert WorkflowJobs.queued_count_by_fleet("fleet-a", floor) == 3
+      assert get_row!(910_302).dispatch_held_until
     end
   end
 

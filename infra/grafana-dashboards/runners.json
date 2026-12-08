@@ -1853,6 +1853,235 @@
             "refId": "A"
           }
         ]
+      },
+      {
+        "collapsed": false,
+        "gridPos": {
+          "h": 1,
+          "w": 24,
+          "x": 0,
+          "y": 77
+        },
+        "id": 540,
+        "panels": [],
+        "title": "Runner image rollout (macOS, by pool)",
+        "type": "row"
+      },
+      {
+        "datasource": "$datasource",
+        "description": "Share of macOS runner Pods the controller reaped in the last hour whose VM did not exit 0 (tuist_runners_pool_runner_terminations_total). A pool that just moved to a new runner image and climbs here while its siblings stay flat points at the image. Non-clean outcomes: error (non-zero exit), signal, oom_killed, tart_failed and logd_wedged. `unreported` (tart-kubelet gave no reason) is left out of both sides.",
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "drawStyle": "line",
+              "fillOpacity": 10,
+              "lineInterpolation": "linear",
+              "lineWidth": 2,
+              "pointSize": 5,
+              "showPoints": "never",
+              "spanNulls": false,
+              "stacking": {
+                "group": "A",
+                "mode": "none"
+              }
+            },
+            "unit": "percentunit"
+          }
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 78
+        },
+        "id": 541,
+        "options": {
+          "legend": {
+            "calcs": [],
+            "displayMode": "list",
+            "placement": "bottom"
+          },
+          "tooltip": {
+            "mode": "multi",
+            "sort": "desc"
+          }
+        },
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "sum by (pool) (increase(tuist_runners_pool_runner_terminations_total{pool=~\".*macos.*\", outcome!~\"clean|unreported\", env=\"$env\"}[1h])) / clamp_min(sum by (pool) (increase(tuist_runners_pool_runner_terminations_total{pool=~\".*macos.*\", outcome!=\"unreported\", env=\"$env\"}[1h])), 1)",
+            "legendFormat": "{{pool}}",
+            "refId": "A"
+          }
+        ],
+        "title": "Runners that did not end cleanly, share by pool",
+        "type": "timeseries"
+      },
+      {
+        "datasource": "$datasource",
+        "description": "Claims in the last hour where select-xcode.sh found no bundle for the profile's Xcode (`missing`) or could not switch to it (`failed`), counted by tart-kubelet from the guest's report (tart_kubelet_runner_xcode_selection_total). Any non-zero value after a runner image release means the image dropped or misnamed an Xcode its line promises; those jobs ran on the image's default Xcode.",
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "drawStyle": "line",
+              "fillOpacity": 10,
+              "lineInterpolation": "linear",
+              "lineWidth": 2,
+              "pointSize": 5,
+              "showPoints": "never",
+              "spanNulls": false,
+              "stacking": {
+                "group": "A",
+                "mode": "normal"
+              }
+            },
+            "unit": "short"
+          }
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 78
+        },
+        "id": 542,
+        "options": {
+          "legend": {
+            "calcs": [],
+            "displayMode": "list",
+            "placement": "bottom"
+          },
+          "tooltip": {
+            "mode": "multi",
+            "sort": "desc"
+          }
+        },
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "sum by (pool, result) (increase(tart_kubelet_runner_xcode_selection_total{result=~\"missing|failed\", env=\"$env\"}[1h]))",
+            "legendFormat": "{{pool}} {{result}}",
+            "refId": "A"
+          }
+        ],
+        "title": "Claims whose Xcode the image lacks, by pool",
+        "type": "timeseries"
+      },
+      {
+        "datasource": "$datasource",
+        "description": "p90 of enqueue → claim per macOS fleet; compare a fleet that just moved to a new image with its siblings. The histogram's top bucket is 300s, so a job waiting on an image pull (tens of minutes for a bundle) plots as 300s here: read the oldest-queued panel beside it for how long.",
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "drawStyle": "line",
+              "fillOpacity": 10,
+              "lineInterpolation": "linear",
+              "lineWidth": 2,
+              "pointSize": 5,
+              "showPoints": "never",
+              "spanNulls": false,
+              "stacking": {
+                "group": "A",
+                "mode": "none"
+              }
+            },
+            "unit": "ms"
+          }
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 86
+        },
+        "id": 543,
+        "options": {
+          "legend": {
+            "calcs": [],
+            "displayMode": "list",
+            "placement": "bottom"
+          },
+          "tooltip": {
+            "mode": "multi",
+            "sort": "desc"
+          }
+        },
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "histogram_quantile(0.90, sum by (fleet, le) (rate(tuist_runners_job_queue_time_milliseconds_bucket{fleet=~\".*macos.*\"}[30m])))",
+            "legendFormat": "{{fleet}}",
+            "refId": "A"
+          }
+        ],
+        "title": "Queue time p90 by fleet (macOS)",
+        "type": "timeseries"
+      },
+      {
+        "datasource": "$datasource",
+        "description": "Age of the oldest queued job dispatch could place, per macOS fleet (tuist_runners_queue_oldest_dispatchable_age_seconds). Unlike the histogram it keeps climbing while a job waits, so a line whose new image no host holds shows its whole pull here.",
+        "fieldConfig": {
+          "defaults": {
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "drawStyle": "line",
+              "fillOpacity": 10,
+              "lineInterpolation": "linear",
+              "lineWidth": 2,
+              "pointSize": 5,
+              "showPoints": "never",
+              "spanNulls": false,
+              "stacking": {
+                "group": "A",
+                "mode": "none"
+              }
+            },
+            "unit": "s"
+          }
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 86
+        },
+        "id": 544,
+        "options": {
+          "legend": {
+            "calcs": [],
+            "displayMode": "list",
+            "placement": "bottom"
+          },
+          "tooltip": {
+            "mode": "multi",
+            "sort": "desc"
+          }
+        },
+        "targets": [
+          {
+            "datasource": "$datasource",
+            "editorMode": "code",
+            "expr": "max by (fleet) (tuist_runners_queue_oldest_dispatchable_age_seconds{fleet=~\".*macos.*\", env=\"$env\"})",
+            "legendFormat": "{{fleet}}",
+            "refId": "A"
+          }
+        ],
+        "title": "Oldest dispatchable queued job by fleet (macOS)",
+        "type": "timeseries"
       }
     ]
   }

@@ -15,8 +15,8 @@ name: macOS + Xcode Image
 #
 # `macos_version` picks the guest: 26 (Tahoe, the default) builds on
 # `ghcr.io/cirruslabs/macos-tahoe-base` and publishes
-# `macos-tahoe-xcode`; 27 (Golden Gate) builds on
-# `ghcr.io/cirruslabs/macos-golden-gate-base` and publishes
+# `macos-tahoe-xcode`; 27 (Golden Gate) builds on our own
+# `ghcr.io/tuist/macos-golden-gate-base` (macos-golden-gate-base.yml) and publishes
 # `macos-golden-gate-xcode`, the base of `<xcode>-macos-27` runner
 # profiles (`.github/scripts/runner-image-base.sh`).
 #
@@ -28,6 +28,25 @@ name: macOS + Xcode Image
 # strand every Runner Profile pointing at it once beta 7 landed,
 # and a stranded macOS profile queues its jobs forever. Newest
 # dispatch wins the channel.
+#
+# Bundles (several Xcodes in one image) are built by chaining: dispatch
+# with `bundle_tag` and `base_image` set to the bundle so far, and this
+# run adds `xcode_version` to it. Measured on Tahoe, chaining keeps more of
+# the previous image than rebuilding from the macOS base, so hosts download
+# less when an Xcode joins. It publishes the moving `:<bundle_tag>` and the
+# immutable `:<bundle_tag>-<xcode dashes>`, for the Xcode just added:
+#   bundle_tag=bundle-27, base_image=…:27-0,      xcode_version=27.1
+#     → :bundle-27-27-1 and :bundle-27
+#   bundle_tag=bundle-27, base_image=…:bundle-27, xcode_version=27.2
+#     → :bundle-27-27-2 and :bundle-27
+# A bundle run can also add several Xcodes at once: xcode_version is then
+# a space-separated list, installed in order in one VM and pushed once,
+# so a bundle that will not grow later skips the intermediate pushes
+# (each took 22 to 42 minutes, longer than adding its Xcode). The tags
+# name the last Xcode, which is also the image's xcode-select default:
+#   bundle_tag=bundle-26, base_image=…:26-0-1,
+#   xcode_version="26.1.1 26.3 26.5 26.6"
+#     → :bundle-26-26-6 and :bundle-26
 #
 # Publishing here does not put a tag in front of customers: the
 # active set is `profiles.json` crossed with
@@ -54,7 +73,25 @@ on:
         options: ["26", "27"]
         default: "26"
       base_image:
-        description: "Base Tart image to layer Xcode onto. Empty uses the Cirrus Labs base of macos_version."
+        description: "Base Tart image to layer Xcode onto. Empty uses the base of macos_version: Cirrus Labs' Tahoe base, or our Golden Gate base."
+        required: false
+        default: ""
+      bundle_tag:
+        description: "Publish a multi-Xcode bundle under this tag (e.g. bundle-27) instead of the Xcode's own tag. Set base_image to the bundle so far; this run adds xcode_version to it, which may then be a space-separated list added in order. Empty builds a single-Xcode image."
+        required: false
+        default: ""
+      bundle_first:
+        description: "With bundle_tag and an empty base_image: start the bundle from the macOS base of macos_version with xcode_version as its first Xcode."
+        required: false
+        type: boolean
+        default: false
+      warm_simulators:
+        description: "Bundle runs only: after installing the Xcodes, boot the most-used iOS simulators once and shut them down (warm-simulators.sh), on an 8 vCPU builder VM. Set it on a bundle's last link."
+        required: false
+        type: boolean
+        default: false
+      warm_simulator_devices:
+        description: "With warm_simulators: the devices to warm instead of warm-simulators.sh's default set, as `<runtime>|<device>` separated by `;` (e.g. `iOS-26-5|iPhone 17 Pro;iOS-26-5|iPhone 17`). Each warmed device takes about 2 GB of the runner's disk budget."
         required: false
         default: ""
 
@@ -63,7 +100,9 @@ concurrency:
   # tags, no shared state). Same Xcode re-dispatched cancels the
   # in-flight build — it would publish to the same tag and the
   # second dispatch always represents the more recent intent.
-  group: macos-xcode-image-${{ inputs.macos_version || '26' }}-${{ inputs.xcode_version }}
+  # A bundle build has its own group: it publishes other tags than the
+  # single-Xcode build of the same version.
+  group: macos-xcode-image-${{ inputs.macos_version || '26' }}-${{ inputs.bundle_tag || inputs.xcode_version }}
   cancel-in-progress: true
 
 permissions:
@@ -71,18 +110,55 @@ permissions:
   packages: write
 
 jobs:
+  # The tags this run publishes and its builder: the base of an active runner
+  # image profile builds on the builder that profile's stacked builds run on,
+  # and stays in its Tart cache (.github/scripts/macos-xcode-image-route.sh).
+  route:
+    runs-on: tuist-linux
+    timeout-minutes: 5
+    env:
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+    outputs:
+      tag: ${{ steps.route.outputs.tag }}
+      channel_tag: ${{ steps.route.outputs.channel_tag }}
+      runs-on: ${{ steps.route.outputs.runs-on }}
+      keep: ${{ steps.route.outputs.keep }}
+      free-floor-gb: ${{ steps.route.outputs.free-floor-gb }}
+      populate-cache: ${{ steps.route.outputs.populate-cache }}
+      base-tags: ${{ steps.route.outputs.base-tags }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked jq oras"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - run: bash .github/scripts/macos-xcode-image-route.test.sh
+      - name: Log in to GHCR
+        run: printf '%s' "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io --username tuist-bot --password-stdin
+      - id: route
+        env:
+          MACOS_VERSION: ${{ inputs.macos_version || '26' }}
+          XCODE_VERSION: ${{ inputs.xcode_version }}
+          BUNDLE_TAG: ${{ inputs.bundle_tag }}
+          BASE_IMAGE: ${{ inputs.base_image }}
+        run: .github/scripts/macos-xcode-image-route.sh
+
   build:
-    runs-on: [self-hosted, macos, bare-metal, vm-image-builder]
+    needs: route
+    runs-on: ${{ fromJSON(needs.route.outputs.runs-on) }}
     # A fresh Xcode major's `-downloadAllPlatforms` pulls brand-new
     # simulator runtimes from Apple that aren't cached yet, which can
     # push the build step alone past 50 min (26.6 took ~54 min) and
     # leave little room for the image upload that follows.
     # Three hours covers both phases and the upload's retry budget.
-    timeout-minutes: 180
+    # A bundle run can add several Xcodes (about 20 minutes each) and
+    # push an image up to about 160 GB, so it gets five.
+    timeout-minutes: ${{ inputs.bundle_tag && 300 || 180 }}
     outputs:
       repository: ${{ steps.guest.outputs.repository }}
-      tag: ${{ steps.build.outputs.tag }}
-      channel_tag: ${{ steps.build.outputs.channel_tag }}
+      tag: ${{ needs.route.outputs.tag }}
+      channel_tag: ${{ needs.route.outputs.channel_tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -91,17 +167,39 @@ jobs:
         env:
           MACOS_VERSION: ${{ inputs.macos_version || '26' }}
           BASE_IMAGE: ${{ inputs.base_image }}
+          BUNDLE_TAG: ${{ inputs.bundle_tag }}
         run: |
           set -euo pipefail
           case "$MACOS_VERSION" in
-            26) name=macos-tahoe-xcode; base=ghcr.io/cirruslabs/macos-tahoe-base:latest ;;
-            27) name=macos-golden-gate-xcode; base=ghcr.io/cirruslabs/macos-golden-gate-base:latest ;;
+            # A Tahoe bundle gets 240 GB: each Xcode with its simulator
+            # runtimes takes about 23 GiB, so a five-Xcode bundle uses
+            # about 160 GiB and outgrows 140 GB (about 130 GiB) partway
+            # through. The runner image layer grows it further.
+            26) name=macos-tahoe-xcode; base=ghcr.io/cirruslabs/macos-tahoe-base:latest; disk_size_gb=$([ -n "$BUNDLE_TAG" ] && echo 240 || echo 140) ;;
+            # The Golden Gate base ships an ASIF disk whose recovery
+            # partition sits after the APFS container. Packer's tart
+            # plugin cannot read ASIF partition tables, so it cannot
+            # delete that partition, and once this layer has grown the
+            # container up to it, the runner image layered on top can
+            # never grow it again (-69519). Size this layer at the
+            # runner image's final disk_size_gb so that layer has
+            # nothing left to claim.
+            27) name=macos-golden-gate-xcode; base=ghcr.io/tuist/macos-golden-gate-base:latest; disk_size_gb=200 ;;
             *) echo "::error::macos_version must be 26 or 27, not ${MACOS_VERSION}"; exit 1 ;;
           esac
+          # A Golden Gate bundle's runner image is 270 GB (runner-image-release.yml),
+          # so the bundle is sized at 270 GB from its first Xcode on: a
+          # single-Xcode Golden Gate image cannot grow into one. 260, not
+          # 240: warming its simulators took 24 GiB of the job's budget
+          # (117 to 93 GiB, runner-image-release 46896218146). 270, not 260:
+          # a third Xcode (27.1) left a job 98 GiB (runner-image-release
+          # 47329881326).
+          if [ "$MACOS_VERSION" = 27 ] && [ -n "$BUNDLE_TAG" ]; then disk_size_gb=270; fi
           {
             echo "name=${name}"
             echo "repository=ghcr.io/tuist/${name}"
             echo "base=${BASE_IMAGE:-$base}"
+            echo "disk_size_gb=${disk_size_gb}"
           } >> "$GITHUB_OUTPUT"
           echo "Guest macOS ${MACOS_VERSION}: ${BASE_IMAGE:-$base} -> ghcr.io/tuist/${name}"
 
@@ -153,34 +251,42 @@ jobs:
           # Packer's anonymous-pull dance later toggles back to
           # anonymous for the public Cirrus base.
           printf '%s' "$GH_TOKEN" | oras login ghcr.io --username tuist-bot --password-stdin
-          if ! oras pull "ghcr.io/tuist/xcode-xips:${XCODE_VERSION}" --output "$XCODE_XIP_DIR"; then
-            {
-              echo "Error: Xcode ${XCODE_VERSION} is not in the mirror at"
-              echo "ghcr.io/tuist/xcode-xips:${XCODE_VERSION}."
-              echo ""
-              echo "Populate the mirror from a maintainer Mac, passing the"
-              echo "version string as \`xcodes list\` prints it. The task"
-              echo "slugs it back to ${XCODE_VERSION} and prints what it used:"
-              echo ""
-              echo "  mise run xcode-mirror:upload <apple-version-string>"
-              echo ""
-              echo "Then re-trigger this workflow with xcode_version=${XCODE_VERSION}."
-            } >&2
-            exit 1
-          fi
-          # Match on the extension, not the version: xcodes names a
-          # download after its own semver rendering of the version
-          # plus Apple's build number, not after the string it was
-          # given, so a 27.0-beta-6 pull arrives as
-          # `Xcode-27.0.0-Beta.6+27A5252f.xip`. The directory is
-          # emptied above, so one .xip is in it.
-          XCODE_XIP=$(ls "$XCODE_XIP_DIR"/*.xip 2>/dev/null | head -n1 || true)
-          if [ -z "$XCODE_XIP" ] || [ ! -f "$XCODE_XIP" ]; then
-            echo "Error: mirror pull produced no .xip in $XCODE_XIP_DIR" >&2
-            exit 1
-          fi
-          echo "Have $(basename "$XCODE_XIP") ($(du -h "$XCODE_XIP" | awk '{print $1}'))"
-          echo "path=${XCODE_XIP}" >> "$GITHUB_OUTPUT"
+          # One .xip per Xcode (several for a bundle run), each saved as
+          # <slug>.xip, which is how the Packer template finds it.
+          for version in $XCODE_VERSION; do
+            pull_dir="$XCODE_XIP_DIR/pull-${version}"
+            mkdir -p "$pull_dir"
+            if ! oras pull "ghcr.io/tuist/xcode-xips:${version}" --output "$pull_dir"; then
+              {
+                echo "Error: Xcode ${version} is not in the mirror at"
+                echo "ghcr.io/tuist/xcode-xips:${version}."
+                echo ""
+                echo "Populate the mirror from a maintainer Mac, passing the"
+                echo "version string as \`xcodes list\` prints it. The task"
+                echo "slugs it back to ${version} and prints what it used:"
+                echo ""
+                echo "  mise run xcode-mirror:upload <apple-version-string>"
+                echo ""
+                echo "Then re-trigger this workflow with xcode_version=${XCODE_VERSION}."
+              } >&2
+              exit 1
+            fi
+            # Match on the extension, not the version: xcodes names a
+            # download after its own semver rendering of the version
+            # plus Apple's build number, not after the string it was
+            # given, so a 27.0-beta-6 pull arrives as
+            # `Xcode-27.0.0-Beta.6+27A5252f.xip`. The directory is
+            # new, so one .xip is in it.
+            xip=$(ls "$pull_dir"/*.xip 2>/dev/null | head -n1 || true)
+            if [ -z "$xip" ] || [ ! -f "$xip" ]; then
+              echo "Error: mirror pull produced no .xip in $pull_dir" >&2
+              exit 1
+            fi
+            echo "Have $(basename "$xip") for ${version} ($(du -h "$xip" | awk '{print $1}'))"
+            mv "$xip" "$XCODE_XIP_DIR/${version}.xip"
+            rm -rf "$pull_dir"
+          done
+          echo "dir=${XCODE_XIP_DIR}" >> "$GITHUB_OUTPUT"
 
       - name: Initialize Packer
         working-directory: infra/macos-xcode-image
@@ -206,14 +312,55 @@ jobs:
           done
 
       - uses: ./.github/actions/reclaim-tart-disk
+        with:
+          free-floor-gb: ${{ needs.route.outputs.free-floor-gb }}
+          keep: ${{ needs.route.outputs.keep }}
 
       - name: Build image
-        id: build
         working-directory: infra/macos-xcode-image
         env:
           XCODE_VERSION: ${{ inputs.xcode_version }}
+          BUNDLE_TAG: ${{ inputs.bundle_tag }}
+          BUNDLE_FIRST: ${{ inputs.bundle_first }}
+          WARM_SIMULATORS: ${{ inputs.warm_simulators }}
+          WARM_SIMULATOR_DEVICES: ${{ inputs.warm_simulator_devices }}
+          BASE_IMAGE: ${{ steps.guest.outputs.base }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # A base of ours (a bundle so far) may sit in a private package, as
+          # macos-golden-gate-xcode does, so Tart clones it with tuist-bot's
+          # token. Only for ours: those credentials do not authorize the
+          # public Cirrus bases, which stay anonymous (see the step above).
+          case "$BASE_IMAGE" in
+            ghcr.io/tuist/*)
+              export TART_REGISTRY_HOSTNAME=ghcr.io TART_REGISTRY_USERNAME=tuist-bot TART_REGISTRY_PASSWORD="$GHCR_TOKEN" ;;
+          esac
+          if [ -n "$BUNDLE_TAG" ]; then
+            if ! [[ "$BUNDLE_TAG" =~ ^bundle-[a-z0-9-]+$ ]]; then
+              echo "::error::bundle_tag must look like bundle-27, not ${BUNDLE_TAG}"; exit 1
+            fi
+            # A bundle grows an image that already holds Xcode. Only its first
+            # Xcode starts from the bare macOS base, and only when base_image
+            # was left empty on purpose (BUNDLE_FIRST), so that link installs
+            # the developer tools and certificates like a single-Xcode image.
+            case "$BASE_IMAGE" in
+              ghcr.io/tuist/*) ;;
+              *) if [ "$BUNDLE_FIRST" != true ]; then
+                   echo "::error::bundle_tag needs base_image set to the bundle so far (ghcr.io/tuist/...), or bundle_first for its first Xcode"; exit 1
+                 fi ;;
+            esac
+          elif [ "$WARM_SIMULATORS" = true ]; then
+            echo "::error::warm_simulators is for bundle runs (bundle_tag set) only"; exit 1
+          elif [ "$(echo $XCODE_VERSION | wc -w)" -ne 1 ]; then
+            echo "::error::Only a bundle run (bundle_tag set) takes several Xcode versions, not '${XCODE_VERSION}'"; exit 1
+          fi
+          bundle_var=false
+          if [ -n "$BUNDLE_TAG" ] && [ "$BUNDLE_FIRST" != true ]; then bundle_var=true; fi
+          # Warming boots one simulator at a time and is CPU-bound: a device
+          # took about 4 minutes at 4 vCPU against under 3 at 8.
+          cpu_count=4 memory_gb=8
+          if [ "$WARM_SIMULATORS" = true ]; then cpu_count=8 memory_gb=16; fi
           docker_config="$HOME/.docker/config.json"
           docker_config_backup=""
           restore_docker_config() {
@@ -232,41 +379,15 @@ jobs:
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${{ steps.guest.outputs.base }}" \
             -var "output_image=${{ steps.guest.outputs.name }}" \
-            -var "xcode_xip_path=${{ steps.xcode_xip.outputs.path }}" \
-            -var "xcode_version=${XCODE_VERSION}" \
+            -var "xcode_xip_dir=${{ steps.xcode_xip.outputs.dir }}" \
+            -var "xcode_versions=${XCODE_VERSION}" \
+            -var "disk_size_gb=${{ steps.guest.outputs.disk_size_gb }}" \
+            -var "bundle=${bundle_var}" \
+            -var "warm_simulators=${WARM_SIMULATORS:-false}" \
+            -var "warm_simulator_devices=${WARM_SIMULATOR_DEVICES}" \
+            -var "cpu_count=${cpu_count}" \
+            -var "memory_gb=${memory_gb}" \
             macos-xcode.pkr.hcl
-
-          # Tag is the full version with dots → dashes:
-          #   26.4.1      → 26-4-1
-          #   26.5        → 26-5
-          #   27.0-beta-6 → 27-0-beta-6
-          # Downstream images (runner-image, xcresult-processor) and
-          # the chart's `runnersFleet.runnerImage` digest pin reference
-          # this tag, so a 26.4.0 → 26.4.1 Apple bump is a *new* tag
-          # (`:26-4-1`), not a same-tag replacement.
-          TAG=$(echo "${XCODE_VERSION}" | tr '.' '-')
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-
-          # Prereleases also publish a channel tag with the beta
-          # number dropped. That is the tag profiles.json names, so
-          # moving it is what puts a new beta in front of the next
-          # runner-image release. Beta 1 carries no number, so its
-          # slug already IS the channel and the second tag is
-          # skipped rather than pushed twice.
-          #   27.0-beta-6              is 27-0-beta
-          #   27.1-rc-2                is 27-1-rc
-          #   26.4.1                   has none; stable
-          CHANNEL_TAG=""
-          if [[ "$TAG" =~ ^(.+-(beta|rc|release-candidate))-[0-9]+$ ]]; then
-            CHANNEL_TAG="${BASH_REMATCH[1]}"
-          fi
-          echo "channel_tag=${CHANNEL_TAG}" >> "$GITHUB_OUTPUT"
-
-          if [ -n "$CHANNEL_TAG" ]; then
-            echo "Publishing :${TAG} and moving :${CHANNEL_TAG} onto it"
-          else
-            echo "Publishing :${TAG}"
-          fi
 
       # Logging in AFTER the Packer build is intentional: this image's
       # base is a *public* `ghcr.io/cirruslabs/macos-*-base`, so
@@ -278,7 +399,8 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login --username tuist-bot --password-stdin ghcr.io
 
       - name: Push image to GHCR
-        timeout-minutes: 90
+        # The 101 GB bundle-27 took 41 minutes; a bigger bundle takes longer.
+        timeout-minutes: ${{ inputs.bundle_tag && 150 || 90 }}
         env:
           TART_REGISTRY_HOSTNAME: ghcr.io
           TART_REGISTRY_USERNAME: tuist-bot
@@ -290,12 +412,47 @@ jobs:
           # the blobs are shared, so the channel tag costs a manifest
           # write rather than a second upload of a ~50 GB image.
           remote-names: |
-            ${{ steps.guest.outputs.repository }}:${{ steps.build.outputs.tag }}
-            ${{ steps.build.outputs.channel_tag && format('{0}:{1}', steps.guest.outputs.repository, steps.build.outputs.channel_tag) || '' }}
+            ${{ steps.guest.outputs.repository }}:${{ needs.route.outputs.tag }}
+            ${{ needs.route.outputs.channel_tag && format('{0}:{1}', steps.guest.outputs.repository, needs.route.outputs.channel_tag) || '' }}
+          # The base of an active profile stays cached on the builder its
+          # stacked builds run on, so the release that follows clones it from
+          # disk instead of pulling it back.
+          populate-cache: ${{ needs.route.outputs.populate-cache }}
 
       - name: Cleanup
         if: always()
         run: tart delete "${{ steps.guest.outputs.name }}" 2>/dev/null || true
+
+  # The base of an active profile also goes under `tuist-runner:base-<profile>`,
+  # which the rack's image cache prewarms, so the cache holds it in the
+  # repository runner images come from before the release built on it pushes
+  # one (.github/scripts/ghcr-mount-base.sh). Best effort, beside the release.
+  tag-base:
+    name: Tag the base for the rack's image cache
+    needs: [route, build]
+    if: needs.route.outputs.base-tags != ''
+    runs-on: tuist-linux
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag the base in tuist-runner
+        env:
+          BASE_IMAGE: ${{ needs.build.outputs.repository }}:${{ needs.route.outputs.tag }}
+          BASE_TAGS: ${{ needs.route.outputs.base-tags }}
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for tag in $BASE_TAGS; do
+            .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner "$tag"
+          done
+
+  announce-base:
+    name: Prewarm published bases on runner hosts
+    needs: tag-base
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/runner-image-base-announce.yml
 
   roll-runner-images:
     name: Roll runner images onto the new base

@@ -7,6 +7,7 @@ import TuistEnvironment
 import TuistSupport
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistServer
 @testable import TuistTesting
 
@@ -47,6 +48,7 @@ final class ServerCredentialsStoreTests: TuistUnitTestCase {
     }
 }
 
+@Suite(.coverageAttribution)
 struct ServerCredentialSerializationTests {
     @Test(.inTemporaryDirectory, arguments: ["tuist.example.json", "Tuist.Example..json"])
     func hostname_aliases_preserve_rejected_and_corrupt_files(filename: String) async throws {

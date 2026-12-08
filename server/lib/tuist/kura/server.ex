@@ -198,6 +198,10 @@ defmodule Tuist.Kura.Server do
     # cancelled or the server is archived. Runner-cache nodes have no lifecycle
     # row, so this is the clock `Tuist.Kura.RunnerCache` holds teardown on.
     field :drain_started_at, :utc_datetime
+    # When the reconciler last projected this server, which orders its batch:
+    # least recently first, and a row that needs its manifest applied soon is
+    # set back to nil (see `Tuist.Kura.Reconciler`).
+    field :reconciled_at, :utc_datetime
 
     belongs_to :account, Account
 

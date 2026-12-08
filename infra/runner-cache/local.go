@@ -97,11 +97,21 @@ type LocalImages struct {
 	Displace func(context.Context) bool
 	// InUse reports whether a job holds, or is attaching, a branch of a lineage
 	// (Store.InUse). Pressure eviction takes those lineages' masters last.
-	InUse     func(scope string) bool
-	refresh   refresher
-	fetching  sync.Map
-	locks     sync.Map
-	admission contextMutex
+	InUse func(scope string) bool
+	// Unlisted reports whether the server's latest listing for this host leaves
+	// out a lineage: its other holders keep their copies, so pressure eviction
+	// takes this host's before the masters it is meant to hold, and a spare
+	// prefetch may evict it. False while no listing is known.
+	Unlisted func(scope string) bool
+	// UnlistedRetention, when positive, keeps an Unlisted lineage whose master a
+	// job used within it out of that first tier: it is evicted least recently
+	// used with the listed masters, and a spare prefetch leaves it. Jobs land on
+	// hosts the listing leaves out, and the next job of the lineage may too.
+	UnlistedRetention time.Duration
+	refresh           refresher
+	fetching          sync.Map
+	locks             sync.Map
+	admission         contextMutex
 }
 
 func (b *LocalImages) command(name string, args ...string) ([]byte, error) {
@@ -343,7 +353,11 @@ func (b *LocalImages) reserve(ctx context.Context) error {
 	return b.reserveBytes(ctx, b.MinFreeBytes)
 }
 
-// reserveSpare admits work only while free space already covers minimum.
+// reserveSpare admits work into free space, evicting for it only masters of
+// lineages the server no longer lists for this host (Unlisted) that no job holds
+// or is attaching and no refresh is writing. It never cancels speculative work,
+// reclaims a sharing cache or evicts a listed lineage, so a listed download
+// cannot push out what this host is meant to hold.
 func (b *LocalImages) reserveSpare(ctx context.Context, minimum uint64) error {
 	if err := b.admission.LockContext(ctx); err != nil {
 		return err
@@ -355,6 +369,30 @@ func (b *LocalImages) reserveSpare(ctx context.Context, minimum uint64) error {
 	free, err := b.freeBytes(ctx)
 	if err != nil {
 		return err
+	}
+	if free < minimum && b.Unlisted != nil {
+		candidates, err := b.evictionOrder(true)
+		if err != nil {
+			return err
+		}
+		for _, candidate := range candidates {
+			if free >= minimum {
+				break
+			}
+			// An unlisted master ranked idle was used within UnlistedRetention.
+			if candidate.reason == "in_use" || candidate.reason == EvictIdle || !b.Unlisted(filepath.Base(filepath.Dir(candidate.path))) || b.refreshing(candidate.path) {
+				continue
+			}
+			if _, err := os.Stat(candidate.path); os.IsNotExist(err) {
+				continue
+			}
+			if err = b.evictForRoom(ctx, candidate.path, candidate.reason, minimum, free); err != nil {
+				return err
+			}
+			if free, err = b.freeBytes(ctx); err != nil {
+				return err
+			}
+		}
 	}
 	if free < minimum {
 		return fmt.Errorf("%w: needs %d bytes free, has %d", ErrCapacity, minimum, free)
@@ -500,8 +538,8 @@ type evictionCandidate struct {
 
 // evictionOrder lists the installed masters least likely to be cloned soon
 // first: generations a newer local master of their lineage supersedes, then
-// speculative copies no job has cloned, then the rest least recently used
-// first. Lineages a job holds or is attaching go last: their clones share the
+// speculative copies no job has cloned, then lineages the server no longer
+// lists for this host (Unlisted), then the rest least recently used first. Lineages a job holds or is attaching go last: their clones share the
 // masters' blocks, so removing them frees little, and an attaching job would
 // lose its base. Without pressure only the age of each master matters, so the
 // journal is not read.
@@ -539,11 +577,14 @@ func (b *LocalImages) evictionOrder(pressure bool) ([]evictionCandidate, error) 
 			held = pressure && b.InUse != nil && b.InUse(scope)
 			inUse[scope] = held
 		}
-		master := ranked{evictionCandidate: evictionCandidate{path: path, reason: "idle"}, inUse: held, tier: 2, usedAt: info.ModTime()}
+		master := ranked{evictionCandidate: evictionCandidate{path: path, reason: EvictIdle}, inUse: held, tier: 3, usedAt: info.ModTime()}
 		if generation, ok := masterGeneration(path); ok && generation < newest[scope] {
-			master.tier, master.reason = 0, "superseded"
+			master.tier, master.reason = 0, EvictSuperseded
 		} else if speculative(path) {
 			master.tier, master.reason = 1, "speculative"
+		} else if pressure && b.Unlisted != nil && b.Unlisted(scope) &&
+			(b.UnlistedRetention <= 0 || time.Since(info.ModTime()) > b.UnlistedRetention) {
+			master.tier, master.reason = 2, EvictUnlisted
 		}
 		if held {
 			master.reason = "in_use"

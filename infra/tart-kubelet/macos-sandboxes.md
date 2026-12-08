@@ -28,8 +28,8 @@ Deploy all of the following before enabling an account:
 3. A **new runner image containing the `TUIST_SANDBOX` boot guard** from this
    change. An older image can halt when it finds no CI dispatch token. The chart
    uses the configured, versioned Xcode 26.6 runner image by default, and on a
-   rack with `rackFleet.runners.stackedImages` the rack hosts boot its stacked
-   build, as their CI pools do. Releases carry an unchanged standalone build
+   rack whose runners run `rackFleet.runners.stackedImages` (also in an env that
+   borrows the hosts) the rack hosts boot its stacked build, as their CI pools do. Releases carry an unchanged standalone build
    forward, so it can predate the guard; the stacked build is rebuilt every
    release. Each fleet gets its own control DaemonSet because the image comes
    from the control Pod's config annotation. `sandboxes.macos.image` pins one
@@ -40,7 +40,14 @@ Deploy all of the following before enabling an account:
    before preparation, so a chart rollout that waits on the DaemonSet never
    waits on an image pull or for disk room; readiness does not mean the host
    can place sandboxes. Only a host that has prepared its template connects to
-   the server, so placement never reaches an unprepared host. Preparation compiles the
+   the server, so placement never reaches an unprepared host. When a release
+   moves the default to an image the host cannot prepare yet (not in its CI
+   store and no room above the cold-pull disk floor, or a failed pull), the
+   host connects serving the previous default it still holds
+   (`<root>/default-image`), reported as that template's tag, and moves to the
+   new image once background preparation has it. On 2026-11-27 16 of 23 rack
+   hosts left placement because a deploy moved the default to an image they
+   had not staged. Preparation compiles the
    isolated runtime once and downloads the base image at background priority.
    Cold template preparation has a one-hour deadline: staging's first Xcode
    image pull exceeded the normal twenty-minute CI deadline. Removal or
@@ -71,7 +78,7 @@ the default moves. Callers pick one with an exact `xcode_version`
 
 - **Which Xcodes.** `sandboxes.macos.xcodeVersions` lists the Xcodes beyond the
   default, each from `runnersFleet.xcodeVersions`. Only the rack serves them; the
-  rented fleet and the hosts staging and canary borrow serve the default alone.
+  hosts staging and canary borrow serve the default alone.
   The server validates against `TUIST_MACOS_SANDBOX_XCODE_VERSIONS`, which the
   chart renders from the same list.
 - **Disk.** Their catalog pools carry `tuist.dev/macos-sandbox-template=true`,
@@ -90,11 +97,47 @@ the default moves. Callers pick one with an exact `xcode_version`
 - **Warm VMs.** A warm VM boots the template its Pod's image names. A create
   claims it when the image and shape match, under either name of the default.
   Only the default keeps warm VMs; another Xcode cold-creates.
+- **Selection.** The server sends the template's Xcode as the create's
+  `xcode_version` (`Tuist.Sandboxes.Xcode.version/1`, the default's for
+  `macos`), and the claim runs `/opt/tuist/select-xcode.sh select` in the guest
+  (`TartRuntime.selectXcode`), as a CI runner does at its claim
+  (`infra/runner-image/AGENTS.md`). The selection lives on the VM's disk. An
+  image without the script or the Xcode keeps its own, logged, not failed.
+- **Bundles.** `sandboxes.macos.bundles` names Xcode bundles
+  (`runnersFleet.bundles`) the rack serves: each of a bundle's Xcodes is a
+  template, `macos-<bundle>-xcode-<xcode-dashes>`, cloned from the bundle's
+  stacked image, whose pools rank with the sandbox Xcodes' in the golden
+  budget. The server boots one for every create of a bundled Xcode, once a
+  connected host reports it ready, and the claim selects the Xcode as above;
+  a bundled Xcode has no template of its own. Every rack host already holds
+  bundle-27 for CI, so its templates cost no disk.
+- **macOS release.** A bundle's image runs the release the bundle names
+  (`osVersion`, Tahoe without one); `macos` and an Xcode's own image run
+  Tahoe. A create or prebuild that names `os_version` (`macos-27`), or whose
+  repository pins `os` in its `tuist.toml`, boots the template of a served
+  bundle of that release holding its Xcode (`Tuist.Sandboxes.Xcode.template_for/3`)
+  and is refused when none does. So sandboxes run a release other than Tahoe
+  only once `sandboxes.macos.bundles` lists one of its bundles, such as
+  `bundle-27-macos-27`, which needs room for its image in the golden budget.
 - **Lifetime.** A sandbox keeps its template, and a resume reads only the VM's
   own disks. Dropping an Xcode from the list stops new creates on it; its
-  sandboxes keep running and resuming. Templates no longer configured are not
-  collected yet: reclaim them only after no journal or checkpoint references
-  them.
+  sandboxes keep running and resuming. Every 30 minutes the host deletes the
+  cached images in its sandbox store that no configured or prepared template,
+  sandbox record, warm VM or disk snapshot names, nor the server's archives
+  (`collectImages`); `tart delete` collects their disk files that no
+  remaining VM or image uses. Every ten minutes the server sends each host
+  (`keep_images`) the images of macOS sandboxes archived in the last 7 days
+  and of archived macOS disk snapshots, which the host keeps in
+  `archive-images` across restarts. The collector keeps one of those only
+  while its base, its largest disk file, is one an image it keeps anyway
+  holds (`sharesHeldBase`), so it costs the host only its overlay: on
+  2026-12-07 the week's archives named 14 images, about 453 GB per host
+  beyond the current ones, all but 19 GB of it on earlier bases. A restore
+  of an archive made on a deleted image prepares that image again (see below), and logs how long
+  that took as `macOS restore image prepared` (`pull_ms`). Until 2026-11-30
+  nothing was collected: rack hosts held 80 images there, every template
+  image since 2026-11-06, and about 590 GB of their disk files no longer
+  shared blocks with the CI store.
 
 ## Capacity and CI sharing
 
@@ -106,14 +149,23 @@ sandbox vCPU, memory and disk limits bound how much of it that account can take.
 The server reserves native CPU, RAM and one VM slot in a PostgreSQL transaction
 under a per-node advisory lock. It binds ownership to the Kubernetes Node UID;
 reusing a node name cannot move a checkpoint to a replacement machine.
-The host's execution reservation Pod is named after the sandbox
-(`macos-sbx-<id>`), so a restore the server passes from one refusing Mac to the
-next can find it held by another Mac. Releasing it is then a no-op on this Mac;
-refusing would strand the record, whose every `Hold` fails the CI launch guard.
+The host's execution reservation Pod is named after the sandbox and the Mac
+(`macos-sbx-<id>-<node hash>`). When a Mac stops answering mid-create, the
+server creates the sandbox on another Mac while the first still holds its
+reservation until it deletes the incomplete create; named after the sandbox
+alone, every such fallback failed with "execution reservation ownership
+changed" (2026-12-01). A reservation from before keeps its old name
+(`macos-sbx-<id>`) on its Mac until the sandbox leaves it; releasing one bound
+to another Mac is a no-op, since refusing would strand the record, whose every
+`Hold` fails the CI launch guard.
 A retried restore matches its journal by the archive's checksum and size, not
 its presigned URL, which the server signs anew for every attempt.
 Account sandbox concurrency quotas also apply to native creation and resume,
-including resident resume. Pausing releases the account's active concurrency
+including resident resume. Macs have their own per-account budget in macOS
+vCPUs (`sandbox_macos_vcpus_limit`), separate from Linux sandboxes; each VM
+counts at least 8, half a host. Paid accounts with the
+`sandbox_concurrency_growth` flag grow it automatically, up to 96 (twelve Macs),
+which the fleet bounds. Pausing releases the account's active concurrency
 quota; a retained VM still holds its full host reservation against CI capacity.
 
 The CI allocator publishes grants for every healthy, unreserved host while fleet
@@ -166,7 +218,11 @@ delete meanwhile interrupts it. A create with `from_archive` clones the same
 image on another host (the create's `template_tag`; when the template has moved
 to a newer release, the host seeds or pulls that earlier digest of the same
 repository, usually only its runner layer since releases share the base chunks,
-and keeps it for later restores), puts the archived files in place (the archived config
+and keeps it for later restores; a pull runs in the background for up to three
+hours, apart from any create, and the host refuses the restore with
+`macOS archived image downloading` until it is done, which the server shows as
+`archived_image_downloading` and places the next resume of that image on the
+same Mac; a pulled image is kept six hours whatever its base), puts the archived files in place (the archived config
 keeps the guest install's machine identity), cold boots and remounts the
 workspace volume at `/Users/runner/work`. Processes, simulators and memory are
 lost. Only a sandbox whose guest flushed its disks (`/bin/sync` through
@@ -221,7 +277,12 @@ the CI copy's blocks, so the template costs no disk while CI holds the image,
 and they keep those blocks after CI collects its copy. Only otherwise does
 preparation pull, and a cold template pull requires 100 GiB beyond the CI
 preparation floor of 30% free disk, which a rack host filled to its planned
-cache and golden budgets never has. These are conservative admission checks on a shared filesystem,
+cache and golden budgets never has. A pull of another release of a template
+whose image the store holds stacked (a restore of an archive made before a
+release, or a template's next release) writes only an overlay over the base
+they share, so it needs the 15% floor CI staging keeps for an overlay plus
+8 GiB (`pullFloor`). In the 48 hours to 2026-11-30, 4 of 12 archive restores
+needed such an earlier image. These are conservative admission checks on a shared filesystem,
 not a dedicated host filesystem quota. Guest workspaces have an APFS quota;
 root disks retain the image's fixed logical ceiling. Automatic Tart pruning is
 turned off in the isolated store so it cannot decide environment retention.
@@ -229,28 +290,36 @@ turned off in the isolated store so it cannot decide environment retention.
 ### Warm sandbox VMs
 
 `sandboxes.macos.warm.enabled` renders a darwin RunnerPool labelled
-`tuist.dev/macos-sandbox-warm=true` for each size in
-`sandboxes.macos.warm.memoryMB` (8192, 16384 or 24576; 8 vCPU each). Their Pods
-are pre-booted sandbox VMs. The pools share the CI warm-pool budget: the
-runners-controller preempts them and rolls their image like a CI pool's, and
-their idle Pods give up their slot to CI and to sandbox growth. Unlike an idle
-CI runner, a warm VM counts as reclaimable room in sandbox grants immediately,
-without the CI preemption grace. The server never routes a job to the pools, so
-each keeps only `sandboxes.macos.warm.minWarmPoolFloor` VMs (rendered
-explicitly, default 0, since the CRD defaults an absent floor to 1). For that
-floor's place on a full rack, the server reports a pool's use from the macOS
-sandbox creates of its shape (`Tuist.Runners.MacosSandboxWarmPools`, which
-parses the pool name): `hours_with_jobs` ranks it against idle CI pools by the
-hours of the last 14 days with a create, and a create in the last hour marks it
-in use, so its floor is funded with those of the CI pools running jobs. Queued
-CI jobs still take its slot. Production
-keeps one 8 GiB VM on the alder rack: a cold create there took 17 to 19 s on a
-host with room, and a claim skips its clone and boot, leaving the workspace
-volume (`macOS sandbox boot phases` and `claim phases` in the kubelet log time
-each step). 8 GiB is the default of Claude Code, Amp Orbs and the tuist-mac
-plugin; larger shapes are explicit requests and cold-boot. On a 16 vCPU /
-48 GiB rack host every warm VM takes one of the host's two 8 vCPU slots
-whatever its memory, so a larger warm size would cost CI no more, only disk.
+`tuist.dev/macos-sandbox-warm=true` for each image and each size in
+`sandboxes.macos.warm.memoryMB` (8192, 16384 or 24576; 8 vCPU each). The
+images are the default Xcode's (`runner-pool-macos-sandbox-warm[-<GiB>gb]`)
+and those of the bundles in `sandboxes.macos.warm.bundles`
+(`runner-pool-macos-sandbox-warm-<bundle>[-<GiB>gb]`), which boot the bundle's
+stacked image as its templates do. Their Pods are pre-booted sandbox VMs. The
+pools share the CI warm-pool budget: the runners-controller preempts them and
+rolls their image like a CI pool's, and their idle Pods give up their slot to CI
+and to sandbox growth. Unlike an idle CI runner, a warm VM counts as reclaimable
+room in sandbox grants immediately, without the CI preemption grace.
+
+The server never routes a job to the pools. Each keeps
+`sandboxes.macos.warm.minWarmPoolFloor` VMs (rendered explicitly, default 0,
+since the CRD defaults an absent floor to 1), or the floor it learns from its
+use, capped by `maxLearnedWarmPoolFloor`. `Tuist.Runners.MacosSandboxWarmPools`
+parses the pool name and reports its use from the `started` events of the
+macOS sandboxes that booted its image and shape from a template, cold or warm
+(disk snapshot and archive boots never claim a warm VM). The events outlive
+the sandboxes a delete removes. Its `learned_warm_floor` is the burst those
+boots arrive in, as for CI jobs (`Tuist.Runners.LearnedWarmFloors`), so the
+controller keeps that many VMs while the pool had a boot in the last hour, one
+while it had one in the last day, and none after a quiet day. `hours_with_jobs`
+and `cold_jobs` rank its floor against idle CI pools on a full rack. Queued CI
+jobs still take its slot. Production learns a floor of at most 2 for 8, 16 and
+24 GiB on the default image (bundle-26) and bundle-27 on the BER1 rack: a cold
+create there takes 14 to 19 s, and a claim about 1.3 s, skipping the CI slot
+wait, the clone and the boot (`macOS sandbox boot phases` and `claim phases` in
+the kubelet log time each step). On a 16 vCPU / 48 GiB rack host every warm VM
+takes one of the host's two 8 vCPU slots whatever its memory, so a larger warm
+size costs CI no more, only disk.
 
 tart-kubelet's sandbox service, not the CI launch path, boots a warm Pod, and
 only on hosts advertising its size's label: `tuist.dev/macos-sandbox-warm-host=v1`
@@ -300,7 +369,10 @@ Native runtime stdout/stderr use regular files, so loss of the kubelet does not
 break a live VM’s output pipes. A missing process without a valid checkpoint is
 an error; it never silently cold boots a replacement. An interrupted initial creation requires explicit deletion
 and retry. Unknown VMs or journals from another Node incarnation require operator
-reconciliation and keep CI admission closed on that host.
+reconciliation and keep CI admission closed on that host; every refused launch
+names the sandbox and the Node its journal belongs to. Lending a rack host to
+another env, and returning it, wait for its sandboxes to be archived so this
+does not happen there.
 
 Resident pause/resume uses Apple Virtualization in a private Tart 2.41.1 build,
 pinned to commit `543453404cd1b15c1338b6b70e162d000c8ba5e2`. It does not replace the
@@ -311,7 +383,11 @@ invalidate previous checkpoint proof before the guest can modify disk again.
 Creation and evicted restore wait for a successful ping through the guest bridge,
 including its shared executable. A built-in command can succeed before this
 bridge is executable after restoration. Readiness retries remain bounded by the
-lifecycle context and process lifetime; failure keeps capacity charged.
+lifecycle context and process lifetime; failure keeps capacity charged. The
+pings overlap (`pingGuest`): one starts every second, at most four at once,
+because a `tart exec` started before the guest agent listens waits out its
+gRPC client's reconnect backoff instead of connecting as soon as the agent
+listens.
 
 Guest execs and managed workers retain completion proof. Process groups are
 terminated and reaped at completion or timeout. Uncertain completion remains
@@ -319,12 +395,115 @@ busy. A durable finished work ID in reports recovers a missed exit event without
 ending a newer turn. Snapshots stay coupled to this host, its Apple runtime,
 disks, devices and pinned tool paths; this is not migration or host-loss recovery.
 
+Port forwards reach a TCP port on the guest's own loopback, for example
+serve-sim on 3200. With `--sandbox-port-relay-port` set, the host listens on
+`--node-ip` at that port. The server authorizes the caller, mints a ticket and
+sends its SHA-256 with `open_port {sandbox_id, port, ticket_sha256,
+expires_at_ms}`; the host resumes a paused sandbox, keeps only the hash (for at
+most five minutes) and answers with the relay address, under `--vnc-relay-host`
+when set. The server ignores that address: it dials the node's own egress
+Service (`<node>.<TUIST_MACOS_EGRESS_NAMESPACE>.svc.cluster.local`) at 5910, and
+for the VNC relay that Service at a port in 5900-5909, so a compromised host
+cannot point it anywhere else. A host whose report differs is logged
+(`reported port relay`, `reported VNC relay`). Enabling the global
+`macos_relay_derived_address_kill_switch` at /ops/flags goes back to dialing
+the reported address with no deploy; it reopens that pivot, so only use it
+until a broken derivation is fixed. The CAPI operator renders the flag with port 5910
+(`SandboxPortRelayPort`) when the chart's `macosFleet.sandboxPortRelay` is on
+(`--sandbox-port-relay`); every egress Service declares that port as
+`sandbox-ports`, and `infra/tailscale/acls.json` grants `tcp:5910`, which must
+be applied to the tailnet by hand before the server can reach it. Turning the
+value on changes every host's config hash, so enable it one environment at a
+time.
+The server bridges the API's WebSocket
+(`GET /api/accounts/:h/sandboxes/:id/ports/:port/connect`) to it. The caller dials it and
+sends `tuist-port-ticket <ticket>\n`, the VNC relay's preface shape. The host
+honours a ticket once, counts the connection as guest work (it holds idle
+eviction, up to one hour) and splices it with `sbx-macos`'s `connect` op, which
+dials only `127.0.0.1` or `::1` in the guest, so a forward never reaches the
+host or another guest. Code: `internal/macosandbox/ports.go`.
+
+A forward (or a claimed reverse connection) admitted with `session: "new"` is
+resumable, so a server deploy or a proxy that drops the client's WebSocket
+loses nothing: the answer carries a `session` ID, the relay connection carries
+framed records with byte offsets and acknowledgements, and the guest connection
+outlives it. A ticket naming that session (through `open_port`, whichever op
+opened it) attaches a new relay connection within a minute, and each side sends
+again what the other did not acknowledge; a session nobody resumes in that
+minute ends. Each side holds at most 4 MiB unacknowledged. A host that predates
+sessions ignores the field and answers without one, and the client carries raw
+bytes. Code: `internal/macosandbox/sessions.go`.
+
 Deletion journals its intent, fences the process, removes the VM, environment
 share and log, then removes the reservation and fsyncs journal deletion. Interrupted
 deletes retry after restart. The existing server 14-day cleanup applies; orphan
 VMs are deleted on reconnect when their server row no longer exists. Runtime/tool
 versions and template caches are deliberately retained for compatibility; reclaim
 those only after verifying no journal or checkpoint references them.
+
+## Encrypted store
+
+Every APFS volume on an Apple Silicon Mac's internal SSD is already encrypted
+by the SSD's AES engine. With FileVault off (auto-login needs it off), its key
+is protected only by the Mac's hardware UID: the SSD cannot be read in another
+machine, but anyone who boots the Mac reads the store. A host whose Node carries
+`sandboxes.tuist.dev/macos-store=encrypted` keeps the store on its own encrypted
+APFS volume, `TuistSandboxes` in the boot container, mounted at the store path
+(`internal/macosandbox/store.go`). Its passphrase is the hex of the host's
+sandbox node key, which only the server holds (`Tuist.Sandboxes.NodeKeys`,
+shared with Linux LUKS), so a rebooted host's store stays locked until the
+server releases the key, and deleting the key's row erases the store.
+
+- Before taking the store lock, the service reads its Node. Unlabelled and
+  without `.macos-sandboxes.encrypted` (a marker beside the store that
+  conversion writes before creating the volume), it goes on as before and runs
+  no `diskutil`. Otherwise it fetches the key from
+  `POST /_internal/sandboxes/node-key` with a token bound to its control Pod
+  (`tuist-macos-sandboxd`, audience naming the request key), over the same
+  sealed transport as Linux, pinned to the control config's
+  `key_service_public_key` (`sandboxes.macos.encryptedStore.enabled`). A host
+  can bind tokens only to Pods on its own Node, so the key is the host's.
+- An existing volume is unlocked and mounted. Without one, a store with no
+  journal, sandbox VM, warm VM or disk snapshot is converted: its `tart/cache`
+  moves to `/var/lib/tart-userdata/.macos-sandbox-images` and its built
+  `runtimes` to `/var/lib/tart-userdata/.macos-sandbox-runtimes`, the rest is
+  deleted (tools and configuration are rewritten), and the volume is created.
+  A store that still holds any of those stays plain until the next start.
+- `tart/cache` and `runtimes` on the volume link to those directories on the
+  Data volume, so seeding keeps APFS-cloning template images and the host
+  serves without rebuilding its runtime. A store converted before `runtimes`
+  moved keeps its copy on the volume.
+  It holds only Tuist's published images: every write of a stacked sandbox,
+  its workspace volume included, is in its VM's `overlay.asif`, and journals,
+  logs, checkpoints and disk snapshots are on the volume. A standalone image
+  would be copied across volumes on every clone, so only enable it on hosts
+  that run stacked images.
+- A volume the node key cannot unlock (its key row was deleted, so its data
+  is already unreadable) stays locked. To replace it, annotate the Node
+  `sandboxes.tuist.dev/macos-store-reset=true`: on the next failed unlock the
+  host deletes the volume, creates a new one with the current key and removes
+  the annotation. A volume the key unlocks is never deleted.
+- While the labelled store is locked, CI is admitted: no VM runs from a locked
+  store, and sandbox Pods keep their capacity in the scheduler. A host that
+  cannot read its Node stays closed, as recovery does.
+
+- A running plain host checks its Node every 10 s. Once labelled, it takes no
+  new warm VMs (it stops advertising `tuist.dev/macos-sandbox-warm-host*`), and
+  once no sandbox, warm VM or disk snapshot is left it stops the sandbox
+  service alone, converts and starts it again. CI VMs and tart-kubelet keep
+  running. A converted host advertises `tuist.dev/macos-sandbox-store-encrypted=true`.
+
+The runners-controller's sandbox encryption rollout converts hosts one at a
+time (`sandboxes.macos.encryptedStore.rollout`, with
+`sandboxes.encryptedData.rollout`): `tuist.dev/sandbox-maintenance` denies the
+host's grant, so the server archives its sandboxes while CI keeps the host;
+once the server's encryption drain reports it empty the controller labels it,
+deletes its warm sandbox Pods and waits for the advertised label. To enable a
+host by hand: archive or delete its sandboxes and disk snapshots and label its
+Node. The label only converts: a host with the
+volume keeps unlocking it without the label, since starting plain would hide its
+sandboxes under an empty store. Going back means draining the host and deleting
+the volume (`diskutil apfs deleteVolume TuistSandboxes`).
 
 ## Disk snapshots
 
@@ -346,6 +525,13 @@ Amp Orb project snapshots (`ORB_SNAPSHOT_ID`) are saved and booted on the host
   is an APFS volume inside the root disk, so it comes along with its quota.
   It answers `bytes`, the overlay's allocated size. Saving an existing ID
   answers it unchanged. Startup empties `snapshots.tmp`.
+- `save_disks {..., shutdown: true}` stops a resident VM with a clean guest
+  shutdown instead of the eviction: it resumes it, runs `sudo -n
+  /sbin/shutdown -h now` in the guest and waits up to 75 s for the VM process
+  to exit, never forcing it off, so the saved disks hold unmounted file
+  systems rather than a running guest's synced ones. The record keeps no
+  checkpoint (`shut_down`), so a resume fails and a host restart finds the VM
+  lost. Only repository snapshot builders, which are deleted next, ask for it.
 - `delete_disks {snapshot_id}` removes it; an absent one succeeds.
 - `create {from_disk_snapshot}` clones `sbs-<id>`, runs the snapshot's image tag,
   sets shape and identity, boots, then mounts the existing `TuistSandboxWorkspace`
@@ -369,7 +555,8 @@ host could take as long as a CI job.
 Claude Code repository snapshots (`Tuist.Sandboxes.ClaudeCodeSnapshots`) are
 built as on Linux: a builder VM with the build's id clones the repository and
 runs the environment's setup script as `runner` for up to an hour, then pauses
-with synced disks and is saved like an Orb. A builder serves no session, so
+with synced disks and is saved like an Orb, except that the save shuts its
+guest down cleanly (`shutdown`) instead of checkpointing it. A builder serves no session, so
 `MacosCapacity` places it only where it leaves a granted slot free: no other VM
 on the host and a grant of two slots. While CI or sessions hold a slot it waits
 and retries every minute, and once it runs, CI waits for it like any VM.

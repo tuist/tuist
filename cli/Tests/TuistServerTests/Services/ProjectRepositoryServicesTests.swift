@@ -4,8 +4,10 @@ import OpenAPIRuntime
 import Testing
 import TuistHTTP
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct ProjectRepositoryServicesTests {
     private let serverURL = URL(string: "https://tuist.example.com")!
 

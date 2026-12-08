@@ -2,8 +2,10 @@ import Foundation
 import OpenAPIRuntime
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct CompleteCommitCoverageServiceTests {
     private typealias Output = Operations.completeCommitCoverage.Output
 

@@ -289,7 +289,7 @@ defmodule TuistWeb.DocsLiveTest do
       assert markdown =~ "[Insights](/en/docs/guides/features/test-insights)"
     end
 
-    test "shows the supported build systems on every feature card", %{conn: conn} do
+    test "shows build-system support where it applies to a feature card", %{conn: conn} do
       {:ok, lv, html} = live(conn, ~p"/en/docs")
       {:ok, document} = Floki.parse_document(html)
 
@@ -308,7 +308,8 @@ defmodule TuistWeb.DocsLiveTest do
                "/en/docs/guides/features/test-insights/flaky-tests" => ~w(apple gradle bazel elixir rust struo),
                "/en/docs/guides/features/test-insights" => ~w(apple gradle bazel elixir rust struo),
                "/en/docs/guides/features/previews" => ~w(apple android struo),
-               "/en/docs/guides/features/runners" => ~w(apple gradle bazel elixir rust struo)
+               "/en/docs/guides/features/runners" => ~w(apple gradle bazel elixir rust struo),
+               "/en/docs/guides/features/sandboxes" => []
              }
 
       assert length(Floki.find(document, ~s([data-part="supported-icon"][title="elixir"] svg))) ==
@@ -326,7 +327,7 @@ defmodule TuistWeb.DocsLiveTest do
       assert document |> Floki.find("#docs-page-markdown") |> Floki.text() =~ "Rust caching is experimental."
     end
 
-    test "introduces compute with runners and colocated cache infrastructure", %{conn: conn} do
+    test "introduces compute with runners and sandboxes", %{conn: conn} do
       {:ok, lv, html} = live(conn, ~p"/en/docs")
 
       assert has_element?(lv, "h2#compute", "Compute")
@@ -338,11 +339,18 @@ defmodule TuistWeb.DocsLiveTest do
                "cache infrastructure colocated next to compute for the best results"
              )
 
+      assert has_element?(
+               lv,
+               ~s(a[data-part="feature-card"][href="/en/docs/guides/features/sandboxes"]),
+               "Linux or macOS sandboxes"
+             )
+
       {:ok, document} = Floki.parse_document(html)
       markdown = document |> Floki.find("#docs-page-markdown") |> Floki.text()
 
       assert markdown =~ "## Compute"
       assert markdown =~ "[Runners](/en/docs/guides/features/runners)"
+      assert markdown =~ "[Sandboxes](/en/docs/guides/features/sandboxes)"
       assert markdown =~ "cache infrastructure colocated next to compute for the best results"
     end
 
@@ -612,16 +620,19 @@ defmodule TuistWeb.DocsLiveTest do
       end
     end
 
-    test "Struo sidebar links retain available Once translations", %{conn: conn} do
+    test "Struo sidebar links prefer current translations while keeping Once pages accessible", %{conn: conn} do
       for locale <- ~w(ja es) do
         {:ok, view, _html} = live(conn, "/#{locale}/docs")
-        path = "/#{locale}/docs/guides/get-started/once-project"
+        path = "/#{locale}/docs/guides/get-started/struo-project"
+        legacy_path = "/#{locale}/docs/guides/get-started/once-project"
 
         assert has_element?(view, "#docs-sidebar a[href='#{path}']")
-        refute has_element?(view, "#docs-sidebar a[href='/#{locale}/docs/guides/get-started/struo-project']")
+        refute has_element?(view, "#docs-sidebar a[href='#{legacy_path}']")
 
-        {:ok, _view, html} = live(conn, path)
-        assert Floki.attribute(Floki.parse_document!(html), "html", "lang") == [locale]
+        for page_path <- [path, legacy_path] do
+          {:ok, _view, html} = live(conn, page_path)
+          assert Floki.attribute(Floki.parse_document!(html), "html", "lang") == [locale]
+        end
       end
     end
 

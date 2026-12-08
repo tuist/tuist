@@ -1,0 +1,90 @@
+{{- /*
+Sets the private key of every Let's Encrypt cert-manager Certificate in the
+cluster (ingress-shim's, Helm charts', the operator-free ones) through a
+MutatingAdmissionPolicy. The switch is the ConfigMap platform/
+origin-certificate-keys, which this chart never renders or reads, so it is
+flipped and reverted with kubectl, without a deploy, and a deploy leaves it as
+it is:
+
+  data.mode: ecdsa-p384  ECDSA P-384 keys, which Let's Encrypt issues from its
+                         P-384 intermediates (YE1/YE2).
+  data.mode: rsa-2048    The revert: RSA-2048 keys (YR1/YR2 chains).
+  data.exclude           Space-separated <namespace>/<name> Certificates to leave
+                         alone. Only for Certificates not switched yet.
+
+Without the ConfigMap (or with another mode) the policy does nothing.
+`mise run k8s:origin-certificate-keys <kubeconfig> set <mode>` writes it and
+rewrites the existing Certificates through the policy.
+
+Both modes set rotationPolicy Always. cert-manager refuses to renew a
+Certificate whose Secret holds a key of another type while the policy is Never
+(its default), and ingress-shim resets the key fields of the Certificates it
+owns to that default on its next sync. So never delete the ConfigMap (or
+exclude a Certificate) while it says ecdsa-p384: set rsa-2048, let every
+Certificate reissue, then delete it.
+
+Certificates that set their own key type (the Kura wildcard, ECDSA P-256) are
+left alone. failurePolicy Fail: an error that silently skipped the policy would
+let ingress-shim reset a switched Certificate's key and strand it, as above.
+Without the ConfigMap the binding's parameterNotFoundAction skips the policy.
+Break-glass for a faulty policy, also without a deploy: delete the binding.
+*/ -}}
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: tuist-origin-certificate-keys
+spec:
+  failurePolicy: Fail
+  reinvocationPolicy: Never
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["cert-manager.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["certificates"]
+  matchConditions:
+    - name: mode-set
+      expression: >-
+        has(params.data) && 'mode' in params.data && params.data.mode in ['ecdsa-p384', 'rsa-2048']
+    - name: lets-encrypt-issuer
+      expression: object.spec.issuerRef.name.startsWith('letsencrypt')
+    - name: not-excluded
+      expression: >-
+        !('exclude' in params.data) ||
+        !((object.metadata.namespace + '/' + object.metadata.name) in params.data.exclude.split(' '))
+    # cert-manager's default key or one this policy set: never a key type
+    # the Certificate's owner chose itself.
+    - name: key-not-chosen-by-owner
+      expression: >-
+        !has(object.spec.privateKey) || !has(object.spec.privateKey.algorithm) ||
+        (has(object.metadata.annotations) && 'tuist.dev/origin-key-policy' in object.metadata.annotations)
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {"tuist.dev/origin-key-policy": params.data.mode}
+            },
+            spec: Object.spec{
+              privateKey: Object.spec.privateKey{
+                algorithm: params.data.mode == 'ecdsa-p384' ? 'ECDSA' : 'RSA',
+                size: params.data.mode == 'ecdsa-p384' ? 384 : 2048,
+                rotationPolicy: "Always"
+              }
+            }
+          }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: tuist-origin-certificate-keys
+spec:
+  policyName: tuist-origin-certificate-keys
+  paramRef:
+    name: origin-certificate-keys
+    namespace: platform
+    parameterNotFoundAction: Allow

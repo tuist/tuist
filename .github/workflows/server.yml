@@ -10,6 +10,7 @@ on:
       - tuist_ex/**
       - noora/**
       - condukt/**
+      - mldsa/**
       - .github/workflows/server.yml
       - .github/actions/setup-server-mix/action.yml
       - .github/actions/mise/action.yml
@@ -24,6 +25,7 @@ on:
       - tuist_ex/**
       - noora/**
       - condukt/**
+      - mldsa/**
       - .github/workflows/server.yml
       - .github/actions/setup-server-mix/action.yml
       - .github/actions/mise/action.yml
@@ -32,6 +34,11 @@ on:
       - mise/tasks/marketing/**
       - .trivyignore
   merge_group: {}
+  # Nightly, every test of main's head runs (`--no-selective-testing`), so
+  # coverage-based selection on main and pull requests has a checkpoint at
+  # most a day old. Only the test shards and the coverage signal run.
+  schedule:
+    - cron: "30 3 * * *"
 
 permissions:
   contents: read
@@ -41,7 +48,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_CLI_GITHUB_TOKEN || github.token }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
   MIX_ENV: test
   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   MISE_TASK_RUN_AUTO_INSTALL: 0
@@ -65,7 +72,7 @@ jobs:
     # cannot use a larger shape's extra vCPUs and fits the default memory.
     runs-on: tuist-linux
     timeout-minutes: 15
-    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request') && github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-server-mix
@@ -244,16 +251,28 @@ jobs:
       # ClickHouse shards' build stay plain.
       - name: Set the plain build aside for coverage
         id: plain
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'schedule'
         run: |
           plain="$RUNNER_TEMP/plain-build"
           rm -rf "$plain" && mkdir -p "$plain"
           cp -a _build/test/lib/tuist "$plain/"
           echo "dir=$plain" >> "$GITHUB_OUTPUT"
+      # Selection falls back to every test on a dirty checkout, and the setup
+      # can rewrite lockfiles without changing the code (mise drops lock
+      # metadata a newer mise recorded, deps.get can rewrite mix.lock), as in
+      # the test shards below.
+      - name: Ignore lockfile changes for coverage
+        if: steps.plain.outputs.dir != ''
+        run: git update-index --assume-unchanged ../mise.lock mix.lock
+      # Pushes and pull requests plan only the tests coverage-based selection
+      # picks (`selective_testing` in mix.exs); the nightly run plans every test
+      # and gives them their checkpoint. A small selection gets fewer shards:
+      # each shard spends over a minute and a half before and after its tests,
+      # so the plan aims for about five minutes of tests per shard, up to four.
       - name: Build and plan current ClickHouse shards
         id: current
         run: |
-          mix tuist.test.build --shard-total 4 --warnings-as-errors ${{ steps.plain.outputs.dir && '--cover' || '' }}
+          mix tuist.test.build --shard-min 1 --shard-max 4 --shard-max-duration 300000 --warnings-as-errors ${{ steps.plain.outputs.dir && '--cover' || '' }} ${{ github.event_name == 'schedule' && '--no-selective-testing' || '' }}
           echo "reference=$TUIST_SHARD_REFERENCE" >> "$GITHUB_OUTPUT"
         env:
           TUIST_SHARD_REFERENCE: github-${{ github.run_id }}-${{ github.run_attempt }}-server-current
@@ -329,10 +348,10 @@ jobs:
       # ignore them rather than having them restored, which would leave the
       # fetched dependencies out of step with mix.lock and stop Mix.
       - name: Ignore lockfile changes for coverage
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'schedule'
         run: git update-index --assume-unchanged ../mise.lock mix.lock
       - name: Run shard ${{ matrix.shard }}
-        run: mix 'do' deps.loadpaths --no-compile --no-deps-check + tuist.test --no-download --scheme clickhouse-current --warnings-as-errors ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && '--cover' || '' }}
+        run: mix 'do' deps.loadpaths --no-compile --no-deps-check + tuist.test --no-download --scheme clickhouse-current --warnings-as-errors ${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'schedule') && '--cover' || '' }}
   test-clickhouse-floor:
     name: Test (oldest supported ClickHouse)
     # Keep exercising the release declared by Tuist.ClickHouseVersions, including
@@ -401,7 +420,7 @@ jobs:
     runs-on: tuist-linux
     timeout-minutes: 15
     needs: test
-    if: always() && (github.event_name == 'push' || github.event_name == 'pull_request') && (needs.test.result == 'success' || needs.test.result == 'failure')
+    if: always() && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'schedule') && (needs.test.result == 'success' || needs.test.result == 'failure')
     continue-on-error: true
     permissions:
       contents: read
@@ -425,7 +444,7 @@ jobs:
     # Forks also use these unprivileged, explicitly unsharded jobs.
     if: |
       always() && !cancelled() &&
-      github.repository == 'tuist/tuist' &&
+      github.repository == 'tuist/tuist' && github.event_name != 'schedule' &&
       (github.event.pull_request.draft == false || github.event_name != 'pull_request') &&
       (github.event.pull_request.head.repo.fork == true || needs.test-build.result == 'failure')
     strategy:
@@ -485,7 +504,7 @@ jobs:
     name: Credo
     runs-on: tuist-linux
     timeout-minutes: 15
-    if: github.repository == 'tuist/tuist'
+    if: github.repository == 'tuist/tuist' && github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-server-mix
@@ -497,7 +516,7 @@ jobs:
     name: Format
     runs-on: tuist-linux
     timeout-minutes: 15
-    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request') && github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-server-mix
@@ -522,7 +541,7 @@ jobs:
     name: Image budget
     runs-on: tuist-linux
     timeout-minutes: 5
-    if: github.repository == 'tuist/tuist'
+    if: github.repository == 'tuist/tuist' && github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v4
       - name: Install image inspection tools
@@ -542,7 +561,7 @@ jobs:
     name: esbuild
     runs-on: tuist-linux
     timeout-minutes: 15
-    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request') && github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-server-mix
@@ -587,7 +606,7 @@ jobs:
     name: Security
     runs-on: tuist-linux
     timeout-minutes: 15
-    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request') && github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-server-mix
@@ -603,7 +622,7 @@ jobs:
           MIX_OS_DEPS_COMPILE_PARTITION_COUNT: 1
         run: ./mise/tasks/security.sh
   docker_build:
-    name: Docker build
+    name: Docker build (${{ matrix.debian_suite }})
     # Bigger shape: the server image build (Elixir release compile inside
     # the dind sidecar) OOMs the 2 vCPU / 8 GB default microVM.
     # Pushes to main skip it: server-release.yml and
@@ -611,7 +630,13 @@ jobs:
     # same commit.
     runs-on: tuist-linux-large
     timeout-minutes: 75
-    if: github.repository == 'tuist/tuist' && github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: github.repository == 'tuist/tuist' && github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'schedule'
+    # Managed environments pick their suite in server.image.debianSuite; both
+    # must build and boot until every environment runs trixie.
+    strategy:
+      fail-fast: false
+      matrix:
+        debian_suite: [bookworm, trixie]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -638,6 +663,7 @@ jobs:
             --build-arg TUIST_VERSION=1.24.11.11 \
             --build-arg MIX_ENV=prod \
             --build-arg APT_CACHE_BUST=${{ github.sha }} \
+            --build-arg DEBIAN_SUITE=${{ matrix.debian_suite }} \
             "$GITHUB_WORKSPACE" > "$log_file" 2>&1 &
           build_pid=$!
           while kill -0 "$build_pid" 2>/dev/null; do
@@ -661,9 +687,13 @@ jobs:
             --env DATABASE_URL=ecto://tuist:tuist@127.0.0.1/tuist \
             --env TUIST_DEPLOY_ENV=prod \
             --env TUIST_HOSTED=1 \
+            --env TUIST_SECRET_KEY_BASE=smoke-test-base \
+            --env TUIST_SECRET_KEY_PASSWORD=smoke-test-password \
+            --env TUIST_SECRET_KEY_TOKENS=smoke-test-tokens \
             --env TUIST_SSO_REQUIRE_LOGIN_DOMAIN_VERIFICATION=true \
             --env TUIST_OBJECT_STORAGE_PROVIDER=azure_blob \
             --env TUIST_PROMETHEUS_ENABLED=1 \
+            --env DEBIAN_SUITE=${{ matrix.debian_suite }} \
             tuist/tuist \
             /app/bin/tuist eval '
               :web = Tuist.Environment.mode()
@@ -679,6 +709,12 @@ jobs:
               {:ok, _} = Application.ensure_all_started(:inets)
               {:ok, {{_, 200, _}, _, _}} = :httpc.request(~c"http://127.0.0.1:9091/metrics")
               :ok = Supervisor.stop(supervisor)
+              # Trixie builds OTP against OpenSSL 3.5, so TLS offers ML-KEM first.
+              if System.fetch_env!("DEBIAN_SUITE") == "trixie" do
+                true = :mlkem768 in :crypto.supports(:kems)
+                {:ok, _} = Application.ensure_all_started(:ssl)
+                [:x25519mlkem768 | _] = :ssl.groups(:default)
+              end
             '
       - name: Install Trivy
         env:
@@ -738,7 +774,7 @@ jobs:
     # 4 vCPU / 16 GB shape restores the headroom from before #11052.
     runs-on: tuist-linux-large
     timeout-minutes: 15
-    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request') && github.event_name != 'schedule'
     services:
       postgres:
         image: postgres:16

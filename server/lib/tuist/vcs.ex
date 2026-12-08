@@ -993,10 +993,61 @@ defmodule Tuist.VCS do
 
   defp get_coverage_body(%{project: project, sha: sha} = args) do
     if Coverage.supported?(project) do
-      case Comparison.compare(project, sha, files: @max_coverage_rows_in_comment) do
+      case Comparison.compare(project, sha,
+             files: @max_coverage_rows_in_comment,
+             diff: &changed_lines(project, &1, &2)
+           ) do
         nil -> nil
         comparison -> coverage_section(comparison, %{args | project: Repo.preload(project, :account)})
       end
+    end
+  end
+
+  @doc """
+  The lines the diff from `base_sha` to `head_sha` adds or modifies in the
+  project's connected GitHub repository, per file
+  (`Tuist.Tests.Coverage.Patch.added_lines/1` over GitHub's compare), as
+  `{:ok, %{files: [%{path:, added_lines:}], truncated:}}`: what the pull
+  request comment's patch coverage reads. `truncated` says GitHub listed
+  only part of the diff (300 files) or left out a file's hunks. A diff
+  between two commits never changes, so its line numbers (no contents) are
+  cached for a day; a failure isn't.
+  """
+  def changed_lines(%Project{} = project, base_sha, head_sha) do
+    project = Repo.preload(project, vcs_connection: :github_app_installation)
+
+    case project.vcs_connection do
+      %VCSConnection{
+        provider: :github,
+        repository_full_handle: handle,
+        github_app_installation: %GitHubAppInstallation{} = installation
+      } ->
+        KeyValueStore.get_or_update(
+          [:vcs_changed_lines, installation.id, String.downcase(handle), base_sha, head_sha],
+          [ttl: to_timeout(day: 1), cache_errors: false, persist_across_deployments: true],
+          fn -> compare_changed_lines(installation, handle, base_sha, head_sha) end
+        )
+
+      _ ->
+        {:error, :unsupported_vcs}
+    end
+  end
+
+  defp compare_changed_lines(installation, handle, base_sha, head_sha) do
+    with {:ok, %{"files" => files}} <-
+           Client.compare_commits(%{
+             repository_full_handle: handle,
+             installation: installation,
+             base: base_sha,
+             head: head_sha
+           }) do
+      changed = Enum.reject(files, &(&1["status"] == "removed"))
+
+      {:ok,
+       %{
+         files: Enum.map(changed, &%{path: &1["filename"], added_lines: Coverage.Patch.added_lines(&1["patch"])}),
+         truncated: length(files) >= 300 or Enum.any?(changed, &(is_nil(&1["patch"]) and &1["changes"] > 0))
+       }}
     end
   end
 
@@ -1019,18 +1070,84 @@ defmodule Tuist.VCS do
   end
 
   defp coverage_section(%{status: :complete} = comparison, %{sha: sha, git_remote_url_origin: remote} = args) do
-    %{head: head, change: change} = comparison
-    change_text = if change, do: " `Δ #{signed_points(change)}`", else: " `Δ unknown`"
-
     """
 
     #### Coverage ☂️
 
-    **#{head.coverage}%**#{change_text} (#{format_number(head.covered_lines)} of #{format_number(head.executable_lines)} lines) at #{commit_link(sha, remote)}
+    #{coverage_summary_table(comparison)}
 
-    #{coverage_base_text(comparison, args)}#{coverage_details_link(args)}
-    #{coverage_targets_table(comparison, args.project)}#{coverage_files_table(comparison)}
+    Coverage at #{commit_link(sha, remote)}. #{coverage_base_text(comparison, args)}#{patch_truncated_text(comparison)}#{coverage_details_link(args)}
+    #{coverage_targets_table(comparison, args.project)}#{patch_files_table(comparison)}#{coverage_files_table(comparison)}
     """
+  end
+
+  # The commit's total and, when the diff was read, its patch coverage: the
+  # coverage of the lines the pull request changed, as Codecov's reads, only
+  # executable lines counting.
+  defp coverage_summary_table(%{head: head, change: change} = comparison) do
+    change_cell = if change, do: coverage_change_cell(change), else: "`unknown`"
+
+    rows = [
+      "| Total | **#{head.coverage}%** | #{change_cell} | #{format_number(head.covered_lines)} of #{format_number(head.executable_lines)} |"
+      | patch_rows(comparison)
+    ]
+
+    Enum.join(["| | Coverage | Δ | Covered lines |", "| - | - | - | - |" | rows], "\n")
+  end
+
+  defp patch_rows(%{patch: %{executable_lines: 0}}),
+    do: ["| Patch | — | | none of the changed lines is executable code |"]
+
+  defp patch_rows(%{patch: %{} = patch}),
+    do: [
+      "| Patch | **#{patch.coverage}%** | | #{format_number(patch.covered_lines)} of #{format_number(patch.executable_lines)} changed |"
+    ]
+
+  defp patch_rows(_comparison), do: []
+
+  defp patch_truncated_text(%{patch: %{truncated: true}}),
+    do: " GitHub listed only part of the diff, so some changed lines aren't counted."
+
+  defp patch_truncated_text(_comparison), do: ""
+
+  @max_missing_ranges 8
+
+  # The changed files with changed lines no test ran, most missed first.
+  defp patch_files_table(%{patch: %{files: files}}) do
+    case Enum.filter(files, &(&1.missing_lines != [])) do
+      [] ->
+        ""
+
+      missing ->
+        shown = Enum.take(missing, @max_coverage_rows_in_comment)
+        more = length(missing) - length(shown)
+
+        """
+
+        <details>
+        <summary>Changed lines no test covers</summary>
+
+        | File | Patch | Missing lines |
+        | - | - | - |
+        #{Enum.map_join(shown, "\n", &"| `#{escape_table_cell(&1.path)}` | #{&1.coverage}% | #{missing_ranges(&1.missing_lines)} |")}
+        #{if more > 0, do: "\n<sub>#{more} more files with missing lines not shown.</sub>\n", else: ""}
+        </details>
+        """
+    end
+  end
+
+  defp patch_files_table(_comparison), do: ""
+
+  defp missing_ranges(ranges) do
+    shown =
+      ranges
+      |> Enum.take(@max_missing_ranges)
+      |> Enum.map_join(", ", fn
+        [line, line] -> "#{line}"
+        [first, last] -> "#{first}-#{last}"
+      end)
+
+    if length(ranges) > @max_missing_ranges, do: shown <> ", …", else: shown
   end
 
   # Why the figure is a lower bound, in the order the coverage page explains
@@ -1041,6 +1158,9 @@ defmodule Tuist.VCS do
     cond do
       :dirty_run_excluded in reasons ->
         "some schemes only ran on a checkout with uncommitted changes, whose coverage doesn't count"
+
+      :run_data_unavailable in reasons ->
+        "some of the runs' data couldn't be read in time"
 
       :uninstrumented_code in reasons ->
         "some of the code the tests ran came from the binary cache without coverage counters"
@@ -1086,12 +1206,17 @@ defmodule Tuist.VCS do
 
   defp coverage_details_link(_args), do: ""
 
-  # With a base, the modules whose coverage changed, most first, and how many
-  # didn't; a module the base didn't have counts as changed. Without a base no
-  # change is known, so the least covered. Mix calls modules applications and
+  # With a base, the modules whose coverage changed or whose executable lines
+  # the pull request changed, most changed first, and how many neither; a
+  # module the base didn't have counts as changed. Without a base no change is
+  # known, so the least covered. With patch coverage, a Patch column shows
+  # each module's share of the changed lines. A project of one module shows
+  # none, its figures being the summary's. Mix calls modules applications and
   # Cargo packages; Xcode targets and Gradle projects are modules, as the Tests
   # section and Module Cache call them.
   defp coverage_targets_table(%{targets: []}, _project), do: ""
+  # One module's figures are the summary's.
+  defp coverage_targets_table(%{targets: [_]}, _project), do: ""
 
   defp coverage_targets_table(%{base: nil, targets: targets}, project) do
     shown = targets |> Enum.sort_by(&{&1.coverage, &1.name}) |> Enum.take(@max_coverage_rows_in_comment)
@@ -1101,7 +1226,7 @@ defmodule Tuist.VCS do
   end
 
   defp coverage_targets_table(%{targets: targets}, project) do
-    {changed, unchanged} = Enum.split_with(targets, &(&1.change != 0.0))
+    {changed, unchanged} = Enum.split_with(targets, &(&1.change != 0.0 or patch_of(&1) != nil))
 
     shown =
       changed
@@ -1127,14 +1252,38 @@ defmodule Tuist.VCS do
         do: "",
         else: """
 
-        | #{coverage_target_label(project)} | Coverage | Δ |
-        | - | - | - |
-        #{Enum.map_join(targets, "\n", fn target -> "| #{escape_table_cell(target.name)} | #{target.coverage}% | #{coverage_change_cell(target.change)} |" end)}
+        #{coverage_targets_header(targets, project)}
+        #{Enum.map_join(targets, "\n", &coverage_target_row(&1, patch_column?(targets)))}
         """
 
     note = if note in [nil, ""], do: "", else: "\n<sub>#{note}</sub>\n"
     rows <> note
   end
+
+  defp patch_of(target), do: Map.get(target, :patch)
+  defp patch_column?(targets), do: Enum.any?(targets, &patch_of/1)
+
+  defp coverage_targets_header(targets, project) do
+    if patch_column?(targets),
+      do: "| #{coverage_target_label(project)} | Coverage | Δ | Patch |\n| - | - | - | - |",
+      else: "| #{coverage_target_label(project)} | Coverage | Δ |\n| - | - | - |"
+  end
+
+  defp coverage_target_row(target, patch_column?) do
+    cells = [escape_table_cell(target.name), "#{target.coverage}%", coverage_change_cell(target.change)]
+
+    cells =
+      if patch_column?,
+        do: cells ++ [patch_cell(patch_of(target))],
+        else: cells
+
+    "| " <> Enum.join(cells, " | ") <> " |"
+  end
+
+  defp patch_cell(nil), do: "—"
+
+  defp patch_cell(patch),
+    do: "#{patch.coverage}% (#{format_number(patch.covered_lines)}/#{format_number(patch.executable_lines)})"
 
   defp count_modules(1, project), do: "1 #{String.downcase(coverage_target_label(project))}"
   defp count_modules(count, project), do: "#{count} #{String.downcase(coverage_target_label(project))}s"

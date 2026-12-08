@@ -4,10 +4,12 @@
 
 - Keep list, show, analytics, pause, resume, archive and delete aligned with the
   public API and MCP contract in `server/lib/tuist/sandboxes/query.ex` and
-  `schemas.ex`; create and exec use the API only (MCP omits them). Change server
+  `schemas.ex`; create and exec use the API directly (MCP has its own `create_sandbox` and command tools over the same `Query` and `Commands`). Change server
   schemas and regenerate OpenAPI; never edit generated files.
 - The server enforces roles (members and `account:sandboxes:write` tokens reach
-  every sandbox; read-only viewers none); the CLI does not check them. `--account` overrides the project
+  every sandbox, but only administrators run commands in or upload to one that
+  serves an integration, or one whose creator holds cache access the caller
+  lacks, answered 403 `forbidden`; read-only viewers none); the CLI does not check them. `--account` overrides the project
   full-handle account.
 - `exec` joins the arguments after `--` with spaces and the server runs them with
   `bash -l`; it streams stdout and stderr and exits with the command's exit status
@@ -18,9 +20,14 @@
   proxy's error page, reports the status, not the generated client's decoding error.
 - The server's error bodies carry a stable `code` (`Query.error/1`), which
   `SandboxServerError` keeps beside the message; branch on it, never on the
-  message, and keep working with servers that send none. `create` does not
-  retry `fleet_busy`: the server already waited 25 seconds for a host and says
-  when to try again.
+  message, and keep working with servers that send none. `create` retries
+  `fleet_busy` only with `--wait-timeout` (up to an hour), starting attempts
+  at least 30 seconds apart (each already waits 25 seconds on the server, so
+  about two a minute against the account's 10), none past the deadline, and
+  then fails with the last `fleet_busy`. Every other error is final: a create
+  is not idempotent. The reason goes to stderr about once a minute.
+  `tuist_mac_start` (`.amp/plugins/tuist-mac.ts`) waits 5 minutes this way;
+  MCP `create_sandbox` keeps the server's 25 seconds for tool-call limits.
 - `create --lifetime-minutes` and `extend` take whole minutes (5–1440) and send
   `lifetime_seconds`; the server ends an expired sandbox hard (cancels its
   commands, pauses and archives it). Sandboxes without a lifetime (Amp Orbs,
@@ -28,11 +35,39 @@
   and list treat it as optional.
 - Show the dashboard `status` and fall back to `state` for servers that do not
   send it. `status` and `bucket` are open strings: never switch on them exhaustively.
+- `tuist simulator` (`SimulatorCommand`, `SandboxCommandService+Simulators`) drives
+  cloud simulators by their ID through `SimulatorsService`
+  (`/sandboxes/simulators`, mirroring `server/lib/tuist/sandboxes/simulators.ex`
+  and its MCP tools); the server picks the Mac, device set and device, so the
+  CLI never sends them. Its errors are `SandboxesServiceError`s. Apps reach a
+  simulator only from the caller's side: `install --preview` or a local .app
+  (packed as a gzipped tar like `cp`) or .zip, uploaded through
+  `.../simulators/:id/uploads`, never a path on the Mac.
+  The simulator ID is an optional first positional (`SimulatorID`) that falls
+  back to `TUIST_SIMULATOR_ID`. A command's other positional (`install`'s app,
+  `open-url`, `type`, `key`, `button`) is optional too and settled in
+  `validate()` with `other = try simulator.resolve(other)`: a lone value that
+  is not a UUID is that argument. So keep those arguments `String?` and parse
+  them in `validate()`; a typed one would never receive a lone value.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
-- `exec`, `sync` and `cp` go through the commands API (`SandboxRemote`):
+- There is no `setup` command: a repository's ready-Mac setup is committed to
+  its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`
+  goes through `PrebuildsService` and mirrors the MCP prebuild
+  tools. `create --repository` implies macOS like `--xcode` and `--os`
+  (`os_version`, the macOS release next to the Xcode, which `prebuilds
+  create` takes too; without either, the server uses the pair the
+  repository's `[sandbox.macos]` pins);
+  `tuist_mac_start` passes the worktree's github.com `origin` and drops the flag
+  for CLIs that predate it.
+- `exec`, `sync`, `cp` and `screenshot` go through the commands API (`SandboxRemote`):
   a command starts detached and its ND-JSON log stream resumes from the last
   byte offsets after a drop, a 5xx or a mid-stream `error` line, giving up after
-  15 minutes without progress; a 404 ends it at once. Starting a command and
+  15 minutes without progress; a 404 ends it at once. `exec` starts with
+  `wait_seconds` (`startWaitSeconds`, 5): when the start answers `complete`,
+  its `stdout`, `stderr` and exit are the whole result and no log stream
+  opens, saving a round trip (about 0.3 s from New Zealand); otherwise the
+  stream continues from the offsets it answered. Servers without the field
+  ignore it and answer at once. Starting a command and
   stdin writes wait through 503s while CI holds a shared macOS host, and are sent
   again after a 5xx or transport error: a proxy 502 can hide an answer whose
   effect happened, so each start carries an `id` the CLI picks and each stdin
@@ -56,6 +91,52 @@
   with a trailing `/` (created), otherwise to that path, replacing it. Both directions move a gzipped tar with
   `COPYFILE_DISABLE=1` and place it with a rename from a scratch directory next
   to the destination.
+- `screenshot` (`SandboxScreenshot`) runs one command that captures with
+  `xcrun simctl io <device> screenshot` (default `booted`) or `screencapture -x`
+  and prints the PNG as base64, so nothing stays in the sandbox. It exits 3 off
+  macOS and 4 when no matching simulator is booted (checked first: simctl only
+  fails after a long wait), which become typed errors. MCP's
+  `get_sandbox_screenshot` (`Tuist.Sandboxes.Devices`) returns a scaled JPEG
+  with the same checks; keep the two scripts' device matching in step.
+- `port-forward` (`SandboxPortForward`) listens on `127.0.0.1` (`PORT` or
+  `LOCAL:SANDBOX`, local `0` picks a free port) and carries each accepted
+  connection as a stream of one shared WebSocket to
+  `GET .../sandboxes/:id/ports/:port/tunnel` (`SandboxPortTunnel`,
+  `TuistWeb.SandboxPortTunnelWebSock`): a new connection then costs one round
+  trip instead of a new WebSocket's handshakes, about 0.9 s from New Zealand
+  (2026-12-08). The server stops opening streams on a tunnel after 10 minutes
+  (`tunnel_expired`), so access changes reach new connections, and the CLI
+  opens another, with a fresh bearer token, so a long forward outlives one
+  token. A server without tunnels answers 404, and each connection then opens
+  its own WebSocket to `GET .../ports/:port/connect`, whose binary frames carry
+  that connection. Reverse forwards claim their connections the same way. A
+  stream, like a WebSocket, has no half close, so either side's end of stream
+  closes both. It refuses non-macOS sandboxes before
+  listening; the server answers `ports_unsupported` for them and for hosts
+  without a port relay. It runs until interrupted.
+  `-R SANDBOX_PORT:HOST:PORT` forwards the other way, like `ssh -R`: one
+  WebSocket to `.../ports/:port/listen` carries newline-delimited JSON
+  (`listening`, then `connection` with an ID per guest connection), and each
+  announced connection is dialed to the target from this machine and claimed
+  with `.../ports/:port/connect?connection=<id>`. The sandbox never picks a
+  destination. A dropped listen is reopened, up to five failures in a row.
+  Each forwarded connection (both directions) asks for a resumable session
+  (`?session=new`). When the 101 names one (`x-tuist-port-session`), frames
+  carry the host's records
+  (`SandboxForwardRecord`, specified in tart-kubelet's `sessions.go`) and a
+  dropped WebSocket, such as on a server deploy, is replaced with
+  `?session=<id>` for up to 55 s; `SandboxForwardSession` keeps the local bytes
+  the sandbox has not acknowledged so nothing is lost or repeated. Without the
+  header (an older server or host) the frames carry raw bytes as before.
+  Every forward WebSocket goes through `SandboxWebSocket`: `URLSessionWebSocketTask`
+  on macOS, and on Linux a SwiftNIO client (TCP, environment-proxy CONNECT with
+  basic auth and `NO_PROXY`, NIOSSL with `TUIST_CA_CERTIFICATE` and the key
+  deny, then the HTTP/1.1 upgrade). FoundationNetworking's WebSocket spun a core
+  per open socket and failed sends past 64 KiB buffered (2026-12-03: 1-2 MB/s);
+  the NIO client carried 20-28 MB/s at under 35% of a core on staging. Do not add
+  `.socketOption(.tcp_nodelay)` to its bootstrap: that sets `SOL_SOCKET` option 1,
+  which is `SO_DEBUG`, and fails every connect with `EACCES` for unprivileged
+  processes. `ClientBootstrap` already sets `.tcpOption(.tcp_nodelay)`.
 - `sync` (`SandboxSync`) mirrors the worktree's non-ignored files one way, file
   by file, like Amp's Mac satellites, to `$HOME/work/<name>` by default, where
   `<name>` comes from the `origin` remote's URL (else the directory's): a

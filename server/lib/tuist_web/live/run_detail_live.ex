@@ -122,7 +122,7 @@ defmodule TuistWeb.RunDetailLive do
   end
 
   def handle_event("update_filter", params, socket) do
-    page_param = filter_page_param(params["payload_filter_id"])
+    page_param = params |> Filter.Operations.payload_filter_ids() |> List.first() |> filter_page_param()
 
     updated_query_params =
       params
@@ -349,6 +349,7 @@ defmodule TuistWeb.RunDetailLive do
         id: "selective_testing_hit",
         field: :selective_testing_hit,
         display_name: dgettext("dashboard_builds", "Hit"),
+        searchable: false,
         type: :option,
         options: [:local, :remote, :miss],
         options_display_names: %{
@@ -382,6 +383,7 @@ defmodule TuistWeb.RunDetailLive do
         id: "binary_cache_hit",
         field: :binary_cache_hit,
         display_name: dgettext("dashboard_builds", "Hit"),
+        searchable: false,
         type: :option,
         options: [:local, :remote, :miss],
         options_display_names: %{

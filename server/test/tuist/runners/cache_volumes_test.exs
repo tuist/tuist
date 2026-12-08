@@ -9,6 +9,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
   alias Tuist.Repo
   alias Tuist.Runners
   alias Tuist.Runners.Buildkite
+  alias Tuist.Runners.CacheGrant
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.CacheVolumes.Measurement
   alias Tuist.Runners.CacheVolumes.Query
@@ -268,12 +269,15 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
     assert {:ok, %{volume_bytes: 30_000_000_000}} =
              CacheVolumes.allocate_for_job(job, identity(), Map.put(attrs("xcode"), :key, "tuist-xcode"))
+
+    assert {:ok, %{volume_bytes: 30_000_000_000}} =
+             CacheVolumes.allocate_for_job(job, identity(), Map.put(attrs("rider"), :key, "tuist-xcode-rider"))
   end
 
-  test "Linux allocation remains idempotent with the platform conflict target", %{job: job} do
+  test "Linux allocation remains idempotent with the format conflict target", %{job: job} do
     {:ok, use} = CacheVolumes.allocate_for_job(job, identity(), attrs())
     volume = Repo.get!(Volume, Repo.get!(Usage, use.id).volume_id)
-    fields = [:account_id, :provider, :provider_instance, :scope_id, :key, :platform, :architecture, :uid]
+    fields = [:account_id, :provider, :provider_instance, :scope_id, :key, :platform, :format, :architecture, :uid]
 
     row =
       volume
@@ -377,6 +381,17 @@ defmodule Tuist.Runners.CacheVolumesTest do
     expect(Environment, :runner_cache_volumes_enabled?, fn :macos -> true end)
     assert {:ok, use} = CacheVolumes.allocate(params)
     assert Repo.get!(Volume, Repo.get!(Usage, use.id).volume_id).platform == "macos"
+    assert use.format == nil
+
+    # A macOS 27 guest's volume is an ASIF disk: its own lineage, never the
+    # share image's HEAD.
+    expect(Environment, :runner_cache_volumes_enabled?, 2, fn :macos -> true end)
+    assert {:ok, disk} = CacheVolumes.allocate(Map.put(params, "format", "asif"))
+    assert disk.format == "asif"
+    refute disk.scope == use.scope
+    assert Repo.get!(Volume, Repo.get!(Usage, disk.id).volume_id).format == "asif"
+    assert {:error, :unavailable} = CacheVolumes.allocate(Map.put(params, "format", "qcow2"))
+
     Repo.update!(Ecto.Changeset.change(session, ended_at: DateTime.utc_now()))
     assert {:error, :unavailable} = CacheVolumes.allocate(params)
   end
@@ -689,6 +704,15 @@ defmodule Tuist.Runners.CacheVolumesTest do
            ]
   end
 
+  test "lists every volume a repository used in the last day, however many it attaches", %{job: job} do
+    now = DateTime.utc_now()
+    keys = for index <- 1..14, do: "volume-#{index}"
+    volumes = published_mac_volumes(job, keys)
+    volumes |> Enum.with_index(1) |> Enum.each(fn {volume, index} -> used_hours_ago(volume, now, [index]) end)
+
+    assert listed_volumes(["node"], now) == Enum.map(volumes, &{&1, "recent"})
+  end
+
   @peers ~w(node mac-02 mac-03 mac-04 mac-05 mac-06)
 
   defp placed_volumes(node, now, weights \\ Map.new(@peers, &{&1, 1})) do
@@ -720,7 +744,33 @@ defmodule Tuist.Runners.CacheVolumesTest do
   test "places a repository whose jobs ran concurrently on half again as many Nodes as they ran on", %{job: job} do
     now = DateTime.utc_now()
     [volume_id] = published_mac_volumes(job, ~w(xcode))
-    start = now |> DateTime.add(-3 * 60 * 60, :second) |> DateTime.truncate(:second)
+    concurrent_uses(volume_id, DateTime.add(now, -3 * 60 * 60, :second))
+
+    assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
+  end
+
+  test "keeps an account idle for four days on the fewest Nodes until it runs again", %{job: job} do
+    now = DateTime.utc_now()
+    [volume_id] = published_mac_volumes(job, ~w(xcode))
+    published_at = now |> DateTime.add(-6 * 24 * 60 * 60, :second) |> DateTime.truncate(:second)
+
+    Repo.update_all(from(u in Usage, where: u.volume_id == ^volume_id),
+      set: [inserted_at: published_at, finished_at: %{DateTime.add(published_at, 60, :second) | microsecond: {0, 6}}]
+    )
+
+    concurrent_uses(volume_id, DateTime.add(now, -5 * 24 * 60 * 60, :second))
+
+    assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 2
+
+    other_job = %{job | repository: "org/other", workflow_job_id: job.workflow_job_id + 1}
+    [other] = published_mac_volumes(other_job, ~w(other-xcode))
+    used_hours_ago(other, now, [72])
+
+    assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
+  end
+
+  defp concurrent_uses(volume_id, start) do
+    start = DateTime.truncate(start, :second)
 
     for minute <- 0..2 do
       at = DateTime.add(start, minute * 60, :second)
@@ -739,8 +789,6 @@ defmodule Tuist.Runners.CacheVolumesTest do
         finished_at: %{DateTime.add(at, 10 * 60, :second) | microsecond: {0, 6}}
       })
     end
-
-    assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
   end
 
   test "records the older generation a host mounted, and only that", %{job: job} do
@@ -777,13 +825,13 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert evicted.base_generation == 1
 
     assert {:ok, _} =
-             CacheVolumes.report("node", evicted.id, Map.put(report("active", false), "cold_reason", "evicted_idle"))
+             CacheVolumes.report("node", evicted.id, Map.put(report("active", false), "cold_reason", "evicted_unlisted"))
 
     # A later report never replaces the reason the attach recorded.
     assert {:ok, _} =
              CacheVolumes.report("node", evicted.id, Map.put(report("active", false), "cold_reason", "not_on_host"))
 
-    assert %Usage{cold_reason: "evicted_idle"} = evicted = Repo.get!(Usage, evicted.id)
+    assert %Usage{cold_reason: "evicted_unlisted"} = evicted = Repo.get!(Usage, evicted.id)
     assert CacheVolumes.cold_reason_description(evicted) =~ "removed its copy to free disk space"
 
     for reason <- ["evicted_", "evicted_anything", "", 1] do
@@ -1008,6 +1056,25 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert {:ok, %{action: "keep"}} = publish_report("other-node", second.id)
     assert {:ok, %{action: "delete"}} = publish_report("node", first.id)
     assert volume(account).head_id == second.id
+  end
+
+  test "a use whose base another use's publication superseded is discarded instead of sealed", %{
+    job: job,
+    account: account
+  } do
+    {:ok, winner} = CacheVolumes.allocate_for_job(job, identity(), attrs("winner"))
+    {:ok, loser} = CacheVolumes.allocate_for_job(job, identity(), attrs("loser"))
+    complete(job)
+    assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", loser.id, report())
+
+    assert {:ok, %{action: "keep"}} = publish_report("node", winner.id)
+
+    assert {:ok, %{action: "delete"}} = CacheVolumes.report("node", loser.id, report())
+    assert Repo.get!(Usage, loser.id).status == "discarded"
+    assert volume(account).head_id == winner.id
+    {:ok, next} = CacheVolumes.allocate_for_job(job, identity(), attrs("next"))
+    assert next.parent_id == winner.id
+    assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", next.id, report())
   end
 
   test "acknowledging an unmounted allocation releases its retired parent", %{job: job, account: account} do
@@ -2213,6 +2280,119 @@ defmodule Tuist.Runners.CacheVolumesTest do
     end
   end
 
+  describe "cache_grant/1" do
+    # GitHub hands a JIT runner any queued job its labels match, so the claimed
+    # job (`workflow_job_id`) and the executed one differ; only the second counts.
+    setup %{account: account, job: job} do
+      fork_run = 900
+      own_run = job.workflow_run_id
+
+      stub(VCS, :get_github_app_installation_for_account, fn _ -> {:ok, %{installation_id: "99", client_url: nil}} end)
+
+      stub(GitHubClient, :get_workflow_run, fn %{run_id: run_id} ->
+        head_id = if run_id == fork_run, do: 456, else: 123
+
+        {:ok,
+         %{
+           "id" => run_id,
+           "run_attempt" => 1,
+           "head_branch" => "feature",
+           "event" => "pull_request",
+           "repository" => %{"id" => 123},
+           "head_repository" => %{"id" => head_id}
+         }}
+      end)
+
+      stub(GitHubClient, :get_repository, fn _, _ ->
+        {:ok, %{"id" => 123, "full_name" => job.repository, "default_branch" => "main"}}
+      end)
+
+      stub(Tuist.Runners.Sites, :shard_storage_site, fn "linux-node" -> "gra" end)
+
+      insert_job = fn run_id ->
+        id = System.unique_integer([:positive])
+
+        Repo.insert!(
+          struct(
+            WorkflowJob,
+            Map.merge(job, %{
+              workflow_job_id: id,
+              workflow_run_id: run_id,
+              provider: "github",
+              status: "running",
+              fleet_name: "linux",
+              enqueued_at: DateTime.utc_now()
+            })
+          )
+        )
+
+        id
+      end
+
+      insert_session = fn claimed, executed ->
+        Repo.insert!(%RunnerSession{
+          account_id: account.id,
+          workflow_job_id: claimed,
+          executed_workflow_job_id: executed,
+          fleet_name: "linux",
+          pod_name: "linux-pod",
+          node_name: "linux-node",
+          platform: :linux,
+          vcpus: 2,
+          memory_gb: 8,
+          billing_multiplier: 10_000,
+          started_at: DateTime.utc_now()
+        })
+      end
+
+      %{
+        fork_job: insert_job.(fork_run),
+        own_job: insert_job.(own_run),
+        insert_session: insert_session,
+        params: %{"pod_name" => "linux-pod", "node_name" => "linux-node"}
+      }
+    end
+
+    test "grants the repository's own job run on a runner claimed for a fork's", %{
+      account: account,
+      fork_job: fork_job,
+      own_job: own_job,
+      insert_session: insert_session,
+      params: params
+    } do
+      insert_session.(fork_job, own_job)
+      account_id = account.id
+
+      expect(CacheGrant, :mint, fn ^account_id, [site: "gra", platform: :linux] -> "signed-grant" end)
+
+      assert {:ok, "signed-grant"} = CacheVolumes.cache_grant(params)
+    end
+
+    test "withholds it from a fork's job run on a runner claimed for the repository's own", %{
+      fork_job: fork_job,
+      own_job: own_job,
+      insert_session: insert_session,
+      params: params
+    } do
+      insert_session.(own_job, fork_job)
+      reject(&CacheGrant.mint/2)
+
+      assert {:error, :untrusted} = CacheVolumes.cache_grant(params)
+    end
+
+    test "is pending until GitHub says which job the runner runs", %{
+      own_job: own_job,
+      insert_session: insert_session,
+      params: params
+    } do
+      session = insert_session.(own_job, nil)
+      reject(&CacheGrant.mint/2)
+
+      assert {:error, :pending} = CacheVolumes.cache_grant(params)
+      assert_enqueued(worker: ExecutionLookupWorker, args: %{session_id: session.id})
+    end
+  end
+
   describe "allocate_checkout/1" do
     setup %{account: account, job: job} do
       job = Map.merge(job, %{head_sha: String.duplicate("a", 40), head_branch: "feature"})
@@ -2284,6 +2464,21 @@ defmodule Tuist.Runners.CacheVolumesTest do
       assert checkout.generation == Repo.get!(Volume, Repo.get!(Usage, checkout.id).volume_id).generation
       assert volume(account).key == "checkout"
       assert volume(account).platform == "macos"
+    end
+
+    test "keeps a macOS 27 guest's ASIF checkout on a lineage of its own", %{params: params} do
+      {:ok, sparse} = CacheVolumes.allocate_checkout(params)
+
+      assert {:ok, disk} =
+               CacheVolumes.allocate_checkout(Map.merge(params, %{"pod_uid" => "mac-uid-2", "format" => "asif"}))
+
+      assert disk.format == "asif"
+      refute sparse.format
+      assert disk.scope != sparse.scope
+      assert disk.volume_key != sparse.volume_key
+      assert Repo.get!(Volume, Repo.get!(Usage, disk.id).volume_id).format == "asif"
+      assert Repo.get!(Volume, Repo.get!(Usage, sparse.id).volume_id).format == "sparse"
+      assert {:error, :unavailable} = CacheVolumes.allocate_checkout(Map.put(params, "format", "raw"))
     end
 
     test "allocates a Linux job's checkout volume on its own platform and architecture", %{
@@ -2458,7 +2653,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
       assert {:ok, %{generation: 1}} = CacheVolumes.image("mac-node", checkout.id, publish)
       assert {:ok, %{action: "delete"}} = CacheVolumes.report("mac-node", checkout.id, report())
-      custom = published_mac_volumes(job, for(n <- 1..9, do: "custom-#{n}"))
+      custom = published_mac_volumes(job, for(n <- 1..65, do: "custom-#{n}"))
 
       account_id = account.id
       checkout_id = checkout.id
@@ -2468,7 +2663,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
       heads = CacheVolumes.prefetch_heads("macos", ["node", "mac-node"], DateTime.utc_now())
 
       listed_custom = for %{kind: "custom"} = head <- heads, do: Repo.get!(Usage, head.id).volume_id
-      assert length(listed_custom) == 8
+      assert length(listed_custom) == 64
       assert MapSet.subset?(MapSet.new(listed_custom), MapSet.new(custom))
 
       assert [
@@ -2726,8 +2921,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
       {:ok, warm} = CacheVolumes.allocate_for_job(job, identity(), mac_attrs("warm", "advanced"))
       assert {:ok, %{action: "keep"}} = publish_report("node", warm.id, %{"size_bytes" => 100_000_000})
 
-      assert {:ok, decision} = finished(cold.id, 15_000_000_000)
-      assert decision == %{action: "seal"}
+      assert {:ok, %{action: "delete"}} = finished(cold.id, 15_000_000_000)
       assert {:error, :conflict} = image(cold.id, "upload")
     end
 

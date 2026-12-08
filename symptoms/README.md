@@ -82,6 +82,14 @@ Raw likelihood ratios are invalid on our series: cache 5xx alone crossed a
 A loud failure that reaches the cap each window crosses in minutes; slow drifts
 land on the board.
 
+Null-history and observed-baseline reads share explicit, clipped hour-of-week
+ranges so PostgreSQL can index the matching hours. Observed baselines use a
+partial `(entity_id, source, window_start)` index, independent of window size,
+that excludes open windows and missing observations. The upgrade builds this
+index concurrently with database writes. Entity lookups use array containment
+for aliases so the existing GIN index can serve cross-service aliases while
+canonical keys retain priority.
+
 ## Isolated bursts (offline only)
 
 `Symptoms.Evidence.Burst.evaluate/3` is a separate, pure candidate detector
@@ -122,7 +130,8 @@ and the sustained detector is unchanged.
    score to P(degraded). Each pipeline (1- and 5-minute) has its own fit on
    its own symptoms' labels, centred on its own `h`. Before labels exist,
    use priors that make the score at `h` map to P = 0.5.
-5. Roots: edges come from an hourly Pulse table of span parent edges. Shared
+5. Roots: edges come from an hourly read-only Pulse query of span parent
+   edges (`infra/helm/pulse/span-edges.sql`), kept in the evaluator's database. Shared
    resources are nodes; cycles collapse into one node; jobs link to the
    request that enqueued them where trace context propagates. A degraded
    entity whose callee is degraded in the same direction, starting no more
@@ -150,7 +159,11 @@ Implementation choices (`Symptoms.Lifecycle`):
   audit tier, resolved unlabelled or was labelled fine is history again.
   Each pipeline keeps its own degraded run per entity
   (`Symptoms.Store.DegradedRun`), so the 1- and 5-minute pipelines never
-  reset each other's.
+  reset each other's. Window marking reads run starts and updates associations
+  in batches of up to 2,000 entities within the detection transaction. It
+  skips windows already marked with the same symptom, but corrects missing
+  or different associations. Without a current degraded run, only the current
+  window is marked.
 - Database client spans call their resource (`postgres`, `clickhouse`), as
   do the routes that issue them, so a resource failure behind one route has
   two callers degrading together and opens one shared-cause root.
@@ -166,7 +179,10 @@ Implementation choices (`Symptoms.Lifecycle`):
   a score.
 - Only one job per pipeline processes windows at a time: `Symptoms.Pipeline`
   holds a session advisory lock keyed by the window length, and a job that
-  finds it held does nothing. Root scores are unique per root key, pipeline
+  finds it held does nothing. The lock's connection has a 25-minute budget
+  for source collection and up to five catch-up windows, below Oban's
+  30-minute rescue age; individual SQL queries and HTTP requests keep their
+  own shorter timeouts. Root scores are unique per root key, pipeline
   and window. Direct window calls take the same lock and skip completed
   windows. Detector state, revisions and the completion marker commit in
   one transaction, so a retry cannot accumulate the same window twice.
@@ -217,6 +233,22 @@ Main gets 34–152 commits and 8–25 production deploys a day.
 | Beta-binomial variance and calibrators | Weekly on the trailing 28 days of null history |
 | Platt calibration and page price | Weekly, and right after a missed incident or a page labelled fine; an event-triggered refit moves the intercept by at most 0.5 logit and applies only if a 28-day replay loses no recall and adds no false pages |
 | Impact rates, grouping, known noise | By a person, in a pull request behind the same replay gate |
+
+Metric baseline refreshes retain each entity/stream's complete history as a
+compressed Erlang-term binary, decoding only the history being evaluated.
+Keeping every sample's `DateTime` map on the heap across the entire inventory
+and its replacement snapshot can exceed the evaluator's 1 GiB memory limit.
+Packing is lossless: the 28-day window, hour-of-week selection and exclusion
+of open symptoms are unchanged. List-backed snapshots from older releases
+remain readable. Once a refresh writes packed histories, a rollback build
+must retain the binary-history reader; pre-reader builds cannot consume them.
+
+For the first rollout, provision temporary memory headroom to read the old
+snapshot: decoding its full history still exceeds 1 GiB in a 75-entity,
+28-day local reproduction. Wait for a successful metric baseline refresh
+and check memory before restoring the normal limit. The refresh also packs
+frozen histories without changing their samples; do not delete snapshots
+to avoid this transition cost.
 
 Implementation choices (`Symptoms.Deploys`): a deploy's touched entities
 are the service's span entities that served traffic on both the old and the
@@ -363,7 +395,7 @@ mirror and cursor, so a failed enqueue rolls back the page for retry.
 }
 ```
 
-API, bearer token, tailnet-only, both directions pull:
+API, projected Kubernetes ServiceAccount tokens, tailnet-only, both directions pull:
 
 - Evaluator: `GET /api/v1/symptoms/log?after=<seq>&limit=500` returns
   `{"revisions": [...], "next": <seq>}`; `GET /api/v1/symptoms/:id` returns the
@@ -389,8 +421,13 @@ exceed 16 KB. `limit` is 1–500 (default 500); `next` is the last `seq`
 returned, or `after` when nothing is newer. Revisions commit in `seq`
 order under an advisory lock. `GET /api/v1/symptoms/board` returns
 `{"symptoms": [...]}`, the open root symptoms at board tier with the highest
-expected cost. The bearer token is `SYMPTOMS_API_TOKEN`; without one the API
-answers 503. The evaluator reads `/api/internal/symptoms/state` from
+expected cost. The server presents a pod-bound token with audience
+`tuist-symptoms-api`. The evaluator verifies it with Kubernetes TokenReview,
+requiring that audience and the exact configured server namespace and ServiceAccount.
+It rereads its own Kubernetes API token for each review and caches no decisions;
+expired or revoked tokens fail closed. Missing trust configuration or an unavailable
+API server returns 503; invalid credentials return 401. No shared API secret is used.
+The evaluator reads `/api/internal/symptoms/state` from
 `SYMPTOMS_STATE_URL` with the projected token at
 `SYMPTOMS_STATE_TOKEN_PATH`. Pages go to an IRM webhook only with
 `SYMPTOMS_PAGING_ENABLED=true` and `SYMPTOMS_IRM_WEBHOOK_URL`; otherwise
@@ -418,17 +455,22 @@ chart value or 1Password field.
 
 | Variable | Use |
 | --- | --- |
-| `DATABASE_URL`, `SECRET_KEY_BASE`, `PHX_HOST`, `PORT`, `POOL_SIZE`, `SKIP_MIGRATIONS` | Phoenix and Ecto |
+| `DATABASE_URL`, `PHX_HOST`, `PORT`, `POOL_SIZE`, `SKIP_MIGRATIONS` | Phoenix and Ecto (no sessions or signing key) |
 | `SYMPTOMS_ENVIRONMENT` | Entity `environment` (default `production`) |
-| `SYMPTOMS_API_TOKEN` | Bearer token of the evaluator API |
+| `SYMPTOMS_SERVER_NAMESPACE`, `SYMPTOMS_SERVER_SERVICE_ACCOUNT` | Exact server ServiceAccount allowed to read the evaluator API |
+| `KUBERNETES_SERVICE_HOST`, `KUBERNETES_SERVICE_PORT` | In-cluster API server for TokenReview, using the mounted ServiceAccount token and CA |
+| `SYMPTOMS_METRICS_PORT` | Port of the separate `/metrics` listener; unset starts none |
 | `SYMPTOMS_PAGING_ENABLED`, `SYMPTOMS_IRM_WEBHOOK_URL`, `SYMPTOMS_IRM_WEBHOOK_TOKEN`, `SYMPTOMS_LINK_BASE_URL` | Paging |
 | `SYMPTOMS_STATE_URL`, `SYMPTOMS_STATE_TOKEN_PATH` | The Tuist server (state read-back) |
-| `SYMPTOMS_PULSE_URL`, `SYMPTOMS_PULSE_USER`, `SYMPTOMS_PULSE_TOKEN` | Pulse reads (default user `dashboard`) |
-| `SYMPTOMS_PULSE_WRITE_USER`, `SYMPTOMS_PULSE_WRITE_TOKEN` | The hourly span-edge INSERT (default user `tuist`, write-only) |
-| `SYMPTOMS_PROMETHEUS_URL`, `SYMPTOMS_PROMETHEUS_USER`, `SYMPTOMS_PROMETHEUS_TOKEN` | Grafana Cloud metrics and probes |
+| `SYMPTOMS_PULSE_URL`, `SYMPTOMS_PULSE_USER`, `SYMPTOMS_PULSE_TOKEN` | Pulse reads (default user `symptoms`, read-only). The evaluator never writes to Pulse |
+| `SYMPTOMS_PROMETHEUS_URL`, `SYMPTOMS_PROMETHEUS_USER`, `SYMPTOMS_PROMETHEUS_TOKEN` | Pulse's Prometheus-compatible API (`/v1/prometheus`, database `public`), using the same read-only identity for metrics and probes |
+| `SYMPTOMS_PULSE_CA_CERT_PEM`, `SYMPTOMS_PULSE_TLS_OVERRIDE` | TLS to Pulse: with the CA, both Pulse URLs move from `http://` to `https://` and verify Pulse against it only; `off` keeps plaintext |
 
 `KubernetesEvents` uses the in-cluster ServiceAccount. Sources are listed in
 `config :symptoms, :sources` (none in test).
+
+The managed deployment reads no telemetry from Grafana Cloud. IRM integration
+is deferred: the chart supplies no webhook credentials and paging remains off.
 
 ## Backstops and watching the watcher
 
@@ -439,7 +481,10 @@ heartbeat and coverage alert in Grafana Cloud. The evaluator exports coverage
 (entities with evidence over entities expected, input freshness, disabled
 streams) to Grafana Cloud, outside the cluster it watches.
 
-`GET /metrics` (no auth, tailnet-only) exports, in Prometheus text:
+`GET /metrics` exports, in Prometheus text, on its own listener
+(`SYMPTOMS_METRICS_PORT`), not the API port: the Service and its tailnet device
+expose only the API, and the NetworkPolicy admits only the observability
+namespace (the scraper) to the metrics port. It has no auth:
 
 | Metric | Meaning |
 | --- | --- |

@@ -24,6 +24,7 @@ const (
 	reasonLabel          = "reason"
 	fleetSelectorLabel   = "fleet_selector"
 	operatingSystemLabel = "operating_system"
+	outcomeLabel         = "outcome"
 )
 
 var podPhaseLabels = []string{"Pending", "Running", "Unknown"}
@@ -210,6 +211,17 @@ var (
 		Help: "Runner Pods force-deleted after kubelet did not finish terminating them within the grace period. A non-zero rate means sandboxes are leaking on their nodes.",
 	}, []string{poolLabel})
 
+	// runnerTerminationsTotal counts finished runner Pods by how their
+	// runner ended, recorded once per Pod when the controller reaps it.
+	// `clean` is a runner that exited 0 (a job or an idle recycle alike);
+	// everything else is a runner that died, which a job's own failure does
+	// not cause. Read the non-clean share per pool after a runner image
+	// release: a rise on one pool points at its image.
+	runnerTerminationsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "tuist_runners_pool_runner_terminations_total",
+		Help: "Finished runner Pods by how the runner ended: clean, error, oom_killed, signal, logd_wedged, tart_failed or unreported.",
+	}, []string{poolLabel, outcomeLabel})
+
 	preemptedPodsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "tuist_runners_pool_preempted_pods_total",
 		Help: "Idle runner Pods retired ahead of the scale-down cooldown because a sibling pool on the same fleet had queued jobs the scheduler could not place.",
@@ -217,7 +229,7 @@ var (
 )
 
 func init() {
-	ctrlmetrics.Registry.MustRegister(target, allocated, warmDeficitReplicas, minWarmFloor, learnedWarmFloor, learnedWarmSpare, rollingPods, stalePods, rollCap, phaseReplicas, oldestPendingPodAge, claimedJobs, occupiedRunners, queuedJobs, idleReplicas, pendingProvisioningPods, admissionBlockedTotal, fleetReadyNodes, fleetFilteredNodes, fleetProvisioningCeiling, podStartTimeoutsTotal, stuckTerminationsTotal, preemptedPodsTotal)
+	ctrlmetrics.Registry.MustRegister(target, allocated, warmDeficitReplicas, minWarmFloor, learnedWarmFloor, learnedWarmSpare, rollingPods, stalePods, rollCap, phaseReplicas, oldestPendingPodAge, claimedJobs, occupiedRunners, queuedJobs, idleReplicas, pendingProvisioningPods, admissionBlockedTotal, fleetReadyNodes, fleetFilteredNodes, fleetProvisioningCeiling, podStartTimeoutsTotal, stuckTerminationsTotal, preemptedPodsTotal, runnerTerminationsTotal)
 }
 
 // RecordAllocation publishes one pool's allocation outcome for this
@@ -293,6 +305,12 @@ func RecordFleetProvisioningCeiling(fleetSelector, operatingSystem string, ceili
 
 func RecordPodStartTimeout(pool, reason string) {
 	podStartTimeoutsTotal.WithLabelValues(pool, reason).Inc()
+}
+
+// RecordRunnerTermination counts one reaped runner Pod by how its runner
+// ended (see runnerTerminationsTotal for the outcomes).
+func RecordRunnerTermination(pool, outcome string) {
+	runnerTerminationsTotal.WithLabelValues(pool, outcome).Inc()
 }
 
 // RecordStuckTermination counts a Pod the controller force-deleted because

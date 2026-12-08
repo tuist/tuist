@@ -1,0 +1,138 @@
+# Keeps the tailnet policy (infra/tailscale/acls.json) and the live policy in
+# step. Pull requests validate the file and run its tests on Tailscale's side;
+# a merge applies it once a required reviewer approves the `tailscale-policy`
+# environment; an hourly check reports drift either way. Setup, threat model
+# and break-glass: infra/tailscale/README.md.
+#
+# No Tailscale secret exists: every job exchanges its GitHub OIDC token for a
+# short-lived Tailscale token through a federated identity. The read identity
+# (`policy_file:read`) serves validate and drift; only a job in the
+# `tailscale-policy` environment, from this file on main, can mint the write
+# identity's token. Each job is skipped until its identity's client ID is set
+# as a repository variable, so until then the policy is still pasted by hand.
+#
+# The repository is public: no job may print the live policy.
+name: Tailnet policy
+
+on:
+  pull_request:
+    paths:
+      - infra/tailscale/acls.json
+      - .github/workflows/tailscale-policy.yml
+      - .github/scripts/tailscale-policy.sh
+      - .github/scripts/tailscale-policy.test.sh
+  push:
+    branches: [main]
+    paths:
+      - infra/tailscale/acls.json
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      overwrite_console_edits:
+        description: "Break-glass: apply even when the live policy holds a console edit nobody committed, discarding it"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  HUJSONFMT_VERSION: v0.0.0-20261128205455-cb690bbf4833
+
+jobs:
+  script-tests:
+    name: Script tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install hujsonfmt
+        run: |
+          GOWORK=off go install "github.com/tailscale/hujson/cmd/hujsonfmt@${HUJSONFMT_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - run: bash .github/scripts/tailscale-policy.test.sh
+
+  validate:
+    name: Validate
+    # Fork pull requests get no OIDC token.
+    if: vars.TAILSCALE_POLICY_READ_CLIENT_ID != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install hujsonfmt
+        run: |
+          GOWORK=off go install "github.com/tailscale/hujson/cmd/hujsonfmt@${HUJSONFMT_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - run: .github/scripts/tailscale-policy.sh validate
+        env:
+          TS_CLIENT_ID: ${{ vars.TAILSCALE_POLICY_READ_CLIENT_ID }}
+          TS_AUDIENCE: ${{ vars.TAILSCALE_POLICY_READ_AUDIENCE }}
+
+  drift:
+    name: Drift
+    if: vars.TAILSCALE_POLICY_READ_CLIENT_ID != '' && github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # The script looks the live policy up in the file's history.
+          fetch-depth: 0
+          filter: blob:none
+      - name: Install hujsonfmt
+        run: |
+          GOWORK=off go install "github.com/tailscale/hujson/cmd/hujsonfmt@${HUJSONFMT_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - run: .github/scripts/tailscale-policy.sh drift
+        env:
+          TS_CLIENT_ID: ${{ vars.TAILSCALE_POLICY_READ_CLIENT_ID }}
+          TS_AUDIENCE: ${{ vars.TAILSCALE_POLICY_READ_AUDIENCE }}
+
+  apply:
+    name: Apply
+    if: vars.TAILSCALE_POLICY_APPLY_CLIENT_ID != '' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # Required reviewers, prevent self-review, main only, admins cannot
+    # bypass. Those settings are the control; nothing in this repository is,
+    # since the commit being applied could change it.
+    environment: tailscale-policy
+    concurrency:
+      group: tailscale-policy-apply
+      cancel-in-progress: false
+    # GitHub-hosted on purpose: our runner fleet runs customer jobs, and the
+    # host could ask for this job's OIDC token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          # History for the console-edit check, and origin/main as of the
+          # approval, so a run approved late cannot roll main back.
+          fetch-depth: 0
+          filter: blob:none
+      - name: Install hujsonfmt
+        run: |
+          GOWORK=off go install "github.com/tailscale/hujson/cmd/hujsonfmt@${HUJSONFMT_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - run: .github/scripts/tailscale-policy.sh apply
+        env:
+          TS_CLIENT_ID: ${{ vars.TAILSCALE_POLICY_APPLY_CLIENT_ID }}
+          TS_AUDIENCE: ${{ vars.TAILSCALE_POLICY_APPLY_AUDIENCE }}
+          ALLOW_UNCOMMITTED_LIVE: ${{ inputs.overwrite_console_edits == true }}

@@ -36,10 +36,18 @@ defmodule Tuist.Shards do
   @max_parallelism_factor 16.0
   @concurrency_shard_runs 50
   @nested_jvm_class_regex ~r/^(?<class>[\p{L}_][\p{L}\p{N}_.]*)\$[\p{L}\p{N}_$]+$/u
-
+  # The created plan, or `{:error, :selection_unavailable}` when its impact run
+  # can't be read yet (`plan_inputs/3`), which the client should retry.
   def create_shard_plan(%Project{} = project, params, opts \\ []) do
+    case plan_inputs(project, params) do
+      {:error, :selection_unavailable} = error -> error
+      inputs -> create_shard_plan(project, params, inputs, opts)
+    end
+  end
+
+  defp create_shard_plan(project, params, inputs, opts) do
     reference = Map.fetch!(params, :reference)
-    {granularity, units, concurrency, timing_data, test_impact_run_id} = plan_inputs(project, params)
+    {granularity, units, concurrency, timing_data, test_impact_run_id} = inputs
 
     units_with_durations =
       units
@@ -77,6 +85,8 @@ defmodule Tuist.Shards do
         }
       end)
 
+    account = Repo.preload(project, :account).account
+
     attrs = %{
       id: Ecto.UUID.generate(),
       reference: reference,
@@ -90,7 +100,7 @@ defmodule Tuist.Shards do
       storage_target:
         ShardStorage.select(
           project,
-          Repo.preload(project, :account).account,
+          account,
           Keyword.get(opts, :runner_grant),
           Keyword.get(opts, :public_storage, false)
         ),
@@ -111,10 +121,28 @@ defmodule Tuist.Shards do
 
     plan = %{plan | assignments: assignments}
 
-    insert_recent_plan!(plan)
-    {:ok, plan} = IngestRepo.insert(plan)
-    if modules != [], do: IngestRepo.insert_all(ShardPlanModule, modules)
-    if suites != [], do: IngestRepo.insert_all(ShardPlanTestSuite, suites)
+    recent = insert_recent_plan!(plan)
+
+    # Best effort: when a ClickHouse insert visibly fails, the client gets an error and no job
+    # should run this plan, so its Postgres copy goes too. A write that commits and then times
+    # out, or a plan row whose assignment rows failed, still leaves the plan in ClickHouse.
+    plan =
+      try do
+        {:ok, plan} = IngestRepo.insert(plan)
+        if modules != [], do: IngestRepo.insert_all(ShardPlanModule, modules)
+        if suites != [], do: IngestRepo.insert_all(ShardPlanTestSuite, suites)
+        plan
+      rescue
+        error ->
+          {_deleted, _} = Repo.delete_all(from(r in RecentShardPlan, where: r.plan_id == ^recent.plan_id))
+          reraise error, __STACKTRACE__
+      end
+
+    :telemetry.execute(
+      [:tuist, :shards, :plan, :created],
+      %{count: 1},
+      ShardStorage.telemetry_tags(plan.storage_target, account, Keyword.get(opts, :runner_grant))
+    )
 
     %{
       plan: plan,
@@ -125,24 +153,53 @@ defmodule Tuist.Shards do
 
   # A plan for an impact run that selected tests distributes the suites with
   # selected tests, priced by those tests' durations, at suite granularity. An
-  # impact run that fell back, or that doesn't exist, plans as without one.
+  # impact run that fell back plans as without one.
+  #
+  # An impact run that can't be read (`Runs.shard_units/2`) fails the plan
+  # with a retryable error: planning without it would run every test and
+  # store the plan without its run, so its shards' coverage would read as a
+  # full run. The runs request stored it in PostgreSQL before answering, so
+  # there is no replica to wait for.
+  #
+  # A build system whose plans distribute a selection by module (Mix) sends
+  # only the modules with something to run, so its plan balances them as
+  # without one and keeps the run, and each shard reads the run's skip list.
+  # It keeps a fallback too, whose shards read the run without a skip list.
   defp plan_inputs(project, params) do
     with run_id when is_binary(run_id) <- Map.get(params, :test_impact_run_id),
          {:ok, selection} <- TestImpactAnalysis.Runs.shard_units(project.id, run_id) do
-      units = selection.durations |> Map.keys() |> Enum.sort() |> reject_skipped_suites(project, params)
-      {"suite", units, nil, selection.durations, run_id}
+      case selection do
+        %{granularity: "module"} ->
+          project |> default_plan_inputs(params) |> put_elem(4, run_id)
+
+        %{durations: durations} ->
+          units = durations |> Map.keys() |> Enum.sort() |> reject_skipped_suites(project, params)
+          {"suite", units, nil, durations, run_id}
+      end
     else
-      _ ->
-        granularity = Map.get(params, :granularity, "module")
-        units = resolve_units(project, params, granularity)
-        concurrency = module_concurrency(project, params, granularity, units)
-        timing_data = fetch_timing_data(project, granularity, units, timing_estimate(concurrency))
-        {granularity, units, concurrency, timing_data, nil}
+      {:error, :unavailable} -> {:error, :selection_unavailable}
+      _ -> default_plan_inputs(project, params)
     end
   end
 
+  defp default_plan_inputs(project, params) do
+    granularity = Map.get(params, :granularity, "module")
+    units = resolve_units(project, params, granularity)
+    concurrency = module_concurrency(project, params, granularity, units)
+    timing_data = fetch_timing_data(project, granularity, units, timing_estimate(concurrency))
+    {granularity, units, concurrency, timing_data, nil}
+  end
+
+  # Shards report right after they run, which can be seconds after the plan was created.
   def get_shard_plan(id) do
-    case read_plan(fn -> IngestRepo.one(from(s in ShardPlan, where: s.id == ^id, limit: 1)) end) do
+    recent =
+      case Ecto.UUID.cast(id) do
+        {:ok, id} -> Repo.get(RecentShardPlan, id)
+        :error -> nil
+      end
+
+    case recent_shard_plan(recent) ||
+           read_plan(fn -> IngestRepo.one(from(s in ShardPlan, where: s.id == ^id, limit: 1)) end) do
       nil -> {:error, :not_found}
       plan -> {:ok, plan}
     end
@@ -214,13 +271,29 @@ defmodule Tuist.Shards do
 
       # Clients replay a completion whose response they lost, for example while the shard store
       # restarts; the store then no longer knows the upload, but the object is there.
-      case Storage.multipart_complete_upload(key, upload_id, parts, actor) do
-        {:error, :multipart_upload_not_found} = error ->
-          if Storage.object_exists?(key, actor), do: :ok, else: error
+      result =
+        case Storage.multipart_complete_upload(key, upload_id, parts, actor) do
+          {:error, :multipart_upload_not_found} = error ->
+            if Storage.object_exists?(key, actor), do: :ok, else: error
 
-        result ->
-          result
-      end
+          result ->
+            result
+        end
+
+      if result == :ok, do: record_upload_completed(project, account, plan_id, opts)
+      result
+    end
+  end
+
+  # Uploads start right after the plan is written, so its age when an artifact
+  # completes bounds that artifact's upload time, comparably across stores.
+  defp record_upload_completed(project, account, plan_id, opts) do
+    with %{storage_target: target, inserted_at: %DateTime{} = inserted_at} <- upload_plan(project.id, plan_id) do
+      :telemetry.execute(
+        [:tuist, :shards, :upload, :completed],
+        %{plan_age: DateTime.diff(DateTime.utc_now(), inserted_at, :millisecond)},
+        ShardStorage.telemetry_tags(target, account, Keyword.get(opts, :runner_grant))
+      )
     end
   end
 
@@ -266,27 +339,58 @@ defmodule Tuist.Shards do
   # the account's storage.
   defp plan_storage(project, account, plan_id, opts) do
     if ShardStorage.routable?(project) do
-      case storage_target(project.id, plan_id) do
+      case upload_plan(project.id, plan_id) do
         nil -> {:error, :not_found}
-        target -> ShardStorage.resolve_for_request(%{storage_target: target}, account, Keyword.get(opts, :runner_grant))
+        plan -> ShardStorage.resolve_for_request(plan, account, Keyword.get(opts, :runner_grant))
       end
     else
       {:ok, account}
     end
   end
 
-  # Postgres keeps a new plan's upload fields until every ClickHouse replica has the plan;
-  # plans older than a day fall back to ClickHouse. A reference resolves to its
-  # latest plan, as in `get_plan/2`.
+  # Postgres keeps a copy of a new plan, assignments included, until every ClickHouse replica
+  # has it: uploads follow creation within a second and shards start as soon as the uploads
+  # finish, while replicas have lagged minutes behind. Plans older than a day fall back to
+  # ClickHouse. A reference resolves to its latest plan, as in `get_plan/2`.
   defp insert_recent_plan!(plan) do
     Repo.insert!(%RecentShardPlan{
       plan_id: plan.id,
       project_id: plan.project_id,
       reference: plan.reference,
       storage_target: plan.storage_target,
-      inserted_at: DateTime.from_naive!(plan.inserted_at, "Etc/UTC")
+      inserted_at: DateTime.from_naive!(plan.inserted_at, "Etc/UTC"),
+      shard_count: plan.shard_count,
+      granularity: plan.granularity,
+      assignments: plan.assignments,
+      reporting_version: plan.reporting_version,
+      build_run_id: plan.build_run_id,
+      gradle_build_id: plan.gradle_build_id,
+      test_impact_run_id: plan.test_impact_run_id
     })
   end
+
+  # Rows written before the plan fields were added have no assignments and are read from
+  # ClickHouse instead. An empty manifest would make `preload_assignments/2` read the
+  # replicated assignment tables, so it falls back too.
+  defp recent_shard_plan(%RecentShardPlan{assignments: assignments} = recent)
+       when is_binary(assignments) and assignments != "" do
+    %ShardPlan{
+      id: recent.plan_id,
+      reference: recent.reference,
+      project_id: recent.project_id,
+      shard_count: recent.shard_count,
+      granularity: recent.granularity,
+      build_run_id: recent.build_run_id,
+      gradle_build_id: recent.gradle_build_id,
+      inserted_at: DateTime.to_naive(recent.inserted_at),
+      reporting_version: recent.reporting_version,
+      assignments: assignments,
+      storage_target: recent.storage_target,
+      test_impact_run_id: recent.test_impact_run_id
+    }
+  end
+
+  defp recent_shard_plan(_recent), do: nil
 
   defp upload_plan_id(project_id, reference) do
     recent_plan_id =
@@ -305,16 +409,21 @@ defmodule Tuist.Shards do
     end
   end
 
-  defp storage_target(project_id, plan_id) do
+  defp upload_plan(project_id, plan_id) do
     with {:ok, plan_id} <- Ecto.UUID.cast(plan_id),
-         %RecentShardPlan{storage_target: target} <-
-           Repo.get_by(RecentShardPlan, plan_id: plan_id, project_id: project_id) do
-      target
+         %{} = plan <-
+           Repo.one(
+             from(r in RecentShardPlan,
+               where: r.plan_id == ^plan_id and r.project_id == ^project_id,
+               select: %{storage_target: r.storage_target, inserted_at: r.inserted_at}
+             )
+           ) do
+      plan
     else
       _ ->
         case get_plan_by_id(project_id, plan_id) do
           nil -> nil
-          plan -> plan.storage_target
+          plan -> %{storage_target: plan.storage_target, inserted_at: DateTime.from_naive!(plan.inserted_at, "Etc/UTC")}
         end
     end
   end
@@ -504,28 +613,53 @@ defmodule Tuist.Shards do
   defp all_suite_modules(plan), do: plan.test_suites |> Enum.map(& &1.module_name) |> Enum.uniq()
 
   defp get_plan(project_id, reference) do
-    read_plan(fn ->
-      IngestRepo.one(
-        from(s in ShardPlan,
-          where: s.project_id == ^project_id,
-          where: s.reference == ^reference,
-          order_by: [desc: s.inserted_at],
+    recent =
+      Repo.one(
+        from(r in RecentShardPlan,
+          where: r.project_id == ^project_id and r.reference == ^reference,
+          order_by: [desc: r.inserted_at],
           limit: 1
         )
       )
-    end)
+
+    # A newest copy without assignments (written by code that predates them) still names the
+    # plan, so ClickHouse is read by its ID: a lagging replica could return an older plan for
+    # the reference.
+    case recent do
+      nil ->
+        read_plan(fn ->
+          IngestRepo.one(
+            from(s in ShardPlan,
+              where: s.project_id == ^project_id,
+              where: s.reference == ^reference,
+              order_by: [desc: s.inserted_at],
+              limit: 1
+            )
+          )
+        end)
+
+      recent ->
+        recent_shard_plan(recent) || get_plan_by_id(project_id, recent.plan_id)
+    end
   end
 
   defp get_plan_by_id(project_id, plan_id) do
-    read_plan(fn ->
-      IngestRepo.one(
-        from(s in ShardPlan,
-          where: s.project_id == ^project_id,
-          where: s.id == ^plan_id,
-          limit: 1
+    recent =
+      case Ecto.UUID.cast(plan_id) do
+        {:ok, plan_id} -> Repo.get_by(RecentShardPlan, plan_id: plan_id, project_id: project_id)
+        :error -> nil
+      end
+
+    recent_shard_plan(recent) ||
+      read_plan(fn ->
+        IngestRepo.one(
+          from(s in ShardPlan,
+            where: s.project_id == ^project_id,
+            where: s.id == ^plan_id,
+            limit: 1
+          )
         )
-      )
-    end)
+      end)
   end
 
   # A replica can see a plan before its separately inserted assignment rows. Keep reads atomic
@@ -579,7 +713,18 @@ defmodule Tuist.Shards do
   # A shard of a plan for an impact run carries the tests selection skipped
   # within what the shard runs. The catch-all shard runs every suite the
   # other shards don't own, so its list also covers those suites.
+  # A plan that distributes it by module gives every shard the run's whole
+  # skip list, and the run, which the shard reports with its tests.
   defp put_skipped_tests(shard, _project, %ShardPlan{test_impact_run_id: nil}, _shard_index, _opts), do: shard
+
+  defp put_skipped_tests(shard, project, %ShardPlan{granularity: "module"} = plan, _shard_index, _opts) do
+    shard = Map.put(shard, :test_impact_run_id, plan.test_impact_run_id)
+
+    case TestImpactAnalysis.Runs.skipped_tests(project.id, plan.test_impact_run_id) do
+      nil -> shard
+      skipped_tests -> Map.put(shard, :skipped_tests, skipped_tests)
+    end
+  end
 
   defp put_skipped_tests(shard, project, plan, shard_index, opts) do
     plan = preload_assignments(plan, [:test_suites, :modules])

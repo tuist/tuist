@@ -14,6 +14,7 @@ defmodule TuistWeb.ShardsLive do
   alias Tuist.Tests
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   def mount(_params, _session, %{assigns: %{selected_project: project, selected_account: account}} = socket) do
@@ -33,6 +34,7 @@ defmodule TuistWeb.ShardsLive do
           id: "status",
           field: :status,
           display_name: dgettext("dashboard_tests", "Status"),
+          searchable: false,
           type: :option,
           options: ["success", "failure", "in_progress"],
           options_display_names: %{
@@ -343,7 +345,11 @@ defmodule TuistWeb.ShardsLive do
   defp analytics_trend_label("last-7-days"), do: dgettext("dashboard_tests", "since last week")
   defp analytics_trend_label("last-12-months"), do: dgettext("dashboard_tests", "since last year")
   defp analytics_trend_label("custom"), do: dgettext("dashboard_tests", "since last period")
-  defp analytics_trend_label(_), do: dgettext("dashboard_tests", "since last month")
+
+  defp analytics_trend_label(preset) when preset in [nil, "last-30-days"],
+    do: dgettext("dashboard_tests", "since last month")
+
+  defp analytics_trend_label(_), do: dgettext("dashboard_tests", "since last period")
 
   defp assign_sharded_runs(%{assigns: %{selected_project: project}} = socket, params) do
     search = params["search"] || ""

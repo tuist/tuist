@@ -25,17 +25,23 @@ struct AnalyticsUploadCommandService {
     private let uploadAnalyticsService: UploadAnalyticsServicing
     private let configLoader: ConfigLoading
     private let bestEffortUploadTimeout: Duration
+    private let commandEventFactory: CommandEventFactory
+    private let serverAuthenticationController: ServerAuthenticationControlling
 
     init(
         fileSystem: FileSysteming = FileSystem(),
         uploadAnalyticsService: UploadAnalyticsServicing = UploadAnalyticsService(),
         configLoader: ConfigLoading = ConfigLoader(),
-        bestEffortUploadTimeout: Duration = .seconds(15)
+        bestEffortUploadTimeout: Duration = .seconds(15),
+        commandEventFactory: CommandEventFactory = CommandEventFactory(),
+        serverAuthenticationController: ServerAuthenticationControlling = ServerAuthenticationController()
     ) {
         self.fileSystem = fileSystem
         self.uploadAnalyticsService = uploadAnalyticsService
         self.configLoader = configLoader
         self.bestEffortUploadTimeout = bestEffortUploadTimeout
+        self.commandEventFactory = commandEventFactory
+        self.serverAuthenticationController = serverAuthenticationController
     }
 
     func run(
@@ -43,7 +49,8 @@ struct AnalyticsUploadCommandService {
         fullHandle: String,
         serverURL: String,
         sessionDirectory: String? = nil,
-        projectPath: String? = nil
+        projectPath: String? = nil,
+        prepareEvent: Bool = false
     ) async throws {
         let eventPath = try AbsolutePath(validating: eventFilePath)
         let sessionDirectory = try sessionDirectory.map { try AbsolutePath(validating: $0) }
@@ -52,12 +59,31 @@ struct AnalyticsUploadCommandService {
                 throw AnalyticsUploadCommandServiceError.invalidServerURL(serverURL)
             }
 
-            let commandEvent: CommandEvent = try await fileSystem.readJSONFile(at: eventPath)
+            let commandEvent: CommandEvent
+            if prepareEvent {
+                let info: TrackableCommandInfo = try await fileSystem.readJSONFile(at: eventPath)
+                let path: AbsolutePath
+                if let projectPath {
+                    path = try AbsolutePath(validating: projectPath)
+                } else {
+                    path = try await CommandArguments.path(in: info.commandArguments)
+                }
+                commandEvent = try await commandEventFactory.make(from: info, path: path)
+            } else {
+                commandEvent = try await fileSystem.readJSONFile(at: eventPath)
+            }
             let optionalAuthentication = await resolveOptionalAuthentication(
                 commandArguments: commandEvent.commandArguments,
                 projectPath: projectPath
             )
             try await ServerAuthenticationConfig.withOptionalAuthentication(optionalAuthentication) {
+                if prepareEvent, optionalAuthentication {
+                    let token = try? await serverAuthenticationController.authenticationToken(
+                        serverURL: url,
+                        refreshIfNeeded: true
+                    )
+                    if token == nil { return }
+                }
                 try await withTimeout(
                     bestEffortUploadTimeout,
                     onTimeout: {

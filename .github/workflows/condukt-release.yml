@@ -121,8 +121,13 @@ jobs:
     needs: [plan, build-nifs]
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Publishes with Hex Workload Identity: hex.pm trusts this workflow file in
+    # the main-only hex-publish environment and hands out a 15-minute token for
+    # this package only. No HEX_API_KEY may be set, or Hex uses it instead.
+    environment: hex-publish
     permissions:
       contents: write
+      id-token: write
     defaults:
       run:
         working-directory: condukt
@@ -172,20 +177,29 @@ jobs:
           # Build, but do not commit generated version/checksum/changelog files.
           # The tag always identifies the tested, immutable event SHA.
           mix hex.build
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked 1password-cli"
+          cache: "false"
+          # Only for the App token below; keep this job's toolchain env.
+          env: "false"
+      # The tag points at the event SHA, which main may have moved past by
+      # now; tagging a commit whose workflow files differ from main's needs the
+      # workflows permission, which GITHUB_TOKEN never has.
+      - id: release-token
+        uses: ./.github/actions/github-app-token
+        with:
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
       - name: Publish native downloads before Hex
         env:
-          GH_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
+          GH_TOKEN: ${{ steps.release-token.outputs.token }}
         run: bash ../.github/scripts/condukt-publish.sh
       - name: Publish package to Hex
-        env:
-          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
-        run: |
-          set -euo pipefail
-          : "${HEX_API_KEY:?HEX_API_KEY secret is required}"
-          bash ../.github/scripts/condukt-hex.sh
+        run: bash ../.github/scripts/condukt-hex.sh
       - name: Publish HexDocs
         env:
-          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}
           MIX_ENV: dev
           # ExDoc is dev-only. Do not source-build NIFs just to render docs.
           CONDUKT_BASHKIT_DISABLE: "1"

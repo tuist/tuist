@@ -1,6 +1,6 @@
 # Tuist with Struo
 
-Tuist and [Struo](https://struo.run/) make scripts cacheable and bring caching to build systems that do not support it natively, without rewriting project sources or native build definitions. Struo support in Tuist is currently in canary; remote execution requires an enabled account and available capacity. Shared action results and live run/action reporting bring these workflows into the same productivity platform as Tuist's Xcode, Gradle, Bazel, and Mix integrations.
+Tuist and [Struo](https://struo.run/?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-struo) make scripts cacheable and bring caching to build systems that do not support it natively, without rewriting project sources or native build definitions. Struo support in Tuist is currently in canary; remote execution requires an enabled account and available capacity. Shared action results and live run/action reporting bring these workflows into the same productivity platform as Tuist's Xcode, Gradle, Bazel, and Mix integrations.
 
 ## One productivity platform, native depth
 
@@ -18,7 +18,7 @@ Struo keeps the underlying compilers and SDKs. Its local cache works without a r
 
 ## How Tuist augments it
 
-- **Reuse action results across people and environments.** The [Tuist provider](https://struo.run/docs/guide/infrastructure/tuist) connects Struo's declared actions to a shared cache. A developer, CI runner, or agent environment can restore a compatible result produced on another machine instead of only benefiting from its own local cache.
+- **Reuse action results across people and environments.** The [Tuist provider](https://struo.run/docs/guide/infrastructure/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-struo) connects Struo's declared actions to a shared cache. A developer, CI runner, or agent environment can restore a compatible result produced on another machine instead of only benefiting from its own local cache.
 - **Extend acceleration beyond native cache integrations.** Scripts and build systems without a native remote cache can use the same shared action-result infrastructure. [Remote execution](/en/docs-markdown/guides/features/runners/struo) runs eligible graph command actions on `linux/amd64` workers for accounts with execution enabled and capacity. It requires a compatible Struo client/server, the advertised worker image, and actions prepared for that environment.
 - **Follow work live.** Struo reports ordered run/action events to Tuist and prints a dashboard link as a run starts. The live view exposes recorded progress, cache decisions, and reported structured action errors; use CI logs for full command output. Tuist does not ingest Struo's raw action log stream.
 - **Use authenticated team infrastructure.** The provider binds the repository to a Tuist account/project in `struo.toml`, with developer login and documented token or OIDC automation flows. This is independent of whether CI runs on Tuist Runners.
@@ -27,9 +27,9 @@ Project first, environment second still applies: improve the action boundaries a
 
 ## First experiment
 
-Follow [Struo getting started](https://struo.run/docs/guide/getting-started) to install [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) or later and make one script cacheable, or discover a supported existing project's targets. For a build command without native caching, create a Struo wrapper with declared inputs and outputs while leaving the project's sources and native build definitions unchanged. Existing Once users should follow the [rename steps](/en/docs-markdown/guides/get-started/struo-project#upgrading-from-once), including the new executable, configuration, script headers, environment variables, and cold local cache.
+Follow [Struo getting started](https://struo.run/docs/guide/getting-started?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-struo) to install [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) or later and make one script cacheable, or discover a supported existing project's targets. For a build command without native caching, create a Struo wrapper with declared inputs and outputs while leaving the project's sources and native build definitions unchanged. Existing Once users should follow the [rename steps](/en/docs-markdown/guides/get-started/struo-project#upgrading-from-once), including the new executable, configuration, script headers, environment variables, and cold local cache.
 
-Use [connecting a project](https://struo.run/docs/guide/infrastructure/connect) to bind the repository to a Tuist environment with the canary integration enabled:
+Use [connecting a project](https://struo.run/docs/guide/infrastructure/connect?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-struo) to bind the repository to a Tuist environment with the canary integration enabled:
 
 ```sh
 struo connect --provider tuist --create
@@ -45,6 +45,6 @@ A closed hosted service leaves implementation changes entirely with the provider
 
 ## Sources and review
 
-Written by Tuist. Sources reviewed on **2026-11-07**: [Struo](https://struo.run/), its [Tuist provider](https://struo.run/docs/guide/infrastructure/tuist), [connection guide](https://struo.run/docs/guide/infrastructure/connect), [script caching contract](https://struo.run/docs/guide/scripted/caching), [execution-provider guide](https://struo.run/docs/guide/infrastructure/remote-execution), and Tuist's [Struo execution guide](/en/docs-markdown/guides/features/runners/struo). Canary support and account-enabled execution are distinct availability conditions.
+Written by Tuist. Sources reviewed on **2026-11-07**: [Struo](https://struo.run/?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-struo), its [Tuist provider](https://struo.run/docs/guide/infrastructure/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-struo), [connection guide](https://struo.run/docs/guide/infrastructure/connect?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-struo), [script caching contract](https://struo.run/docs/guide/scripted/caching?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-struo), [execution-provider guide](https://struo.run/docs/guide/infrastructure/remote-execution?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-struo), and Tuist's [Struo execution guide](/en/docs-markdown/guides/features/runners/struo). Canary support and account-enabled execution are distinct availability conditions.
 
 [All build systems](/marketing-markdown/build-systems) · [Tuist cache infrastructure](/marketing-markdown/cache)

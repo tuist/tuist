@@ -3,10 +3,12 @@
 //! repository, machine or model.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use tuist_oauth::{Pkce, endpoint};
+use tuist_oauth::endpoint;
 use url::Url;
 
-use crate::client::{NOT_FOUND, Result, segment, successful, text};
+use crate::request::{
+    NOT_FOUND, Result, Transport, is_uuid, new_request_id, segment, successful, text,
+};
 
 /// The server refuses a thread on a runner that hasn't polled in the last
 /// minute, rather than leaving every tool call to time out.
@@ -19,12 +21,120 @@ const NOT_WORKING: &str = "This thread already finished, so there's nothing to w
 // or it predates them.
 pub const THREADS_UNAVAILABLE: &str = "Threads aren't enabled for this account or server";
 
-/// Sends authorized requests for the signed-in person. The mobile client
-/// implements it with its vault and native host; GPUI with its desktop session.
-pub trait Transport {
-    /// Sends `body` as JSON with the session's bearer token, and returns the
-    /// response status and its parsed JSON body (null when empty or invalid).
-    fn send(&mut self, method: &str, url: Url, body: Option<Value>) -> Result<(u64, Value)>;
+/// Thread-specific cache and navigation policy, registered with the shared engine.
+pub(crate) struct Sync;
+
+impl crate::sync::Feature for Sync {
+    fn operations(&self) -> &'static [&'static str] {
+        &["threads", "thread"]
+    }
+
+    fn load(
+        &self,
+        server: &Url,
+        account: &str,
+        request: &crate::sync::Request,
+        _now: i64,
+        transport: &mut dyn Transport,
+    ) -> Result<Value> {
+        Threads::new().call(
+            server,
+            account,
+            &request.operation,
+            &request.args,
+            transport,
+        )
+    }
+
+    fn prepare(
+        &self,
+        store: &mut crate::store::Store,
+        request: &mut crate::sync::Request,
+    ) -> Result<crate::sync::Preparation> {
+        let mut prepared = crate::sync::Preparation::default();
+        if request.operation == "threads" {
+            prepared.version = Some(store.begin_inbox_read());
+        } else {
+            let id = store.resolve(text(&request.args, "id")?)?;
+            if store.unsent(&id)? {
+                prepared.response = Some(Err(crate::store::OFFLINE));
+            }
+            request.args["id"] = json!(id);
+        }
+        Ok(prepared)
+    }
+
+    fn cached(
+        &self,
+        store: &mut crate::store::Store,
+        account: &str,
+        request: &crate::sync::Request,
+        now: i64,
+    ) -> Result<Value> {
+        let mut view = if request.operation == "threads" {
+            store.inbox(account)?
+        } else {
+            store.conversation(text(&request.args, "id")?)?
+        };
+        present_stored(&mut view, now);
+        Ok(view)
+    }
+
+    fn record(
+        &self,
+        store: &mut crate::store::Store,
+        account: &str,
+        request: &crate::sync::Request,
+        result: Result<Value>,
+        now: i64,
+        version: Option<u64>,
+    ) -> Result<Value> {
+        let mut view = crate::store::record(
+            store,
+            &request.operation,
+            account,
+            &request.args,
+            result,
+            now,
+            version,
+        )?;
+        present_stored(&mut view, now);
+        Ok(view)
+    }
+
+    fn candidates(
+        &self,
+        context: &mut crate::sync::Context<'_>,
+    ) -> Result<Vec<crate::sync::Candidate>> {
+        let navigation = context.navigation;
+        if navigation.tab != "threads"
+            || navigation.thread_id.is_some()
+            || navigation.compose.is_some()
+            || context.store.unavailable_inboxes.contains(context.account)
+        {
+            return Ok(Vec::new());
+        }
+        let inbox = context.store.inbox(context.account)?;
+        let mut candidates = Vec::new();
+        for row in inbox["threads"].as_array().into_iter().flatten().take(3) {
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            if row["pending"] == true || row["section"] == "archived" || row["section"] == "snoozed"
+            {
+                continue;
+            }
+            candidates.push(crate::sync::Candidate {
+                request: crate::sync::Request {
+                    operation: "thread".into(),
+                    args: json!({"id":id}),
+                },
+                cached_at: context.store.cached(id)?.map(|(_, at)| at),
+                max_age_seconds: 60,
+            });
+        }
+        Ok(candidates)
+    }
 }
 
 /// One person's thread operations. Keep one per process or session: it holds
@@ -33,6 +143,16 @@ pub trait Transport {
 #[derive(Default)]
 pub struct Threads {
     pending: Option<(String, String)>,
+}
+
+/// Whether `operation` is sent under a retry key (`Threads::request_key`): the
+/// caller picks the key before the request and replays a lost answer under it,
+/// so the server applies the write once. The one list of such operations.
+pub(crate) fn keyed_write(operation: &str) -> bool {
+    matches!(
+        operation,
+        "start_thread" | "send_message" | "answer_question" | "ship_prompt"
+    )
 }
 
 impl Threads {
@@ -63,7 +183,22 @@ impl Threads {
             )
         };
         let request = |transport: &mut dyn Transport, method, url, body| {
-            successful(transport.send(method, url, body)?)
+            let response = transport.send(method, url, body)?;
+            match (response.0, response.1["code"].as_str()) {
+                (409, Some("shipping_review_stale")) => {
+                    Err("The workspace changed. Refresh the review before approving")
+                }
+                (409, Some("shipping_uncertain")) => {
+                    Err("Push outcome unknown. Check push status; do not start another push")
+                }
+                (409, Some("shipping_diff_empty_or_too_large")) => {
+                    Err("There are no changes to ship, or the diff is too large to review")
+                }
+                (409, Some("shipping_preview_unavailable")) => {
+                    Err("The workspace is not ready for a Ship review")
+                }
+                _ => successful(response),
+            }
         };
         match operation {
             "threads" => {
@@ -108,7 +243,7 @@ impl Threads {
                                 && m["id"].as_str().is_some_and(|v| !v.is_empty())
                         })
                     })
-                    .ok_or("Connect a ChatGPT subscription in your Tuist account settings to start conversations")?;
+                    .ok_or("Connect a ChatGPT subscription in Profile to start conversations")?;
                 let runner = runner_id(args)?;
                 let mut body = json!({
                     "request_id": self.request_id(args, server, handle, runner.unwrap_or(""), content)?,
@@ -177,6 +312,71 @@ impl Threads {
                 present(&mut thread);
                 Ok(thread)
             }
+            "ship_prompt" => {
+                let id = thread_id(args)?;
+                let request_id = text(args, "request_id")?;
+                if !is_uuid(request_id) {
+                    return Err("Invalid Ship request");
+                }
+                let mut thread = request(
+                    transport,
+                    "POST",
+                    url(&format!("{id}/ship-prompt")),
+                    Some(json!({"request_id": request_id})),
+                )?;
+                present(&mut thread);
+                Ok(thread)
+            }
+            "ship_preview" => {
+                let id = thread_id(args)?;
+                request(
+                    transport,
+                    "POST",
+                    url(&format!("{id}/ship-preview")),
+                    Some(json!({})),
+                )
+            }
+            "ship_thread" | "reconcile_ship" => {
+                let id = thread_id(args)?;
+                let request_id = text(args, "request_id")?;
+                if !is_uuid(request_id) {
+                    return Err("Invalid Ship request");
+                }
+                let mut body = json!({"request_id": request_id});
+                let path = if operation == "ship_thread" {
+                    if args["consent"] != true {
+                        return Err("Explicit approval is required to push reviewed changes");
+                    }
+                    for key in ["head_sha", "base_sha", "target_branch", "mode"] {
+                        body[key] = json!(text(args, key)?);
+                    }
+                    if !matches!(text(args, "mode")?, "branch" | "direct") {
+                        return Err("Invalid Ship mode");
+                    }
+                    "ship"
+                } else {
+                    "ship-reconcile"
+                };
+                let mut thread =
+                    request(transport, "POST", url(&format!("{id}/{path}")), Some(body))?;
+                present(&mut thread);
+                Ok(thread)
+            }
+            "retry_workspace" => {
+                let id = thread_id(args)?;
+                let run = text(args, "run_id")?;
+                if run.len() != 36 || !run.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+                    return Err("Invalid run");
+                }
+                let mut thread = request(
+                    transport,
+                    "POST",
+                    url(&format!("{id}/retry-workspace")),
+                    Some(json!({"run_id": run})),
+                )?;
+                present(&mut thread);
+                Ok(thread)
+            }
             "snooze_thread" => {
                 let id = thread_id(args)?;
                 let snooze = match args.get("snooze") {
@@ -242,11 +442,15 @@ impl Threads {
         args: &Value,
     ) -> Result<String> {
         let thread = match operation {
-            "send_message" | "answer_question" => thread_id(args)?,
+            "send_message" | "answer_question" | "ship_prompt" => thread_id(args)?,
             // The same request on another runner is another thread.
             _ => runner_id(args)?.unwrap_or(""),
         };
-        let content = message_content(args)?;
+        let content = if operation == "ship_prompt" {
+            "/ship"
+        } else {
+            message_content(args)?
+        };
         if operation == "answer_question" {
             // The same label can answer different questions or options. Bind a
             // retry to the whole structured answer, not just its display text.
@@ -318,7 +522,7 @@ impl Threads {
 /// Adds what a thread means to the person: `state` from the server's agent
 /// status, its inbox `section`, and whether it is still `working`, which
 /// frontends use to keep an open conversation current.
-fn present(thread: &mut Value) {
+pub(crate) fn present(thread: &mut Value) {
     // A run that ended (`idle`) is ready to review, and one that stopped
     // early (`interrupted`) needs attention like a failure.
     let state = match thread["status"].as_str() {
@@ -326,11 +530,13 @@ fn present(thread: &mut Value) {
         Some("running" | "compacting" | "shipping") => Some("running"),
         Some("idle") => Some("completed"),
         Some("failed" | "interrupted") => Some("failed"),
+        Some("workspace_unavailable") => Some("workspace_unavailable"),
+        Some("resuming_workspace") => Some("resuming_workspace"),
         Some("outcome_unknown") => Some("outcome_unknown"),
         _ => None,
     };
     let archived = thread["archive_status"] == "archived";
-    let working = matches!(state, Some("queued" | "running"));
+    let working = matches!(state, Some("queued" | "running" | "resuming_workspace"));
     let section = if archived {
         "archived"
     } else if working {
@@ -341,6 +547,21 @@ fn present(thread: &mut Value) {
     thread["state"] = json!(state);
     thread["section"] = json!(section);
     thread["working"] = json!(working && !archived);
+    thread["can_archive"] = json!(thread["can_archive"] == true && !archived);
+    thread["can_ship"] = json!(
+        thread["can_ship"] == true
+            && matches!(state, Some("completed" | "failed"))
+            && !archived
+            && thread["reauthorization_required"] != true
+            && thread["ship_status"] != "shipped"
+    );
+    thread["can_retry_workspace"] = json!(
+        state == Some("workspace_unavailable")
+            && thread["can_retry_workspace"] == true
+            && thread["workspace_retry_run_id"].is_string()
+            && !archived
+            && thread["reauthorization_required"] != true
+    );
     thread["can_reauthorize"] = json!(
         thread["can_reauthorize"] == true
             && thread["reauthorization_required"] == true
@@ -491,7 +712,7 @@ fn now() -> i64 {
 
 /// Unix seconds from a UTC RFC 3339 time such as `2026-11-18T18:00:00Z`, the
 /// form the server writes, with optional fractional seconds.
-fn parse_time(value: &str) -> Option<i64> {
+pub(crate) fn parse_time(value: &str) -> Option<i64> {
     let value = value.strip_suffix('Z')?;
     let (date, time) = value.split_once('T')?;
     let time = time.split('.').next()?;
@@ -587,7 +808,38 @@ fn present_tool_result(message: &mut Value) {
         "preview": preview,
         "raw": formatted,
         "testCases": cases,
+        "checkout": if message["toolName"] == "request_repository" {
+            checkout_receipt(&readable, message["toolStatus"].as_str())
+        } else {
+            Value::Null
+        },
     });
+}
+
+// The host records its own result text, separately from the assistant's reply.
+// Unknown and historical wording must not imply a specific refusal or success.
+fn checkout_receipt(text: &str, status: Option<&str>) -> Value {
+    if status == Some("running") {
+        return json!({"state": "running"});
+    }
+    let state = match text.strip_prefix("Tool failed: ") {
+        Some(reason) if reason.starts_with("The thread's owner has no linked GitHub identity.") => "missing_identity",
+        Some(reason) if reason.starts_with("GitHub reports that the thread's owner's linked GitHub account cannot read this repository.") => "access_denied",
+        Some(reason) if reason.starts_with("The thread owner's GitHub repository permission could not be verified.") => "access_unavailable",
+        Some(reason) if reason.contains(" is bound to this thread, but checkout did not finish.") => "attached",
+        Some(_) => "blocked",
+        None => {
+            if let Some((name, branch)) = text
+                .strip_prefix("Checked out ")
+                .and_then(|text| text.split_once(") at /workspace/repository on "))
+                .and_then(|(target, _)| target.split_once(" ("))
+            {
+                return json!({"state": "succeeded", "repository": name, "branch": branch});
+            }
+            "unknown"
+        }
+    };
+    json!({"state": state})
 }
 
 fn readable_tool_result(text: &str, depth: usize) -> String {
@@ -789,30 +1041,6 @@ fn attachments(args: &Value) -> Result<Vec<Value>> {
         }
     }
     Ok(files.clone())
-}
-
-/// A random version 4 UUID, which the server requires for idempotency keys.
-pub(crate) fn new_request_id() -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    const HEX: &[u8] = b"0123456789abcdef";
-    // Each base64url character of the verifier carries six random bits; keep four.
-    let mut digits: Vec<u8> = Pkce::generate()
-        .verifier
-        .bytes()
-        .take(32)
-        .map(|b| ALPHABET.iter().position(|a| *a == b).unwrap_or(0) as u8 & 15)
-        .collect();
-    digits[12] = 4;
-    digits[16] = 8 | (digits[16] & 3);
-    let hex: String = digits.iter().map(|d| HEX[*d as usize] as char).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    )
 }
 
 /// The runner a new thread runs on: absent for Tuist's own sandbox.

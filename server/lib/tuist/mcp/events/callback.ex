@@ -33,19 +33,41 @@ defmodule Tuist.MCP.Events.Callback do
 
     with {:ok, response} <-
            post_with_supervisor(url, secret, subscription_id, message_id, body, Tuist.MCP.Events.VerificationSupervisor),
-         true <- response.status in 200..299,
-         {:ok, %{"challenge" => echoed}} when is_binary(echoed) <- decode_body(response.body),
+         :ok <- verification_status(response.status),
+         {:challenge, {:ok, %{"challenge" => echoed}}} when is_binary(echoed) <- {:challenge, decode_body(response.body)},
          true <- byte_size(echoed) == byte_size(challenge) and Plug.Crypto.secure_compare(echoed, challenge) do
       :ok
     else
-      {:error, :invalid_callback_url} -> {:error, :invalid_url}
-      {:error, :timeout} -> {:error, :timeout}
-      {:error, :overloaded} -> {:error, :unreachable}
-      {:error, %Req.TransportError{reason: :timeout}} -> {:error, :timeout}
-      {:error, _reason} -> {:error, :unreachable}
-      _ -> {:error, :challenge_failed}
+      {:error, :invalid_callback_url} ->
+        {:error, :invalid_url}
+
+      {:error, :timeout} ->
+        {:error, :timeout}
+
+      {:error, %Req.TransportError{reason: :timeout}} ->
+        {:error, :timeout}
+
+      {:error, %Req.TransportError{reason: reason}} when reason in [:closed, :econnrefused, :nxdomain] ->
+        {:error, :connection_refused}
+
+      {:error, %Req.TransportError{reason: {:tls_alert, _}}} ->
+        {:error, :tls_error}
+
+      {:error, reason} when reason in [:http_4xx, :http_5xx, :challenge_failed] ->
+        {:error, reason}
+
+      {:error, _reason} ->
+        {:error, :connection_refused}
+
+      _ ->
+        {:error, :challenge_failed}
     end
   end
+
+  defp verification_status(status) when status in 200..299, do: :ok
+  defp verification_status(status) when status in 400..499, do: {:error, :http_4xx}
+  defp verification_status(status) when status in 500..599, do: {:error, :http_5xx}
+  defp verification_status(_status), do: {:error, :challenge_failed}
 
   defp decode_body(%{} = body), do: {:ok, body}
   defp decode_body(body) when is_binary(body), do: JSON.decode(body)

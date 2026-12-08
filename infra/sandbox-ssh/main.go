@@ -1,0 +1,1140 @@
+// sandbox-ssh is `ssh tuist.run`: an SSH server that names members by the
+// public keys on their Tuist profile and opens a terminal in their
+// sandboxes, without the Tuist CLI. It holds no credential of its own beyond
+// its ServiceAccount: every decision (who the key is, which sandboxes they
+// reach, the relay ticket) is Phoenix's, asked on each call.
+//
+// The SSH user picks the target: none opens the lobby (ls, new, ssh <id>),
+// an account handle attaches to its newest running or paused sandbox, and an
+// id prefix to that sandbox. Linux sandboxes run a terminal over sandboxd's
+// direct endpoint (GET /v1/pty); macOS sandboxes reach the guest's own sshd
+// through the port relay, with a key this gateway makes for the session.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/term"
+)
+
+// PTY frames, as sbx-agent writes them (infra/sandbox-image/internal/protocol).
+const (
+	ptyData   byte = 0
+	ptyResize byte = 1
+	ptyEOF    byte = 2
+	ptySignal byte = 3
+	ptyExit   byte = 4
+	maxFrame       = 1 << 20
+)
+
+const keepaliveInterval = 2 * time.Minute
+
+// unavailable marks a connection whose key could not be checked, as
+// opposed to one no profile holds.
+const unavailable = "!unavailable"
+
+type gateway struct {
+	controlURL, tokenFile, appURL string
+	client                        *http.Client
+	keepalive, linkPoll           time.Duration
+	// proxyProtocol: connections start with a PROXY header (PROXY_PROTOCOL=true).
+	proxyProtocol bool
+	// conns counts open connections, which a shutdown drains.
+	conns sync.WaitGroup
+}
+
+// controlError is a refusal the control endpoint explained.
+type controlError struct {
+	Status  int
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *controlError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return fmt.Sprintf("refused (%d)", e.Status)
+}
+
+type sandbox struct {
+	ID        string `json:"id"`
+	Account   string `json:"account"`
+	Platform  string `json:"platform"`
+	State     string `json:"state"`
+	CreatedAt string `json:"created_at"`
+}
+
+type connection struct {
+	Kind      string  `json:"kind"`
+	RelayHost string  `json:"relay_host"`
+	RelayPort int     `json:"relay_port"`
+	Ticket    string  `json:"ticket"`
+	Sandbox   sandbox `json:"sandbox"`
+}
+
+func main() {
+	g := &gateway{controlURL: os.Getenv("CONTROL_URL"), tokenFile: os.Getenv("SERVICE_ACCOUNT_TOKEN_FILE"), appURL: strings.TrimRight(os.Getenv("APP_URL"), "/"),
+		client: &http.Client{Timeout: 2 * time.Minute}, keepalive: keepaliveInterval, linkPoll: 2 * time.Second,
+		proxyProtocol: os.Getenv("PROXY_PROTOCOL") == "true"}
+	if _, err := url.Parse(g.controlURL); err != nil || g.controlURL == "" || g.tokenFile == "" {
+		log.Fatal("CONTROL_URL and SERVICE_ACCOUNT_TOKEN_FILE are required")
+	}
+	hostKey, err := os.ReadFile(os.Getenv("HOST_KEY_FILE"))
+	if err != nil {
+		log.Fatalf("reading HOST_KEY_FILE: %v", err)
+	}
+	signer, err := ssh.ParsePrivateKey(hostKey)
+	if err != nil {
+		log.Fatalf("parsing the host key: %v", err)
+	}
+	addr := os.Getenv("LISTEN_ADDR")
+	if addr == "" {
+		addr = ":2222"
+	}
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("ssh gateway listening on %s", addr)
+	// A rollout sends SIGTERM: stop taking connections but let open ones
+	// finish, so a member waiting on the link or working in a sandbox is not
+	// cut off by every deploy. The chart's grace period covers drainTimeout.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
+	go func() {
+		<-stop
+		log.Printf("draining open sessions (up to %s)", drainTimeout)
+		listener.Close()
+	}()
+	if err := g.serve(listener, signer); !errors.Is(err, net.ErrClosed) {
+		log.Fatal(err)
+	}
+	if !g.drain(drainTimeout) {
+		log.Printf("drain timed out; closing the remaining sessions")
+	}
+}
+
+// drainTimeout outlasts a link request (ten minutes), so a member who started
+// the link flow just before a rollout can still finish it.
+const drainTimeout = 10 * time.Minute
+
+// drain waits for every open connection to end, at most timeout. It reports
+// whether they all did.
+func (g *gateway) drain(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		g.conns.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+func (g *gateway) serverConfig(hostKey ssh.Signer) *ssh.ServerConfig {
+	config := &ssh.ServerConfig{
+		ServerVersion: "SSH-2.0-Tuist",
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			perms, unknown := g.authenticate(key)
+			if unknown == "" {
+				return perms, nil
+			}
+			// A key no profile holds may still start the link flow, but only
+			// once the client signs with it: the partial success below takes
+			// effect after the signature checks out, so nobody can ask to add
+			// someone else's public key. Later keys still get their turn.
+			return nil, &ssh.PartialSuccessError{Next: g.afterUnknownKey(unknown)}
+		},
+		// No key at all: say how to make one known.
+		KeyboardInteractiveCallback: func(ssh.ConnMetadata, ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			return &ssh.Permissions{Extensions: map[string]string{"unknown_key": ""}}, nil
+		},
+		MaxAuthTries: 10,
+	}
+	config.AddHostKey(hostKey)
+	return config
+}
+
+// authenticate asks Phoenix who holds key. It returns the session's
+// permissions, or why it cannot sign in: the key's line when no profile
+// holds it, `unavailable` when Phoenix could not say.
+func (g *gateway) authenticate(key ssh.PublicKey) (*ssh.Permissions, string) {
+	line := keyLine(key)
+	var who struct {
+		Handle string `json:"handle"`
+	}
+	if err := g.control(context.Background(), "authenticate", line, nil, &who); err != nil {
+		var refusal *controlError
+		if errors.As(err, &refusal) && refusal.Status == http.StatusUnauthorized {
+			return nil, line
+		}
+		log.Printf("authenticate: %v", err)
+		return nil, unavailable
+	}
+	return &ssh.Permissions{Extensions: map[string]string{"public_key": line, "handle": who.Handle}}, ""
+}
+
+// afterUnknownKey is the rest of the sign-in once the client proved it holds
+// an unknown key: any known key it offers next signs in as usual; otherwise
+// keyboard-interactive lets it in only to add the proven key.
+func (g *gateway) afterUnknownKey(unknown string) ssh.ServerAuthCallbacks {
+	return ssh.ServerAuthCallbacks{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			if perms, reason := g.authenticate(key); reason == "" {
+				return perms, nil
+			}
+			return nil, errors.New("unknown key")
+		},
+		KeyboardInteractiveCallback: func(ssh.ConnMetadata, ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			return &ssh.Permissions{Extensions: map[string]string{"unknown_key": unknown}}, nil
+		},
+	}
+}
+
+func (g *gateway) serve(listener net.Listener, hostKey ssh.Signer) error {
+	config := g.serverConfig(hostKey)
+	for {
+		raw, err := listener.Accept()
+		if err != nil {
+			return err
+		}
+		g.conns.Add(1)
+		go func() {
+			defer g.conns.Done()
+			_ = raw.SetDeadline(time.Now().Add(30 * time.Second))
+			if g.proxyProtocol {
+				// Behind a TCP load balancer the client's address comes in
+				// a PROXY header; the link rate limit and page need it.
+				wrapped, err := readProxyHeader(raw)
+				if err != nil {
+					raw.Close()
+					return
+				}
+				raw = wrapped
+			}
+			conn, channels, requests, err := ssh.NewServerConn(raw, config)
+			if err != nil {
+				raw.Close()
+				return
+			}
+			_ = raw.SetDeadline(time.Time{})
+			defer conn.Close()
+			go ssh.DiscardRequests(requests)
+			for next := range channels {
+				if next.ChannelType() != "session" {
+					_ = next.Reject(ssh.UnknownChannelType, "only sessions")
+					continue
+				}
+				channel, reqs, err := next.Accept()
+				if err != nil {
+					continue
+				}
+				go g.session(conn, channel, reqs)
+			}
+		}()
+	}
+}
+
+// proxiedConn is a connection whose client address came in a PROXY header.
+type proxiedConn struct {
+	net.Conn
+	r      *bufio.Reader
+	remote net.Addr
+}
+
+func (c *proxiedConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+func (c *proxiedConn) RemoteAddr() net.Addr       { return c.remote }
+
+var proxyV2Signature = []byte("\r\n\r\n\x00\r\nQUIT\n")
+
+// readProxyHeader reads a PROXY protocol v1 or v2 header (HAProxy's spec)
+// and returns the connection with the client's address. A header that is
+// missing or malformed is an error: the load balancer always sends one.
+func readProxyHeader(conn net.Conn) (net.Conn, error) {
+	r := bufio.NewReader(conn)
+	head, err := r.Peek(12)
+	if err != nil {
+		return nil, err
+	}
+	wrapped := &proxiedConn{Conn: conn, r: r, remote: conn.RemoteAddr()}
+	if bytes.Equal(head, proxyV2Signature) {
+		var fixed [16]byte
+		if _, err := io.ReadFull(r, fixed[:]); err != nil {
+			return nil, err
+		}
+		body := make([]byte, binary.BigEndian.Uint16(fixed[14:16]))
+		if _, err := io.ReadFull(r, body); err != nil {
+			return nil, err
+		}
+		if fixed[12]>>4 != 2 {
+			return nil, errors.New("unsupported PROXY version")
+		}
+		if fixed[12]&0xf == 0 { // LOCAL: the balancer's own health check.
+			return wrapped, nil
+		}
+		switch fixed[13] >> 4 {
+		case 1:
+			if len(body) < 12 {
+				return nil, errors.New("short PROXY v2 address")
+			}
+			wrapped.remote = &net.TCPAddr{IP: net.IP(body[0:4]), Port: int(binary.BigEndian.Uint16(body[8:10]))}
+		case 2:
+			if len(body) < 36 {
+				return nil, errors.New("short PROXY v2 address")
+			}
+			wrapped.remote = &net.TCPAddr{IP: net.IP(body[0:16]), Port: int(binary.BigEndian.Uint16(body[32:34]))}
+		}
+		return wrapped, nil
+	}
+	// v1: "PROXY TCP4 <src> <dst> <srcport> <dstport>\r\n", at most 107 bytes.
+	line, err := r.ReadSlice('\n')
+	if err != nil || len(line) > 107 || !bytes.HasPrefix(line, []byte("PROXY ")) {
+		return nil, errors.New("missing PROXY header")
+	}
+	fields := strings.Fields(string(line))
+	if len(fields) >= 2 && fields[1] == "UNKNOWN" {
+		return wrapped, nil
+	}
+	if len(fields) != 6 {
+		return nil, errors.New("malformed PROXY header")
+	}
+	ip := net.ParseIP(fields[2])
+	port, err := strconv.Atoi(fields[4])
+	if ip == nil || err != nil {
+		return nil, errors.New("malformed PROXY header")
+	}
+	wrapped.remote = &net.TCPAddr{IP: ip, Port: port}
+	return wrapped, nil
+}
+
+// keyLine is the key as an authorized_keys line without a comment.
+func keyLine(key ssh.PublicKey) string {
+	return key.Type() + " " + base64.StdEncoding.EncodeToString(key.Marshal())
+}
+
+// control posts one operation for the member behind publicKey.
+func (g *gateway) control(ctx context.Context, operation, publicKey string, values map[string]string, out any) error {
+	token, err := os.ReadFile(g.tokenFile) // Projected tokens rotate in place.
+	if err != nil {
+		return err
+	}
+	body := map[string]string{"operation": operation, "public_key": publicKey}
+	for k, v := range values {
+		body[k] = v
+	}
+	data, _ := json.Marshal(body)
+	req, err := http.NewRequestWithContext(ctx, "POST", g.controlURL, bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	req.Header.Set("Content-Type", "application/json")
+	res, err := g.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	reader := io.LimitReader(res.Body, 1<<20)
+	if res.StatusCode != http.StatusOK {
+		refusal := &controlError{Status: res.StatusCode}
+		_ = json.NewDecoder(reader).Decode(refusal)
+		return refusal
+	}
+	if out == nil {
+		return nil
+	}
+	return json.NewDecoder(reader).Decode(out)
+}
+
+// request is what a session asked for before it started.
+type request struct {
+	pty        bool
+	term       string
+	rows, cols uint32
+	command    string
+	resizes    chan [2]uint32
+	signals    chan string
+}
+
+func (g *gateway) session(conn *ssh.ServerConn, channel ssh.Channel, reqs <-chan *ssh.Request) {
+	defer channel.Close()
+	req := &request{resizes: make(chan [2]uint32, 8), signals: make(chan string, 8)}
+	started := make(chan struct{})
+	go func() {
+		once := sync.Once{}
+		for r := range reqs {
+			switch r.Type {
+			case "pty-req":
+				var p struct {
+					Term       string
+					Cols, Rows uint32
+					W, H       uint32
+					Modes      string
+				}
+				ok := ssh.Unmarshal(r.Payload, &p) == nil
+				if ok {
+					req.pty, req.term, req.rows, req.cols = true, p.Term, p.Rows, p.Cols
+				}
+				_ = r.Reply(ok, nil)
+			case "window-change":
+				var p struct{ Cols, Rows, W, H uint32 }
+				if ssh.Unmarshal(r.Payload, &p) == nil {
+					select {
+					case req.resizes <- [2]uint32{p.Rows, p.Cols}:
+					default:
+					}
+				}
+			case "signal":
+				var p struct{ Signal string }
+				if ssh.Unmarshal(r.Payload, &p) == nil {
+					select {
+					case req.signals <- p.Signal:
+					default:
+					}
+				}
+			case "shell", "exec":
+				if r.Type == "exec" {
+					var p struct{ Command string }
+					_ = ssh.Unmarshal(r.Payload, &p)
+					req.command = p.Command
+				}
+				_ = r.Reply(true, nil)
+				once.Do(func() { close(started) })
+			default:
+				_ = r.Reply(false, nil)
+			}
+		}
+		once.Do(func() { close(started) })
+	}()
+	<-started
+	code := g.run(conn, &inputChannel{Channel: channel}, req)
+	_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(code)}))
+}
+
+func (g *gateway) run(conn *ssh.ServerConn, channel ssh.Channel, req *request) int {
+	out := &lineWriter{w: channel, crlf: req.pty}
+	if unknown, ok := conn.Permissions.Extensions["unknown_key"]; ok {
+		switch unknown {
+		case unavailable:
+			fmt.Fprintf(out, "Tuist could not check your SSH key right now. Try again in a moment.\n")
+			return 1
+		case "":
+			fmt.Fprintf(out, "Your SSH client offered no key. Create one with ssh-keygen -t ed25519, then run ssh %s again.\n", hostName)
+			return 1
+		}
+		fmt.Fprintf(out, "Welcome to Tuist sandboxes. This SSH key is not on a Tuist profile yet.\n")
+		if !g.waitForLink(conn, channel, req, out, unknown) {
+			return 1
+		}
+		parsed, _, _, _, err := ssh.ParseAuthorizedKey([]byte(unknown))
+		if err != nil {
+			return 1
+		}
+		perms, reason := g.authenticate(parsed)
+		if reason != "" {
+			fmt.Fprintf(out, "Tuist could not check your SSH key right now. Run ssh %s again.\n", hostName)
+			return 1
+		}
+		conn.Permissions.Extensions = perms.Extensions
+	}
+	key := conn.Permissions.Extensions["public_key"]
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var resolved struct {
+		Result  string  `json:"result"`
+		Sandbox sandbox `json:"sandbox"`
+		Account string  `json:"account"`
+	}
+	if err := g.control(ctx, "resolve", key, map[string]string{"target": conn.User()}, &resolved); err != nil {
+		fmt.Fprintf(out, "%v\n", err)
+		return 1
+	}
+	switch resolved.Result {
+	case "sandbox":
+		return g.attach(ctx, key, resolved.Sandbox.ID, channel, req, out)
+	case "none":
+		if !req.pty {
+			fmt.Fprintf(out, "%s has no running or paused sandbox. Create one with: ssh tuist.run new --account %s\n", resolved.Account, resolved.Account)
+			return 1
+		}
+		t := term.NewTerminal(channel, "")
+		answer, _ := ask(t, fmt.Sprintf("%s has no running or paused sandbox. Create a Linux one? [Y/n/macos] ", resolved.Account))
+		platform := map[string]string{"": "linux", "y": "linux", "yes": "linux", "macos": "macos", "mac": "macos"}[strings.ToLower(strings.TrimSpace(answer))]
+		if platform == "" {
+			return 1
+		}
+		created, err := g.create(ctx, key, resolved.Account, platform, out)
+		if err != nil {
+			return 1
+		}
+		return g.attach(ctx, key, created.ID, channel, req, out)
+	}
+	return g.lobby(ctx, conn, key, channel, req, out)
+}
+
+// waitForLink starts a request for the unknown key the session signed in
+// with, shows its link and waits until a member adds the key on that page.
+// Typing Ctrl-C or closing the session gives up.
+func (g *gateway) waitForLink(conn *ssh.ServerConn, channel ssh.Channel, req *request, out io.Writer, key string) bool {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var link struct {
+		Status      string    `json:"status"`
+		Code        string    `json:"code"`
+		URL         string    `json:"url"`
+		Fingerprint string    `json:"fingerprint"`
+		ExpiresAt   time.Time `json:"expires_at"`
+	}
+	if err := g.control(ctx, "link_start", key, map[string]string{"client_ip": remoteIP(conn)}, &link); err != nil {
+		fmt.Fprintf(out, "Could not start adding the key: %v\n", err)
+		return false
+	}
+	if link.Status == "added" {
+		return true
+	}
+	fmt.Fprintf(out, "\nTo add %s to your profile, open this link and sign in:\n\n  %s\n\nCheck the page shows the code %s. Waiting (Ctrl-C to cancel)...\n", link.Fingerprint, link.URL, link.Code)
+
+	// A closed connection, or Ctrl-C or Ctrl-D on a terminal, stop the
+	// wait. Without a terminal, stdin may be a file or already closed.
+	go func() {
+		_ = conn.Wait()
+		cancel()
+	}()
+	var typed <-chan readResult
+	in, watchInput := channel.(*inputChannel)
+	watchInput = watchInput && req.pty
+	if watchInput {
+		typed = in.readAhead()
+	}
+	ticker := time.NewTicker(g.linkPoll)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			fmt.Fprintf(out, "Cancelled.\n")
+			return false
+		case got := <-typed:
+			in.inflight = nil
+			if got.err != nil || bytes.ContainsAny(got.data, "\x03\x04") {
+				fmt.Fprintf(out, "Cancelled.\n")
+				return false
+			}
+			// Anything else typed while waiting is dropped.
+			typed = in.readAhead()
+		case <-ticker.C:
+			var state struct {
+				Status string `json:"status"`
+			}
+			if err := g.control(ctx, "link_status", key, map[string]string{"code": link.Code}, &state); err != nil {
+				continue // Phoenix restarts; the request stays.
+			}
+			switch state.Status {
+			case "added":
+				fmt.Fprintf(out, "Key added.\n\n")
+				return true
+			case "expired":
+				fmt.Fprintf(out, "The link expired. Run ssh %s again for a new one.\n", hostName)
+				return false
+			}
+		}
+	}
+}
+
+// inputChannel lets the gateway watch a session's input without losing it:
+// a read started by readAhead and still pending when the gateway hands the
+// channel on is answered to the next Read.
+type inputChannel struct {
+	ssh.Channel
+	inflight chan readResult
+}
+
+type readResult struct {
+	data []byte
+	err  error
+}
+
+func (c *inputChannel) readAhead() <-chan readResult {
+	c.inflight = make(chan readResult, 1)
+	go func(result chan<- readResult) {
+		buf := make([]byte, 256)
+		n, err := c.Channel.Read(buf)
+		result <- readResult{buf[:n], err}
+	}(c.inflight)
+	return c.inflight
+}
+
+func (c *inputChannel) Read(p []byte) (int, error) {
+	if c.inflight != nil {
+		got := <-c.inflight
+		c.inflight = nil
+		// Typing that arrived while waiting was meant for what came next.
+		n := copy(p, got.data)
+		if n < len(got.data) {
+			c.inflight = make(chan readResult, 1)
+			c.inflight <- readResult{got.data[n:], got.err}
+			return n, nil
+		}
+		return n, got.err
+	}
+	return c.Channel.Read(p)
+}
+
+func remoteIP(conn *ssh.ServerConn) string {
+	if addr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+		return addr.IP.String()
+	}
+	return ""
+}
+
+func ask(t *term.Terminal, prompt string) (string, error) {
+	t.SetPrompt(prompt)
+	defer t.SetPrompt("")
+	return t.ReadLine()
+}
+
+func (g *gateway) create(ctx context.Context, key, account, platform string, out io.Writer) (sandbox, error) {
+	fmt.Fprintf(out, "Creating a %s sandbox in %s...\n", platform, account)
+	var created struct {
+		Sandbox sandbox `json:"sandbox"`
+	}
+	if err := g.control(ctx, "create", key, map[string]string{"account": account, "platform": platform}, &created); err != nil {
+		fmt.Fprintf(out, "Could not create it: %v\n", err)
+		return sandbox{}, err
+	}
+	fmt.Fprintf(out, "Created %s. Next time: ssh %s@%s\n", created.Sandbox.ID, short(created.Sandbox.ID), hostName)
+	return created.Sandbox, nil
+}
+
+// hostName is what help text tells members to ssh to.
+var hostName = func() string {
+	if h := os.Getenv("SSH_HOST"); h != "" {
+		return h
+	}
+	return "tuist.run"
+}()
+
+// lobby serves `ssh tuist.run`: one command when the client gave one, a
+// prompt otherwise.
+func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, channel ssh.Channel, req *request, out *lineWriter) int {
+	if req.command != "" {
+		return g.lobbyCommand(ctx, conn, key, strings.Fields(req.command), channel, req, out)
+	}
+	if !req.pty {
+		return g.lobbyCommand(ctx, conn, key, []string{"help"}, channel, req, out)
+	}
+	t := term.NewTerminal(channel, "tuist.run> ")
+	out = &lineWriter{w: t, crlf: false}
+	fmt.Fprintf(out, "Signed in as %s. Type help for commands.\n", conn.Permissions.Extensions["handle"])
+	code := 0
+	for {
+		line, err := t.ReadLine()
+		if err != nil {
+			return code
+		}
+		args := strings.Fields(line)
+		if len(args) == 0 {
+			continue
+		}
+		if args[0] == "exit" || args[0] == "quit" {
+			return 0
+		}
+		if args[0] == "ssh" {
+			// Hand the channel to the sandbox; the lobby ends with it.
+			if len(args) != 2 {
+				fmt.Fprintf(out, "usage: ssh <sandbox id or prefix>\n")
+				continue
+			}
+			var resolved struct {
+				Result  string  `json:"result"`
+				Sandbox sandbox `json:"sandbox"`
+			}
+			// Take the form `new` and `ls` print for the shell too: <id>@host.
+			target, _, _ := strings.Cut(args[1], "@")
+			if err := g.control(ctx, "resolve", key, map[string]string{"target": target}, &resolved); err != nil || resolved.Result != "sandbox" {
+				fmt.Fprintf(out, "%s\n", orMessage(err, "No sandbox matches that."))
+				continue
+			}
+			return g.attach(ctx, key, resolved.Sandbox.ID, channel, req, &lineWriter{w: channel, crlf: true})
+		}
+		code = g.lobbyCommand(ctx, conn, key, args, channel, req, out)
+	}
+}
+
+// short is the id prefix members type.
+func short(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func orMessage(err error, fallback string) string {
+	if err != nil {
+		return err.Error()
+	}
+	return fallback
+}
+
+func (g *gateway) lobbyCommand(ctx context.Context, conn *ssh.ServerConn, key string, args []string, channel ssh.Channel, req *request, out *lineWriter) int {
+	asJSON := false
+	var rest []string
+	for _, arg := range args {
+		if arg == "--json" {
+			asJSON = true
+		} else {
+			rest = append(rest, arg)
+		}
+	}
+	if len(rest) == 0 {
+		rest = []string{"help"}
+	}
+	switch rest[0] {
+	case "ls", "list":
+		var listed struct {
+			Sandboxes []sandbox `json:"sandboxes"`
+		}
+		if err := g.control(ctx, "list", key, nil, &listed); err != nil {
+			fmt.Fprintf(out, "%v\n", err)
+			return 1
+		}
+		if asJSON {
+			if listed.Sandboxes == nil {
+				listed.Sandboxes = []sandbox{}
+			}
+			_ = json.NewEncoder(out).Encode(listed.Sandboxes)
+			return 0
+		}
+		if len(listed.Sandboxes) == 0 {
+			fmt.Fprintf(out, "No sandboxes yet. Create one with: new\n")
+			return 0
+		}
+		fmt.Fprintf(out, "%-10s %-20s %-7s %-9s\n", "ID", "ACCOUNT", "OS", "STATE")
+		for _, s := range listed.Sandboxes {
+			fmt.Fprintf(out, "%-10s %-20s %-7s %-9s\n", short(s.ID), s.Account, s.Platform, s.State)
+		}
+		fmt.Fprintf(out, "\nConnect with: ssh <id>@%s\n", hostName)
+		return 0
+	case "new":
+		account, platform := conn.Permissions.Extensions["handle"], "linux"
+		for i := 1; i < len(rest); i++ {
+			switch {
+			case rest[i] == "--macos":
+				platform = "macos"
+			case rest[i] == "--account" && i+1 < len(rest):
+				account = rest[i+1]
+				i++
+			case strings.HasPrefix(rest[i], "--account="):
+				account = strings.TrimPrefix(rest[i], "--account=")
+			}
+		}
+		created, err := g.create(ctx, key, account, platform, out)
+		if err != nil {
+			return 1
+		}
+		if asJSON {
+			_ = json.NewEncoder(out).Encode(created)
+		}
+		return 0
+	case "whoami":
+		var who struct {
+			Handle   string   `json:"handle"`
+			Accounts []string `json:"accounts"`
+		}
+		if err := g.control(ctx, "authenticate", key, nil, &who); err != nil {
+			fmt.Fprintf(out, "%v\n", err)
+			return 1
+		}
+		if asJSON {
+			_ = json.NewEncoder(out).Encode(who)
+			return 0
+		}
+		fmt.Fprintf(out, "%s (sandboxes in: %s)\n", who.Handle, strings.Join(who.Accounts, ", "))
+		return 0
+	case "ssh-key":
+		return g.sshKeyCommand(key, rest[1:], asJSON, channel, req, out)
+	case "help":
+		fmt.Fprintf(out, "Commands:\n"+
+			"  ls [--json]                          your sandboxes in every account\n"+
+			"  new [--account <handle>] [--macos]   create a sandbox\n"+
+			"  ssh <id>                             open a shell in one (interactive only)\n"+
+			"  whoami                               who your key signs you in as\n"+
+			"  ssh-key ls [--json]                  the SSH keys on your profile\n"+
+			"  ssh-key add [<public key>]           add a key (or pipe it in)\n"+
+			"  ssh-key rm <fingerprint or name>     remove a key\n"+
+			"\nOr connect directly:\n"+
+			"  ssh <id prefix>@%[1]s          that sandbox, resumed if paused\n"+
+			"  ssh <account>@%[1]s            the account's newest sandbox\n", hostName)
+		return 0
+	}
+	fmt.Fprintf(out, "Unknown command %q. Type help.\n", rest[0])
+	return 1
+}
+
+func (g *gateway) sshKeyCommand(key string, args []string, asJSON bool, channel ssh.Channel, req *request, out io.Writer) int {
+	ctx := context.Background()
+	sub := "ls"
+	if len(args) > 0 {
+		sub, args = args[0], args[1:]
+	}
+	switch sub {
+	case "ls", "list":
+		var listed struct {
+			Keys []struct {
+				Name        string  `json:"name"`
+				Fingerprint string  `json:"fingerprint"`
+				Type        string  `json:"type"`
+				AddedAt     string  `json:"added_at"`
+				LastUsedAt  *string `json:"last_used_at"`
+				Current     bool    `json:"current"`
+			} `json:"keys"`
+		}
+		if err := g.control(ctx, "keys", key, nil, &listed); err != nil {
+			fmt.Fprintf(out, "%v\n", err)
+			return 1
+		}
+		if asJSON {
+			_ = json.NewEncoder(out).Encode(listed.Keys)
+			return 0
+		}
+		for _, k := range listed.Keys {
+			marker := " "
+			if k.Current {
+				marker = "*"
+			}
+			fmt.Fprintf(out, "%s %-24s %-12s %s\n", marker, k.Name, k.Type, k.Fingerprint)
+		}
+		fmt.Fprintf(out, "\n* the key this session signed in with\n")
+		return 0
+	case "add":
+		line := strings.Join(args, " ")
+		if line == "" && !req.pty && req.command != "" {
+			// `ssh tuist.run ssh-key add < key.pub`
+			data, _ := io.ReadAll(io.LimitReader(channel, 16<<10))
+			line = strings.TrimSpace(string(data))
+		}
+		if line == "" {
+			fmt.Fprintf(out, "usage: ssh-key add <public key>, or: ssh %s ssh-key add < ~/.ssh/id_ed25519.pub\n", hostName)
+			return 1
+		}
+		// Added at once: the new key takes the sign-in of the key this
+		// session signed in with, so it reaches no more than that key.
+		var added struct {
+			Name        string `json:"name"`
+			Fingerprint string `json:"fingerprint"`
+		}
+		if err := g.control(ctx, "add_key", key, map[string]string{"new_public_key": line}, &added); err != nil {
+			fmt.Fprintf(out, "%v\n", err)
+			return 1
+		}
+		if asJSON {
+			_ = json.NewEncoder(out).Encode(added)
+			return 0
+		}
+		fmt.Fprintf(out, "Added %s (%s).\n", added.Name, added.Fingerprint)
+		return 0
+	case "rm", "remove":
+		if len(args) != 1 {
+			fmt.Fprintf(out, "usage: ssh-key rm <fingerprint or name>\n")
+			return 1
+		}
+		var removed struct {
+			Name        string `json:"name"`
+			Fingerprint string `json:"fingerprint"`
+		}
+		if err := g.control(ctx, "remove_key", key, map[string]string{"key": args[0]}, &removed); err != nil {
+			fmt.Fprintf(out, "%v\n", err)
+			return 1
+		}
+		fmt.Fprintf(out, "Removed %s (%s).\n", removed.Name, removed.Fingerprint)
+		return 0
+	}
+	fmt.Fprintf(out, "usage: ssh-key ls | add [<public key>] | rm <fingerprint or name>\n")
+	return 1
+}
+
+// attach opens a terminal in the sandbox and carries the session there
+// until either side ends it.
+func (g *gateway) attach(ctx context.Context, key, id string, channel ssh.Channel, req *request, out io.Writer) int {
+	if req.pty {
+		fmt.Fprintf(out, "Connecting to %s...\n", short(id))
+	}
+	values := map[string]string{"id": id}
+	var signer ssh.Signer
+	// A macOS guest takes the session through its own sshd with a key made
+	// here for this session alone; the server installs its public half.
+	_, private, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ = ssh.NewSignerFromKey(private)
+	values["session_public_key"] = keyLine(signer.PublicKey())
+	var target connection
+	if err := g.control(ctx, "connect", key, values, &target); err != nil {
+		fmt.Fprintf(out, "Could not connect: %v\n", err)
+		return 1
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go g.keepAlive(ctx, cancel, key, id, channel)
+	var code int
+	var err error
+	switch target.Kind {
+	case "pty":
+		code, err = attachPTY(ctx, target, channel, req)
+	case "ssh":
+		code, err = attachSSH(ctx, target, signer, channel, req)
+	default:
+		err = fmt.Errorf("unsupported sandbox connection %q", target.Kind)
+	}
+	if ctx.Err() != nil {
+		return 255 // keepAlive said why.
+	}
+	if err != nil {
+		fmt.Fprintf(out, "\nConnection to %s ended: %v\n", short(id), err)
+		return 255
+	}
+	return code
+}
+
+// keepAlive rechecks access every few minutes, so removing the key or
+// leaving the account ends open sessions, and keeps the sandbox from the
+// idle pause.
+func (g *gateway) keepAlive(ctx context.Context, cancel context.CancelFunc, key, id string, channel ssh.Channel) {
+	ticker := time.NewTicker(g.keepalive)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			var refusal *controlError
+			if err := g.control(ctx, "keepalive", key, map[string]string{"id": id}, nil); errors.As(err, &refusal) && refusal.Status < 500 {
+				fmt.Fprintf(channel.Stderr(), "\r\nAccess to this sandbox ended: %v\r\n", err)
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+// attachPTY carries the session over sandboxd's direct endpoint as PTY
+// frames. Without a client terminal the command still runs on a guest
+// terminal, so its stdout and stderr arrive together.
+func attachPTY(ctx context.Context, target connection, channel ssh.Channel, req *request) (int, error) {
+	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(target.RelayHost, strconv.Itoa(target.RelayPort)))
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	go func() { <-ctx.Done(); conn.Close() }()
+	headers := "GET /v1/pty HTTP/1.1\r\nHost: sandboxd\r\nConnection: Upgrade\r\nUpgrade: tuist-pty\r\nAuthorization: Ticket " + target.Ticket + "\r\n"
+	if req.term != "" && !strings.ContainsAny(req.term, "\r\n") && len(req.term) <= 64 {
+		headers += "X-Tuist-Pty-Term: " + req.term + "\r\n"
+	}
+	if req.rows > 0 && req.cols > 0 && req.rows < 1<<16 && req.cols < 1<<16 {
+		headers += fmt.Sprintf("X-Tuist-Pty-Size: %dx%d\r\n", req.rows, req.cols)
+	}
+	if req.command != "" {
+		headers += "X-Tuist-Pty-Command: " + base64.RawURLEncoding.EncodeToString([]byte(req.command)) + "\r\n"
+	}
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	if _, err := io.WriteString(conn, headers+"\r\n"); err != nil {
+		return 0, err
+	}
+	reader := bufio.NewReader(conn)
+	res, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		return 0, err
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		return 0, fmt.Errorf("the node refused the terminal (%s)", res.Status)
+	}
+	_ = conn.SetDeadline(time.Time{})
+
+	var writeMu sync.Mutex
+	send := func(typ byte, payload []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return writeFrame(conn, typ, payload)
+	}
+	go func() {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := channel.Read(buf)
+			if n > 0 && send(ptyData, buf[:n]) != nil {
+				return
+			}
+			if err != nil {
+				_ = send(ptyEOF, nil)
+				return
+			}
+		}
+	}()
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case size := <-req.resizes:
+				var payload [4]byte
+				binary.BigEndian.PutUint16(payload[:], uint16(size[0]))
+				binary.BigEndian.PutUint16(payload[2:], uint16(size[1]))
+				_ = send(ptyResize, payload[:])
+			case name := <-req.signals:
+				if number, ok := signalNumbers[name]; ok {
+					_ = send(ptySignal, []byte{number})
+				}
+			}
+		}
+	}()
+	for {
+		typ, payload, err := readFrame(reader)
+		if err != nil {
+			return 0, errors.New("the sandbox closed the terminal")
+		}
+		switch typ {
+		case ptyData:
+			if _, err := channel.Write(payload); err != nil {
+				return 0, nil
+			}
+		case ptyExit:
+			if len(payload) != 4 {
+				return 0, errors.New("malformed exit frame")
+			}
+			return int(int32(binary.BigEndian.Uint32(payload))), nil
+		}
+	}
+}
+
+// RFC 4254 signal names, Linux numbers.
+var signalNumbers = map[string]byte{"HUP": 1, "INT": 2, "QUIT": 3, "KILL": 9, "USR1": 10, "USR2": 12, "TERM": 15}
+
+func writeFrame(w io.Writer, typ byte, payload []byte) error {
+	frame := make([]byte, 5+len(payload))
+	frame[0] = typ
+	binary.BigEndian.PutUint32(frame[1:5], uint32(len(payload)))
+	copy(frame[5:], payload)
+	_, err := w.Write(frame)
+	return err
+}
+
+func readFrame(r io.Reader) (byte, []byte, error) {
+	var header [5]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return 0, nil, err
+	}
+	size := binary.BigEndian.Uint32(header[1:])
+	if size > maxFrame {
+		return 0, nil, errors.New("frame too large")
+	}
+	payload := make([]byte, size)
+	_, err := io.ReadFull(r, payload)
+	return header[0], payload, err
+}
+
+// attachSSH carries the session to a macOS guest's sshd through the port
+// relay, as the guest user `admin` (`/Users/runner` links to its home),
+// with the session's own key.
+func attachSSH(ctx context.Context, target connection, signer ssh.Signer, channel ssh.Channel, req *request) (int, error) {
+	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", net.JoinHostPort(target.RelayHost, strconv.Itoa(target.RelayPort)))
+	if err != nil {
+		return 0, err
+	}
+	defer raw.Close()
+	go func() { <-ctx.Done(); raw.Close() }()
+	if _, err := fmt.Fprintf(raw, "tuist-port-ticket %s\n", target.Ticket); err != nil {
+		return 0, err
+	}
+	config := &ssh.ClientConfig{
+		User: "admin",
+		Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		// The relay ticket is what authenticates the guest: only that
+		// sandbox's host accepted it, for its own loopback port 22.
+		HostKeyCallback: ssh.InsecureIgnoreHostKey(), //nolint:gosec
+		Timeout:         30 * time.Second,
+	}
+	sshConn, chans, reqs, err := ssh.NewClientConn(raw, "sandbox", config)
+	if err != nil {
+		return 0, fmt.Errorf("the guest refused the session: %w", err)
+	}
+	client := ssh.NewClient(sshConn, chans, reqs)
+	defer client.Close()
+	session, err := client.NewSession()
+	if err != nil {
+		return 0, err
+	}
+	defer session.Close()
+	if req.pty {
+		if err := session.RequestPty(req.term, int(req.rows), int(req.cols), ssh.TerminalModes{}); err != nil {
+			return 0, err
+		}
+	}
+	session.Stdin, session.Stdout, session.Stderr = channel, channel, channel.Stderr()
+	if req.command != "" {
+		err = session.Start(req.command)
+	} else {
+		err = session.Shell()
+	}
+	if err != nil {
+		return 0, err
+	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case size := <-req.resizes:
+				_ = session.WindowChange(int(size[0]), int(size[1]))
+			case name := <-req.signals:
+				_ = session.Signal(ssh.Signal(name))
+			}
+		}
+	}()
+	err = session.Wait()
+	var exit *ssh.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitStatus(), nil
+	}
+	return 0, err
+}
+
+// lineWriter turns \n into \r\n for a client terminal in raw mode.
+type lineWriter struct {
+	w    io.Writer
+	crlf bool
+}
+
+func (l *lineWriter) Write(p []byte) (int, error) {
+	if !l.crlf {
+		return l.w.Write(p)
+	}
+	if _, err := l.w.Write(bytes.ReplaceAll(p, []byte("\n"), []byte("\r\n"))); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}

@@ -6,9 +6,9 @@ defmodule Tuist.Tests.Coverage.Commits do
   A run is one measurement of a commit and a scheme is which slice of the
   code it measured, so the commit's figure merges them the way a run merges
   its shards: per path, a line is covered when any run covered it, and a file
-  counts once however many schemes compiled it. Runs from a dirty checkout
-  measured code that is not the commit's and never contribute; a scheme only
-  they measured leaves the figure a lower bound. Partial runs do contribute:
+  counts once however many schemes compiled it. A run from a checkout with
+  uncommitted changes counts like any other: it measured the blobs it
+  reported. Partial runs do contribute:
   what they observed is real; they only keep the scheme from counting as
   fully measured.
 
@@ -32,14 +32,14 @@ defmodule Tuist.Tests.Coverage.Commits do
   alias Tuist.GitHistory
   alias Tuist.Projects.Project
   alias Tuist.Repo
-  alias Tuist.TestImpactAnalysis.Snapshots
+  alias Tuist.TestImpactAnalysis.Fold
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Deltas
   alias Tuist.Tests.Coverage.ExcludedPaths
   alias Tuist.Tests.Coverage.GapReasons
   alias Tuist.Tests.Coverage.Instrumentation
   alias Tuist.Tests.Coverage.Reported
-  alias Tuist.Tests.Coverage.TargetSources
+  alias Tuist.Tests.Coverage.RunInputs
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.CoverageCommit
   alias Tuist.Tests.Test
@@ -47,11 +47,7 @@ defmodule Tuist.Tests.Coverage.Commits do
 
   @doc """
   Schedules the commit's totals to be republished after a run reported
-  coverage for it. Nothing is scheduled for a run without a commit. A run
-  from a dirty checkout schedules a fold too: it never counts, but a commit
-  only dirty runs measured is published as a lower bound, and a scheme only
-  dirty CI runs measured leaves the commit's figure one, whichever of the
-  commit's runs lands last.
+  coverage for it. Nothing is scheduled for a run without a commit.
   """
   def enqueue_recompute(%Test{git_commit_sha: sha} = test) do
     if is_binary(sha) and sha != "",
@@ -72,10 +68,8 @@ defmodule Tuist.Tests.Coverage.Commits do
   Whether the commit's figure is incomplete, a lower bound (`reported_kind`
   `partial`, `gap_reasons` saying why): the coverage of some skipped tests
   could not be determined, a scheme's runs executed only the tests their
-  caller selected, or a scheme's coverage only came from CI runs on a dirty
-  checkout (every scheme's, for a commit only dirty runs, local or CI, measured, whose
-  figure has no measured line). The fold decides it, so the actual coverage
-  may be higher. A figure whose
+  caller selected. The fold decides it, so the actual coverage may be
+  higher. A figure whose
   skipped tests were all carried forward is complete, as is one nothing
   skipped in.
   """
@@ -109,16 +103,32 @@ defmodule Tuist.Tests.Coverage.Commits do
 
   @publish_attempts 3
   @pending_completions "coverage_commit_completions"
+  @signal_wait_ms 15_000
 
   @doc """
   Republishes the commit's totals from its runs' retained reports and
   returns the row published, or nil when no run measured the commit.
   `complete:` and `completeness:` set the completion state; without them the
-  state already published is kept.
+  state already published is kept. `incomplete: true` is for a fold that
+  went ahead without some of its runs' data (`Tuist.Tests.Coverage.RunInputs`):
+  its figure is published as a lower bound (`run_data_unavailable`), and
+  nothing is derived from the runs' tests: no test maps, which a later fold
+  over all of it writes and no fold rewrites.
+
+  `gated_at:` is when the caller's gate saw every input of the commit's runs
+  on every replica (`Tuist.Tests.Coverage.RunInputs.status/2`). A run whose
+  report was declared after it may be among the runs the fold read without
+  its other rows having replicated, so the fold then publishes nothing and
+  returns `:wait`, for the caller to gate again.
   """
   def recompute(%Project{} = project, sha, opts \\ []) do
-    {row, runs, carried_targets} = fold_and_publish(project, sha, opts, @publish_attempts)
+    case fold_and_publish(project, sha, opts, @publish_attempts) do
+      :wait -> :wait
+      {row, runs} -> derive(project, sha, row, runs, opts)
+    end
+  end
 
+  defp derive(project, sha, row, runs, opts) do
     # Outside the commit's lock: advancing a ref takes the repository's.
     if row do
       advance_refs(project, sha, runs)
@@ -129,14 +139,12 @@ defmodule Tuist.Tests.Coverage.Commits do
       # than that one or finding the branch already holds it, moves nothing.
       if row.git_repository_id > 0, do: GitHistory.sync_coverage_places(row.git_repository_id, [sha])
 
-      # The targets the commit's runs executed whole become carry sources for
-      # the commits that skip them.
-      TargetSources.record(project.id, runs)
-
-      # The test maps coverage-based test selection and coverage carry
-      # will read, for every project with coverage, copying into a selective
-      # run's checkpoint the targets the fold carried by hash.
-      Snapshots.record(project, runs, carried_targets)
+      # The evidence coverage-based test selection and coverage carry read
+      # is recorded, for every project with coverage, but not from a fold
+      # that read part of a run, nor from the completion signal's
+      # (`record_evidence: false`).
+      if not Keyword.get(opts, :incomplete, false) and Keyword.get(opts, :record_evidence, true),
+        do: Fold.record(project, runs)
 
       summary = summary(project.id, sha)
       if Deltas.complete?(summary), do: Deltas.enqueue(project.id, sha)
@@ -153,39 +161,30 @@ defmodule Tuist.Tests.Coverage.Commits do
   # commit at once (the completion signal and a run's scheduled fold, on any
   # node) would each write what they read, and the later one wins: the
   # signal's `complete` was lost exactly that way. The fold runs outside any
-  # transaction, and its write, under the commit's lock, goes through only
-  # when the row is still the version it read; otherwise it folds again over
-  # what the other one wrote. Past the last attempt it folds under the lock,
-  # so it always ends up reading what the previous write left.
-  defp fold_and_publish(project, sha, opts, attempts) when attempts > 1 do
+  # transaction, and its write is conditional: it goes through only while
+  # the row is still the version the fold read (or still absent), checked
+  # by the write itself, so no lock is taken; otherwise it folds again over
+  # what the other one wrote. A fold that loses every attempt publishes
+  # nothing and returns `:wait`: its caller comes back later (`CommitWorker`
+  # snoozes, the completion signal keeps the signal for the next fold).
+  defp fold_and_publish(project, sha, opts, attempts) when attempts > 0 do
     previous = summary(project.id, sha)
-    {row, runs, carried_targets} = fold(project, sha, previous, opts)
 
-    case publish_unless_changed(project, sha, previous && previous.version, row, opts) do
-      :changed -> fold_and_publish(project, sha, opts, attempts - 1)
-      published -> {published, runs, carried_targets}
+    with {row, runs} <- gated_fold(project, sha, previous, opts) do
+      case publish_unless_changed(project, sha, previous && previous.version, row, opts) do
+        :changed -> fold_and_publish(project, sha, opts, attempts - 1)
+        published -> {published, runs}
+      end
     end
   end
 
-  defp fold_and_publish(project, sha, opts, _attempts) do
-    with_commit_lock(
-      project,
-      sha,
-      fn ->
-        {row, runs, carried_targets} = fold(project, sha, summary(project.id, sha), opts)
-        {write(project, sha, row, opts), runs, carried_targets}
-      end,
-      timeout: to_timeout(minute: 5)
-    )
-  end
+  defp fold_and_publish(_project, _sha, _opts, _attempts), do: :wait
 
   defp publish_unless_changed(project, sha, version, row, opts) do
-    if is_nil(row) and not Keyword.get(opts, :complete, false) do
-      nil
-    else
-      with_commit_lock(project, sha, fn ->
-        if published_version(project.id, sha) == version, do: write(project, sha, row, opts), else: :changed
-      end)
+    cond do
+      is_nil(row) and not Keyword.get(opts, :complete, false) -> nil
+      is_nil(row) -> write(project, sha, nil, opts)
+      true -> publish(row, version)
     end
   end
 
@@ -204,29 +203,8 @@ defmodule Tuist.Tests.Coverage.Commits do
     nil
   end
 
-  defp write(_project, _sha, row, _opts), do: publish(row)
-
   defp pending_completion(project_id, sha),
     do: from(c in @pending_completions, where: c.project_id == ^project_id and c.git_commit_sha == ^sha)
-
-  defp with_commit_lock(project, sha, fun, opts \\ []) do
-    {:ok, result} =
-      Repo.transaction(
-        fn ->
-          Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["coverage_commit:#{project.id}:#{sha}"])
-          fun.()
-        end,
-        opts
-      )
-
-    result
-  end
-
-  defp published_version(project_id, sha) do
-    Repo.one(
-      from(c in CoverageCommit, where: c.project_id == ^project_id and c.git_commit_sha == ^sha, select: c.version)
-    )
-  end
 
   # The refs the commit's runs reported move to it: a pull request's under
   # `pull/<number>`, a push's under its branch, each forking from the default
@@ -242,7 +220,12 @@ defmodule Tuist.Tests.Coverage.Commits do
     |> Enum.each(fn {{repository_id, ref}, ran_at} ->
       parent = if ref == project.default_branch, do: nil, else: project.default_branch
       observed_at = Enum.max(ran_at, NaiveDateTime)
-      GitHistory.advance_ref(repository_id, ref, parent, sha, only_forward: true, observed_at: observed_at)
+
+      GitHistory.advance_ref(repository_id, ref, parent, sha,
+        only_forward: true,
+        observed_at: observed_at,
+        root: ref == project.default_branch
+      )
     end)
   end
 
@@ -252,27 +235,17 @@ defmodule Tuist.Tests.Coverage.Commits do
   defp ref_name(%{git_branch: branch}) when branch not in [nil, ""], do: branch
   defp ref_name(_run), do: nil
 
-  # The figure of a commit no counted run measured: nothing, a lower bound.
-  @nothing_reported %{
-    covered_lines: 0,
-    executable_lines: 0,
-    kind: "partial",
-    skipped_tests_count: 0,
-    carried_tests_count: 0,
-    gap_files_count: 0,
-    gap_reasons: 0,
-    carried_from: []
-  }
-
   # The row the commit's runs make, unwritten, or nil when there is none,
-  # with the runs that count and the targets their reported coverage carried
-  # by hash.
+  # with the runs that count. The row holds the reported coverage's carry
+  # plan under `:carry`, which `publish/1` stores beside it.
   defp fold(project, sha, previous, opts) do
     runs = runs(project.id, sha)
-    dirty = dirty_runs(project.id, sha)
-    dirty_ci = Enum.filter(dirty, & &1.is_ci)
-    {reported, carried_targets} = project |> Reported.compute(sha, runs: runs) |> split_carried_targets()
+    computed = Reported.compute(project, sha, runs: runs)
+    {row, runs} = fold(project, sha, previous, {runs, without_files(computed)}, opts)
+    {row && Map.put(row, :carry, computed && computed.carry), runs}
+  end
 
+  defp fold(project, sha, previous, {runs, reported}, opts) do
     cond do
       # Every scheme was skipped whole, so no run measured the commit, but
       # its coverage is still known: all of it carried forward. The row is
@@ -284,35 +257,39 @@ defmodule Tuist.Tests.Coverage.Commits do
         clean = clean_runs(project.id, sha)
         source = clean_source(project.id, sha, previous)
 
-        {project |> carried_row(sha, previous, reported, clean, source, opts) |> lower_bound(project.id, sha, dirty_ci),
-         clean, []}
-
-      # Only runs from a dirty checkout, local or CI, gathered coverage. None
-      # of them counts, so the commit is what a scheme only they measured
-      # makes it (`lower_bound/4`), for every scheme: a lower bound, here of
-      # nothing, labelled with where those runs ran. Their runs are not the commit's,
-      # so they move no ref and are no carry source.
-      runs == [] and dirty != [] ->
-        {dirty_only_row(project, sha, previous, dirty, opts), [], []}
+        {project |> carried_row(sha, previous, reported, clean, source, opts) |> lower_bound(), clean}
 
       runs == [] ->
-        {nil, [], []}
+        {nil, []}
 
       true ->
-        {project |> measured_row(sha, runs, previous, reported, opts) |> lower_bound(project.id, sha, dirty_ci), runs,
-         carried_targets}
+        {project |> measured_row(sha, runs, previous, reported, opts) |> lower_bound(), runs}
     end
   end
 
-  # The figure without its files and carry plan, and the targets it carried
-  # by hash, with the skipped targets that hold no tests (`empty: true`).
-  defp split_carried_targets(nil), do: {nil, []}
-
-  defp split_carried_targets(reported) do
-    carried = (reported.carry && reported.carry.targets) || []
-    empty = reported |> Map.get(:empty_targets, []) |> Enum.map(&Map.put(&1, :empty, true))
-    {Map.drop(reported, [:files, :carry, :empty_targets]), carried ++ empty}
+  # The fold, unless a run's report was declared after the caller's gate: the
+  # run may be among those it read, with rows the gate never counted. A
+  # report declares its rows before it publishes the coverage the fold finds
+  # it by, so any run the fold read is declared by now.
+  defp gated_fold(project, sha, previous, opts) do
+    folded = project |> fold(sha, previous, opts) |> unavailable(opts)
+    gated_at = Keyword.get(opts, :gated_at)
+    if gated_at && RunInputs.declared_since?(project.id, sha, gated_at), do: :wait, else: folded
   end
+
+  # A figure folded without some of its runs' data is a lower bound.
+  defp unavailable({row, runs}, opts) do
+    if row && Keyword.get(opts, :incomplete, false) do
+      reasons = GapReasons.decode(row.gap_reasons) ++ [:run_data_unavailable]
+      {%{row | reported_kind: "partial", gap_reasons: GapReasons.encode(reasons)}, runs}
+    else
+      {row, runs}
+    end
+  end
+
+  # The figure without its files and carry plan.
+  defp without_files(nil), do: nil
+  defp without_files(reported), do: Map.drop(reported, [:files, :carry])
 
   # Where a carried commit's clean runs name its repository and build system.
   defp clean_source(project_id, sha, previous) do
@@ -323,85 +300,15 @@ defmodule Tuist.Tests.Coverage.Commits do
     }
   end
 
-  # A commit only runs from a dirty checkout measured: a lower bound of
-  # nothing, named and placed by those runs.
-  defp dirty_only_row(project, sha, previous, dirty, opts) do
-    reported = %{@nothing_reported | gap_reasons: GapReasons.encode([:dirty_run_excluded])}
-    newest = List.last(dirty)
-
-    source = %{
-      repository_id: dirty |> Enum.map(& &1.git_repository_id) |> Enum.max(),
-      build_system: newest.build_system,
-      ran_at: utc(newest.ran_at)
-    }
-
-    carried_row(project, sha, previous, reported, dirty, source, opts)
-  end
-
   # Besides the gaps `Reported` finds, the figure is a lower bound when a
-  # scheme's runs all left tests out and nothing names what Tuist skipped, or
-  # when a scheme's coverage only came from CI runs on a dirty checkout: the
-  # pipeline set out to measure it, and no clean run of it did, not even one
-  # skipped whole. A local dirty run never does this, so a developer trying a
-  # new scheme can't turn a commit incomplete. Settled on the built row, so the unmeasured files are
-  # still read the way the coverage was reached.
-  defp lower_bound(row, project_id, sha, dirty) do
-    row =
-      if row.reported_kind == "measured" and row.partial_schemes != [],
-        do: %{row | reported_kind: "partial"},
-        else: row
-
-    if dirty_only_scheme?(project_id, sha, dirty) do
-      reasons = GapReasons.decode(row.gap_reasons) ++ [:dirty_run_excluded]
-      %{row | reported_kind: "partial", gap_reasons: GapReasons.encode(reasons)}
-    else
-      row
-    end
-  end
-
-  defp dirty_only_scheme?(_project_id, _sha, []), do: false
-
-  defp dirty_only_scheme?(project_id, sha, dirty) do
-    clean = project_id |> clean_runs(sha) |> MapSet.new(& &1.scheme)
-    Enum.any?(dirty, &(not MapSet.member?(clean, &1.scheme)))
-  end
-
-  # The commit's runs from a dirty checkout that gathered coverage, oldest
-  # first, with where they ran. Read from `test_runs` itself rather than
-  # `Test.query/0`: grouping by run already takes each run's latest row, and
-  # the view's `FINAL` reads every part's whole range of the project, since
-  # UUIDs don't sort by time, where the SHA's bloom index reads a few
-  # granules. The view's other half, immutable reports, gathers no coverage.
-  defp dirty_runs(project_id, sha) do
-    covered = from(c in subquery(Coverage.run_totals_query(project_id, shas: [sha])), select: c.test_run_id)
-
-    ClickHouseRepo.all(
-      from(t in Test,
-        where: t.project_id == ^project_id and t.git_commit_sha == ^sha and t.id in subquery(covered),
-        group_by: t.id,
-        having:
-          fragment("argMax(?, ?)", t.git_dirty, t.inserted_at) == true and
-            fragment("argMax(?, ?)", t.submission_auth, t.inserted_at) != "network_trusted",
-        order_by: [asc: min(t.ran_at)],
-        select: %{
-          scheme: fragment("argMax(?, ?)", t.scheme, t.inserted_at),
-          git_branch: fragment("any(?)", t.git_branch),
-          is_pull_request: fragment("argMax(?, ?)", t.is_pull_request, t.inserted_at),
-          pull_request_number: fragment("argMax(?, ?)", t.pull_request_number, t.inserted_at),
-          base_branch: fragment("argMax(?, ?)", t.base_branch, t.inserted_at),
-          is_ci: fragment("argMax(?, ?)", t.is_ci, t.inserted_at),
-          git_repository_id: fragment("argMax(?, ?)", t.git_repository_id, t.inserted_at),
-          build_system: fragment("argMax(?, ?)", t.build_system, t.inserted_at),
-          ran_at: min(t.ran_at)
-        }
-      ),
-      settings: [select_sequential_consistency: 1]
-    )
-  end
+  # scheme's runs all left tests out and nothing names what Tuist skipped.
+  # Settled on the built row, so the unmeasured files are still read the way
+  # the coverage was reached.
+  defp lower_bound(%{reported_kind: "measured", partial_schemes: [_ | _]} = row), do: %{row | reported_kind: "partial"}
+  defp lower_bound(row), do: row
 
   # `clean` labels the row and `source` names its repository, build system
-  # and when it ran: the clean runs', or, for a commit only dirty runs
-  # measured, its dirty runs', so that row is placed on its ref like any other.
+  # and when it ran, so that row is placed on its ref like any other.
   defp carried_row(project, sha, previous, reported, clean, source, opts) do
     %{repository_id: repository_id, build_system: build_system, ran_at: ran_at} = source
 
@@ -481,19 +388,33 @@ defmodule Tuist.Tests.Coverage.Commits do
     |> Map.merge(place(repository_id, sha, utc(newest.ran_at)))
   end
 
+  @doc """
+  The `having` condition a run of `test_runs`, grouped by id, meets when it
+  belongs to its commit's coverage whether or not it measured anything: not
+  a network-trusted submission, and set up to collect
+  coverage, or not saying. A run not set up to collect it, such as another
+  pipeline's test job on the same commit, says nothing about what the
+  coverage skipped. `Reported` reads a scheme skipped whole by it;
+  `run_cursor_page/3` lists a run that measured nothing only when it also
+  said it was set up to collect coverage.
+  """
+  def clean_run_condition do
+    dynamic(
+      [t],
+      fragment("argMax(?, ?)", t.submission_auth, t.inserted_at) != "network_trusted" and
+        fragment("ifNull(argMax(?, ?), true)", t.coverage_enabled, t.inserted_at)
+    )
+  end
+
   # A commit's runs from a clean checkout, measured or not, oldest first, with
   # what they reported about where the commit is: what labels a commit whose
-  # every scheme was skipped whole and moves its refs. Runs not set up to
-  # collect coverage are left out, as `Reported` leaves them out.
+  # every scheme was skipped whole and moves its refs.
   defp clean_runs(project_id, sha) do
     ClickHouseRepo.all(
       from(t in Test.query(),
         where: t.project_id == ^project_id and t.git_commit_sha == ^sha,
         group_by: t.id,
-        having:
-          fragment("argMax(?, ?)", t.git_dirty, t.inserted_at) == false and
-            fragment("argMax(?, ?)", t.submission_auth, t.inserted_at) != "network_trusted" and
-            fragment("ifNull(argMax(?, ?), true)", t.coverage_enabled, t.inserted_at),
+        having: ^clean_run_condition(),
         order_by: [asc: min(t.ran_at)],
         select: %{
           test_run_id: t.id,
@@ -560,23 +481,71 @@ defmodule Tuist.Tests.Coverage.Commits do
   defp utc(%NaiveDateTime{} = at), do: DateTime.from_naive!(at, "Etc/UTC")
   defp utc(%DateTime{} = at), do: at
 
-  # Under the commit's lock, so a signal kept for it is applied exactly once.
-  defp publish(row) do
+  # Writes the row only while the published one is still `expected` (the
+  # version the fold read, nil when there was none), returning `:changed`
+  # otherwise. The check and the write share one short transaction: a first
+  # publish inserts or finds the row taken, a later one holds the row's own
+  # lock (`FOR UPDATE`) only between reading its version and replacing it, a
+  # few milliseconds, never over a fold. The pending signal it applies is
+  # deleted in the same transaction, so it is applied exactly once. An exact
+  # figure's carry plan is stored under the version it publishes, which a
+  # file's page reads instead of folding the commit again
+  # (`Reported.file/4`), once the row committed: a page that finds no plan
+  # for the version computes the file instead.
+  defp publish(row, expected) do
+    {carry, row} = Map.pop(row, :carry)
     now = DateTime.truncate(DateTime.utc_now(), :second)
     row = Map.merge(row, %{inserted_at: now, updated_at: now})
 
-    row =
-      case Repo.delete_all(pending_completion(row.project_id, row.git_commit_sha)) do
-        {0, _} -> row
-        _ -> %{row | complete: true, completeness: "signal"}
-      end
+    transaction =
+      Repo.transaction(fn ->
+        row =
+          case Repo.delete_all(pending_completion(row.project_id, row.git_commit_sha)) do
+            {0, _} -> row
+            _ -> %{row | complete: true, completeness: "signal"}
+          end
 
-    Repo.insert_all(CoverageCommit, [row],
-      on_conflict: {:replace_all_except, [:project_id, :git_commit_sha, :inserted_at]},
-      conflict_target: [:project_id, :git_commit_sha]
-    )
+        if publish_row(row, expected) == 1, do: row, else: Repo.rollback(:changed)
+      end)
 
-    summary(row.project_id, row.git_commit_sha)
+    case transaction do
+      {:ok, written} ->
+        if carry && written.reported_kind == "reported",
+          do: Reported.store_carry(written.project_id, written.git_commit_sha, written.version, carry)
+
+        summary(written.project_id, written.git_commit_sha)
+
+      {:error, :changed} ->
+        :changed
+    end
+  end
+
+  defp publish_row(row, nil) do
+    {count, _} = Repo.insert_all(CoverageCommit, [row], on_conflict: :nothing)
+    count
+  end
+
+  defp publish_row(row, expected) do
+    current =
+      Repo.one(
+        from(c in CoverageCommit,
+          where: c.project_id == ^row.project_id and c.git_commit_sha == ^row.git_commit_sha,
+          lock: "FOR UPDATE",
+          select: c.version
+        )
+      )
+
+    if current == expected do
+      {count, _} =
+        Repo.insert_all(CoverageCommit, [row],
+          on_conflict: {:replace_all_except, [:project_id, :git_commit_sha, :inserted_at]},
+          conflict_target: [:project_id, :git_commit_sha]
+        )
+
+      count
+    else
+      0
+    end
   end
 
   defp base_row(project, sha, nil, reported, opts),
@@ -608,9 +577,36 @@ defmodule Tuist.Tests.Coverage.Commits do
   totals as complete. Returns the row, or nil when no run measured the
   commit yet: the signal is then kept and the commit's first fold publishes
   it complete.
+
+  The signal usually follows the last runs by seconds, so it waits briefly
+  for what their fold reads to reach every replica
+  (`Tuist.Tests.Coverage.RunInputs`). Past that it keeps the signal for the
+  fold it schedules, and returns nil too. `wait_ms:` sets how long it waits.
+
+  It records no test evidence: every run's report schedules a fold of the
+  commit (`CommitWorker`) that records it, and recording a large suite's
+  runs takes minutes, which the CI job waiting on the signal must not.
   """
-  def signal_complete(%Project{} = project, sha) do
-    recompute(project, sha, complete: true, completeness: "signal")
+  def signal_complete(%Project{} = project, sha, opts \\ []) do
+    gated_at = RunInputs.gated_at()
+
+    with status when status != :wait <- RunInputs.await(project.id, sha, Keyword.get(opts, :wait_ms, @signal_wait_ms)),
+         opts = [
+           complete: true,
+           completeness: "signal",
+           incomplete: status != :ready,
+           gated_at: gated_at,
+           record_evidence: false
+         ],
+         summary when summary != :wait <- recompute(project, sha, opts) do
+      with {:incomplete, missing} <- status, do: CommitWorker.enqueue_follow_up(project.id, sha, missing)
+      summary
+    else
+      :wait ->
+        write(project, sha, nil, complete: true)
+        CommitWorker.enqueue(project.id, sha)
+        nil
+    end
   end
 
   @doc "The published totals of a commit, with the measured set, or nil."
@@ -676,16 +672,21 @@ defmodule Tuist.Tests.Coverage.Commits do
   with a comparable figure, and the `partial` ones with no measured line,
   whose figure is a lower bound of nothing: their runs' product code all came
   from the binary cache without counters (`uninstrumented_code`), and the
-  gap, not a missing run, is what the list has to say. Trends, baselines,
-  changes and a branch's head figure need a percentage to compare and keep to
-  `comparable/1`.
+  gap, not a missing run, is what the list has to say. Any other commit with
+  no measured line, such as one whose runs selective testing skipped whole
+  and whose skipped tests couldn't all be carried, has no target or file to
+  list, so it is left out, and a branch's head is its newest commit that
+  has some. Trends, baselines and changes need a percentage to compare and
+  keep to `comparable/1`.
   """
   def listed(query) do
+    uninstrumented = GapReasons.encode([:uninstrumented_code])
+
     where(
       query,
       [c],
       c.executable_lines > 0 or (c.reported_kind == "reported" and c.reported_executable_lines > 0) or
-        c.reported_kind == "partial"
+        (c.reported_kind == "partial" and fragment("(? & ?) != 0", c.gap_reasons, ^uninstrumented))
     )
   end
 
@@ -898,8 +899,9 @@ defmodule Tuist.Tests.Coverage.Commits do
   @doc """
   The runs that measured the commit and count towards it: one row per run
   with its scheme, whether it was partial, its repository, and the impact
-  run that selected its tests, if any. Runs from a dirty checkout are left
-  out.
+  run that selected its tests, if any, and `git_dirty`: whether its checkout
+  had uncommitted changes, which counts like any other run (its blobs are the
+  ones it reported).
   """
   def runs(project_id, sha) when is_binary(sha), do: runs(project_id, [sha])
 
@@ -951,9 +953,9 @@ defmodule Tuist.Tests.Coverage.Commits do
       from(c in subquery(totals),
         join: t in subquery(runs),
         on: t.id == c.test_run_id,
-        where: t.git_dirty == false,
         select: %{
           test_run_id: c.test_run_id,
+          git_dirty: t.git_dirty,
           # The run's, not the published totals': a client that processed the bundle itself
           # publishes its coverage with the run's creation, before the processor has read the
           # scheme off the bundle, and the recompute that follows the processing reads it here.
@@ -985,15 +987,20 @@ defmodule Tuist.Tests.Coverage.Commits do
   @newest_run_first [desc: :ran_at, desc: :id]
 
   @doc """
-  One page of the runs with coverage of a subject, newest first: a commit's
+  One page of the runs behind a subject's coverage, newest first: a commit's
   (`{:commit, sha}`), or those that named a branch (`{:branch, name}`) or a
   pull request (`{:pull_request, number}`), run between `since` and `until`.
-  Runs from a dirty checkout are left out, as `runs/2` does, unless
-  `dirty: true` lists them too, with `git_dirty` set, to show why a scheme
-  is missing from a figure.
+  These are the runs that gathered coverage and the unmeasured ones
+  (`partial: true` with no lines): a run of the commit's coverage
+  (`clean_run_condition/0`) that gathered none because selective testing
+  skipped every test, which it says by reporting `coverage_enabled` true; a
+  run with coverage off, or that didn't say, is left out. Each run carries
+  `git_dirty`, whether its checkout had uncommitted changes, which the
+  Test Runs tab labels; it counts like any other run.
 
   `search` keeps the schemes containing it, ignoring case; `scheme` as
-  `{:== | :!=, name}` and `partial` as a boolean narrow them further. Pages
+  `{:== | :!=, name}` and `kind` as `{:== | :!=, :full | :partial}` narrow
+  them further, an unmeasured run being partial. Pages
   are read from a cursor (`after`, `before`) of `page_size` runs (20 by
   default) along the order `test_runs` is stored in, so a page costs the same
   however long the period.
@@ -1044,46 +1051,89 @@ defmodule Tuist.Tests.Coverage.Commits do
     )
   end
 
-  # One row per run, however many times it was written; the period and the
-  # subject narrow the rows before they are grouped, along the table's order.
-  defp run_page_query(project_id, scope, opts) do
-    from(t in Test.query(),
-      where: t.project_id == ^project_id and t.id in subquery(covered_runs_query(project_id, scope, opts)),
-      group_by: t.id,
-      select: %{id: t.id, ran_at: min(t.ran_at), git_dirty: fragment("argMax(?, ?)", t.git_dirty, t.inserted_at)}
+  @doc """
+  The schemes of the runs `run_cursor_page/3` lists for the subject with the
+  same `since` and `until`, whatever the search and filters, sorted:
+  what its Scheme filter offers, the schemes of runs skipped whole included.
+  """
+  def run_schemes(project_id, scope, opts \\ []) do
+    query = run_page_query(project_id, scope, Keyword.drop(opts, [:search, :scheme, :kind]))
+
+    ClickHouseRepo.all(
+      from(r in subquery(query), where: r.scheme != "", distinct: true, select: r.scheme, order_by: r.scheme),
+      settings: [select_sequential_consistency: 1]
     )
-    |> run_dirty(Keyword.get(opts, :dirty, false))
-    |> run_scope(scope)
-    |> run_period(opts)
-    |> run_scheme(Keyword.get(opts, :search, ""), Keyword.get(opts, :scheme))
   end
 
-  # The runs whose coverage counts: the ones that gathered coverage
-  # (`Coverage.gathered_runs_query/1`, the rule `runs/2` reads them by),
-  # published no earlier than the period starts, since a run's coverage
-  # lands after it.
-  defp covered_runs_query(project_id, scope, opts) do
+  # One row per run, however many times it was written; the period and the
+  # subject narrow the rows before they are grouped, along the table's order.
+  # A run is listed when it gathered coverage or, measured or not, when it
+  # belongs to its commit's coverage (`clean_run_condition/0`) and said it
+  # collected coverage: a run selective testing skipped whole has no coverage
+  # row at all, and only its `coverage_enabled` tells it from a run with
+  # coverage off. That condition reads the grouped run, so it is selected
+  # and filtered on above the grouping, where the set the run is in can be
+  # read too.
+  defp run_page_query(project_id, scope, opts) do
+    gathered = gathered_run_ids(project_id, scope, opts)
+
+    runs =
+      from(t in Test.query(),
+        where: t.project_id == ^project_id,
+        group_by: t.id,
+        select: %{
+          id: t.id,
+          ran_at: min(t.ran_at),
+          git_dirty: fragment("argMax(?, ?)", t.git_dirty, t.inserted_at),
+          scheme: fragment("argMax(?, ?)", t.scheme, t.inserted_at),
+          build_system: fragment("any(?)", t.build_system),
+          git_commit_sha: fragment("any(?)", t.git_commit_sha)
+        }
+      )
+      |> select_merge(^%{collecting: collecting_run_condition()})
+      |> run_kind(gathered, Keyword.get(opts, :kind))
+      |> run_scope(scope)
+      |> run_period(opts)
+      |> run_scheme(Keyword.get(opts, :search, ""), Keyword.get(opts, :scheme))
+
+    from(r in subquery(runs), where: r.collecting or r.id in subquery(gathered))
+  end
+
+  # The runs that gathered coverage (`Coverage.gathered_runs_query/1`, the
+  # rule `runs/2` reads them by), published no earlier than the period
+  # starts, since a run's coverage lands after it.
+  defp gathered_run_ids(project_id, scope, opts) do
     query = project_id |> Coverage.gathered_runs_query() |> select([c], c.test_run_id)
 
-    query =
-      case {scope, Keyword.get(opts, :since)} do
-        {{:commit, sha}, _since} -> where(query, [c], c.git_commit_sha == ^sha)
-        {_scope, nil} -> query
-        {_scope, since} -> where(query, [c], c.inserted_at >= ^since)
-      end
-
-    case Keyword.get(opts, :partial) do
-      nil -> query
-      partial -> having(query, [c], fragment("argMax(?, ?)", c.partial, c.version) == ^partial)
+    case {scope, Keyword.get(opts, :since)} do
+      {{:commit, sha}, _since} -> where(query, [c], c.git_commit_sha == ^sha)
+      {_scope, nil} -> query
+      {_scope, since} -> where(query, [c], c.inserted_at >= ^since)
     end
+  end
+
+  defp collecting_run_condition do
+    dynamic(
+      [t],
+      ^clean_run_condition() and fragment("ifNull(argMax(?, ?), false)", t.coverage_enabled, t.inserted_at)
+    )
+  end
+
+  # A listed run is full when its totals say so and partial otherwise, an
+  # unmeasured run included, so both kinds read the one set of full runs.
+  defp run_kind(query, _gathered, nil), do: query
+
+  defp run_kind(query, gathered, {operator, kind}) do
+    full = having(gathered, [c], fragment("argMax(?, ?)", c.partial, c.version) == false)
+
+    if operator == :== == (kind == :full),
+      do: where(query, [t], t.id in subquery(full)),
+      else: where(query, [t], t.id not in subquery(full))
   end
 
   defp run_scope(query, {:commit, sha}), do: where(query, [t], t.git_commit_sha == ^sha)
   defp run_scope(query, {:branch, branch}), do: where(query, [t], t.git_branch == ^branch)
   defp run_scope(query, {:pull_request, number}), do: where(query, [t], t.pull_request_number == ^number)
-
-  defp run_dirty(query, true), do: query
-  defp run_dirty(query, false), do: having(query, [t], fragment("argMax(?, ?)", t.git_dirty, t.inserted_at) == false)
 
   defp run_period(query, opts) do
     query = if since = Keyword.get(opts, :since), do: where(query, [t], t.ran_at >= ^since), else: query
@@ -1130,7 +1180,8 @@ defmodule Tuist.Tests.Coverage.Commits do
   end
 
   # The page's runs with their totals, read by run id along the totals'
-  # order.
+  # order. A run without totals gathered no coverage: selective testing
+  # skipped every test, so it is unmeasured and partial.
   defp with_run_totals(_project_id, []), do: []
 
   defp with_run_totals(project_id, rows) do
@@ -1143,10 +1194,15 @@ defmodule Tuist.Tests.Coverage.Commits do
       |> ClickHouseRepo.all(settings: [select_sequential_consistency: 1])
       |> Map.new(&{&1.test_run_id, &1})
 
-    Enum.flat_map(rows, fn row ->
+    Enum.map(rows, fn row ->
       case Map.get(totals, row.id) do
-        nil -> []
-        total -> [Map.merge(total, %{ran_at: row.ran_at, git_dirty: row.git_dirty})]
+        nil ->
+          row
+          |> Map.take([:scheme, :build_system, :git_commit_sha, :ran_at, :git_dirty])
+          |> Map.merge(%{test_run_id: row.id, covered_lines: 0, executable_lines: 0, partial: true})
+
+        total ->
+          Map.merge(total, %{ran_at: row.ran_at, git_dirty: row.git_dirty})
       end
     end)
   end
@@ -1576,7 +1632,7 @@ defmodule Tuist.Tests.Coverage.Commits do
           project_id
           |> Coverage.report_files_for_runs(ids, lines: false)
           |> Coverage.without_excluded(excluded)
-          |> where([f], not f.is_test)
+          |> where([f], not f.is_test and f.executable_lines > 0)
           |> search_paths(search)
 
         [files, count] =

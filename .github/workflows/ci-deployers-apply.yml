@@ -1,0 +1,159 @@
+# Applies the CI deployer RBAC (infra/k8s/mgmt/ci-deployers*.yaml) to the
+# workload clusters, so changing what a workflow may do on a cluster takes a
+# reviewed commit on main plus a person approving the apply, not a person
+# running kubectl. See infra/k8s/ci-deployers.md.
+#
+# `plan` writes each cluster's `kubectl diff` to the run summary. `approve`
+# then waits in the `ci-deployers-<env>` environment: required reviewers, main
+# only, admins cannot bypass. Those settings are the control; nothing in this
+# repository is, since the commit being applied could change this file.
+# `apply` runs once every environment is approved. GitHub creates a missing
+# environment on first use with no protection rules, so every job is skipped
+# until the repository variable CI_DEPLOYERS_APPLY_ENABLED is `true`, which is
+# set only after the three environments exist with those rules.
+#
+# Credentials: plan and apply run in `server-k8s-<env>`, whose Cluster CR
+# trusts it, and sign in with the job's GitHub OIDC token, valid for minutes.
+# The workflow holds no stored credential. If the `ci-deployers-apply.yml`
+# binding is ever lost, reapply it by hand (break-glass).
+name: CI deployers apply
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - infra/k8s/mgmt/ci-deployers*.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan (${{ matrix.environment }})
+    if: vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    # GitHub-hosted on purpose: this job holds cluster-admin, and our runner
+    # fleet also runs customer jobs, whose host could ask for its OIDC token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [staging, canary, production]
+    # Changes nothing, but `kubectl diff` authorizes its dry-run writes like
+    # real ones, so this job holds the same cluster-admin as apply, as the
+    # other deploy workflows do: unreviewed, but only from main.
+    environment: server-k8s-${{ matrix.environment }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl jq yq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ matrix.environment }}
+      - name: Diff against the cluster
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+        run: |
+          set -euo pipefail
+          # One JSON object per line, with `kind: List` files flattened.
+          .github/scripts/ci-deployers-manifest.sh "$ENVIRONMENT" |
+            yq ea -o=json -I=0 '[.] | map(select(. != null)) | map((select(.kind == "List") | .items[]), select(.kind != "List")) | .[]' \
+            > "$RUNNER_TEMP/objects.jsonl"
+          # kubectl diff cannot dry-run an object in a namespace the same
+          # manifest creates, so those are listed as new instead of diffed.
+          existing="$(kubectl get namespaces -o json | jq -c '[.items[].metadata.name]')"
+          jq -c --argjson ns "$existing" 'select(.metadata.namespace == null or (.metadata.namespace | IN($ns[])))' \
+            "$RUNNER_TEMP/objects.jsonl" | jq -s '{apiVersion: "v1", kind: "List", items: .}' > "$RUNNER_TEMP/diffable.json"
+          jq -r --argjson ns "$existing" 'select(.metadata.namespace != null and (.metadata.namespace | IN($ns[]) | not))
+            | "+ \(.kind) \(.metadata.namespace)/\(.metadata.name)"' "$RUNNER_TEMP/objects.jsonl" > "$RUNNER_TEMP/new"
+          status=0
+          kubectl diff -f "$RUNNER_TEMP/diffable.json" > "$RUNNER_TEMP/diff" || status=$?
+          # kubectl diff exits 1 when there are differences, >1 on error.
+          [ "$status" -le 1 ] || exit "$status"
+          {
+            echo "### CI deployers: $ENVIRONMENT"
+            if [ -s "$RUNNER_TEMP/new" ]; then
+              echo "Created in namespaces this apply creates (not diffed):"
+              echo '```'; cat "$RUNNER_TEMP/new"; echo '```'
+            fi
+            if [ -s "$RUNNER_TEMP/diff" ]; then
+              echo '```diff'; cat "$RUNNER_TEMP/diff"; echo '```'
+            else
+              echo "No changes."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  approve:
+    name: Approve (${{ matrix.environment }})
+    needs: plan
+    if: vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        environment: [staging, canary, production]
+    # Holds no credential: the reviewers' approval is the whole job.
+    environment: ci-deployers-${{ matrix.environment }}
+    permissions: {}
+    steps:
+      - run: echo "Approved CI deployer RBAC for ${{ matrix.environment }}"
+
+  apply:
+    name: Apply (${{ matrix.environment }})
+    needs: [plan, approve]
+    if: vars.CI_DEPLOYERS_APPLY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    # GitHub-hosted on purpose: this job holds cluster-admin, and our runner
+    # fleet also runs customer jobs, whose host could ask for its OIDC token.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        environment: [staging, canary, production]
+    environment: server-k8s-${{ matrix.environment }}
+    concurrency:
+      group: ci-deployers-apply-${{ matrix.environment }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      KUBECONFIG: ${{ github.workspace }}/.kube/config
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ matrix.environment }}
+      - name: Apply
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+        run: |
+          set -euo pipefail
+          # A run approved late must not roll back RBAC a newer commit changed.
+          git fetch --quiet --depth=1 origin main
+          if ! git diff --quiet FETCH_HEAD -- 'infra/k8s/mgmt/ci-deployers*.yaml'; then
+            echo "::error::main changed the CI deployer RBAC after this commit; approve the newer run instead."
+            exit 1
+          fi
+          .github/scripts/ci-deployers-manifest.sh "$ENVIRONMENT" | kubectl apply -f -

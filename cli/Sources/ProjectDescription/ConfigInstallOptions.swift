@@ -40,12 +40,14 @@ extension Config {
 
             /// Hides CI inputs that would otherwise invalidate reusable dependency manifests.
             ///
-            /// On GitHub Actions, excludes `GITHUB_*`, `ACTIONS_*`, `RUNNER_*`, `SSH_AUTH_SOCK` and
+            /// On GitHub Actions, excludes `GITHUB_*`, `ACTIONS_*`, `RUNNER_*` and
             /// `MISE_GITHUB_TOKEN`, retaining `GITHUB_ACTIONS`, `RUNNER_OS` and `RUNNER_ARCH`. Other
             /// providers use selected volatile execution identifiers. Shell bookkeeping (`SHLVL`, `_`, `PWD`,
-            /// `OLDPWD`), terminal and agent session identifiers, Tuist runner/cache settings, and the
+            /// `OLDPWD`), the SSH agent socket (`SSH_AUTH_SOCK`, a new path at each macOS login),
+            /// terminal and agent session identifiers, Tuist runner/cache settings, and the
             /// values a Tuist sandbox sets for each command (`TUIST_COMMAND_ID`, `TUIST_OIDC_TOKEN`,
-            /// `STRUO_PROGRESS`, `ONCE_PROGRESS`) are excluded everywhere.
+            /// `STRUO_PROGRESS`, `ONCE_PROGRESS`), and test-sharding identifiers (`TUIST_SHARD_*`) are
+            /// excluded everywhere.
             /// Toolchain settings and application-defined inputs remain visible and fingerprinted.
             ///
             /// Known GitHub/SSH credentials and `TUIST_OIDC_TOKEN` remain available to native dependency resolution, which

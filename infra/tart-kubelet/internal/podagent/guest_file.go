@@ -119,6 +119,28 @@ func readGuestFile(statusDir, name string, maxBytes int64) ([]byte, bool) {
 	return b, true
 }
 
+// xcodeSelectionFile is where the guest's `select-xcode.sh select` reports
+// whether it switched to the Xcode the claim asked for
+// (infra/runner-image/select-xcode.sh). A guest that never took a job, or an
+// image older than the report, leaves no file.
+const xcodeSelectionFile = "xcode-selection"
+
+// readXcodeSelection returns the guest's Xcode selection outcome: `selected`,
+// `missing` (the image has no such Xcode) or `failed` (`xcode-select -s`
+// refused). Anything else is guest-written noise and reads as absent, so the
+// metric it feeds keeps three label values.
+func readXcodeSelection(statusDir string) (string, bool) {
+	b, ok := readGuestFile(statusDir, xcodeSelectionFile, guestMarkerMaxBytes)
+	if !ok {
+		return "", false
+	}
+	switch result := strings.TrimSpace(string(b)); result {
+	case "selected", "missing", "failed":
+		return result, true
+	}
+	return "", false
+}
+
 // readRunnerExit reads the guest-reported exit code from the status share.
 // The bool is false when the guest reported nothing usable.
 //

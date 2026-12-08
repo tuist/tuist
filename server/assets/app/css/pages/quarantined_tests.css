@@ -23,9 +23,6 @@
   }
 
   & > [data-part="analytics"] {
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & [data-part="analytics-content"] {
@@ -92,9 +89,6 @@
 
   & > [data-part="quarantined-tests"] {
     overflow-x: hidden;
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & [data-part="empty-quarantined-tests-table-card-section"] {
@@ -108,12 +102,5 @@
 
   & .noora-pagination-group {
     margin-top: var(--noora-spacing-7);
-  }
-
-  /* Fix for Noora filter popover indicator size - the SVG is a direct child
-     instead of being wrapped in a div like the dropdown variant */
-  & .noora-filter > [data-part="popover"] [data-part="indicator"] > svg {
-    width: var(--noora-icon-size-medium);
-    height: var(--noora-icon-size-medium);
   }
 }

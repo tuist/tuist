@@ -33,6 +33,7 @@ defmodule Tuist.Oban.RuntimeConfig do
   @shared_crons [
     {"* * * * *", Tuist.RemoteExecution.MaintenanceWorker},
     {"@hourly", Tuist.Slack.Workers.ReportWorker},
+    {"15 * * * *", Tuist.Slack.Workers.TokenRotationWorker},
     {"*/10 * * * *", Tuist.Alerts.Workers.AlertWorker},
     {"@hourly", Tuist.Tests.Workers.ExpireStaleTestRunsWorker},
     {"@hourly", Tuist.OnceEvents.Workers.ExpireStaleRunsWorker},
@@ -44,8 +45,12 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"* * * * *", Tuist.Sandboxes.ClaudeCodeReconciler},
     {"0 5 * * *", Tuist.Sandboxes.Workers.RetentionWorker},
     {"@hourly", Tuist.Sandboxes.Workers.DiskSnapshotRetentionWorker},
+    {"*/10 * * * *", Tuist.Sandboxes.Workers.RefreshMacSnapshotsWorker},
+    {"*/10 * * * *", Tuist.Sandboxes.Workers.KeepRestoreImagesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ArchiveSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ExpireSandboxesWorker},
+    {"* * * * *", Tuist.Sandboxes.Workers.ReapSimulatorsWorker},
+    {"*/5 * * * *", Tuist.Sandboxes.Workers.PauseLongRunningSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ShrinkCarveOutsWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ReleaseRemovedNodesWorker},
     {"10 5 * * *", Tuist.Tests.Coverage.Workers.RetentionWorker},
@@ -58,6 +63,8 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"@hourly", PruneJobKeysWorker},
     {"@hourly", Tuist.Shards.Workers.PruneRecentShardPlansWorker},
     {"*/5 * * * *", Tuist.IdempotentRequests.Workers.PruneWorker},
+    {"* * * * *", Tuist.Snapshots.Workers.RecoverStalledBuildsWorker},
+    {"50 3 * * *", Tuist.Snapshots.Workers.EvictRackWorker},
     {"30 4 * * *", Tuist.Push.Workers.PruneWorker}
   ]
 
@@ -84,17 +91,22 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"* * * * *", Tuist.Runners.Workers.BuildkitePollWorker},
     {"* * * * *", Tuist.Runners.Workers.BitrisePollWorker},
     {"* * * * *", Tuist.Runners.Workers.GitLabPollWorker},
+    {"@hourly", Tuist.Runners.Workers.ExpireAPIJobWorker},
+    {"5 * * * *", Tuist.Runners.Workers.EndDueRunnerTrialsWorker},
     {"* * * * *", Tuist.Runners.Workers.StaleClaimsWorker},
+    {"* * * * *", Tuist.Runners.Workers.ImageRolloutsWorker},
     {"* * * * *", Tuist.Runners.Workers.OrphanedRunnersWorker},
     {"* * * * *", Tuist.Runners.Workers.PodReconciliationWorker},
     {"* * * * *", Tuist.Runners.Workers.OrphanedStampedPodsWorker},
     {"* * * * *", Tuist.Runners.Workers.UnstartedExecutionsWorker},
-    {"* * * * *", Tuist.Runners.Workers.SiteSpilloverWorker},
     {"*/5 * * * *", ConcurrencySizingWorker},
     {"30 * * * *", ConcurrencySizingWorker, args: %{"mode" => "daily"}},
+    {"*/5 * * * *", Tuist.Sandboxes.Workers.ConcurrencySizingWorker},
+    {"50 * * * *", Tuist.Sandboxes.Workers.ConcurrencySizingWorker, args: %{"mode" => "daily"}},
     {"* * * * *", Tuist.Runners.Workers.ExpireInteractiveSessionsWorker},
     {"*/5 * * * *", Tuist.Runners.Workers.WebhookRedeliveryWorker},
     {"*/5 * * * *", Tuist.Runners.Workers.StaleQueuedJobsWorker},
+    {"*/5 * * * *", Tuist.Runners.Workers.LostQueuedJobsWorker},
     {"* * * * *", Tuist.Runners.Workers.FlushJobTransitionEventsWorker},
     {"* * * * *", Tuist.Runners.Workers.ReplicateRunnerSessionsWorker}
   ]

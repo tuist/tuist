@@ -30,6 +30,16 @@ var archivedFiles = []string{"config.json", "nvram.bin", "overlay.asif"}
 // 31 minutes for an archive.
 const archiveTimeout = 30 * time.Minute
 
+// A restore is on a waiting session's path and a rack Mac has the memory and
+// the 10G link for it: on 2026-12-01 one fetched 248 MB/s from account
+// storage over 8 streams and 415 MB/s over 32 (256 MiB of segments), and
+// decoded 409 MB/s with one zstd goroutine and 643 MB/s with one per CPU.
+// Restores ran at 77 to 124 MB/s with sandboxd's defaults.
+func init() {
+	archive.DownloadStreams = 32
+	archive.DecoderConcurrency = 0
+}
+
 var (
 	ErrNotArchivable      = errors.New("sandbox is not archivable")
 	ErrArchiveInterrupted = errors.New("archive interrupted by a resume or delete")
@@ -153,6 +163,7 @@ func (t *TartRuntime) restore(ctx context.Context, r *Record) error {
 	if err := c.Set(ctx, r.VMName(), r.VCPUs, r.MemoryMB); err != nil {
 		return err
 	}
+	t.setDisplay(ctx, c, r)
 	if err := t.checkDisk(ctx, r); err != nil {
 		return err
 	}
@@ -177,6 +188,130 @@ func (t *TartRuntime) restore(ctx context.Context, r *Record) error {
 	return err
 }
 
+// archivePullTimeout bounds the background pull of an archived image
+// (PrepareRestore). A whole image on a base the host lacks is 60 to 170 GB;
+// on 2026-12-07 one ran past the create's 30 minutes on ber1 b15.
+const archivePullTimeout = 3 * time.Hour
+
+// archivePullHold is how long a pulled archived image stays cached for the
+// resume that asked for it, whatever its base (usedImages keeps an archive's
+// image only on a base the host holds for another).
+const archivePullHold = 6 * time.Hour
+
+// ErrArchivedImagePulling refuses a restore while this host pulls the image
+// its archive was made on. The server keeps the restore on this host, so it
+// starts no second pull, and asks the caller to resume again later.
+var ErrArchivedImagePulling = errors.New("macOS archived image downloading")
+
+// An archived image's background pull: running until done, then its error,
+// and when it finished.
+type archivePull struct {
+	done bool
+	err  error
+	at   time.Time
+}
+
+// PrepareRestore makes sure of the earlier image an archive of template made
+// on tag needs, outside the host gate (Manager.Create). A cached image (or one
+// the CI store seeds) restores now. Otherwise the pull runs in the background,
+// apart from any create, and this refuses with ErrArchivedImagePulling until
+// it is done: a pull of a whole image ran past the create's 30 minutes, and
+// every tart-kubelet restart cancelled one tied to a create (2026-12-07). A
+// failed pull answers its error to the next restore, and the one after that
+// pulls again. An archive this host cannot restore is left for cloneArchived
+// to refuse.
+func (t *TartRuntime) PrepareRestore(ctx context.Context, template, tag string) error {
+	current, ok := t.Templates.Image(template)
+	if !ok {
+		return nil
+	}
+	image, err := restoreImage(current, tag)
+	if err != nil || image == current {
+		return nil
+	}
+	t.archivePullsMu.Lock()
+	if pull := t.archivePulls[image]; pull != nil && (!pull.done || pull.err != nil) {
+		if pull.done {
+			delete(t.archivePulls, image)
+		}
+		t.archivePullsMu.Unlock()
+		if !pull.done {
+			return fmt.Errorf("%w: %s", ErrArchivedImagePulling, image)
+		}
+		return archivePullError(image, pull.err)
+	}
+	t.archivePullsMu.Unlock()
+
+	// Holding images keeps collectImages from deleting the image while it
+	// is checked, and the background pull holds it until the pull is done.
+	t.images.RLock()
+	cached, overlay, err := stageImage(ctx, t.Client, t.CIStore, image, current)
+	if err != nil || cached {
+		t.images.RUnlock()
+		return archivePullError(image, err)
+	}
+	t.archivePullsMu.Lock()
+	if t.archivePulls[image] != nil && !t.archivePulls[image].done {
+		t.archivePullsMu.Unlock()
+		t.images.RUnlock()
+		return fmt.Errorf("%w: %s", ErrArchivedImagePulling, image)
+	}
+	if t.archivePulls == nil {
+		t.archivePulls = map[string]*archivePull{}
+	}
+	pull := &archivePull{}
+	t.archivePulls[image] = pull
+	t.archivePullsMu.Unlock()
+
+	go func() {
+		defer t.images.RUnlock()
+		c := *t.Client
+		c.PullTimeout = archivePullTimeout
+		pullCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), archivePullTimeout)
+		defer cancel()
+		started := time.Now()
+		err := pullImage(pullCtx, &c, image, overlay)
+		slog.Info("macOS archived image pulled", "image", image, "overlay_only", overlay, "pull_ms", time.Since(started).Milliseconds(), "error", err)
+		t.archivePullsMu.Lock()
+		pull.done, pull.err, pull.at = true, err, time.Now()
+		t.archivePullsMu.Unlock()
+	}()
+	return fmt.Errorf("%w: %s", ErrArchivedImagePulling, image)
+}
+
+// archivePullError is a restore's answer when the archived image could not be
+// prepared. No room to pull it refuses for room before the create records
+// anything, so the server passes the restore to the next host
+// (`host_refused?`) and says so when every host refuses. Since the move into
+// Xcode bundles an archived image can have a base this host does not hold.
+func archivePullError(image string, err error) error {
+	if errors.Is(err, ErrCapacity) {
+		return fmt.Errorf("%w: no room to pull the archived image %s", ErrCapacity, image)
+	}
+	if err != nil {
+		return fmt.Errorf("preparing archived image %s: %w", image, err)
+	}
+	return nil
+}
+
+// heldArchiveImages are the archived images pulled in the background within
+// archivePullHold, which collectImages keeps for the resume that asked.
+func (t *TartRuntime) heldArchiveImages() []string {
+	t.archivePullsMu.Lock()
+	defer t.archivePullsMu.Unlock()
+	var held []string
+	for image, pull := range t.archivePulls {
+		switch {
+		case !pull.done || pull.err != nil:
+		case time.Since(pull.at) > archivePullHold:
+			delete(t.archivePulls, image)
+		default:
+			held = append(held, image)
+		}
+	}
+	return held
+}
+
 // cloneArchived clones the image an archive was made on into vm, then puts
 // the archived files in place of the clone's: the VM a restore boots and a
 // disk snapshot copy keeps. It answers the archive's header, the image and
@@ -186,6 +321,13 @@ func (t *TartRuntime) cloneArchived(ctx context.Context, c *tart.Client, vm, tem
 	if src.URL == "" || src.Bytes <= 0 || src.SHA256 == "" {
 		return header, "", false, errors.New("from_archive needs a URL, a size and a checksum")
 	}
+	t.images.RLock()
+	cloned := false
+	defer func() {
+		if !cloned {
+			t.images.RUnlock()
+		}
+	}()
 	current, ok := t.Templates.Image(template)
 	if !ok {
 		return header, "", false, fmt.Errorf("%w: the host has no template %s", ErrArchiveMismatch, template)
@@ -197,14 +339,17 @@ func (t *TartRuntime) cloneArchived(ctx context.Context, c *tart.Client, vm, tem
 	// The overlay holds only the blocks the session wrote, so it needs the
 	// exact image it was cloned from. A release since then moved the
 	// template on; the old image comes from the CI store or the registry,
-	// where its base chunks are usually shared with the current one, and
-	// stays in the sandbox store for the next restore.
+	// where it usually shares the current one's base, so only its overlay
+	// is pulled. collectImages removes it again once nothing uses it.
 	if image != current {
-		if err := ensureImage(ctx, t.Client, t.CIStore, image); err != nil {
+		if err := ensureImage(ctx, t.Client, t.CIStore, image, current); err != nil {
 			return header, "", false, fmt.Errorf("preparing archived image %s: %w", image, err)
 		}
 	}
-	if err := c.Clone(ctx, image, vm); err != nil {
+	err = c.Clone(ctx, image, vm)
+	cloned = true
+	t.images.RUnlock()
+	if err != nil {
 		return header, "", false, err
 	}
 	dir := filepath.Join(c.HomeDir, "vms", vm)
@@ -291,11 +436,29 @@ func repository(image string) string {
 	return image
 }
 
+// remountWorkspace moves the workspace volume a cold boot mounted under
+// /Volumes, or left unmounted, to the workspace. It bypasses Disk
+// Arbitration, as deleteVolumeAt does: with `diskutil unmount` and `mount`
+// a snapshot Mac's workspace phase took 1 to 9 s right after boot
+// (2026-12), while `umount -f` and `mount -t apfs` take about 30 ms each and
+// mount the volume the same way, writable and with owners enabled.
+//
+// The volume is found in the mount table, which Disk Arbitration's boot
+// auto-mount fills seconds before the guest agent answers. `diskutil info`
+// is only the fallback for a volume that is not mounted: it waits on
+// storagekitd, which on a just-booted guest is busy with the login and took
+// 1.2 s of a 3 s workspace phase (production, 2026-12-07).
 const remountWorkspace = `set -eu
-info=$(/usr/sbin/diskutil info -plist TuistSandboxWorkspace)
-dev=$(printf '%s' "$info" | /usr/bin/plutil -extract DeviceIdentifier raw -o - -)
-mounted=$(printf '%s' "$info" | /usr/bin/plutil -extract MountPoint raw -o - - 2>/dev/null || true)
-if [ "$mounted" != /Users/runner/work ]; then
-	[ -z "$mounted" ] || /usr/bin/sudo -n /usr/sbin/diskutil unmount "$dev"
-	/usr/bin/sudo -n /usr/sbin/diskutil mount -mountPoint /Users/runner/work "$dev"
-fi`
+line=$(/sbin/mount | /usr/bin/grep -E '^/dev/disk[0-9s]+ on /(Users/runner/work|Volumes/TuistSandboxWorkspace) \(' | /usr/bin/head -n 1 || true)
+case "$line" in
+*" on /Users/runner/work ("*) exit 0 ;;
+"")
+	info=$(/usr/sbin/diskutil info -plist TuistSandboxWorkspace)
+	dev=/dev/$(printf '%s' "$info" | /usr/bin/plutil -extract DeviceIdentifier raw -o - -)
+	mounted=$(printf '%s' "$info" | /usr/bin/plutil -extract MountPoint raw -o - - 2>/dev/null || true)
+	[ "$mounted" != /Users/runner/work ] || exit 0 ;;
+*)
+	dev=${line%% on *}
+	mounted=/Volumes/TuistSandboxWorkspace ;;
+esac
+/usr/bin/sudo -n /bin/sh -ec '[ -z "$2" ] || /sbin/umount -f "$2"; /bin/mkdir -p /Users/runner/work; /sbin/mount -t apfs "$1" /Users/runner/work' sh "$dev" "$mounted"`

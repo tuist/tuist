@@ -271,7 +271,7 @@
           trend_label={@analytics_trend_label}
         >
           <:select>
-            <.dropdown_item
+            <.menu_item
               :for={
                 {field, label} <- [
                   {"avg_duration_ms", dgettext("dashboard_builds", "Average")},
@@ -284,10 +284,8 @@
               label={label}
               phx-click="select_duration"
               phx-value-duration={field}
-              data-selected={@duration_field == field}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@duration_field == field}
+            />
           </:select>
         </.widget>
       </div>
@@ -369,15 +367,13 @@
           }
           secondary_text={dgettext("dashboard_builds", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={{field, label} <- inventory_sort_options(assigns)}
             value={field}
             label={label}
             patch={inventory_sort_patch(assigns, field)}
-            data-selected={@inventory_sort_by == field}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@inventory_sort_by == field}
+          />
         </.dropdown>
       </div>
       <.async_section :let={ready?} results={[@entries]} chart_frame="small">
@@ -520,7 +516,7 @@
           }
           secondary_text={dgettext("dashboard_builds", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={
               {field, label} <-
                 [{"observed_at", dgettext("dashboard_builds", "Recorded at")}] ++
@@ -532,20 +528,23 @@
             value={field}
             label={label}
             patch={sort_patch(assigns, field)}
-            data-selected={@sort_by == field}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@sort_by == field}
+          />
         </.dropdown>
         <.filter_dropdown
           id="entity-activity-filter"
           label={dgettext("dashboard_builds", "Filter")}
+          all_used_label={dgettext("dashboard_builds", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_builds", "Clear filters")}
+        />
       </div>
       <.async_section :let={ready?} results={[@history]} chart_frame="small">
         <.skeleton_box :if={!ready?} width="100%" height="180px" />

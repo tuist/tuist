@@ -31,8 +31,8 @@ func TestMasterNodeLabelsAdvertiseEachLineageWithAnInstalledMaster(t *testing.T)
 		t.Fatal(err)
 	}
 	want := MasterNodeLabelPrefix + installed[:48]
-	if len(labels) != 1 || labels[want] != "true" {
-		t.Fatalf("labels = %v, want only %s", labels, want)
+	if len(labels) != 1 || labels[want] != "2" {
+		t.Fatalf("labels = %v, want only %s=2, the newest generation installed", labels, want)
 	}
 	if len(want) > len("tuist.dev/")+63 {
 		t.Fatalf("%s is longer than a Kubernetes label name allows", want)

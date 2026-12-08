@@ -144,7 +144,8 @@ defmodule Atlas.Licenses do
     case Issuer.certificate(license) do
       {:ok, certificate} ->
         audit_license("license.air_gapped_checked_out", license, license.account, %{
-          "expires_on" => Date.to_iso8601(license.expires_on)
+          "expires_on" => Date.to_iso8601(license.expires_on),
+          "algorithm" => Issuer.certificate_algorithm(certificate)
         })
 
         {:ok,
@@ -170,6 +171,11 @@ defmodule Atlas.Licenses do
 
   def error_message(:signing_key_not_configured), do: "Atlas license signing is not configured."
   def error_message(:invalid_signing_key), do: "Atlas license signing is misconfigured."
+
+  def error_message(reason)
+      when reason in [:invalid_mldsa65_seed, :mldsa65_key_not_pinned, :mldsa65_seed_not_pinned, :nif_not_loaded],
+      do: "Atlas post-quantum license signing is misconfigured (#{reason})."
+
   def error_message(_reason), do: "The license operation could not be completed."
 
   defp maybe_apply_filters(query, filters) do

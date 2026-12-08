@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -28,14 +29,20 @@ import (
 const (
 	releaseService = "ns3048220.ip-51-255-75.eu"
 	releaseFleet   = "tuist-kura-ovh"
+	releasePrefix  = "tuist-kura-ovh-production"
+	releaseSvcID   = 10744703
 )
 
 // fakeOVHReinstallAPI stands in for go-ovh's *ovh.Client: GETs are served from a canned
-// URL map and the reinstall POST returns whatever the test wired.
+// URL map and the reinstall POST returns whatever the test wired. A rename PUT
+// updates the service's displayName unless dropRenames, as OVH does while a task
+// is pending; writes records each write in order.
 type fakeOVHReinstallAPI struct {
-	get       map[string]any
-	postErr   map[string]error
-	postPaths []string
+	get         map[string]any
+	postErr     map[string]error
+	postPaths   []string
+	dropRenames bool
+	writes      []string
 }
 
 func (f *fakeOVHReinstallAPI) GetWithContext(_ context.Context, url string, res any) error {
@@ -52,16 +59,30 @@ func (f *fakeOVHReinstallAPI) GetWithContext(_ context.Context, url string, res 
 
 func (f *fakeOVHReinstallAPI) PostWithContext(_ context.Context, url string, _, _ any) error {
 	f.postPaths = append(f.postPaths, url)
+	f.writes = append(f.writes, "POST "+url)
 	return f.postErr[url]
 }
 
-func (f *fakeOVHReinstallAPI) PutWithContext(_ context.Context, _ string, _, _ any) error { return nil }
+func (f *fakeOVHReinstallAPI) PutWithContext(_ context.Context, url string, body, _ any) error {
+	f.writes = append(f.writes, "PUT "+url)
+	id, ok := strings.CutPrefix(url, "/service/")
+	if !ok || f.dropRenames {
+		return nil
+	}
+	displayName := body.(map[string]any)["resource"].(map[string]any)["displayName"]
+	f.get["/services/"+id] = map[string]any{"resource": map[string]any{"displayName": displayName}}
+	return nil
+}
 func (f *fakeOVHReinstallAPI) DeleteWithContext(_ context.Context, _ string, _ any) error { return nil }
 
-// installableServer is the GET surface StartInstall needs before it POSTs: the
-// compatible templates and the disk groups the storage layout is planned from.
+// installableServer is the GET surface a release reads before it POSTs: the
+// box's pool displayName and task list, and, for StartInstall, the compatible
+// templates and the disk groups the storage layout is planned from.
 func installableServer() map[string]any {
 	return map[string]any{
+		"/dedicated/server/" + releaseService + "/serviceInfos": map[string]any{"serviceId": releaseSvcID},
+		fmt.Sprintf("/services/%d", releaseSvcID):               map[string]any{"resource": map[string]any{"displayName": releasePrefix}},
+		"/dedicated/server/" + releaseService + "/task":         []int64{},
 		"/dedicated/server/" + releaseService + "/install/compatibleTemplates": map[string][]string{
 			"ovh":      {"ubuntu2404-server_64"},
 			"personal": {},
@@ -137,6 +158,7 @@ func releasingMachine() *infrav1.OVHDedicatedMachine {
 		},
 	}
 	machine.Spec.FleetName = releaseFleet
+	machine.Spec.AdoptDisplayNamePrefix = releasePrefix
 	machine.Status.ServiceName = releaseService
 	return machine
 }
@@ -188,6 +210,9 @@ func TestOVHReconcileDeleteReleasesWhenReinstallAlreadyInFlight(t *testing.T) {
 	api := &fakeOVHReinstallAPI{
 		get:     get,
 		postErr: map[string]error{"/dedicated/server/" + releaseService + "/reinstall": taskAlreadyExists()},
+		// OVH drops renames while the queued install is pending, so the box
+		// cannot leave the pool first; that must not wedge the release.
+		dropRenames: true,
 	}
 	r, machine, recorder := newReleaseReconciler(t, api)
 
@@ -261,5 +286,68 @@ func TestOVHReconcileDeleteRetriesBoundedOnReinstallFailure(t *testing.T) {
 	}
 	if events := drainRecorder(recorder); !strings.Contains(events, "ReleaseReinstallFailed") {
 		t.Fatalf("events = %q, want a ReleaseReinstallFailed event", events)
+	}
+}
+
+// A released box leaves its fleet's pool before its reinstall is requested.
+// The finalizer drops as soon as OVH accepts the reinstall, which can be minutes
+// before the wipe starts; a box still under its pool name is adopted at once,
+// bootstrapped on the old OS, then wiped, and the adopting Machine stays Pending
+// forever (production, 2026-11-28). Pool prep must then recognise the name, with
+// the release's install as the one after the baseline, to put the box back.
+func TestOVHReconcileDeleteWithdrawsBoxFromPoolBeforeReinstall(t *testing.T) {
+	get := installableServer()
+	get["/dedicated/server/"+releaseService+"/task"] = []int64{593003139}
+	get["/dedicated/server/"+releaseService+"/task/593003139"] = map[string]any{
+		"function": "reinstallServer",
+		"status":   "done",
+	}
+	api := &fakeOVHReinstallAPI{get: get}
+	r, machine, _ := newReleaseReconciler(t, api)
+
+	if _, err := r.reconcileDelete(context.Background(), machine); err != nil {
+		t.Fatalf("reconcileDelete: %v", err)
+	}
+	if controllerutil.ContainsFinalizer(machine, OVHDedicatedMachineFinalizer) {
+		t.Fatal("finalizer kept after a successful release")
+	}
+	want := []string{
+		fmt.Sprintf("PUT /service/%d", releaseSvcID),
+		"POST /dedicated/server/" + releaseService + "/reinstall",
+	}
+	if strings.Join(api.writes, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("writes = %q, want the rename out of the pool before the reinstall: %q", api.writes, want)
+	}
+	displayName, err := r.OVHClient.ServerDisplayName(context.Background(), releaseService)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.HasPrefix(displayName, releasePrefix) {
+		t.Fatalf("displayName = %q: the fleet can still adopt the box it is about to wipe", displayName)
+	}
+	fleets := map[string]*ovhPrepFleet{releasePrefix: {name: releaseFleet, prefix: releasePrefix}}
+	if _, baseline, ok := parseOVHPrepping(displayName, fleets); !ok || baseline != 593003139 {
+		t.Fatalf("pool prep reads %q as (baseline %d, ok %v), want baseline 593003139 so it returns the box once the release install is done", displayName, baseline, ok)
+	}
+}
+
+// When OVH drops the rename with no task pending to explain it, the box is
+// still adoptable, so the release must not request the wipe yet.
+func TestOVHReconcileDeleteHoldsReinstallWhileBoxIsStillInPool(t *testing.T) {
+	api := &fakeOVHReinstallAPI{get: installableServer(), dropRenames: true}
+	r, machine, _ := newReleaseReconciler(t, api)
+
+	result, err := r.reconcileDelete(context.Background(), machine)
+	if err != nil {
+		t.Fatalf("reconcileDelete: %v", err)
+	}
+	if len(api.postPaths) != 0 {
+		t.Fatalf("reinstall requested (%q) on a box the fleet can still adopt", api.postPaths)
+	}
+	if !controllerutil.ContainsFinalizer(machine, OVHDedicatedMachineFinalizer) {
+		t.Fatal("finalizer dropped on a box that was never reinstalled")
+	}
+	if result.RequeueAfter <= 0 || result.RequeueAfter > ovhReleaseRetryInterval {
+		t.Fatalf("RequeueAfter = %s, want a bounded retry of at most %s", result.RequeueAfter, ovhReleaseRetryInterval)
 	}
 }

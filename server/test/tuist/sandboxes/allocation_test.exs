@@ -309,6 +309,32 @@ defmodule Tuist.Sandboxes.AllocationTest do
       assert {:ok, 3000} = Capacity.sync_cpu(node)
     end
 
+    test "a remote execution worker's request follows its warm slots' CPU within its own ceiling", %{cpu_node: node} do
+      worker = node |> Map.put(:execution_slots, 6) |> put_in([:elastic, :cpu_ceiling_milli], 12_000)
+      # The agent daemons' server ceiling must not cap a worker.
+      stub(Environment, :sandbox_cpu_ceiling_milli, fn -> 8000 end)
+      # Its VMs burst into idle cores: they never raise the request.
+      sandbox_fixture(node_name: node.name, state: :running, vcpus: 8, purpose: :remote_execution)
+
+      # A worker the allocator packed no warm slots onto holds only its floor.
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 20_000}))
+      assert {:ok, 250} = Capacity.sync_cpu(worker)
+
+      # Five warm slots are 10 CPUs, held while the grant is fresh.
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 20_000, "warm_cpu_milli" => 10_000}))
+      assert {:ok, 10_000} = Capacity.sync_cpu(worker)
+
+      # Seven would pass its 12 CPU ceiling.
+      assert :ok = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => 20_000, "warm_cpu_milli" => 14_000}))
+      assert {:ok, 12_000} = Capacity.sync_cpu(worker)
+
+      # A host reserved for a runner revokes the grant: back to the floor.
+      assert :ok =
+               Capacity.update_allocation(grant(node, %{"reclaim" => true, "cpu_free_milli" => 0, "warm_cpu_milli" => 0}))
+
+      assert {:ok, 250} = Capacity.sync_cpu(worker)
+    end
+
     test "the server's ceiling wins over the daemon's", %{cpu_node: node} do
       Repo.delete!(Repo.get!(SandboxNode, node.name))
       # 250m floor + four 4 GiB sandboxes' 1000m each is 4250m.
@@ -380,5 +406,43 @@ defmodule Tuist.Sandboxes.AllocationTest do
     test "rejects a negative free CPU grant", %{cpu_node: node} do
       assert {:error, :invalid_allocation} = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => -1}))
     end
+  end
+
+  test "a grant's disk guard holds the node until a grant without it, even once it expires", %{node: node, row: row} do
+    assert :ok = Capacity.update_allocation(grant(node, %{"disk_guard" => true}))
+    assert Capacity.disk_guarded?(node.name)
+
+    row
+    |> Repo.reload!()
+    |> Ecto.Changeset.change(allocation_observed_at: DateTime.add(DateTime.utc_now(), -1, :hour))
+    |> Repo.update!()
+
+    assert Capacity.disk_guarded?(node.name)
+
+    # A controller from before the disk guard sends no disk_guard.
+    assert :ok = Capacity.update_allocation(grant(node))
+    refute Capacity.disk_guarded?(node.name)
+
+    assert {:error, :invalid_allocation} = Capacity.update_allocation(grant(node, %{"disk_guard" => "yes"}))
+  end
+
+  test "a fresh grant's avoid marks the node until a grant without it or the grant expires", %{node: node, row: row} do
+    assert :ok = Capacity.update_allocation(grant(node, %{"avoid" => true}))
+    assert Capacity.avoided?(node.name)
+
+    # A controller from before protected-floor hosts sends no avoid.
+    assert :ok = Capacity.update_allocation(grant(node))
+    refute Capacity.avoided?(node.name)
+
+    assert :ok = Capacity.update_allocation(grant(node, %{"avoid" => true}))
+
+    row
+    |> Repo.reload!()
+    |> Ecto.Changeset.change(allocation_observed_at: DateTime.add(DateTime.utc_now(), -1, :hour))
+    |> Repo.update!()
+
+    refute Capacity.avoided?(node.name)
+
+    assert {:error, :invalid_allocation} = Capacity.update_allocation(grant(node, %{"avoid" => "yes"}))
   end
 end

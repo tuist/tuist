@@ -28,7 +28,9 @@ class AppHost(context: Context) {
         var socket: WebSocket? = null
     }
 
-    // Called by JNI on AppCore's single background executor. Never return exception text containing URLs or tokens.
+    // Called by JNI off the UI thread. Rust serializes vault/socket actions;
+    // independent HTTP requests use only local state and may run concurrently.
+    // Never return exception text containing URLs or tokens.
     fun perform(action: String): String = try {
         val input = JSONObject(action)
         when (input.getString("type")) {

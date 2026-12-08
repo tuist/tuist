@@ -50,8 +50,15 @@ jobs:
       cancel-in-progress: false
     # Longer than the HCCM/CSI siblings: this can roll up to four
     # workloads, the agent DaemonSet walks the cluster maxUnavailable=2 at
-    # a time, and --atomic may add a rollback on top.
-    timeout-minutes: 45
+    # a time, and --atomic may add a rollback on top. A job timeout is a
+    # cancellation, so the rollback step (`failure()`) never runs after one:
+    # the budget must cover the worst forward path AND a full rollback.
+    # Sized for production's 70 nodes. Forward: WireGuard port preflight 6
+    # + full-size baseline 6 + helm 10 + reconcile (two DaemonSets at a
+    # minute per two nodes, 35 each, plus two Deployments at 15) + gate
+    # (4 probe intervals, 20) + one in-flight sample + full-size check 2x6
+    # = about 155. Rollback: helm (no wait) + reconcile 100. Plus setup.
+    timeout-minutes: 270
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
     steps:
@@ -163,18 +170,99 @@ jobs:
           fi
           echo "Endpoint matches the live release."
 
+      - name: Preflight WireGuard's port before turning it on
+        # Once two nodes publish WireGuard keys, Cilium sends their pod
+        # traffic only over 51871/udp, so a provider or rack firewall that
+        # drops it cuts those pods off. Prove every node pair exchanges UDP
+        # on that port in both directions before helm enables it, and stop
+        # here, with nothing changed, if any direction is missing. Runs only
+        # on the run that turns WireGuard on: afterwards cilium_wg0 holds the
+        # port, and the key and reachability gates below cover the cluster.
+        run: |
+          set -euo pipefail
+          ENV_FILE="infra/k8s/mgmt/bootstrap/cilium-values-${{ inputs.environment }}.yaml"
+          WANT="false"
+          if [ -f "$ENV_FILE" ]; then
+            helm repo add cilium https://helm.cilium.io >/dev/null
+            helm repo update cilium >/dev/null
+            WANT="$(helm template cilium cilium/cilium --version "$CILIUM_VERSION" --namespace kube-system \
+              -f infra/k8s/mgmt/bootstrap/cilium-values.yaml -f "$ENV_FILE" \
+              --show-only templates/cilium-configmap.yaml \
+              | awk -F'"' '/^  enable-wireguard:/ { print $2 }')"
+          fi
+          LIVE="$(kubectl -n kube-system get configmap cilium-config -o jsonpath='{.data.enable-wireguard}')"
+          if [ "$WANT" != "true" ] || [ "$LIVE" = "true" ]; then
+            echo "Not turning WireGuard on in this run (wanted: ${WANT:-false}, live: ${LIVE:-false}); skipping."
+            exit 0
+          fi
+          if ! bash .github/scripts/cilium-udp-probe.sh wg-port > "$RUNNER_TEMP/wg-preflight.txt"; then
+            echo "ERROR: 51871/udp is not open between these nodes; open it before enabling WireGuard:" >&2
+            cat "$RUNNER_TEMP/wg-preflight.txt" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/wg-preflight.txt"
+          echo "Every node pair exchanges 51871/udp in both directions."
+
+      - name: Snapshot pod-network reachability
+        id: snapshot
+        # The post-rollout gate compares against this, for the same reason
+        # the node snapshot above exists: a pair that was already broken is
+        # not evidence about this run.
+        run: |
+          set -euo pipefail
+          bash .github/scripts/cilium-health-pairs.sh > "$RUNNER_TEMP/pairs-before.txt"
+          echo "Node pairs whose pod-network probe already fails: $(wc -l < "$RUNNER_TEMP/pairs-before.txt")"
+          cat "$RUNNER_TEMP/pairs-before.txt"
+
+          # Same for full-size packets (see "Verify full-size packets"). A
+          # failure here is recorded, not fatal: it is the baseline.
+          bash .github/scripts/cilium-udp-probe.sh full-size > "$RUNNER_TEMP/full-before.txt" || true
+          echo "Node pairs that already drop full-size packets:"
+          cat "$RUNNER_TEMP/full-before.txt"
+
+          # Record what a rollback returns to: the last revision a run
+          # gated (see "Record the gated config"), so an ungated revision a
+          # cancelled run left behind is never the target; else the last
+          # revision actually deployed, never a pending one.
+          HISTORY="$(helm -n kube-system history cilium -o json)"
+          REVISION="$(kubectl -n kube-system get daemonset cilium -o json \
+            | jq -r '.metadata.annotations["tuist.dev/gated-helm-revision"] // empty')"
+          # helm keeps only the last 10 revisions; a pruned target is useless.
+          if [ -n "$REVISION" ] && ! echo "$HISTORY" | jq -e --argjson r "$REVISION" 'any(.[]; .revision == $r)' >/dev/null; then
+            echo "Gated revision $REVISION is no longer in helm history; falling back."
+            REVISION=""
+          fi
+          if [ -z "$REVISION" ]; then
+            REVISION="$(helm -n kube-system history cilium -o json \
+              | jq -r '[.[] | select(.status == "deployed")] | last.revision // empty')"
+          fi
+          if [ -z "$REVISION" ]; then
+            echo "ERROR: no deployed cilium revision to roll back to" >&2
+            exit 1
+          fi
+          echo "revision=$REVISION" >> "$GITHUB_OUTPUT"
+          echo "Rollback target: revision $REVISION"
+
       - name: helm upgrade --install cilium
         # --atomic so a failed upgrade rolls back to the last known-good
         # release instead of leaving the CNI half-applied for the next
         # job in the cascade to build on.
+        #
+        # cilium-values-<env>.yaml, when present, layers an env-only change
+        # (such as staging's WireGuard encryption) over the shared values.
         run: |
           set -euo pipefail
           helm repo add cilium https://helm.cilium.io >/dev/null
           helm repo update cilium >/dev/null
+          ENV_VALUES=()
+          if [ -f "infra/k8s/mgmt/bootstrap/cilium-values-${{ inputs.environment }}.yaml" ]; then
+            ENV_VALUES=(-f "infra/k8s/mgmt/bootstrap/cilium-values-${{ inputs.environment }}.yaml")
+          fi
           helm upgrade --install cilium cilium/cilium \
             --version "$CILIUM_VERSION" \
             --namespace kube-system \
             -f infra/k8s/mgmt/bootstrap/cilium-values.yaml \
+            ${ENV_VALUES[@]+"${ENV_VALUES[@]}"} \
             --set "k8sServiceHost=${K8S_SERVICE_HOST}" \
             --set "k8sServicePort=${K8S_SERVICE_PORT}" \
             --atomic --timeout 10m
@@ -201,54 +289,46 @@ jobs:
         # update, since it mutates the pod template. If helm ever strips
         # it, the next run reads it empty and re-rolls: an extra restart,
         # never a missed one.
+        id: reconcile
         env:
           FORCE_RESTART: ${{ inputs.force_restart }}
+        run: bash .github/scripts/cilium-reconcile.sh
+
+      - name: Decide whether the agent's config still needs gating
+        # The agent's config is gated if this run rolled it, or if a
+        # cancelled earlier run rolled it and never got through the gates:
+        # the DaemonSet keeps rolling after a cancellation, and the next run
+        # would otherwise read it as current and skip every check. The
+        # DaemonSet's own metadata (not its pod template, which would roll
+        # it) records the last config hash that passed.
+        id: gate
+        env:
+          AGENT_ROLLED: ${{ steps.reconcile.outputs.agent_rolled }}
         run: |
           set -euo pipefail
-
-          reconcile() {
-            local cm="$1" kind="$2" name="$3" desired applied
-            if ! kubectl -n kube-system get configmap "$cm" >/dev/null 2>&1; then
-              echo "== $kind/$name: configmap/$cm absent, skipping"
-              return 0
-            fi
-            if ! kubectl -n kube-system get "$kind" "$name" >/dev/null 2>&1; then
-              echo "== $kind/$name: not deployed here, skipping"
-              return 0
-            fi
-
-            desired="$(kubectl -n kube-system get configmap "$cm" \
-              -o json | jq -S -c '.data' | sha256sum | awk '{print $1}')"
-            applied="$(kubectl -n kube-system get "$kind" "$name" -o json \
-              | jq -r '.spec.template.metadata.annotations["tuist.dev/config-hash"] // empty')"
-
-            echo "== $kind/$name (from $cm)"
-            echo "   desired: $desired"
-            echo "   running: ${applied:-<unrecorded>}"
-
-            if [ "$desired" = "$applied" ] && [ "${FORCE_RESTART:-false}" != "true" ]; then
-              echo "   already current, skipping rollout"
-              return 0
-            fi
-
-            kubectl -n kube-system patch "$kind" "$name" --type merge -p \
-              "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"tuist.dev/config-hash\":\"${desired}\"}}}}}"
-            # A forced roll with an unchanged annotation does not mutate the
-            # pod template, so ask for the restart explicitly in that case.
-            if [ "$desired" = "$applied" ]; then
-              echo "   already current, but force_restart was requested"
-              kubectl -n kube-system rollout restart "$kind" "$name"
-            fi
-            kubectl -n kube-system rollout status "$kind" "$name" --timeout=15m
-          }
-
-          # Agent first: it is the dataplane, and the rest are useless if it
-          # does not come back. Operator also reads cilium-config; envoy and
-          # relay own their own.
-          reconcile cilium-config       daemonset  cilium
-          reconcile cilium-envoy-config daemonset  cilium-envoy
-          reconcile cilium-config       deployment cilium-operator
-          reconcile hubble-relay-config deployment hubble-relay
+          DS="$(kubectl -n kube-system get daemonset cilium -o json)"
+          CURRENT="$(echo "$DS" | jq -r '.spec.template.metadata.annotations["tuist.dev/config-hash"] // empty')"
+          GATED="$(echo "$DS" | jq -r '.metadata.annotations["tuist.dev/gated-config-hash"] // empty')"
+          if [ "$AGENT_ROLLED" = "true" ] || { [ -n "$GATED" ] && [ "$GATED" != "$CURRENT" ]; }; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+            echo "The agent config ($CURRENT) has not passed the gates; gating it."
+          elif [ -z "$GATED" ]; then
+            # First run with gating: adopt what is running, without gating
+            # a config this run did not change.
+            REVISION="$(helm -n kube-system history cilium -o json \
+              | jq -r '[.[] | select(.status == "deployed")] | last.revision // empty')"
+            kubectl -n kube-system annotate daemonset cilium --overwrite \
+              "tuist.dev/gated-config-hash=$CURRENT" "tuist.dev/gated-helm-revision=$REVISION"
+            echo "Adopted the running agent config as gated."
+          else
+            # Same, already gated agent config: the revision this run left is
+            # an equally valid rollback target, and keeping it current stops
+            # it from going stale or being pruned from helm history.
+            REVISION="$(helm -n kube-system history cilium -o json \
+              | jq -r '[.[] | select(.status == "deployed")] | last.revision // empty')"
+            kubectl -n kube-system annotate daemonset cilium --overwrite "tuist.dev/gated-helm-revision=$REVISION"
+            echo "The agent config already passed the gates; rollback target is now revision $REVISION."
+          fi
 
       - name: Verify the dataplane came back
         # Scoped to linux nodes on purpose. The chart's node affinity keeps
@@ -286,3 +366,169 @@ jobs:
             echo "$STILL_DOWN"
           fi
           echo "All cilium agents ready; no linux node regressed during the rollout."
+
+      - name: Verify WireGuard encryption on every node
+        # An agent only encrypts to peers whose CiliumNode carries a WireGuard
+        # public key, so a node without one silently stays in the clear. Every
+        # agent publishes its key once it runs with encryption on. Only nodes
+        # that run an agent are checked: a CiliumNode left from a node that
+        # no longer runs Cilium never gets a key and says nothing about this.
+        # Read-only, so it runs on every run, not only gated ones.
+        run: |
+          set -euo pipefail
+          ENABLED="$(kubectl -n kube-system get configmap cilium-config -o jsonpath='{.data.enable-wireguard}')"
+          if [ "$ENABLED" != "true" ]; then
+            echo "WireGuard encryption is not enabled in this cluster; nothing to verify."
+            exit 0
+          fi
+          kubectl -n kube-system get pod -l k8s-app=cilium \
+            -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u > "$RUNNER_TEMP/agent-nodes.txt"
+          kubectl get ciliumnodes -o json \
+            | jq -r '.items[] | select((.metadata.annotations["network.cilium.io/wg-pub-key"] // "") != "") | .metadata.name' \
+            | sort -u > "$RUNNER_TEMP/keyed-nodes.txt"
+          MISSING="$(comm -23 "$RUNNER_TEMP/agent-nodes.txt" "$RUNNER_TEMP/keyed-nodes.txt")"
+          if [ -n "$MISSING" ]; then
+            echo "ERROR: these nodes run Cilium but publish no WireGuard key, so traffic to them is not encrypted:" >&2
+            echo "$MISSING" >&2
+            exit 1
+          fi
+          echo "Every node running Cilium publishes a WireGuard key ($(wc -l < "$RUNNER_TEMP/agent-nodes.txt") nodes)."
+
+      - name: Verify pod-network reachability did not regress
+        # The rollout lands unattended on merge, so a change that cuts pods
+        # off from each other (for example a blocked WireGuard port on one
+        # provider) must undo itself rather than wait for a person.
+        #
+        # Only results probed after the roll finished count: an agent that
+        # restarted early still holds results about peers that restarted
+        # later. A pair with no fresh result reads as "pending", the same as
+        # failing, until it is probed again. Pairs and agents that were
+        # failing, pending or unknown before the run and still are do not
+        # count. Two clean samples in a row pass; the loop is bounded by
+        # wall-clock time, since a sample's length grows with the cluster.
+        #
+        # The probes are small packets; the next step covers full-size ones.
+        if: steps.gate.outputs.needed == 'true'
+        env:
+          PROBED_AFTER: ${{ steps.reconcile.outputs.finished_at }}
+          AGENT_ROLLED: ${{ steps.reconcile.outputs.agent_rolled }}
+        run: |
+          set -euo pipefail
+          if [ "$AGENT_ROLLED" = "true" ]; then
+            sed 's/ pending$//' "$RUNNER_TEMP/pairs-before.txt" | sort -u > "$RUNNER_TEMP/baseline.txt"
+          else
+            # Gating a config a cancelled run left: the snapshot was taken
+            # with it already live, so it cannot excuse any failure. Only
+            # agents that could not be asked are excused.
+            grep -- ' -> ?$' "$RUNNER_TEMP/pairs-before.txt" | sort -u > "$RUNNER_TEMP/baseline.txt" || true
+          fi
+          clean=0
+          attempt=0
+          # Every agent probes every node once per interval, which Cilium
+          # sets to 60s x ln(1 + probed IPs), two IPs per node: 3.5 minutes
+          # on canary's 16 nodes, 5 on production's 70. A pair needs a probe
+          # taken after the roll and two clean samples, which took canary 2.2
+          # intervals, so allow four, and never less than 15 minutes.
+          AGENTS="$(kubectl -n kube-system get daemonset cilium -o jsonpath='{.status.desiredNumberScheduled}')"
+          LIMIT="$(awk -v n="${AGENTS:-0}" 'BEGIN { s = 4 * 60 * log(1 + 2 * n); print (s > 900 ? int(s) : 900) }')"
+          echo "Waiting up to ${LIMIT}s for ${AGENTS} agents' probes."
+          DEADLINE=$((SECONDS + LIMIT))
+          while [ "$SECONDS" -lt "$DEADLINE" ]; do
+            attempt=$((attempt + 1))
+            bash .github/scripts/cilium-health-pairs.sh | sed 's/ pending$//' | sort -u > "$RUNNER_TEMP/pairs-after.txt"
+            REGRESSED="$(comm -13 "$RUNNER_TEMP/baseline.txt" "$RUNNER_TEMP/pairs-after.txt")"
+            if [ -z "$REGRESSED" ]; then
+              clean=$((clean + 1))
+              echo "Attempt $attempt: clean ($clean in a row)"
+              if [ "$clean" -ge 2 ]; then
+                echo "No node pair lost pod-network reachability."
+                exit 0
+              fi
+            else
+              clean=0
+              echo "Attempt $attempt: pairs failing or not yet probed again that passed before:"
+              echo "$REGRESSED"
+            fi
+            sleep 30
+          done
+          echo "ERROR: pod-network reachability regressed; rolling back." >&2
+          exit 1
+
+      - name: Verify full-size packets still cross every node pair
+        # cilium-health's probes are small, so a path whose underlay MTU is
+        # below what Cilium assumes (WireGuard adds its own header) passes
+        # the step above while full-size packets blackhole: hung transfers
+        # with no error. Every pod sends its route MTU's largest datagram,
+        # Don't Fragment set, to a pod on every other node. A pair counts
+        # only if it fails twice in a row, so one lost burst of datagrams
+        # does not roll back a healthy change; a blackhole fails every time.
+        # Pairs that already failed before the roll do not count, unless
+        # the config was already live when the baseline was taken.
+        if: steps.gate.outputs.needed == 'true'
+        env:
+          AGENT_ROLLED: ${{ steps.reconcile.outputs.agent_rolled }}
+        run: |
+          set -euo pipefail
+          if [ "$AGENT_ROLLED" = "true" ]; then
+            sort -u "$RUNNER_TEMP/full-before.txt" > "$RUNNER_TEMP/full-baseline.txt"
+          else
+            : > "$RUNNER_TEMP/full-baseline.txt"
+          fi
+          REGRESSED=""
+          for attempt in 1 2; do
+            bash .github/scripts/cilium-udp-probe.sh full-size | sort -u > "$RUNNER_TEMP/full-after.txt" || true
+            NEW="$(comm -13 "$RUNNER_TEMP/full-baseline.txt" "$RUNNER_TEMP/full-after.txt")"
+            if [ "$attempt" = 1 ]; then
+              REGRESSED="$NEW"
+            else
+              REGRESSED="$(comm -12 <(echo "$REGRESSED") <(echo "$NEW"))"
+            fi
+            if [ -z "$REGRESSED" ]; then
+              echo "Full-size packets cross every node pair that they crossed before."
+              exit 0
+            fi
+            echo "Attempt $attempt: pairs dropping full-size packets that passed before:"
+            echo "$REGRESSED"
+          done
+          echo "ERROR: full-size packets no longer cross these pairs; rolling back." >&2
+          exit 1
+
+      - name: Record the gated config
+        # Marks the running agent config as having passed the gates, and its
+        # helm revision as the rollback target for later runs.
+        if: steps.gate.outputs.needed == 'true'
+        run: |
+          set -euo pipefail
+          CURRENT="$(kubectl -n kube-system get daemonset cilium \
+            -o jsonpath='{.spec.template.metadata.annotations.tuist\.dev/config-hash}')"
+          REVISION="$(helm -n kube-system history cilium -o json \
+            | jq -r '[.[] | select(.status == "deployed")] | last.revision // empty')"
+          kubectl -n kube-system annotate daemonset cilium --overwrite \
+            "tuist.dev/gated-config-hash=$CURRENT" "tuist.dev/gated-helm-revision=$REVISION"
+          echo "Recorded config $CURRENT (helm revision $REVISION) as gated."
+
+      - name: Roll back on any failure while the agent config is ungated
+        # helm's own --atomic only covers the upgrade call; once agents
+        # restart, a regression is only visible to the checks above.
+        #
+        # No --wait on the rollback: broken agents are what a rollback is
+        # for, and helm would wait on them to become available, which they
+        # cannot until the reconcile below rolls them onto the reverted
+        # config (the agent builds its config once, in an init container).
+        # The reconcile runs whatever helm returns, and its rollout status
+        # is the real wait.
+        if: >-
+          failure()
+          && (steps.reconcile.outputs.agent_rolled == 'true' || steps.gate.outputs.needed == 'true')
+          && steps.snapshot.outputs.revision != ''
+        env:
+          REVISION: ${{ steps.snapshot.outputs.revision }}
+        run: |
+          set -uo pipefail
+          echo "Rolling cilium back to revision $REVISION"
+          helm -n kube-system rollback cilium "$REVISION" --timeout 5m
+          HELM_STATUS=$?
+          bash .github/scripts/cilium-reconcile.sh
+          RECONCILE_STATUS=$?
+          echo "helm rollback exited $HELM_STATUS, reconcile exited $RECONCILE_STATUS"
+          [ "$HELM_STATUS" -eq 0 ] && [ "$RECONCILE_STATUS" -eq 0 ]

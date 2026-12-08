@@ -12,9 +12,11 @@ import TuistEnvironmentTesting
 import TuistServer
 import TuistSupport
 
+import TestCoverageAttribution
 @testable import TuistKit
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct AnalyticsUploadCommandServiceTests {
     private let fullHandle = "tuist-org/tuist"
     private let serverURL = "https://tuist.dev"

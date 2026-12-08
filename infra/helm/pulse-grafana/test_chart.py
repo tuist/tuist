@@ -1,8 +1,10 @@
 """Credential-free checks for the private staging Grafana chart."""
 
 import json
+import os
 import pathlib
 import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -66,6 +68,126 @@ class ChartTest(unittest.TestCase):
             result = subprocess.run(["helm", "template", "test", str(CHART), *args], capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("staging-only", result.stderr)
+
+
+KUBECTL = os.environ.get("KUBECTL", "kubectl")
+
+
+def crd(group, kind, version="v1"):
+    plural = kind.lower() + "s"
+    return {"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
+            "metadata": {"name": f"{plural}.{group}"},
+            "spec": {"group": group, "scope": "Namespaced",
+                     "names": {"plural": plural, "kind": kind},
+                     # No status subresource, so a test can create an object with its status.
+                     "versions": [{"name": version, "served": True, "storage": True, "schema": {
+                         "openAPIV3Schema": {"type": "object", "x-kubernetes-preserve-unknown-fields": True}}}]}}
+
+
+def kubectl(*args, stdin=None):
+    return subprocess.run([KUBECTL, *args], check=True, capture_output=True, text=True, input=stdin).stdout
+
+
+def render(*args, server=True):
+    command = ["helm", "template", "pulse-grafana-staging", str(CHART), "-n", "observability", *args]
+    if server:
+        command.append("--dry-run=server")
+    rendered = subprocess.check_output(command, text=True)
+    return rendered, {obj["kind"]: obj for obj in yaml.safe_load_all(rendered) if obj}
+
+
+@unittest.skipUnless(os.environ.get("TUIST_HELM_TEST_UPGRADE") == "1",
+                     "Set TUIST_HELM_TEST_UPGRADE=1 only on disposable K3s")
+class PulseTLSTest(unittest.TestCase):
+    """pulseTLS fails closed: https only once Pulse's serving Certificate is Ready."""
+
+    @classmethod
+    def setUpClass(cls):
+        version = json.loads(kubectl("version", "-o", "json"))["serverVersion"]["gitVersion"]
+        assert "k3s" in version, "PulseTLSTest requires disposable K3s"
+        for group, kind in [("cert-manager.io", "Certificate"), ("external-secrets.io", "ExternalSecret")]:
+            item = crd(group, kind)
+            kubectl("apply", "-f", "-", stdin=json.dumps(item))
+            kubectl("wait", "--for=condition=Established", f"crd/{item['metadata']['name']}")
+        kubectl("apply", "-f", "-", stdin=json.dumps(
+            {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "observability"}}))
+        cls.plaintext, _ = render(server=False)
+
+    @classmethod
+    def tearDownClass(cls):
+        kubectl("-n", "observability", "delete", "certificates", "--all")
+
+    def given(self, ready=None, secret="pulse-frontend-cert"):
+        kubectl("-n", "observability", "delete", "certificates", "--all")
+        if ready is None:
+            return
+        certificate = {"apiVersion": "cert-manager.io/v1", "kind": "Certificate",
+                       "metadata": {"name": "pulse-tls", "namespace": "observability"},
+                       "spec": {"secretName": secret} if secret else {},
+                       "status": {"revision": 3, "conditions": [
+                           {"type": "Ready", "status": "True" if ready else "False"}]}}
+        kubectl("create", "-f", "-", stdin=json.dumps(certificate))
+
+    def test_plaintext_without_a_ready_certificate_or_the_switch(self):
+        for name, ready, secret, switch in [("no certificate", None, "pulse-frontend-cert", True),
+                                            ("not ready", False, "pulse-frontend-cert", True),
+                                            ("no Secret named", True, None, True),
+                                            ("switch off", True, "pulse-frontend-cert", False)]:
+            with self.subTest(name):
+                self.given(ready, secret)
+                rendered, _ = render("--set", f"pulseTLS={str(switch).lower()}")
+                self.assertEqual(rendered, self.plaintext)
+
+    def test_ready_certificate_moves_both_sources_to_verified_tls(self):
+        self.given(True)
+        _, objects = render("--set", "pulseTLS=true")
+        data = objects["ConfigMap"]["data"]
+        plain = yaml.safe_load(data["datasources.yaml"])["datasources"]
+        tls = yaml.safe_load(data["datasources-tls.yaml"])["datasources"]
+        self.assertEqual(plain[0]["url"], "http://pulse.observability.svc.cluster.local:4000/v1/prometheus")
+        self.assertEqual(tls[0]["url"], "https://pulse.observability.svc.cluster.local:4000/v1/prometheus")
+        self.assertTrue(tls[0]["jsonData"]["tlsAuthWithCACert"])
+        # The plugin verifies against `host` as given, so it must be a bare name.
+        self.assertEqual(tls[1]["jsonData"]["host"], "pulse.observability.svc.cluster.local")
+        self.assertEqual(tls[1]["jsonData"]["port"], 4000)
+        self.assertTrue(tls[1]["jsonData"]["secure"])
+        self.assertTrue(tls[1]["jsonData"]["tlsAuthWithCACert"])
+        for source in tls:
+            self.assertEqual(source["secureJsonData"]["tlsCACert"], "$PULSE_CA_CERT")
+            self.assertNotIn("tlsSkipVerify", source["jsonData"])
+        pod = objects["Deployment"]["spec"]["template"]
+        self.assertEqual(pod["metadata"]["annotations"]["pulse-grafana/pulse-tls-revision"], "3")
+        [init] = [c for c in pod["spec"]["initContainers"] if c["name"] == "datasource-config"]
+        self.assertEqual(init["env"][0]["valueFrom"]["configMapKeyRef"],
+                         {"name": "pulse-grafana-staging-overrides", "key": "PULSE_TLS_OVERRIDE", "optional": True})
+        grafana = pod["spec"]["containers"][0]
+        env = {entry["name"]: entry for entry in grafana["env"]}
+        self.assertEqual(env["PULSE_CA_CERT"]["valueFrom"]["secretKeyRef"],
+                         {"name": "pulse-frontend-cert", "key": "ca.crt"})
+        mounts = {m["mountPath"]: m for m in grafana["volumeMounts"]}
+        self.assertEqual(mounts["/etc/grafana/provisioning/datasources"]["name"], "datasources")
+        self.assertNotIn("/etc/grafana/provisioning/datasources/datasources.yaml", mounts)
+
+    def test_override_picks_the_plaintext_sources(self):
+        self.given(True)
+        _, objects = render("--set", "pulseTLS=true")
+        [init] = [c for c in objects["Deployment"]["spec"]["template"]["spec"]["initContainers"]
+                  if c["name"] == "datasource-config"]
+        script = init["args"][0]
+        for override, expected in [(None, "datasources-tls.yaml"), ("off", "datasources.yaml"),
+                                   (" off\n", "datasources.yaml"), ("on", "datasources-tls.yaml")]:
+            with self.subTest(override=override), tempfile.TemporaryDirectory() as root:
+                root = pathlib.Path(root)
+                (root / "config").mkdir()
+                (root / "datasources").mkdir()
+                for name in ("datasources.yaml", "datasources-tls.yaml"):
+                    (root / "config" / name).write_text(name)
+                env = {"PATH": os.environ["PATH"]}
+                if override is not None:
+                    env["PULSE_TLS_OVERRIDE"] = override
+                local = script.replace("/config/", f"{root}/config/").replace("/datasources/", f"{root}/datasources/")
+                subprocess.run(["sh", "-ec", local], check=True, env=env, capture_output=True)
+                self.assertEqual((root / "datasources" / "datasources.yaml").read_text(), expected)
 
 
 if __name__ == "__main__":

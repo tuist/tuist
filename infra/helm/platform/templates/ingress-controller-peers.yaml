@@ -1,0 +1,26 @@
+{{- /*
+The main ingress controller's Pod addresses, for the Tuist server's
+TUIST_TRUSTED_PROXIES. The server believes forwarding headers only from these
+Pods: they share the Pod network with runner Pods that execute customer CI and
+can call the server's Service directly, so a private address alone does not
+identify the ingress. Not-ready addresses are published so a new controller Pod
+is trusted before it receives traffic.
+*/ -}}
+{{- if (index .Values "ingress-nginx" "enabled") }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-ingress-nginx-controller-peers
+  namespace: {{ .Release.Namespace }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: ingress-nginx
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: controller
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+{{- end }}

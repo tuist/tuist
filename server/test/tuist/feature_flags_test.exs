@@ -9,6 +9,14 @@ defmodule Tuist.FeatureFlagsTest do
 
   setup :set_mimic_from_context
 
+  test "runner payload minimization requires explicit enablement in every environment" do
+    for env <- [:dev, :test, :stag, :can, :prod], enabled <- [false, true] do
+      stub(Environment, :env, fn -> env end)
+      expect(FunWithFlags, :enabled?, fn :runner_payload_minimization -> enabled end)
+      assert FeatureFlags.runner_payload_minimization_enabled?() == enabled
+    end
+  end
+
   describe "organization_luft_enabled?/1" do
     test "requires the account flag in every environment, independently of personal AI" do
       account = %Account{id: 42}
@@ -17,6 +25,35 @@ defmodule Tuist.FeatureFlagsTest do
         stub(Environment, :env, fn -> env end)
         expect(FunWithFlags, :enabled?, fn :luft, [for: ^account] -> enabled end)
         assert FeatureFlags.organization_luft_enabled?(account) == enabled
+      end
+    end
+  end
+
+  describe "sandbox flags" do
+    test "canary and production open each platform with :sandboxes or its own flag, and the API with any of them" do
+      account = %Account{id: 42}
+
+      for env <- [:can, :prod], on <- [[], [:sandboxes], [:linux_sandboxes], [:macos_sandboxes]] do
+        stub(Environment, :env, fn -> env end)
+        stub(FunWithFlags, :enabled?, fn flag, [for: ^account] -> flag in on end)
+
+        assert FeatureFlags.sandbox_platform_enabled?(account, :linux) ==
+                 (:sandboxes in on or :linux_sandboxes in on)
+
+        assert FeatureFlags.sandbox_platform_enabled?(account, :darwin) ==
+                 (:sandboxes in on or :macos_sandboxes in on)
+
+        assert FeatureFlags.sandboxes_enabled?(account) == (on != [])
+      end
+    end
+
+    test "development, test and staging enable every platform without a flag" do
+      reject(FunWithFlags, :enabled?, 2)
+
+      for env <- [:dev, :test, :stag], platform <- [:linux, :darwin] do
+        stub(Environment, :env, fn -> env end)
+        assert FeatureFlags.sandbox_platform_enabled?(%Account{id: 42}, platform)
+        assert FeatureFlags.sandboxes_enabled?(%Account{id: 42})
       end
     end
   end

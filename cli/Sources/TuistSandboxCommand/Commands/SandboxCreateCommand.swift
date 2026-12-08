@@ -1,4 +1,5 @@
 import ArgumentParser
+import Foundation
 import TuistNooraExtension
 import TuistServer
 
@@ -31,7 +32,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "linux or macos. Defaults to linux, or macos with --xcode.")
+    @Option(name: .long, help: "linux or macos. Defaults to linux, or macos with --xcode, --os or --repository.")
     var platform: Platform?
 
     @Option(
@@ -42,6 +43,26 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         """
     )
     var xcode: String?
+
+    @Option(
+        name: .long,
+        help: """
+        macOS: the macOS release to run, such as macos-26, next to --xcode: an Xcode can be served on more than one. \
+        Implies --platform macos. Defaults to the release the Xcode's image runs. A sandbox keeps its macOS.
+        """
+    )
+    var os: String?
+
+    @Option(
+        name: .long,
+        help: """
+        macOS: the github.com repository (owner/name) the sandbox is for, connected to one of the account's projects. \
+        When its tuist.toml names a [sandbox.macos] prebuild script, the sandbox boots from its ready snapshot: the \
+        default branch cloned to ~/work/<name>, the script run there and its build products in place. \
+        Without --xcode and --os, it boots the Xcode and macOS that table pins. Implies --platform macos.
+        """
+    )
+    var repository: String?
 
     @Option(name: .long, help: "Template name. Defaults to the server's default template for the platform.")
     var template: String?
@@ -81,16 +102,51 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     )
     var lifetimeMinutes: Int?
 
+    @Option(
+        name: .customLong("wait-timeout"),
+        help: """
+        How long to wait for a host when every one is busy, such as 5m or 90s, up to 60m. Without it, the create fails \
+        with fleet_busy after the server's 25-second wait. With it, it tries again every 30 seconds or so until then, \
+        and fails with fleet_busy when no host freed up.
+        """
+    )
+    var waitTimeout: String?
+
+    /// `--wait-timeout` in seconds: a whole number followed by `s`, `m` or `h`, or by nothing for seconds.
+    var waitTimeoutSeconds: TimeInterval? {
+        get throws {
+            guard let waitTimeout else { return nil }
+            let units: [Character: Int] = ["s": 1, "m": 60, "h": 3600]
+            let text = waitTimeout.trimmingCharacters(in: .whitespaces).lowercased()
+            let unit = text.last.flatMap { units[$0] }
+            guard let count = Int(unit == nil ? text : String(text.dropLast())), (1 ... 3600).contains(count),
+                  case let seconds = count * (unit ?? 1), seconds <= 3600
+            else {
+                throw ValidationError("--wait-timeout must be a duration from 1s to 60m, such as 5m or 90s.")
+            }
+            return TimeInterval(seconds)
+        }
+    }
+
     public var jsonThroughNoora: Bool { true }
 
-    /// The platform the sandbox boots: --platform, else macOS when an Xcode is named, else Linux.
+    /// The platform the sandbox boots: --platform, else macOS when an Xcode, a macOS or a repository is named, else Linux.
     var resolvedPlatform: Platform {
-        platform ?? (xcode == nil ? .linux : .macos)
+        platform ?? (xcode == nil && os == nil && repository == nil ? .linux : .macos)
     }
 
     public func validate() throws {
         if xcode != nil, platform == .linux {
             throw ValidationError("--xcode picks a macOS sandbox's Xcode; drop --platform linux.")
+        }
+        if os != nil, platform == .linux {
+            throw ValidationError("--os picks a macOS sandbox's macOS release; drop --platform linux.")
+        }
+        if let repository {
+            if platform == .linux {
+                throw ValidationError("--repository prepares a macOS sandbox; drop --platform linux.")
+            }
+            try SandboxRepository.validate(repository)
         }
         let platform = resolvedPlatform
         switch (vcpus, memoryGB) {
@@ -106,6 +162,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             throw ValidationError("Workspace size must be 1–100 GB.")
         }
         try SandboxExtendCommand.validate(lifetimeMinutes: lifetimeMinutes)
+        _ = try waitTimeoutSeconds
         if let guaranteedVCPUs {
             if platform != .linux {
                 throw ValidationError("--guaranteed-vcpus is for Linux sandboxes; a macOS sandbox holds every vCPU.")
@@ -122,11 +179,14 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             platform: resolvedPlatform.server,
             template: template,
             xcodeVersion: xcode,
+            osVersion: os,
             vcpus: vcpus,
             memoryGB: memoryGB,
             workspaceGB: workspaceGb,
             guaranteedVCPUs: guaranteedVCPUs,
-            lifetimeMinutes: lifetimeMinutes
+            lifetimeMinutes: lifetimeMinutes,
+            repository: repository,
+            waitTimeout: try waitTimeoutSeconds
         )
     }
 }

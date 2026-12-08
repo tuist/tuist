@@ -55,8 +55,8 @@ pub async fn handle(
         }
     };
 
-    let mut peek_buf = [0u8; 1024];
-    let peeked = match client.peek(&mut peek_buf).await {
+    let mut peek_buf = vec![0u8; PEEK_LIMIT];
+    let peeked = match peek_head(&client, &mut peek_buf, CLIENT_HELLO_WAIT).await {
         Ok(n) => n,
         Err(err) => {
             eprintln!("condukt-egress conn: peek failed: {err}");
@@ -133,6 +133,37 @@ pub async fn handle(
             let event = Event::new(Kind::RequestFailed, request).with_reason(err);
             control.emit(event);
         }
+    }
+}
+
+/// One TLS record header plus the largest record body (2^14), which holds
+/// any ClientHello a real client sends in a single record.
+const PEEK_LIMIT: usize = 5 + 16 * 1024;
+
+/// How long to wait for the rest of a ClientHello whose record has started
+/// arriving. A client that stalls past it is judged on what arrived, which
+/// falls back to the destination IP as before.
+const CLIENT_HELLO_WAIT: Duration = Duration::from_secs(1);
+
+/// Peeks the connection's first bytes without consuming them, waiting for a
+/// TLS record to arrive whole, because SNI is only parsed from a whole
+/// record. A ClientHello that offers a post-quantum key share
+/// (X25519MLKEM768 adds 1,216 bytes) is ~1.5 KB: past the 1 KiB this used to
+/// peek, and not always in the first segment.
+async fn peek_head(client: &TcpStream, buf: &mut [u8], wait: Duration) -> std::io::Result<usize> {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let n = client.peek(buf).await?;
+        let record_len = if n >= 5 && sni::looks_like_tls(&buf[..n]) {
+            5 + usize::from(u16::from_be_bytes([buf[3], buf[4]]))
+        } else {
+            0
+        };
+        if n == 0 || n >= record_len.min(buf.len()) || tokio::time::Instant::now() >= deadline {
+            return Ok(n);
+        }
+        // peek returns at once while any bytes are buffered, so poll for the rest.
+        tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
@@ -402,6 +433,72 @@ fn load_system_roots() -> Vec<rustls::pki_types::CertificateDer<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Connects to a fresh listener and returns (client side, accepted side).
+    async fn tcp_pair() -> (TcpStream, TcpStream) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (accepted, _) = listener.accept().await.unwrap();
+        (client, accepted)
+    }
+
+    fn tls_record(body_len: usize) -> Vec<u8> {
+        let mut record = vec![0x16, 0x03, 0x01];
+        record.extend_from_slice(&(body_len as u16).to_be_bytes());
+        record.resize(5 + body_len, 0xab);
+        record
+    }
+
+    #[tokio::test]
+    async fn peek_head_waits_for_a_client_hello_larger_than_one_kib_split_across_writes() {
+        // A post-quantum ClientHello is ~1.5 KB; send it in two writes.
+        let (mut client, accepted) = tcp_pair().await;
+        let record = tls_record(1_500);
+        client.write_all(&record[..600]).await.unwrap();
+        let rest = record[600..].to_vec();
+        let writer = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            client.write_all(&rest).await.unwrap();
+            client
+        });
+
+        let mut buf = vec![0u8; PEEK_LIMIT];
+        let n = peek_head(&accepted, &mut buf, CLIENT_HELLO_WAIT)
+            .await
+            .unwrap();
+        assert_eq!(&buf[..n], &record[..]);
+        drop(writer.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn peek_head_returns_what_arrived_when_a_client_hello_stalls() {
+        let (mut client, accepted) = tcp_pair().await;
+        let record = tls_record(1_500);
+        client.write_all(&record[..600]).await.unwrap();
+
+        let mut buf = vec![0u8; PEEK_LIMIT];
+        let n = peek_head(&accepted, &mut buf, Duration::from_millis(50))
+            .await
+            .unwrap();
+        assert_eq!(n, 600);
+    }
+
+    #[tokio::test]
+    async fn peek_head_returns_plain_http_at_once() {
+        let (mut client, accepted) = tcp_pair().await;
+        let req = b"GET / HTTP/1.1\r\nHost: plain.example.com\r\n\r\n";
+        client.write_all(req).await.unwrap();
+
+        let mut buf = vec![0u8; PEEK_LIMIT];
+        let started = std::time::Instant::now();
+        let n = peek_head(&accepted, &mut buf, CLIENT_HELLO_WAIT)
+            .await
+            .unwrap();
+        assert_eq!(&buf[..n], &req[..]);
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
 
     #[test]
     fn parse_http_host_reads_the_host_header_case_insensitively() {

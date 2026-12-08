@@ -2,8 +2,10 @@
     import Foundation
     import Testing
 
+    import TestCoverageAttribution
     @testable import TuistAutomation
 
+    @Suite(.coverageAttribution)
     struct XCTestRunTests {
         // MARK: - Format v2 (TestConfigurations)
 

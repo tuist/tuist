@@ -1658,6 +1658,24 @@ struct GenerateAcceptanceTestmacOSAppWithExtensions {
 }
 
 @Suite(.coverageAttribution)
+struct GenerateAcceptanceTestMacOSAppWithLoginItem {
+    @Test(.withFixture("generated_macos_app_with_login_item"), .inTemporaryDirectory)
+    func macos_app_with_login_item() async throws {
+        let fileSystem = FileSystem()
+        try await run(GenerateCommand.self)
+        try await run(BuildCommand.self, "MainApp")
+
+        let app = try await productPath(for: "MainApp.app", destination: "Debug")
+        let frameworks = app.appending(components: "Contents", "Frameworks")
+        let loginItem = app.appending(components: "Contents", "Library", "LoginItems", "LoginItem.app")
+        #expect(try await fileSystem.exists(loginItem))
+        #expect(try await fileSystem.exists(frameworks.appending(component: "SharedFramework.framework")))
+        #expect(try await fileSystem.exists(frameworks.appending(component: "HelperFramework.framework")))
+        #expect(try await !fileSystem.exists(loginItem.appending(components: "Contents", "Frameworks")))
+    }
+}
+
+@Suite(.coverageAttribution)
 struct GenerateAcceptanceTestiOSAppWithNoneLinkingStatusFramework {
     @Test(.disabled(), .withFixture("generated_ios_app_with_none_linking_status_framework"), .inTemporaryDirectory)
     func ios_app_with_none_linking_status_framework() async throws {
