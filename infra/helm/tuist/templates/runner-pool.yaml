@@ -910,8 +910,8 @@ spec:
   {{- if ne $shapeRuntimeClass "kata-qemu" }}
   {{- fail "exclusive CPUs require runnersFleetLinux.shapeRuntimeClass kata-qemu" }}
   {{- end }}
-  {{- if ne (mod $vcpus 2) 0 }}
-  {{- fail (printf "runnersFleetLinux.shapes[%s].exclusiveCPUs requires an even number of vcpus" $shapeKey) }}
+  {{- if ne (mod $podCPU 2000) 0 }}
+  {{- fail (printf "runnersFleetLinux.shapes[%s].exclusiveCPUs requires an even number of vcpus, or guestVCPUs" $shapeKey) }}
   {{- end }}
   {{- if $kataPodFixedTooSmall }}
   {{- fail (printf "runnersFleetLinux.shapes[%s].exclusiveCPUs needs kataContainers.podFixed.memory of at least 3584Mi (Kata's 2Gi guest base plus host headroom), got %v" $shapeKey $.Values.kataContainers.podFixed.memory) }}

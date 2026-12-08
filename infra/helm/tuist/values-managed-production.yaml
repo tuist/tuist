@@ -2848,8 +2848,11 @@ runnersFleetLinux:
     maxReplicas: 120
     scaleDownCooldownSeconds: 300
   shapes:
-    - { vcpus: 1, memoryGb: 2 }
-    - { vcpus: 2, memoryGb: 4 }
+    # Every CI shape runs on dedicated cores, one physical core per vCPU
+    # (both SMT threads pinned, guestVCPUs online); only sandboxes share
+    # cores. Idle warm runners yield to any pool's queued jobs.
+    - { vcpus: 1, memoryGb: 2, exclusiveCPUs: true, guestVCPUs: 1 }
+    - { vcpus: 2, memoryGb: 4, exclusiveCPUs: true, guestVCPUs: 2 }
     # Default shape: all `tuist-default` + `linux` default-profile
     # (`tuist-linux`) traffic lands here, so it carries the fleet's warm
     # floor. Sized against RAM, not slots: request == limit == the
@@ -2876,16 +2879,21 @@ runnersFleetLinux:
     - vcpus: 2
       memoryGb: 8
       default: true
+      exclusiveCPUs: true
+      guestVCPUs: 2
       autoscaling:
         minWarmPoolFloor: 4
-    - { vcpus: 4, memoryGb: 8 }
-    - { vcpus: 4, memoryGb: 16 }
-    - { vcpus: 8, memoryGb: 16 }
+    - { vcpus: 4, memoryGb: 8, exclusiveCPUs: true, guestVCPUs: 4 }
+    - { vcpus: 4, memoryGb: 16, exclusiveCPUs: true, guestVCPUs: 4 }
+    - { vcpus: 8, memoryGb: 16, exclusiveCPUs: true, guestVCPUs: 8 }
     # Exclusive CPUs again since 2026-11-19, under kata-qemu-32g (5120Mi
     # podFixed), so each idle 32 GiB runner reserves 37 GiB.
     - vcpus: 8
       memoryGb: 32
       exclusiveCPUs: true
+      # One core per vCPU: without it the 8 vCPUs ran on both threads of
+      # 4 cores, which built Redis about 60% slower on the 4 vCPU shape.
+      guestVCPUs: 8
       autoscaling:
         maxLearnedWarmPoolFloor: 2
     # Exclusive CPUs since 2026-11-19, under kata-qemu-32g (5120Mi podFixed),
