@@ -98,7 +98,16 @@ removes all but the account.
 - The operator tier's `tuist-ops-diag` (UID 481, principal `ops@<NodeName>`)
   shares the drop-in's `Match` block, the guard and the auth log. Its pf rule
   blocks only private, link-local and multicast destinations and loopback, so
-  it reaches the public internet. Its one extra sudo command is
+  it reaches the public internet. That rule matches its own sockets only (`user
+  481`); a diag VM runs as the admin, so its guest gets a runner VM's
+  boundary instead: the VM guard (`com.apple/tuist.vmguard`, keyed on vmnet's
+  guest range) keeps it off private networks and the host except the runner
+  cache carve-outs and the host's DNS, DHCP and Actions cache. The wrapper
+  therefore runs vmnet guests only, never bridged (no rule matches a guest on
+  the machines segment), and `start` refuses while pf is disabled or the VM
+  guard is not loaded. The wrapper runs as root with the caller's environment,
+  so it sets its own `PATH` and sudoers gives both users a `secure_path`. Its
+  one extra sudo command is
   `/usr/local/libexec/tuist-diag-vm` (`hostSSHVMWrapperBody`), which checks
   every argument because sudoers cannot: it touches only `diag-*` VMs, starts
   one only from a local `tuist-golden-*` base, within `HostCPU`/`HostMemoryMB`,
