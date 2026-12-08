@@ -916,7 +916,9 @@ base_queues = [
   # release before it never claim a job they have no worker for.
   test_reports: 5,
   sandbox_archives: 2,
-  sandbox_snapshot_copies: 1
+  sandbox_snapshot_copies: 1,
+  # Zero to Bazel runs: each holds an executor for up to an hour and a half.
+  bazel_migrations: 2
 ]
 
 process_build_queue = {:process_build, Tuist.Environment.process_build_queue_concurrency()}

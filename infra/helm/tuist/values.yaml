@@ -1066,6 +1066,19 @@ server:
     claudeLinkedBilling:
       enabled: false
       item: ANTHROPIC_LINKED_BILLING
+    # Sign in with ChatGPT for Zero to Bazel (Tuist.BazelMigrations.ChatGPT):
+    # the `client_id` text field of Tuist's OpenAI app. Without it the
+    # ChatGPT step stays off. Enable only after the item exists in the
+    # environment's vault; a missing item blocks the deploy.
+    chatgpt:
+      enabled: false
+      item: CHATGPT
+    # Zero to Bazel's own GitHub App (Tuist.BazelMigrations.GitHubApp): the
+    # `app_id`, `slug` and `private_key` fields. Without it nobody can start a
+    # run. Enable per environment only after the item exists in its vault.
+    zeroToBazelGithubApp:
+      enabled: false
+      item: ZERO_TO_BAZEL_GITHUB_APP
     # Origin app identity. Enable only after the registered App ID and its
     # signing key exist together in the environment's vault.
     originAppKey:

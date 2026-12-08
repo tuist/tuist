@@ -3830,3 +3830,8 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "(Optional)"
 msgstr ""
+
+#: lib/tuist_web/controllers/bazel_chatgpt_controller.ex:52
+#, elixir-autogen, elixir-format
+msgid "Tuist couldn't connect your ChatGPT account. Try again."
+msgstr ""

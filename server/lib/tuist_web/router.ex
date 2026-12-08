@@ -295,6 +295,33 @@ defmodule TuistWeb.Router do
     plug TuistWeb.Marketing.Preferences
   end
 
+  # Zero to Bazel's site has its own layout: none of the dashboard's or
+  # marketing site's chrome, scripts or styles.
+  pipeline :zero_to_bazel do
+    plug :accepts, ["html"]
+    plug :fetch_session
+    plug :fetch_live_flash
+    plug :put_root_layout, html: {TuistWeb.ZeroToBazel.Layouts, :root}
+    plug :protect_from_forgery
+    plug :put_secure_browser_headers
+    plug :fetch_current_user
+    plug SentryContextPlug
+    plug ObservabilityContextPlug
+    plug :content_security_policy
+  end
+
+  pipeline :zero_to_bazel_landing do
+    plug :put_request_kind, "marketing"
+    plug :enable_robot_indexing
+    plug :mark_public_marketing_page
+    plug AttributionPlug, :landing
+  end
+
+  pipeline :zero_to_bazel_flow do
+    plug :put_request_kind, "page_load"
+    plug :disable_robot_indexing
+  end
+
   pipeline :pulse_project_fallback do
     plug TuistWeb.Plugs.PulseRoutesPlug, :project_fallback
   end
@@ -1669,6 +1696,30 @@ defmodule TuistWeb.Router do
 
     post "/runners/image-releases", RunnerImageReleasesController, :create
     post "/runners/image-releases/probes", RunnerImageReleasesController, :probes
+  end
+
+  # Zero to Bazel's Sign in with ChatGPT (off until Tuist's client ID is set),
+  # under the reserved `zero-to-bazel` handle so no account's routes collide.
+  scope "/zero-to-bazel/chatgpt", TuistWeb do
+    pipe_through [:browser_app, :require_authenticated_user]
+    get "/connect", BazelChatGPTController, :connect
+    get "/callback", BazelChatGPTController, :callback
+    delete "/", BazelChatGPTController, :disconnect
+  end
+
+  # Zero to Bazel: the indexable landing page, then the signed-in flow.
+  scope "/zero-to-bazel", TuistWeb.ZeroToBazel do
+    pipe_through [:open_api, :zero_to_bazel_landing, :zero_to_bazel]
+    get "/", LandingController, :show, metadata: %{type: :marketing}
+  end
+
+  scope "/zero-to-bazel", TuistWeb.ZeroToBazel do
+    pipe_through [:open_api, :zero_to_bazel_flow, :zero_to_bazel]
+
+    live_session :zero_to_bazel, layout: false, on_mount: [{TuistWeb.Authentication, :mount_current_user}] do
+      live "/start", FlowLive, :start
+      live "/runs/:id", FlowLive, :run
+    end
   end
 
   scope "/sandbox-ports", TuistWeb do

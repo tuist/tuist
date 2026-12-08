@@ -2805,6 +2805,40 @@ defmodule Tuist.Environment do
     end
   end
 
+  @doc """
+  Tuist's Sign in with ChatGPT client (`TUIST_CHATGPT_CLIENT_ID`, and
+  `TUIST_CHATGPT_CLIENT_SECRET` for a confidential client). Zero to Bazel
+  offers ChatGPT only while a client ID is set; OpenAI issues it after
+  reviewing our application, so it is unset until then.
+  """
+  def chatgpt_client_id(secrets \\ secrets()), do: blank_to_nil(get([:chatgpt, :client_id], secrets))
+  def chatgpt_client_secret(secrets \\ secrets()), do: blank_to_nil(get([:chatgpt, :client_secret], secrets))
+
+  @doc "Scopes requested from OpenAI; ChatGPT plan usage needs its own scope beside the identity ones."
+  def chatgpt_scope(secrets \\ secrets()) do
+    get([:chatgpt, :scope], secrets,
+      default_value: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
+    )
+  end
+
+  @doc """
+  Zero to Bazel's own GitHub App (`TUIST_ZERO_TO_BAZEL_GITHUB_APP_ID`,
+  `_SLUG` and `_PRIVATE_KEY`), which users install on the one repository
+  they migrate. It holds the code access the main Tuist app doesn't have:
+  contents, pull requests and workflows.
+  """
+  def zero_to_bazel_github_app_id(secrets \\ secrets()),
+    do: blank_to_nil(get([:zero_to_bazel, :github_app, :id], secrets))
+
+  def zero_to_bazel_github_app_slug(secrets \\ secrets()),
+    do: blank_to_nil(get([:zero_to_bazel, :github_app, :slug], secrets))
+
+  def zero_to_bazel_github_app_private_key(secrets \\ secrets()),
+    do: blank_to_nil(get([:zero_to_bazel, :github_app, :private_key], secrets))
+
+  defp blank_to_nil(value) when is_binary(value), do: if(String.trim(value) == "", do: nil, else: value)
+  defp blank_to_nil(value), do: value
+
   def anthropic_api_url do
     anthropic_api_url_override() || "https://api.anthropic.com"
   end

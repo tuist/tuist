@@ -114,6 +114,12 @@ server:
     # Static key authenticating sealed volume-key responses (KURA_VOLUME_TRANSPORT_KEYS).
     kuraVolumeTransportKeys:
       enabled: true
+    # Sign in with ChatGPT (Zero to Bazel): CHATGPT/client_id in this env's vault.
+    chatgpt:
+      enabled: true
+    # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
+    zeroToBazelGithubApp:
+      enabled: true
     # Cloak key rotation off V1, step 2 of the Tuist.Vault moduledoc: new
     # writes use k2026-11 (SECRET_KEYS/encryption_keys); V1 stays to read
     # existing values until they are re-encrypted.

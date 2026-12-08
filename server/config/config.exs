@@ -31,6 +31,7 @@ blocked_account_handles = [
   "support",
   "faq",
   "terms",
+  "zero-to-bazel",
   "privacy",
   "cookie",
   "legal",
@@ -228,6 +229,14 @@ config :esbuild,
     ],
     cd: Path.expand("../assets/apidocs", __DIR__),
     env: %{"NODE_PATH" => "#{Path.expand("../deps", __DIR__)}:#{node_modules_path}"}
+  ],
+  # Zero to Bazel stands apart from the Tuist dashboard and marketing site:
+  # only the LiveView client and its own stylesheet, no Noora.
+  zero_to_bazel: [
+    args:
+      ~w(zero_to_bazel.js --bundle --target=es2017 --outdir=../../priv/static/zero-to-bazel/assets --entry-names=bundle),
+    cd: Path.expand("../assets/zero_to_bazel", __DIR__),
+    env: %{"NODE_PATH" => Path.expand("../deps", __DIR__)}
   ]
 
 config :excellent_migrations, start_after: "20240926093919"

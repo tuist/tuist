@@ -34,6 +34,7 @@ hello-*.tar
 /priv/static/marketing/assets/
 /priv/static/docs/assets/
 /priv/static/apidocs/assets/
+/priv/static/zero-to-bazel/assets/
 /priv/static/storybook/assets/
 
 # Ignore digested assets cache.

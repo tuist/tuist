@@ -285,13 +285,15 @@ defmodule Tuist.MixProject do
         "esbuild app",
         "esbuild marketing",
         "esbuild docs",
-        "esbuild apidocs"
+        "esbuild apidocs",
+        "esbuild zero_to_bazel"
       ],
       "assets.deploy": [
         "esbuild marketing --minify",
         "esbuild docs --minify",
         "esbuild app --minify",
         "esbuild apidocs --minify",
+        "esbuild zero_to_bazel --minify",
         "phx.digest"
       ]
     ]

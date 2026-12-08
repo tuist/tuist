@@ -30,7 +30,8 @@ base_watchers = [
   esbuild_app: {Esbuild, :install_and_run, [:app, ~w(--sourcemap --watch)]},
   esbuild_marketing: {Esbuild, :install_and_run, [:marketing, ~w(--sourcemap --watch)]},
   esbuild_docs: {Esbuild, :install_and_run, [:docs, ~w(--sourcemap --watch)]},
-  esbuild_apidocs: {Esbuild, :install_and_run, [:apidocs, ~w(--sourcemap --watch)]}
+  esbuild_apidocs: {Esbuild, :install_and_run, [:apidocs, ~w(--sourcemap --watch)]},
+  esbuild_zero_to_bazel: {Esbuild, :install_and_run, [:zero_to_bazel, ~w(--sourcemap --watch)]}
 ]
 
 # ## SSL Support
@@ -152,6 +153,12 @@ config :esbuild,
       ~w(apidocs.js --bundle --target=es2017 --outfile=../../priv/static/apidocs/assets/bundle.js --external:/fonts/* --external:/images/*),
     cd: Path.expand("../assets/apidocs", __DIR__),
     env: %{"NODE_PATH" => "#{deps_path}:#{node_modules_path}"}
+  ],
+  zero_to_bazel: [
+    args:
+      ~w(zero_to_bazel.js --bundle --target=es2017 --outdir=../../priv/static/zero-to-bazel/assets --entry-names=bundle),
+    cd: Path.expand("../assets/zero_to_bazel", __DIR__),
+    env: %{"NODE_PATH" => deps_path}
   ]
 
 # Do not include metadata nor timestamps in development logs
@@ -224,6 +231,18 @@ config :tuist, TuistWeb.Endpoint,
   reloadable_path_deps: [:noora],
   watchers: if(code_reloader_enabled, do: base_watchers, else: []),
   live_reload: if(code_reloader_enabled, do: [patterns: base_live_reload_patterns], else: [])
+
+# Zero to Bazel runs on this machine against the dev Kura (`TUIST_BAZEL_MIGRATIONS_REMOTE_CACHE`)
+# and commits the pull request to a local clone. `TUIST_BAZEL_MIGRATIONS_REPLAY` names a
+# directory of recorded `<repo>/migration.patch` files that stand in for the agent; without it
+# the agent runs live as Codex on the user's ChatGPT plan.
+config :tuist,
+  bazel_migrations_executor: Tuist.BazelMigrations.Executor.Local,
+  bazel_migrations_publisher: Tuist.BazelMigrations.Publisher.Local,
+  bazel_migrations_connect_repository: false,
+  bazel_migrations_remote_cache: System.get_env("TUIST_BAZEL_MIGRATIONS_REMOTE_CACHE", "grpc://127.0.0.1:4100"),
+  bazel_migrations_pipeline_env: [{"ZTB_BAZEL", System.get_env("TUIST_BAZEL_MIGRATIONS_BAZEL", "bazel")}],
+  bazel_migrations_replay: System.get_env("TUIST_BAZEL_MIGRATIONS_REPLAY")
 
 # Enable dev routes for dashboard and mailbox
 config :tuist, dev_routes: true

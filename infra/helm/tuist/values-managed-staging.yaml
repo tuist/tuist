@@ -190,6 +190,12 @@ server:
     # Static key authenticating sealed volume-key responses (KURA_VOLUME_TRANSPORT_KEYS).
     kuraVolumeTransportKeys:
       enabled: true
+    # Sign in with ChatGPT (Zero to Bazel): CHATGPT/client_id in this env's vault.
+    chatgpt:
+      enabled: true
+    # Zero to Bazel's GitHub App: ZERO_TO_BAZEL_GITHUB_APP in this env's vault.
+    zeroToBazelGithubApp:
+      enabled: true
     originAppKey:
       enabled: true
     # Rotation rehearsal, step 4 of the Tuist.Vault moduledoc: every value was
