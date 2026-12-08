@@ -62,14 +62,14 @@ func acceptanceTestsEnvironmentVariables() -> [String: EnvironmentVariable] {
     ]
 }
 
+// Their Swift Testing suites carry `.coverageAttribution`, so each test records its own coverage
+// evidence for test selection, which needs tests that don't overlap in one process.
 func tuistTestUnitTargets() -> [TestableTarget] {
     var unitTestTargets: [TestableTarget] = Module.allCases.flatMap(\.unitTestTargets).map {
-        // Their Swift Testing suites carry `.coverageAttribution`, so each test records its own coverage
-        // evidence for test selection, which needs tests that don't overlap in one process.
         .testableTarget(target: .target($0.name), parallelization: .disabled)
     }
     if Module.includeEE() {
-        unitTestTargets.append(.testableTarget(target: .target("TuistCacheEETests"), parallelization: .enabled))
+        unitTestTargets.append(.testableTarget(target: .target("TuistCacheEETests"), parallelization: .disabled))
     }
     return unitTestTargets
 }

@@ -490,8 +490,7 @@ or else one by one from the latest run whose executed files
 match, and so it does for tests skipped by identifier (`--skip-test-targets`,
 `-skip-testing`). Their Swift Testing suites carry `.coverageAttribution` and
 `Project.swift` runs those targets serially, so they record evidence too;
-acceptance tests and `TuistCacheEETests`' Swift Testing tests have none, so when
-skipped they stay gaps (`not_linked` or `no_evidence`).
+acceptance tests have none, so when skipped they stay gaps (`not_linked` or `no_evidence`).
 Quarantined tests are outside the figure either way. On main a run in progress
 finishes and only the newest push waits behind it, so pushes in between are never
 run and their changes land in the next run's diff; a new push to a
