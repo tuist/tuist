@@ -351,6 +351,8 @@ spec:
       tolerations:
         - key: tuist.dev/reserved-for
           operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
       {{- with .Values.sandboxes.tolerations }}
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -808,6 +810,8 @@ spec:
       # Same as the daemon: a template rollout must reach reserved hosts.
       tolerations:
         - key: tuist.dev/reserved-for
+          operator: Exists
+        - key: tuist.dev/floor-for
           operator: Exists
       {{- with .Values.sandboxes.tolerations }}
         {{- toYaml . | nindent 8 }}

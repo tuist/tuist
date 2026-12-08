@@ -291,6 +291,9 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	if err := r.reconcileReservation(ctx, pool, pods.Items); err != nil {
 		logger.Error(err, "reconcile node reservation; will retry next tick")
 	}
+	if err := r.retireIdlePodsOnFloorHosts(ctx, pool); err != nil {
+		logger.Error(err, "clear floor hosts; will retry next tick")
+	}
 
 	// Warm capacity is counted here, in the one pass with no early
 	// returns, rather than alongside the classification below. The reap

@@ -33,7 +33,11 @@ const sandboxAvoidForAnnotation = "tuist.dev/sandbox-avoid-for"
 // larger holds it. Preference: reserved for the pool, then already avoided
 // for it (so the choice does not wander between ticks), then the least
 // sandbox CPU, since that host empties soonest; ties break on name.
-func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandboxDaemon, pools map[string]*tuistv1.RunnerPool) map[string]string {
+//
+// Queued jobs come before the floor: `queued` is each pool's waiting jobs,
+// and while the ones no idle runner of their pool takes need more CPU than
+// the unchosen hosts have free, hosts are given back, the last chosen first.
+func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandboxDaemon, pools map[string]*tuistv1.RunnerPool, queued map[string]int32) map[string]string {
 	protected := sandboxProtectedRunners(pods, pools)
 	sandboxCPU := map[string]int64{}
 	for _, d := range daemons {
@@ -76,6 +80,7 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 	sort.Strings(names)
 
 	avoided := map[string]string{}
+	var chosen []string
 	for _, name := range names {
 		pool := pools[name]
 		missing := int(pool.Spec.Autoscaling.MinWarmPoolFloorOrDefault()) - seated[name]
@@ -115,7 +120,54 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 		})
 		for _, node := range candidates[:min(missing, len(candidates))] {
 			avoided[node.Name] = name
+			chosen = append(chosen, node.Name)
 		}
+	}
+	if len(chosen) == 0 {
+		return avoided
+	}
+
+	// What queued jobs can use: a host's CPU less every Pod on it except
+	// the idle runners the floor does not protect, which make way for a
+	// queued job (preemptForStarvedSiblings).
+	free := map[string]int64{}
+	for i := range nodes {
+		node := &nodes[i]
+		if nodeFilterReason(node) == "" {
+			free[node.Name] = node.Status.Allocatable.Cpu().MilliValue()
+		}
+	}
+	idle := map[string]int32{}
+	for i := range pods {
+		pod := &pods[i]
+		if pod.Spec.NodeName == "" || !isAlive(pod) {
+			continue
+		}
+		if isRunnerPod(pod) && isIdle(pod) {
+			idle[pod.Labels["tuist.dev/runner-pool"]]++
+			if !protected[pod.UID] {
+				continue
+			}
+		}
+		if _, ok := free[pod.Spec.NodeName]; ok {
+			footprint := podFootprint(pod)
+			free[pod.Spec.NodeName] -= footprint.Cpu().MilliValue()
+		}
+	}
+	var demand, room int64
+	for name, pool := range pools {
+		if pool.Spec.OS == "linux" {
+			demand += int64(max(queued[name]-idle[name], 0)) * int64(pool.Spec.PodCPUMilli)
+		}
+	}
+	for node, cpu := range free {
+		if avoided[node] == "" {
+			room += max(cpu, 0)
+		}
+	}
+	for i := len(chosen) - 1; i >= 0 && demand > room; i-- {
+		delete(avoided, chosen[i])
+		room += max(free[chosen[i]], 0)
 	}
 	return avoided
 }
@@ -129,14 +181,23 @@ func reservedFor(node *corev1.Node, pool string) bool {
 	return false
 }
 
-// markSandboxFloorHosts writes sandboxAvoidForAnnotation to match `avoided`,
-// so remote execution's warm slots go to those hosts last and an operator
-// can see which hosts are kept whole for a floor.
+// markSandboxFloorHosts writes sandboxAvoidForAnnotation and the
+// podtemplate.FloorTaintKey taint to match `avoided`, so remote execution's
+// warm slots go to those hosts last, other pools' runners stop landing
+// there (the pool's reconciler retires their idle ones,
+// retireIdlePodsOnFloorHosts), and an operator can see which hosts are kept
+// whole for a floor. Since 2026-12-08 every Linux shape pins its cores, and
+// small runners packing onto the avoided hosts left 16 vCPU floors unseated.
 func (r *AutoscalerReconciler) markSandboxFloorHosts(ctx context.Context, nodes []corev1.Node, avoided map[string]string) error {
 	var errs []error
 	for i := range nodes {
 		node := &nodes[i]
-		if node.Annotations[sandboxAvoidForAnnotation] == avoided[node.Name] {
+		taint := floorTaintValue(node)
+		want := ""
+		if avoided[node.Name] != "" {
+			want = podtemplate.ReservationValue(avoided[node.Name])
+		}
+		if node.Annotations[sandboxAvoidForAnnotation] == avoided[node.Name] && taint == want {
 			continue
 		}
 		patched := node.DeepCopy()
@@ -148,11 +209,52 @@ func (r *AutoscalerReconciler) markSandboxFloorHosts(ctx context.Context, nodes 
 			}
 			patched.Annotations[sandboxAvoidForAnnotation] = avoided[node.Name]
 		}
+		taints := patched.Spec.Taints[:0]
+		for _, t := range patched.Spec.Taints {
+			if t.Key != podtemplate.FloorTaintKey {
+				taints = append(taints, t)
+			}
+		}
+		if want != "" {
+			taints = append(taints, corev1.Taint{Key: podtemplate.FloorTaintKey, Value: want, Effect: corev1.TaintEffectNoSchedule})
+		}
+		patched.Spec.Taints = taints
 		if err := r.Patch(ctx, patched, optimisticPatch(node)); err != nil {
 			errs = append(errs, fmt.Errorf("sandbox floor host mark on %s: %w", node.Name, err))
 			continue
 		}
 		log.FromContext(ctx).Info("sandbox floor host", "node", node.Name, "avoidFor", avoided[node.Name])
+	}
+	return errors.Join(errs...)
+}
+
+// floorTaintValue is the pool value of the node's podtemplate.FloorTaintKey
+// taint, or "" when it has none.
+func floorTaintValue(node *corev1.Node) string {
+	for _, taint := range node.Spec.Taints {
+		if taint.Key == podtemplate.FloorTaintKey {
+			return taint.Value
+		}
+	}
+	return ""
+}
+
+// retireIdlePodsOnFloorHosts retires the other pools' idle runners on the
+// hosts tainted for `pool`'s floor, so the host empties as its jobs finish.
+func (r *RunnerPoolReconciler) retireIdlePodsOnFloorHosts(ctx context.Context, pool *tuistv1.RunnerPool) error {
+	if pool.Spec.OS != "linux" {
+		return nil
+	}
+	nodes, err := r.fleetNodes(ctx, pool)
+	if err != nil {
+		return err
+	}
+	value := podtemplate.ReservationValue(pool.Name)
+	var errs []error
+	for i := range nodes {
+		if floorTaintValue(&nodes[i]) == value {
+			errs = append(errs, r.retireIdlePodsOnReservedNode(ctx, &nodes[i], pool, r.now()))
+		}
 	}
 	return errors.Join(errs...)
 }

@@ -74,6 +74,14 @@ const (
 	// reservation would eat its own result.
 	ReservationTaintKey = "tuist.dev/reserved-for"
 
+	// FloorTaintKey is the taint the controller puts on a host it keeps
+	// whole for a pool's protected warm floor (protectFloorFromSandboxes).
+	// Like the reservation it is NoSchedule and its value is the pool,
+	// which alone tolerates it, so other pools' runners stop packing onto
+	// the host while its jobs finish. Unlike a reservation it does not
+	// reclaim sandboxes and has no timeout: it lifts once the floor seats.
+	FloorTaintKey = "tuist.dev/floor-for"
+
 	// KVMNodeLabel marks a Kata host the CAPI provider has proven can run
 	// nested guests: the KVM-enabled guest kernel is installed, the Kata
 	// configuration accepts it per Pod, and host KVM runs with nesting on.
@@ -1197,6 +1205,12 @@ func schedulingFor(pool *tuistv1.RunnerPool) (map[string]string, []corev1.Tolera
 				Effect:   corev1.TaintEffectNoSchedule,
 			},
 			reservationToleration(pool),
+			{
+				Key:      FloorTaintKey,
+				Operator: corev1.TolerationOpEqual,
+				Value:    ReservationValue(pool.Name),
+				Effect:   corev1.TaintEffectNoSchedule,
+			},
 		}
 	default:
 		selector := map[string]string{

@@ -142,8 +142,11 @@ func TestBuild_LinuxScheduling(t *testing.T) {
 	if _, present := pod.Spec.NodeSelector["tuist.dev/runtime"]; present {
 		t.Errorf("nodeSelector should NOT carry tuist.dev/runtime on Linux pools")
 	}
-	if len(pod.Spec.Tolerations) != 2 {
-		t.Fatalf("Tolerations = %+v, want the bare-metal runner-tier plus the reservation toleration", pod.Spec.Tolerations)
+	if len(pod.Spec.Tolerations) != 3 {
+		t.Fatalf("Tolerations = %+v, want the bare-metal runner-tier plus the reservation and floor tolerations", pod.Spec.Tolerations)
+	}
+	if floor := pod.Spec.Tolerations[2]; floor.Key != FloorTaintKey || floor.Value != ReservationValue(basePool("linux").Name) || floor.Effect != "NoSchedule" {
+		t.Errorf("floor Toleration = %+v, want %s=%s:NoSchedule for the pool alone", floor, FloorTaintKey, ReservationValue(basePool("linux").Name))
 	}
 	tol := pod.Spec.Tolerations[0]
 	if tol.Key != "tuist.dev/runner-tier" || tol.Value != "bare-metal" || tol.Effect != "NoSchedule" {

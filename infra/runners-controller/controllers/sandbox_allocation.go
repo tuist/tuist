@@ -62,7 +62,11 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	}
 	// A failed taint write must not hold up the grants, which expire.
 	taintErr := r.markSandboxGrowthNodes(ctx, nodes.Items, daemons, r.now())
-	avoided := sandboxFloorHosts(nodes.Items, pods.Items, daemons, fleetPools(fleet))
+	queued := map[string]int32{}
+	for name, member := range fleet.members {
+		queued[name] = member.queued
+	}
+	avoided := sandboxFloorHosts(nodes.Items, pods.Items, daemons, fleetPools(fleet), queued)
 	taintErr = errors.Join(taintErr, r.markSandboxFloorHosts(ctx, nodes.Items, avoided))
 	for i := range nodes.Items {
 		node := &nodes.Items[i]

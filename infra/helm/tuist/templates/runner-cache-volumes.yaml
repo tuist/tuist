@@ -164,6 +164,8 @@ spec:
           operator: Exists
         - key: tuist.dev/reserved-for
           operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
         # The agent lifts the disk guard it sets, so it must stay on a guarded host.
         - key: tuist.dev/disk-guard
           operator: Exists

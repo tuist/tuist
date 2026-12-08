@@ -43,13 +43,15 @@ func hasDiskGuardTaint(node *corev1.Node) bool {
 
 // runnerToleratedTaintKeys are the NoSchedule taints every runner Pod
 // tolerates (podtemplate's nodePlacement): the fleets' own marker taints.
-// The reservation key is tolerated only by its own pool and is handled by
-// isReserved; the kubelet's node.kubernetes.io/ taints mirror the
-// conditions and the cordon nodeFilterReason already reads.
+// The reservation and floor keys are tolerated only by their own pool and
+// are handled by isReserved and sandboxFloorHosts; the kubelet's
+// node.kubernetes.io/ taints mirror the conditions and the cordon
+// nodeFilterReason already reads.
 var runnerToleratedTaintKeys = map[string]bool{
 	"tuist.dev/runner-tier":         true,
 	"tuist.dev/macos":               true,
 	podtemplate.ReservationTaintKey: true,
+	podtemplate.FloorTaintKey:       true,
 }
 
 // hasUntoleratedTaint reports a NoSchedule or NoExecute taint no runner Pod
