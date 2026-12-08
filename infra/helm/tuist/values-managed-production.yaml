@@ -2730,6 +2730,9 @@ runnersController:
 # `/api/internal/runners/desired_replicas` rolling-P95 signal.
 runnersFleetLinux:
   enabled: true
+  # Per-shape `-images` pools, so runner profiles can run account images.
+  accountImagePools:
+    enabled: true
   # Converge existing and replacement hosts through the normal deployment.
   cacheVolumes:
     enabled: true
