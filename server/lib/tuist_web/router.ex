@@ -1646,6 +1646,14 @@ defmodule TuistWeb.Router do
     post "/sandboxes/ssh", SandboxSSHController, :create, log: false
   end
 
+  # The runner image release workflow, authenticated by its GitHub Actions
+  # OIDC token (`Tuist.Runners.ImageReleases`).
+  scope "/api/internal", TuistWeb.Internal do
+    pipe_through [:non_authenticated_api]
+
+    post "/runners/image-releases", RunnerImageReleasesController, :create
+  end
+
   scope "/sandbox-ports", TuistWeb do
     pipe_through [:browser_app, :require_authenticated_user]
     get "/:id/authorize", SandboxPortLoginController, :authorize

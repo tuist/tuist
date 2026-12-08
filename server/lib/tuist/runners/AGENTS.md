@@ -95,7 +95,12 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   equal to the script's while both exist. Dispatch routes a candidate pool
   by the newest rollout that owns it (`candidate_routing/2`: started waves
   only, nobody once it ended) and by the flag only before any rollout owns
-  it. Nothing starts a rollout yet.
+  it. `ImageReleases` (`POST /api/internal/runners/image-releases`) starts
+  one for `runner-image-release.yml` on main, proven by its GitHub OIDC
+  token from the server's own `server-k8s-<env>` environment; a re-run with
+  the same images returns the existing rollout. The workflow does not call
+  it until the server writes pool images: a rollout nobody stages would
+  starve the candidate the deploy still promotes.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.

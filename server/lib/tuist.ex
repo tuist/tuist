@@ -423,6 +423,7 @@ defmodule Tuist do
       Runners.Concurrency,
       Runners.Dispatch,
       Runners.ExecutionTokens,
+      Runners.ImageReleases,
       Runners.Workers.CloseDisconnectedInteractiveSessionWorker,
       Runners.Workers.DispatchWorker,
       Runners.Workers.RecordWorkflowRunWorker,
