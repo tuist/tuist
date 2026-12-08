@@ -1963,8 +1963,6 @@ rackFleet:
       power:
         pdu: larch-pdu-a
         outlet: "6"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: larch-runner-a07
       site: larch
       serial: ML24F6002H
@@ -1974,8 +1972,6 @@ rackFleet:
       power:
         pdu: larch-pdu-a
         outlet: "7"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: larch-runner-a08
       site: larch
       serial: DMXY4V400R
@@ -1985,8 +1981,6 @@ rackFleet:
       power:
         pdu: larch-pdu-a
         outlet: "8"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: larch-runner-a09
       site: larch
       serial: M7H9WXJ7H7
@@ -1996,8 +1990,6 @@ rackFleet:
       power:
         pdu: larch-pdu-a
         outlet: "9"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: larch-runner-a10
       site: larch
       serial: FR7NXQ4GM7
@@ -2007,8 +1999,6 @@ rackFleet:
       power:
         pdu: larch-pdu-a
         outlet: "10"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: larch-runner-b06
       site: larch
       serial: MFWK4QX69F
@@ -2018,8 +2008,6 @@ rackFleet:
       power:
         pdu: larch-pdu-b
         outlet: "6"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: larch-runner-b07
       site: larch
       serial: J34KWNYVF1
@@ -2029,8 +2017,6 @@ rackFleet:
       power:
         pdu: larch-pdu-b
         outlet: "7"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: larch-runner-b08
       site: larch
       serial: HTMVK03CK0
@@ -2040,8 +2026,6 @@ rackFleet:
       power:
         pdu: larch-pdu-b
         outlet: "8"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: larch-runner-b09
       site: larch
       serial: F2PCQM5WHJ
@@ -2051,8 +2035,6 @@ rackFleet:
       power:
         pdu: larch-pdu-b
         outlet: "9"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: larch-runner-b10
       site: larch
       serial: F0G422YGH6
@@ -2062,8 +2044,6 @@ rackFleet:
       power:
         pdu: larch-pdu-b
         outlet: "10"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
   machine:
     # Two 8 vCPU / 24 GB guests or one 16 vCPU / 48 GB guest (the rack's
     # `guestShapes` below), both dimensions binding at the same count, and 2 of
