@@ -1119,6 +1119,7 @@ defmodule TuistWeb.Router do
         post "/:sandbox_id/exec", SandboxesController, :exec
         get "/:sandbox_id/ports/:port/connect", SandboxesController, :connect_port
         get "/:sandbox_id/ports/:port/listen", SandboxesController, :listen_port
+        get "/:sandbox_id/ports/:port/tunnel", SandboxesController, :tunnel_port
         get "/:sandbox_id/ports", SandboxPortsController, :index
         put "/:sandbox_id/ports/:port", SandboxPortsController, :expose
         delete "/:sandbox_id/ports/:port", SandboxPortsController, :delete

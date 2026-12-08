@@ -1524,6 +1524,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       [
         {:post, "#{sandbox.id}/exec", %{command: "cat /proc/*/environ"}},
         {:get, "#{sandbox.id}/ports/3200/connect", %{}},
+        {:get, "#{sandbox.id}/ports/3200/tunnel", %{}},
         {:post, "#{sandbox.id}/commands", %{command: "env"}},
         {:get, "#{sandbox.id}/commands", %{}},
         {:get, "#{sandbox.id}/commands/#{command}", %{}},
@@ -2453,11 +2454,25 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
       reject(&Nodes.call/4)
 
-      assert %{"code" => "ports_unsupported"} =
-               conn
-               |> websocket()
-               |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect")
-               |> json_response(:bad_request)
+      for action <- ["connect", "tunnel"] do
+        assert %{"code" => "ports_unsupported"} =
+                 conn
+                 |> websocket()
+                 |> get("/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/#{action}")
+                 |> json_response(:bad_request)
+      end
+    end
+
+    test "a tunnel upgrades without admitting a connection: each stream is admitted when it opens", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      reject(&Nodes.call/4)
+
+      tunnel = conn |> websocket() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/tunnel")
+
+      assert tunnel.state == :upgraded
     end
 
     test "a reverse forward opens the guest listener, then claims each announced connection", %{

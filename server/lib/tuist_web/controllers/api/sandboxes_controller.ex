@@ -49,6 +49,7 @@ defmodule TuistWeb.API.SandboxesController do
     :show,
     :exec,
     :connect_port,
+    :tunnel_port,
     :listen_port,
     :start_command,
     :index_commands,
@@ -75,6 +76,7 @@ defmodule TuistWeb.API.SandboxesController do
   @guest_actions [
     :exec,
     :connect_port,
+    :tunnel_port,
     :listen_port,
     :start_command,
     :index_commands,
@@ -1020,6 +1022,46 @@ defmodule TuistWeb.API.SandboxesController do
     do: put_resp_header(conn, "x-tuist-port-session", session)
 
   defp put_port_session(conn, _relay), do: conn
+
+  operation(:tunnel_port,
+    tags: ["Sandbox ports"],
+    summary: "Open a tunnel to a sandbox port.",
+    description:
+      ~s|Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.|,
+    operation_id: "tunnelSandboxPort",
+    parameters:
+      @sandbox_parameters ++
+        [
+          port: [
+            in: :path,
+            type: %Schema{type: :integer, minimum: 1, maximum: 65_535},
+            required: true,
+            description: "The guest port."
+          ]
+        ],
+    responses:
+      Map.merge(@error_responses, %{
+        switching_protocols: "The WebSocket carrying the tunnel",
+        bad_request: {"The sandbox forwards no ports (`ports_unsupported`)", "application/json", Error},
+        not_found: {"The sandbox was not found", "application/json", Error}
+      })
+  )
+
+  def tunnel_port(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id, port: port}} = conn, _params) do
+    with_sandbox(conn, account, sandbox_id, fn
+      %{platform: :darwin} = sandbox ->
+        log_guest_command(conn, sandbox, "port #{port} tunnel")
+
+        conn
+        |> WebSockAdapter.upgrade(TuistWeb.SandboxPortTunnelWebSock, %{sandbox: sandbox, port: port},
+          timeout: to_timeout(minute: 65)
+        )
+        |> halt()
+
+      _sandbox ->
+        sandbox_error(conn, :ports_unsupported)
+    end)
+  end
 
   operation(:listen_port,
     tags: ["Sandbox ports"],
