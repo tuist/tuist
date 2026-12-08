@@ -326,11 +326,13 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   # run, so its birth and modification times bound the run. A marker with
   # the log's modification time keeps each run from being recorded at every
   # pause; a rerun rewrites the log and is recorded again, which the
-  # analytics ignore past the first. Best effort: a slow or failed read only
-  # loses the measurement.
+  # analytics ignore past the first. Amp also creates the log, empty, for a
+  # checkout without `.agents/setup` (tuist/tuist Orbs boot from the Linux
+  # prebuild instead), so an empty log is no run and records nothing. Best
+  # effort: a slow or failed read only loses the measurement.
   @setup_log "/home/user/.cache/amp/logs/setup.log"
   @setup_marker "/home/user/.cache/amp/logs/.tuist-setup-recorded"
-  @setup_read ~s(f=#{@setup_log}; m=#{@setup_marker}; [ -f "$f" ] || exit 0; ) <>
+  @setup_read ~s(f=#{@setup_log}; m=#{@setup_marker}; [ -s "$f" ] || exit 0; ) <>
                 ~s([ -f "$m" ] && [ ! "$f" -nt "$m" ] && exit 0; stat -c '%W %Y' "$f" && touch -r "$f" "$m")
 
   defp record_setup(sandbox) do

@@ -1324,7 +1324,8 @@ socket, the poller and the caller share a replica:
   times of Amp's `setup.log` in the guest (`Sandboxes.exec_running/3`, which
   neither resumes nor counts as activity) and records a `setup` event dated
   when setup finished; a log older than the row came with a disk snapshot
-  and is ignored. The Setup and Time to start widgets chart those
+  and is ignored, and so is an empty one, which Amp writes for a checkout
+  without `.agents/setup`. The Setup and Time to start widgets chart those
   durations. The Usage page prices each platform like its runners
   (`Sandboxes.Pricing`, over `Analytics.billable_usage/3`, which splits
   sessions by the `platform` each event records; rows from before it are
