@@ -282,8 +282,12 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
 - Pressure eviction (`reserveBytes`, `evictionOrder`) removes, in order: generations a
   newer local master of their lineage supersedes; speculative masters (`<master>.spare`,
   written by a spare prefetch of a lineage with no used copy here, removed by the
-  first clone); lineages `Unlisted` reports (reason `unlisted`); the rest least
-  recently used first (mtime). Lineages
+  first clone); lineages `Unlisted` reports (reason `unlisted`), except, with
+  `UnlistedRetention`, those a job used within it; the rest least recently used
+  first (mtime). macOS custom volumes retain for 24 h: jobs land on all hosts,
+  not only listed holders, and unlisted copies evicted within hours of use sent
+  the next job of the lineage cold. `PrefetchSpare` leaves retained copies too.
+  Lineages
   `LocalImages.InUse` (each host passes `Store.InUse`) reports held or attaching go
   last: their clones share the masters' blocks, and an attaching job would lose its
   base and go cold. The order never changes what admission can free, only what goes

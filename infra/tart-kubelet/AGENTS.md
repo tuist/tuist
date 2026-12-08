@@ -287,7 +287,8 @@ workflow code runs in the guest. Never expose host credentials or masters.
   custom HEADs the server places on this host (free space, plus the room of idle
   masters of lineages that listing leaves out: `ListMasters` records it and
   `Unlisted` reports it to both custom and checkout pressure eviction, which take
-  those first),
+  those first; custom volumes keep an unlisted copy a job used in the last 24 h
+  with the listed ones, `UnlistedRetention`),
   in the server's order: `prewarm` (idle volumes several workflow runs used this week)
   before `recent`. `tuist_runner_cache_volume_prefetched_bytes_total{reason}` adds
   the saved head's used bytes for each installed master (`job`, `refresh` for a
