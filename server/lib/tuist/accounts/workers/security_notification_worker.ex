@@ -27,18 +27,21 @@ defmodule Tuist.Accounts.Workers.SecurityNotificationWorker do
     end
   end
 
+  @notifications %{
+    "mfa_enabled" => {:deliver_mfa_change_notification, true},
+    "mfa_disabled" => {:deliver_mfa_change_notification, false},
+    "passkey_added" => {:deliver_passkey_change_notification, true},
+    "passkey_removed" => {:deliver_passkey_change_notification, false},
+    "ssh_key_added" => {:deliver_ssh_key_change_notification, true},
+    "ssh_key_removed" => {:deliver_ssh_key_change_notification, false},
+    "github_connected" => {:deliver_github_connection_notification, true},
+    "github_disconnected" => {:deliver_github_connection_notification, false},
+    "recovery_used" => {:deliver_recovery_notification, :used},
+    "recovery_regenerated" => {:deliver_recovery_notification, :regenerated}
+  }
+
   defp deliver_notification(user, event) do
-    case event do
-      "mfa_enabled" -> UserNotifier.deliver_mfa_change_notification(user, true)
-      "mfa_disabled" -> UserNotifier.deliver_mfa_change_notification(user, false)
-      "passkey_added" -> UserNotifier.deliver_passkey_change_notification(user, true)
-      "passkey_removed" -> UserNotifier.deliver_passkey_change_notification(user, false)
-      "ssh_key_added" -> UserNotifier.deliver_ssh_key_change_notification(user, true)
-      "ssh_key_removed" -> UserNotifier.deliver_ssh_key_change_notification(user, false)
-      "github_connected" -> UserNotifier.deliver_github_connection_notification(user, true)
-      "github_disconnected" -> UserNotifier.deliver_github_connection_notification(user, false)
-      "recovery_used" -> UserNotifier.deliver_recovery_notification(user, :used)
-      "recovery_regenerated" -> UserNotifier.deliver_recovery_notification(user, :regenerated)
-    end
+    {fun, arg} = Map.fetch!(@notifications, event)
+    apply(UserNotifier, fun, [user, arg])
   end
 end

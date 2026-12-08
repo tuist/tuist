@@ -1,3 +1,6 @@
+# The table and its index are new in this transaction, so building the index
+# blocks no existing readers or writes.
+# excellent_migrations:safety-assured-for-this-file index_not_concurrently
 defmodule Tuist.Repo.Migrations.CreateUserGitHubConnections do
   use Ecto.Migration
 
