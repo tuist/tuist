@@ -444,7 +444,13 @@ build {
       # launchd_sim keeps its logs and persisted service overrides outside the
       # device data. Hand over only stores belonging to runner's device set;
       # otherwise launchctl succeeds in memory but loses changes on shutdown.
-      "sudo /bin/bash -ec 'for device in /Users/runner/Library/Developer/CoreSimulator/Devices/*; do [ -d \"$device/data\" ] || continue; state=/private/var/tmp/com.apple.CoreSimulator.SimDevice.$${device##*/}; if [ -d \"$state\" ]; then chown -R runner:staff \"$state\"; fi; done'",
+      # Only devices Layer 1 booted have a store. On those, disable PosterBoard
+      # (launchctl disable user/foreground/com.apple.PosterBoard, written to the
+      # store's disabled.plist without a boot): its poster extensions fill the
+      # CPU after each boot, and without them a job's first install is about
+      # 7 s faster (20.1 to 13.3 s median). The wallpaper the warm boot
+      # rendered still shows, and UI tests, alerts and screenshots are unchanged.
+      "sudo /bin/bash -ec 'for device in /Users/runner/Library/Developer/CoreSimulator/Devices/*; do [ -d \"$device/data\" ] || continue; state=/private/var/tmp/com.apple.CoreSimulator.SimDevice.$${device##*/}; if [ -d \"$state\" ]; then plist=\"$state/disabled.plist\"; /usr/libexec/PlistBuddy -c \"Set :com.apple.PosterBoard true\" \"$plist\" 2>/dev/null || /usr/libexec/PlistBuddy -c \"Add :com.apple.PosterBoard bool true\" \"$plist\" >/dev/null; chown -R runner:staff \"$state\"; echo \"PosterBoard disabled on $${device##*/}\"; fi; done'",
       "echo 'admin' | sudo -S mkdir -p /opt/tuist /etc/tuist",
       "echo 'admin' | sudo -S chown root:wheel /opt/tuist"
     ]

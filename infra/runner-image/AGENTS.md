@@ -720,6 +720,18 @@ directory into runner's home when its devices hold more than 1 GB. The
 move is a rename on the same volume, so it adds under 1 GB to the
 stacked overlay (measured: 1.18 to 2.10 GB allocated).
 
+The build then gives runner each warmed device's launchd_sim store
+(`/private/var/tmp/com.apple.CoreSimulator.SimDevice.<udid>`; under
+admin, `launchctl disable` inside the simulator is lost at shutdown)
+and sets `com.apple.PosterBoard` in its `disabled.plist`, the file
+`launchctl disable user/foreground/com.apple.PosterBoard` writes. The
+poster extensions hold every core for about 40 s after a boot; with them
+off, a job's first install took 13.3 s instead of 20.1 s (median of 12
+runs each, iPhone 18 Pro on Xcode 27.2). The wallpaper the warm boot
+rendered still shows, and UI tests, system alerts and screenshots
+behaved the same. Only warmed devices have a store, so devices a job
+creates keep PosterBoard.
+
 ### Stacked images
 
 Every release also publishes each profile as a Tart stacked image,
