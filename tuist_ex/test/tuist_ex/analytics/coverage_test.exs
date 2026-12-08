@@ -62,6 +62,31 @@ defmodule TuistEx.Analytics.CoverageTest do
     end
   end
 
+  describe "within_paths/2" do
+    test "keeps the files inside the paths, an exclude winning, and records the paths" do
+      report = %{
+        tool: "cover",
+        files: Enum.map(~w(app/lib/a.ex app/lib/gen/b.ex other/lib/c.ex shared.exs), &%{path: &1})
+      }
+
+      paths = ["app/**", "shared.exs", "!app/lib/gen/**"]
+
+      assert Coverage.within_paths(report, paths) == %{
+               tool: "cover",
+               files: [%{path: "app/lib/a.ex"}, %{path: "shared.exs"}],
+               paths: paths
+             }
+
+      assert Coverage.within_paths(report, ["!other/**"]).files |> Enum.map(& &1.path) ==
+               ~w(app/lib/a.ex app/lib/gen/b.ex shared.exs)
+    end
+
+    test "leaves the block untouched without paths" do
+      report = %{tool: "cover", files: [%{path: "other/lib/c.ex"}]}
+      assert Coverage.within_paths(report, []) == report
+    end
+  end
+
   describe "report/4" do
     test "keeps the repository's files, relative to its root, with their blobs and lines" do
       snapshot = [

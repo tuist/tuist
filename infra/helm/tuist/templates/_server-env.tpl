@@ -51,8 +51,7 @@ environment.
                   name: {{ include "tuist.cnpgAppSecretName" . }}
                   {{- end }}
                   key: uri
-            - name: TUIST_USE_SSL_FOR_DATABASE
-              value: "0"
+            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" false) | nindent 12 }}
             {{- end }}
             - name: TUIST_DATABASE_SCHEMA
               value: {{ .Values.postgresql.schema | quote }}
@@ -67,12 +66,19 @@ environment.
             {{- include "tuist.clickhouseUrlEnv" . | nindent 12 }}
             {{- include "tuist.secretKeyBaseEnv" . | nindent 12 }}
             {{- end }}
+            {{- with include "tuist.pulseTLSEnv" (dict "root" . "client" "server") }}{{ . | nindent 12 }}{{ end }}
             - name: TUIST_APP_URL
               value: {{ .Values.server.appUrl | quote }}
             - name: TUIST_LOG_LEVEL
               value: {{ .Values.server.logLevel | quote }}
             - name: TUIST_HOSTED
               value: {{ .Values.server.hosted | ternary "1" "0" | quote }}
+            {{- if and .Values.accountImages.enabled .Values.accountImages.builderImage }}
+            - name: TUIST_ACCOUNT_IMAGE_BUILDER
+              value: {{ .Values.accountImages.builderImage | quote }}
+            - name: TUIST_ACCOUNT_IMAGE_BUILDER_FLEET
+              value: {{ include "tuist.runnersFleetLinuxName" . | quote }}
+            {{- end }}
             {{- include "tuist.encryptionCurrentKeyEnv" . | nindent 12 }}
             {{- if .Values.server.atlasSupportIngest.enabled }}
             - name: TUIST_ATLAS_SUPPORT_INGEST_TOKEN_PATH
@@ -288,6 +294,21 @@ environment.
             - name: TUIST_MACOS_EGRESS_NAMESPACE
               value: {{ .Values.macosFleet.tailscaleEgress.namespace | quote }}
             {{- end }}
+            {{- if .Values.sandboxPorts.enabled }}
+            - name: TUIST_SANDBOX_PORTS_SERVICE_ACCOUNT_USERNAME
+              value: "system:serviceaccount:{{ .Release.Namespace }}:{{ include "tuist.componentName" (dict "root" . "component" "sandbox-ports") }}"
+            {{- if .Values.sandboxPorts.advertise }}
+            - name: TUIST_SANDBOX_PORTS_DOMAIN
+              value: {{ required "sandboxPorts.domain is required" .Values.sandboxPorts.domain | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.sandboxSsh.enabled }}
+            - name: TUIST_SANDBOX_SSH_SERVICE_ACCOUNT_USERNAME
+              value: "system:serviceaccount:{{ .Release.Namespace }}:{{ include "tuist.componentName" (dict "root" . "component" "sandbox-ssh") }}"
+            # Shows SSH keys in settings and names the host there.
+            - name: TUIST_SANDBOX_SSH_HOST
+              value: {{ required "sandboxSsh.host is required" .Values.sandboxSsh.host | quote }}
+            {{- end }}
             {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
             # Sandboxes namespace: the principal namespace the server requires
             # on the sandboxd node connection's TokenReview.
@@ -363,6 +384,12 @@ environment.
             {{- end }}
             - name: TUIST_RUNNER_LINUX_SHAPES
               value: {{ $serverShapes | toJson | quote }}
+            {{- if include "tuist.runnersLinuxImagePools" $ }}
+            # Each shape renders its account-image pool (`<shape>-images`),
+            # so runner profiles may pick an account image.
+            - name: TUIST_RUNNER_LINUX_IMAGE_POOLS
+              value: "1"
+            {{- end }}
             # The Ubuntu releases the shape pools above run on, limited to
             # those with an image, so profiles only offer an OS with pools.
             {{- $serverOSVersions := list }}
@@ -472,6 +499,17 @@ environment.
               value: {{ .Values.server.cluster.applicationName | quote }}
             - name: TUIST_CLUSTER_DISTRIBUTION_PORT
               value: {{ .Values.server.cluster.distributionPort | quote }}
+            {{- /* With runtime overrides the server-defaults ConfigMap carries it: an env entry would beat the override. */}}
+            {{- if not .Values.server.runtimeOverrides.enabled }}
+            - name: TUIST_CLUSTER_DISTRIBUTION_TLS
+              value: {{ include "tuist.distributionTLSMode" . | quote }}
+            {{- end }}
+            {{- if ne (include "tuist.distributionTLSMode" .) "off" }}
+            - name: TUIST_CLUSTER_TLS_DISTRIBUTION_PORT
+              value: {{ .Values.server.cluster.tls.port | quote }}
+            - name: TUIST_CLUSTER_TLS_SERVER_NAME
+              value: {{ .Values.server.cluster.tls.serverName | quote }}
+            {{- end }}
             - name: RELEASE_COOKIE
               valueFrom:
                 secretKeyRef:
@@ -575,10 +613,32 @@ environment.
             # domain before the lookup that answers.
             - name: TUIST_KURA_TUIST_BASE_URL
               value: {{ printf "http://%s.%s.svc.cluster.local.:%v" (include "tuist.componentName" (dict "root" . "component" "server")) .Release.Namespace (.Values.server.service.port | default 80) | quote }}
+            {{- if and (include "tuist.internalTLSKura" .) (eq (include "tuist.internalTLSMode" .) "use") }}
+            # Wins over the plaintext URL unless TUIST_INTERNAL_TLS_CAP is set
+            # (server.internalTLS.kura). Relative: Kura pods resolve with
+            # ndots:2, and a trailing dot would reach the TLS hostname check.
+            - name: TUIST_KURA_TUIST_TLS_URL
+              value: {{ include "tuist.serverInternalURL" . | quote }}
+            {{- end }}
             {{- $redisUrl := include "tuist.redisUrl" . }}
             {{- if and .Values.redis.enabled $redisUrl }}
+            {{- /* With runtime overrides the URL, password included, is in the server-defaults Secret. */}}
+            {{- $urlInEnv := not (include "tuist.redisURLInDefaults" .) }}
+            {{- if include "tuist.redisTLS" . }}
+            {{- if $urlInEnv }}
+            - name: TUIST_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tuist.redisTLSSecretName" . }}
+                  key: password
+            {{- end }}
+            - name: TUIST_REDIS_CA_CERT_FILE
+              value: /var/run/secrets/redis-ca/ca.crt
+            {{- end }}
+            {{- if $urlInEnv }}
             - name: TUIST_REDIS_URL
               value: {{ $redisUrl | quote }}
+            {{- end }}
             {{- end }}
             {{- if and .Values.observability.enabled (include "tuist.observabilityOtlpEndpoint" .) }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT

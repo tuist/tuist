@@ -47,17 +47,18 @@ enum RunnerVNCHandshake {
         password: String,
         challenge: () -> Data = { Data((0 ..< 16).map { _ in UInt8.random(in: .min ... .max) }) }
     ) async throws {
+        // Both sides get a standard RFB version no newer than 3.8, whatever they announce. macOS Screen Sharing answers
+        // Apple's own 3.889, which the relay would pass on to Tart's VNC server and which then expects Apple's
+        // authentication. The viewer is offered the relay's version capped at 3.8, and the relay gets the lower of
+        // that and the viewer's answer.
         let relayVersion = try await relay.read(12)
-        guard relayVersion.starts(with: Data("RFB ".utf8)) else { throw RunnerVNCError.invalidVersion }
-        try await viewer.write(relayVersion)
-        let viewerVersion = try await viewer.read(12)
-        guard viewerVersion.starts(with: Data("RFB ".utf8)) else { throw RunnerVNCError.invalidVersion }
-        try await relay.write(viewerVersion)
+        let serverMinor = try negotiatedMinor(relayVersion)
+        try await viewer.write(versionData(serverMinor))
+        let minor = min(try negotiatedMinor(try await viewer.read(12)), serverMinor)
+        try await relay.write(versionData(minor))
 
-        // The relay decides between the RFB 3.3 and 3.7+ security handshakes from the viewer's version, and sends a
+        // The relay decides between the RFB 3.3 and 3.7+ security handshakes from the client's version, and sends a
         // security result after choosing no authentication even in 3.7, where the protocol has none.
-        let minorDigits = viewerVersion[viewerVersion.startIndex + 8 ..< viewerVersion.startIndex + 11]
-        let minor = String(bytes: minorDigits, encoding: .ascii).flatMap { Int($0) } ?? 3
         if minor < 7 {
             guard try await uint32(relay.read(4)) == UInt32(securityNone) else { throw RunnerVNCError.unsupportedSecurity }
         } else {
@@ -106,6 +107,19 @@ enum RunnerVNCHandshake {
             response.append(withUnsafeBytes(of: RunnerVNCDES.encrypt(block: block, key: key).bigEndian) { Data($0) })
         }
         return response
+    }
+
+    /// The protocol minor version a peer announced, as 3, 7 or 8: RFB defines no other, and versions in between or
+    /// above (such as Apple's 3.889) behave as the highest one they reach.
+    private static func negotiatedMinor(_ version: Data) throws -> Int {
+        guard version.count == 12, version.starts(with: Data("RFB 003.".utf8)) else { throw RunnerVNCError.invalidVersion }
+        let digits = version[version.startIndex + 8 ..< version.startIndex + 11]
+        let minor = String(bytes: digits, encoding: .ascii).flatMap { Int($0) } ?? 3
+        return minor >= 8 ? 8 : minor >= 7 ? 7 : 3
+    }
+
+    private static func versionData(_ minor: Int) -> Data {
+        Data("RFB 003.00\(minor)\n".utf8)
     }
 
     private static func reversedBits(_ byte: UInt8) -> UInt8 {

@@ -8,8 +8,10 @@ import Synchronization
 import Testing
 import TuistServer
 
+import TestCoverageAttribution
 @testable import TuistCache
 
+@Suite(.coverageAttribution)
 struct MultipartModuleCacheUploadServiceTests {
     private let startUploadService = MockStartModuleCacheMultipartUploadServicing()
     private let uploadPartService = MockUploadModuleCachePartServicing()

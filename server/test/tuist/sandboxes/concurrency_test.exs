@@ -6,6 +6,7 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
@@ -215,5 +216,144 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
     {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 2, sandbox_memory_gb_limit: 4})
     assert Repo.reload!(running).state == :running
     assert {:error, :sandbox_concurrency_limit} = Sandboxes.create_sandbox(account)
+  end
+
+  describe "per-member limits" do
+    defp limit_members(account, limit),
+      do:
+        Concurrency.update_member_limits(account, %{
+          sandbox_member_limit_enabled: true,
+          sandbox_member_running_limit: limit
+        })
+
+    test "a member runs at most the limit, Linux and macOS together; others and unattributed sandboxes don't count" do
+      account = account_fixture()
+      alice = user_fixture()
+      bob = user_fixture()
+      {:ok, _} = limit_members(account, 2)
+
+      sandbox_fixture(account: account, created_by_user_id: alice.id)
+      sandbox_fixture(account: account, created_by_user_id: bob.id)
+      sandbox_fixture(account: account)
+      sandbox_fixture(account: account)
+      # Paused sandboxes hold no slot.
+      sandbox_fixture(account: account, state: :paused, created_by_user_id: alice.id)
+
+      linux = %Sandbox{platform: :linux, vcpus: 2, memory_mb: 4096}
+      mac = %Sandbox{platform: :darwin, vcpus: 8, memory_mb: 8192}
+
+      # Alice's second sandbox fits, on either platform.
+      assert :ok = Concurrency.check(account.id, %{linux | created_by_user_id: alice.id})
+      assert :ok = Concurrency.check(account.id, %{mac | created_by_user_id: alice.id})
+
+      sandbox_fixture(account: account, platform: :darwin, vcpus: 8, memory_mb: 8192, created_by_user_id: alice.id)
+
+      # Her running Mac fills it for Linux too.
+      assert {:error, :sandbox_member_concurrency_limit} =
+               Concurrency.check(account.id, %{linux | created_by_user_id: alice.id})
+
+      assert :ok = Concurrency.check(account.id, %{linux | created_by_user_id: bob.id})
+      # Nobody to name: only the account's limits apply.
+      assert :ok = Concurrency.check(account.id, linux)
+
+      reject(Capacity, :place, 1)
+
+      assert {:error, :sandbox_member_concurrency_limit} =
+               Sandboxes.create_sandbox(account, %{created_by_user_id: alice.id})
+    end
+
+    test "turned off, the number is kept but nothing is refused" do
+      account = account_fixture()
+      alice = user_fixture()
+      {:ok, account} = limit_members(account, 1)
+      sandbox_fixture(account: account, created_by_user_id: alice.id)
+      request = %Sandbox{platform: :linux, vcpus: 2, memory_mb: 4096, created_by_user_id: alice.id}
+      assert {:error, :sandbox_member_concurrency_limit} = Concurrency.check(account.id, request)
+
+      {:ok, account} = Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: false})
+      assert account.sandbox_member_running_limit == 1
+      assert :ok = Concurrency.check(account.id, request)
+    end
+
+    test "the account limit still refuses first" do
+      account = account_fixture()
+      alice = user_fixture()
+      {:ok, account} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 4})
+      {:ok, _} = limit_members(account, 1)
+      sandbox_fixture(account: account, created_by_user_id: alice.id)
+      request = %Sandbox{platform: :linux, vcpus: 2, memory_mb: 4096, created_by_user_id: alice.id}
+      assert {:error, :sandbox_concurrency_limit} = Concurrency.check(account.id, request)
+    end
+
+    test "a resume counts against the sandbox's creator" do
+      account = account_fixture()
+      alice = user_fixture()
+      {:ok, _} = limit_members(account, 1)
+      running = sandbox_fixture(account: account, created_by_user_id: alice.id)
+      paused = sandbox_fixture(account: account, state: :paused, created_by_user_id: alice.id)
+      stub(Nodes, :await_lookup, fn _ -> {:ok, self(), %{}} end)
+
+      assert {:error, :sandbox_member_concurrency_limit} = Capacity.admit(paused)
+      assert Repo.reload!(paused).state == :paused
+
+      Repo.update!(Sandbox.update_changeset(running, %{state: :paused}))
+      assert {:ok, %{state: :resuming}} = Capacity.admit(paused)
+    end
+
+    test "member refusals are not recorded as demand that grows the account's limits" do
+      account = account_fixture()
+      alice = user_fixture()
+      {:ok, _} = limit_members(account, 1)
+      sandbox_fixture(account: account, created_by_user_id: alice.id)
+      reject(Capacity, :place, 1)
+
+      assert {:error, :sandbox_member_concurrency_limit} =
+               Sandboxes.create_sandbox(account, %{created_by_user_id: alice.id})
+
+      assert Repo.aggregate(from(r in "sandbox_limit_refusals", where: r.account_id == ^account.id), :count) == 0
+    end
+
+    test "the number must be positive, and set while the limit is on" do
+      account = account_fixture()
+      assert {:error, changeset} = limit_members(account, 0)
+      assert %{sandbox_member_running_limit: [_]} = errors_on(changeset)
+
+      assert {:error, changeset} = Concurrency.update_member_limits(account, %{sandbox_member_limit_enabled: true})
+      assert %{sandbox_member_running_limit: ["is required while the limit is on"]} = errors_on(changeset)
+
+      {:ok, account} = limit_members(account, 3)
+
+      assert {:error, _} =
+               Concurrency.update_member_limits(account, %{"sandbox_member_running_limit" => ""})
+
+      {:ok, account} =
+        Concurrency.update_member_limits(account, %{
+          "sandbox_member_limit_enabled" => "false",
+          "sandbox_member_running_limit" => ""
+        })
+
+      assert {account.sandbox_member_limit_enabled, account.sandbox_member_running_limit} == {false, nil}
+    end
+
+    test "API creates count against the signed-in user or the user who authorized the token, never a parameter" do
+      account = account_fixture()
+      alice = user_fixture()
+      bob = user_fixture()
+      stub(Capacity, :place, fn _ -> {:error, :no_capacity} end)
+
+      created_by = fn subject, params ->
+        Query.run(:create, account, params, subject)
+
+        from(s in Sandbox, where: s.account_id == ^account.id, order_by: [desc: s.inserted_at, desc: s.id], limit: 1)
+        |> Repo.one!()
+        |> tap(&Repo.delete!/1)
+        |> Map.fetch!(:created_by_user_id)
+      end
+
+      assert created_by.(alice, %{"created_by_user_id" => bob.id}) == alice.id
+      assert created_by.({:mcp_user, alice}, %{}) == alice.id
+      assert created_by.(%AuthenticatedAccount{account: account, scopes: [], issued_by: bob}, %{}) == bob.id
+      assert created_by.(%AuthenticatedAccount{account: account, scopes: []}, %{}) == nil
+    end
   end
 end

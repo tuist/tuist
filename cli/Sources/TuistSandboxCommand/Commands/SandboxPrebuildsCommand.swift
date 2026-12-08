@@ -84,8 +84,20 @@ struct SandboxPrebuildsCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     )
     var platform: SandboxCreateCommand.Platform?
 
-    @Option(name: .long, help: "macOS: the exact Xcode version to prebuild for. Defaults to the server's default Xcode.")
+    @Option(
+        name: .long,
+        help: """
+        macOS: the exact Xcode version to prebuild for. Without --xcode and --os, the Xcode and macOS the repository's \
+        tuist.toml pins ([sandbox.macos] xcode and os), else the server's default Xcode.
+        """
+    )
     var xcode: String?
+
+    @Option(
+        name: .long,
+        help: "macOS: the macOS release to prebuild for, such as macos-26. Defaults to the release the Xcode's image runs."
+    )
+    var os: String?
 
     @Flag(name: .long, help: "Wait for the prebuild to finish, printing its output, and fail when it fails.")
     var wait = false
@@ -100,6 +112,9 @@ struct SandboxPrebuildsCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         if xcode != nil, platform == .linux {
             throw ValidationError("--xcode picks a macOS prebuild's Xcode; drop --platform linux.")
         }
+        if os != nil, platform == .linux {
+            throw ValidationError("--os picks a macOS prebuild's macOS release; drop --platform linux.")
+        }
     }
 
     func run() async throws {
@@ -108,6 +123,7 @@ struct SandboxPrebuildsCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             repository: repository.repository,
             platform: serverPlatform,
             xcodeVersion: xcode,
+            osVersion: os,
             wait: wait
         )
     }

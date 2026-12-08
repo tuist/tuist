@@ -83,6 +83,14 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
   defp file(path, counts, opts \\ []), do: CoverageFixtures.file(path, counts, opts)
 
+  # Stores the listing, replacing one stored before, and runs the file
+  # changes' write it queues.
+  defp record_listing(repository_id, sha, files, opts) do
+    CoverageFixtures.forget_listing(repository_id, sha)
+    GitHistory.record_listing(repository_id, sha, files, opts)
+    CoverageFixtures.write_file_changes(repository_id, sha)
+  end
+
   defp test_case(name, suite, status \\ "success"), do: %{name: name, test_suite_name: suite, status: status, duration: 1}
 
   defp modules(cases), do: [%{name: "AppTests", status: "success", duration: 1, test_cases: cases}]
@@ -131,7 +139,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
             ]
           }
         },
-        Map.new(Keyword.take(opts, [:ran_at, :status]))
+        Map.new(Keyword.take(opts, [:ran_at, :status, :git_dirty, :test_impact_run_id]))
       )
     )
   end
@@ -768,7 +776,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
-    for sha <- ["root", "base", "head"], do: GitHistory.record_listing(repository_id, sha, listing, files_count: 1)
+    for sha <- ["root", "base", "head"], do: record_listing(repository_id, sha, listing, files_count: 1)
 
     test_pid = self()
 
@@ -959,11 +967,9 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     sources = [{"Sources/Math.swift", "blob-Sources/Math.swift"}, {"Sources/Text.swift", "blob-Sources/Text.swift"}]
     listing = fn files -> Enum.map(files, fn {path, blob} -> %{path: path, git_blob_id: blob, mode: 0o100644} end) end
     base_files = sources ++ [{"Tests/AppTests.swift", "blob-Tests/AppTests.swift"}]
-    GitHistory.record_listing(repository_id, "base", listing.(base_files), files_count: length(base_files))
+    record_listing(repository_id, "base", listing.(base_files), files_count: length(base_files))
 
-    GitHistory.record_listing(repository_id, "head", listing.(sources ++ head_test_files),
-      files_count: 2 + length(head_test_files)
-    )
+    record_listing(repository_id, "head", listing.(sources ++ head_test_files), files_count: 2 + length(head_test_files))
 
     base =
       CoverageFixtures.run_with_coverage(
@@ -1325,6 +1331,46 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
              Reported.compute(project, "head")
   end
 
+  # A CI job that regenerates Package.resolved, a tracked file, before every
+  # run: its dirty runs carry between each other while the regenerated file
+  # is alike.
+  test "carries between dirty checkouts whose uncommitted tracked files are alike, and not otherwise", %{
+    project: project,
+    account: account
+  } do
+    track_default_files()
+    repository_id = CoverageFixtures.repository_id(account)
+    listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
+    record_listing(repository_id, "base", listing, files_count: 1)
+    record_listing(repository_id, "head", listing, files_count: 1)
+
+    impact_run = fn sha, lock ->
+      {:ok, %{run: run}} =
+        Runs.create(project, %{
+          build_system: "xcode",
+          head_sha: sha,
+          git_branch: "main",
+          fallback_reason: "no_baseline",
+          dirty: true,
+          uncommitted_files: [%{path: "Package.resolved", status: "M", blob: lock, head_blob: "one"}],
+          modules: [%{name: "AppTests", skipped: false}],
+          xcode: %{scheme: "App"}
+        })
+
+      run.id
+    end
+
+    base_run(project, account, git_dirty: true, test_impact_run_id: impact_run.("base", "ci"))
+    head_run(project, account, head_files(), %{git_dirty: true, test_impact_run_id: impact_run.("head", "ci")})
+
+    assert %{kind: "reported", carried_tests_count: 1} = Reported.compute(project, "head")
+
+    head_run(project, account, head_files(), %{git_dirty: true, test_impact_run_id: impact_run.("head", "other")})
+
+    assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
+    assert reasons(reported) == [:tracked_file_changed]
+  end
+
   test "carries from the scheme's nearest baseline, although another scheme left that commit partial", %{
     project: project,
     account: account
@@ -1573,8 +1619,8 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "base", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("one"), files_count: 1)
+    record_listing(repository_id, "base", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("one"), files_count: 1)
     Commits.recompute(project, "head")
 
     carried = fn ->
@@ -1586,7 +1632,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     # The tracked file changes at the commit: the published version still
     # says what it said, and a fold settles the new answer.
-    GitHistory.record_listing(repository_id, "head", listing.("two"), files_count: 1)
+    record_listing(repository_id, "head", listing.("two"), files_count: 1)
     assert %{covered_lines: 3} = carried.()
 
     Commits.recompute(project, "head")
@@ -1616,13 +1662,13 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "base", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("two"), files_count: 1)
+    record_listing(repository_id, "base", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("two"), files_count: 1)
 
     assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
     assert reasons(reported) == [:tracked_file_changed]
 
-    GitHistory.record_listing(repository_id, "head", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("one"), files_count: 1)
     assert %{kind: "reported", carried_tests_count: 1} = Reported.compute(project, "head")
   end
 
@@ -1658,13 +1704,13 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Fixtures/data.json", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "base", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("two"), files_count: 1)
+    record_listing(repository_id, "base", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("two"), files_count: 1)
 
     assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
     assert reasons(reported) == [:tracked_file_changed]
 
-    GitHistory.record_listing(repository_id, "head", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("one"), files_count: 1)
     assert %{kind: "reported", carried_tests_count: 1} = Reported.compute(project, "head")
   end
 
@@ -1769,7 +1815,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
           %{path: path, git_blob_id: blob, mode: 0o100644}
         end)
 
-      GitHistory.record_listing(repository_id, sha, listing, files_count: length(listing))
+      record_listing(repository_id, sha, listing, files_count: length(listing))
     end
 
     assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "tip")
@@ -1781,7 +1827,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     for {sha, blobs} <- [{"base", base}, {"head", head}] do
       listing = Enum.map(blobs, fn {path, blob} -> %{path: path, git_blob_id: blob, mode: 0o100644} end)
-      GitHistory.record_listing(repository_id, sha, listing, files_count: length(listing))
+      record_listing(repository_id, sha, listing, files_count: length(listing))
     end
   end
 
@@ -1803,9 +1849,9 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "root", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "base", listing.("two"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("one"), files_count: 1)
+    record_listing(repository_id, "root", listing.("one"), files_count: 1)
+    record_listing(repository_id, "base", listing.("two"), files_count: 1)
+    record_listing(repository_id, "head", listing.("one"), files_count: 1)
 
     test_pid = self()
 
@@ -1837,8 +1883,8 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
-    GitHistory.record_listing(repository_id, "root", listing, files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing, files_count: 1)
+    record_listing(repository_id, "root", listing, files_count: 1)
+    record_listing(repository_id, "head", listing, files_count: 1)
 
     assert %{kind: "reported", carried_tests_count: 1, carried_from: ["root"]} = Reported.compute(project, "head")
 
@@ -1861,9 +1907,9 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "base", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "feature", listing.("two"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("two"), files_count: 1)
+    record_listing(repository_id, "base", listing.("one"), files_count: 1)
+    record_listing(repository_id, "feature", listing.("two"), files_count: 1)
+    record_listing(repository_id, "head", listing.("two"), files_count: 1)
 
     assert %{kind: "reported", carried_tests_count: 1, carried_from: ["feature"]} = Reported.compute(project, "head")
 
@@ -1880,7 +1926,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
-    GitHistory.record_listing(repository_id, "base", listing, files_count: 1)
+    record_listing(repository_id, "base", listing, files_count: 1)
 
     assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
     assert reasons(reported) == [:listing_missing]
@@ -1898,8 +1944,8 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     repository_id = CoverageFixtures.repository_id(account)
     listing = [%{path: "Package.resolved", git_blob_id: "one", mode: 0o100644}]
-    GitHistory.record_listing(repository_id, "base", listing, files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing, files_count: 1, truncated: true)
+    record_listing(repository_id, "base", listing, files_count: 1)
+    record_listing(repository_id, "head", listing, files_count: 1, truncated: true)
 
     assert %{kind: "partial", carried_tests_count: 0} = reported = Reported.compute(project, "head")
     assert reasons(reported) == [:listing_missing]
@@ -1944,7 +1990,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     # Changed since the base, Text.swift is a gap in the reported coverage and
     # has no coverage data at the commit.
-    GitHistory.record_listing(
+    record_listing(
       repository_id,
       "head",
       Enum.map(paths, fn
@@ -2475,8 +2521,8 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     track_default_files()
     repository_id = CoverageFixtures.repository_id(account)
     listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
-    GitHistory.record_listing(repository_id, "base", listing.("one"), files_count: 1)
-    GitHistory.record_listing(repository_id, "head", listing.("two"), files_count: 1)
+    record_listing(repository_id, "base", listing.("one"), files_count: 1)
+    record_listing(repository_id, "head", listing.("two"), files_count: 1)
   end
 
   test "a target selective testing skipped that another run of the commit executed is measured, whatever the commit changed",

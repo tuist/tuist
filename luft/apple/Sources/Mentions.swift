@@ -1,6 +1,43 @@
 import SwiftUI
 import LuftCore
 
+/// A transient send receipt. Rust supplies the retry identity and message shape;
+/// the edge keeps it visible until delivery succeeds, independently of the draft.
+struct OutgoingMessage {
+    let args: [String: Any]
+    private let message: Data
+    var failed = false
+
+    init(_ args: [String: Any]) throws {
+        let input = try JSONSerialization.data(withJSONObject: ["submission": args])
+        guard let pointer = String(decoding: input, as: UTF8.self).withCString({ tuist_app_compose($0) }) else {
+            throw AppClientError(message: String(localized: "The message could not be prepared."))
+        }
+        defer { tuist_app_free(pointer) }
+        let output = try JSONSerialization.jsonObject(with: Data(String(cString: pointer).utf8)) as? [String: Any]
+        guard let prepared = output?["args"] as? [String: Any], let message = output?["message"] else {
+            throw AppClientError(message: String(localized: "The message could not be prepared."))
+        }
+        self.args = prepared
+        self.message = try JSONSerialization.data(withJSONObject: message)
+    }
+
+    func decode<T: Decodable>(_ type: T.Type) -> T? { try? JSONDecoder().decode(type, from: message) }
+}
+
+struct OutgoingMessageStatus: View {
+    let failed: Bool
+    let retry: () -> Void
+
+    var body: some View {
+        if failed {
+            Button("Retry sending message", action: retry)
+        } else {
+            Text("Sending…").font(.caption).foregroundStyle(Noora.labelSecondary)
+        }
+    }
+}
+
 /// What the composer's text means for looping people in, decided by the Rust
 /// core's `compose`: the `@` query being typed and its suggestions, and who a
 /// thread would loop in or a lounge would suggest inviting.

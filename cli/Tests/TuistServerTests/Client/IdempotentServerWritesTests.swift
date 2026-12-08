@@ -11,8 +11,10 @@ import TuistTesting
     import XCResultParser
 #endif
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct IdempotentServerWritesTests {
     private let serverURL = URL(string: "https://test.tuist.dev")!
 

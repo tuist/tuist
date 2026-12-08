@@ -102,11 +102,16 @@ type LocalImages struct {
 	// out a lineage: its other holders keep their copies, so pressure eviction
 	// takes this host's before the masters it is meant to hold, and a spare
 	// prefetch may evict it. False while no listing is known.
-	Unlisted  func(scope string) bool
-	refresh   refresher
-	fetching  sync.Map
-	locks     sync.Map
-	admission contextMutex
+	Unlisted func(scope string) bool
+	// UnlistedRetention, when positive, keeps an Unlisted lineage whose master a
+	// job used within it out of that first tier: it is evicted least recently
+	// used with the listed masters, and a spare prefetch leaves it. Jobs land on
+	// hosts the listing leaves out, and the next job of the lineage may too.
+	UnlistedRetention time.Duration
+	refresh           refresher
+	fetching          sync.Map
+	locks             sync.Map
+	admission         contextMutex
 }
 
 func (b *LocalImages) command(name string, args ...string) ([]byte, error) {
@@ -374,7 +379,8 @@ func (b *LocalImages) reserveSpare(ctx context.Context, minimum uint64) error {
 			if free >= minimum {
 				break
 			}
-			if candidate.reason == "in_use" || !b.Unlisted(filepath.Base(filepath.Dir(candidate.path))) || b.refreshing(candidate.path) {
+			// An unlisted master ranked idle was used within UnlistedRetention.
+			if candidate.reason == "in_use" || candidate.reason == EvictIdle || !b.Unlisted(filepath.Base(filepath.Dir(candidate.path))) || b.refreshing(candidate.path) {
 				continue
 			}
 			if _, err := os.Stat(candidate.path); os.IsNotExist(err) {
@@ -576,7 +582,8 @@ func (b *LocalImages) evictionOrder(pressure bool) ([]evictionCandidate, error) 
 			master.tier, master.reason = 0, EvictSuperseded
 		} else if speculative(path) {
 			master.tier, master.reason = 1, "speculative"
-		} else if pressure && b.Unlisted != nil && b.Unlisted(scope) {
+		} else if pressure && b.Unlisted != nil && b.Unlisted(scope) &&
+			(b.UnlistedRetention <= 0 || time.Since(info.ModTime()) > b.UnlistedRetention) {
 			master.tier, master.reason = 2, EvictUnlisted
 		}
 		if held {

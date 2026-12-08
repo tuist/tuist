@@ -156,6 +156,23 @@ pub fn present(data: &Value, now: i64) -> Result<Value> {
             rows.push(json!({"thread_id":id,"title":item["title"],"summary":item["summary"],"reason":item["reason"],"priority":item["priority"],"path":format!("/threads/{id}")}));
         }
         result["snapshot"] = json!({"generated_at":snapshot["generated_at"],"expires_at":snapshot["expires_at"],"briefing":briefing(&rows),"items":rows});
+        if let Some(kind @ ("decision" | "blocker")) = items
+            .iter()
+            .find(|item| item["priority"] == "needs_you")
+            .and_then(|item| item["lead_kind"].as_str())
+        {
+            result["snapshot"]["briefing"]["lead"]["lead_kind"] = json!(kind);
+        }
+        if !rows.is_empty()
+            && let Some(opener) = snapshot["opener"].as_str().map(str::trim)
+            && !opener.is_empty()
+            && opener.chars().take(141).count() <= 140
+            && !opener
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            result["snapshot"]["briefing"]["opener"] = json!(opener);
+        }
         result["expires_at_seconds"] = json!(expires);
     }
     Ok(result)
@@ -267,15 +284,31 @@ mod tests {
         update["thread_id"] = json!("00000000-0000-0000-0000-000000000002");
         update["title"] = json!("An update, not an ask");
         update["priority"] = json!("worth_knowing");
+        update["lead_kind"] = json!("decision");
         let mut second = ask.clone();
         second["thread_id"] = json!("00000000-0000-0000-0000-000000000003");
         second["title"] = json!("Second ask");
+        second["lead_kind"] = json!("blocker");
+        let mut ask = ask;
+        ask["lead_kind"] = json!("decision");
+        data["snapshot"]["opener"] = json!("The rollout needs your go-ahead.");
         data["snapshot"]["items"] = json!([update.clone(), ask, second]);
         let shown = present(&data, now).unwrap();
         let sections = &shown["snapshot"]["briefing"];
         assert_eq!(sections["lead"]["title"], "Review");
+        assert_eq!(sections["lead"]["lead_kind"], "decision");
+        assert_eq!(sections["opener"], "The rollout needs your go-ahead.");
         assert_eq!(sections["asks"][0]["title"], "Second ask");
+        assert!(sections["asks"][0]["lead_kind"].is_null());
         assert_eq!(sections["updates"][0]["title"], "An update, not an ask");
+        assert!(sections["updates"][0]["lead_kind"].is_null());
+        data["snapshot"]["opener"] = json!("Bad\nformat");
+        data["snapshot"]["items"][1]["lead_kind"] = json!("custom_html");
+        let shown = present(&data, now).unwrap();
+        let sections = &shown["snapshot"]["briefing"];
+        assert_eq!(sections["lead"]["title"], "Review");
+        assert!(sections["lead"]["lead_kind"].is_null());
+        assert!(sections["opener"].is_null());
         data["snapshot"]["items"] = json!([update]);
         let shown = present(&data, now).unwrap();
         assert!(shown["snapshot"]["briefing"]["lead"].is_null());

@@ -22,13 +22,13 @@ msgid "%{display_name} · Tuist"
 msgstr ""
 
 #: lib/tuist_web/live/preview_live.html.heex:175
-#: lib/tuist_web/live/previews_live.ex:176
-#: lib/tuist_web/live/previews_live.html.heex:88
+#: lib/tuist_web/live/previews_live.ex:177
+#: lib/tuist_web/live/previews_live.html.heex:93
 #, elixir-autogen, elixir-format
 msgid "Branch"
 msgstr ""
 
-#: lib/tuist_web/live/previews_live.html.heex:97
+#: lib/tuist_web/live/previews_live.html.heex:102
 #, elixir-autogen, elixir-format
 msgid "Built at"
 msgstr ""
@@ -39,7 +39,7 @@ msgid "Bundle identifier"
 msgstr ""
 
 #: lib/tuist_web/live/preview_live.html.heex:182
-#: lib/tuist_web/live/previews_live.html.heex:91
+#: lib/tuist_web/live/previews_live.html.heex:96
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
 msgstr ""
@@ -80,13 +80,13 @@ msgstr ""
 msgid "Latest app previews"
 msgstr ""
 
-#: lib/tuist_web/live/previews_live.html.heex:71
+#: lib/tuist_web/live/previews_live.html.heex:76
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr ""
 
 #: lib/tuist_web/live/preview_live.html.heex:178
-#: lib/tuist_web/live/previews_live.ex:184
+#: lib/tuist_web/live/previews_live.ex:186
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr ""
@@ -96,7 +96,7 @@ msgstr ""
 msgid "Or run using CLI"
 msgstr ""
 
-#: lib/tuist_web/live/previews_live.html.heex:78
+#: lib/tuist_web/live/previews_live.html.heex:83
 #, elixir-autogen, elixir-format
 msgid "Platforms"
 msgstr ""
@@ -121,7 +121,7 @@ msgstr ""
 msgid "Ran at"
 msgstr ""
 
-#: lib/tuist_web/live/previews_live.html.heex:94
+#: lib/tuist_web/live/previews_live.html.heex:99
 #, elixir-autogen, elixir-format
 msgid "Ran by"
 msgstr ""
@@ -189,7 +189,7 @@ msgstr ""
 
 #: lib/tuist_web/live/preview_live.html.heex:190
 #: lib/tuist_web/live/previews_live.ex:168
-#: lib/tuist_web/live/previews_live.html.heex:85
+#: lib/tuist_web/live/previews_live.html.heex:90
 #, elixir-autogen, elixir-format
 msgid "Track"
 msgstr ""
@@ -257,4 +257,24 @@ msgstr ""
 #: lib/tuist_web/live/preview_live.html.heex:103
 #, elixir-autogen, elixir-format
 msgid "Open in app"
+msgstr ""
+
+#: lib/tuist_web/live/previews_live.html.heex:62
+#, elixir-autogen, elixir-format
+msgid "Clear filters"
+msgstr ""
+
+#: lib/tuist_web/live/previews_live.html.heex:53
+#, elixir-autogen, elixir-format
+msgid "All filters in use"
+msgstr ""
+
+#: lib/tuist_web/live/previews_live.ex:178
+#, elixir-autogen, elixir-format
+msgid "Enter branch"
+msgstr ""
+
+#: lib/tuist_web/live/previews_live.ex:169
+#, elixir-autogen, elixir-format
+msgid "Enter track"
 msgstr ""

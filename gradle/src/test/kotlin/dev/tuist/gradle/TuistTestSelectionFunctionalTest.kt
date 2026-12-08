@@ -113,6 +113,28 @@ class TuistTestSelectionFunctionalTest {
         assertEquals(false, run.getAsJsonObject("coverage").get("partial").asBoolean, result.output)
         assertFalse(run.has("test_impact_run_id"), run.toString())
         assertFalse(run.has("skip_test_identifiers"), run.toString())
+        // No coverage paths: the whole repository, as before.
+        assertFalse(run.getAsJsonObject("coverage").has("paths"), run.toString())
+    }
+
+    @Test
+    fun `coverage paths scope the reported coverage and go with the selection, those leaving the repository dropped`() {
+        writeProject(coveragePaths = listOf("core/**", "!core/src/main/java/dev/tuist/fixture/Calc.java", "../elsewhere/**"))
+        fixture.git(projectDir, "commit", "-q", "-am", "Coverage paths")
+
+        val result = runner("test").build()
+
+        val expected = listOf("core/**", "!core/src/main/java/dev/tuist/fixture/Calc.java")
+        val runRequest = body("$selectionPath/runs")
+        assertEquals(expected, runRequest.getAsJsonArray("paths").map { it.asString }, runRequest.toString())
+        val coverage = run(result).getAsJsonObject("coverage")
+        assertEquals(expected, coverage.getAsJsonArray("paths").map { it.asString }, coverage.toString())
+        // The app's Greeter and the excluded Calc are left out; the core's test code stays.
+        assertEquals(
+            listOf("core/src/test/java/dev/tuist/fixture/CalcTest.java"),
+            coverage.getAsJsonArray("files").map { it.asJsonObject.get("path").asString },
+            result.output
+        )
     }
 
     @Test
@@ -137,6 +159,7 @@ class TuistTestSelectionFunctionalTest {
         assertEquals("selection-fixture", runRequest.getAsJsonObject("gradle").get("scheme").asString)
         // Repository-relative, as the server matches them.
         assertEquals(listOf("core/src/test/resources/**", "!**/*.md"), runRequest.getAsJsonArray("tracked_files").map { it.asString })
+        assertFalse(runRequest.has("paths"), runRequest.toString())
         // The server had the diff, so the run sends none.
         assertFalse(runRequest.has("changed_files"), runRequest.toString())
 
@@ -437,8 +460,10 @@ class TuistTestSelectionFunctionalTest {
                     ).filterValues { it.isNotEmpty() }
             )
 
-    private fun writeProject(coverage: Boolean = true) {
-        val coverageBlock = if (coverage) "\n    coverage {\n        enabled = true\n    }" else ""
+    private fun writeProject(coverage: Boolean = true, coveragePaths: List<String> = emptyList()) {
+        val pathsLine = if (coveragePaths.isEmpty()) "" else
+            "\n        paths.addAll(listOf(${coveragePaths.joinToString { "\"$it\"" }}))"
+        val coverageBlock = if (coverage) "\n    coverage {\n        enabled = true$pathsLine\n    }" else ""
         File(projectDir, ".gitignore").writeText("build/\n.gradle/\n.kotlin/\n")
         File(projectDir, "settings.gradle.kts").writeText(
             """

@@ -58,14 +58,34 @@ x509 client certificates and ServiceAccount tokens keep working beside the
 JWT authenticator, so the admin kubeconfig remains the break-glass path and
 in-cluster workloads are unaffected.
 
+## Applying the RBAC
+
+`.github/workflows/ci-deployers-apply.yml` applies `mgmt/ci-deployers.yaml`
+(plus `ci-deployers-staging.yaml` or `ci-deployers-production.yaml`) on every
+main change to them. `plan` writes each cluster's `kubectl diff` to the run
+summary; `approve` waits in `ci-deployers-<env>` for a reviewer (required
+reviewers, main-only deployment, no admin bypass); `apply` runs once all three
+are approved, one environment at a time, and refuses a commit whose RBAC main
+has since changed. Jobs are skipped until the repository variable
+`CI_DEPLOYERS_APPLY_ENABLED=true`. Applying by hand stays the break-glass path.
+
+Plan and apply run in `server-k8s-<env>`, so the workflow adds no secret of
+its own; the approval environments hold none. Both hold cluster-admin:
+creating RBAC needs `bind`/`escalate`, and `kubectl diff` authorizes its
+dry-run writes like real ones. They sign in with GitHub OIDC, which needs
+the cluster's CR to trust `server-k8s-<env>` and the `ci-deployers-apply.yml`
+binding to exist. A new cluster, or one that lost that binding, gets its
+first apply by hand.
+
 ## Who gets what
 
 | Workflow | Access | Why |
 | --- | --- | --- |
-| `server-deployment.yml`, `cilium-apply.yml`, `csi-deployment.yml`, `hccm-deployment.yml`, `capi-in-cluster-upgrade.yml`, `pomerium-deployment.yml`, `omada-deployment.yml`, `rack-switch-fleet.yml`, `remote-execution-deployment.yml`, `openobserve-instance-deployment.yml`, `cnpg-restore-drill.yml`, `atlas-release.yml` | cluster-admin | They install CRDs, ClusterRoles, webhooks, kube-system add-ons or StorageClasses. Creating ClusterRoles needs `escalate`/`bind` or the permissions themselves, which amounts to cluster-admin. |
+| `server-deployment.yml`, `cilium-apply.yml`, `csi-deployment.yml`, `hccm-deployment.yml`, `capi-in-cluster-upgrade.yml`, `pomerium-deployment.yml`, `omada-deployment.yml`, `rack-switch-fleet.yml`, `remote-execution-deployment.yml`, `openobserve-instance-deployment.yml`, `cnpg-restore-drill.yml`, `ci-deployers-apply.yml`, `atlas-release.yml` | cluster-admin | They install CRDs, ClusterRoles, webhooks, kube-system add-ons or StorageClasses. Creating ClusterRoles needs `escalate`/`bind` or the permissions themselves, which amounts to cluster-admin. |
 | `slack-deployment.yml`, `noora-storybook-deployment.yml`, `typesense-deployment.yml`, `mdm-deployment.yml`, `tuist-ops-deployment.yml`, `luft-server-deployment.yml` | `tuist-ci-namespace-deployer` plus `tuist-ci-namespace-secrets` in their own namespace, which enforces Pod Security `baseline` and holds only that app's Secrets: workloads, Services, Secrets (Helm's release state), ExternalSecrets naming only that app's 1Password items, cert-manager and CNPG resources | Their charts render only namespaced objects. The role is explicit rather than `admin`, which can impersonate ServiceAccounts, mint their tokens and (through pomerium's `tuist-edit-live-debug`) add ephemeral containers; it also writes no RBAC, SecretStores or PushSecrets. |
 | `pulse-deployment.yml`, `pulse-metric-split.yml` | the same in `observability` (plus `CiliumNetworkPolicy`), held by two admission policies to objects named `pulse*`, the `default` ServiceAccount, no host access and pods that read only `pulse*` Secrets. They may create Secrets but not read them, because `observability` also holds k8s-monitoring's: Helm keeps the `pulse` and `pulse-grafana-staging` history in ConfigMaps (`HELM_DRIVER=configmap`, moved once by `.github/scripts/helm-storage-to-configmap.sh` in the deploy, which must run before the narrowed role is applied); `pulse-deployment.yml` also reads nodes, pods and StorageClasses, and on staging only reads server Deployments and pods and may `pods/exec` | Capacity check and preflight; `inspect_readers` runs one RPC in a staging server pod. `observability` also runs k8s-monitoring, whose alloy-operator ServiceAccount holds `*` on Secrets and RBAC cluster-wide. With `admin` there, impersonating it was cluster-admin, and admission policies never see an impersonated request; `observability` cannot enforce Pod Security because its collectors need the host. |
-| `runner-image-release.yml` | read RunnerPools and nodes; write one ConfigMap | Announce images. |
+| `runner-image-release.yml` | read RunnerPools and nodes; list ConfigMaps and write `tuist-upcoming-runner-images` in `tuist-runners`, next to the RunnerPools | Announce images and run the staging gate. It signs in with GitHub OIDC on a GitHub-hosted runner. |
+| `runner-image-base-announce.yml` (reusable, called on base publication and runner releases) | read RunnerPools and nodes; create ConfigMaps and get/patch/update only `tuist-upcoming-runner-bases`, in `tuist-runners` | Prewarm immutable Layer 1 bases before runner overlays publish. It cannot patch runner readiness, RunnerPools, or Pods, or read Secrets. As for the runner announcer, RBAC cannot restrict ConfigMap creation by name. Apply its RBAC before enabling the callers; existing hosts ignore base announcements until tart-kubelet is upgraded. It signs in with GitHub OIDC on a GitHub-hosted runner. |
 | `linux-runner-image-release.yml` | read RunnerPools and nodes; list DaemonSets; manage DaemonSets and read pods in `tuist-linux-image-staging` (Pod Security `restricted`, no Secrets) | Stage images with pre-pull DaemonSets. |
 | `staging-sandbox-ownership.yml` | get and patch the sandboxd ServiceAccount, reader Role and RoleBinding and the two sandboxd DaemonSets in `tuist-sandboxes`; an admission policy allows only label and annotation changes | Metadata-only repair. `tuist-sandboxes` runs privileged DaemonSets and cannot enforce Pod Security, so `admin` there was node root. |
 | `eso-token-refresh.yml` | patch `onepassword/onepassword-sa-token`, delete pods in `platform`, force-sync ExternalSecrets | It cannot read Secrets or change a pod template, so it cannot run code as ESO. |

@@ -26,6 +26,7 @@ defmodule Tuist.Application do
   alias Tuist.Gradle.Build.Buffer
   alias Tuist.Gradle.ConfigurationOperation
   alias Tuist.Kura
+  alias Tuist.Marketing.Attribution.Conversion, as: MarketingConversion
   alias Tuist.Marketing.Attribution.Landing, as: MarketingLanding
   alias Tuist.Marketing.Attribution.Pageview, as: MarketingPageview
   alias Tuist.RemoteExecution.Action, as: RemoteExecutionAction
@@ -380,6 +381,7 @@ defmodule Tuist.Application do
           Supervisor.child_spec(DeliveryAttempt.Buffer, id: DeliveryAttempt.Buffer),
           Supervisor.child_spec(MarketingLanding.Buffer, id: MarketingLanding.Buffer),
           Supervisor.child_spec(MarketingPageview.Buffer, id: MarketingPageview.Buffer),
+          Supervisor.child_spec(MarketingConversion.Buffer, id: MarketingConversion.Buffer),
           Tuist.Vault,
           {Task.Supervisor, name: Tuist.MCP.Events.VerificationSupervisor, max_children: 100},
           {Task.Supervisor, name: Tuist.MCP.Events.DeliverySupervisor, max_children: 20},
@@ -401,8 +403,10 @@ defmodule Tuist.Application do
           # Subscribe only after PubSub is running, not while dependencies boot.
           FunWithFlags.Supervisor,
           Tuist.Sandboxes.NodePresence,
-          {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one},
+          # Tasks start before the schedulers so they stop after them: a
+          # scheduler stopping mid-rollout still starts and awaits its tasks.
           {Task.Supervisor, name: Tuist.RemoteExecution.Tasks},
+          {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one},
           Tuist.KeyValueStore.Invalidator,
           {Tuist.RateLimit.InMemory, [clean_period: to_timeout(hour: 1)]},
           {Tuist.API.Pipeline, []},
@@ -725,11 +729,22 @@ defmodule Tuist.Application do
         do: [:inet6, {:keepalive, true}],
         else: [{:keepalive, true}]
 
+    # `rediss://` connects over TLS. Redix verifies the peer and its hostname
+    # by default; a private CA replaces its CAStore bundle.
+    tls? = parsed_url.scheme == "rediss"
+
+    socket_opts =
+      case {tls?, Environment.redis_ca_cert_file()} do
+        {true, ca_cert_file} when is_binary(ca_cert_file) -> socket_opts ++ [cacertfile: ca_cert_file]
+        _ -> socket_opts
+      end
+
     opts = [
       name: Environment.redis_conn_name(),
       host: parsed_url.host,
       port: parsed_url.port,
       sync_connect: false,
+      ssl: tls?,
       socket_opts: socket_opts
     ]
 

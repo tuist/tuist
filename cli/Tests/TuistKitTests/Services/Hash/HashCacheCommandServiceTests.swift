@@ -16,9 +16,11 @@ import TuistSupport
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistKit
 
 #if canImport(TuistCacheEE)
+    @Suite(.coverageAttribution)
     struct HashCacheCommandServiceTests {
         private let generatorFactory = MockCacheGeneratorFactorying()
         private let cacheGraphContentHasher = MockCacheGraphContentHashing()

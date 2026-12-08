@@ -1013,6 +1013,15 @@ defmodule TuistWeb.Router do
       patch "/", AccountController, :update_account
       delete "/", AccountController, :delete_account
 
+      scope "/images" do
+        get "/", ImagesController, :index
+        # Reject credentials without recording them in request parameter logs.
+        post "/", ImagesController, :create, log: false
+        get "/:image_id", ImagesController, :show
+        post "/:image_id/build", ImagesController, :build, log: false
+        delete "/:image_id", ImagesController, :delete
+      end
+
       scope "/pulse" do
         get "/errors/issues/:fingerprint", PulseController, :error_issue
         get "/:signal/analytics", PulseController, :analytics
@@ -1074,7 +1083,7 @@ defmodule TuistWeb.Router do
             :show_delivery_attempt
       end
 
-      # The literal analytics, simulators, agent-environments and agent-sessions routes
+      # The literal analytics, simulators, settings, agent-environments and agent-sessions routes
       # must precede `/:sandbox_id`.
       scope "/sandboxes" do
         post "/amp-orbs/:orb_id", SandboxesController, :dispatch_amp_orb
@@ -1095,12 +1104,24 @@ defmodule TuistWeb.Router do
         get "/simulators", SandboxesController, :index_simulators
         post "/simulators", SandboxesController, :create_simulator
         delete "/simulators/:simulator_id", SandboxesController, :delete_simulator
+        post "/simulators/:simulator_id/input", SandboxesController, :simulator_input
+        get "/simulators/:simulator_id/ui", SandboxesController, :simulator_ui
+        get "/simulators/:simulator_id/screenshot", SandboxesController, :simulator_screenshot
+        post "/simulators/:simulator_id/launch", SandboxesController, :simulator_launch
+        post "/simulators/:simulator_id/open-url", SandboxesController, :simulator_open_url
+        post "/simulators/:simulator_id/install", SandboxesController, :simulator_install
+        post "/simulators/:simulator_id/uploads", SandboxesController, :simulator_upload
+        get "/settings", SandboxesController, :show_settings
+        patch "/settings", SandboxesController, :update_settings
         get "/", SandboxesController, :index
         post "/", SandboxesController, :create
         get "/:sandbox_id", SandboxesController, :show
         post "/:sandbox_id/exec", SandboxesController, :exec
         get "/:sandbox_id/ports/:port/connect", SandboxesController, :connect_port
         get "/:sandbox_id/ports/:port/listen", SandboxesController, :listen_port
+        get "/:sandbox_id/ports", SandboxPortsController, :index
+        put "/:sandbox_id/ports/:port", SandboxPortsController, :expose
+        delete "/:sandbox_id/ports/:port", SandboxPortsController, :delete
         post "/:sandbox_id/commands", SandboxesController, :start_command
         get "/:sandbox_id/commands", SandboxesController, :index_commands
         get "/:sandbox_id/commands/:command_id", SandboxesController, :show_command
@@ -1108,6 +1129,8 @@ defmodule TuistWeb.Router do
         post "/:sandbox_id/commands/:command_id/stdin", SandboxesController, :write_command_stdin
         post "/:sandbox_id/commands/:command_id/cancel", SandboxesController, :cancel_command
         post "/:sandbox_id/uploads", SandboxesController, :create_upload
+        put "/:sandbox_id/files", SandboxesController, :write_file
+        get "/:sandbox_id/files", SandboxesController, :read_file
         post "/:sandbox_id/pause", SandboxesController, :pause
         post "/:sandbox_id/resume", SandboxesController, :resume
         post "/:sandbox_id/extend", SandboxesController, :extend
@@ -1550,6 +1573,7 @@ defmodule TuistWeb.Router do
     post "/claude-code-runners/spawn", ClaudeCodeRunnersController, :spawn
     get "/sandboxes/nodes/connect", SandboxNodesController, :connect
     post "/sandboxes/allocation", SandboxAllocationsController, :update
+    get "/sandboxes/nodes/:node_name/encryption-drain", SandboxAllocationsController, :drain
     # The symptoms evaluator reads human state back (projected token, TokenReview).
     get "/symptoms/state", Internal.SymptomsStateController, :show
   end
@@ -1617,6 +1641,13 @@ defmodule TuistWeb.Router do
     post "/kura/mesh/registrations", KuraMeshController, :register
     post "/kura/volume-keys", KuraVolumeKeysController, :create
     post "/sandboxes/node-key", SandboxNodeKeysController, :create
+    post "/sandboxes/ports", SandboxPortsController, :create, log: false
+    post "/sandboxes/ssh", SandboxSSHController, :create, log: false
+  end
+
+  scope "/sandbox-ports", TuistWeb do
+    pipe_through [:browser_app, :require_authenticated_user]
+    get "/:id/authorize", SandboxPortLoginController, :authorize
   end
 
   scope "/oauth2", TuistWeb.Oauth do
@@ -1863,6 +1894,19 @@ defmodule TuistWeb.Router do
     post "/device", AuthController, :confirm_user_code
   end
 
+  # `ssh tuist.run` shows this link for a key no profile holds yet.
+  # require_authenticated_user remembers the link, so signing in (again)
+  # returns to it instead of the dashboard.
+  scope "/auth", TuistWeb do
+    pipe_through [:browser_app, :require_authenticated_user]
+
+    live_session :ssh_key_link,
+      session: {TuistWeb.RemoteIp, :live_session, []},
+      on_mount: [{TuistWeb.Authentication, :ensure_authenticated}, {TuistWeb.Locale, :assign_locale}] do
+      live "/ssh/:code", SSHKeyLinkLive, :new
+    end
+  end
+
   # Anonymous Turnstile challenge shown before public-project and
   # public-account dashboard pages when the feature flag is armed.
   # Kept OUTSIDE the `:project` / `:public_account` scopes so the
@@ -2084,6 +2128,7 @@ defmodule TuistWeb.Router do
       live "/settings/integrations", IntegrationsLive
       live "/settings/authentication", AuthenticationSettingsLive
       live "/settings/authentication/workload-identities", AuthenticationSettingsLive, :workload_identities
+      live "/settings/sandboxes", SandboxSettingsLive
       live "/settings/ai/routing", OrganizationAISettingsLive
     end
   end

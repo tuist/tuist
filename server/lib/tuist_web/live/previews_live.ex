@@ -166,6 +166,7 @@ defmodule TuistWeb.PreviewsLive do
         id: "track",
         field: :track,
         display_name: dgettext("dashboard_previews", "Track"),
+        placeholder: dgettext("dashboard_previews", "Enter track"),
         type: :text,
         operator: :=~,
         value: ""
@@ -174,6 +175,7 @@ defmodule TuistWeb.PreviewsLive do
         id: "branch",
         field: :git_branch,
         display_name: dgettext("dashboard_previews", "Branch"),
+        placeholder: dgettext("dashboard_previews", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""

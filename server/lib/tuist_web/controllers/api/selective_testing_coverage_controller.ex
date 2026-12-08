@@ -7,7 +7,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
   alias Tuist.TestImpactAnalysis.Baselines
   alias Tuist.TestImpactAnalysis.BuildSystem
   alias Tuist.TestImpactAnalysis.Runs
-  alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests.Selections
   alias TuistWeb.API.Responses
   alias TuistWeb.API.Schemas.Error
@@ -157,11 +156,11 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
     }
 
     case Baselines.resolve(project, scope) do
+      # Never cached: the client then sends the diff it computes, and the
+      # runs request decides from it rather than from a stored copy that a
+      # replica behind the write may not hold yet.
       {:ok, %{sha: baseline_sha}} ->
-        %{
-          baseline_sha: baseline_sha,
-          diff_cached: match?({:ok, _diff}, Storage.get_diff(project.id, commit_sha, baseline_sha))
-        }
+        %{baseline_sha: baseline_sha, diff_cached: false}
 
       {:error, reason} ->
         %{baseline_sha: nil, reason: Atom.to_string(reason), diff_cached: false}
@@ -213,12 +212,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
            resolve_baseline: %Schema{
              type: :boolean,
              description:
-               "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff."
+               "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`: a dirty checkout sends its `uncommitted_files`, which the server lays over that diff (a client without them sends its uncommitted changes as `changed_files` marked `dirty`). When either commit's files aren't stored, the run falls back, with `fallback_reason` or `diff_unavailable`."
            },
            fallback_reason: %Schema{
              type: :string,
              description:
-               "The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules."
+               "The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules. With `resolve_baseline`, why the client couldn't store the checked-out commit's files (`commit_files_pending` while they're being written, `commit_files_unavailable` when the upload failed or there's no remote URL): the reason recorded when the server finds a baseline but can't diff the stored files."
            },
            changed_files: %Schema{
              type: :array,
@@ -242,7 +241,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
                  dirty: %Schema{
                    type: :boolean,
                    description:
-                     "Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell."
+                     "Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them, marked as uncommitted. Absent from older clients, which don't tell."
                  }
                },
                required: [:path, :status]
@@ -253,11 +252,33 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
              description:
                "Sent with `changed_files`: the total number of changed files, larger than the list when it was capped."
            },
+           uncommitted_files: %Schema{
+             type: :array,
+             description:
+               "Every tracked file the working tree changed, whether or not it differs from the baseline, sent on every run from a dirty checkout, fallbacks included. With it the run can become a baseline: the server lays these files over the diff of later checkouts, so a lock file a CI job regenerates the same way each time is no change. Absent from older clients, whose dirty runs never become baselines.",
+             items: %Schema{
+               type: :object,
+               properties: %{
+                 path: %Schema{type: :string, description: "The repository-relative path."},
+                 status: %Schema{
+                   type: :string,
+                   description: "The change against the checked-out commit (`A`, `M`, `D`, `T`)."
+                 },
+                 blob: %Schema{type: :string, description: "The working tree's blob, empty or absent when deleted."},
+                 head_blob: %Schema{
+                   type: :string,
+                   description:
+                     "The checked-out commit's blob of the path, empty or absent when the working tree added it."
+                 }
+               },
+               required: [:path, :status]
+             }
+           },
            dirty: %Schema{
              type: :boolean,
              default: false,
              description:
-               "Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run."
+               "Whether the checkout had uncommitted changes. Selection applies as on a clean checkout: evidence is matched by blob, so the `changed_files` marked `dirty`, with their working-tree blobs, are decided like committed ones, tracked files included. The diff is kept with the run rather than as the commit's, and so are the files marked `dirty`."
            },
            modules: %Schema{
              type: :array,
@@ -293,6 +314,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
              description:
                "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
            },
+           paths: %Schema{
+             type: :array,
+             items: %Schema{type: :string},
+             description:
+               "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run."
+           },
            xcode: @xcode_schema,
            mix: @mix_schema,
            gradle: @gradle_schema
@@ -301,18 +328,6 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
        }},
     responses: %{
       ok: {"The impact run", "application/json", Run},
-      conflict:
-        {"With `resolve_baseline`, the server can't diff the stored files: send the diff from `baseline_sha`",
-         "application/json",
-         %Schema{
-           title: "TestImpactDiffRequired",
-           type: :object,
-           properties: %{
-             reason: %Schema{type: :string, description: "`diff_required`."},
-             baseline_sha: %Schema{type: :string, description: "The baseline to diff the checkout against."}
-           },
-           required: [:reason, :baseline_sha]
-         }},
       unauthorized: {"You need to be authenticated", "application/json", Error},
       forbidden: {"The authenticated subject is not authorized to perform this action", "application/json", Error},
       too_many_requests: Responses.authorization_throttled(),
@@ -323,13 +338,8 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
 
   def create_run(%{assigns: %{selected_project: selected_project}} = conn, _params) do
     if FeatureFlags.test_impact_analysis_enabled?(selected_project.account, selected_project) do
-      case Runs.create(selected_project, conn.body_params) do
-        {:ok, %{run: run, skipped_tests: skipped_tests}} ->
-          json(conn, run_response(run, skipped_tests))
-
-        {:diff_required, baseline_sha} ->
-          conn |> put_status(:conflict) |> json(%{reason: "diff_required", baseline_sha: baseline_sha})
-      end
+      {:ok, %{run: run, skipped_tests: skipped_tests}} = Runs.create(selected_project, conn.body_params)
+      json(conn, run_response(run, skipped_tests))
     else
       conn
       |> put_status(:not_found)

@@ -5,6 +5,7 @@ defmodule Tuist.Automations.Alerts.Alert do
   import Ecto.Changeset
 
   alias Tuist.Projects.Project
+  alias Tuist.Webhooks
 
   @event_driven_monitor_types ~w(test_updated)
   @recovery_ledger_monitor_types ~w(flakiness_rate flaky_run_count reliability_rate test_duration)
@@ -171,6 +172,7 @@ defmodule Tuist.Automations.Alerts.Alert do
     |> validate_cadence()
     |> validate_actions(:trigger_actions, require_present: true)
     |> validate_actions(:recovery_actions, require_present: false)
+    |> validate_webhook_endpoints()
     |> validate_config()
     |> foreign_key_constraint(:project_id)
   end
@@ -237,10 +239,35 @@ defmodule Tuist.Automations.Alerts.Alert do
   defp valid_action?(%{"type" => "send_slack", "channel" => channel, "message" => message})
        when is_binary(channel) and channel != "" and is_binary(message) and message != "", do: true
 
+  defp valid_action?(%{"type" => "send_webhook", "webhook_endpoint_id" => endpoint_id}) when is_binary(endpoint_id),
+    do: match?({:ok, _}, Ecto.UUID.cast(endpoint_id))
+
   defp valid_action?(%{"type" => "add_label", "label" => label}) when is_binary(label) and label != "", do: true
   defp valid_action?(%{"type" => "remove_label", "label" => label}) when is_binary(label) and label != "", do: true
 
   defp valid_action?(_), do: false
+
+  # A send_webhook action must target an endpoint of the project's own account.
+  # Delivery checks this again, since endpoints can be deleted after saving.
+  defp validate_webhook_endpoints(%Ecto.Changeset{valid?: false} = changeset), do: changeset
+
+  defp validate_webhook_endpoints(changeset) do
+    endpoint_ids =
+      [:trigger_actions, :recovery_actions]
+      |> Enum.flat_map(&(get_field(changeset, &1) || []))
+      |> Enum.flat_map(fn
+        %{"type" => "send_webhook", "webhook_endpoint_id" => id} -> [id]
+        _ -> []
+      end)
+      |> Enum.uniq()
+
+    if endpoint_ids == [] or
+         Webhooks.endpoints_belong_to_project_account?(endpoint_ids, get_field(changeset, :project_id)) do
+      changeset
+    else
+      add_error(changeset, :trigger_actions, "references a webhook endpoint outside this account")
+    end
+  end
 
   defp change_state_action?(%{"type" => "change_state"}), do: true
   defp change_state_action?(_), do: false

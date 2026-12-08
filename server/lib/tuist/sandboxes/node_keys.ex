@@ -1,13 +1,16 @@
 defmodule Tuist.Sandboxes.NodeKeys do
   @moduledoc """
-  Keys for Linux sandbox nodes' encrypted `/data/sandboxes`.
+  Keys for sandbox nodes' encrypted sandbox stores.
 
-  Every node keeps its sandboxes (guest disks, memory images, command output)
+  A Linux node keeps its sandboxes (guest disks, memory images, command output)
   in one LUKS2 container that the sandboxd DaemonSet's init container opens
-  with `provision-sandbox-filesystem` before the daemon starts. The init
-  container asks this module for the node's key on every Pod start; the key
-  lives only here, wrapped by Kura's root keys
-  (`Tuist.Kura.VolumeKeys.TuistRootShareProvider`) with the AAD
+  with `provision-sandbox-filesystem` before the daemon starts. A macOS host
+  keeps them on an encrypted APFS volume that tart-kubelet unlocks with a token
+  bound to the host's sandbox control Pod (the `tuist-macos-sandboxd`
+  ServiceAccount; see "Encrypted store" in
+  `infra/tart-kubelet/macos-sandboxes.md`). Both ask this module for the
+  node's key every time they open the store; the key lives only here, wrapped
+  by Kura's root keys (`Tuist.Kura.VolumeKeys.TuistRootShareProvider`) with the AAD
   `"sandbox-node-key/v1|" <> node_name <> "|" <> version`.
 
   A node's key is 32 random bytes created on its first request. It is per node,
@@ -15,11 +18,12 @@ defmodule Tuist.Sandboxes.NodeKeys do
   Per-account keys apply to archives, which leave the node.
 
   Issuance reuses Kura's end-to-end transport (`Tuist.Kura.VolumeKeys.seal/5`):
-  the caller's token must be the sandboxd ServiceAccount's, bound to a node and
+  the caller's token must be a sandbox ServiceAccount's, bound to a node and
   minted for the audience naming the request's public key, and the key is
   sealed with the context `"sandbox-node/" <> node_name`. Kura volume ids
   cannot contain `/`, so a sandbox key never opens as a Kura passphrase or the
-  reverse. The node comes from the token alone.
+  reverse. The node comes from the token alone. A request that carries an
+  ML-KEM-768 key gets the hybrid v3 seal, and its audience names both keys.
 
   Root rotation: `Tuist.Kura.VolumeKeys.Rotation` rewraps Kura tenant keys
   only. Rewrap these rows too before retiring a root, or every sandbox node
@@ -40,6 +44,9 @@ defmodule Tuist.Sandboxes.NodeKeys do
   @aad_prefix "sandbox-node-key/v1|"
   @audience_prefix "sandbox-node-keys.tuist.dev/v1/"
   @node_name_extra "authentication.kubernetes.io/node-name"
+  # A host can only bind its tokens to Pods on its own Node (the tart-kubelet
+  # admission policy), so the node name in a macOS token is the host's.
+  @macos_service_account "tuist-macos-sandboxd"
   @kubernetes_timeout_ms 5_000
 
   @doc """
@@ -47,22 +54,32 @@ defmodule Tuist.Sandboxes.NodeKeys do
   `%{key_version, ephemeral_public_key, nonce, ciphertext}`.
   See `TuistWeb.Internal.SandboxNodeKeysController` for the wire format.
   """
-  def issue(token, client_public_key, server_public_key) do
+  def issue(token, client_public_key, server_public_key, mlkem_public_key \\ nil) do
     with {:ok, transport_key} <- transport_key(server_public_key),
          :ok <- validate_public_key(client_public_key),
+         :ok <- VolumeKeys.validate_mlkem_public_key(mlkem_public_key),
          :ok <- ensure_available(),
-         {:ok, node_name} <- authenticate(token, audience(client_public_key)),
+         {:ok, node_name} <- authenticate(token, audience(client_public_key, mlkem_public_key)),
          {:ok, node_key} <- ensure_key(node_name),
          {:ok, key} <- unwrap(node_key),
-         {:ok, sealed} <- VolumeKeys.seal(key, context(node_name), node_key.version, client_public_key, transport_key) do
-      Logger.info("[Sandboxes.NodeKeys] issued key version #{node_key.version} for node #{node_name}")
+         {:ok, sealed} <-
+           VolumeKeys.seal(key, context(node_name), node_key.version, client_public_key, transport_key, mlkem_public_key) do
+      Logger.info(
+        "[Sandboxes.NodeKeys] issued key version #{node_key.version} for node #{node_name} over #{VolumeKeys.transport_name(mlkem_public_key)}"
+      )
+
       {:ok, Map.put(sealed, :key_version, node_key.version)}
     end
   end
 
-  @doc "The token audience that authorizes a request for `client_public_key`."
-  def audience(client_public_key),
-    do: @audience_prefix <> Base.encode16(:crypto.hash(:sha256, client_public_key), case: :lower)
+  @doc """
+  The token audience that authorizes a request for `client_public_key` and,
+  in the hybrid transport, `mlkem_public_key` (see `VolumeKeys.audience/2`).
+  """
+  def audience(client_public_key, mlkem_public_key \\ nil),
+    do:
+      @audience_prefix <>
+        Base.encode16(:crypto.hash(:sha256, client_public_key <> (mlkem_public_key || "")), case: :lower)
 
   @doc "The sealing context (AAD prefix) of `node_name`'s key."
   def context(node_name), do: "sandbox-node/" <> node_name
@@ -157,12 +174,15 @@ defmodule Tuist.Sandboxes.NodeKeys do
   end
 
   defp authenticate(token, audience) when is_binary(token) and token != "" do
-    expected_username = Environment.sandboxd_service_account_username()
+    usernames = [
+      Environment.sandboxd_service_account_username(),
+      "system:serviceaccount:#{Environment.sandboxes_namespace()}:#{@macos_service_account}"
+    ]
 
     case Client.create_bound_token_review(token, audience, timeout: @kubernetes_timeout_ms) do
-      {:ok, %{username: ^expected_username, extra: %{@node_name_extra => [node_name]}}}
+      {:ok, %{username: username, extra: %{@node_name_extra => [node_name]}}}
       when is_binary(node_name) and node_name != "" ->
-        {:ok, node_name}
+        if username in usernames, do: {:ok, node_name}, else: {:error, :unauthenticated}
 
       {:ok, _user} ->
         {:error, :unauthenticated}

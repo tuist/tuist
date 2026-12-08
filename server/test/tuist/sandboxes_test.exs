@@ -240,13 +240,62 @@ defmodule Tuist.SandboxesTest do
       assert id == sandbox.id
       assert events(sandbox) == ["created", "started"]
 
-      assert [%{boot_source: "template"}] =
+      # Placed at once, so almost none of the boot passed before the create.
+      assert [%{boot_source: "template", node_name: "node-a", wait_ms: wait_ms}] =
                ClickHouseRepo.all(
                  from(e in SandboxEvent,
                    where: e.sandbox_id == ^sandbox.id and e.event == "started",
-                   select: %{boot_source: e.boot_source}
+                   select: %{boot_source: e.boot_source, node_name: e.node_name, wait_ms: e.wait_ms}
                  )
                )
+
+      assert wait_ms < 1_000
+    end
+
+    test "installs the account's converted image from its artifact before booting it" do
+      account = account_fixture()
+      sha256 = String.duplicate("c3", 32)
+      template = "img-" <> sha256
+      key = "images/#{account.id}/artifact.tar.gz"
+
+      Repo.insert!(%Tuist.Images.Image{
+        account_id: account.id,
+        name: "ubuntu",
+        source: "docker.io/library/ubuntu@sha256:#{String.duplicate("a1", 32)}",
+        state: "converted",
+        artifact: %{"sha256" => sha256, "key" => key}
+      })
+
+      expect(Capacity, :place, fn %{template: ^template} -> {:ok, "node-a"} end)
+      expect(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{name: "node-a", templates: [], account_images: true}} end)
+
+      expect(Storage, :generate_download_url, fn ^key, %{id: account_id}, opts ->
+        assert account_id == account.id
+        assert opts[:expires_in] == 1800
+        "https://storage.example/artifact"
+      end)
+
+      expect(Nodes, :call, fn "node-a", "install_template", install, _opts ->
+        assert install == %{
+                 name: template,
+                 tag: binary_part(sha256, 0, 12),
+                 artifact: %{url: "https://storage.example/artifact", sha256: sha256},
+                 rootfs_bytes: 16 * 1024 * 1024 * 1024
+               }
+
+        {:ok, %{"install_ms" => 20_000}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{template: ^template}, _opts ->
+        {:ok, %{"boot_ms" => 90, "template_tag" => binary_part(sha256, 0, 12)}}
+      end)
+
+      assert {:ok, %Sandbox{state: :running, template: ^template}} =
+               Sandboxes.create_sandbox(account, %{template: template})
+
+      # Another account cannot boot the same bytes, though a node holds them.
+      reject(&Capacity.place/1)
+      assert {:error, :image_not_runnable} = Sandboxes.create_sandbox(account_fixture(), %{template: template})
     end
 
     test "boots a Linux sandbox at the burst ceiling and sends its request" do
@@ -337,6 +386,18 @@ defmodule Tuist.SandboxesTest do
 
       assert {:ok, %Sandbox{state: :running} = sandbox} = Sandboxes.create_sandbox(account, %{}, capacity_wait_ms: 5_000)
       assert events(sandbox) == ["created", "started"]
+
+      # The two refusals' polls (10 ms each in tests) came before the create.
+      assert [%{wait_ms: wait_ms, duration_ms: duration_ms}] =
+               ClickHouseRepo.all(
+                 from(e in SandboxEvent,
+                   where: e.sandbox_id == ^sandbox.id and e.event == "started",
+                   select: %{wait_ms: e.wait_ms, duration_ms: e.duration_ms}
+                 )
+               )
+
+      assert wait_ms >= 20
+      assert wait_ms <= duration_ms
     end
 
     test "a create without capacity_wait_ms answers a refusal at once" do
@@ -1894,7 +1955,8 @@ defmodule Tuist.SandboxesTest do
 
       expired_id = expired.id
 
-      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^expired_id}, _opts -> {:ok, %{}} end)
+      # Forced: a guest that keeps reporting work must not outlive its lifetime.
+      expect(Nodes, :call, fn "node-a", "pause", %{sandbox_id: ^expired_id, force: true}, _opts -> {:ok, %{}} end)
 
       Sandboxes.expire_sandboxes()
 
@@ -1984,7 +2046,11 @@ defmodule Tuist.SandboxesTest do
       assert running |> Sandbox.update_changeset(%{last_active_at: ago(0)}) |> Repo.update!() |> Map.get(:running_since) ==
                running.running_since
 
-      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "pause", args, _opts ->
+        refute Map.has_key?(args, :force)
+        {:ok, %{}}
+      end)
+
       assert {:ok, %Sandbox{state: :paused, running_since: nil}} = Sandboxes.pause(running)
     end
 

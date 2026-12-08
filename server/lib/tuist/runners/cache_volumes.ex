@@ -1210,17 +1210,30 @@ defmodule Tuist.Runners.CacheVolumes do
       is_nil(completion) or completion.conclusion != "success" ->
         discard(usage, now)
 
-      state == "active" and cold_publish?(volume, usage) ->
-        %{action: "seal", cold_publish: true}
-
       state == "active" ->
-        %{action: "seal"}
+        seal_action(volume, usage, now)
 
       state == "sealed" ->
         # Publication is committed only after the immutable image was uploaded.
         discard(usage, now)
     end
   end
+
+  defp seal_action(volume, usage, now) do
+    cond do
+      superseded?(volume, usage) -> discard(usage, now)
+      cold_publish?(volume, usage) -> %{action: "seal", cold_publish: true}
+      true -> %{action: "seal"}
+    end
+  end
+
+  # Another use already moved the HEAD past this use's base, so its upload could
+  # only conflict: spare the host the verification and compression. A Docker
+  # branch merges with the newer head instead (`rebase`).
+  defp superseded?(%Volume{key: @docker_key}, _usage), do: false
+
+  defp superseded?(volume, usage),
+    do: not Runners.fast_forward_viable?(volume.account_id, storage_name(volume), usage.base_generation)
 
   # A host withholds a use that started empty although its lineage had a saved
   # head (`warm: false` with a base), so a cold start cannot replace a good head

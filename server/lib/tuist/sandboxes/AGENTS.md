@@ -29,6 +29,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `delete`, `exec`, `start_worker`). `handle_node_event/2` and
   `reconcile_node_report/2` absorb what the node reports back. The
   agent-session functions are delegated to `Tuist.Sandboxes.AgentSessions`.
+  A Linux create of template `img-<sha256>` boots an account image: only
+  the account whose converted image's artifact has that digest may create it
+  (`Tuist.Images.runnable/2`, else `image_not_runnable`), on nodes that report
+  `account_images`. A node that does not hold the template gets
+  `install_template` with the artifact's 30-minute presigned URL first,
+  outside the create deadline; the template name never carries the URL, so
+  every account converting the same bytes shares one installed template.
 - `Tuist.Sandboxes.AgentSessions`: starts Managed Agents sessions on an
   account's environment with the environment's credential
   (`start_agent_session/3`), and follows them (`refresh_agent_session/1`,
@@ -138,8 +145,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   watch CI queue p90 (about a minute is the limit). It keeps a growth, and the room (memory and CPU
   guarantee) of an agent sandbox paused on the node, for five minutes, since
   each deferred growth retires an idle warm runner and each shrink lets a new
-  one take the room; CI pressure or reclaim shrinks at once. It sends the daemon `reclaim` before the resize because the kubelet refuses
-  to lower a limit below current usage; it also retries a shrink the kubelet
+  one take the room; CI pressure or reclaim shrinks at once. No shrink,
+  urgent or not, goes below what the running bursting guests can reach (each
+  one's boot memory plus its VMM, `burst_reach_bytes/1`): the daemon caps each
+  VM's `memory.max` at its share of the carve-out's headroom, and shrinking
+  under a busy guest whose balloon had deflated OOM-killed it in its own
+  cgroup (9 of 11 Linux `firecracker exited: signal: killed` deaths from
+  2026-11-21 to 2026-12-04). It sends the daemon `reclaim` before the resize because the kubelet refuses
+  to lower a limit below current usage, and keeps the limit above what the
+  reply says the cgroup still charges (plus the 256 MiB margin), since that is
+  guest memory; it also retries a shrink the kubelet
   has not applied and cancels a deferred growth no longer needed.
 - Daemon CPU requests (`Capacity.sync_cpu/1`): a daemon that reports a CPU
   floor (`elastic.cpu_floor_milli`), under a ceiling above it, has its Pod's
@@ -295,7 +310,18 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   has no image of its own: `create_sandbox` boots it from the bundle's
   template, `macos-<bundle>-xcode-<xcode-dashes>`, once a connected host
   reports it ready (`Xcode.bundle_template_for/2`); restores from a disk
-  snapshot and the default `macos` keep their template. See
+  snapshot and the default `macos` keep their template. An Xcode does not
+  imply a macOS: bundles of several releases can hold the same Xcode
+  (`bundle.os_version`; an Xcode's own image and `macos` run `macos-26`).
+  `Query.run(:create)`, `create_sandbox` and prebuilds take `os_version`
+  (`macos-27`, the runner profiles' values; virtual on `Sandbox` like
+  `xcode_version`), and `Xcode.template_for/3` picks the template of the pair:
+  a ready bundle of that release first, then the Xcode's own image, then a
+  bundle no host has ready yet; `macos` stays on its release. A pair no image
+  holds is `{:unserved_macos_version, xcode, os}` (400 `invalid_request`,
+  with `Xcode.os_versions/0` in the message). Without `os_version` nothing
+  changes. Sandboxes serve a release only once `sandboxes.macos.bundles`
+  names one of its bundles. See
   `infra/tart-kubelet/macos-sandboxes.md#xcode-templates`.
 - `Tuist.Sandboxes.Router`: finds or creates the session's sandbox,
   resumes it and records the residency in one step
@@ -560,8 +586,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   runtime; one restored with the image's devices kept them and its runtimes
   (measured, 2026-11). `Query.run(:create)` starts booting the image's newest
   Pro iPhone on a prepared Mac as a sandbox command
-  (`Devices.boot_in_background/2`), so it is ready by the time the session's
-  first build ends instead of booting cold after it. It boots the device with
+  (`Devices.boot_in_background/2`), so the session never boots one cold. The
+  boot waits until the session's first commands end (3 s with none running),
+  a device action asks for it (those wait up to 60 s for it) or 120 s pass:
+  booting at create saturated the guest during the session's first sync
+  (19-31 s for 10 KB against 1.3-2 s, 2026-12-05). It boots the image's
+  device itself, never a same-named clone: two devices of one name on one
+  runtime fail every `name=` xcodebuild destination. It boots the device with
   PosterBoard disabled, whose per-boot wallpaper rendering slowed the
   session's first test run (see the script's comment). That command first
   signs the CLI in (`tuist auth token`) as `{:repository_mac, created_by}`
@@ -652,14 +683,46 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   snapshots keep refreshing on every push and after six hours.
   Members and `account:sandboxes:write` tokens start
   explicit builds (`POST .../prebuilds`,
-  `ClaudeCodeSnapshots.start_prebuild/4`), which delete the key's
+  `ClaudeCodeSnapshots.start_prebuild/5`), which delete the key's
   `failed` row first, so an explicit request retries at once, and answer
   `prebuild_in_progress` (409) while one runs.
+  The macOS table also pins the repository's toolchain: `xcode` and `os`
+  (`xcode_version` and `os_version` values; either alone is fine, and a table
+  with only them is a setup), kept on the row's `xcode_version` and
+  `os_version` so the refresh needs no GitHub read. `mac_source/3` applies
+  the pin only when the caller names no Xcode, macOS or template (so the
+  pin's macOS never follows another Xcode), for Macs and explicit prebuilds
+  alike, and answers `{:unserved_repository_toolchain, xcode, os}` for a
+  pinned pair no image serves instead of booting another toolchain: Tuist
+  does not read `.xcode-version`, so the pin is the repository's only say
+  (Marek, 2026-12). `refresh_mac_snapshots/0` keeps the pinned template's
+  snapshot on the projects' schedule only while the account has created
+  or used an agent Mac in the last 24 hours (`mac_pinned_in_use?/2`); builders
+  and remote execution never keep schedules alive. Other templates also
+  require usage of that repository and image within 24 hours. Explicit
+  prebuilds bypass inactivity; Linux prebuilds are demand-triggered.
   Users see a `RepositorySnapshotBuild` as a **prebuild** everywhere: the
   Sandboxes → Prebuilds page, `/sandboxes/prebuilds` API routes, the
   `*_prebuild(s)` MCP tools and `tuist sandbox prebuilds`. "Snapshot build"
   is the visual snapshot testing feature (`Tuist.Snapshots`), so keep it out
   of sandbox user-facing text; the schemas and tables keep their names.
+  A `[sandbox.linux]` table (`config/3` and `sync/4` with `:linux`) prepares
+  the repository's Amp Orbs: the same row holds its command as
+  `setup_script`, a platform whose table drops `prebuild` loses only its own
+  command and snapshots, and the row goes once neither has one
+  (`mac_source/3` skips a row with only a Linux command). Its builds
+  (`ClaudeCodeSnapshots.orb_source/2`, `request_orb_build/1`, `orb_build?/2`)
+  run in an Orb's default shape (`AmpOrbs.orb_type("linux")`), clone to
+  `/workspace/amp/repo`, where Amp keeps an Orb's primary checkout, and run
+  as `:snapshot_build` for the cache grant; age rebuilds follow the same
+  project schedule. Amp's spawn names no repository, so a Linux Orb's pause
+  with `ORB_SNAPSHOT_ID` reads its checkout's `origin` and records the ID in
+  `sandboxes.amp_paused_snapshot_id` with `repository`; a spawn naming that
+  ID boots from the repository's ready prebuild instead of Amp's snapshot,
+  and an Orb with one ready saves no disk snapshot. Without a ready one it
+  asks for a build and keeps saving Amp's snapshot, so nothing gets slower
+  while the first build runs (Marek, 2026-12: Tuist's prebuild replaces
+  Amp's `.agents/setup` for tuist/tuist).
 - `Tuist.Sandboxes.RepositoryBoot`: what a Mac created for a repository with
   a committed setup runs. `Query.run(:create)` starts its setup command as
   `:repository_mac` (like `Devices.boot_in_background/1`; MCP callers hold no
@@ -857,6 +920,40 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   transaction `Concurrency.admit/3` tries again for 3 s first. Legacy Tuist threads' sandboxes are hidden from the account and use
   none of it (`Sandboxes.not_thread/0`). Disk is not an account limit: each node's disk budget bounds
   it, and archiving frees it, so concurrency analytics chart no disk.
+- Per-member limit (`Concurrency.change_member_limits/2`): a count, not a
+  budget (Marek's decision, 2026-12: vCPUs and burst memory confused people).
+  While `sandbox_member_limit_enabled`, each member runs at most
+  `sandbox_member_running_limit` sandboxes (creating, resuming or running),
+  Linux and macOS together. Off keeps the number; on requires one (a check
+  constraint). Account admins set it on the organization Settings → Sandboxes
+  tab (`SandboxSettingsLive`), `PATCH .../sandboxes/settings`, MCP
+  `update_sandbox_settings` and `tuist sandbox settings update`; members read it
+  (`Query.run(:settings)`). Checked after the account's limits under the same
+  account lock, on create and every resume, refusing with
+  `:sandbox_member_concurrency_limit` (429 `member_limit`), retryable like the
+  account's. A sandbox counts against `created_by_user_id`, set only
+  server-side: `Query.run(:create)` takes the user (session, MCP user, or an
+  OAuth account token's `issued_by`), never a parameter; the router copies a
+  Tuist-started Managed Agents session's `created_by_user_id`;
+  `CaptureAmpCreatorWorker` links an Orb to the account member with its
+  verified email after boot, so only its resumes count. Claude Code sessions
+  and shared tokens name nobody and count only against the account. Member
+  refusals are not `sandbox_limit_refusals` (they must not grow account
+  limits). Spend is not limited per member: usage rides the runner meters
+  per account.
+- Creator-only access (`Sandboxes.creator_access?/2`, account
+  `sandbox_creator_only_access`, off by default; set with the per-member
+  limit's settings surfaces): while on, only a plain sandbox's creator reaches
+  inside it (exec, commands, uploads, files, ports, SSH, MCP command and device
+  tools), administrators included, refused with `:creator_only` (403
+  `forbidden`). Listing and managing stay with every member (a customer's
+  request, 2026-12). The creator is `created_by_user_id` (a session user, an MCP user,
+  or an OAuth token's `issued_by`), else `created_by_account_token_id`, the
+  shared account token that created it. A sandbox naming neither (older rows,
+  tokens an Orb or a Claude Code session exchanged) is reached by nobody while
+  it is on. Integration sandboxes keep the admin-only rule. The check runs
+  first in `guest_denial/3`, `SandboxTools.guest_access/4` (judging the MCP
+  user like the command tools) and `Ports.authorize/2`, which SSH uses too.
 - Idle Orbs: node reports carry each running VM's `cpu_ms` (on macOS the server reads
   it only for Orbs). A reading more
   than 20 ms per second above `guest_cpu_ms` since `last_active_at`, or
@@ -1073,6 +1170,32 @@ socket, the poller and the caller share a replica:
   redacted before it is logged.
 - Exec output is capped at 1 MiB per stream as frames arrive (the node
   stops streaming past 2 MiB) and returned with invalid UTF-8 replaced.
+  An exec's command is one `bash -lc` argument, which Linux caps at 128 KiB
+  (`E2BIG`, answered as 502 `node_rejected`).
+- `Tuist.Sandboxes.Files` (`PUT`/`GET /:sandbox_id/files?path=`) writes and
+  reads one file without those limits: the bytes go through a `Uploads`
+  object and one exec of a fixed script (path and URL only in its
+  environment) moves them with the guest's `curl`, the same on both
+  platforms, so neither node daemon has a file op. Writes take a raw
+  `application/octet-stream` body of at most 50 MiB (the ingress's
+  `proxy-body-size`, refused with a `Content-Encoding`, since the bytes are
+  written as they arrive) and create parent directories. A write renames the
+  downloaded file over the target, keeping an existing file's owner and mode
+  (GNU `stat -c` first; BSD `stat -f` succeeds on Linux with another
+  meaning), so a failed write leaves it as it was; symbolic links,
+  non-regular files, files with other hard links and files whose owner the
+  exec's user cannot keep are rewritten in place instead. A path starting
+  with `-` is prefixed with `./`. Reads stream the object back
+  with `x-tuist-file-size`, the size the guest printed (validated). The
+  object is deleted when the request ends and its URLs expire after 11
+  minutes (the exec's limit plus one), so a guest that keeps one cannot put
+  an object back later; the server's copy of a written body is deleted as
+  soon as it is in storage, not after the exec. `curl -g` keeps `[]{}` in
+  paths literal, and reads send `x-ms-blob-type` for Azure. Tests run the
+  scripts with the local bash and curl (`files_test.exs`). Script exits map to
+  `file_not_found`, `not_a_file` and `file_transfer_failed` (422 with the
+  guest's stderr, not 502, whose body Cloudflare replaces); storage that does
+  not take a written body is `file_transfer_failed` too.
 - `Tuist.Sandboxes.Commands` (`/:sandbox_id/commands`) runs commands that
   outlive a request: one exec launches the command detached under
   `setsid`, outside the node's exec process-group fence, with its output,
@@ -1141,6 +1264,12 @@ socket, the poller and the caller share a replica:
   from the pod-bound token only. Kura's transport and root keys seal and wrap
   it. One key per node, not per account: one filesystem holds every
   account's sandboxes there.
+- `SandboxAllocationsController.drain`
+  (`GET /api/internal/sandboxes/nodes/:node_name/encryption-drain`, controller
+  token): the encryption rollout's drain check. Unlike `node_drain`, errored
+  rows, disk snapshots and copies on the node, and anything the node still
+  reports block it, because the next step erases the node's disk; a node
+  copy that an archive or another node also holds is dropped one per call.
 - `TuistWeb.Plugs.RequireSandboxesPlug` gates both account APIs on
   `FeatureFlags.sandboxes_enabled?/1` (on canary and production, any of
   `:sandboxes`, `:linux_sandboxes` or `:macos_sandboxes`), and the poller
@@ -1158,12 +1287,12 @@ socket, the poller and the caller share a replica:
   `federation_issuer_url` and `federation_subject`; sandboxes, exec,
   commands, pause/resume/delete). Members and account tokens with
   `account:sandboxes:write` (`:sandboxes_write`) reach every sandbox action
-  (list, show, analytics, create, exec, commands, uploads, pause, resume,
-  archive, delete) on every plain sandbox in the account
+  (list, show, analytics, create, exec, commands, uploads, files, pause,
+  resume, archive, delete) on every plain sandbox in the account
   (`Sandboxes.member_sandbox?/1`), and manage (show, pause, resume, extend,
   archive, delete) the ones that serve an agent environment, an Amp Orb, a
   provider environment or remote execution. Reaching inside those (exec,
-  commands, uploads) stays admin-only (`require_guest_access/2`): their guest
+  commands, uploads, files) stays admin-only (`require_guest_access/2`): their guest
   holds someone's checkout and the integration's credentials, such as a
   Claude Code session's work order, which `exec` (root in the guest) reads,
   and a Claude Code session or an Orb exchanges its own token for
@@ -1178,9 +1307,12 @@ socket, the poller and the caller share a replica:
   get (`CommandCredentials.creator_grant/2`); every command's credential is
   capped at it, and only administrators and callers whose own cache access
   covers it reach inside (`CommandCredentials.guest_access?/2`, 403
-  `forbidden` otherwise), through the API and the MCP device tools alike. A
-  user acting through MCP holds the snapshot's CI grant, as their Macs boot
-  with it. A sandbox created before the column takes its first caller's
+  `forbidden` otherwise), through the API and the MCP tools alike. For the MCP device tools, whose
+  scripts are fixed, a user acting through MCP holds the snapshot's CI grant,
+  as their Macs boot with it. The MCP command tools run the caller's own
+  commands, which can read the CI session a repository Mac's boot stored, so
+  they judge the caller as the API does (the user, or the account token),
+  never as `{:mcp_user, subject}`. A sandbox created before the column takes its first caller's
   grant. Exec and command starts log their caller (never the command),
   which no row stores.
 - Dashboard: `TuistWeb.SandboxesLive` (`/:account_handle/sandboxes`),
@@ -1205,7 +1337,8 @@ socket, the poller and the caller share a replica:
   times of Amp's `setup.log` in the guest (`Sandboxes.exec_running/3`, which
   neither resumes nor counts as activity) and records a `setup` event dated
   when setup finished; a log older than the row came with a disk snapshot
-  and is ignored. The Setup and Time to start widgets chart those
+  and is ignored, and so is an empty one, which Amp writes for a checkout
+  without `.agents/setup`. The Setup and Time to start widgets chart those
   durations. The Usage page prices each platform like its runners
   (`Sandboxes.Pricing`, over `Analytics.billable_usage/3`, which splits
   sessions by the `platform` each event records; rows from before it are
@@ -1259,7 +1392,13 @@ socket, the poller and the caller share a replica:
   Every caller
   requires an account administrator and the sandboxes flag, read-only
   calls included, because sandboxes run arbitrary commands. MCP does not
-  expose `exec`. Its device tools (`Tuist.Sandboxes.Devices`) run fixed
+  expose the synchronous `exec`; its command tools (`start_sandbox_command`,
+  `read_sandbox_command`, `list_sandbox_commands`, `cancel_sandbox_command`,
+  and `run_sandbox_command`, which starts, waits at most 40 s from the call's start, cancels a
+  command still running and returns the last 64 KiB of each stream) wrap
+  `Commands` through `Query`, with the API's guest-access check and
+  logging (`SandboxTools`' `@guest_actions`), the caller as `:started_by`, and
+  stay out of WebMCP. Its device tools (`Tuist.Sandboxes.Devices`) run fixed
   scripts through `exec` with user values only in environment variables; keep
   it that way. Script exit codes 3–9 map to `devices_unsupported`,
   `device_not_booted`, `device_not_found`, `app_not_found`,
@@ -1277,7 +1416,8 @@ socket, the poller and the caller share a replica:
   is not a boundary between accounts, which is the VM. We chose a device set
   over a macOS user per session: such a user's simulators booted in about 30 s
   every time, warm copies included (staging, 2026-12-03). Input on a session's
-  devices needs an AXe with `--device-set` (after 2.2.0); older answers
+  devices needs an AXe with `--device-set` (after 2.2.0, so the runner image
+  pins a staging build of AXe's main until a release has it); older answers
   `input_unavailable`. They are named
   for devices, not simulators, so Android emulators can join as another
   `platform`; a Linux sandbox answers `devices_unsupported` before any exec. The

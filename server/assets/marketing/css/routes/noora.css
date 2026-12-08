@@ -393,10 +393,20 @@
      The first and last parts round themselves instead. */
   & .noora-docs-example [data-part="frame"] {
     display: flex;
+    position: relative;
     flex-direction: column;
     box-shadow: var(--noora-border-small-default);
     border-radius: var(--noora-radius-4);
     background: var(--noora-surface-background-primary);
+
+    /* An interactive example's Reset button, over the preview's top end
+       corner, outside its layout. */
+    & > [data-part="reset"] {
+      position: absolute;
+      z-index: 1;
+      inset-block-start: var(--noora-spacing-5);
+      inset-inline-end: var(--noora-spacing-5);
+    }
   }
 
   & .noora-docs-example [data-part="preview"] {
@@ -458,6 +468,30 @@
         align-items: center;
         gap: var(--noora-spacing-4);
       }
+    }
+  }
+
+  /* The Filter playground keeps its pills clear of the Filter button above
+     them, as a toolbar would, and keeps the button in place as filters come
+     and go. Its content starts from the top instead of centering, where
+     the button sits as it would centered with one row of filters (the
+     preview's 120px less the 72px of button, gap, and row, halved), so
+     rows that wrap grow the preview downward. The row of filters is as
+     tall as a filter (24px) while empty, and the dropdown's portal
+     templates, children of the preview that render nothing, don't take a
+     gap each. */
+  & #noora-page-filter #try-it-preview {
+    justify-content: flex-start;
+    gap: var(--noora-spacing-6);
+    padding-top: calc(var(--noora-spacing-11) + 24px);
+    min-height: 96px;
+
+    & > template {
+      display: none;
+    }
+
+    & > :last-child {
+      min-height: 24px;
     }
   }
 

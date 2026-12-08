@@ -10,8 +10,11 @@ public typealias SandboxesPage = Operations.listSandboxes.Output.Ok.Body.jsonPay
 public typealias ServerSandbox = Components.Schemas.Sandbox
 public typealias ServerSandboxPlatform = Operations.createSandbox.Input.Body.jsonPayload.platformPayload
 public typealias SandboxAnalytics = Operations.getSandboxAnalytics.Output.Ok.Body.jsonPayload
+public typealias ServerSandboxSettings = Components.Schemas.SandboxSettings
 public typealias ServerSandboxCommand = Components.Schemas.SandboxCommand
 public typealias ServerSandboxCommandLogLine = Components.Schemas.SandboxCommandLogLine
+public typealias ServerSandboxPort = Operations.exposeSandboxPort.Output.Ok.Body.jsonPayload
+public typealias ServerSandboxPorts = Operations.listSandboxPorts.Output.Ok.Body.jsonPayload
 
 /// A sandbox action that answers the sandbox it changed.
 public enum SandboxTransition: String, Sendable {
@@ -33,14 +36,27 @@ public protocol SandboxesServicing: Sendable {
         pageSize: Int
     ) async throws -> SandboxesPage
     func getSandbox(accountHandle: String, serverURL: URL, sandboxID: String) async throws -> ServerSandbox
+    func exposeSandboxPort(accountHandle: String, serverURL: URL, sandboxID: String, port: Int) async throws -> ServerSandboxPort
+    func listSandboxPorts(accountHandle: String, serverURL: URL, sandboxID: String) async throws -> ServerSandboxPorts
+    func unexposeSandboxPort(accountHandle: String, serverURL: URL, sandboxID: String, port: Int) async throws
     func getSandboxAnalytics(accountHandle: String, serverURL: URL, start: Date?, end: Date?) async throws
         -> SandboxAnalytics
+    func getSandboxSettings(accountHandle: String, serverURL: URL) async throws -> ServerSandboxSettings
+    /// Changes only the settings given.
+    func updateSandboxSettings(
+        accountHandle: String,
+        serverURL: URL,
+        memberLimitEnabled: Bool?,
+        runningSandboxesPerMember: Int?,
+        creatorOnlyAccess: Bool?
+    ) async throws -> ServerSandboxSettings
     func createSandbox(
         accountHandle: String,
         serverURL: URL,
         platform: ServerSandboxPlatform?,
         template: String?,
         xcodeVersion: String?,
+        osVersion: String?,
         vcpus: Int?,
         memoryMB: Int?,
         workspaceGB: Int?,
@@ -235,6 +251,60 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         }
     }
 
+    public func exposeSandboxPort(
+        accountHandle: String, serverURL: URL, sandboxID: String, port: Int
+    ) async throws -> ServerSandboxPort {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).exposeSandboxPort(.init(
+                path: .init(account_handle: accountHandle, sandbox_id: sandboxID, port: port)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try value.body.json
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func listSandboxPorts(
+        accountHandle: String, serverURL: URL, sandboxID: String
+    ) async throws -> ServerSandboxPorts {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).listSandboxPorts(.init(
+                path: .init(account_handle: accountHandle, sandbox_id: sandboxID)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try value.body.json
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func unexposeSandboxPort(
+        accountHandle: String, serverURL: URL, sandboxID: String, port: Int
+    ) async throws {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).unexposeSandboxPort(.init(
+                path: .init(account_handle: accountHandle, sandbox_id: sandboxID, port: port)
+            ))
+        }
+        switch response {
+        case .noContent: return
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .notFound(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .serviceUnavailable(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
     public func getSandboxAnalytics(
         accountHandle: String,
         serverURL: URL,
@@ -256,12 +326,53 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
         }
     }
 
+    public func getSandboxSettings(accountHandle: String, serverURL: URL) async throws -> ServerSandboxSettings {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).getSandboxSettings(.init(
+                path: .init(account_handle: accountHandle)
+            ))
+        }
+        switch response {
+        case let .ok(value): return try Self.convert(value.body.json)
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
+    public func updateSandboxSettings(
+        accountHandle: String,
+        serverURL: URL,
+        memberLimitEnabled: Bool?,
+        runningSandboxesPerMember: Int?,
+        creatorOnlyAccess: Bool?
+    ) async throws -> ServerSandboxSettings {
+        let response = try await SandboxesServiceError.send {
+            try await Client.authenticated(serverURL: serverURL).updateSandboxSettings(.init(
+                path: .init(account_handle: accountHandle),
+                body: .json(.init(
+                    creator_only_access: creatorOnlyAccess,
+                    member_limit_enabled: memberLimitEnabled,
+                    running_sandboxes_per_member: runningSandboxesPerMember
+                ))
+            ))
+        }
+        switch response {
+        case let .ok(value): return try Self.convert(value.body.json)
+        case let .badRequest(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case let .forbidden(value): throw SandboxesServiceError.refused(.init(try value.body.json))
+        case .tooManyRequests: throw SandboxesServiceError.limited
+        case let .undocumented(statusCode, payload): throw await SandboxesServiceError.undocumented(statusCode, payload)
+        }
+    }
+
     public func createSandbox(
         accountHandle: String,
         serverURL: URL,
         platform: ServerSandboxPlatform?,
         template: String?,
         xcodeVersion: String?,
+        osVersion: String?,
         vcpus: Int?,
         memoryMB: Int?,
         workspaceGB: Int?,
@@ -281,6 +392,7 @@ public struct SandboxesService: SandboxesServicing { // swiftlint:disable:this t
                     guaranteed_vcpus: guaranteedVCPUs,
                     lifetime_seconds: lifetimeSeconds,
                     memory_mb: shapeMemory,
+                    os_version: osVersion,
                     platform: platform,
                     repository: repository,
                     template: template,

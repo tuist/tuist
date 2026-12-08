@@ -69,6 +69,12 @@ func main() {
 	dataDir := envOr("DATA_DIR", "/data/sandboxes")
 	templateName := envOr("TEMPLATE_NAME", "default")
 	templateTag := os.Getenv("TEMPLATE_TAG")
+	templateImageRepository := os.Getenv("TEMPLATE_IMAGE_REPOSITORY")
+	installables, err := template.ParseInstallables(os.Getenv("INSTALLABLE_TEMPLATES"))
+	if err != nil {
+		logger.Error("invalid INSTALLABLE_TEMPLATES", "error", err)
+		os.Exit(1)
+	}
 	firecrackerBin := envOr("FIRECRACKER_BIN", "/usr/local/bin/firecracker")
 	jailerBin := envOr("JAILER_BIN", "/usr/local/bin/jailer")
 	jailerEnabled := boolEnv(logger, "JAILER_ENABLED", true)
@@ -326,13 +332,14 @@ func main() {
 		logger.Error("cleaning partial template builds", "error", err)
 		os.Exit(1)
 	}
-	templates, err := store.List()
+	// A Pod on a freshly provisioned data filesystem can start before the
+	// template installer DaemonSet has seeded it. Exiting then crash-looped
+	// the daemon under the kubelet's back-off (11 production Pods, Dec 5-7).
+	waitCtx, stopWait := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	_, err = waitForTemplates(waitCtx, logger, store, templateWaitTimeout, templateWaitInterval)
+	stopWait()
 	if err != nil {
-		logger.Error("listing templates", "error", err)
-		os.Exit(1)
-	}
-	if len(templates) == 0 {
-		logger.Error("no templates under data dir; the init container must seed vmlinux and rootfs.ext4", "dir", store.Dir)
+		logger.Error("waiting for templates under data dir; the template installer must seed vmlinux and rootfs.ext4", "dir", store.Dir, "error", err)
 		os.Exit(1)
 	}
 	// With TEMPLATE_TAG set the daemon runs that tag until it restarts.
@@ -438,6 +445,30 @@ func main() {
 			}
 		}()
 	}
+	// Templates other than the default can be installed on demand from this
+	// repository (OpInstallTemplate) instead of by the installer DaemonSet on
+	// every node.
+	// With ACCOUNT_IMAGES, also templates from converted account images
+	// (protocol.InstallTemplateArgs.Artifact).
+	var installer *template.Installer
+	accountImages := os.Getenv("ACCOUNT_IMAGES") == "true"
+	if (templateImageRepository != "" && len(installables) > 0) || accountImages {
+		installer = &template.Installer{
+			Store: store, StagingDir: filepath.Join(dataDir, "template-staging"),
+			HTTP: &http.Client{Transport: http.DefaultTransport}, Repository: templateImageRepository, Names: map[string]bool{},
+			AccountImages: accountImages,
+			Installed: func() {
+				if serverClient != nil {
+					serverClient.ReportNow()
+				}
+			},
+		}
+	}
+	for _, t := range installables {
+		if installer != nil {
+			installer.Names[t.Name] = true
+		}
+	}
 	manager := sandbox.New(sandbox.Config{
 		JailBase: jailBase, FirecrackerBin: firecrackerBin, JailerBin: jailerBin, JailerEnabled: jailerEnabled,
 		UIDBase: uidBase, DNS: dns, DefaultTemplate: templateName, DefaultTemplateTag: defaultTemplate.Tag, ToolsDrive: toolsDrive, BootTimeout: bootTimeout,
@@ -453,8 +484,23 @@ func main() {
 	}, sandbox.Deps{
 		Store: store, Builder: builder, Launcher: launcher, Network: netManager, Slots: slots, Agent: agent,
 		Metrics: metrics, Events: events, Log: logger,
-		Blobs: blobs, Checkouts: checkouts, Workspaces: workspaces, CacheImages: cacheImages, Cgroups: vmCgroups,
+		Blobs: blobs, Checkouts: checkouts, Workspaces: workspaces, CacheImages: cacheImages, Cgroups: vmCgroups, Installer: installer,
 	})
+	// installable names the on-demand templates at the default template's
+	// current tag, which their images share with a suffix.
+	installable := func() []protocol.InstallTemplateArgs {
+		if installer == nil {
+			return nil
+		}
+		tag := manager.DefaultTemplateTag()
+		out := make([]protocol.InstallTemplateArgs, 0, len(installables))
+		for _, t := range installables {
+			out = append(out, protocol.InstallTemplateArgs{
+				Name: t.Name, Tag: tag, Image: templateImageRepository + ":" + tag + t.TagSuffix, RootfsBytes: t.RootfsBytes,
+			})
+		}
+		return out
+	}
 	// The in-place updater waits for both to reach zero before it restarts
 	// the daemon: restores whose disks or memory still arrive pause. Daemons
 	// that served a warm restore's memory for its VM's whole life reported
@@ -511,7 +557,10 @@ func main() {
 				inUse[snap.TemplateTag] = true
 			}
 		}
-		removed, err := store.RemoveStaleTags(name, current, func(tag string) bool { return inUse[tag] })
+		// An on-demand install renames its tag into place before it names
+		// it in the current file.
+		installing := func(tag string) bool { return installer != nil && installer.Installing(name, tag) }
+		removed, err := store.RemoveStaleTags(name, current, func(tag string) bool { return inUse[tag] || installing(tag) })
 		if err != nil {
 			logger.Warn("removing stale template tags", "template", name, "removed", removed, "error", err)
 		} else if len(removed) > 0 {
@@ -540,6 +589,20 @@ func main() {
 			current, err := store.CurrentTag(tmpl.Name)
 			if err != nil {
 				logger.Warn("reading the current template tag", "template", tmpl.Name, "error", err)
+				continue
+			}
+			// An on-demand template whose tag the default has moved past is
+			// installed again by the next create that needs it, so every tag
+			// nothing on the node uses goes now: a node that stopped running
+			// the template gives its disk back.
+			if installer != nil && installer.Names[tmpl.Name] && current != "" && current != manager.DefaultTemplateTag() &&
+				!installer.Installing(tmpl.Name, current) {
+				pruneTemplateTags(tmpl.Name, manager.DefaultTemplateTag())
+				if _, err := store.Get(tmpl.Name, current); err != nil {
+					if err := store.ClearCurrent(tmpl.Name, current); err != nil {
+						logger.Warn("clearing a stale template's current tag", "template", tmpl.Name, "error", err)
+					}
+				}
 				continue
 			}
 			pruneTemplateTags(tmpl.Name, current)
@@ -581,7 +644,7 @@ func main() {
 	directExecEndpoint := ""
 	if directExecAddr != "" {
 		directExecEndpoint = "http://" + directExecAddr
-		directExecServer = &http.Server{Addr: directExecAddr, Handler: direct.NewHandler(manager.Claims()), ReadHeaderTimeout: 5 * time.Second}
+		directExecServer = &http.Server{Addr: directExecAddr, Handler: direct.NewHandler(manager.Claims(), manager), ReadHeaderTimeout: 5 * time.Second}
 		go func() {
 			logger.Info("direct exec claims listening", "addr", directExecAddr)
 			if err := directExecServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -634,6 +697,8 @@ func main() {
 					CacheGrants:            cacheImages != nil,
 					CacheDriveInTemplate:   cacheDriveInTemplate,
 					CacheGrantsFromArchive: cacheImages != nil,
+					InstallableTemplates:   installable(),
+					AccountImages:          accountImages,
 					DefaultTemplate:        templateName,
 					DefaultTemplateTag:     manager.DefaultTemplateTag(),
 					DaemonVersion:          version, FirecrackerVersion: fcVersion, Capacity: hostinfo.Capacity(), Elastic: elastic, Disk: disk,
@@ -649,7 +714,9 @@ func main() {
 				metrics.DiskAvailableBytes.Set(float64(report.AvailableBytes))
 				metrics.ObserveVMs(sandboxes)
 				out := protocol.Report{Capacity: hostinfo.Capacity(), Sandboxes: withDisk(sandboxes, report), DiskSnapshots: manager.DiskSnapshots(), Memory: protocol.MemoryReport{UsedBytes: used}, Disk: report}
-				if followCurrent {
+				// Installs add templates between hellos.
+				out.InstallableTemplates = installable()
+				if followCurrent || installer != nil {
 					out.Templates = manager.Templates()
 					out.DefaultTemplate = templateName
 					out.DefaultTemplateTag = manager.DefaultTemplateTag()

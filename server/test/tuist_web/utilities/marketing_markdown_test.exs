@@ -30,7 +30,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
   @tools [{"nx", "Nx"}, {"xcodegen", "XcodeGen"}, {"swift-package-manager", "Swift Package Manager"}]
   @tool_paths Enum.map(@tools, fn {slug, _name} -> "/compare/" <> slug end)
   # Category roundups list several options A to Z rather than comparing one provider.
-  @roundup_paths ["/compare/remote-build-cache"]
+  @roundup_paths ["/compare/macos-agent-sandboxes", "/compare/macos-ci-runners", "/compare/remote-build-cache"]
   @build_system_paths [
     "/build-systems"
     | Enum.map(["xcode", "gradle", "bazel", "elixir", "struo", "bazel-vs-gradle"], &"/build-systems/#{&1}")
@@ -595,5 +595,21 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     assert markdown =~ "tests run on Tuist Runners, are free"
     assert markdown =~ "legacy billing arrangements and discounts can differ"
     refute markdown =~ "{{pricing_tables}}"
+  end
+
+  # Pages read as Markdown run no JavaScript, so links to struo.run and the
+  # booking page there are not tagged at click time
+  # (assets/shared/js/campaign-links.mjs) and carry their cross-site campaign
+  # in the source.
+  test "links to struo.run and the booking page in authored Markdown carry a cross-site campaign" do
+    untagged =
+      for path <- Path.wildcard("priv/marketing/agents/**/*.md") ++ Path.wildcard("priv/docs/en/**/*.md"),
+          [_, url] <- Regex.scan(~r{\]\((https?://(?:(?:www\.)?struo\.run|cal\.tuist\.dev)[^)\s]*)\)}, File.read!(path)),
+          not String.contains?(URI.parse(url).query || "", "utm_campaign="),
+          do: "#{path}: #{url}"
+
+    assert untagged == [],
+           "Tag these with ?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=<agents-|docs-><page slug>, " <>
+             "before any #fragment:\n" <> Enum.join(untagged, "\n")
   end
 end

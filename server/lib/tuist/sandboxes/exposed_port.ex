@@ -1,0 +1,11 @@
+defmodule Tuist.Sandboxes.ExposedPort do
+  @moduledoc false
+  use Ecto.Schema
+
+  @primary_key {:id, :binary_id, autogenerate: true}
+  schema "sandbox_ports" do
+    field :port, :integer
+    belongs_to :sandbox, Tuist.Sandboxes.Sandbox, type: :binary_id
+    timestamps(type: :utc_datetime)
+  end
+end

@@ -1,7 +1,10 @@
 import Foundation
 import MachO
+import OSLog
 import Security
 import SwiftUI
+
+private let updateLog = Logger(subsystem: "dev.tuist.guild", category: "updates")
 
 /// A newer internal preview of Luft than the running build, as the Rust core decides it.
 struct PreviewUpdate: Decodable, Equatable {
@@ -39,18 +42,40 @@ final class PreviewUpdater {
             return
         #else
             // Only distribution copies opt in; a local build must never replace itself with a preview.
-            guard Bundle.main.object(forInfoDictionaryKey: "LuftPreviewUpdatesEnabled") as? Bool == true else { return }
-            guard client.view.active != nil, let binaryID = Self.binaryID else { return }
+            guard Bundle.main.object(forInfoDictionaryKey: "LuftPreviewUpdatesEnabled") as? Bool == true else {
+                updateLog.info("Skipped: this build has no LuftPreviewUpdatesEnabled")
+                return
+            }
+            guard client.view.active != nil else {
+                updateLog.info("Skipped: no active profile")
+                return
+            }
+            guard let binaryID = Self.binaryID else {
+                updateLog.error("Skipped: no Mach-O UUID for the running executable")
+                return
+            }
             #if os(macOS)
                 let platform = "macos"
             #else
                 let platform = "ios"
             #endif
-            guard let data = try? await client.call("preview_update", ["platform": platform, "binary_id": binaryID]),
-                  let response = try? JSONDecoder().decode(
-                      PreviewUpdateResponse.self, from: JSONSerialization.data(withJSONObject: data)
-                  )
-            else { return }
+            updateLog.info("Checking \(platform, privacy: .public) previews for binary \(binaryID, privacy: .public)")
+            let data: [String: Any]
+            do {
+                data = try await client.call("preview_update", ["platform": platform, "binary_id": binaryID])
+            } catch {
+                updateLog.error("Check failed: \(String(describing: error), privacy: .public)")
+                return
+            }
+            guard let response = try? JSONDecoder().decode(
+                PreviewUpdateResponse.self, from: JSONSerialization.data(withJSONObject: data)
+            ) else {
+                updateLog.error("Check failed: invalid response")
+                return
+            }
+            updateLog.info(
+                "Newer preview: \(response.update?.commit ?? "none", privacy: .public), suggest: \(response.suggest == true)"
+            )
             update = response.update
             if response.suggest == true { suggesting = true }
         #endif

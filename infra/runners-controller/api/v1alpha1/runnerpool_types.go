@@ -66,6 +66,14 @@ type RunnerPoolSpec struct {
 	// +optional
 	AgentImage string `json:"agentImage,omitempty"`
 
+	// ImagePool makes the pool run account images: each runner Pod runs the
+	// image of one queued job (the server's per-image demand,
+	// `scaling.Signals.Images`) with the agent bundle from AgentImage, and
+	// takes only jobs of that image. Image is then unused by its Pods and
+	// never makes them stale. Linux only; requires AgentImage.
+	// +optional
+	ImagePool bool `json:"imagePool,omitempty"`
+
 	// FleetSelector is the value of `tuist.dev/fleet=<name>` Pods
 	// in this pool pin to via nodeSelector. Multiple RunnerPools
 	// can share a node fleet (bin-pack different images on the
@@ -297,6 +305,23 @@ type RunnerPoolAutoscaling struct {
 	// 0, the default, keeps the learned value.
 	// +optional
 	MinLearnedWarmPoolFloor int32 `json:"minLearnedWarmPoolFloor,omitempty"`
+
+	// LearnedSpareHoldMinutes counts the pool as in use, for its learned
+	// floor, for this many minutes after it last had work
+	// (status.lastDemandAt, stamped every ten minutes), instead of only the
+	// hour the server's p95 looks back. For a pool whose bursts come a few
+	// hours apart. 0, the default, keeps the one hour.
+	// +optional
+	LearnedSpareHoldMinutes int32 `json:"learnedSpareHoldMinutes,omitempty"`
+
+	// LearnedSpareFromHourUTC and LearnedSpareUntilHourUTC count the pool
+	// as in use, for its learned floor, every day from the first hour
+	// (inclusive) until the second (exclusive), UTC, so the day's first
+	// burst lands on warm runners. Off unless From is below Until.
+	// +optional
+	LearnedSpareFromHourUTC int32 `json:"learnedSpareFromHourUTC,omitempty"`
+	// +optional
+	LearnedSpareUntilHourUTC int32 `json:"learnedSpareUntilHourUTC,omitempty"`
 
 	// ProtectFloorFromSandboxes keeps the pool's MinWarmPoolFloor idle
 	// runners on Linux from being reclaimed by sandbox carve-outs: they are

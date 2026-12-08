@@ -13,7 +13,11 @@
 {{- fail "sandboxes.nodePools is required: restrict the privileged DaemonSet to the bare-metal pools that run sandboxes" }}
 {{- end }}
 {{- $serverName := include "tuist.componentName" (dict "root" . "component" "server") }}
+{{- /* The data-key init container keeps the plaintext URL: moving it changes
+the Pod spec, which replaces in-place-upgraded daemons and pauses their
+sandboxes. */}}
 {{- $serverURL := printf "http://%s.%s.svc.cluster.local:%v" $serverName .Release.Namespace (.Values.server.service.port | default 80) }}
+{{- $internalTLS := eq (include "tuist.internalTLSMode" .) "use" }}
 {{- /* The node-local runner-cache agent serves workers' repository checkouts. */}}
 {{- $checkoutAgent := and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
 {{- $checkoutAgentName := include "tuist.componentName" (dict "root" . "component" "runner-cache-volumes") }}
@@ -103,7 +107,12 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [pods]
+    {{- if .Values.sandboxes.encryptedData.rollout.enabled }}
+    # The encryption rollout restarts one drained node's daemon and template Pods.
+    verbs: [get, list, delete]
+    {{- else }}
     verbs: [get, list]
+    {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -153,6 +162,9 @@ with new configuration (a Pod's environment cannot change).
 {{- $encrypted := .Values.sandboxes.encryptedData.enabled }}
 {{- $dataKeyImageTag := .Values.sandboxes.encryptedData.image.tag | default $imageTag }}
 {{- $dataKeyPublic := .Values.sandboxes.encryptedData.keyServicePublicKey | default .Values.kuraVolumesCSI.keyServicePublicKey }}
+{{- if and .Values.sandboxes.encryptedData.rollout.enabled (or (not $encrypted) (not .Values.sandboxes.encryptedData.nodeLabel)) }}
+{{- fail "sandboxes.encryptedData.rollout needs encryptedData.enabled and a nodeLabel." }}
+{{- end }}
 {{- if and $encrypted (or (lt (int .Values.sandboxes.encryptedData.sizeGB) 64) (not $dataKeyPublic)) }}
 {{- fail "sandboxes.encryptedData needs sizeGB (at least 64) and a keyServicePublicKey (or kuraVolumesCSI.keyServicePublicKey)." }}
 {{- end }}
@@ -162,6 +174,9 @@ with new configuration (a Pod's environment cannot change).
 {{- $daemonOnlyPorts := list }}
 {{- if not .Values.sandboxes.networkPolicy.guestServerAccess }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts (.Values.server.service.targetPort | default 8080) }}
+{{- if $internalTLS }}
+{{- $daemonOnlyPorts = append $daemonOnlyPorts (int .Values.server.internalTLS.port) }}
+{{- end }}
 {{- end }}
 {{- if .Values.sandboxes.networkPolicy.archiveStoreEgress }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts 3900 }}
@@ -176,7 +191,7 @@ with new configuration (a Pod's environment cannot change).
 {{- $daemonOnlyPorts = append $daemonOnlyPorts (int .Values.sandboxes.encryptedData.kubeAPIServerPort) }}
 {{- end }}
 {{- $config := dict
-  "SERVER_URL" $serverURL
+  "SERVER_URL" (include "tuist.serverInternalURL" .)
   "TEMPLATE_NAME" (.Values.sandboxes.templateName | toString)
   "PREBUILD_SHAPES" (.Values.sandboxes.prebuildShapes | toString)
   "ALLOWED_SHAPES" (.Values.sandboxes.allowedShapes | toString)
@@ -210,8 +225,26 @@ running daemons alone. */}}
 {{- $_ := set $config "TOOLS_PMEM" "true" }}
 {{- end }}
 {{- end }}
+{{- /* The ci template installed by sandboxd on the nodes that run it,
+instead of by the installer DaemonSet on every node. */}}
+{{- if and .Values.sandboxes.ciTemplate.enabled .Values.sandboxes.ciTemplate.onDemand }}
+{{- $_ := set $config "TEMPLATE_IMAGE_REPOSITORY" (.Values.sandboxes.templateImage.repository | toString) }}
+{{- $_ := set $config "INSTALLABLE_TEMPLATES" (printf "ci:%s:%v" .Values.sandboxes.ciTemplate.tagSuffix .Values.sandboxes.ciTemplate.rootfsGiB) }}
+{{- end }}
 {{- if .Values.sandboxes.uffdResumes }}
 {{- $_ := set $config "UFFD_RESUMES" "true" }}
+{{- end }}
+{{- /* Converted account images (accountImages) installed on demand from
+their artifact. Only when on, so environments without them keep their config
+checksum and running daemons. */}}
+{{- if .Values.accountImages.enabled }}
+{{- $_ := set $config "ACCOUNT_IMAGES" "true" }}
+{{- end }}
+{{- /* With vmm the CA travels in the same ConfigMap as SERVER_URL, so a daemon
+restarted in place reads both or neither: a new volume would only reach
+replaced Pods. */}}
+{{- if $internalTLS }}
+{{- $_ := set $config "SSL_CERT_DIR" (ternary "/etc/ssl/certs:/etc/pki/tls/certs:/etc/sandboxd" (include "tuist.internalCACertDirs" .) $vmm) }}
 {{- end }}
 {{- $configData := "" }}
 {{- range $key, $value := $config }}
@@ -229,6 +262,9 @@ metadata:
 data:
   config.env: |
     {{- $configData | nindent 4 }}
+  {{- if $internalTLS }}
+  server-ca.crt: {{ get (include "tuist.internalTLSData" . | fromJson) "ca.crt" | quote }}
+  {{- end }}
 ---
 {{- end }}
 {{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
@@ -315,6 +351,8 @@ spec:
       tolerations:
         - key: tuist.dev/reserved-for
           operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
       {{- with .Values.sandboxes.tolerations }}
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -341,6 +379,10 @@ spec:
           env:
             - name: NODE_LABEL
               value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}
+            {{- if .Values.sandboxes.encryptedData.rollout.enabled }}
+            - name: CLEAR_PLAINTEXT_CACHES
+              value: "1"
+            {{- end }}
             - name: TUIST_URL
               value: {{ $serverURL | quote }}
             - name: KEY_SERVICE_PUBLIC_KEY
@@ -414,6 +456,11 @@ spec:
                   fieldPath: metadata.name
             - name: METRICS_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.metricsPort }}"
+            {{- if .Values.sandboxSsh.enabled }}
+            # `ssh tuist.run` terminals (GET /v1/pty with a server ticket).
+            - name: DIRECT_EXEC_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxSsh.ptyPort }}"
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: ADMIN_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.admin.port }}"
@@ -432,6 +479,10 @@ spec:
             {{- else }}
             - name: SERVER_URL
               value: {{ $config.SERVER_URL | quote }}
+            {{- if $internalTLS }}
+            - name: SSL_CERT_DIR
+              value: {{ $config.SSL_CERT_DIR | quote }}
+            {{- end }}
             - name: TOKEN_PATH
               value: /var/run/secrets/tuist/token
             - name: DATA_DIR
@@ -512,6 +563,11 @@ spec:
             {{- end }}
             - name: METRICS_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.metricsPort }}"
+            {{- if .Values.sandboxSsh.enabled }}
+            # `ssh tuist.run` terminals (GET /v1/pty with a server ticket).
+            - name: DIRECT_EXEC_ADDR
+              value: "$(POD_IP):{{ .Values.sandboxSsh.ptyPort }}"
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: ADMIN_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.admin.port }}"
@@ -549,6 +605,10 @@ spec:
           ports:
             - name: metrics
               containerPort: {{ .Values.sandboxes.metricsPort }}
+            {{- if .Values.sandboxSsh.enabled }}
+            - name: direct-exec
+              containerPort: {{ .Values.sandboxSsh.ptyPort }}
+            {{- end }}
             {{- if .Values.sandboxes.admin.enabled }}
             - name: admin
               containerPort: {{ .Values.sandboxes.admin.port }}
@@ -585,6 +645,8 @@ spec:
               mountPath: /etc/podinfo
               readOnly: true
             {{- end }}
+            {{- else if $internalTLS }}
+            {{- include "tuist.internalCAVolumeMount" . | nindent 12 }}
             {{- end }}
         {{- if $vmm }}
         # Spawns the daemon's Firecracker VMs, which sit in this container's
@@ -630,6 +692,9 @@ spec:
               readOnly: true
         {{- end }}
       volumes:
+        {{- if and $internalTLS (not $vmm) }}
+        {{- include "tuist.internalCAVolume" . | nindent 8 }}
+        {{- end }}
         - name: data
           hostPath:
             path: /data/sandboxes
@@ -746,6 +811,8 @@ spec:
       tolerations:
         - key: tuist.dev/reserved-for
           operator: Exists
+        - key: tuist.dev/floor-for
+          operator: Exists
       {{- with .Values.sandboxes.tolerations }}
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -795,7 +862,7 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /host
-        {{- if .Values.sandboxes.ciTemplate.enabled }}
+        {{- if and .Values.sandboxes.ciTemplate.enabled (not .Values.sandboxes.ciTemplate.onDemand) }}
         # The CI-parity template, installed under its own name with the same
         # tag. The daemon serves it to creates that name it and prunes its
         # older tags itself; the default template stays what creates get.
@@ -1032,6 +1099,19 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.sandboxes.metricsPort }}
+    {{- if .Values.sandboxSsh.enabled }}
+    # The `ssh tuist.run` gateway, to the direct endpoint only.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Release.Namespace }}
+          podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ssh") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.sandboxSsh.ptyPort }}
+    {{- end }}
     {{- if .Values.sandboxes.admin.enabled }}
     # Bring-up only: validation Jobs in this namespace labelled as admin
     # clients may drive the daemon directly.
@@ -1063,6 +1143,10 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.server.service.targetPort | default 8080 }}
+        {{- if $internalTLS }}
+        - protocol: TCP
+          port: {{ .Values.server.internalTLS.port }}
+        {{- end }}
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

@@ -4,8 +4,10 @@ import Foundation
 import Path
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct MultipartUploadArtifactServiceTests {
     @Test(.inTemporaryDirectory)
     func multipartUploadArtifact_uploadsCompleteParts() async throws {

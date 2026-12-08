@@ -4,8 +4,10 @@ import Foundation
 import Path
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistHAR
 
+@Suite(.coverageAttribution)
 struct HARRecorderTests {
     // MARK: - Entry Building Tests
 

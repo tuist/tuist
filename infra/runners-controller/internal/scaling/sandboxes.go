@@ -92,3 +92,41 @@ func (c *Client) PublishSandboxAllocation(ctx context.Context, allocation Sandbo
 	}
 	return nil
 }
+
+// EncryptionDrain reads the server's drain check for the sandbox encryption
+// rollout (GET /api/internal/sandboxes/nodes/<node>/encryption-drain). Out
+// is filled from the JSON answer.
+func (c *Client) EncryptionDrain(ctx context.Context, node string, out any) error {
+	u, err := url.Parse(c.BaseURL)
+	if err != nil {
+		return err
+	}
+	u.Path = "/api/internal/sandboxes/nodes/" + url.PathEscape(node) + "/encryption-drain"
+	u.RawQuery = ""
+	token, err := c.readToken()
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	httpClient := c.HTTPClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("encryption drain: HTTP %d", resp.StatusCode)
+	}
+	return json.Unmarshal(body, out)
+}

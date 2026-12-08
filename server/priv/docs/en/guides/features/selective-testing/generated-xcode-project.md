@@ -122,12 +122,43 @@ selectiveTesting: .selectiveTesting(strategy: .coverage(trackedFiles: [
 ]))
 ```
 
-Your patterns add to Tuist's defaults: `Package.resolved`, `Package.swift`, `Project.swift`, `Workspace.swift`, `Tuist.swift`, `Tuist/**`, `*.xcconfig`, `*.xctestplan`, `project.pbxproj`, `Podfile.lock`, `Cartfile.resolved` and `.xcode-version`. A pattern starting with `!` excludes the files it matches, Tuist's defaults included. The Config tab of a run's Selective Testing tab lists every pattern the run used, Tuist's defaults included, and marks the one a changed file matched.
+Your patterns add to Tuist's defaults: `Package.resolved`, `Package.swift`, `Project.swift`, `Workspace.swift`, `Tuist.swift`, `Tuist/**`, `*.xcconfig`, `*.xctestplan`, `project.pbxproj`, `Podfile.lock`, `Cartfile.resolved` and `.xcode-version`. A pattern starting with `!` excludes the files it matches, Tuist's defaults included.
+
+> [!NOTE]
+> **Defaults match anywhere, your patterns match in your project**
+>
+> - **Tuist's defaults** match at any depth of the repository, so `Package.resolved` is tracked in your project, in any directory above it and in every other project in the repository. The exception is `.xcode-version`, which is tracked only at the repository's root.
+> - **Your patterns**, exclusions included, are relative to the directory of `Tuist.swift`. With `Tuist.swift` in `ios/`, `Tests/Fixtures/**` tracks `ios/Tests/Fixtures/**`, and `!**/project.pbxproj` stops tracking the `project.pbxproj` files under `ios/` only.
+
+The Config tab of a run's Selective Testing tab lists every pattern the run used, Tuist's defaults included, and marks the one a changed file matched.
 
 > [!NOTE]
 > **Test coverage**
 >
 > Coverage tools that read a single run's report, Xcode's included, assume the whole test suite ran, so a selective run's report leaves out the tests it skipped. Tuist's <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project">code coverage</.localized_link> carries the coverage of skipped test targets forward from an earlier run instead, using the <.localized_link href="/guides/features/test-code-coverage/generated-xcode-project#target-level-coverage">target-level coverage</.localized_link> it records on every run.
+
+### Monorepos {#monorepos}
+
+The default tracked files match at any depth, so in a repository that holds other projects, a change to another project's `Package.resolved` or `.xcconfig` runs every one of your tests. Name the files that belong to your project with <.localized_link href="/guides/features/test-code-coverage/xcode#coverage-paths">coverage paths</.localized_link>:
+
+```swift
+let tuist = Tuist(
+    testInsights: .testInsights(
+        coverage: .coverage(upload: true, paths: ["**", "../Shared/**"]),
+        selectiveTesting: .selectiveTesting(strategy: .coverage())
+    ),
+    project: .tuist()
+)
+```
+
+Tuist applies them in two steps:
+
+1. **Paths first.** The changed files outside your paths are dropped: they select no test and never run every test.
+2. **Tracked files on what's left.** Tracked-file patterns, Tuist's defaults included, are matched against the changed files that remain.
+
+`paths` doesn't turn any default off; it decides which files the defaults see. For a project in `ios/` with `paths: ["**"]`, a change to `backend/Package.resolved` is dropped in the first step, while a change to `ios/Package.resolved` still matches the default and runs every test. To stop tracking one of your own files, add a `!` pattern to [`trackedFiles`](#tracked-files).
+
+The local Swift packages your project builds from inside the repository are added to your paths for you. A test that runs code outside your paths isn't selected when that code changes, so list the shared code your tests run. Without `paths`, the whole repository counts.
 
 ### Linking TestCoverageAttribution {#linking-testcoverageattribution}
 

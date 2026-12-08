@@ -120,6 +120,13 @@ ingress-nginx:
       upstream-keepalive-timeout: "10"
       # Never replay a POST, PATCH or LOCK nginx already started sending.
       retry-non-idempotent: "false"
+      # One list without OpenSSL 3.5's `/` tuples, so nginx takes the key share
+      # a client sent: ML-KEM when it sent one, otherwise X25519. With the
+      # default groups, nginx answers Cloudflare's X25519 share with a
+      # HelloRetryRequest for ML-KEM, one more round trip on every new edge
+      # connection: about 290 ms from New Zealand on each sandbox
+      # port-forward WebSocket and each first request after idle.
+      ssl-ecdh-curve: "X25519MLKEM768:X25519:prime256v1:secp384r1"
       # Keep the client address nginx sees ($remote_addr, X-Real-IP, the
       # access log, limit-rps keys) as the address the load balancer declared
       # in the PROXY header, as it was up to controller v1.12. From v1.13,
@@ -790,7 +797,16 @@ clusterIssuer:
   enabled: true
   name: letsencrypt-cloudflare
   server: https://acme-v02.api.letsencrypt.org/directory
+  # Zones outside the DNS token's reach whose _acme-challenge record is a
+  # manual CNAME into tuist.dev, e.g. ports.staging.tuist.run.
+  delegatedChallengeZones: []
 
+# Key type of the cluster's Let's Encrypt certificates (every Certificate
+# whose issuer name starts with `letsencrypt`). Empty leaves them on
+# cert-manager's default, RSA-2048. `ecdsa-p384` moves them to ECDSA P-384
+# keys and P-384 intermediates; `rsa-2048` is the revert, and the only safe
+# way back from `ecdsa-p384` (see templates/origin-certificate-keys.yaml).
+# Each change reissues every matching certificate.
 # The alder rack's runner-cache gateway, on its storage nodes beside the rack's
 # minis, which reach it over the machines segment. A rack node runs a pod
 # network of its own and reaches no Service, so the gateway resolves through

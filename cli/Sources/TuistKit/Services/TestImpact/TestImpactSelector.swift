@@ -64,6 +64,8 @@ actor TestImpactSelector {
         let coverage: Bool
         /// `Tuist.swift`'s tracked-file patterns, absolute, a `!` in front of an exclusion.
         var trackedFiles: [String] = []
+        /// `Tuist.swift`'s coverage paths, absolute, a `!` in front of an exclusion.
+        var coveragePaths: [String] = []
     }
 
     /// How many of the checkout's ancestors the server accepts.
@@ -108,12 +110,15 @@ actor TestImpactSelector {
     ///   - modules: The test modules left to decide; empty when every target's hash matched.
     ///   - skippedModules: The test modules hashing skipped.
     ///   - platform: The platform the tests run on, which the baseline must match.
+    ///   - packageDirectories: The local Swift packages the graph builds, which the coverage paths add
+    ///     when they have an include (`CoveragePaths`).
     ///   - affectedModules: The test modules whose test code a changed file, by absolute path, is:
     ///     empty when it's none's.
     func decide(
         modules: [String],
         skippedModules: [String],
         platform: String?,
+        packageDirectories: [AbsolutePath] = [],
         affectedModules: @Sendable (AbsolutePath) -> [String]?
     ) async -> Set<String> {
         guard outcome == nil, !modules.isEmpty || !skippedModules.isEmpty,
@@ -185,7 +190,12 @@ actor TestImpactSelector {
             scheme: invocation.scheme,
             testPlan: invocation.testPlan,
             destination: invocation.destination,
-            trackedFiles: Self.repositoryRelative(invocation.trackedFiles, repository: repository)
+            trackedFiles: Self.repositoryRelative(invocation.trackedFiles, repository: repository),
+            paths: CoveragePaths(
+                configured: invocation.coveragePaths,
+                packageDirectories: packageDirectories,
+                repository: repository
+            ).patterns
         )
         let result = await createRunService.createTestImpactRun(
             fullHandle: invocation.fullHandle,
@@ -301,8 +311,8 @@ actor TestImpactSelector {
         }
     }
 
-    /// The tracked-file patterns relative to the repository, as the server matches them. A pattern
-    /// outside the repository can't match a changed file, so it's dropped.
+    /// The tracked-file or coverage patterns relative to the repository, as the server matches them. A
+    /// pattern outside the repository can't match a changed file, so it's dropped.
     static func repositoryRelative(_ patterns: [String], repository: AbsolutePath) -> [String] {
         let root = withoutPrivate(repository.pathString) + "/"
         return patterns.compactMap { pattern in

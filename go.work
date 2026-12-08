@@ -36,6 +36,8 @@ use (
 	./infra/runner-image
 	./infra/runners-controller
 	./infra/sandbox-image
+	./infra/sandbox-ports
+	./infra/sandbox-ssh
 	./infra/sandboxd
 	./infra/stable-egress-controller
 	./infra/tart-kubelet

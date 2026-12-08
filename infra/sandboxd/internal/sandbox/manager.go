@@ -131,12 +131,16 @@ type Deps struct {
 	// CacheImages copies granted runner-cache masters onto the node: the
 	// node's runner-cache agent. Nil refuses cache grants.
 	CacheImages CacheImageSource
+	// Installer, when set, installs template tags on demand
+	// (OpInstallTemplate). Nil refuses installs.
+	Installer *template.Installer
 }
 
 type Manager struct {
 	cfg       Config
 	store     *template.Store
 	builder   *template.Builder
+	installer *template.Installer
 	launcher  vm.Launcher
 	net       network.Interface
 	slots     *network.Slots
@@ -147,6 +151,7 @@ type Manager struct {
 	events    func(protocol.Event)
 	log       *slog.Logger
 	claims    *Claims
+	ptys      *PTYs
 	blobs     *blobcache.Cache
 	// checkouts and checkoutLimits serve workers' checkout grants.
 	checkouts      checkout.Agent
@@ -157,6 +162,9 @@ type Manager struct {
 
 	// defaultTag is the current DefaultTemplateTag.
 	defaultTag atomic.Pointer[string]
+	// restoring counts the creates from an archive in flight
+	// (restoreStreaming).
+	restoring atomic.Int32
 
 	mu        sync.Mutex
 	sandboxes map[string]*Sandbox
@@ -270,7 +278,7 @@ func New(cfg Config, deps Deps) *Manager {
 		deps.HTTPClient = defaultHTTPClient()
 	}
 	m := &Manager{
-		cfg: cfg, store: deps.Store, builder: deps.Builder, launcher: deps.Launcher, net: deps.Network,
+		cfg: cfg, store: deps.Store, builder: deps.Builder, installer: deps.Installer, launcher: deps.Launcher, net: deps.Network,
 		slots: deps.Slots, agent: deps.Agent, metrics: deps.Metrics, events: deps.Events, log: deps.Log,
 		cloneFile: deps.CloneFile,
 		http:      deps.HTTPClient,
@@ -279,6 +287,7 @@ func New(cfg Config, deps Deps) *Manager {
 		cgroups:   deps.Cgroups,
 		sandboxes: map[string]*Sandbox{},
 		claims:    NewClaims(),
+		ptys:      NewPTYs(),
 	}
 	m.SetDefaultTemplateTag(cfg.DefaultTemplateTag)
 	return m
@@ -985,11 +994,13 @@ const (
 // A guest whose available memory falls under balloonLowMiB gets up to
 // balloonStepMiB of its balloon back each poll. A re-inflation leaves
 // balloonMarginMiB available, above the low mark, so the two never chase
-// each other.
+// each other. A 16-vCPU build allocates faster than one step a poll: from
+// a 512 MiB low mark a production guest fell to 162 MiB available before
+// the first deflate landed, so the low mark leaves a poll's worth of room.
 const (
-	balloonLowMiB    = 512
+	balloonLowMiB    = 1024
 	balloonStepMiB   = 1024
-	balloonMarginMiB = 1024
+	balloonMarginMiB = 1536
 )
 
 // reinflateBudgetMiB bounds how far one Firecracker process's balloon is
@@ -1334,9 +1345,15 @@ func (m *Manager) watch(sb *Sandbox, inst vm.Instance, epoch uint64) {
 		sb.mu.Unlock()
 		return
 	}
-	reason := "firecracker exited"
+	reason := vmExitedReason
 	if err := inst.ExitError(); err != nil {
-		reason = fmt.Sprintf("firecracker exited: %v", err)
+		reason = fmt.Sprintf("%s: %v", vmExitedReason, err)
+	}
+	// Read before releaseCgroup removes the cgroup and its counters.
+	cause := "exited"
+	if kills, ok := m.cgroups.OOMKills(sb.meta.ID); ok && kills > 0 {
+		cause = "oom"
+		reason += " (out of memory in its cgroup)"
 	}
 	sb.inst = nil
 	sb.dropAgent()
@@ -1345,7 +1362,8 @@ func (m *Manager) watch(sb *Sandbox, inst vm.Instance, epoch uint64) {
 	meta := sb.meta
 	_ = sb.meta.Save(sb.root)
 	sb.mu.Unlock()
-	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "log", vm.LogTail(filepath.Join(sb.root, vm.LogFileName), 1024))
+	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "cause", cause, "log", vm.LogTail(filepath.Join(sb.root, vm.LogFileName), 1024))
+	m.metrics.died(cause)
 	m.releaseCgroup(meta.ID)
 	_ = m.net.Teardown(context.Background(), m.namespace(meta.ID), meta.Slot)
 	m.refreshGauges()
@@ -1873,7 +1891,8 @@ func (m *Manager) markDied(sb *Sandbox, reason string) {
 	meta := sb.meta
 	_ = sb.meta.Save(sb.root)
 	sb.mu.Unlock()
-	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason)
+	m.log.Error("sandbox died", "sandbox", meta.ID, "reason", reason, "cause", "unusable")
+	m.metrics.died("unusable")
 	_ = m.net.Teardown(context.Background(), m.namespace(meta.ID), meta.Slot)
 	m.refreshGauges()
 	m.events(protocol.Event{Type: protocol.FrameEvent, Event: protocol.EventSandboxDied, SandboxID: meta.ID, Reason: reason})
@@ -2144,6 +2163,51 @@ func (m *Manager) Templates() []protocol.TemplateInfo {
 		infos = append(infos, info)
 	}
 	return infos
+}
+
+// InstallTemplate installs a template tag from its image when the node lacks
+// it. The server sends it before a create that names a template the node does
+// not report, so the download never runs inside a create's deadline.
+func (m *Manager) InstallTemplate(ctx context.Context, args protocol.InstallTemplateArgs) (protocol.InstallTemplateResult, error) {
+	if m.installer == nil {
+		return protocol.InstallTemplateResult{}, errors.New("this daemon does not install templates")
+	}
+	if args.Name == "" || args.Tag == "" || (args.Image == "") == (args.Artifact == nil) {
+		return protocol.InstallTemplateResult{}, errors.New("install_template needs a name, a tag and either an image or an artifact")
+	}
+	if args.Name == m.cfg.DefaultTemplate {
+		return protocol.InstallTemplateResult{}, fmt.Errorf("the default template %q is installed by its DaemonSet", args.Name)
+	}
+	start := time.Now()
+	var (
+		tmpl      template.Template
+		installed bool
+		err       error
+		// source is what the logs name: never the artifact's URL.
+		source = args.Image
+	)
+	if args.Artifact != nil {
+		source = "artifact sha256:" + args.Artifact.SHA256
+		// Account images boot with the guest binaries the node's default
+		// template ships, like disk snapshots of an older tag.
+		var boot template.Template
+		boot, err = m.store.Resolve(m.cfg.DefaultTemplate, m.DefaultTemplateTag())
+		if err == nil {
+			tmpl, installed, err = m.installer.EnsureArtifact(ctx, args.Name, args.Tag,
+				template.Artifact{URL: args.Artifact.URL, SHA256: args.Artifact.SHA256}, boot, args.RootfsBytes)
+		}
+	} else {
+		tmpl, installed, err = m.installer.Ensure(ctx, args.Name, args.Tag, args.Image, args.RootfsBytes)
+	}
+	if err != nil {
+		m.log.Warn("template install failed", "template", args.Name, "tag", args.Tag, "source", source, "error", err)
+		return protocol.InstallTemplateResult{}, err
+	}
+	res := protocol.InstallTemplateResult{Installed: installed, RootfsBytes: vm.FileSize(tmpl.Rootfs()), DurationMs: time.Since(start).Milliseconds()}
+	if installed {
+		m.log.Info("template installed", "template", args.Name, "tag", args.Tag, "source", source, "rootfs_bytes", res.RootfsBytes, "duration", time.Since(start))
+	}
+	return res, nil
 }
 
 // BuildTemplate builds a shape snapshot on demand (admin API, prebuild).

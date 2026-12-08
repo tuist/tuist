@@ -17,12 +17,16 @@ public struct SandboxCommand: AsyncParsableCommand {
                 SandboxCopyCommand.self,
                 SandboxScreenshotCommand.self,
                 SandboxPortForwardCommand.self,
+                SandboxExposeCommand.self,
+                SandboxPortsCommand.self,
+                SandboxUnexposeCommand.self,
                 SandboxPauseCommand.self,
                 SandboxResumeCommand.self,
                 SandboxExtendCommand.self,
                 SandboxArchiveCommand.self,
                 SandboxDeleteCommand.self,
                 SandboxPrebuildsCommand.self,
+                SandboxSettingsCommand.self,
             ]
         )
     }

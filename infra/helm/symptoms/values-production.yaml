@@ -1,6 +1,11 @@
 environment: production
 host: symptoms-production.taild6d7bb.ts.net
 
+# Temporary headroom while the first packed-history refresh reads legacy snapshots.
+resources:
+  limits:
+    memory: 2Gi
+
 # Production starts with paging off. Turn it on only once shadow precision
 # covers the backstops (README "Backstops and watching the watcher").
 decision:
@@ -16,6 +21,11 @@ service:
     hostname: symptoms-production
 
 postgresql:
+  # Production writes about 1.8 GB a day, about 62 GB at the 35-day
+  # retention (see values.yaml). 20Gi filled on 2026-12-04 and stopped the
+  # primary ("no free disk space for WALs"). CNPG grows volumes in place but
+  # never shrinks them.
+  storageSize: 100Gi
   backup:
     destinationPath: s3://tuist-prod-pg-backups/symptoms
 

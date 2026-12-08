@@ -4553,6 +4553,50 @@ defmodule Tuist.TestsTest do
       assert listed_test_case_names(project.id, [%{field: :state, op: :!=, value: "muted"}]) == []
     end
 
+    test "lists only the latest version of each test case a state filter selects" do
+      # Given
+      project = ProjectsFixtures.project_fixture()
+      inserted_at = NaiveDateTime.utc_now()
+
+      versions =
+        for {name, durations} <- [{"mutedA", [100, 300]}, {"mutedB", [700, 200]}],
+            id = UUIDv7.generate(),
+            {duration, offset} <- Enum.with_index(durations) do
+          RunsFixtures.test_case_fixture(
+            id: id,
+            project_id: project.id,
+            name: name,
+            state: "muted",
+            last_duration: duration,
+            inserted_at: NaiveDateTime.add(inserted_at, offset, :microsecond)
+          )
+        end
+
+      plain = RunsFixtures.test_case_fixture(project_id: project.id, name: "plain")
+
+      # Separate inserts keep the versions in separate parts until a merge.
+      for test_case <- [plain | versions] do
+        IngestRepo.insert_all(TestCase, [TuistTestSupport.Utilities.insertable_attrs(test_case)])
+      end
+
+      attrs = %{
+        filters: [%{field: :state, op: :==, value: "muted"}],
+        order_by: [:name],
+        order_directions: [:asc]
+      }
+
+      # When
+      {rows, meta} = Tests.list_test_cases(project.id, attrs)
+      {first_page, first_page_meta} = Tests.list_test_cases(project.id, Map.merge(attrs, %{page: 1, page_size: 1}))
+
+      # Then
+      assert Enum.map(rows, &{&1.name, &1.last_duration}) == [{"mutedA", 300}, {"mutedB", 200}]
+      assert meta.total_count == 2
+      assert Enum.map(first_page, & &1.name) == ["mutedA"]
+      assert first_page_meta.total_count == 2
+      assert first_page_meta.has_next_page?
+    end
+
     test "plain Cargo outcomes preserve measured timing history, including real zero durations" do
       project = ProjectsFixtures.project_fixture()
 

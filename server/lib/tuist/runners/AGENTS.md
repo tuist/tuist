@@ -71,13 +71,22 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   `runnersFleet.runnerImageCandidateDigests` (or the stacked map) renders a
   second rack pool on that image, `<pool>-candidate`, on the default shape
   only. Accounts on `runner_image_candidate_rollout` queue on it; everyone
-  else, and every other shape, keeps the line's pool. Removing the entry
+  else, and every other shape, keeps the line's pool. The line's own pool
+  also claims the candidate's queued jobs (`Catalog.claimable_fleet_names/1`),
+  so they run on whichever image has a runner free first; the candidate claims
+  only its own. Explicit `shape-macos-…` labels stay on their requested pool, so image probes cannot fall back to the line's old image.
+  Claims record the claiming pool, so attribute a job's outcome
+  to an image by its claim, not its `fleet_name`
+  (`ImageCandidates.outcomes/2`, the deploy's promotion gate). The candidate
+  learns no warm floor and holds at most one warm runner: its jobs count
+  toward the line's learned floor (`LearnedWarmFloors`), so warm seats stay
+  on the image every account of the line can use. Removing the entry
   retires the pool and strands the jobs still queued on it, so turn the flag
   off and let them drain first, whether promoting or rolling back.
   Production deploys set the maps themselves
   (`.github/scripts/runner-image-candidates.sh`): a staged release image
-  becomes its line's candidate and is promoted by the first deploy two hours
-  later.
+  becomes its line's candidate and is promoted by the first deploy 30 minutes
+  later, which `runner-image-release.yml` dispatches.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.
@@ -148,6 +157,22 @@ and tart-kubelet call it.
   moving its profiles and unclaimed queued jobs first; see
   `infra/linux-runner-image/image-rollout.md`.
 - OS does not change billing: metering is per shape (`billing_multiplier/3`).
+
+## Account images on runners
+
+- A Linux profile with `account_image_id` (one of the account's own
+  `converted` or `expired` `Tuist.Images`) queues on its shape's shared
+  `-images` pool (`Catalog.pool_name/1`), and the job row records the image's
+  digest-pinned source in `runner_image`. Profiles may select one only while
+  Helm renders those pools (`TUIST_RUNNER_LINUX_IMAGE_POOLS`).
+- An `-images` Pod runs one job's image, so it claims only jobs whose
+  `runner_image` equals its runner container's image, read from the Pod the
+  controller created, never from the guest; an unreadable Pod takes nothing.
+  Its Pods are never stale against the pool's `spec.image`.
+- The scaling signals add `images` for those pools: queued jobs per image,
+  oldest first, within each account's headroom and the pool's dispatchable
+  count. The controller creates one Pod per job from it.
+- An image a profile references cannot be deleted (409).
 
 ## API jobs
 

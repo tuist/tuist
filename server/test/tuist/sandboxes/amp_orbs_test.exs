@@ -4,19 +4,24 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
 
   import Ecto.Query
   import TuistTestSupport.Fixtures.AccountsFixtures
+  import TuistTestSupport.Fixtures.ProjectsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
+  alias Tuist.GitHub
   alias Tuist.Kura
   alias Tuist.Repo
   alias Tuist.Runners.Sites
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.Workers.ArchiveDiskSnapshotWorker
@@ -24,6 +29,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
   alias Tuist.Sandboxes.Workers.CopyDiskSnapshotWorker
   alias Tuist.Sandboxes.Workers.PauseRestoredOrbWorker
   alias Tuist.Storage
+  alias Tuist.VCS
 
   setup do
     account = account_fixture()
@@ -44,11 +50,26 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     end)
   end
 
+  # A pause that names a project snapshot reads the Orb checkout's `origin`
+  # first; `remote` is what the guest prints, none for an Orb without one.
+  defp expect_origin_read(remote \\ nil) do
+    expect(Nodes, :call, fn "node-a", "exec", %{cmd: ["git" | _] = cmd}, opts ->
+      assert "remote.origin.url" in cmd
+
+      if remote do
+        opts[:on_stream].({:stdout, remote <> "\n"})
+        {:ok, %{"exit_code" => 0}}
+      else
+        {:ok, %{"exit_code" => 1}}
+      end
+    end)
+  end
+
   defp sandbox_events(%Sandbox{id: id}, event) do
     ClickHouseRepo.all(
       from(e in SandboxEvent,
         where: e.sandbox_id == ^id and e.event == ^event,
-        select: %{boot_source: e.boot_source, duration_ms: e.duration_ms, inserted_at: e.inserted_at}
+        select: %{boot_source: e.boot_source, duration_ms: e.duration_ms, wait_ms: e.wait_ms, inserted_at: e.inserted_at}
       )
     )
   end
@@ -462,7 +483,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     expect(Nodes, :call, fn "mac-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
 
     assert {:ok, %{node_name: "mac-b"}} = AmpOrbs.dispatch(account, "amp-new", params)
-    assert [%{boot_source: "template"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-new"), "started")
+    assert [%{boot_source: "template_fallback"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-new"), "started")
 
     # A clone the host fails keeps that host out of the template boot.
     expect(Capacity, :place, fn %Sandbox{}, _held -> {:ok, "mac-a"} end)
@@ -594,7 +615,9 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     expect(Nodes, :call, fn "mac-c", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
 
     assert {:ok, %{node_name: "mac-c"}} = AmpOrbs.dispatch(account, "amp-other", params)
-    assert [%{boot_source: "template"}] = sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-other"), "started")
+
+    assert [%{boot_source: "template_fallback"}] =
+             sandbox_events(Repo.get_by!(Sandbox, amp_orb_id: "amp-other"), "started")
   end
 
   test "bootstrap failure drops the residency and never returns guest output", %{account: account} do
@@ -631,6 +654,48 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
     reject(&Nodes.call/4)
     assert {:error, {:invalid_state, :error}} = AmpOrbs.dispatch(account, "amp-thread", spawn_params())
     assert Repo.reload!(sandbox)
+  end
+
+  test "an Orb whose VM died is recovered on its node and cold boots its own disks", %{account: account} do
+    sandbox =
+      sandbox_fixture(
+        account: account,
+        amp_orb_id: "amp-thread",
+        state: :error,
+        node_name: "node-a",
+        error_message: "firecracker exited: signal: killed (out of memory in its cgroup)"
+      )
+
+    expect(Nodes, :call, fn "node-a", "recover", %{sandbox_id: id}, _opts ->
+      assert id == sandbox.id
+      {:ok, %{}}
+    end)
+
+    expect(Capacity, :admit, fn %{state: :paused} = actual, _opts -> {:ok, actual} end)
+    expect(Nodes, :call, fn "node-a", "resume", %{sandbox_id: _}, _opts -> {:ok, %{}} end)
+    expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+
+    assert {:ok, %{id: id, state: :running}} = AmpOrbs.dispatch(account, "amp-thread", spawn_params())
+    assert id == sandbox.id
+    assert %{state: :running, error_message: nil, node_name: "node-a"} = Repo.reload!(sandbox)
+  end
+
+  test "an Orb whose node refuses to recover it stays errored with its disk", %{account: account} do
+    sandbox =
+      sandbox_fixture(
+        account: account,
+        amp_orb_id: "amp-thread",
+        state: :error,
+        node_name: "node-a",
+        error_message: "firecracker exited: signal: killed"
+      )
+
+    expect(Nodes, :call, fn "node-a", "recover", _args, _opts ->
+      {:error, "sandbox is not recoverable: its disks were still loading from its archive"}
+    end)
+
+    assert {:error, {:invalid_state, :error}} = AmpOrbs.dispatch(account, "amp-thread", spawn_params())
+    assert %{state: :error, node_name: "node-a"} = Repo.reload!(sandbox)
   end
 
   test "overlapping dispatch receives a bounded conflict without touching the VM", %{account: account} do
@@ -695,6 +760,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       stub(Environment, :sandbox_archive_after_hours, fn -> 24 end)
 
       expect_setup_read()
+      expect_origin_read()
 
       expect(Nodes, :call, fn "node-a", "pause", args, _opts ->
         assert args == %{sandbox_id: sandbox.id, sync_disks: true}
@@ -731,11 +797,87 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       assert {:ok, %{state: :paused}} = AmpOrbs.dispatch(account, "amp-thread", params)
     end
 
+    test "an Orb of a repository with a Linux prebuild boots from it and saves no project snapshot", %{
+      account: account
+    } do
+      project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+      installation = %{installation_id: "123", account_id: account.id}
+      stub(VCS, :get_github_app_installation_for_account, fn _account_id -> {:ok, installation} end)
+      stub(GitHub.App, :get_installation_token, fn ^installation -> {:ok, %{token: "ghs_read"}} end)
+
+      stub(GitHub.Client, :get_repository_content, fn %{repository_full_handle: "acme/app"}, opts ->
+        assert opts[:path] == "tuist.toml"
+        {:ok, %{path: "tuist.toml", content: ~s([sandbox.linux]\nprebuild = "bin/orb-prebuild"\n)}}
+      end)
+
+      stub(Nodes, :connected_nodes, fn ->
+        [%{name: "node-a", disk: %{}, templates: [%{name: "default", ready: true, tag: "sha-abc", rootfs_bytes: 1}]}]
+      end)
+
+      {:ok, shape} = AmpOrbs.orb_type("linux")
+
+      # No prebuild yet: the pause ties Amp's ID to the checkout's repository,
+      # starts the build and still saves Amp's snapshot.
+      sandbox_fixture(account: account, amp_orb_id: "amp-first", node_name: "node-a")
+      expect_setup_read()
+      expect_origin_read("https://github.com/acme/app.git")
+      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}} end)
+      expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
+
+      assert {:ok, _} = AmpOrbs.dispatch(account, "amp-first", %{operation: "pause", snapshot_id: "proj-1"})
+
+      assert %Sandbox{amp_paused_snapshot_id: "proj-1", repository: "acme/app"} =
+               Repo.get_by!(Sandbox, amp_orb_id: "amp-first")
+
+      setup = Repo.get_by!(AgentEnvironment, account_id: account.id, kind: :repository_setup)
+      assert setup.setup_script == RepositorySetups.prebuild_command("bin/orb-prebuild")
+      assert is_nil(setup.macos_setup_script)
+
+      assert [%DiskSnapshot{state: :building, platform: :linux, template: "default", repository: "acme/app"} = build] =
+               Repo.all(from(d in DiskSnapshot, where: d.agent_environment_id == ^setup.id))
+
+      # The build finished: a spawn naming Amp's ID boots from the prebuild,
+      # not from Amp's snapshot of the same ID on the same node.
+      Repo.delete!(build)
+
+      prebuild =
+        disk_snapshot_fixture(
+          account: account,
+          agent_environment_id: setup.id,
+          repository: "acme/app",
+          setup_sha256: ClaudeCodeSnapshots.setup_sha256(setup.setup_script),
+          node_name: "node-a"
+        )
+
+      expect(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      expect(Nodes, :call, fn "node-a", "create", args, _opts ->
+        assert args.from_disk_snapshot == prebuild.id
+        {:ok, %{}}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+
+      params = spawn_params() |> Map.merge(shape) |> Map.put(:snapshot_id, "proj-1")
+      assert {:ok, %Sandbox{repository: "acme/app"}} = AmpOrbs.dispatch(account, "amp-second", params)
+
+      # Its pause saves nothing: the next spawn boots from the prebuild again.
+      expect_setup_read()
+      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}} end)
+
+      assert {:ok, %{state: :paused}} =
+               AmpOrbs.dispatch(account, "amp-second", %{operation: "pause", snapshot_id: "proj-2"})
+
+      refute Repo.get_by(DiskSnapshot, amp_snapshot_id: "proj-2")
+      assert %Sandbox{amp_paused_snapshot_id: "proj-2"} = Repo.get_by!(Sandbox, amp_orb_id: "amp-second")
+    end
+
     test "a newer save replaces the older snapshot of the same ID", %{account: account} do
       old = disk_snapshot_fixture(account: account, amp_snapshot_id: "proj-1", node_name: "node-b")
       sandbox_fixture(account: account, amp_orb_id: "amp-thread", node_name: "node-a")
       stub(Nodes, :connected_nodes, fn -> [sandbox_node("node-a")] end)
       expect_setup_read()
+      expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
 
@@ -762,6 +904,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
 
       stub(Nodes, :connected_nodes, fn -> [sandbox_node("node-a")] end)
       expect_setup_read()
+      expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => true}} end)
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts -> {:ok, %{}} end)
 
@@ -788,6 +931,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
 
       stub(Nodes, :connected_nodes, fn -> [sandbox_node("node-a")] end)
       expect_setup_read()
+      expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{"disks_synced" => false}} end)
 
       expect(Nodes, :call, fn "node-a", "save_disks", _args, _opts ->
@@ -815,6 +959,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       end)
 
       expect_setup_read()
+      expect_origin_read()
       expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
 
       assert {:error, :snapshot_not_saved} =
@@ -1058,8 +1203,9 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
       assert {:ok, %{node_name: "node-b"}} =
                AmpOrbs.dispatch(account, "amp-new", Map.put(spawn_params(), :snapshot_id, "proj-1"))
 
+      # The template booted only after the restore failed.
       sandbox = Repo.get_by!(Sandbox, amp_orb_id: "amp-new")
-      assert [%{boot_source: "template"}] = sandbox_events(sandbox, "started")
+      assert [%{boot_source: "template_fallback"}] = sandbox_events(sandbox, "started")
     end
 
     test "a create from the archive whose node disconnects boots the template on another node", %{account: account} do
@@ -1086,7 +1232,7 @@ defmodule Tuist.Sandboxes.AmpOrbsTest do
                AmpOrbs.dispatch(account, "amp-new", Map.put(spawn_params(), :snapshot_id, "proj-1"))
 
       sandbox = Repo.get_by!(Sandbox, amp_orb_id: "amp-new")
-      assert [%{boot_source: "template"}] = sandbox_events(sandbox, "started")
+      assert [%{boot_source: "template_fallback"}] = sandbox_events(sandbox, "started")
     end
 
     test "snapshots are account-scoped", %{account: account} do

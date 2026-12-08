@@ -23,7 +23,7 @@ defmodule TuistWeb.API.AgentSessionsController do
   plug AuthorizationPlug, {:account, :account, :update}
   plug(TuistWeb.Plugs.RequireSandboxesPlug)
 
-  tags ["Sandboxes"]
+  tags ["Sandbox agent sessions"]
 
   @agent_session_schema %Schema{
     title: "SandboxAgentSession",
@@ -248,7 +248,7 @@ defmodule TuistWeb.API.AgentSessionsController do
   end
 
   operation(:index,
-    summary: "List the account's agent sessions.",
+    summary: "List agent sessions.",
     operation_id: "listSandboxAgentSessions",
     parameters: @account_parameters,
     responses:
@@ -269,7 +269,7 @@ defmodule TuistWeb.API.AgentSessionsController do
   end
 
   operation(:show,
-    summary: "Get an agent session with its live status.",
+    summary: "Get an agent session.",
     description: "Reads the session back from Anthropic and returns its status, usage and the state of its sandbox.",
     operation_id: "getSandboxAgentSession",
     parameters: @session_parameters,

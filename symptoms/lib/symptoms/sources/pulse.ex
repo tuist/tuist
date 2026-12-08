@@ -112,6 +112,7 @@ defmodule Symptoms.Sources.Pulse do
          base_url: String.trim_trailing(url, "/"),
          user: config[:user],
          token: token,
+         cacerts: config[:cacerts],
          timeout: Keyword.get(config, :receive_timeout, 30_000)
        }}
     else
@@ -132,7 +133,7 @@ defmodule Symptoms.Sources.Pulse do
         redirect: false,
         retry: false,
         receive_timeout: client.timeout,
-        connect_options: [timeout: 10_000]
+        connect_options: [timeout: 10_000] ++ tls_options(client.cacerts)
       )
 
     case Req.request(request) do
@@ -176,4 +177,8 @@ defmodule Symptoms.Sources.Pulse do
   end
 
   defp rows(_body), do: {:error, :malformed_response}
+
+  # The Pulse CA while TLS to Pulse is on (config/runtime.exs), else nothing.
+  defp tls_options(cacerts) when is_list(cacerts), do: [transport_opts: [verify: :verify_peer, cacerts: cacerts]]
+  defp tls_options(_cacerts), do: []
 end

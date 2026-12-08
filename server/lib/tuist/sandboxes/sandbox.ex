@@ -61,8 +61,13 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :amp_orb_id, :string
     field :amp_base_snapshot_id, :string
     field :amp_snapshot_lineage_id, :string
+    # The Amp snapshot ID a Linux Orb last paused with when its repository
+    # has a `[sandbox.linux]` prebuild: Tuist records it, with `repository`,
+    # instead of saving the Orb's disks (`Tuist.Sandboxes.AmpOrbs`).
+    field :amp_paused_snapshot_id, :string
     # The repository a Mac created through the account API was prepared
-    # for, whose macOS snapshot it boots from or would have.
+    # for, whose macOS snapshot it boots from or would have, or the one a
+    # Linux Orb's checkout tracks.
     field :repository, :string
     field :amp_creator_user_id, :string
     field :amp_creator_username, :string
@@ -73,6 +78,9 @@ defmodule Tuist.Sandboxes.Sandbox do
     # The Xcode a create asked for, which picked `template`; not stored, the
     # template is what a macOS sandbox keeps (`Tuist.Sandboxes.Xcode`).
     field :xcode_version, :string, virtual: true
+    # The macOS release a create asked for next to it, which picked the
+    # template among the images holding that Xcode; not stored either.
+    field :os_version, :string, virtual: true
     field :template_tag, :string
     field :vcpus, :integer
     # The memory the sandbox is guaranteed (its request) and billed for at
@@ -147,6 +155,12 @@ defmodule Tuist.Sandboxes.Sandbox do
     belongs_to :provider_environment, Tuist.Sandboxes.ProviderEnvironment, type: :binary_id
     belongs_to :amp_integration, Tuist.Sandboxes.AmpIntegration, type: :binary_id
     belongs_to :agent_environment, AgentEnvironment
+    # The Tuist user whose per-member limit the sandbox counts against
+    # (`Tuist.Sandboxes.Concurrency`); nil when no person can be named.
+    belongs_to :created_by_user, Tuist.Accounts.User
+    # The account token that created it when no user did, which alone
+    # reaches inside under creator-only access (`Tuist.Sandboxes.creator_access?/2`).
+    field :created_by_account_token_id, Ecto.UUID
 
     timestamps(type: :utc_datetime)
   end
@@ -240,12 +254,15 @@ defmodule Tuist.Sandboxes.Sandbox do
       :provider_environment_id,
       :template,
       :xcode_version,
+      :os_version,
       :vcpus,
       :memory_mb,
       :workspace_gb,
       :guaranteed_cpu_milli,
       :lifetime_seconds,
-      :guest_grant
+      :guest_grant,
+      :created_by_user_id,
+      :created_by_account_token_id
     ])
     |> validate_required([:account_id, :template, :vcpus, :memory_mb, :workspace_gb])
     |> validate_lifetime()
@@ -258,6 +275,7 @@ defmodule Tuist.Sandboxes.Sandbox do
     |> unique_constraint([:agent_environment_id, :anthropic_session_id])
     |> unique_constraint([:account_id, :amp_orb_id])
     |> unique_constraint(:provider_environment_id)
+    |> foreign_key_constraint(:created_by_account_token_id)
   end
 
   @doc """

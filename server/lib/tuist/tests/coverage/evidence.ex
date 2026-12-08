@@ -41,6 +41,7 @@ defmodule Tuist.Tests.Coverage.Evidence do
   alias Tuist.IngestRepo
   alias Tuist.Projects
   alias Tuist.Tests.Coverage
+  alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.CoverageFile
   alias Tuist.Tests.Workers.PublishCoverageWorker
   alias TuistCommon.Ingestion.Bufferable
@@ -80,7 +81,9 @@ defmodule Tuist.Tests.Coverage.Evidence do
   Stores a run's evidence. `evidence` is the request's `coverage_evidence`,
   atom or string keyed; nil, or coverage turned off for the project, stores
   nothing. `:line_budget` caps the lines the report's ranges expand to; a file
-  whose lines would exceed what is left keeps only its path.
+  whose lines would exceed what is left keeps only its path. `:paths` is the
+  project's coverage scope (`Tuist.Tests.Coverage.Scope`): files outside it
+  are not stored, so no test map or file set ever holds them.
   """
   def record(test, evidence, shard_index \\ nil, opts \\ [])
   def record(%{reporting_version: 1}, _evidence, _shard_index, _opts), do: :skipped
@@ -89,6 +92,7 @@ defmodule Tuist.Tests.Coverage.Evidence do
   def record(%{id: test_run_id, project_id: project_id} = test, evidence, shard_index, opts) do
     paths = evidence |> value(:paths, []) |> List.to_tuple()
     scopes = value(evidence, :scopes, [])
+    in_scope = in_scope(paths, Scope.new(Keyword.get(opts, :paths)))
 
     if Coverage.enabled_for_project?(project_id) and tuple_size(paths) > 0 and scopes != [] do
       base = %{
@@ -119,7 +123,7 @@ defmodule Tuist.Tests.Coverage.Evidence do
 
       body =
         scopes
-        |> Stream.transform(Keyword.get(opts, :line_budget, @line_budget), &rows(&1, paths, base, &2))
+        |> Stream.transform(Keyword.get(opts, :line_budget, @line_budget), &rows(&1, {paths, in_scope}, base, &2))
         |> Stream.chunk_every(@insert_chunk_size)
         |> Stream.map(fn chunk ->
           :counters.add(encoded, 1, length(chunk))
@@ -144,6 +148,22 @@ defmodule Tuist.Tests.Coverage.Evidence do
 
     :ok
   end
+
+  @doc """
+  What the run's test case runs and status record of `evidence` once
+  `record/4` returned `result`: `{status, states}`, `status/1` and
+  `test_states/2` when the evidence was stored. An insert that failed
+  (`:error`) stored at best part of the report, so no test is recorded as
+  having evidence of its own (`own`), which the fold reads as the only tests
+  it builds versions for, and a run that collected evidence is `failed`.
+  Overlapped tests had none either way.
+  """
+  def stored(project_id, evidence, :error) do
+    status = if status(evidence) == "collected", do: "failed", else: status(evidence)
+    {status, project_id |> overlapped_tests(evidence) |> Map.new(&{&1, "overlapped"})}
+  end
+
+  def stored(project_id, evidence, _result), do: {status(evidence), test_states(project_id, evidence)}
 
   @doc """
   Calls `fun` with the run's attributes, `coverage_evidence` read from object
@@ -435,7 +455,18 @@ defmodule Tuist.Tests.Coverage.Evidence do
   @doc "The line numbers of `line_ranges/1`'s runs, ascending."
   def range_lines(ranges), do: Enum.flat_map(ranges, fn [first, last] -> first..last//1 end)
 
-  defp rows(scope, paths, base, budget) do
+  # The indices of the report's paths inside the scope, or nil when every path is.
+  defp in_scope(_paths, nil), do: nil
+
+  defp in_scope(paths, scope) do
+    paths
+    |> Tuple.to_list()
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {path, index} -> if Scope.in_scope?(scope, path), do: [index], else: [] end)
+    |> MapSet.new()
+  end
+
+  defp rows(scope, {paths, in_scope}, base, budget) do
     kind = value(scope, :kind, "")
     module_name = value(scope, :module, "")
     suite_name = value(scope, :suite, "")
@@ -448,7 +479,9 @@ defmodule Tuist.Tests.Coverage.Evidence do
 
       files
       |> Enum.zip(Stream.concat(lines, Stream.repeatedly(fn -> [] end)))
-      |> Enum.filter(fn {index, _ranges} -> valid_file_index?(index, tuple_size(paths)) end)
+      |> Enum.filter(fn {index, _ranges} ->
+        valid_file_index?(index, tuple_size(paths)) and (is_nil(in_scope) or MapSet.member?(in_scope, index))
+      end)
       |> Enum.uniq_by(&elem(&1, 0))
       |> Enum.map_reduce(budget, fn {index, ranges}, budget ->
         {line_numbers, budget} = line_numbers(ranges, budget)

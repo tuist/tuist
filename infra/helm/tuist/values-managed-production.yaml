@@ -6,6 +6,19 @@
 #     -f infra/helm/tuist/values-managed-production.yaml \
 #     --set server.image.tag=$GIT_SHA
 
+# Sandbox HTTPS ports for production: the gateway, its HTTPS ingress and
+# advertised URLs are all on. See infra/sandbox-ports/README.md for rollback.
+sandboxPorts:
+  enabled: true
+  advertise: true
+  domain: ports.tuist.run
+  nodeSelector:
+    node.cluster.x-k8s.io/pool: general
+  ingress:
+    enabled: true
+    certificateIssuer: letsencrypt-cloudflare
+    originHostname: ports-origin.tuist.dev
+
 dataNetworkPolicy:
   # Live on staging and canary since 2026-11-25 with no drops.
   enabled: true
@@ -73,6 +86,11 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  # The trixie image (OpenSSL 3.5), so Erlang TLS offers x25519mlkem768.
+  # Revert without a deploy (the next deploy keeps it):
+  # scripts/server-debian-suite-switch.sh tuist-k8s-production tuist bookworm
+  image:
+    debianSuite: trixie
   cacheS3:
     bucket: tuist-cas-production
     xcodeCacheBucket: tuist-xcode-cache-production
@@ -273,6 +291,15 @@ server:
   cluster:
     enabled: true
     applicationName: tuist
+    # TLS distribution, one step per deploy: off -> accept -> on -> only.
+    # Back the same way. See "Encrypting internal links" in README.md.
+    tls:
+      mode: "off"
+  # TLS for the internal API's in-cluster callers, one step per deploy:
+  # off -> serve -> use. Back the same way. See "Encrypting internal links"
+  # in README.md.
+  internalTLS:
+    mode: "off"
 
   extraEnv:
     # Selects the runtime deployment target (Tuist.Environment.env()). The
@@ -665,6 +692,10 @@ kuraVolumesCSI:
 postgresql:
   mode: cnpg
   cnpg:
+    # TLS to CNPG verified against the cluster CA. Turned on per env, staging
+    # first, in its own deploy; false reverts it. See "Encrypting internal
+    # links" in README.md.
+    clientTLS: true
     instances: 3
     # Route the processor through the transaction-mode PgBouncer pooler.
     # Web tier stays direct on `-rw` (it holds a long-lived ~75-conn pool
@@ -746,6 +777,17 @@ postgresql:
 clickhouse:
   managed:
     enabled: true
+    # TLS to ClickHouse and Keeper, one step per deploy:
+    # off -> serve -> use -> only. Back the same way. See "Encrypting
+    # internal links" in README.md.
+    tls:
+      mode: "use"
+    # The chart's "26.3" floats: each node ran whatever patch it cached
+    # (on 2026-12-05: replicas 26.3.33.24, Keepers 26.3.62.3). Pinned to
+    # 26.3.77.6, the build staging and canary soaked in `use`; `use` needs
+    # 26.3.34 or later (see clickhouse-managed.yaml).
+    image:
+      tag: "26.3.77.6"
     # Two from the start, one per AX102-4 in the `clickhouse` pool
     # (#3080350 and #3080353, FSN1-DC5). Canary proved the shape on
     # 2026-09-22: a joining replica clones from its peer and stays out of the
@@ -1381,7 +1423,11 @@ ovhFleets:
   # answered from Virginia.
   ap-southeast:
     enabled: true
-    replicas: 2
+    # The third (2026-12-07, ns5044342, Advance-1 4x960 NVMe, order 10133508):
+    # admission refused new instances from 2026-11-24 and headroom fell to
+    # 284 GiB after ten new accounts and speechify's 2x64 GiB claim landed in
+    # one week.
+    replicas: 3
     # The endpoint names the OVHcloud entity holding the account, not the box's
     # geography — APAC datacenters bill under the US subsidiary, the same way
     # ca-east's Quebec box does. Every OVH fleet must share one endpoint:
@@ -1903,8 +1949,9 @@ rackFleet:
   # Production rents no macOS hosts, so a job waits for a rack slot rather
   # than spilling over.
   #
-  # The budget is the racks' 52 guest slots (26 hosts x 2: ber1's 16 and
-  # larch's 10), which these pools and the `ber1` and `larch` smoke pools
+  # The budget is the racks' 82 guest slots (41 hosts x 2: ber1's 21 and
+  # larch's 20, counting the 15 ordered in November before they are
+  # declared), which these pools and the `ber1` and `larch` smoke pools
   # share through the compute allocator. A 16 vCPU profile's guest takes a
   # whole host, so that shape's ceiling is the host count. The ceilings only
   # cap: the allocator sizes the pools to the guest slots Ready minis
@@ -1948,7 +1995,7 @@ rackFleet:
       enabled: true
       minWarmPoolFloor: 0
       maxLearnedWarmPoolFloor: 8
-      maxReplicas: 52
+      maxReplicas: 82
     xcodeOverrides:
       # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Every account's Tahoe
       # 27.0-27.2 profiles run on it since 2026-11-30, and those Xcodes have
@@ -1964,7 +2011,7 @@ rackFleet:
           enabled: true
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 16
-          maxReplicas: 52
+          maxReplicas: 82
         # Its 16 vCPU pool learns up to six, one fan-out of the account that
         # runs it, rather than the shape's one. On 2026-11-30 that account's
         # 4- and 6-job fan-outs arrived about 70 minutes apart, and the pool
@@ -1986,7 +2033,7 @@ rackFleet:
               minWarmPoolFloor: 0
               maxLearnedWarmPoolFloor: 6
               minLearnedWarmPoolFloor: 6
-              maxReplicas: 26
+              maxReplicas: 41
       # The Golden Gate Xcode 27 bundle, every macOS 27 profile's pool. It
       # takes Tahoe bundle-27's settings, not a lower floor, so an account
       # that moves to Golden Gate keeps the warm runners it had (Qonto's
@@ -1996,14 +2043,14 @@ rackFleet:
           enabled: true
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 16
-          maxReplicas: 52
+          maxReplicas: 82
         shapes:
           16vcpu-48gb:
             autoscaling:
               enabled: true
               minWarmPoolFloor: 0
               maxLearnedWarmPoolFloor: 3
-              maxReplicas: 26
+              maxReplicas: 41
       # The Tahoe Xcode 26 bundle (26.0.1, 26.1.1, 26.3, 26.5, 26.6), every
       # Tahoe 26.x profile's pool and the sandboxes' default (26.6). It keeps
       # one runner so a host keeps its ~200 GiB image: at floor 0 no host held it, and
@@ -2014,14 +2061,14 @@ rackFleet:
           enabled: true
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 8
-          maxReplicas: 52
+          maxReplicas: 82
     shapes:
       16vcpu-48gb:
         autoscaling:
           enabled: true
           minWarmPoolFloor: 0
           maxLearnedWarmPoolFloor: 1
-          maxReplicas: 26
+          maxReplicas: 41
     # A 16 vCPU guest takes the whole host, so it gets the disk the plan in
     # `machine` above counts for the host's two 200 GB guests: 400 GB (372
     # GiB). A job gets that less what the image uses, the same as on the
@@ -2236,11 +2283,13 @@ macosFleet:
   # re-push, devmapper conversion): 2 of 15 out is about 13% of capacity.
   linuxRolloutMaxDraining: 2
   # Every Mac host this env runs, including the BER1 rack hosts production
-  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.5 is 2.41.1
   # with USB disk hot-plug (infra/tart-build), which block cache volumes
-  # need; tart-kubelet uses it only on macOS 27 hosts.
+  # need; tart-kubelet uses it only on macOS 27 hosts. It also sizes ASIF
+  # disks without `diskutil image info`, which leaks kernel wired memory on
+  # macOS 27.
   tart:
-    version: "2.41.1-tuist.3"
+    version: "2.41.1-tuist.5"
   # Off the processor pool, which has no memory to spare beside the processor.
   operatorNodeSelector:
     node.cluster.x-k8s.io/pool: general
@@ -2389,8 +2438,8 @@ runnersFleet:
   # It autoscales from zero so it shares the rack's guest slots with the
   # catalog's rack pools through the compute allocator, which only counts
   # autoscaling pools: a fixed count would hold slots the allocator believes
-  # free. Thirty-two is every guest slot in the rack, so a load run still reaches
-  # all of them when nothing else is running.
+  # free. Forty-two is every guest slot in the rack (21 hosts x 2), so a load
+  # run still reaches all of them when nothing else is running.
   #
   # The image is bundle-27's, which every rack host holds for its CI pool and
   # canary's acceptance probe already runs on, so it follows runner releases
@@ -2411,7 +2460,7 @@ runnersFleet:
         # floor; one runner covers the probe, and a BER1 Smoke load run
         # still scales to the whole rack.
         maxLearnedWarmPoolFloor: 1
-        maxReplicas: 32
+        maxReplicas: 42
         # Smoke runs are dispatched by hand, so the last hour's peak does not
         # predict the next one.
         holdRecentPeak: false
@@ -2427,8 +2476,8 @@ runnersFleet:
     # rack fleet and this pool selects that, its `site` keeping it on larch.
     #
     # No warm floor: smoke runs are dispatched by hand, and failover tests
-    # run with no runner on the site. Twenty is larch's guest slots (ten hosts
-    # x 2).
+    # run with no runner on the site. Forty is larch's guest slots (twenty
+    # hosts x 2).
     - name: larch
       site: larch
       platform: macos
@@ -2438,7 +2487,7 @@ runnersFleet:
       autoscaling:
         enabled: true
         minWarmPoolFloor: 0
-        maxReplicas: 20
+        maxReplicas: 40
         holdRecentPeak: false
       pod:
         cpuMilli: 8000
@@ -2452,15 +2501,15 @@ runnersFleet:
 # Shares the `tuist-pool-` host pool with macosFleet and runnersFleet.
 #
 # Every builder runs macOS 27 (Golden Gates) and registers with
-# `macos-27`, so it takes a release's stacked builds, one at a time
-# each: three run a release's nine stacked builds in three rounds. The
+# `macos-27`. Stacked builds use the per-profile builder labels in
+# infra/runner-image/stacked-builders.json, one build at a time per host. The
 # Layer 1, xcresult processor and opt-in standalone builds select
 # `vm-image-builder`, which is added by hand to these runners in the
 # org's Actions settings (vm-image-builder.md). They boot Tahoe guests,
 # which a macOS 27 host runs, so no builder needs a Tahoe host.
 buildersFleet:
   enabled: true
-  replicas: 3
+  replicas: 4
   adoptPoolPrefix: "tuist-pool-"
   ghRunnerLabels: "self-hosted,macos,bare-metal,macos-27"
   machine:
@@ -2502,6 +2551,7 @@ sandboxes:
   # 16 GiB rootfs reserves about 30 GiB per 2x4096 sandbox of diskGiB.
   ciTemplate:
     enabled: true
+    onDemand: true
   nodePools:
     - runners-linux
   tolerations:
@@ -2531,6 +2581,10 @@ sandboxes:
   # for those guests. Full snapshots would make every pause of a 16 GiB
   # bursting guest write all of it.
   diffSnapshots: true
+  # Resumes serve memory through userfaultfd: anonymous guest memory, so
+  # balloon discards add no mappings (the 2026-12-02 `discard_range: mmap
+  # failed` crashes). Soaked on staging (2026-12-04) and canary (2026-12-07).
+  uffdResumes: true
   # New sandboxes run the guest binaries from the template's read-only tools
   # drive instead of its rootfs (custom images, step 2), after canary built
   # its default and ci shape snapshots with it.
@@ -2547,7 +2601,7 @@ sandboxes:
     # vmm holds Firecracker under the running VMs; moving it replaces the
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
-      tag: sha-11e697e85802
+      tag: sha-327d6c82fb10
     # 100m, not 250m, so the shared Pods fit beside a 16 vCPU runner on 15
     # dedicated cores. The daemon bursts to about 0.6 CPU in archives and
     # restores, into idle shared cores above its request. The DaemonSet is
@@ -2573,6 +2627,9 @@ sandboxes:
     enabled: true
     sizeGB: 320
     nodeLabel: tuist.dev/sandbox-data-encryption
+    # The runners-controller encrypts unlabeled sandbox nodes one at a time.
+    rollout:
+      enabled: true
   checkoutWorkspacesGiB: 20
   # Session cache drives, granted only to accounts with the
   # `sandbox_runner_cache` flag. No template placeholder yet, so only
@@ -2582,6 +2639,9 @@ sandboxes:
   # Paused Orbs otherwise pile up on their nodes over a working day; a resume
   # after four hours cold boots from the archive instead.
   archiveAfterHours: 4
+  # Upload after 15 idle minutes, keeping the jail as a cache that disk
+  # pressure, CI or a placement can drop without waiting for an upload.
+  archiveCacheAfterMinutes: 15
   networkPolicy:
     # Amp Orb archives go to the in-rack shard-storage release.
     archiveStoreEgress: true
@@ -2646,6 +2706,10 @@ runnersController:
   features:
     dindImage: true
     registryMirror: true
+  # All 28 production macOS Nodes advertise tuist.dev/macos-vm: 2, and canary
+  # ran with this through runners acceptance (2026-12-07), so darwin runners
+  # request a slot and the scheduler stops binding one into a sandbox's seat.
+  macosVMResource: true
 
 # Linux runner fleet on Hetzner Robot AX162-R hosts (FSN1).
 #
@@ -2788,8 +2852,11 @@ runnersFleetLinux:
     maxReplicas: 120
     scaleDownCooldownSeconds: 300
   shapes:
-    - { vcpus: 1, memoryGb: 2 }
-    - { vcpus: 2, memoryGb: 4 }
+    # Every CI shape runs on dedicated cores, one physical core per vCPU
+    # (both SMT threads pinned, guestVCPUs online); only sandboxes share
+    # cores. Idle warm runners yield to any pool's queued jobs.
+    - { vcpus: 1, memoryGb: 2, exclusiveCPUs: true, guestVCPUs: 1 }
+    - { vcpus: 2, memoryGb: 4, exclusiveCPUs: true, guestVCPUs: 2 }
     # Default shape: all `tuist-default` + `linux` default-profile
     # (`tuist-linux`) traffic lands here, so it carries the fleet's warm
     # floor. Sized against RAM, not slots: request == limit == the
@@ -2816,16 +2883,21 @@ runnersFleetLinux:
     - vcpus: 2
       memoryGb: 8
       default: true
+      exclusiveCPUs: true
+      guestVCPUs: 2
       autoscaling:
         minWarmPoolFloor: 4
-    - { vcpus: 4, memoryGb: 8 }
-    - { vcpus: 4, memoryGb: 16 }
-    - { vcpus: 8, memoryGb: 16 }
+    - { vcpus: 4, memoryGb: 8, exclusiveCPUs: true, guestVCPUs: 4 }
+    - { vcpus: 4, memoryGb: 16, exclusiveCPUs: true, guestVCPUs: 4 }
+    - { vcpus: 8, memoryGb: 16, exclusiveCPUs: true, guestVCPUs: 8 }
     # Exclusive CPUs again since 2026-11-19, under kata-qemu-32g (5120Mi
     # podFixed), so each idle 32 GiB runner reserves 37 GiB.
     - vcpus: 8
       memoryGb: 32
       exclusiveCPUs: true
+      # One core per vCPU: without it the 8 vCPUs ran on both threads of
+      # 4 cores, which built Redis about 60% slower on the 4 vCPU shape.
+      guestVCPUs: 8
       autoscaling:
         maxLearnedWarmPoolFloor: 2
     # Exclusive CPUs since 2026-11-19, under kata-qemu-32g (5120Mi podFixed),
@@ -2907,16 +2979,32 @@ runnersFleetLinux:
       # Two protected warm runners hold two hosts whole for this shape (see
       # 16vcpu-32gb above); its peak was 6 over the 14 days to 2026-12-01.
       # The learned floor above them yields to sandboxes.
+      #
+      # The learned floor normally holds only an hour after a job, and the
+      # bursts come one to four hours apart: on 2026-12-05 the 20:12 burst,
+      # 180 minutes after the previous job, found 2 warm runners and its last
+      # jobs waited 42 and 135 s. Holding it 4 hours after the last job, and
+      # every day from 08:00 to 13:00 UTC for the day's first burst (08:21 to
+      # 12:24 from 2026-11-30 to 12-05), would have warmed 27 of the 28 bursts
+      # from 2026-11-29 to 12-05.
       autoscaling:
         minWarmPoolFloor: 2
         protectFloorFromSandboxes: true
         maxLearnedWarmPoolFloor: 5
+        learnedSpareHoldMinutes: 240
+        learnedSpareFromHourUTC: 8
+        learnedSpareUntilHourUTC: 13
 
 # In-cluster Valkey backs the auth rate limiter (Hammer.Redis). The
 # chart wires TUIST_REDIS_URL to the embedded Service; without it the
 # rate limiter falls back to the per-pod InMemory bucket.
 redis:
   enabled: true
+  # Valkey TLS and password, one step per deploy: off -> serve -> use ->
+  # only. Back the same way. See "Encrypting internal links" in README.md.
+  embedded:
+    tls:
+      mode: "off"
 
 ampOrbProvider:
   enabled: true

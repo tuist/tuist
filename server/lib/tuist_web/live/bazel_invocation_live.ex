@@ -1112,12 +1112,17 @@ defmodule TuistWeb.BazelInvocationLive do
             <.filter_dropdown
               id={@filter_id}
               label={dgettext("dashboard_projects", "Filter")}
+              all_used_label={dgettext("dashboard_projects", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_cache_filters}
             />
           </div>
           <div :if={Enum.any?(@active_cache_filters)} data-part="active-filters">
             <.active_filter :for={filter <- @active_cache_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_cache_filters}
+              label={dgettext("dashboard_projects", "Clear filters")}
+            />
           </div>
           <.table id={@table_id} rows={@cache_events}>
             <:col
@@ -1223,6 +1228,7 @@ defmodule TuistWeb.BazelInvocationLive do
         id: "outcome",
         field: :outcome,
         display_name: cache_status_column_label(selected_cache_view),
+        searchable: false,
         type: :option,
         options: ["hit", "miss", "write"],
         options_display_names: cache_filter_outcome_labels(selected_cache_view),

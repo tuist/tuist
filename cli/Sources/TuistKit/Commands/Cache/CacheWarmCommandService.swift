@@ -1546,7 +1546,8 @@ import XcodeGraph
                     binaryCacheArchitectures: $0.value.binaryCacheArchitectures
                 )
             ) })
-            let cacheItems = try await cacheStorage.fetch(requestedItems, cacheCategory: .binaries)
+            // Only what to build is decided here, so remote hits are not downloaded.
+            let cacheItems = try await cacheStorage.lookup(requestedItems, cacheCategory: .binaries, preserving: [])
 
             await RunMetadataStorage.current.update(
                 binaryCacheItems: selectedHashesByCacheableTarget.reduce(into: [:]) { result, element in
@@ -1567,7 +1568,7 @@ import XcodeGraph
             )
 
             let localPaths = Dictionary(
-                cacheItems.filter { $0.key.source == .local }.map { ($0.key.hash, $0.value) },
+                cacheItems.compactMap { item, path in item.source == .local ? path.map { (item.hash, $0) } : nil },
                 uniquingKeysWith: { first, _ in first }
             )
             let localHits = Dictionary(

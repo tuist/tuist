@@ -67,6 +67,11 @@ defmodule Tuist.Webhooks.DispatcherTest do
       assert payload["object"]["id"] == test_case.id
       assert payload["object"]["is_flaky"] == true
       assert payload["object"]["state"] == "muted"
+      assert payload["object"]["project_handle"] == project.name
+
+      assert payload["object"]["url"] ==
+               "#{Tuist.Environment.app_url()}/#{payload["object"]["account_handle"]}/#{project.name}/tests/test-cases/#{test_case.id}"
+
       refute Map.has_key?(payload, "account")
       refute Map.has_key?(payload, "endpoint")
     end
@@ -118,6 +123,58 @@ defmodule Tuist.Webhooks.DispatcherTest do
       [job] = Tuist.Repo.all(Oban.Job)
       assert job.args["payload"]["actor_id"] == 42
       assert job.args["payload"]["alert_id"] == alert_id
+    end
+  end
+
+  describe "dispatch_automation_event/4" do
+    defp automation_alert(project) do
+      %Tuist.Automations.Alerts.Alert{
+        id: Ecto.UUID.generate(),
+        project_id: project.id,
+        name: "Flaky test detection",
+        monitor_type: "flaky_run_count"
+      }
+    end
+
+    defp automation_endpoint(account_id, event_types) do
+      {:ok, endpoint, _} =
+        Webhooks.create_endpoint(account_id, %{
+          "name" => "Amp",
+          "url" => "https://example.com/amp",
+          "event_types" => event_types
+        })
+
+      endpoint
+    end
+
+    test "delivers the phase's event only to the targeted endpoint, matching the documented schema" do
+      project = ProjectsFixtures.project_fixture()
+      alert = automation_alert(project)
+      targeted = automation_endpoint(project.account_id, ["automation.triggered", "automation.recovered"])
+      _other = automation_endpoint(project.account_id, ["automation.triggered", "automation.recovered"])
+      test_case = insert_test_case(project, is_flaky: true)
+
+      assert :ok = Dispatcher.dispatch_automation_event(alert, test_case, targeted.id, :recovered)
+
+      [job] = Tuist.Repo.all(Oban.Job)
+      assert job.args["webhook_endpoint_id"] == targeted.id
+      payload = job.args["payload"]
+      assert payload["type"] == "automation.recovered"
+      assert payload["object"]["id"] == test_case.id
+      assert payload["automation"] == %{"id" => alert.id, "name" => alert.name, "monitor_type" => "flaky_run_count"}
+      assert_payload_matches_schema!(payload, "WebhookAutomationRecoveredEvent")
+    end
+
+    test "skips an endpoint of another account or one not subscribed to the phase" do
+      project = ProjectsFixtures.project_fixture()
+      alert = automation_alert(project)
+      foreign = automation_endpoint(ProjectsFixtures.project_fixture().account_id, ["automation.triggered"])
+      recovery_only = automation_endpoint(project.account_id, ["automation.recovered"])
+      test_case = insert_test_case(project)
+
+      assert {:ok, :skipped} = Dispatcher.dispatch_automation_event(alert, test_case, foreign.id, :triggered)
+      assert {:ok, :skipped} = Dispatcher.dispatch_automation_event(alert, test_case, recovery_only.id, :triggered)
+      assert Tuist.Repo.aggregate(Oban.Job, :count) == 0
     end
   end
 

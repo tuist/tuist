@@ -254,6 +254,18 @@ the entire operation, including native callbacks. A callback must not reenter.
 
 ## Bridges
 
+Before submitting a message, edges call the lock-free `compose` function with
+`{"submission": {"content": "…", "id": "…", "attachments": [...]}}` (omit `id`
+for a new thread). It returns `{args, message}` synchronously, adding a UUID
+`request_id` to the unchanged arguments and a user-message receipt. Immediately
+show the receipt in the conversation and clear the submitted draft, then deliver
+`args` in the background through `start_thread`, `send_message`, or
+`send_lounge_message`. Keep the same arguments on failure for explicit Retry;
+acknowledgement replaces the receipt and must not clear a newer draft. This
+receipt is transient UI state, not an additional durable outbox. Apple calls
+`tuist_app_compose`, Android calls `AppCore.compose`, and GPUI calls
+`compose::compose` directly; none waits behind a network operation.
+
 Apple uses `include/tuist_app.h`. `tuist_app_call(request_json, host, context)`
 returns an owned NUL-terminated UTF-8 string, freed once with `tuist_app_free`.
 The host's NUL-terminated response remains **host-owned** and valid until the next

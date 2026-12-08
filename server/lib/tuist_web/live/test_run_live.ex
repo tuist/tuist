@@ -1347,6 +1347,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_case_duration,
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1354,6 +1355,7 @@ defmodule TuistWeb.TestRunLive do
         id: "test_case_status",
         field: :test_case_status,
         display_name: dgettext("dashboard_tests", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure", "skipped"],
         options_display_names: %{
@@ -1368,6 +1370,7 @@ defmodule TuistWeb.TestRunLive do
         id: "test_case_trait",
         field: :test_case_trait,
         display_name: dgettext("dashboard_tests", "Test Case"),
+        searchable: false,
         type: :option,
         options: [:new, :flaky],
         options_display_names: %{
@@ -1401,6 +1404,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_suite_avg_test_case_duration,
         display_name: dgettext("dashboard_tests", "Avg. test case duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1409,6 +1413,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_suite_duration,
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1416,6 +1421,7 @@ defmodule TuistWeb.TestRunLive do
         id: "test_suite_status",
         field: :test_suite_status,
         display_name: dgettext("dashboard_tests", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure", "skipped"],
         options_display_names: %{
@@ -1458,6 +1464,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_module_avg_test_case_duration,
         display_name: dgettext("dashboard_tests", "Avg. test case duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1466,6 +1473,7 @@ defmodule TuistWeb.TestRunLive do
         field: :test_module_duration,
         display_name: dgettext("dashboard_tests", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       },
@@ -1473,6 +1481,7 @@ defmodule TuistWeb.TestRunLive do
         id: "test_module_status",
         field: :test_module_status,
         display_name: dgettext("dashboard_tests", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure"],
         options_display_names: %{
@@ -1525,6 +1534,7 @@ defmodule TuistWeb.TestRunLive do
         id: "binary_cache_hit",
         field: :binary_cache_hit,
         display_name: dgettext("dashboard_builds", "Hit"),
+        searchable: false,
         type: :option,
         options: [:local, :remote, :miss],
         options_display_names: %{
@@ -1544,6 +1554,7 @@ defmodule TuistWeb.TestRunLive do
         id: "selective_testing_hit",
         field: :selective_testing_hit,
         display_name: dgettext("dashboard_tests", "Hit"),
+        searchable: false,
         type: :option,
         options: [:local, :remote, :miss],
         options_display_names: %{

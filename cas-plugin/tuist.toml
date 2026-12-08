@@ -5,6 +5,11 @@ project = "tuist/cas-plugin"
 # (`TUIST_TEST_SELECTIVE_TESTING=0`) and runs every test, so it records the baseline.
 [test_insights.coverage]
 upload = true
+# The plugin is one crate in a monorepo, and nothing outside `cas-plugin/` is compiled into
+# it or its tests, so its coverage and selection cover this directory only: changes to the
+# rest of the repository (another product's `mise.toml` or `Cargo.lock`) select no test
+# instead of running every one.
+paths = ["**"]
 
 [selective_testing]
 strategy = "coverage"

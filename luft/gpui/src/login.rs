@@ -23,6 +23,7 @@ pub struct LogIn {
     accounts: Accounts,
     cancelled: Option<Arc<AtomicBool>>,
     error: Option<SharedString>,
+    github_connection: bool,
     scroll: ScrollHandle,
     primary_focus: FocusHandle,
     cancel_focus: FocusHandle,
@@ -48,6 +49,7 @@ impl LogIn {
             accounts,
             cancelled: None,
             error,
+            github_connection: false,
             scroll: ScrollHandle::new(),
             primary_focus,
             cancel_focus: cx.focus_handle().tab_stop(true),
@@ -55,6 +57,17 @@ impl LogIn {
             _appearance: cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             _theme: cx.observe_global::<crate::theme::ThemeState>(|_, cx| cx.notify()),
         }
+    }
+
+    pub fn github_connection(
+        session: Arc<Session>,
+        accounts: Accounts,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut view = Self::new(session, accounts, None, window, cx);
+        view.github_connection = true;
+        view
     }
 
     fn sign_in(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
@@ -104,6 +117,9 @@ impl LogIn {
                 match result {
                     Ok(session) => cx.emit(LoginEvent::SignedIn(session)),
                     Err(error) if error.is_cancelled() => {}
+                    Err(tuist_session::Error::IdentityChanged) if this.github_connection => {
+                        this.error = Some("GitHub returned a different account, or your active account changed. Your Luft session was not replaced. Use a GitHub account with the same verified email as your Luft account.".into());
+                    }
                     Err(error) => this.error = Some(error.to_string().into()),
                 }
                 cx.notify();
@@ -129,7 +145,7 @@ impl LogIn {
         self.button(
             label,
             img(icon).size(px(18.)).into_any_element(),
-            provider == Provider::Tuist,
+            self.github_connection || provider == Provider::Tuist,
             move |login, window, cx| login.sign_in(provider, window, cx),
             window,
             cx,
@@ -149,6 +165,7 @@ impl LogIn {
         let busy = self.cancelled.is_some();
         div()
             .id(label)
+            .debug_selector(move || label.to_owned())
             .role(gpui::Role::Button)
             .aria_label(label)
             .flex()
@@ -209,6 +226,40 @@ impl Render for LogIn {
         } else {
             (assets::APPLE_LIGHT, assets::GITHUB_LIGHT)
         };
+
+        if self.github_connection {
+            return div()
+                .id("github-connection")
+                .debug_selector(|| "github-connection".to_owned())
+                .size_full()
+                .p_6()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .bg(theme.background)
+                .text_color(theme.text)
+                .text_sm()
+                .line_height(gpui::relative(1.4))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .on_action(cx.listener(|_, _: &crate::keyboard::NextFocus, window, cx| window.focus_next(cx)))
+                .on_action(cx.listener(|_, _: &crate::keyboard::PreviousFocus, window, cx| window.focus_prev(cx)))
+                .on_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        window.remove_window();
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(gpui::text!("Connect GitHub")))
+                .child(gpui::text!("Authorize GitHub in your browser to access repositories from Luft. Use the same verified email as your Luft account; this does not switch accounts."))
+                .child(self.provider_button(Provider::GitHub, "Continue with GitHub", github, window, cx))
+                .when(self.cancelled.is_some(), |column| column.child(crate::accessibility::announcement("github-progress", "Continue in your browser…", false)))
+                .when_some(self.error.clone(), |column, error| column.child(crate::accessibility::announcement("github-error", error, true).text_color(theme.error)))
+                .child(crate::components::Button::new("close-github-connection", "Cancel", crate::components::Variant::Ghost)
+                    .focus(&self.cancel_focus)
+                    .render(Some(&self.scroll), window, cx, |_, window, _| window.remove_window()))
+                .into_any_element();
+        }
 
         div()
             .id("login-scroll")
@@ -423,6 +474,7 @@ impl Render for LogIn {
                         )
                     }),
             )
+            .into_any_element()
     }
 }
 

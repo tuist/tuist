@@ -1,6 +1,7 @@
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistAlert
 import TuistEnvironment
@@ -8,6 +9,7 @@ import TuistGit
 import TuistTesting
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct GitHistoryServiceTests {
     private let gitController = MockGitControlling()
     private let settingsService = MockGetGitHistorySettingsServicing()

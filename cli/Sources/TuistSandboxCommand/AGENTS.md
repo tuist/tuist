@@ -4,7 +4,7 @@
 
 - Keep list, show, analytics, pause, resume, archive and delete aligned with the
   public API and MCP contract in `server/lib/tuist/sandboxes/query.ex` and
-  `schemas.ex`; create and exec use the API only (MCP omits them). Change server
+  `schemas.ex`; create and exec use the API directly (MCP has its own `create_sandbox` and command tools over the same `Query` and `Commands`). Change server
   schemas and regenerate OpenAPI; never edit generated files.
 - The server enforces roles (members and `account:sandboxes:write` tokens reach
   every sandbox, but only administrators run commands in or upload to one that
@@ -35,11 +35,28 @@
   and list treat it as optional.
 - Show the dashboard `status` and fall back to `state` for servers that do not
   send it. `status` and `bucket` are open strings: never switch on them exhaustively.
+- `tuist simulator` (`SimulatorCommand`, `SandboxCommandService+Simulators`) drives
+  cloud simulators by their ID through `SimulatorsService`
+  (`/sandboxes/simulators`, mirroring `server/lib/tuist/sandboxes/simulators.ex`
+  and its MCP tools); the server picks the Mac, device set and device, so the
+  CLI never sends them. Its errors are `SandboxesServiceError`s. Apps reach a
+  simulator only from the caller's side: `install --preview` or a local .app
+  (packed as a gzipped tar like `cp`) or .zip, uploaded through
+  `.../simulators/:id/uploads`, never a path on the Mac.
+  The simulator ID is an optional first positional (`SimulatorID`) that falls
+  back to `TUIST_SIMULATOR_ID`. A command's other positional (`install`'s app,
+  `open-url`, `type`, `key`, `button`) is optional too and settled in
+  `validate()` with `other = try simulator.resolve(other)`: a lone value that
+  is not a UUID is that argument. So keep those arguments `String?` and parse
+  them in `validate()`; a typed one would never receive a lone value.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
   its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`
   goes through `PrebuildsService` and mirrors the MCP prebuild
-  tools. `create --repository` implies macOS like `--xcode`;
+  tools. `create --repository` implies macOS like `--xcode` and `--os`
+  (`os_version`, the macOS release next to the Xcode, which `prebuilds
+  create` takes too; without either, the server uses the pair the
+  repository's `[sandbox.macos]` pins);
   `tuist_mac_start` passes the worktree's github.com `origin` and drops the flag
   for CLIs that predate it.
 - `exec`, `sync`, `cp` and `screenshot` go through the commands API (`SandboxRemote`):
@@ -91,13 +108,22 @@
   with `.../ports/:port/connect?connection=<id>`. The sandbox never picks a
   destination. A dropped listen is reopened, up to five failures in a row.
   Each forwarded connection (both directions) asks for a resumable session
-  (`?session=new`). When the 101 names one (`x-tuist-port-session`, read after
-  a ping confirms the WebSocket opened), frames carry the host's records
+  (`?session=new`). When the 101 names one (`x-tuist-port-session`), frames
+  carry the host's records
   (`SandboxForwardRecord`, specified in tart-kubelet's `sessions.go`) and a
   dropped WebSocket, such as on a server deploy, is replaced with
   `?session=<id>` for up to 55 s; `SandboxForwardSession` keeps the local bytes
   the sandbox has not acknowledged so nothing is lost or repeated. Without the
   header (an older server or host) the frames carry raw bytes as before.
+  Every forward WebSocket goes through `SandboxWebSocket`: `URLSessionWebSocketTask`
+  on macOS, and on Linux a SwiftNIO client (TCP, environment-proxy CONNECT with
+  basic auth and `NO_PROXY`, NIOSSL with `TUIST_CA_CERTIFICATE` and the key
+  deny, then the HTTP/1.1 upgrade). FoundationNetworking's WebSocket spun a core
+  per open socket and failed sends past 64 KiB buffered (2026-12-03: 1-2 MB/s);
+  the NIO client carried 20-28 MB/s at under 35% of a core on staging. Do not add
+  `.socketOption(.tcp_nodelay)` to its bootstrap: that sets `SOL_SOCKET` option 1,
+  which is `SO_DEBUG`, and fails every connect with `EACCES` for unprivileged
+  processes. `ClientBootstrap` already sets `.tcpOption(.tcp_nodelay)`.
 - `sync` (`SandboxSync`) mirrors the worktree's non-ignored files one way, file
   by file, like Amp's Mac satellites, to `$HOME/work/<name>` by default, where
   `<name>` comes from the `origin` remote's URL (else the directory's): a

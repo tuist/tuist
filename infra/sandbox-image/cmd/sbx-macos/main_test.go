@@ -62,7 +62,108 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}
+	// A listen op in its own process, as the host runs it.
+	if dir := os.Getenv("SBX_TEST_LISTEN_DIR"); dir != "" {
+		reverseDir = func() string { return dir }
+		listenHeartbeat = 50 * time.Millisecond
+		port, _ := strconv.Atoi(os.Getenv("SBX_TEST_LISTEN_PORT"))
+		if listenReverse(port, os.Stdin, os.Stdout) != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
+}
+
+// The host ending a forward kills its `tart exec`, which ends the listen op's
+// process; the connections it handed out must outlive it.
+func TestReverseForwardKeepsClaimedConnectionsAfterTheListenProcessDies(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	previous := reverseDir
+	reverseDir = func() string { return dir }
+	defer func() { reverseDir = previous }()
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+
+	listen := exec.Command(os.Args[0])
+	listen.Env = append(os.Environ(), "SBX_TEST_LISTEN_DIR="+dir, "SBX_TEST_LISTEN_PORT="+strconv.Itoa(port))
+	stdin, err := listen.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdin.Close()
+	stdout, err := listen.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = listen.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer listen.Process.Kill()
+	lines := bufio.NewReader(stdout)
+	next := func() response {
+		t.Helper()
+		for {
+			line, err := lines.ReadBytes('\n')
+			var r response
+			if err != nil || json.Unmarshal(line, &r) != nil {
+				t.Fatalf("line %q, %v", line, err)
+			}
+			if r.Type != "alive" {
+				return r
+			}
+		}
+	}
+	if r := next(); r.Type != "listening" {
+		t.Fatalf("first line %+v", r)
+	}
+	app, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	accepted := next()
+	clientIn, clientStdin := io.Pipe()
+	clientOut, clientStdout := io.Pipe()
+	took := make(chan error, 1)
+	go func() { took <- take(port, accepted.ID, clientIn, clientStdout); clientStdout.Close() }()
+	fromGuest := bufio.NewReader(clientOut)
+	if line, err := fromGuest.ReadBytes('\n'); err != nil || !bytes.Contains(line, []byte(`"connected"`)) {
+		t.Fatalf("take line %q, %v", line, err)
+	}
+
+	if err = listen.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = listen.Wait()
+
+	if _, err = clientStdin.Write([]byte("after the drop")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len("after the drop"))
+	_ = app.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err = io.ReadFull(app, got); err != nil || string(got) != "after the drop" {
+		t.Fatalf("app got %q, %v", got, err)
+	}
+	if _, err = app.Write([]byte("reply")); err != nil {
+		t.Fatal(err)
+	}
+	app.(*net.TCPConn).CloseWrite()
+	clientStdin.Close()
+	if reply, _ := io.ReadAll(fromGuest); string(reply) != "reply" {
+		t.Fatalf("client got %q, take: %v", reply, <-took)
+	}
+	if err = <-took; err != nil {
+		t.Fatal(err)
+	}
 }
 func TestStartReusesOnlyARunningWorkerWithTheSameID(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
@@ -89,6 +190,50 @@ func TestStartReusesOnlyARunningWorkerWithTheSameID(t *testing.T) {
 	}
 	if s, _ := status(); s.PID == 1 || !s.Running {
 		t.Fatalf("next turn did not start a worker: %+v", s)
+	}
+}
+
+// A bridge that dies mid-exec leaves its marker; busy must not report it
+// forever, while a live bridge's marker and a fresh legacy one still count.
+func TestBusyIgnoresMarkersOfDeadBridges(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	if err := os.MkdirAll(root(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, content string, age time.Duration) string {
+		path := root() + "/" + name
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	dead := exec.Command("/usr/bin/true")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	stale := write("exec-dead", strconv.Itoa(dead.Process.Pid), 0)
+	legacyOld := write("exec-legacy-old", "", 2*time.Hour)
+	if busy, err := busy(); err != nil || busy {
+		t.Fatalf("dead bridge's markers kept the sandbox busy: busy=%v err=%v", busy, err)
+	}
+	for _, path := range []string{stale, legacyOld} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("stale marker %s not removed", path)
+		}
+	}
+
+	legacy := write("exec-legacy", "", time.Minute)
+	if busy, _ := busy(); !busy {
+		t.Fatal("a fresh marker from an older bridge must count")
+	}
+	os.Remove(legacy)
+	write("exec-live", strconv.Itoa(os.Getpid()), 0)
+	if busy, _ := busy(); !busy {
+		t.Fatal("a live bridge's marker must count")
 	}
 }
 func TestRejectsMalformedEnvironmentBeforeSpawn(t *testing.T) {
@@ -298,5 +443,117 @@ func TestReverseForwardFreesThePortWhenTheHostIsGoneWithoutClosingStdin(t *testi
 	l.Close()
 	if _, err = os.Stat(reverseSocket(port)); !os.IsNotExist(err) {
 		t.Fatalf("socket left behind: %v", err)
+	}
+}
+
+// A listen ends whenever the client's WebSocket drops, as on a server deploy,
+// while the connections it handed out resume on their own: those must outlive
+// it, and the port must still be free for the client's next listen.
+func TestReverseForwardKeepsClaimedConnectionsAfterTheListenEnds(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	previous := reverseDir
+	reverseDir = func() string { return dir }
+	defer func() { reverseDir = previous }()
+
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+
+	hostIn, hostStdin := io.Pipe()
+	hostStdout, hostOut := io.Pipe()
+	listened := make(chan error, 1)
+	go func() { listened <- listenReverse(port, hostIn, hostOut); hostOut.Close() }()
+	lines := bufio.NewReader(hostStdout)
+	// The next line other than a heartbeat.
+	readLine := func() response {
+		t.Helper()
+		for {
+			line, err := lines.ReadBytes('\n')
+			var r response
+			if err != nil || json.Unmarshal(line, &r) != nil {
+				t.Fatalf("line %q, %v", line, err)
+			}
+			if r.Type != "alive" {
+				return r
+			}
+		}
+	}
+	if r := readLine(); r.Type != "listening" {
+		t.Fatalf("first line %+v", r)
+	}
+	app, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	accepted := readLine()
+	if accepted.Type != "accepted" || accepted.ID == "" {
+		t.Fatalf("accept line %+v", accepted)
+	}
+	// The host keeps reading until it ends the forward.
+	go func() { _, _ = io.Copy(io.Discard, lines) }()
+
+	clientIn, clientStdin := io.Pipe()
+	clientOut, clientStdout := io.Pipe()
+	took := make(chan error, 1)
+	go func() { took <- take(port, accepted.ID, clientIn, clientStdout); clientStdout.Close() }()
+	fromGuest := bufio.NewReader(clientOut)
+	if line, err := fromGuest.ReadBytes('\n'); err != nil || !bytes.Contains(line, []byte(`"connected"`)) {
+		t.Fatalf("take line %q, %v", line, err)
+	}
+
+	// The client's WebSocket for the listen drops.
+	hostStdin.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err == nil {
+			l.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("port not freed: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err = os.Stat(reverseSocket(port)); !os.IsNotExist(err) {
+		t.Fatalf("socket left behind: %v", err)
+	}
+	select {
+	case err = <-listened:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("listen op still running after the host ended it")
+	}
+
+	// The claimed connection still carries bytes both ways.
+	if _, err = clientStdin.Write([]byte("after the drop")); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len("after the drop"))
+	_ = app.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err = io.ReadFull(app, got); err != nil || string(got) != "after the drop" {
+		t.Fatalf("app got %q, %v", got, err)
+	}
+	if _, err = app.Write([]byte("reply")); err != nil {
+		t.Fatal(err)
+	}
+	app.(*net.TCPConn).CloseWrite()
+	clientStdin.Close()
+	reply, _ := io.ReadAll(fromGuest)
+	if string(reply) != "reply" {
+		t.Fatalf("client got %q", reply)
+	}
+	if err = <-took; err != nil {
+		t.Fatal(err)
 	}
 }

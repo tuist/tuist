@@ -643,6 +643,43 @@ a rule in this document before:
   useless without `kustomization`. Query the bare metric: the error names every
   aggregated label.
 
+### Workload Cluster pinned against Flux
+
+**Not yet provisioned, for the same reason as the rule above:** it reads
+`kube_customresource_kustomization_spec_suspend`, so create it only once that
+series is confirmed in management's Pulse with its `kustomization`,
+`pinned_by` and `pinned_at` labels intact.
+
+`mise run k8s:cluster-variable` (`infra/k8s/clusters/README.md`, "Changing a
+variable without a deploy") reverts a workload Cluster's variable without a
+deploy by suspending its `cluster-<env>` Kustomization. While it is suspended,
+Flux applies nothing from main to that Cluster, pool resizes included, and
+nothing else says so. The tool stamps the Kustomization with who pinned it and
+when (`tuist.dev/pinned-by`, `tuist.dev/pinned-at`), and kube-state-metrics
+copies both onto the series as labels (`values-management.yaml`).
+
+```promql
+(
+  min_over_time(kube_customresource_kustomization_spec_suspend{cluster="tuist-management", kustomization=~"cluster-.*"}[24h])
+  * kube_customresource_kustomization_spec_suspend{cluster="tuist-management", kustomization=~"cluster-.*"} offset 24h
+) == 1
+```
+
+- Pending period: none (the query already waits 24 hours)
+- Summary: `Workload Cluster {{ $labels.kustomization }} has been pinned against Flux for over 24 hours (pinned by {{ $labels.pinned_by }} at {{ $labels.pinned_at }})`
+- Description: `Flux applies nothing from main to this Cluster until it is resumed. Run mise run k8s:cluster-variable <env> --status for the reason and changes, bring main to the pinned values, then --resume.`
+
+The `offset 24h` factor is what makes it wait a full day: a pin from the tool
+starts a new series (its labels change), and `min_over_time` alone would count
+that series' first hour as a day. A suspend made by hand has no stamps; its
+series flips from 0 to 1 and fires the same way, with empty labels. Resuming,
+even briefly, restarts the 24 hours. Only `cluster-*` Kustomizations count:
+suspending another one to fix git stays silent. promtool (3.16.0) checked: a
+stamped pin and a hand suspend fire at 24 hours and not at 23, a suspend
+resumed at 21 hours never fires, a non-workload Kustomization never fires, and
+a re-pin after a one-hour resume fires 24 hours after the re-pin. Check that
+Pulse plans `offset` before creating it.
+
 ### Cluster API admission webhook failing (fleet-wide write freeze)
 
 The management cluster serves the CAPI/CAPH admission webhooks with a
@@ -2136,21 +2173,13 @@ rebuilt replica that never came back). The pooled median stays.
   sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
   > 1e6
 )
-and on (cluster, kura_instance) (
-  (
-    sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="ok"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
-    or on (cluster, kura_instance) (0 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+")))
-  )
-  / sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
-  < 0.01
+unless on (cluster, kura_instance) (
+  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="ok"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
+  >= 0.01 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
 )
-and on (cluster, kura_instance) (
-  (
-    sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_writes_total_total{cluster="tuist-production", result="ok"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
-    or on (cluster, kura_instance) (0 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result="not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+")))
-  )
-  / sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
-  < 0.01
+unless on (cluster, kura_instance) (
+  sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_writes_total_total{cluster="tuist-production", result="ok"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
+  >= 0.01 * sum by (cluster, kura_instance) (label_replace(increase(kura_artifact_reads_total_total{cluster="tuist-production", result=~"ok|not_found"}[24h]), "kura_instance", "$1", "pod", "kura-(.*)-[0-9]+"))
 )
 ```
 
@@ -2160,8 +2189,11 @@ and on (cluster, kura_instance) (
 - Severity: warning
 - Production Pulse only (`cg3i1jh2k1v5sb`). Folder `Alerts`, group `Cache`. No
   contact point on the rule: the policy tree sends it to `#notifications`, and
-  it never pages. **No Data: Normal**, **Error: Normal**: a failed
-  evaluation of an informational rule should not notify.
+  it never pages. **No Data: Normal**, **Error: Keep last state**: a failed
+  evaluation of an informational rule should not notify, but Error: Normal
+  restarted the 6h pending period on every brief Pulse failure (a datanode
+  out of scan memory or OOM-killed), so from 2026-12-04 the rule never
+  reached Firing while the loop it watches kept running.
 - Summary: `Kura instance {{ $labels.kura_instance }} answered {{ $values.A.Value | humanize }} reads with not_found in 24h and almost none from writes`
 - **Live** as
   [`Kura - instance probe loop`](https://tuist.grafana.net/alerting/grafana/kura-probe-loop/view)
@@ -2186,6 +2218,12 @@ cache.
 lookups land on one replica while its writes can land on the other, and a
 loop can also split across replicas. Grouping by the pod name without its
 ordinal sees both.
+
+**Written with `unless`, not ratios.** "Under 1% of reads" is "not
+`ok >= 0.01 * total`", so each gate removes the instances that clear it. An
+instance without an `ok` or write series has nothing to remove it, which
+keeps the no-hits case without the `or 0 * not_found` fallback the ratio form
+needed, and the query scans five 24h selectors instead of seven.
 
 **The write ratio tolerates the looping client's own CI.** That client's CI
 kept publishing while the loop ran, up to 28 writes per 10,000 reads on
@@ -5815,8 +5853,9 @@ sum by (cluster, region, pod, kind) (
 - Production only, with the region join inlined from `kura_node_geo_info` (see
   [Pulse storage with Grafana Cloud](pulse-grafana.md) for why the `kura:*`
   recordings are inlined). Folder `Alerts`, group `Cache`; **No Data: Normal**,
-  **Error: Normal** (it had Keep last state until the filter fix, which the
-  Atlas Grafana tool cannot set).
+  **Error: Normal** (it had Keep last state until the filter fix, which
+  Atlas's rule tool cannot set; the provisioning API route in
+  [pulse-grafana.md](pulse-grafana.md#error-states) can).
 - Summary: `Kura pod {{ $labels.pod }} in {{ $labels.region }} shed
   {{ $values.A.Value | printf "%.0f" }} writes at the {{ $labels.kind }} limit
   in the last hour ({{ $labels.cluster }})`

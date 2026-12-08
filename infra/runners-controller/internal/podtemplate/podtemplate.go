@@ -74,6 +74,14 @@ const (
 	// reservation would eat its own result.
 	ReservationTaintKey = "tuist.dev/reserved-for"
 
+	// FloorTaintKey is the taint the controller puts on a host it keeps
+	// whole for a pool's protected warm floor (protectFloorFromSandboxes).
+	// Like the reservation it is NoSchedule and its value is the pool,
+	// which alone tolerates it, so other pools' runners stop packing onto
+	// the host while its jobs finish. Unlike a reservation it does not
+	// reclaim sandboxes and has no timeout: it lifts once the floor seats.
+	FloorTaintKey = "tuist.dev/floor-for"
+
 	// KVMNodeLabel marks a Kata host the CAPI provider has proven can run
 	// nested guests: the KVM-enabled guest kernel is installed, the Kata
 	// configuration accepts it per Pod, and host KVM runs with nesting on.
@@ -98,6 +106,14 @@ const (
 	// container's OCI spec; the Kata agent then creates the node inside
 	// the guest, where it resolves to the guest kernel's own KVM device.
 	KVMResourceName corev1.ResourceName = "devices.tuist.dev/kvm"
+
+	// MacosVMResource is the extended resource a macOS host advertises one of
+	// per VM slot it can run (two). A darwin runner Pod requests one, and so
+	// does the sandbox service's reservation, so the scheduler never binds a
+	// runner into a seat a sandbox holds.
+	//
+	// CONTRACT: tart-kubelet (`nodeagent.MacosVMResource`) advertises it.
+	MacosVMResource corev1.ResourceName = "tuist.dev/macos-vm"
 
 	// KVMContainersAnnotation names, comma-separated, the containers
 	// kvm-nri-plugin gives /dev/kvm to (internal/kvmnri). Exclusive-CPU
@@ -219,6 +235,9 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	// the dispatch token, so the sidecars need their own image here.
 	if injectAgent && (pool.Spec.OS != "linux" || sidecarImage == "") {
 		return nil, fmt.Errorf("refusing to build runner Pod with agentImage: pool %q needs os linux and the controller's sidecar image", pool.Name)
+	}
+	if pool.Spec.ImagePool && !injectAgent {
+		return nil, fmt.Errorf("refusing to build runner Pod for image pool %q without agentImage", pool.Name)
 	}
 	if sidecarImage == "" {
 		sidecarImage = pool.Spec.Image
@@ -1186,6 +1205,12 @@ func schedulingFor(pool *tuistv1.RunnerPool) (map[string]string, []corev1.Tolera
 				Effect:   corev1.TaintEffectNoSchedule,
 			},
 			reservationToleration(pool),
+			{
+				Key:      FloorTaintKey,
+				Operator: corev1.TolerationOpEqual,
+				Value:    ReservationValue(pool.Name),
+				Effect:   corev1.TaintEffectNoSchedule,
+			},
 		}
 	default:
 		selector := map[string]string{
@@ -1254,4 +1279,54 @@ func KataKernelParams(pool *tuistv1.RunnerPool) string {
 func CacheVolumeRevision(pool *tuistv1.RunnerPool) string {
 	h := sha256.Sum256([]byte("local-images-bind-v3\n" + pool.Spec.CacheVolumeRoot + "\n" + pool.Spec.CacheVolumeURL))
 	return hex.EncodeToString(h[:])
+}
+
+// DispatchCAMountPath is where WithDispatchTLS mounts the internal API's CA.
+const DispatchCAMountPath = "/var/run/secrets/tuist-server-internal-ca"
+
+// DispatchTLSAnnotation records the TLS URL WithDispatchTLS gave a Pod's
+// sidecars, so the controller rolls idle Pods built with another one.
+const DispatchTLSAnnotation = "tuist.dev/dispatch-tls-url"
+
+// WithDispatchTLS moves a Linux runner Pod's token-holding sidecars (poller,
+// metrics, shell) to the internal API's TLS URL and mounts the CA ConfigMap
+// that verifies it. The sidecars read TUIST_RUNNER_DISPATCH_TLS_URL ahead of
+// TUIST_RUNNER_DISPATCH_URL, which keeps the plaintext URL: it still names
+// the report URL handed to the job, whose image cannot trust the CA, and a
+// sidecar image that predates the variable keeps using it. A no-op on Pods
+// without those sidecars, or when either argument is empty.
+func WithDispatchTLS(pod *corev1.Pod, tlsURL, caConfigMap string) {
+	if tlsURL == "" || caConfigMap == "" {
+		return
+	}
+	const volume = "tuist-server-internal-ca"
+	mounted := false
+	for i := range pod.Spec.InitContainers {
+		c := &pod.Spec.InitContainers[i]
+		if c.Name != "poller" && c.Name != "metrics" && c.Name != "shell" {
+			continue
+		}
+		mounted = true
+		c.Env = append(c.Env,
+			corev1.EnvVar{Name: "TUIST_RUNNER_DISPATCH_TLS_URL", Value: tlsURL},
+			// curl in the poller and metrics sampler passes it as --cacert.
+			corev1.EnvVar{Name: "TUIST_RUNNER_DISPATCH_CA_FILE", Value: DispatchCAMountPath + "/ca.crt"},
+		)
+		if c.Name == "shell" {
+			// Go's system pool in the shell agent, beside the image's
+			// SSL_CERT_FILE bundle. Not for curl, which would take an
+			// unhashed SSL_CERT_DIR as its only CA path.
+			c.Env = append(c.Env, corev1.EnvVar{Name: "SSL_CERT_DIR", Value: DispatchCAMountPath})
+		}
+		c.VolumeMounts = append(c.VolumeMounts, corev1.VolumeMount{Name: volume, MountPath: DispatchCAMountPath, ReadOnly: true})
+	}
+	if mounted {
+		if pod.Annotations == nil {
+			pod.Annotations = map[string]string{}
+		}
+		pod.Annotations[DispatchTLSAnnotation] = tlsURL
+		pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{Name: volume, VolumeSource: corev1.VolumeSource{
+			ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: caConfigMap}},
+		}})
+	}
 }

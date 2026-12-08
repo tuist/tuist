@@ -25,8 +25,9 @@
 # cluster-admin. The other workflows are scoped to their namespaces below
 # and, for production-only releases, in ci-deployers-production.yaml.
 #
-# Applied by a person per environment, substituting __NAMESPACE__ with the
-# server namespace (tuist-staging, tuist-canary, tuist):
+# Applied on main by .github/workflows/ci-deployers-apply.yml once a reviewer
+# approves each environment, substituting __NAMESPACE__ with the server
+# namespace (tuist-staging, tuist-canary, tuist). By hand, as break-glass:
 #
 #   sed 's/__NAMESPACE__/tuist-staging/g' infra/k8s/mgmt/ci-deployers.yaml \
 #     | kubectl apply -f -
@@ -65,6 +66,8 @@ subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:remote-execution-deployment.yml"}
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:openobserve-instance-deployment.yml"}
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:cnpg-restore-drill.yml"}
+  # Applies this file; creating RBAC needs bind/escalate, so cluster-admin.
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:ci-deployers-apply.yml"}
 ---
 # What the namespace-scoped app charts render (Slack, Noora, Typesense, MDM,
 # tuist-ops, Luft, Pulse) and what Helm needs to install them. Bound per
@@ -187,6 +190,33 @@ roleRef:
   name: tuist-ci-namespace-deployer
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pulse-deployment.yml"}
+---
+# Symptoms' chart reads the Pulse CA, a public certificate, from
+# cert-manager's CertificateRequests in `observability` (`pulse.tls`, see
+# infra/helm/symptoms/README.md). Read only, and only that kind: the
+# namespace also holds k8s-monitoring's Secrets. Bound ahead of the
+# workflow's move to its OIDC identity; until then it binds nothing in use.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-pulse-ca-reader
+  namespace: observability
+rules:
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificaterequests"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-symptoms-pulse-ca
+  namespace: observability
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tuist-ci-pulse-ca-reader
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:symptoms-deployment.yml"}
 ---
 # Pulse's capacity check reads the general pool's nodes and every pod's
 # requests (.github/scripts/openobserve-capacity.mjs); its preflight checks
@@ -539,7 +569,8 @@ spec:
   validationActions: ["Deny"]
 ---
 # Runner image releases read the fleet and announce upcoming images in a
-# ConfigMap next to the RunnerPools.
+# ConfigMap next to the RunnerPools, which live in tuist-runners on every
+# cluster (runnersFleet.namespace), not the server's namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -563,12 +594,13 @@ roleRef:
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-release.yml"}
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:linux-runner-image-release.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-base-announce.yml"}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: tuist-ci-runner-image-announcer
-  namespace: __NAMESPACE__
+  namespace: tuist-runners
 rules:
   # Server-side apply creates the ConfigMap the first time; create cannot be
   # limited by name.
@@ -579,18 +611,52 @@ rules:
     resources: ["configmaps"]
     resourceNames: ["tuist-upcoming-runner-images"]
     verbs: ["get", "patch", "update"]
+  # The staging gate (runner-image-staging-gate.sh) lists the announcement
+  # and golden-budget ConfigMaps by label. tuist-runners holds only the runner
+  # catalog's ConfigMaps and no Secrets.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: tuist-ci-runner-image-announcer
-  namespace: __NAMESPACE__
+  namespace: tuist-runners
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: tuist-ci-runner-image-announcer
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-release.yml"}
+---
+# Base publication can start host prewarming before runner overlays exist. It
+# cannot edit release readiness, pools, Pods, or Secrets.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-runner-base-announcer
+  namespace: tuist-runners
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["tuist-upcoming-runner-bases"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-runner-base-announcer
+  namespace: tuist-runners
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tuist-ci-runner-base-announcer
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-base-announce.yml"}
 ---
 # Linux image staging (.github/scripts/linux-runner-image-prepare.sh) runs
 # pre-pull DaemonSets in their own namespace, watches their pods, and deletes

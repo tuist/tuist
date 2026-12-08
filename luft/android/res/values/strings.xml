@@ -71,6 +71,8 @@
     <string name="start_failed">"The conversation could not be started. Make sure threads are enabled and a ChatGPT subscription is connected in Profile."</string>
     <string name="threads_sign_in_required">"Your session is from an earlier version of Luft. Sign in again to use threads."</string>
     <string name="sign_in_again">"Sign in again"</string>
+    <string name="connect_github">"Connect GitHub"</string>
+    <string name="connect_github_message">"Threads clone repositories as your GitHub account. Use the email verified on your Luft account."</string>
     <string name="no_threads">"No conversations yet. Start one to ask a question, explore an idea, or solve a problem with Tuist."</string>
     <string name="thread_queued">"Queued"</string>
     <string name="thread_running">"Running"</string>
@@ -205,6 +207,8 @@
     <string name="home">Home</string>
     <string name="home_briefing">Your briefing</string>
     <string name="home_open_thread">Open thread</string>
+    <string name="home_review_decision">Review decision</string>
+    <string name="home_unblock">Unblock</string>
     <string name="home_also_needs_you">Also needs you</string>
     <string name="home_loading">Loading your briefing…</string>
     <string name="home_refreshing">Updating your briefing…</string>
@@ -221,4 +225,7 @@
     <string name="home_carry_forward">Carried forward</string>
     <string name="jump_to_latest">Jump to latest</string>
     <string name="jump_to_latest_new">Jump to latest, new activity</string>
+    <string name="sending_message">Sending…</string>
+    <string name="message_not_sent">Message not sent.</string>
+    <string name="retry_send">Retry sending message</string>
 </resources>

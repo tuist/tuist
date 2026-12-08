@@ -16,7 +16,8 @@ identity token (see kube-impersonator/orb_ssh.go).
     infra/k8s/orb-host-ssh cert <machine> <<<"$certificate"
         Store the certificate.
     infra/k8s/orb-host-ssh ssh <env> <machine> [command ...]
-        Log in as tuist-diag, or run one command.
+        Log in as the certificate's user, or run one command: tuist-diag, or
+        tuist-ops-diag for an `operator` certificate (principal ops@<machine>).
 
 `proxy <env> <machine>` is the ProxyCommand ssh runs; never run it by hand.
 The private key never leaves the orb and is never printed.
@@ -34,7 +35,8 @@ GATEWAYS = {
     "canary": "kube-orb-canary.tuist.dev",
     "production": "kube-orb-prod.tuist.dev",
 }
-HOST_USER = "tuist-diag"
+# The host user each principal prefix logs in as (tuist-ops' tiers).
+HOST_USERS = {"diag@": "tuist-diag", "ops@": "tuist-ops-diag"}
 
 
 def state_dir():
@@ -85,6 +87,15 @@ def cmd_cert(machine):
     subprocess.run(["ssh-keygen", "-L", "-f", cert_path(machine)], check=True)
 
 
+def host_user(machine):
+    out = subprocess.run(["ssh-keygen", "-L", "-f", cert_path(machine)], check=True, capture_output=True, text=True).stdout
+    principals = out.split("Principals:", 1)[1].split("Critical Options:", 1)[0].split()
+    for prefix, user in HOST_USERS.items():
+        if principals == [prefix + machine]:
+            return user
+    sys.exit(f"orb-host-ssh: the certificate for {machine} names {principals}, not one principal for it")
+
+
 def cmd_ssh(env, machine, command):
     gateway(env)
     check_machine(machine)
@@ -103,7 +114,7 @@ def cmd_ssh(env, machine, command):
         "-o", "StrictHostKeyChecking=accept-new",
         "-o", f"UserKnownHostsFile={os.path.join(state_dir(), 'known_hosts')}",
         "-o", "ServerAliveInterval=30",
-        f"{HOST_USER}@{machine}",
+        f"{host_user(machine)}@{machine}",
     ] + command
     os.execvp("ssh", args)
 

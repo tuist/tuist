@@ -46,6 +46,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   alias Tuist.IngestRepo
   alias Tuist.Projects.Project
   alias Tuist.Repo
+  alias Tuist.TestImpactAnalysis.Checkout
+  alias Tuist.TestImpactAnalysis.Runs
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.Coverage
@@ -88,11 +90,14 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
 
   @doc """
   Records the evidence of a commit's runs: maps with `test_run_id`,
-  `git_commit_sha`, `scheme`, `platform`, `ran_at`, filtered by the caller to
-  clean, instrumented, processed runs whose evidence is whole.
+  `git_commit_sha`, `scheme`, `platform`, `ran_at` and, for a dirty run,
+  `checkout_key` (`Checkout.key/3`), filtered by the caller to
+  instrumented, processed runs whose evidence is whole
+  (`Tuist.TestImpactAnalysis.Fold`): versions are keyed by the blobs the run
+  executed, its working tree's when the checkout had uncommitted changes.
   """
   def record(%Project{} = project, runs) do
-    for run <- runs, Map.get(run, :git_dirty) != true, do: record_run(project, run)
+    for run <- runs, do: record_run(project, run)
 
     :ok
   end
@@ -106,7 +111,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       run_ids: [run.test_run_id],
       run_id: run.test_run_id,
       scope: scope(run.scheme, run.platform),
-      commit_sha: run.git_commit_sha,
+      commit_sha: Map.get(run, :checkout_key) || run.git_commit_sha,
       recorded_at: DateTime.to_naive(ran_at),
       epoch: epoch,
       sets_expire_at:
@@ -481,7 +486,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     ),
     cases AS (
       SELECT assumeNotNull(test_case_id) AS test_case_id, any(module_name) AS m, any(suite_name) AS s, any(name) AS n,
-        max(status = 'success') AS passed, max(status = 'failure') AS failed, max(is_flaky) AS flaky
+        max(status = 'success') AS passed, max(status = 'failure') AS failed, max(is_flaky) AS flaky,
+        max(coverage_evidence = 'own') AS own
       FROM test_case_runs
       WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)} AND test_case_id IS NOT NULL
         AND #{suite_part_sql("concat(module_name, '\\x1F', suite_name)")}
@@ -508,6 +514,10 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       INNER JOIN test_own AS o ON o.test_key = concat(c.m, '\\x1F', c.s, '\\x1F', c.n)
       LEFT JOIN suite_setup AS su ON su.suite_key = concat(c.m, '\\x1F', c.s)
       LEFT JOIN suite_test_files AS tf ON tf.suite_key = concat(c.m, '\\x1F', c.s)
+      -- Only tests ingestion recorded with evidence of their own: a report
+      -- whose evidence insert failed can leave part of its rows behind, and
+      -- a test whose files they split would be keyed by some of them.
+      WHERE c.own
     ),
     report_maps AS (
       SELECT CAST((groupArray(path), groupArray(blob)), 'Map(String, String)') AS blobs,
@@ -572,6 +582,14 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   recorded it.
   """
   def verdicts(project, request, baseline) do
+    # The request's own diff, never the copy it stored, which a replica
+    # behind the write would read as no change at all.
+    {paths_sql, paths_params} = Storage.strings_param("diff_paths", Enum.map(request.diff, & &1.path))
+    {statuses_sql, statuses_params} = Storage.strings_param("diff_statuses", Enum.map(request.diff, & &1.status))
+    {blobs_sql, blobs_params} = Storage.strings_param("diff_blobs", Enum.map(request.diff, &(Map.get(&1, :blob) || "")))
+    diff_sql = "arrayZip(#{paths_sql}, #{statuses_sql}, #{blobs_sql})"
+    diff_params = paths_params |> Map.merge(statuses_params) |> Map.merge(blobs_params)
+
     read = fn ids, refused ->
       {ids_sql, ids_params} = Storage.array_param("ids", "Array(UUID)", if(ids == :all, do: [], else: ids))
 
@@ -581,12 +599,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
           WITH #{blobs_sql("base", "base_run_ids")},
           diff AS (
             SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
-            FROM (
-              SELECT changed_files FROM test_impact_diffs
-              WHERE project_id = {project_id:Int64} AND commit_sha = {commit_sha:String} AND baseline_sha = {baseline_sha:String}
-              LIMIT 1
-            )
-            ARRAY JOIN changed_files AS f
+            FROM (SELECT arrayJoin(#{diff_sql}) AS f)
           ),
           candidates AS (
             SELECT test_case_id, fileset_id, state_digest FROM test_evidence_versions FINAL
@@ -623,16 +636,17 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
               AND (test_case_id, fileset_id, state_digest) IN (SELECT test_case_id, fileset_id, state_digest FROM matched)
             GROUP BY test_case_id, commit_sha
           )
-          ORDER BY commit_sha = {baseline_sha:String} DESC, at DESC
+          ORDER BY splitByChar('~', commit_sha)[1] = {baseline_sha:String} DESC, at DESC
           LIMIT {commits:UInt32} BY test_case_id
           """,
-          Map.merge(ids_params, %{
+          ids_params
+          |> Map.merge(diff_params)
+          |> Map.merge(%{
             project_id: project.id,
             scope: scope(baseline.scheme, baseline.platform),
             modules: request.requested_modules,
             versions: @versions_per_test,
             commits: @commits_per_test,
-            commit_sha: request.commit_sha,
             baseline_sha: baseline.commit_sha,
             base_run_ids: baseline.test_run_ids,
             all: ids == :all,
@@ -646,9 +660,19 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       )
     end
 
-    check = fn shas ->
+    # A confirmation sits at a checkout key (`Checkout.key/3`): it counts
+    # when its uncommitted tracked files are the baseline's and its commit's
+    # tracked files are too.
+    digest = Map.get(request, :baseline_tracked_digest, "")
+
+    check = fn keys ->
+      split = Map.new(keys, &{&1, Checkout.split(&1)})
+      shas = for {_key, {sha, ^digest}} <- split, uniq: true, do: sha
       valid = valid_commits(project, request, baseline, shas)
-      Map.new(shas, &{&1, if(MapSet.member?(valid, &1), do: :ok, else: :tracked_file_changed)})
+
+      Map.new(split, fn {key, {sha, key_digest}} ->
+        {key, if(key_digest == digest and MapSet.member?(valid, sha), do: :ok, else: :tracked_file_changed)}
+      end)
     end
 
     {confirmations, _refused} = confirmed(read, check, :all, @validated_commits)
@@ -847,7 +871,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   @doc """
   The blobs of `paths` in the checkout an impact run decided (`commit_sha`,
   `baseline_sha`, `baseline_run_ids`): its baseline runs' blobs with its
-  stored diff applied, as the decision compared them. A path neither holds,
+  stored diff applied (`Runs.diff_sha/1`, a dirty checkout's own), as the
+  decision compared them. A path neither holds,
   or one the diff deletes, is left out.
   """
   def checkout_blobs(_project_id, _run, []), do: %{}
@@ -878,7 +903,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     |> Storage.query!(
       Map.merge(paths_params, %{
         project_id: project_id,
-        commit_sha: run.commit_sha,
+        commit_sha: Runs.diff_sha(run),
         baseline_sha: run.baseline_sha,
         base_run_ids: run.baseline_run_ids
       }),
@@ -893,7 +918,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   # The commits whose tracked files are the baseline's. The request's own
   # check already found the checkout's tracked files equal to the baseline's.
   defp valid_commits(project, request, baseline, shas) do
-    matcher = TrackedFiles.matcher(project, Map.get(request, :tracked_files, []))
+    matcher = TrackedFiles.matcher(project, Map.get(request, :tracked_files, []), Map.get(request, :paths, []))
 
     shas
     |> Task.async_stream(

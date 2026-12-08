@@ -15,8 +15,8 @@ name: macOS + Xcode Image
 #
 # `macos_version` picks the guest: 26 (Tahoe, the default) builds on
 # `ghcr.io/cirruslabs/macos-tahoe-base` and publishes
-# `macos-tahoe-xcode`; 27 (Golden Gate) builds on
-# `ghcr.io/cirruslabs/macos-golden-gate-base` and publishes
+# `macos-tahoe-xcode`; 27 (Golden Gate) builds on our own
+# `ghcr.io/tuist/macos-golden-gate-base` (macos-golden-gate-base.yml) and publishes
 # `macos-golden-gate-xcode`, the base of `<xcode>-macos-27` runner
 # profiles (`.github/scripts/runner-image-base.sh`).
 #
@@ -73,7 +73,7 @@ on:
         options: ["26", "27"]
         default: "26"
       base_image:
-        description: "Base Tart image to layer Xcode onto. Empty uses the Cirrus Labs base of macos_version."
+        description: "Base Tart image to layer Xcode onto. Empty uses the base of macos_version: Cirrus Labs' Tahoe base, or our Golden Gate base."
         required: false
         default: ""
       bundle_tag:
@@ -81,7 +81,7 @@ on:
         required: false
         default: ""
       bundle_first:
-        description: "With bundle_tag and an empty base_image: start the bundle from the Cirrus base of macos_version with xcode_version as its first Xcode."
+        description: "With bundle_tag and an empty base_image: start the bundle from the macOS base of macos_version with xcode_version as its first Xcode."
         required: false
         type: boolean
         default: false
@@ -184,15 +184,17 @@ jobs:
             # never grow it again (-69519). Size this layer at the
             # runner image's final disk_size_gb so that layer has
             # nothing left to claim.
-            27) name=macos-golden-gate-xcode; base=ghcr.io/cirruslabs/macos-golden-gate-base:latest; disk_size_gb=200 ;;
+            27) name=macos-golden-gate-xcode; base=ghcr.io/tuist/macos-golden-gate-base:latest; disk_size_gb=200 ;;
             *) echo "::error::macos_version must be 26 or 27, not ${MACOS_VERSION}"; exit 1 ;;
           esac
-          # A Golden Gate bundle's runner image is 260 GB (runner-image-release.yml),
-          # so the bundle is sized at 260 GB from its first Xcode on: a
+          # A Golden Gate bundle's runner image is 270 GB (runner-image-release.yml),
+          # so the bundle is sized at 270 GB from its first Xcode on: a
           # single-Xcode Golden Gate image cannot grow into one. 260, not
           # 240: warming its simulators took 24 GiB of the job's budget
-          # (117 to 93 GiB, runner-image-release 46896218146).
-          if [ "$MACOS_VERSION" = 27 ] && [ -n "$BUNDLE_TAG" ]; then disk_size_gb=260; fi
+          # (117 to 93 GiB, runner-image-release 46896218146). 270, not 260:
+          # a third Xcode (27.1) left a job 98 GiB (runner-image-release
+          # 47329881326).
+          if [ "$MACOS_VERSION" = 27 ] && [ -n "$BUNDLE_TAG" ]; then disk_size_gb=270; fi
           {
             echo "name=${name}"
             echo "repository=ghcr.io/tuist/${name}"
@@ -339,7 +341,7 @@ jobs:
               echo "::error::bundle_tag must look like bundle-27, not ${BUNDLE_TAG}"; exit 1
             fi
             # A bundle grows an image that already holds Xcode. Only its first
-            # Xcode starts from the bare Cirrus base, and only when base_image
+            # Xcode starts from the bare macOS base, and only when base_image
             # was left empty on purpose (BUNDLE_FIRST), so that link installs
             # the developer tools and certificates like a single-Xcode image.
             case "$BASE_IMAGE" in
@@ -443,6 +445,14 @@ jobs:
           for tag in $BASE_TAGS; do
             .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner "$tag"
           done
+
+  announce-base:
+    name: Prewarm published bases on runner hosts
+    needs: tag-base
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/runner-image-base-announce.yml
 
   roll-runner-images:
     name: Roll runner images onto the new base

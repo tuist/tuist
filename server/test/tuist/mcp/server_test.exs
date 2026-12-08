@@ -112,6 +112,7 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_generation" in tool_names
       assert "list_cache_runs" in tool_names
       assert "get_cache_run" in tool_names
+      assert "get_run" in tool_names
       assert "list_automation_alerts" in tool_names
       assert "get_automation_alert" in tool_names
       assert "list_automation_alert_revisions" in tool_names
@@ -120,13 +121,14 @@ defmodule Tuist.MCP.ServerTest do
       assert "list_test_case_run_attachments" in tool_names
       assert "list_projects" in tool_names
       assert "get_project" in tool_names
+      assert "update_project" in tool_names
       assert "connect_project_repository" in tool_names
       assert "disconnect_project_repository" in tool_names
       assert "list_project_tokens" in tool_names
       assert "list_previews" in tool_names
       assert "get_preview" in tool_names
       assert "get_latest_preview" in tool_names
-      assert server.version == "1.94.0"
+      assert server.version == "1.101.0"
 
       assert server.instructions =~
                "This server uses OAuth 2.0 with dynamic client registration; the client completes the standard browser authorization flow."

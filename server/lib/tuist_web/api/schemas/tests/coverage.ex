@@ -30,6 +30,12 @@ defmodule TuistWeb.API.Schemas.Tests.Coverage do
         description:
           "The platform the tests ran on, from the destination the client resolved, such as `ios` or `macos`. Coverage-based test selection only picks a baseline whose runs tested the same platform. Absent where the build system has none."
       },
+      paths: %Schema{
+        type: :array,
+        items: %Schema{type: :string},
+        description:
+          "The project's coverage paths: repository-relative globs (`*`, `**`, `?`, `[...]`) of the files its coverage and coverage-based test selection act on. A pattern starting with `!` excludes, and excludes win; with no include, everything not excluded is in scope. Files outside them are not stored, neither in the coverage nor in the per-test evidence. Absent or empty means the whole repository."
+      },
       partial: %Schema{
         type: :boolean,
         description:

@@ -2,7 +2,8 @@ defmodule LuftServer.Home.Generator do
   @moduledoc "Read-only attention synthesis on the requesting person's own subscription."
   alias LuftServer.AISubscriptions.Inference
 
-  def generate(_session, _scope, [], _authorized), do: {:ok, %{items: [], expiries: []}}
+  def generate(_session, _scope, [], _authorized),
+    do: {:ok, %{items: [], expiries: [], opener: nil}}
 
   def generate(session, scope, context, authorized) do
     now = DateTime.utc_now(:second)
@@ -23,10 +24,10 @@ defmodule LuftServer.Home.Generator do
 
     with {:ok, %{"choices" => [%{"message" => %{"content" => text}} | _]}} <-
            Inference.personal_completion(session.user_sub, params, authorized),
-         {:ok, %{"items" => items}} when is_list(items) and length(items) <= 8 <-
+         {:ok, %{"items" => items} = briefing} when is_list(items) and length(items) <= 8 <-
            Jason.decode(text),
          {:ok, result} <- decode(items, context, now) do
-      {:ok, result}
+      {:ok, Map.put(result, :opener, opener(briefing["opener"], result.items))}
     else
       _ -> {:error, :generation_unavailable}
     end
@@ -39,8 +40,10 @@ defmodule LuftServer.Home.Generator do
     Select only concrete asks, decisions, blockers this user can help with, or consequential updates.
     A mention is not necessarily a request. Omit thanks, resolved asks and routine activity.
     Excerpts are partial and may be truncated: do not assert that an ask is still unresolved or that no decision exists unless the supplied evidence establishes it. Express uncertainty when appropriate. Do not imply exhaustive coverage.
-    Return only JSON: {"items":[{"thread_id":"supplied UUID","title":"short concrete heading","summary":"why this matters to this person, grounded in the excerpts","priority":"needs_you or worth_knowing","valid_until":null}]}.
-    At most eight items, at most one per thread; needs_you first. An empty items array is valid.
+    Return only JSON: {"opener":null,"items":[{"thread_id":"supplied UUID","title":"short concrete heading","summary":"why this matters to this person, grounded in the excerpts","priority":"needs_you or worth_knowing","lead_kind":null,"valid_until":null}]}.
+    At most eight items, at most one per thread; put the most useful needs_you item first. An empty items array is valid.
+    Default opener to null. Write one only when it connects selected items to explain what matters first, or names a concrete tradeoff the lead title leaves out. Skip it if it only restates a title, summarizes a lone update, or lists unrelated items. Use one plain-text sentence of at most 140 characters, in the language of the summaries. Preserve the exact action or dependency from the excerpts.
+    On the first needs_you item, use lead_kind "decision" if the person is being asked to make or approve a decision, or "blocker" if work explicitly waits on a step they can take. Use null for other requests and all other items. Do not invent urgency.
     valid_until is an ISO8601 timestamp only when evidence supplies a hard expiry; otherwise null. Do not invent dates or infer the user's timezone. Omit advice already expired at now. Do not copy secrets into summaries.
     """
   end
@@ -65,6 +68,13 @@ defmodule LuftServer.Home.Generator do
           "reason" => source.reason
         }
 
+        kind = item["lead_kind"]
+
+        value =
+          if priority == "needs_you" and kind in ["decision", "blocker"],
+            do: Map.put(value, "lead_kind", kind),
+            else: value
+
         {:cont,
          {:ok,
           %{
@@ -80,6 +90,16 @@ defmodule LuftServer.Home.Generator do
       error -> error
     end
   end
+
+  defp opener(value, [_ | _]) when is_binary(value) do
+    value = String.trim(value)
+
+    if length(String.codepoints(value)) in 1..140 and
+         not Regex.match?(~r/[\p{Cc}\p{Zl}\p{Zp}]/u, value),
+       do: value
+  end
+
+  defp opener(_, _), do: nil
 
   defp expiry(nil, _now), do: {:ok, nil}
 

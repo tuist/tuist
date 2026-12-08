@@ -9,8 +9,10 @@ import TuistProcess
 import TuistServer
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistBazelCommand
 
+@Suite(.coverageAttribution)
 struct BazelTestCommandServiceTests {
     @Test func parses_wrapper_options_and_preserves_bazel_arguments() throws {
         let command = try BazelTestCommand.parse([

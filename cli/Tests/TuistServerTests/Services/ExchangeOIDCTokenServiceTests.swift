@@ -5,8 +5,10 @@ import Testing
 import TuistEnvironment
 import TuistEnvironmentTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct ExchangeOIDCTokenServiceTests {
     @Test(.withMockedEnvironment(), arguments: [nil, "", " \n ", "my-tuist-account", " my-tuist-account \n"])
     func forwards_optional_account_without_changing_identity_token(accountHandle: String?) async throws {

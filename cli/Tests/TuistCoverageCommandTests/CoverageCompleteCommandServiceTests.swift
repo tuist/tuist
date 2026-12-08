@@ -11,8 +11,10 @@ import TuistNooraTesting
 import TuistServer
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistCoverageCommand
 
+@Suite(.coverageAttribution)
 struct CoverageCompleteCommandServiceTests {
     private let completeCommitCoverageService = MockCompleteCommitCoverageServicing()
     private let serverEnvironmentService = MockServerEnvironmentServicing()

@@ -42,6 +42,13 @@ pulse:
   podLabels:
     app.kubernetes.io/instance: pulse
   port: 4000
+  # TLS to Pulse, off by default. When on, the evaluator uses https only if
+  # the chart finds the Pulse CA: it reads it with `lookup` from the
+  # cert-manager CertificateRequests in `namespace` and publishes it as
+  # ConfigMap `<fullname>-pulse-ca`. With no CA (`helm template`, CI, a Pulse
+  # that does not serve TLS yet) it stays on http and no ConfigMap renders.
+  # See README.md, "Pulse TLS".
+  tls: false
 
 # The Tuist server, for GET /api/internal/symptoms/state. The evaluator
 # authenticates with a projected ServiceAccount token for `stateToken.audience`,
@@ -103,7 +110,11 @@ postgresql:
   # Two instances so a node drain can evict the primary (see the comment on
   # postgresql.instances in ../tuist-ops/values.yaml).
   instances: 2
-  storageSize: 20Gi
+  # Sized for retention: Symptoms keeps 35 days of stream windows, root
+  # scores and version counts (Symptoms.Calibrate.retention/1). Staging writes
+  # about 0.45 GB a day, about 16 GB at 35 days, which leaves 20Gi too little
+  # room for WAL and index builds. Production overrides this.
+  storageSize: 40Gi
   storageClass: ""
   database: symptoms
   owner: symptoms

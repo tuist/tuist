@@ -1,7 +1,9 @@
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistInspectCommand
 
+@Suite(.coverageAttribution)
 struct ImportSourceCodeScannerConjunctionTests {
     private let subject = ImportSourceCodeScanner()
 

@@ -65,6 +65,27 @@ Add `--json` for machine-readable output. See the <.localized_link href="/cli/sa
 
 Tools that can't log in interactively, such as an agent plugin that builds in a macOS sandbox, can authenticate with an <.localized_link href="/guides/server/authentication#account-tokens">account token</.localized_link> with the `account:sandboxes:write` scope instead. It can do what a member of the account can: create sandboxes, run commands in them, and pause, resume, archive and delete them. Integration settings, and running commands in sandboxes that serve an integration, stay with account administrators.
 
+### Open an HTTP application in your browser {#https-ports}
+
+On servers with HTTPS sandbox URLs configured, expose an HTTP port in a macOS sandbox:
+
+```bash
+tuist sandbox expose <sandbox-id> 3200
+```
+
+The command prints a stable HTTPS URL and exits. Open it in your browser and sign in to Tuist. Each viewer needs permission to run commands in that sandbox; copying the URL does not grant access. HTTP streaming and WebSockets work through the same URL. Linux sandboxes are not supported yet.
+
+Start the application separately and keep it running. Exposing a port does not start it, resume a paused sandbox, or extend its lifetime. For example, start your installed `serve-sim` in the foreground with `tuist sandbox exec`, using `--wait` if you want the CLI to return while the command stays running. Keep serve-sim's own remote-access authentication enabled: versions that use `--auth-token` require the matching `#token=…` fragment on the HTTPS URL. Tuist preserves that fragment through sign-in and passes the application's authentication headers and cookies through; it does not replace serve-sim's authentication. Do not put application secrets in the URL query string.
+
+```bash
+tuist sandbox ports <sandbox-id>
+tuist sandbox unexpose <sandbox-id> 3200
+```
+
+Revoking a URL leaves the application running, refuses new requests, and closes existing streams within 45 seconds. Exposing that port again produces a different URL. URLs survive pause/resume, but only running, unexpired sandboxes are reachable. Browser authorization lasts at most an hour; reload to sign in again. Logging out of the Tuist session used to open the URL, losing sandbox access, or changes to your organization's SSO/MFA requirements invalidate its authorization too. Streams must reconnect after gateway restarts; this is separate from resumable CLI TCP forwarding.
+
+Use `--json` for structured results. The API provides `PUT` and `DELETE /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}` and `GET .../ports`. MCP provides `expose_sandbox_port`, `list_sandbox_ports`, and `unexpose_sandbox_port`. These URLs do not replace Amp's portals and cannot be embedded in an iframe. Cross-origin API requests and service workers are not supported.
+
 ### Tuist inside the sandbox {#tuist-in-sandbox}
 
 macOS sandboxes come with the Tuist CLI. When your project pins Tuist through mise (`mise.toml` or `.tool-versions`), `tuist` runs that version instead, installed the first time a command needs it. Every command you start with `tuist sandbox exec` has mise's shims (`$HOME/.local/share/mise/shims`) first on `PATH` and the image's Tuist last, so `tuist` and your other mise tools run in your commands and in Xcode build phases, such as a scheme's post-actions. Each Mac also carries a guide for coding agents at `/opt/tuist/agent-guide.md`, generated from its image: its Xcode and simulators, where the repository is, and what a ready snapshot holds. Claude Code, Codex and Amp running on the Mac find it from their instruction files.
@@ -108,6 +129,8 @@ Ask me before anything that needs my login or approval, such as tuist auth login
 
 The agent creates one Mac per task, with the [Xcode](#xcode) the project pins: `create_sandbox` lists the Xcodes it can pick and tells the agent to read the project's pin, such as `.xcode-version`. Before each command, it runs `tuist sandbox sync`. It copies the files Git doesn't ignore, committed or not, and afterwards only the ones that changed. The Mac already has [Tuist](#tuist-in-sandbox), the project's pinned version when it pins one, signed in to your account's cache, and the agent reads the Mac's guide once. The agent then runs commands such as `xcodebuild` with `tuist sandbox exec`, launches the app in the Simulator and shows it to you with the MCP server's `get_sandbox_screenshot` or `tuist sandbox screenshot`, copies results such as a built app back with `tuist sandbox cp`, and deletes the Mac when the task is done. A Mac stays running for 10 minutes after its last command, so the next one starts at once; `tuist sandbox pause` gives it back sooner. A Mac left behind then pauses, is archived when its two-hour lifetime ends, and is deleted after 14 days; the agent extends the lifetime before a long build.
 
+An agent with only the MCP server, and no Tuist CLI, can still run commands on the Mac with `start_sandbox_command` and follow them with `read_sandbox_command`. It builds only what the Mac already holds, since MCP tools cannot reach the agent's local files: the repository's default branch when your account prepares Macs for that repository and the Mac was created with `repository`, and nothing otherwise, so the agent clones what it needs.
+
 ## Ready Macs for a repository {#ready-macs}
 
 A Mac created for a repository can boot ready to build: the default branch cloned to `~/work/<name>`, your prebuild script run there, and its build products in place. Any agent that asks for a Mac with the repository gets one, whether it uses the MCP server's `create_sandbox` with `repository`, the <.localized_link href="/guides/features/sandboxes/amp#remote-mac">Tuist Mac plugin</.localized_link> for Amp, or `tuist sandbox create --repository owner/name`.
@@ -122,6 +145,7 @@ A Mac created for a repository can boot ready to build: the default branch clone
    ```
 
    Both paths are relative to the repository root and must be executable. Either can be left out.
+3. Optionally, pin the [Xcode and macOS](#repository-toolchain) the repository's Macs boot.
 
 **`prebuild`** prepares the Macs. Tuist runs it on an idle builder Mac in the clone of the default branch, with `TUIST_SANDBOX_SNAPSHOT=1` set, signed in to your account's <.localized_link href="/guides/features/cache">cache</.localized_link>, for at most an hour, then saves the Mac's disks. Install tools and dependencies, generate the project and build it here:
 
@@ -174,15 +198,44 @@ jobs:
 
 | Where | How |
 | --- | --- |
-| CLI | `tuist sandbox prebuilds create owner/name` (`--xcode 27.2`, `--wait`) |
-| API | `POST /api/accounts/<account>/sandboxes/prebuilds` with `{"repository": "owner/name", "platform": "darwin"}`, and optionally `"xcode_version"` |
+| CLI | `tuist sandbox prebuilds create owner/name` (`--xcode 27.2`, `--os macos-26`, `--wait`) |
+| API | `POST /api/accounts/<account>/sandboxes/prebuilds` with `{"repository": "owner/name", "platform": "darwin"}`, and optionally `"xcode_version"` and `"os_version"` |
 | MCP | `create_prebuild` |
 
-An explicit prebuild runs even when the latest one is new or one failed in the last hour. It answers `409` with the code `prebuild_in_progress` while a prebuild for the same script and image runs. Follow prebuilds, with the script's output, under **Sandboxes → Prebuilds**, `tuist sandbox prebuilds list` and `show <id>`, or `GET /api/accounts/<account>/sandboxes/prebuilds/<id>`.
+Without an Xcode or a macOS, a prebuild is of the pair the repository [pins](#repository-toolchain), or of the default Xcode when it pins none. An explicit prebuild runs even when the latest one is new or one failed in the last hour. It answers `409` with the code `prebuild_in_progress` while a prebuild for the same script and image runs. Follow prebuilds, with the script's output, under **Sandboxes → Prebuilds**, `tuist sandbox prebuilds list` and `show <id>`, or `GET /api/accounts/<account>/sandboxes/prebuilds/<id>`.
 
 ### Prebuild on a schedule {#prebuild-schedule}
 
-To let Tuist keep the prebuild fresh instead, open the settings of a project connected to the repository and pick a **Sandbox prebuilds** schedule: every 6 hours, daily or weekly. While Macs are being created for the repository, Tuist then runs a new prebuild once the latest one is that old and the default branch has moved since. The schedule is off by default, because every prebuild is billed; when several of the account's projects are connected to the repository, the most frequent schedule applies. **Sandboxes → Prebuilds** shows each repository's schedule and links to the project that sets it.
+To let Tuist keep the prebuild fresh instead, open the settings of a project connected to the repository and pick a **Sandbox prebuilds** schedule: every 6 hours, daily or weekly. While Macs are being used for the repository, Tuist then runs a new prebuild once the latest one is that old and the default branch has moved since. The prebuild of the Xcode and macOS the repository [pins](#repository-toolchain) stays fresh while the account uses any Mac; prebuilds of other Xcodes refresh only while Macs use that repository and image. The schedule is off by default, because every prebuild is billed; when several of the account's projects are connected to the repository, the most frequent schedule applies. **Sandboxes → Prebuilds** shows each repository's schedule and links to the project that sets it.
+
+Users and agents with project update permission can also change the schedule through:
+
+| Interface | Daily schedule |
+| --- | --- |
+| CLI | `tuist project update account/project --sandbox-prebuild-interval-hours 24` |
+| API | `PUT /api/projects/account/project` with `{"sandbox_prebuild_interval_hours": 24}` |
+| MCP | `update_project` with `account_handle`, `project_handle`, and `sandbox_prebuild_interval_hours: 24` |
+
+Use `6` for every six hours, `24` for daily, `168` for weekly, or `0` to disable scheduled rebuilds. Omitting the field leaves the schedule unchanged. The schedule applies to the connected repository's Linux and macOS prebuilds. Read it with the API's project response or MCP's `get_project`; a disabled schedule is returned as `null`. Scheduled prebuilds incur ordinary sandbox usage charges.
+
+Automatic macOS prebuilds pause after 24 hours without a Mac being created or active in the account, and become eligible again when Mac usage resumes. Linux sandbox usage does not keep macOS schedules active. Prebuild workers and remote execution do not count as sandbox usage, so prebuilds cannot keep their own schedule running. Linux prebuilds are demand-triggered as sandboxes are used, not by a background schedule. Explicit prebuild requests, including CI jobs, still run regardless of inactivity; disable those CI jobs separately to stop their charges.
+
+### Pin the Xcode and macOS {#repository-toolchain}
+
+Each Xcode and macOS a repository's Macs boot has its own prebuild. To make one pair the repository's, add it to the same table:
+
+```toml
+[sandbox.macos]
+prebuild = "scripts/sandbox-prebuild"
+xcode = "27.2"
+os = "macos-26"
+```
+
+`xcode` is an exact [Xcode](#xcode) version and `os` a [macOS release](#macos-version), the values `xcode_version` and `os_version` take. Either can be left out: without `xcode` the Macs boot the default Xcode, and without `os` the macOS that Xcode's image runs.
+
+- **A Mac created for the repository without an Xcode or a macOS boots the pinned pair**, and so does a prebuild started without one, such as `tuist sandbox prebuilds create owner/name`.
+- **A Mac that names its own Xcode or macOS gets that one.** It boots from that pair's prebuild when one exists, and otherwise runs the prebuild script itself before its first command.
+- **A pair Tuist doesn't offer is refused**, rather than booting another toolchain: creating a Mac or a prebuild for the repository then fails with the pairs you can choose until the pin changes.
 
 A repository's `[sandbox.macos]` setup replaces a Claude Code environment's <.localized_link href="/guides/features/sandboxes/claude#remote-mac-snapshots">macOS setup script</.localized_link> for that repository. Prebuilds use ordinary macOS sandbox minutes.
 
@@ -245,10 +298,24 @@ Choose one with `xcode_version` (`--xcode` in the CLI), using the exact version,
 | Amp orbs | The orb type `macos-xcode-26-1-1` (see <.localized_link href="/guides/features/sandboxes/amp#xcode">Amp</.localized_link>) |
 | Claude Code and Claude Managed Agents | `xcode_version` on the environment, or per Managed Agents session (see <.localized_link href="/guides/features/sandboxes/claude#xcode">Claude</.localized_link>) |
 
-- **Without a version**, a Mac gets the default.
+- **Without a version**, a Mac gets the default, or the Xcode its repository [pins](#repository-toolchain) when it's created for one.
 - **A version Tuist doesn't offer is refused**, and the error lists the versions you can choose, so you know what is available right now.
-- **Tuist doesn't read your repository's `.xcode-version`.** You, or the agent that asks for the Mac, choose the version. The MCP tool and the Tuist Mac plugin tell agents to match the version the project pins.
+- **Tuist doesn't read your repository's `.xcode-version`.** You, or the agent that asks for the Mac, choose the version, or the repository pins it in its [`tuist.toml`](#repository-toolchain). The MCP tool and the Tuist Mac plugin tell agents to match the version the project pins.
 - **A sandbox keeps its Xcode for life.** To build with another Xcode, create a new sandbox. `xcodebuild -version` shows which Xcode a Mac runs.
+
+### Choose a macOS version {#macos-version}
+
+An Xcode can be offered on more than one macOS release, so the Xcode alone doesn't decide which macOS a Mac runs. Choose the release with `os_version` (`--os` in the CLI), named as runner profiles name it, such as `macos-26` for macOS 26 Tahoe or `macos-27` for macOS 27 Golden Gate:
+
+| Where | How |
+| --- | --- |
+| CLI | `tuist sandbox create --xcode 27.2 --os macos-26` |
+| API and MCP `create_sandbox` | `"xcode_version": "27.2", "os_version": "macos-26"` |
+| A repository's Macs and prebuilds | `os` in its [`tuist.toml`](#repository-toolchain) |
+
+- **Without a release**, a Mac runs the macOS its Xcode's image is on.
+- **A pair Tuist doesn't offer is refused**, and the error lists each release with the Xcodes it runs. On tuist.dev, macOS sandboxes currently run `macos-26`.
+- **A sandbox keeps its macOS for life.** `sw_vers` shows which one a Mac runs.
 
 ## Pricing {#pricing}
 
@@ -261,6 +328,28 @@ Sandboxes share your account's free monthly <.localized_link href="/guides/featu
 
 Each account can create up to 10 sandboxes a minute. [Reach out](mailto:contact@tuist.dev) when you need higher limits.
 
+## Limit sandboxes per member {#member-limit}
+
+Your organization's sandbox limits cap all of its members together. To keep one member from using all of it, an organization admin can also cap how many sandboxes each member runs at once:
+
+- **Dashboard**: Settings → Sandboxes. Turn on **Limit running sandboxes per member**, enter the number and save.
+- **CLI**: `tuist sandbox settings update --member-limit on --running-per-member 2`. `tuist sandbox settings` shows the current settings.
+- **API and MCP**: `PATCH /api/accounts/{account_handle}/sandboxes/settings` with `member_limit_enabled` and `running_sandboxes_per_member`, or the `update_sandbox_settings` tool.
+
+The limit counts Linux sandboxes and Macs together. Paused and archived sandboxes don't count, so a member at the limit can pause or delete one to start another. A sandbox counts against the member who created it, through the dashboard, the CLI, the API or MCP, an agent session Tuist started for them, or, from its first resume, an Amp Orb whose verified email matches their account. Sandboxes created with an account token, and Claude Code sessions, can't be tied to a member, so only the organization's limits apply to them. A member at the limit gets a `member_limit` error. Turning the limit off keeps the number for next time.
+
+The limit caps how many sandboxes each member runs at once. It doesn't cap what they spend in a month, which your organization pays as one account.
+
+## Limit sandbox access to their creator {#creator-only}
+
+By default any member of the organization can run commands in any of its sandboxes. An organization admin can limit that to each sandbox's creator:
+
+- **Dashboard**: Settings → Sandboxes. Turn on **Limit sandbox access to their creator**.
+- **CLI**: `tuist sandbox settings update --creator-only on`.
+- **API and MCP**: `PATCH /api/accounts/{account_handle}/sandboxes/settings` with `creator_only_access`, or the `update_sandbox_settings` tool.
+
+While it's on, only whoever created a sandbox can run commands in it, read and write its files, forward or expose its ports, open a terminal in it and use its simulators, through the CLI, the API and MCP alike. That includes admins: members and admins can still list, see, pause, resume, archive and delete every sandbox, but can't reach inside one someone else created. A sandbox created with an account token can be reached only with that same token. Sandboxes created before the token was recorded, and ones an Amp orb or a Claude Code session created with its own credentials, name no creator, so nobody can reach inside them while the setting is on. Sandboxes that serve an integration keep their own rule: only admins reach inside them. A refused request gets a `forbidden` error.
+
 ## Measure setup time and total cost {#measure-value}
 
 Start with one repository and its normal build or test command. Compare the same commit, toolchain, machine shape and command before and after one change, such as enabling a compatible shared cache or preparing a [ready Mac](#ready-macs). Record these cases separately:
@@ -272,11 +361,11 @@ Start with one repository and its normal build or test command. Compare the same
 
 Repeat each case and report the sample count, median and slowest observed time, including failures and capacity refusals in the record. Keep the snapshot state and cache state explicit: retained build products, restored snapshot outputs and remote-cache downloads are different forms of reuse. A fast repeat build does not establish fast first use.
 
-Compare total charges for the same workload, including running sandbox usage, snapshot builds, cache traffic and any remaining CI charges. Use the [billing terms](#pricing) and your account's Usage page; Linux CPU guarantees are also billing floors. Paused sandboxes do not incur running compute charges, but this alone does not establish a lower total bill. Keep build-system-specific prerequisites from the <.localized_link href="/guides/features/cache">cache guide</.localized_link>; a Linux or macOS VM does not imply feature parity across toolchains.
+Compare total charges for the same workload, including running sandbox usage, prebuilds, cache traffic and any remaining CI charges. Use the [billing terms](#pricing) and your account's Usage page; Linux CPU guarantees are also billing floors. Paused sandboxes do not incur running compute charges, but this alone does not establish a lower total bill. Keep build-system-specific prerequisites from the <.localized_link href="/guides/features/cache">cache guide</.localized_link>; a Linux or macOS VM does not imply feature parity across toolchains.
 
 ## Security {#security}
 
 - Each sandbox is its own virtual machine. Sandboxes don't share a file system, memory or processes with each other or with CI jobs.
-- Sandboxes belong to an account, and any of its members can use and manage them. Sandboxes that serve an integration, such as an Amp orb or a Claude Code session, hold that session's work and credentials: members can see, pause, resume, archive and delete them, but only administrators can run commands in them or upload files to them. Only administrators connect integrations. Sessions from an integration only reach the sandboxes of the account the integration is connected to.
+- Sandboxes belong to an account, and any of its members can use and manage them, unless an admin [limits access to their creator](#creator-only). Sandboxes that serve an integration, such as an Amp orb or a Claude Code session, hold that session's work and credentials: members can see, pause, resume, archive and delete them, but only administrators can run commands in them or upload files to them. Only administrators connect integrations. Sessions from an integration only reach the sandboxes of the account the integration is connected to.
 - Credentials you give Tuist to connect an integration, such as an Amp provider token or a Claude environment key, are stored encrypted and never shown again.
 - A sandbox can reach the internet. Treat what an agent can access from it the way you would treat a CI job.

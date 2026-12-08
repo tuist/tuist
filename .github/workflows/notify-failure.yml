@@ -23,6 +23,7 @@ on:
       - Mgmt Cluster Apply
       - Noora
       - Noora Storybook Deployment
+      - OpenSSH Noble Backport
       - Processor
       - Processor Deploy
       - Runners Acceptance

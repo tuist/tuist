@@ -51,6 +51,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
       files_count: 3,
       truncated: false
     )
+
+    CoverageFixtures.write_file_changes(CoverageFixtures.repository_id(account), sha)
   end
 
   defp run(project, account, sha, math_blob, add_status \\ "success", opts \\ []) do
@@ -137,6 +139,87 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
 
   test "selects a test whose files match no version", %{project: project} do
     assert selected(project, "c3", "z") == ["testAdd()"]
+  end
+
+  # A run from a dirty checkout records evidence under its working tree's
+  # blobs, so a later checkout with the same uncommitted content (or that
+  # content committed) skips what it passed.
+  # A run at c2 whose checkout had `math_blob` for Sources/Math.swift; a
+  # current client sends its whole uncommitted list (`uncommitted_files`), an
+  # older one only the changed files.
+  defp dirty_run(project, account, math_blob, opts \\ []) do
+    math = %{path: "Sources/Math.swift", status: "M", blob: math_blob}
+
+    request =
+      if Keyword.get(opts, :older_client, false),
+        do: %{},
+        else: %{uncommitted_files: [Map.put(math, :head_blob, "b")]}
+
+    {:ok, %{run: impact_run}} =
+      Runs.create(
+        project,
+        Map.merge(
+          %{
+            build_system: "xcode",
+            head_sha: "c2",
+            baseline_sha: "c2",
+            git_branch: "feature",
+            dirty: true,
+            modules: [%{name: "AppTests", skipped: false}],
+            changed_files: [Map.merge(math, %{affected_modules: ["AppTests"], dirty: true})],
+            xcode: %{scheme: "App"}
+          },
+          request
+        )
+      )
+
+    CoverageFixtures.run_with_coverage(
+      project,
+      account,
+      [
+        CoverageFixtures.file("Sources/Math.swift", [1], git_blob_id: math_blob),
+        CoverageFixtures.file("Sources/Sub.swift", [1])
+      ],
+      %{
+        git_commit_sha: "c2",
+        git_dirty: true,
+        test_impact_run_id: impact_run.id,
+        test_modules: [
+          %{
+            name: "AppTests",
+            status: "success",
+            duration: 1,
+            test_cases: [%{name: "testAdd()", test_suite_name: "MathTests", status: "success", duration: 50}]
+          }
+        ],
+        coverage_evidence: %{
+          paths: @sources,
+          scopes: [
+            %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[1, 1]]}
+          ]
+        }
+      }
+    )
+  end
+
+  test "skips a test a dirty checkout's run passed over the same working-tree blobs", %{
+    project: project,
+    account: account
+  } do
+    dirty_run(project, account, "w")
+
+    assert selected(project, "c3", "w") == []
+    # Another commit, since a commit's diff from the baseline is stored once.
+    assert selected(project, "c4", "z") == ["testAdd()"]
+  end
+
+  test "an older client's dirty run, whose tracked files aren't known, confirms nothing", %{
+    project: project,
+    account: account
+  } do
+    dirty_run(project, account, "w", older_client: true)
+
+    assert selected(project, "c3", "w") == ["testAdd()"]
   end
 
   test "a newer failure over the same files selects the test, and one pass recovers it",
@@ -333,6 +416,59 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
              tests
              |> Enum.map(&[&1.suite, &1.name, &1.files |> Enum.map(fn file -> Enum.at(paths, file) end) |> Enum.sort()])
              |> Enum.sort()
+  end
+
+  test "builds no versions from a report whose evidence insert failed after storing rows" do
+    # The insert's connection closes once the server has written the rows,
+    # as a request that times out does, so the rows exist but ingestion
+    # recorded no test with evidence of its own.
+    account = AccountsFixtures.user_fixture(preload: [:account]).account
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+    CoverageFixtures.seed_history(account, [CoverageFixtures.commit("p1", [], 0)])
+    inserts = :counters.new(1, [])
+
+    stub(Tuist.IngestRepo, :query!, fn sql, params, opts ->
+      if is_binary(sql) and sql =~ "INSERT INTO coverage_files" do
+        :counters.add(inserts, 1, 1)
+        if :counters.get(inserts, 1) == 1, do: call_original(Tuist.IngestRepo, :query!, [sql, params, opts])
+        raise DBConnection.ConnectionError, "socket closed"
+      else
+        call_original(Tuist.IngestRepo, :query!, [sql, params, opts])
+      end
+    end)
+
+    CoverageFixtures.run_with_coverage(
+      project,
+      account,
+      [CoverageFixtures.file("Sources/Math.swift", [1])],
+      %{
+        git_commit_sha: "p1",
+        test_modules: [
+          %{
+            name: "AppTests",
+            status: "success",
+            duration: 1,
+            test_cases: [%{name: "testAdd()", test_suite_name: "MathTests", status: "success", duration: 1}]
+          }
+        ],
+        coverage_evidence: %{
+          paths: ["Sources/Math.swift"],
+          scopes: [
+            %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[1, 1]]}
+          ]
+        }
+      }
+    )
+
+    count = fn table ->
+      %{rows: [[count]]} =
+        Tuist.IngestRepo.query!("SELECT count() FROM #{table} WHERE project_id = {p:Int64}", %{p: project.id})
+
+      count
+    end
+
+    assert count.("coverage_files") > 0
+    assert count.("test_evidence_versions") == 0
   end
 
   test "carries a test skipped this way from the checkpoint of the run that confirmed it",

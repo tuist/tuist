@@ -582,6 +582,10 @@ defmodule TuistWeb.TestSelectionsLiveTest do
 
       assert has_element?(lv, "#selection-files-table", "SearchCache.swift")
       refute has_element?(lv, "#selection-files-table", "SearchViewModel.swift")
+
+      assert lv |> element("#selection-files-table [data-part='selection-file-change']") |> render() =~
+               "working-tree contents"
+
       assert has_element?(lv, "#selection-files-dirty", "Only the checkout's uncommitted changes are listed")
       assert has_element?(lv, "[data-part='coverage-selection'] a", "Changed files (1)")
 
@@ -611,6 +615,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
           matched_path: "Tests/Fixtures/25/user.json",
           matched_pattern: "Tests/Fixtures/25/**",
           tracked_files: fixtures ++ ["!docs/**"],
+          paths: ["app/**", "!app/generated/**"],
           selected: []
         )
 
@@ -620,6 +625,15 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       {:ok, lv, _html} = live(conn, path)
 
       refute has_element?(lv, "#test-selection-fallback")
+
+      assert lv |> element("#selection-coverage-paths-table tr", "app/**") |> render() =~ "Includes"
+      assert lv |> element("#selection-coverage-paths-table tr", "!app/generated/**") |> render() =~ "Excludes"
+
+      assert has_element?(
+               lv,
+               "[data-part='selection-config-card'] a[href='https://tuist.dev/en/docs/guides/features/selective-testing/generated-xcode-project#tracked-files']"
+             )
+
       matched = lv |> element("#selection-tracked-files-table tr", "Tests/Fixtures/25/**") |> render()
       assert matched =~ "Tuist.swift"
       assert matched =~ "Matched Tests/Fixtures/25/user.json"
@@ -647,6 +661,8 @@ defmodule TuistWeb.TestSelectionsLiveTest do
         )
 
       assert has_element?(lv, "#test-selection-fallback", "Coverage not applied: No baseline")
+      refute has_element?(lv, "#selection-coverage-paths-table")
+      assert render(lv) =~ "No coverage paths were configured"
       refute has_element?(lv, "[data-part='selection-debug-card']")
       refute has_element?(lv, "[data-part='selection-details-section']")
     end

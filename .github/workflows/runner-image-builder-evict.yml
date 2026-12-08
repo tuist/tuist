@@ -1,0 +1,43 @@
+name: Evict a cached base on a runner image builder
+
+# Deletes one cached OCI image from one vm-image-builder host, so its next bake
+# pulls a fresh copy. For a host whose cached base breaks every bake there,
+# such as bundle-27 on runner-image-builder-3 failing the APFS resize check
+# (`-69716`, runner-image-release 47788463519) while other hosts pass.
+
+on:
+  workflow_dispatch:
+    inputs:
+      builder:
+        description: "Builder label, such as runner-image-builder-3"
+        required: true
+      image:
+        description: "Cached image to delete, as `tart list --source oci` names it"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runner-image-release
+  cancel-in-progress: false
+
+jobs:
+  evict:
+    name: Evict ${{ inputs.image }} on ${{ inputs.builder }}
+    runs-on: [self-hosted, macos, bare-metal, "${{ inputs.builder }}"]
+    timeout-minutes: 15
+    steps:
+      - name: Delete the cached image
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: |
+          set -euo pipefail
+          tart list --source oci
+          if ! tart list --source oci --quiet | grep -qxF "$IMAGE"; then
+            echo "::error::$IMAGE is not cached on this host"
+            exit 1
+          fi
+          tart delete "$IMAGE"
+          tart list --source oci
+          df -h /

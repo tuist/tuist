@@ -59,26 +59,6 @@
     </div>
   </div>
 
-  <.alert
-    :if={@subject.kind == :commit and :dirty_run_excluded in Commits.gap_reasons(@summary)}
-    id="coverage-dirty-runs"
-    status="warning"
-    type="secondary"
-    size="large"
-    title={
-      dgettext(
-        "dashboard_tests",
-        "Test Runs from a checkout with uncommitted changes don't count"
-      )
-    }
-    description={
-      dgettext(
-        "dashboard_tests",
-        "They measured code that isn't the commit's, so their coverage is left out of the commit's and the actual coverage may be higher. The Test Runs tab lists them as Discarded."
-      )
-    }
-  />
-
   <.tab_menu_horizontal>
     <.tab_menu_horizontal_item
       :for={tab <- tabs(@subject)}
@@ -207,12 +187,17 @@
             id="coverage-targets-filter-dropdown"
             data-positioning-strategy="fixed"
             label={dgettext("dashboard_tests", "Filter")}
+            all_used_label={dgettext("dashboard_tests", "All filters in use")}
             available_filters={@available_filters}
             active_filters={@active_filters}
           />
         </div>
         <div :if={Enum.any?(@active_filters)} data-part="active-filters">
           <.active_filter :for={filter <- @active_filters} filter={filter} />
+          <.clear_filters
+            active_filters={@active_filters}
+            label={dgettext("dashboard_tests", "Clear filters")}
+          />
         </div>
         <div data-part="targets-table">
           <.table id="coverage-targets-table" rows={@target_rows}>
@@ -520,12 +505,17 @@
             id="coverage-runs-filter-dropdown"
             data-positioning-strategy="fixed"
             label={dgettext("dashboard_tests", "Filter")}
+            all_used_label={dgettext("dashboard_tests", "All filters in use")}
             available_filters={@available_filters}
             active_filters={@active_filters}
           />
         </div>
         <div :if={Enum.any?(@active_filters)} data-part="active-filters">
           <.active_filter :for={filter <- @active_filters} filter={filter} />
+          <.clear_filters
+            active_filters={@active_filters}
+            label={dgettext("dashboard_tests", "Clear filters")}
+          />
         </div>
         <div data-part="runs-table">
           <.table

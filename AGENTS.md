@@ -19,6 +19,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 | [tuist_ex/](tuist_ex/AGENTS.md) | Elixir build and test instrumentation |
 | [condukt/](condukt/AGENTS.md) | Elixir agent framework and native sandboxes |
 | [tuist_common/](tuist_common/AGENTS.md) | Shared Elixir utilities |
+| [mldsa/](mldsa/AGENTS.md) | ML-DSA-65 NIF for license signatures |
 | [atlas/](atlas/AGENTS.md) | Internal operations app |
 | [gradle/](gradle/AGENTS.md) | Gradle plugin |
 | [app/](app/AGENTS.md), [android/](android/AGENTS.md) | Companion apps |
@@ -39,6 +40,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 
 ## Guardrails
 
+- When building a new Tuist product surface or materially changing its onboarding, define the first completed action that demonstrates use and include its account-level activation signal in the implementation, or record why the surface has no distinct signal. Test that successful completion counts and that setup, failures, and internal jobs do not. Keep customer content out of activation telemetry and document coverage and retention.
 - Do not edit generated `CHANGELOG.md` files.
 - Edit English source content only. Never edit translation `.po` files or the
   apps' non-English string catalogs; the l10n translation workflow owns them. Gettext

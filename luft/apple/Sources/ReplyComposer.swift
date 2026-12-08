@@ -176,7 +176,6 @@ struct ReplyComposer: View {
                             .textFieldStyle(.plain)
                             .padding(.vertical, 9)
                             // Typing stays open while the agent works; only sending waits for it.
-                            .disabled(sending)
                             .onSubmit { if canSend { send() } }
                     }
                 }

@@ -45,6 +45,7 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
           workspace_gb: 10,
           boot_source: boot_source,
           duration_ms: duration_ms,
+          wait_ms: 0,
           guaranteed_cpu_milli: 0,
           error_message: "",
           node_name: "",
@@ -156,6 +157,7 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
         workspace_gb: 10,
         boot_source: "",
         duration_ms: 0,
+        wait_ms: 0,
         guaranteed_cpu_milli: guaranteed,
         error_message: "",
         node_name: "",
@@ -280,6 +282,8 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
     assert %{count: 3, failed: 1} = result.builds
     # The build still running is not finished, so one of two succeeded.
     assert result.success_rate.value == 50.0
+    # Nothing finished in the previous day to compare against: no change, as the other widgets read it.
+    assert result.success_rate.trend == 0.0
     assert Enum.sum(result.builds.ready_values) == 1
     assert %{count: 2, avg: 180_000, p50: 60_000, p90: 300_000} = result.build_duration
   end

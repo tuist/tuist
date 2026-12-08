@@ -82,6 +82,10 @@ max_in_flight_write_bytes = "64MB"
 [http]
 addr = "0.0.0.0:4000"
 timeout = "30s"
+{{- if ne (include "pulse.tlsMode" .) "off" }}
+[http.tls]
+{{ include "pulse.tlsOption" . }}
+{{- end }}
 [grpc]
 bind_addr = "0.0.0.0:4001"
 # The flownode queries frontends here, without the static users. Only Pulse's
@@ -94,6 +98,10 @@ enable = false
 {{- if include "pulse.postgres" . }}
 enable = true
 addr = "0.0.0.0:4003"
+{{- if ne (include "pulse.tlsMode" .) "off" }}
+[postgres.tls]
+{{ include "pulse.tlsOption" . }}
+{{- end }}
 {{- else }}
 enable = false
 {{- end }}

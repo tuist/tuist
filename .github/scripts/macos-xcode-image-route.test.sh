@@ -87,6 +87,11 @@ route 27 "27.3" bundle-27 "ghcr.io/tuist/macos-golden-gate-xcode@sha256:golden-g
 expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-2"]' "Golden Gate bundle-27"
 expect keep "ghcr.io/tuist/macos-golden-gate-xcode@sha256:golden-gate-previous" "Golden Gate bundle-27"
 
+# Golden Gate's first bundle link clones our own macOS base, by its tag.
+route 27 "27.0 27.1 27.2" bundle-27 ""
+expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-2"]' "a first Golden Gate bundle link"
+expect keep "ghcr.io/tuist/macos-golden-gate-base:latest" "a first Golden Gate bundle link"
+
 route 26 "27.3" bundle-27 "${tahoe}:bundle-27"
 expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-3"]' "Tahoe bundle-27"
 

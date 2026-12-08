@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,7 @@ func testConfig() config {
 		svcShortName:    "tuist",
 		svcFullName:     "Tuist Runner Operator",
 		svcPasswordHash: []byte("fake-shadow-hash-data"),
+		accountPassword: accountPasswordFleet,
 		orgName:         "Tuist",
 	}
 }
@@ -92,8 +94,15 @@ func TestEnrollProfile(t *testing.T) {
 	}
 }
 
-func TestAccountConfigurationCommand(t *testing.T) {
-	raw, err := accountConfigurationCommand(testConfig())
+// sentPasswordHash returns the passwordHash an AccountConfiguration built
+// from cfg carries.
+func sentPasswordHash(t *testing.T, cfg config) []byte {
+	t.Helper()
+	hash, err := cfg.accountPasswordHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := accountConfigurationCommand(cfg, hash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,13 +114,60 @@ func TestAccountConfigurationCommand(t *testing.T) {
 	if cmd["SkipPrimarySetupAccountCreation"] != true {
 		t.Error("SkipPrimarySetupAccountCreation not set")
 	}
-	accounts := cmd["AutoSetupAdminAccounts"].([]any)
-	account := accounts[0].(map[string]any)
+	account := cmd["AutoSetupAdminAccounts"].([]any)[0].(map[string]any)
 	if account["shortName"] != "tuist" {
 		t.Errorf("shortName = %v", account["shortName"])
 	}
-	if string(account["passwordHash"].([]byte)) != "fake-shadow-hash-data" {
-		t.Error("passwordHash did not round-trip as plist data")
+	return account["passwordHash"].([]byte)
+}
+
+func TestAccountConfigurationCommand(t *testing.T) {
+	cfg := testConfig()
+	cfg.accountPassword = accountPasswordFleet
+	if got := sentPasswordHash(t, cfg); string(got) != "fake-shadow-hash-data" {
+		t.Errorf("fleet mode sent %q, want the stored hash", got)
+	}
+
+	// per-enrollment must never send the stored fleet hash, and must send a
+	// different one each time: a repeated hash would be a shared secret again.
+	cfg.accountPassword = accountPasswordPerEnrollment
+	first, second := sentPasswordHash(t, cfg), sentPasswordHash(t, cfg)
+	if string(first) == "fake-shadow-hash-data" || string(first) == string(second) {
+		t.Fatalf("per-enrollment hashes: %x, %x", first, second)
+	}
+	var shadow map[string]map[string]any
+	if _, err := plist.Unmarshal(first, &shadow); err != nil {
+		t.Fatalf("per-enrollment hash is not a ShadowHashData plist: %v", err)
+	}
+	pbkdf := shadow["SALTED-SHA512-PBKDF2"]
+	if len(pbkdf["entropy"].([]byte)) != 128 || len(pbkdf["salt"].([]byte)) != 32 {
+		t.Errorf("entropy/salt lengths: %d/%d", len(pbkdf["entropy"].([]byte)), len(pbkdf["salt"].([]byte)))
+	}
+}
+
+// The expected entropy is Python's hashlib.pbkdf2_hmac("sha512",
+// b"correct horse", bytes(range(32)), 1000, dklen=128), the function the
+// README's generator and macOS use.
+func TestShadowHashDataMatchesPBKDF2SHA512(t *testing.T) {
+	salt := make([]byte, 32)
+	for i := range salt {
+		salt[i] = byte(i)
+	}
+	raw, err := shadowHashData([]byte("correct horse"), salt, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shadow map[string]map[string]any
+	if _, err := plist.Unmarshal(raw, &shadow); err != nil {
+		t.Fatal(err)
+	}
+	pbkdf := shadow["SALTED-SHA512-PBKDF2"]
+	want := "7b34d72b3aedbb7b91554546e40b31f86213a18bd9b3a03ca7d553f77879ad34b783837461d823d5e1e1a127c26a425b67ef3206dad971458f257476ee35b10e225eb342bd492b1716ab5b625efe1f61e3caa1387fe38e4ff5a7eb75ee21107ad0159b07eb60d7e72958fd16e242ecbd1fc1ef4993c6e4d106ea948b42c92eeb"
+	if got := hex.EncodeToString(pbkdf["entropy"].([]byte)); got != want {
+		t.Errorf("entropy = %s", got)
+	}
+	if pbkdf["iterations"].(uint64) != 1000 {
+		t.Errorf("iterations = %v", pbkdf["iterations"])
 	}
 }
 
@@ -285,4 +341,26 @@ func TestWebhookIgnoresUserChannelAndOtherMessages(t *testing.T) {
 		}
 	}
 	time.Sleep(100 * time.Millisecond)
+}
+
+// per-enrollment refuses to start without the providers record the switch
+// task writes after checking every env, so a hand-made ConfigMap with only
+// the mode cannot turn it on.
+func TestLoadConfigNeedsProvidersForPerEnrollment(t *testing.T) {
+	t.Setenv("ENROLLER_PUBLIC_URL", "https://mdm.example.com")
+	t.Setenv("ENROLLER_NANOMDM_API_KEY", "key")
+	t.Setenv("ENROLLER_ACCOUNT_PASSWORD", accountPasswordPerEnrollment)
+	t.Setenv("ENROLLER_ACCOUNT_PASSWORD_PROVIDERS", "")
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("per-enrollment without ENROLLER_ACCOUNT_PASSWORD_PROVIDERS loaded")
+	}
+	t.Setenv("ENROLLER_ACCOUNT_PASSWORD_PROVIDERS", "staging canary production")
+	if c, err := loadConfig(); err != nil || c.accountPassword != accountPasswordPerEnrollment {
+		t.Fatalf("loadConfig = %v, %v", c.accountPassword, err)
+	}
+	t.Setenv("ENROLLER_ACCOUNT_PASSWORD", "")
+	t.Setenv("ENROLLER_ACCOUNT_PASSWORD_PROVIDERS", "")
+	if c, err := loadConfig(); err != nil || c.accountPassword != accountPasswordFleet {
+		t.Fatalf("default loadConfig = %v, %v", c.accountPassword, err)
+	}
 }

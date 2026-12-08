@@ -155,7 +155,11 @@ the base branch's commit, the commits within the window reachable from the
 head and from that commit when the checkout has it (a shallow boundary's
 parents read from the commit objects), and whether the checkout is dirty
 (`git status --porcelain --untracked-files=no`: untracked files don't count,
-for coverage or for selection, whose diff leaves them out). What reaches the remote
+for coverage or for selection, whose diff leaves them out). A dirty run's impact
+request also sends `uncommitted_files` (`Git.uncommitted_files/1`: every tracked
+change against HEAD with its working-tree and HEAD blobs, fallbacks included),
+which is what lets the server use it as a baseline; the command line tool and the
+Gradle plugin don't send it yet. What reaches the remote
 is `Git.history/4`'s `remote_access`: `:history` only with `--cover` (the base
 branch fetched and a shallow clone deepened within the server's budget until
 the merge base is found), `:base_head` otherwise (a checkout without the base
@@ -196,9 +200,13 @@ base that changes the fewest paths, or `git ls-tree -r -z` without one, PUT to
 the signed URL, then `files`), falling back to the batched JSON listing of a
 clean checkout only when the server answers 404. Coverage-based selection
 uploads them before deciding and lets the server resolve the baseline and diff
-(`resolve_baseline`) when they're stored (not `pending`, which the server is still
-writing); otherwise, or when the server answers 409 `diff_required` with the baseline
-it resolved, it sends its own diff (asking for the baseline only when it has none). Git's standard error is discarded and nothing here ever fails a run.
+(`resolve_baseline`). When this run's files aren't
+stored (`pending`, which the server is still writing, a failed upload, or no remote
+URL) it still lets the server decide, sending why as `fallback_reason`
+(`commit_files_pending`, `commit_files_unavailable`); a server that then can't diff
+the stored files records a fallback with that reason, or `diff_unavailable`, and
+every test runs. Only against a server whose files endpoints answer 404 does it
+ask for the baseline and send its own diff. Git's standard error is discarded and nothing here ever fails a run.
 Server ingestion and
 dashboard presentation belong in `server/`.
 

@@ -96,7 +96,7 @@ defmodule TuistWeb.AuthController do
             info: %Info{email: claims["email"], name: claims["name"], image: claims["picture"]},
             extra: %Extra{raw_info: %{user: claims}}
           },
-          attribution: Attribution.from_params(params)
+          attribution: Attribution.signup_from_params(params)
         )
       else
         redirect(conn,

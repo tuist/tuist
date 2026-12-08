@@ -425,7 +425,9 @@ func main() {
 		home, _ := os.UserHomeDir()
 		ciStore = filepath.Join(home, ".tart")
 	}
-	sandboxService := &macosandbox.Service{Kube: typedClient, Node: nodeName, Root: filepath.Join(tartClient.UserDataDir, ".macos-sandboxes"), CIStore: ciStore}
+	sandboxRoot := filepath.Join(tartClient.UserDataDir, ".macos-sandboxes")
+	sandboxService := &macosandbox.Service{Kube: typedClient, Node: nodeName, Root: sandboxRoot, CIStore: ciStore,
+		Store: &macosandbox.Store{Root: sandboxRoot, Images: filepath.Join(tartClient.UserDataDir, ".macos-sandbox-images"), Runtimes: filepath.Join(tartClient.UserDataDir, ".macos-sandbox-runtimes"), Volumes: macosandbox.NewStoreVolumes(), Key: macosandbox.NodeKey(typedClient)}}
 	if sandboxPortRelayPort > 0 && nodeIP != "" {
 		port := strconv.Itoa(sandboxPortRelayPort)
 		sandboxService.PortRelayAddr = net.JoinHostPort(nodeIP, port)
@@ -880,7 +882,7 @@ const hostDiskPressureFreePercent = 10.0
 // — one bad guest shouldn't blind the others. A List error propagates so
 // the maintainer keeps the previous condition instead of flapping.
 func diskPressureFromGuests(ctx context.Context, tartClient *tart.Client, threshold int) (bool, string, error) {
-	vms, err := tartClient.List(ctx)
+	vms, err := tartClient.ListLocal(ctx)
 	if err != nil {
 		return false, "", err
 	}
@@ -944,7 +946,7 @@ func recoverState(
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	vms, err := tartClient.List(ctx)
+	vms, err := tartClient.ListLocal(ctx)
 	if err != nil {
 		return err
 	}

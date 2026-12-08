@@ -23,6 +23,7 @@ on:
       - infra/linux-runner-image/cmd/tuist-cache-volume/**
       - .github/actions/build-runner-image-binaries/**
       - .github/scripts/runner-image-release-plan.sh
+      - .github/scripts/ghcr-mount-base.sh
       - .github/workflows/runner-image-release.yml
   pull_request:
     paths:
@@ -33,6 +34,8 @@ on:
       - .github/workflows/runner-image-release.yml
       - .github/scripts/runner-image-staging-gate*
       - .github/scripts/runner-image-announce*
+      - .github/scripts/runner-image-base-announce*
+      - .github/workflows/runner-image-base-announce.yml
       - .github/scripts/runner-image-release-plan*
       - .github/scripts/runner-image-line-probes-plan*
       - .github/scripts/runner-image-candidates*
@@ -106,6 +109,7 @@ jobs:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - run: bash .github/scripts/runner-image-staging-gate.test.sh
       - run: bash .github/scripts/runner-image-announce.test.sh
+      - run: bash .github/scripts/runner-image-base-announce.test.sh
       - run: bash .github/scripts/runner-image-release-plan.test.sh
       - run: bash .github/scripts/runner-image-line-probes-plan.test.sh
       - run: bash .github/scripts/runner-image-candidates.test.sh
@@ -207,17 +211,17 @@ jobs:
           # about 24 GiB more of a job's disk (release 46896218146), so bundle-26
           # takes 350 GB and the Tahoe bundle-27 270 GB. A Tahoe image grows its
           # container past its base's; a Golden Gate one cannot, so its bundle's
-          # Layer 1 is built at the 260 GB it runs with.
+          # Layer 1 is built at the 270 GB it runs with.
           # bundle-pre holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
-          # Golden Gate bundles: 264, not 260. Tart sizes a stacked disk in
-          # 512-byte blocks, but the 260 GB Layer 1 base was rounded up to a
-          # 4096-byte multiple (260000002048), so a 260 GB runner layer is
+          # Golden Gate bundles: 274, not 270. Tart sizes a stacked disk in
+          # 512-byte blocks, but the Layer 1 base is rounded up to a
+          # 4096-byte multiple (260000002048 for 260 GB), so a same-size runner layer is
           # smaller than its base ("ASIF overlay block count shrinks the stacked
           # disk", release 46934513973). The guest cannot grow its container past
           # the base, which leaves the 4 GB above it unpartitioned.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=274 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
@@ -334,17 +338,17 @@ jobs:
           # about 24 GiB more of a job's disk (release 46896218146), so bundle-26
           # takes 350 GB and the Tahoe bundle-27 270 GB. A Tahoe image grows its
           # container past its base's; a Golden Gate one cannot, so its bundle's
-          # Layer 1 is built at the 260 GB it runs with.
+          # Layer 1 is built at the 270 GB it runs with.
           # bundle-pre holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
-          # Golden Gate bundles: 264, not 260. Tart sizes a stacked disk in
-          # 512-byte blocks, but the 260 GB Layer 1 base was rounded up to a
-          # 4096-byte multiple (260000002048), so a 260 GB runner layer is
+          # Golden Gate bundles: 274, not 270. Tart sizes a stacked disk in
+          # 512-byte blocks, but the Layer 1 base is rounded up to a
+          # 4096-byte multiple (260000002048 for 260 GB), so a same-size runner layer is
           # smaller than its base ("ASIF overlay block count shrinks the stacked
           # disk", release 46934513973). The guest cannot grow its container past
           # the base, which leaves the 4 GB above it unpartitioned.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=274 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           export PATH="$PWD/stacked-tart:$PATH"
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
@@ -432,6 +436,14 @@ jobs:
             .github/scripts/ghcr-mount-base.sh "$(.github/scripts/runner-image-base.sh "$profile")" \
               tuist/tuist-runner "base-${profile//./-}"
           done
+
+  announce-bases:
+    name: Prewarm published bases on runner hosts
+    needs: tag-bases
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/runner-image-base-announce.yml
 
   carry:
     name: Re-tag unchanged runner images
@@ -586,12 +598,15 @@ jobs:
     name: Announce upcoming runner images (${{ matrix.environment }})
     needs: plan
     if: needs.plan.outputs.release == 'true'
-    runs-on: tuist-linux
+    # GitHub-hosted on purpose: our runner fleet also runs customer jobs,
+    # whose host could ask for this job's OIDC token.
+    runs-on: ubuntu-latest
     # Covers the build phase it runs alongside plus the hour of staging.
     timeout-minutes: 360
     permissions:
       actions: read
       contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -610,17 +625,13 @@ jobs:
           install_args: "--locked kubectl jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      # Signs in as github-actions:workflow:runner-image-release.yml, bound to
+      # tuist-ci-runner-image-reader and tuist-ci-runner-image-announcer
+      # (infra/k8s/mgmt/ci-deployers.yaml). The kubeconfig fetches a fresh
+      # token as each one expires, so the six-hour wait keeps working.
+      - uses: ./.github/actions/kube-oidc
         with:
-          version: 2.31.1
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ matrix.environment }}" \
-            --vault "tuist-k8s-${{ matrix.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+          cluster: tuist-${{ matrix.environment }}
       - name: Write the upcoming runner images ConfigMap
         id: announce
         env:
@@ -747,8 +758,67 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write
+    outputs:
+      dispatched-at: ${{ steps.dispatch.outputs.at }}
     steps:
       - name: Dispatch Server Production Deployment
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          gh workflow run server-production-deployment.yml --repo "${{ github.repository }}" --ref main
+
+  promote:
+    name: Promote runner image candidates
+    needs: [deploy]
+    # Like deploy, an explicit condition: the implicit success() would also
+    # require deploy's skipped or failed needs to have succeeded.
+    if: always() && needs.deploy.result == 'success'
+    # Production's deploy makes the release's images candidates for flagged
+    # accounts, and only a later deploy past their soak
+    # (RUNNER_IMAGE_CANDIDATE_SOAK_SECONDS in runner-image-candidates.sh, 30
+    # minutes) promotes them. Unrelated merges can leave hours between deploys,
+    # so once the dispatched run's production deploy finished, this dispatches
+    # another. That deploy recorded the candidates' start at the latest, and a
+    # dispatch of an already built commit reaches production in about 20
+    # minutes (21 on 2026-12-07), less than the soak, so this waits 15 more
+    # before dispatching: the promoting deploy then judges them past their
+    # soak. A candidate still soaking or held stays one: this only adds a
+    # deploy.
+    runs-on: tuist-linux
+    timeout-minutes: 200
+    permissions:
+      actions: write
+    steps:
+      - name: Wait for the dispatched deploy to reach production
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DISPATCHED_AT: ${{ needs.deploy.outputs.dispatched-at }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date -u +%s) + 170 * 60 ))
+          run_id=""
+          while [ "$(date -u +%s)" -lt "$deadline" ]; do
+            if [ -z "$run_id" ]; then
+              # The oldest dispatched since: a later release dispatches its own.
+              run_id="$(gh run list --repo "$REPO" --workflow server-production-deployment.yml \
+                --event workflow_dispatch --created ">=$DISPATCHED_AT" --limit 20 \
+                --json databaseId --jq 'last.databaseId // empty' || true)"
+            fi
+            if [ -n "$run_id" ] && gh run view "$run_id" --repo "$REPO" --json status,jobs --jq '
+                .status == "completed"
+                or any(.jobs[]; (.name | endswith("Deploy to tuist")) and .status == "completed")' \
+                | grep -qx true; then
+              echo "Run $run_id finished its production deploy; waiting 15 minutes for the candidates' soak."
+              sleep 900
+              exit 0
+            fi
+            sleep 60
+          done
+          echo "::warning::The dispatched deploy did not reach production in time; dispatching the promotion anyway."
+      - name: Dispatch the promoting deploy
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run server-production-deployment.yml --repo "${{ github.repository }}" --ref main

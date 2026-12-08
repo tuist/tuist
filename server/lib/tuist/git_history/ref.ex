@@ -16,6 +16,10 @@ defmodule Tuist.GitHistory.Ref do
   `detached:<sha>`, the commit it was created for, which Git refuses as a
   branch name. The name only keeps the ref unique: nothing finds a ref by
   it or reads the commit out of it.
+
+  `file_changes_expires_at` is when the file changes written on the ref
+  expire, all of them together (`Tuist.GitHistory.FileChanges`): null until
+  one is written, far ahead on a ref that forks from none.
   """
   use Ecto.Schema
 
@@ -27,6 +31,7 @@ defmodule Tuist.GitHistory.Ref do
     field :head_sha, :string
     field :head_observed_at, :utc_datetime_usec
     field :detached, :boolean, default: false
+    field :file_changes_expires_at, :utc_datetime
     timestamps(type: :utc_datetime)
   end
 end

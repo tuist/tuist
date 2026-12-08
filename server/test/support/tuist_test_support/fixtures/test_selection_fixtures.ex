@@ -95,6 +95,7 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
         matched_path: Keyword.get(attrs, :matched_path, ""),
         matched_pattern: Keyword.get(attrs, :matched_pattern, ""),
         tracked_files: Keyword.get(attrs, :tracked_files, []),
+        paths: Keyword.get(attrs, :paths, []),
         rules_version: Keyword.get(attrs, :rules_version, "1"),
         rule_trace: Enum.map(rule_trace, &{&1.rule, &1.selected, &1.skipped, &1.verdict}),
         requested_count:
@@ -104,30 +105,34 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
         skipped_modules: skipped_modules
       })
 
-    {:ok, _} = IngestRepo.insert(run)
-
-    if decided?, do: store_decided(project_id, id, selected, skipped, hd(baseline_run_ids))
+    decision = if decided?, do: store_decided(run, selected, skipped), else: %{}
+    Repo.insert!(Storage.record(run, decision))
 
     {:ok, run} = Storage.get_run(project_id, id)
     run
   end
 
-  # The decided tests' names, the evidence of those with `:files` (as the
-  # baseline run `test_run_id` recorded it) and the stored decision.
-  defp store_decided(project_id, run_id, selected, skipped, test_run_id) do
-    names_fixture(project_id, selected ++ skipped)
+  # The decided tests' names and the evidence of those with `:files` (as the
+  # baseline run recorded it), then the decision: the selected tests over
+  # the universe the baseline runs' tests make. A selected count above what
+  # was stored, or a selected test outside the universe, stands for a
+  # decision that can't be read, and stores none.
+  defp store_decided(run, selected, skipped) do
+    names_fixture(run.project_id, selected ++ skipped)
 
     for test <- selected ++ skipped, files = Map.get(test, :files), files != nil do
-      evidence_fixture(project_id: project_id, test: test, files: files, test_run_id: test_run_id)
+      evidence_fixture(project_id: run.project_id, test: test, files: files, test_run_id: hd(run.baseline_run_ids))
     end
 
-    Decision.store(
-      project_id,
-      run_id,
-      Map.new(selected, fn test ->
-        {test.test_case_id, Map.merge(test, %{decision: :selected, matched_path: Map.get(test, :matched_path, "")})}
-      end)
-    )
+    universe = Decision.universe_ids(run.project_id, run.baseline_run_ids, run.requested_modules)
+    stored = Map.new(selected, &{&1.test_case_id, {&1.reason, Map.get(&1, :matched_path) || ""}})
+
+    with true <- run.selected_count == map_size(stored),
+         {:ok, decision} <- Decision.encode_stored(stored, universe) do
+      decision
+    else
+      _ -> %{}
+    end
   end
 
   # The baseline's runs of `scheme` at `baseline_sha`, or a new baseline run

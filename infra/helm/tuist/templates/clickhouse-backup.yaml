@@ -187,16 +187,36 @@ spec:
                     secretKeyRef:
                       name: {{ $chSecretName }}
                       key: password
+{{- if include "tuist.clickhouseTLSUsed" $ }}
+                # The clients' runtime revert of `use` (see the server's env):
+                # the next run after it takes the plaintext port.
+                - name: TUIST_CLICKHOUSE_TLS_OVERRIDE
+                  valueFrom:
+                    configMapKeyRef:
+                      name: {{ include "tuist.componentName" (dict "root" $ "component" "server-overrides") }}
+                      key: TUIST_CLICKHOUSE_TLS_OVERRIDE
+                      optional: true
+{{- end }}
               command:
                 - /bin/sh
                 - -ec
                 - |
                   WEEK=$(date -u +%G-W%V)
                   DAY=$(date -u +%F)
+{{- if include "tuist.clickhouseTLSUsed" $ }}
+                  case "${TUIST_CLICKHOUSE_TLS_OVERRIDE:-}" in
+                    off|serve) TLS_ARGS="--port 9000" ;;
+                    *) TLS_ARGS="--port {{ $m.tls.nativePort }} --secure --config-file /etc/clickhouse-client-tls/client-tls.xml" ;;
+                  esac
+{{- end }}
                   ch() {
                     clickhouse-client \
                       --host {{ $chName }} \
+{{- if include "tuist.clickhouseTLSUsed" $ }}
+                      $TLS_ARGS \
+{{- else }}
                       --port 9000 \
+{{- end }}
                       --user backup \
                       --password "$CLICKHOUSE_PASSWORD" \
                       --receive_timeout {{ $m.backup.timeoutSeconds }} \
@@ -227,5 +247,27 @@ spec:
 {{- end }}
               resources:
                 {{- toYaml $m.backup.resources | nindent 16 }}
+{{- if include "tuist.clickhouseTLSUsed" $ }}
+              volumeMounts:
+                - name: client-tls
+                  mountPath: /etc/clickhouse-client-tls
+                  readOnly: true
+                - name: tls
+                  mountPath: /etc/clickhouse-tls
+                  readOnly: true
+          volumes:
+            - name: client-tls
+              configMap:
+                name: {{ $chName }}-config
+                items:
+                  - key: client-tls.xml
+                    path: client-tls.xml
+            - name: tls
+              secret:
+                secretName: {{ include "tuist.clickhouseTLSSecretName" $ }}
+                items:
+                  - key: ca.crt
+                    path: ca.crt
+{{- end }}
 {{- end }}
 {{- end }}

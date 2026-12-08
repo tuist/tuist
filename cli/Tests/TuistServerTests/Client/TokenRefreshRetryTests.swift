@@ -8,10 +8,12 @@ import TuistEnvironment
 import TuistHTTP
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
 /// Sends a request whose expired credentials are refreshed through `/api/auth/refresh_token`, with the server
 /// client's retries on both the request and the refresh.
+@Suite(.coverageAttribution)
 struct TokenRefreshRetryTests {
     private let serverURL = URL(string: "https://test.tuist.dev")!
 

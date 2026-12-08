@@ -62,9 +62,10 @@ impl Button {
             .flex()
             .items_center()
             .gap_2()
-            .min_h(px(32.))
-            .px_3()
-            .rounded_md()
+            .text_sm()
+            .min_h(px(28.))
+            .px_2()
+            .rounded_sm()
             .flex_none();
         let base = match self.variant {
             Variant::Primary => base

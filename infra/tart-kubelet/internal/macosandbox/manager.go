@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,7 +38,8 @@ type Runtime interface {
 	Claim(context.Context, *Record) error
 	Busy(context.Context, *Record) (bool, error)
 	Resume(context.Context, *Record) error
-	Pause(context.Context, *Record) error
+	// Pause with force skips the guest's busy check.
+	Pause(ctx context.Context, r *Record, force bool) error
 	Save(context.Context, *Record) error
 	// Shutdown resumes a resident paused VM, shuts its guest down cleanly
 	// and waits for its process to exit, leaving no checkpoint.
@@ -141,6 +143,18 @@ func (r *Record) envName() string {
 	}
 	return r.SandboxID
 }
+
+// UseRuntime makes new records start with the runtime at path. Records that
+// exist keep theirs: a checkpoint resumes only with the runtime that saved it.
+func (m *Manager) UseRuntime(path string) { m.runtime.Store(&path) }
+
+func (m *Manager) runtimePath() string {
+	if p := m.runtime.Load(); p != nil {
+		return *p
+	}
+	return m.RuntimePath
+}
+
 func (r *Record) Info() protocol.SandboxInfo {
 	return protocol.SandboxInfo{ID: r.SandboxID, State: r.State, Resident: r.Resident || r.Operation != "", Template: r.Template,
 		TemplateTag: r.TemplateTag, VCPUs: r.VCPUs, MemoryMB: r.MemoryMB, WorkspaceGB: r.WorkspaceGB,
@@ -149,8 +163,11 @@ func (r *Record) Info() protocol.SandboxInfo {
 
 type Manager struct {
 	Root, NodeUID string
-	RuntimePath   string
-	ToolsPath     string
+	// RuntimePath is the runtime new records start with, until UseRuntime
+	// replaces it (StartRuntime's background build).
+	RuntimePath string
+	runtime     atomic.Pointer[string]
+	ToolsPath   string
 	// Templates are the host's prepared templates; a create's TemplateTag
 	// is its template's image.
 	Templates *Templates
@@ -179,6 +196,11 @@ type Manager struct {
 	cpuMu sync.Mutex
 	cpu   map[string]cpuReading
 
+	// preparing holds restores whose archived image is being pulled, before
+	// the gated create records them (prepareRestore).
+	preparingMu sync.Mutex
+	preparing   map[string]*preparation
+
 	// PortRelay is the host:port the server dials with a port ticket
 	// (ports.go); empty disables port forwarding.
 	PortRelay string
@@ -189,6 +211,12 @@ type Manager struct {
 	reverse map[string]reverseConnection
 	// sessions holds resumable connections by ID (sessions.go).
 	sessions map[string]*portSession
+	// ArchiveImagesFile keeps the images the server last named for its
+	// archives (KeepImages) across restarts; empty keeps them in memory.
+	// archiveImages holds them once read, under Gate.
+	ArchiveImagesFile string
+	archiveImages     []string
+	archiveImagesRead bool
 }
 
 // cpuReading integrates sampled guest CPU use into a monotonic total, the
@@ -226,7 +254,12 @@ func (m *Manager) Load(ctx context.Context) error {
 		if err = json.Unmarshal(data, &r); err != nil {
 			return fmt.Errorf("invalid sandbox journal %s: %w", entry.Name(), err)
 		}
-		if !validID(r.SandboxID) || entry.Name() != r.SandboxID+".json" || r.NodeUID != m.NodeUID {
+		if validID(r.SandboxID) && entry.Name() == r.SandboxID+".json" && r.NodeUID != m.NodeUID {
+			// A host moved between envs, or re-registered, keeps journals bound
+			// to its previous Node; the server that owns them has to archive them.
+			return fmt.Errorf("sandbox journal ownership mismatch: sandbox %s belongs to Node %s, not this Node %s; operator reconciliation required", r.SandboxID, r.NodeUID, m.NodeUID)
+		}
+		if !validID(r.SandboxID) || entry.Name() != r.SandboxID+".json" {
 			return errors.New("sandbox journal ownership mismatch; operator reconciliation required")
 		}
 		m.records[r.SandboxID] = &r
@@ -372,18 +405,80 @@ type restorePreparer interface {
 	PrepareRestore(ctx context.Context, template, tag string) error
 }
 
+// A restore preparing its archived image. Reports list it as creating: the
+// server gives up on a creating sandbox its host has not listed for 150
+// seconds (`reconcile_missing`). On 2026-12-07 two restores on ber1 b11 and
+// larch a03 were abandoned 152 and 154 seconds into pulls of their images,
+// which now run in the background instead (TartRuntime.PrepareRestore); a
+// seed from the CI store still runs here. It is not journaled: it reserves
+// nothing, and a host that restarts mid-way has nothing to keep.
+type preparation struct {
+	info protocol.SandboxInfo
+	done chan struct{}
+	err  error
+}
+
+// prepareRestore pulls a restore's archived image once per sandbox. The
+// server sends the same create again when the host's connection drops,
+// and that create waits on the pull in flight instead of starting another.
+// owner reports whether this create started the pull, and so ends it with
+// donePreparing once the gated create has recorded the sandbox or failed.
+func (m *Manager) prepareRestore(ctx context.Context, p restorePreparer, a protocol.CreateArgs) (owner bool, err error) {
+	m.preparingMu.Lock()
+	if prep := m.preparing[a.SandboxID]; prep != nil {
+		m.preparingMu.Unlock()
+		select {
+		case <-prep.done:
+			return false, prep.err
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
+	}
+	// Resident as a journaled create in flight reports itself (Info), so the
+	// server's row keeps what it had while the pull runs.
+	prep := &preparation{done: make(chan struct{}), info: protocol.SandboxInfo{ID: a.SandboxID, State: "creating", Resident: true, Template: a.Template,
+		TemplateTag: a.TemplateTag, VCPUs: a.VCPUs, MemoryMB: a.MemoryMB, WorkspaceGB: a.WorkspaceGB, Hostname: a.Hostname, CreatedAt: time.Now().UTC()}}
+	if m.preparing == nil {
+		m.preparing = map[string]*preparation{}
+	}
+	m.preparing[a.SandboxID] = prep
+	m.preparingMu.Unlock()
+
+	started := time.Now()
+	prep.err = p.PrepareRestore(ctx, a.Template, a.TemplateTag)
+	slog.Info("macOS restore image prepared", "sandbox_id", a.SandboxID, "template", a.Template, "image", a.TemplateTag, "pull_ms", time.Since(started).Milliseconds(), "error", prep.err)
+	close(prep.done)
+	return true, prep.err
+}
+
+func (m *Manager) donePreparing(id string) {
+	m.preparingMu.Lock()
+	delete(m.preparing, id)
+	m.preparingMu.Unlock()
+}
+
 func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
-	// A restore of an archive made on an earlier image first pulls that image,
-	// which took 23 minutes on ber1 b03 on 2026-12-02. CI launches need the
-	// gate (LaunchGuard), so under it the host refused every CI runner that
-	// long. The pull reserves nothing; under the gate it is only a cache check.
+	// A restore of an archive made on an earlier image first needs that
+	// image, whose pull took 23 minutes on ber1 b03 on 2026-12-02. CI launches
+	// need the gate (LaunchGuard), so under it the host refused every CI
+	// runner that long. The image is prepared before the gate, and a pull
+	// runs in the background while the restore is refused; under the gate
+	// it is only a cache check.
+	// Its time is logged apart from the restore's own (`download_ms`), which
+	// starts after it, so a slow restore shows whether it waited on the pull.
 	if p, ok := m.Runtime.(restorePreparer); ok && a.FromArchive != nil {
-		if err := p.PrepareRestore(ctx, a.Template, a.TemplateTag); err != nil {
+		owner, err := m.prepareRestore(ctx, p, a)
+		if owner {
+			defer m.donePreparing(a.SandboxID)
+		}
+		if err != nil {
 			return err
 		}
 	}
+	received := time.Now()
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
+	gated := time.Now()
 	if !validID(a.SandboxID) || a.VCPUs != 8 || (a.MemoryMB != 8192 && a.MemoryMB != 16384 && a.MemoryMB != 24576) || a.WorkspaceGB < 1 || a.WorkspaceGB > 100 {
 		return errors.New("invalid macOS sandbox shape")
 	}
@@ -414,7 +509,7 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 			return m.createOnWarm(ctx, a, w)
 		}
 	}
-	r := &Record{RuntimePath: m.RuntimePath, ToolsPath: m.ToolsPath, CreateArgs: a, NodeUID: m.NodeUID, State: "creating", CreatedAt: time.Now().UTC(), IdleAt: time.Now().UTC()}
+	r := &Record{RuntimePath: m.runtimePath(), ToolsPath: m.ToolsPath, CreateArgs: a, NodeUID: m.NodeUID, State: "creating", CreatedAt: time.Now().UTC(), IdleAt: time.Now().UTC()}
 	// Recorded before the journal publishes it, so reports sent while the
 	// reservation waits for CI list the sandbox.
 	m.records[a.SandboxID] = r
@@ -447,6 +542,9 @@ func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
 	if err := m.persist(r); err != nil {
 		return err
 	}
+	// The time before the boot, which its phases leave out: the launch gate
+	// CI shares, then the reservation's API requests.
+	slog.Info("macOS sandbox reserved", "sandbox_id", a.SandboxID, "gate_ms", gated.Sub(received).Milliseconds(), "reserve_ms", time.Since(gated).Milliseconds())
 	err := m.Runtime.Create(ctx, r)
 	if err == nil {
 		r.State = "running"
@@ -532,6 +630,19 @@ func (m *Manager) resume(ctx context.Context, r *Record) error {
 	return m.finish(r, err)
 }
 func (m *Manager) Pause(ctx context.Context, id string) error {
+	return m.pause(ctx, id, false)
+}
+
+// ForcePause pauses a sandbox whose guest still reports work, as the server
+// does once a sandbox is past its lifetime or run-time cap and its commands
+// are cancelled. The guest's processes are frozen with the VM, not killed, so
+// a resume continues them. A stale guest exec marker refused every pause of a
+// production sandbox for five days (2026-12-01). Work the host itself still
+// tracks (a worker, an exec in flight) keeps refusing: it ends on its own.
+func (m *Manager) ForcePause(ctx context.Context, id string) error {
+	return m.pause(ctx, id, true)
+}
+func (m *Manager) pause(ctx context.Context, id string, force bool) error {
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
 	r, err := m.get(id)
@@ -550,7 +661,7 @@ func (m *Manager) Pause(ctx context.Context, id string) error {
 	if err = m.begin(r, "pause"); err != nil {
 		return err
 	}
-	err = m.Runtime.Pause(ctx, r)
+	err = m.Runtime.Pause(ctx, r, force)
 	if err == nil {
 		r.State = "paused"
 		r.Resident = true
@@ -744,6 +855,14 @@ func (m *Manager) Snapshot() []protocol.SandboxInfo {
 	if snapshot := m.published.Load(); snapshot != nil {
 		out = append(out, snapshot.([]protocol.SandboxInfo)...)
 	}
+	// A restore still pulling its image, until its record is published.
+	m.preparingMu.Lock()
+	for id, prep := range m.preparing {
+		if !slices.ContainsFunc(out, func(s protocol.SandboxInfo) bool { return s.ID == id }) {
+			out = append(out, prep.info)
+		}
+	}
+	m.preparingMu.Unlock()
 	m.cpuMu.Lock()
 	defer m.cpuMu.Unlock()
 	for i := range out {

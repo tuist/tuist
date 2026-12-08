@@ -294,6 +294,16 @@ func (c *Client) ResizeDisk(ctx context.Context, name string, sizeGB int) error 
 	return err
 }
 
+// SetDisplay sets a stopped VM's display (`tart set --display`), such as
+// "2560x1600px@220". The @PPI suffix needs the macOS sandbox runtime's Tart
+// (macosandbox/runtime/tart.patch backports it); upstream 2.41.1 rejects it.
+func (c *Client) SetDisplay(ctx context.Context, name, display string) error {
+	ctx, cancel := context.WithTimeout(ctx, setTimeout)
+	defer cancel()
+	_, err := c.run(ctx, c.Binary, "set", name, "--display", display)
+	return err
+}
+
 // RegenerateIdentity gives a freshly-cloned macOS VM its own device identity.
 // `tart clone` copies the source VM's ECID (VZMacMachineIdentifier) verbatim,
 // so every clone off one golden base presents the SAME serial + IOPlatformUUID
@@ -793,9 +803,22 @@ func (c *Client) Get(ctx context.Context, name string) (*VM, error) {
 
 // List returns every VM Tart knows about on this host.
 func (c *Client) List(ctx context.Context) ([]VM, error) {
+	return c.list(ctx, "list", "--format", "json")
+}
+
+// ListLocal is List without the OCI cache. Prefer it on paths that run often:
+// listing a cached plain-ASIF image (the macOS 27 Xcode bases) runs `diskutil
+// image info` on it, and on macOS 27 every such call leaks a few APFS
+// containers of kernel wired memory, which took the image builders to 94%
+// wired and broke their VMs.
+func (c *Client) ListLocal(ctx context.Context) ([]VM, error) {
+	return c.list(ctx, "list", "--source", "local", "--format", "json")
+}
+
+func (c *Client) list(ctx context.Context, args ...string) ([]VM, error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	out, err := c.run(ctx, c.Binary, "list", "--format", "json")
+	out, err := c.run(ctx, c.Binary, args...)
 	if err != nil {
 		return nil, err
 	}

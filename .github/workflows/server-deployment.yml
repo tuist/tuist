@@ -55,6 +55,10 @@ on:
       image_tag:
         description: Pre-built image tag to deploy instead of building
         required: false
+      debian_suite:
+        description: Server image Debian suite (bookworm or trixie) for this deploy only; empty uses server.image.debianSuite from the environment's overlay. Revert a trixie environment with bookworm and the previous image_tag.
+        required: false
+        type: string
       sandbox_template_image_tag:
         description: Published sandbox template tag; omit to build on a fresh deploy or preserve the live template on a server-only rollback
         required: false
@@ -164,6 +168,14 @@ on:
           the workflow builds + pushes an image tagged sha-<commit_sha>.
         required: false
         type: string
+      debian_suite:
+        description: >-
+          Server image Debian suite (bookworm | trixie) for this deploy
+          only. Empty uses server.image.debianSuite from the environment's
+          values overlay.
+        required: false
+        type: string
+        default: ""
       kura_volumes_csi_image_digest:
         description: Explicit CSI upgrade digest (sha256:...); omit to preserve the installed driver independently of the server
         required: false
@@ -325,7 +337,45 @@ jobs:
     name: Guard production source
     runs-on: tuist-linux
     timeout-minutes: 5
+    outputs:
+      server-debian-suites: ${{ steps.server-suites.outputs.suites }}
+      server-required-suites: ${{ steps.server-suites.outputs.required }}
     steps:
+      # Build both Debian suites of the server image, so an operator can flip
+      # a running environment to the other one without a deploy
+      # (infra/helm/tuist/scripts/server-debian-suite-switch.sh) and the next
+      # deploy still finds the image its switch names. Only the suite the
+      # environment's overlay (or a debian_suite input) names is required: a
+      # failure of the other one doesn't block the deploy, and the image check
+      # before the cluster is touched stops a deploy whose runtime switch names
+      # a build that failed. Commits from before the trixie build have no suite
+      # support, so they build bookworm only.
+      # Temporary: back to one suite once every environment is on trixie.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+          sparse-checkout: |
+            .github
+            infra/helm/tuist
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        if: hashFiles('.github/scripts/server-debian-suite.sh') != ''
+        with:
+          install_args: "--locked jq yq"
+          cache: "false"
+      - id: server-suites
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+          DEBIAN_SUITE_OVERRIDE: ${{ inputs.debian_suite }}
+        run: |
+          set -euo pipefail
+          if [ -f .github/scripts/server-debian-suite.sh ]; then
+            echo 'suites=["bookworm","trixie"]' >> "$GITHUB_OUTPUT"
+            echo "required=$(bash .github/scripts/server-debian-suite.sh "$TARGET_ENVIRONMENT" | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+          else
+            echo 'suites=["bookworm"]' >> "$GITHUB_OUTPUT"
+            echo 'required=["bookworm"]' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         if: inputs.environment == 'production'
         with:
@@ -387,6 +437,14 @@ jobs:
     runs-on: tuist-linux-large
     # 60m absorbs a fully cold build (no buildcache hits).
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        debian_suite: ${{ fromJSON(needs.guard_production_source.outputs.server-debian-suites || '["bookworm"]') }}
+    # A suite the environment doesn't run can fail without failing the build.
+    continue-on-error: ${{ !contains(fromJSON(needs.guard_production_source.outputs.server-required-suites || '["bookworm"]'), matrix.debian_suite) }}
+    # Both legs report the same plain tag: the chart appends `-trixie` for a
+    # trixie environment.
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
       codebase_search_image_tag: ${{ steps.tag.outputs.image_tag }}
@@ -397,8 +455,16 @@ jobs:
           ref: ${{ env.DEPLOY_SHA }}
           submodules: false
       - id: tag
+        env:
+          DEBIAN_SUITE: ${{ matrix.debian_suite }}
         run: |
           echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
+          # The chart pulls `<image_tag>-trixie` for a trixie environment.
+          suite="$DEBIAN_SUITE"
+          echo "debian_suite=$suite" >> "$GITHUB_OUTPUT"
+          if [ "$suite" = trixie ]; then suffix=-trixie; else suffix=; fi
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          echo "push_tag=sha-${DEPLOY_SHA:0:12}$suffix" >> "$GITHUB_OUTPUT"
           # The ISO week: the first build each week reruns the runtime apt
           # layer's `apt-get upgrade`, so Debian security fixes reach
           # production within a week while that week's deploys share the layer.
@@ -417,7 +483,7 @@ jobs:
         continue-on-error: true
         uses: tuist/cache-volume@v1
         with:
-          key: server-image-prod-hosted-amd64-projects-v1
+          key: server-image-prod-hosted-amd64${{ steps.tag.outputs.suffix }}-projects-v1
           path: ~/.cache/tuist-server-docker-mix
       - name: Prepare the production Mix build context
         id: project-cache
@@ -463,14 +529,14 @@ jobs:
           build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
           # Shared `buildcache:server` ref, kept warm by the push-to-main
           # build in server-production-deployment.yml. `mode=max` exports
           # cache for every stage (deps.compile, builder, og-images).
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server,mode=max
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }}
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }},mode=max
           # TUIST_VERSION is baked into the image as the value Sentry reports as
           # `release`. The Dockerfile default is `0.0.0`, so without this line
           # every hosted-server event lands in Atlas without a release tag.
@@ -480,6 +546,7 @@ jobs:
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
             APT_CACHE_BUST=${{ steps.tag.outputs.apt_cache_bust }}
+            DEBIAN_SUITE=${{ steps.tag.outputs.debian_suite }}
             MIX_ENV=prod
       - name: Wait before retrying build and push server image
         if: steps.build-push.outcome == 'failure'
@@ -494,15 +561,16 @@ jobs:
           build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
           push: true
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.push_tag }}
           secrets: |
             github_token=${{ secrets.GITHUB_TOKEN }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server,mode=max
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }}
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server${{ steps.tag.outputs.suffix }},mode=max
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
             APT_CACHE_BUST=${{ steps.tag.outputs.apt_cache_bust }}
+            DEBIAN_SUITE=${{ steps.tag.outputs.debian_suite }}
             MIX_ENV=prod
       - name: Export production project builds
         id: project-export
@@ -522,6 +590,7 @@ jobs:
           secrets: github_token=${{ secrets.GITHUB_TOKEN }}
           build-args: |
             TUIST_HOSTED=1
+            DEBIAN_SUITE=${{ steps.tag.outputs.debian_suite }}
             MIX_ENV=prod
       - name: Retain the production project snapshot
         if: always() && steps.project-cache.outcome == 'success'
@@ -557,6 +626,14 @@ jobs:
             context: .
             file: ./registry/Dockerfile
             build-args: MIX_ENV=prod
+          - name: Sandbox HTTPS ports
+            image: tuist/sandbox-ports
+            context: .
+            file: ./infra/sandbox-ports/Dockerfile
+          - name: Sandbox SSH gateway
+            image: tuist/sandbox-ssh
+            context: .
+            file: ./infra/sandbox-ssh/Dockerfile
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -1247,6 +1324,15 @@ jobs:
         with:
           install_args: "--locked helm kubectl yq"
           cache: "false"
+      # Every Helm call and the image pre-pull read the overlay, so a one-off
+      # suite (for example `bookworm` with the previous image_tag, to revert a
+      # trixie environment) is written into it before any of them run.
+      - name: Apply the server image Debian suite override
+        if: inputs.debian_suite != ''
+        env:
+          DEBIAN_SUITE: ${{ inputs.debian_suite }}
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+        run: yq -i '.server.image.debianSuite = strenv(DEBIAN_SUITE)' "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml"
       - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.31.1
@@ -1268,6 +1354,51 @@ jobs:
           API="$(kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}')"
           echo "Reaching apiserver at $API"
           kubectl --request-timeout=10s get --raw /version >/dev/null
+      # The operator switch (`TUIST_SERVER_DEBIAN_SUITE` in the unowned
+      # `tuist-tuist-server-overrides` ConfigMap) wins over the overlay, as it does
+      # in the chart, so a no-deploy revert holds through this deploy. A
+      # dispatch's debian_suite input sets that switch, so one source decides.
+      # Every step below reads the overlay, so the effective suite is written
+      # into it. Temporary: remove with the switch.
+      - name: Honour the server Debian suite switch
+        if: hashFiles('.github/scripts/server-debian-suite.sh') != ''
+        env:
+          DEBIAN_SUITE: ${{ inputs.debian_suite }}
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          if [ -n "$DEBIAN_SUITE" ]; then
+            kubectl -n "$NAMESPACE" create configmap tuist-tuist-server-overrides --dry-run=client -o json \
+              | jq --arg suite "$DEBIAN_SUITE" '.data["TUIST_SERVER_DEBIAN_SUITE"] = $suite' \
+              | kubectl -n "$NAMESPACE" apply --server-side --field-manager=rollout-switch -f - >/dev/null
+          fi
+          switched="$(kubectl -n "$NAMESPACE" get configmap tuist-tuist-server-overrides \
+            -o jsonpath='{.data.TUIST_SERVER_DEBIAN_SUITE}' 2>/dev/null || true)"
+          if [ -n "$switched" ]; then
+            echo "Runtime switch: server Debian suite $switched"
+            SUITE="$switched" yq -i '.server.image.debianSuite = strenv(SUITE)' "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml"
+          fi
+      # A pinned image_tag from before an environment moved to trixie has no
+      # `-trixie` build; stop before the cluster is touched instead of
+      # rolling pods into ImagePullBackOff.
+      - name: Check the server image exists for the environment's Debian suite
+        if: hashFiles('.github/scripts/server-debian-suite.sh') != ''
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          tag="$IMAGE_TAG"
+          if [ "$(.github/scripts/server-debian-suite.sh "$TARGET_ENVIRONMENT")" = trixie ]; then
+            tag="${tag}-trixie"
+          fi
+          token="$(curl -fsS "https://${REGISTRY}/token?scope=repository:${IMAGE_NAME}:pull" | jq -r .token)"
+          if ! curl -fsS -o /dev/null -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+            "https://${REGISTRY}/v2/${IMAGE_NAME}/manifests/${tag}"; then
+            echo "::error title=Server image missing::${REGISTRY}/${IMAGE_NAME}:${tag} does not exist. To deploy an image built before this environment moved to trixie, pass debian_suite=bookworm."
+            exit 1
+          fi
+          echo "Deploying ${REGISTRY}/${IMAGE_NAME}:${tag}"
       - name: Check the server's trusted proxies resolve
         # The server believes forwarding headers only from the ingress Pods
         # that `server.trustedProxies` names through a platform-chart Service.
@@ -1344,7 +1475,7 @@ jobs:
         # runners acceptance qualifies the release. A line the deploy would
         # move keeps its pools on the image they run, and the staged release
         # image becomes the line's candidate pool, which only accounts on
-        # `runner_image_candidate_rollout` dispatch to. A deploy two hours
+        # `runner_image_candidate_rollout` dispatch to. A deploy 30 minutes
         # later promotes it (.github/scripts/runner-image-candidates.sh). A
         # script that cannot read or write the cluster moves the pools as
         # before, and a checkout predating it has none.
@@ -1388,6 +1519,9 @@ jobs:
             exit 0
           fi
           image="${REGISTRY}/${IMAGE_NAME}:${IMAGE_TAG}"
+          if [ -x .github/scripts/server-debian-suite.sh ] && [ "$(.github/scripts/server-debian-suite.sh "${{ inputs.environment }}")" = trixie ]; then
+            image="${image}-trixie"
+          fi
           manifest="$RUNNER_TEMP/server-image-prepull.json"
           jq -n --arg namespace "$NAMESPACE" --arg image "$image" --argjson scheduling "$scheduling" '{
             apiVersion: "apps/v1",
@@ -1549,7 +1683,15 @@ jobs:
         # deploy workflow re-applies them every run so chart-managed
         # schema changes ship the same way code changes do; no
         # operator-side manual step.
-        run: kubectl apply -f "$HELM_CHART_PATH/crds/"
+        #
+        # Then they and the README leave this checkout's chart: Helm stores
+        # the whole chart in every release Secret, which Kubernetes caps at
+        # 1 MiB, and an upgrade reads neither. The published chart keeps both
+        # for self-hosted `helm install`. helm.yml's release size check
+        # removes the same files.
+        run: |
+          kubectl apply -f "$HELM_CHART_PATH/crds/"
+          rm -r "$HELM_CHART_PATH/crds" "$HELM_CHART_PATH/README.md"
       - name: Recover interrupted Helm releases
         # The xcresult processor release too: its preflight runs on every
         # deploy, so a processor release left pending would refuse ("another
@@ -1805,6 +1947,14 @@ jobs:
             -f "$HELM_CHART_PATH/values-managed-common.yaml"
             -f "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml"
           )
+          # The ExternalSecrets the release needs first sync below, ahead of
+          # the upgrade, instead of as hooks Helm waits on one by one. Not on
+          # a first install: there is no namespace to apply them to yet.
+          external_secrets_presync=false
+          if kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
+            external_secrets_presync=true
+          fi
+          helm_values_args+=(--set "externalSecretsPresync=$external_secrets_presync")
 
           # Kura runtime image tag precedence:
           #   1. explicit kura_runtime_image_tag input (manual re-roll) wins.
@@ -2189,6 +2339,18 @@ jobs:
           echo "Runner node DaemonSets belong to: $runner_nodes_owner"
           echo "::endgroup::"
 
+          # The release Secret holds the chart and the rendered release and
+          # cannot exceed 1 MiB. Warn early, with the deploy's own values;
+          # helm.yml fails pull requests that bring it near the limit.
+          FAIL_PERCENT=100 bash .github/scripts/helm-release-size.sh "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
+            --namespace "$NAMESPACE" \
+            "${helm_values_args[@]}" \
+            --set server.image.tag="$IMAGE_TAG" \
+            --set codebaseSearch.image.tag="$CODEBASE_SEARCH_IMAGE_TAG" \
+            --set registry.image.tag="$registry_image_tag" \
+            --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
+            "${image_sets[@]}"
+
           # Push the rendered release through the API server, admission
           # webhooks included, without persisting anything. A rejection fails
           # the deploy here, before the real upgrade has mutated the release,
@@ -2219,8 +2381,27 @@ jobs:
             --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
             "${image_sets[@]}" | yq -o=json -I=0 'select(.kind != null)' | jq -s . > "$adopt_render"
           bash .github/scripts/helm-adopt-release-objects.sh "$adopt_render" "$HELM_RELEASE_NAME" "$NAMESPACE"
-          rm -f "$adopt_render"
           echo "::endgroup::"
+
+          # ESO fetches them while the preflight and the steps before the
+          # upgrade run; the upgrade waits for it below.
+          external_secrets_presync_pid=""
+          external_secrets_presync_log="$RUNNER_TEMP/external-secrets-presync.log"
+          if [ "$external_secrets_presync" = true ]; then
+            bash .github/scripts/external-secrets-presync.sh "$adopt_render" "$HELM_RELEASE_NAME" "$NAMESPACE" \
+              "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" > "$external_secrets_presync_log" 2>&1 &
+            external_secrets_presync_pid=$!
+          fi
+          wait_for_external_secrets_presync() {
+            [ -n "$external_secrets_presync_pid" ] || return 0
+            local status=0
+            wait "$external_secrets_presync_pid" || status=$?
+            external_secrets_presync_pid=""
+            echo "::group::ExternalSecrets synced ahead of the upgrade"
+            cat "$external_secrets_presync_log"
+            echo "::endgroup::"
+            return "$status"
+          }
 
           echo "::group::helm upgrade --dry-run=server (preflight)"
           if kubectl get namespace "$NAMESPACE" >/dev/null 2>&1; then
@@ -2354,6 +2535,14 @@ jobs:
               --wait=hookOnly ||
               echo "::warning::Could not upgrade the rack Macs' RustFS store; Macs keep default shard storage."
           fi
+
+          # The release's migration and Pods read these Secrets, so nothing
+          # upgrades until ESO has fetched every one of them for this deploy.
+          if ! wait_for_external_secrets_presync; then
+            echo "::error title=ExternalSecrets did not sync::The release was not upgraded; see the group above."
+            exit 1
+          fi
+          rm -f "$adopt_render"
 
           # Helm's wait holds an OnDelete DaemonSet until its Pods run the new
           # revision, which only the updater moves them to. So with in-place
@@ -2508,6 +2697,22 @@ jobs:
           lines="$("$plan" "$RUNNER_TEMP/runnerpools-before.json" "$RUNNER_TEMP/runnerpools-after.json" "$RUNNER_TEMP/nodes.json" "$RUNNER_TEMP/bundles.json")"
           echo "Lines to probe: $lines"
           echo "macos_line_probes=$lines" >> "$GITHUB_OUTPUT"
+      - name: Wait for the moved lines to roll
+        # The probes run from a workflow without cluster access, so this job
+        # holds them until no idle runner of a moved line still runs the old
+        # image; otherwise a probe can take one and fail on an image the
+        # deploy already replaced. Bounded and reports only; it holds the
+        # production lock while it waits.
+        if: steps.line-probes.outputs.macos_line_probes != '' && steps.line-probes.outputs.macos_line_probes != '[]'
+        continue-on-error: true
+        env:
+          LINES: ${{ steps.line-probes.outputs.macos_line_probes }}
+          ROLL_WAIT_SECONDS: 900
+        run: |
+          set -euo pipefail
+          wait=.github/scripts/runner-image-line-roll-wait.sh
+          [ -x "$wait" ] || exit 0
+          "$wait" "$LINES"
       - name: Diagnostics on failure
         # `--atomic` rolls back the release on timeout, so `helm history` and
         # most cluster state reflect the rolled-back revision rather than the

@@ -164,7 +164,7 @@
             id="prebuilds-chart"
             type="bar"
             labels={@analytics.result.dates}
-            extra_options={SandboxesLive.concurrency_chart_options(@analytics_preset)}
+            extra_options={builds_chart_options(@analytics.result.dates, @analytics_preset)}
             series={builds_series(@analytics.result)}
             y_axis_min={0}
             grid_lines
@@ -208,6 +208,7 @@
         <.filter_dropdown
           id="prebuilds-filter-dropdown"
           label={dgettext("dashboard_sandboxes", "Filter")}
+          all_used_label={dgettext("dashboard_sandboxes", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
@@ -227,6 +228,10 @@
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_sandboxes", "Clear filters")}
+        />
       </div>
       <.table
         id="prebuilds-table"

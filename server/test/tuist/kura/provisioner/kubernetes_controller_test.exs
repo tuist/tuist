@@ -1524,6 +1524,25 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
     end
   end
 
+  describe "manifest_revision/2 and the internal TLS control plane" do
+    # Existing instances take a new control-plane URL only through a revision
+    # change, and a region still on plaintext must keep its revision or every
+    # instance would re-apply on the deploy that ships this.
+    test "moves only for a region on the internal TLS URL" do
+      tls_url = "https://tuist-tuist-server.tuist.svc.cluster.local"
+      server = %Server{account: %Account{id: 1, name: "tuist"}}
+      stub(Tuist.Environment, :kura_tuist_tls_url, fn -> nil end)
+      plain = KubernetesController.manifest_revision(server, eu_region(%{tuist_base_url: "http://plain"}))
+      refute plain =~ "+cptls"
+
+      stub(Tuist.Environment, :kura_tuist_tls_url, fn -> tls_url end)
+      assert KubernetesController.manifest_revision(server, eu_region(%{tuist_base_url: "http://plain"})) == plain
+
+      moved = KubernetesController.manifest_revision(server, eu_region(%{tuist_base_url: tls_url}))
+      assert moved == plain <> "+cptls"
+    end
+  end
+
   describe "manifest_revision/2 and the CPU ceiling" do
     # The reconciler re-applies an existing instance only when the desired
     # revision differs from the annotation the live resource carries. A new

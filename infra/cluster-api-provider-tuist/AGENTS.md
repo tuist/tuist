@@ -524,7 +524,12 @@ picks the lend up rather than bootstrapping over it.
    key of its own (`rack-lease-<host>-ssh`) and publishing the public half in
    `status.sshPublicKey`; any other host it refuses.
 3. The lender cordons its Node and waits for its jobs to finish (a host is
-   never handed over mid-job), revokes the host's identity here, deletes its
+   never handed over mid-job) and for its macOS sandboxes to leave the host
+   (`bootstrap.SandboxState`: journals and `sbx-` VMs in tart-kubelet's
+   store). The cordon makes the env's server archive them off the host. A
+   journal names the Node that wrote it, and tart-kubelet under any other
+   Node refuses every VM over it, as larch-runner-a05 did in staging on
+   2026-12-03. Then it revokes the host's identity here, deletes its
    Node and its per-machine egress Service, and hands the runtime over
    (`bootstrap.HandOverRuntime`): it moves the host's runtime owner marker to
    the borrower and authorizes the borrower's key, then sets `spec.phase: Lent`
@@ -550,7 +555,9 @@ picks the lend up rather than bootstrapping over it.
 
 **Returning** (clearing `lendTo`) runs Returning, Released, Reclaimed. The
 lender sets `spec.phase: Returning`; the borrower cordons its Node, waits for
-its jobs, revokes the identity, deletes the Node and reports Released. Only
+its jobs and, on a host it ran its runtime on, for its macOS sandboxes to be
+archived (`SandboxesOnHost`), revokes the identity, deletes the Node and
+reports Released. Only
 then does the lender take the runtime back: it removes the borrower's key and
 moves the marker home, deletes the tailnet devices the host ran as in both
 envs (each takeover logs it in as a new device, and the old one would keep
@@ -2382,6 +2389,97 @@ another env"). An annotation on the lender's RackAppleSiliconMachine has no
 effect on a lent host, so alder runs one Tart only when staging, canary and
 production all select it.
 
+## Host Tailscale upgrades
+
+Mac hosts' `tailscaled` moves the same way as Tart, through the drift loop.
+The image carries the default (`TAILSCALE_VERSION`) at
+`/opt/tailscale/tailscale-darwin-arm64.tar.gz` and both it and
+`TAILSCALE_NEXT_VERSION` under `/opt/tailscale/releases/<version>/`. A host
+runs:
+
+1. the release its Machine's (or lent host's `RackHostLease`'s)
+   `tuist.dev/tailscale-version` annotation names, else
+2. `macosFleet.tailscale.version` (`CAPI_TAILSCALE_VERSION`), else
+3. the image's `TAILSCALE_VERSION`.
+
+A pin never turns Tailscale on for a fleet without it, and one naming a release
+the image lacks is ignored with a `TailscaleVersionUnavailable` event. Adding a
+release to the image changes no unpinned host's hash; selecting it drifts
+exactly the hosts that select it, `--machine-max-concurrent-reconciles` (4) at a
+time. The push stops `tailscaled`, swaps the binaries and starts it again with
+the same state, so each host is off the tailnet for a few seconds: its log
+shipping, metrics scrapes, VNC relays and runner-cache routes resume when it
+reconnects, and running VMs keep running.
+
+A push that falls back to the tailnet (`SkipTailscaleInstall`) cannot swap
+`tailscaled` under its own session. It stamps the host converged anyway, so
+confirm the version rather than trusting the hash:
+
+```bash
+kubectl annotate rasm <machine> tuist.dev/tailscale-version=1.106.4   # or samm
+# on any 1.106.4 node: a link with ML-KEM-768 reads wg-v1-ts-pqh-v1
+tailscale status --json | jq '.Peer[] | {HostName, Protocol}'
+```
+
+The Tailscale admin console's Machines page (or the devices API's
+`clientVersion`) lists every device's version.
+
+The annotation is the switch and the revert, and neither needs a deploy: no
+chart renders these objects, and the operators patch them by merge, so a
+deploy keeps it. It wins over `macosFleet.tailscale.version` in either
+direction. A host borrowed from another env is pinned on its `RackHostLease`
+in the borrowing cluster.
+
+```bash
+kubectl -n <ns> annotate --overwrite samm|rasm|rackhostlease <name> tuist.dev/tailscale-version=1.106.4  # move
+kubectl -n <ns> annotate --overwrite samm|rasm|rackhostlease <name> tuist.dev/tailscale-version=1.96.5   # revert
+kubectl -n <ns> annotate --overwrite samm,rasm,rackhostlease --all tuist.dev/tailscale-version=1.96.5    # revert an env
+```
+
+The annotation starts a reconcile at once; the push takes about as long as a
+drift push, and the host is off the tailnet for a few seconds. Move each env
+by annotation, one host first, and set `macosFleet.tailscale.version` only once
+every env runs the release, then remove the annotations. A Machine created
+after a revert follows the fleet value, so annotate it too. Keep a release in
+the image until no environment selects it.
+
+Annotating a `samm` or `rasm` needs the write tier; a `rackhostlease` or `rlm`
+needs `tuist-fleet-unwedge`'s patch on them (standing on staging, an elevation
+on canary and production). RBAC cannot limit a patch to annotations, so that
+grant also lets the write tier patch a lease's spec, which belongs to the
+lender, and a RackLinuxMachine's. Patch only the annotation.
+
+Confirm a link from the 1.106.3 operator proxies, which report no `Protocol`:
+`tailscale whois --json <peer IP> | jq .Node.Cap` reads 152 for a 1.106 peer,
+and `tailscale debug metrics` counts
+`wireguard_handshake_hybrid_{initiator,responder}_completed` beside the
+classical counters. On staging on 2026-12-05, a Scaleway mini's pin took 20 to
+35 s from annotation to pushed hash and its revert 23 s; the xcresult VM's
+ConfigMap switch and restart took 60 to 90 s to a Ready VM.
+
+Rack Linux nodes install Tailscale from pkgs.tailscale.com at install time
+(`rackinstall` seed), at whatever release is newest then. Their node
+configuration pins it once `rackLinuxFleet.tailscale.version` or a
+RackLinuxMachine's `tuist.dev/tailscale-version` names a release: the node
+agent installs exactly that release, up or down, holds the package, and does it
+before restarting containerd and the kubelet (any configuration change restarts
+both). The install runs in a transient systemd unit, because the package
+restarts `tailscaled` and the operator's own apply reaches the node over the
+tailnet. An edge is one of its site's two subnet routers, so move one edge,
+check `tailscale status` on it, then its pair. The annotation moves and reverts
+a node without a deploy, as on the Macs, and wins over the fleet value:
+`kubectl -n <ns> annotate --overwrite rlm <name> tuist.dev/tailscale-version=<release>`.
+The node agent applies it within its 30-second poll; apt installs the release
+in either direction.
+
+Production's nodes ran these releases before any was pinned (read from the
+admin console on 2026-12-04). They are the revert targets for the first move:
+
+| Nodes | Release |
+| --- | --- |
+| ber1-edge-a, ber1-edge-b, ber1-store-a | 1.104.5 |
+| larch-edge-a, larch-edge-b, larch-store-a | 1.104.7 |
+
 ## Module layout
 
 ```
@@ -2642,7 +2740,11 @@ starts QEMU with `-global virtio-blk-device.write-cache=off`, so the guest stops
 sending flushes `noflush` discards anyway (fsync 44k to 75k per second), and
 with every virtio-blk device on one polling iothread, which cuts a request's
 round trip from about 8.8 to 5.8 µs (fsync 74k to about 110k). Kata's own
-`enable_iothreads` is slower; keep it off. Write
+`enable_iothreads` is slower; keep it off. Each idle iothread waits in
+`io_uring_enter` with poll requests in flight, which the 6.8 kernel counts as
+iowait, so host IO PSI (`node_pressure_io_*`) and CPU iowait read near one
+blocked task per running VM even on an idle disk. Judge host disk contention by
+md4/NVMe busy time and latency, or guest PSI, not host IO PSI. Write
 the wrapper before the drop-in, and never keep it without `noflush`: without it
 write-through flushes the host after every write. runc Pods keep
 overlayfs. A fresh join sets it up; on the Ready path
@@ -2870,6 +2972,75 @@ converge's hash, so changing them rolls to every rack host. Neither the re-push
 nor the converge restarts sshd, because both run over the session sshd serves.
 A host whose `:22` is already dead cannot receive them. Recover it out of band
 with `systemctl reset-failed ssh.service ssh.socket && systemctl start ssh.socket`.
+
+## Host OpenSSH: post-quantum key exchange
+
+The operator's SSH client (`golang.org/x/crypto/ssh`) offers
+`mlkem768x25519-sha256` but not `sntrup761x25519-sha512`, and Ubuntu 24.04's
+OpenSSH 9.6 offers only the latter, so its connections to OVH and Vultr hosts
+(public addresses, off the tailnet) use classical `curve25519-sha256`. The
+image carries `/opt/openssh-noble`: Ubuntu 26.04's OpenSSH source package
+rebuilt for noble unchanged (Dockerfile `openssh-noble-builder`, pinned by
+source sha256; same config paths, units and socket activation as noble's).
+`reconcileHostOpenSSH` (`controllers/linux/host_openssh.go`) switches a host
+by its Machine's annotation, last on the OVH and Vultr Ready paths and never
+as a return path:
+
+```bash
+# On (one host), and the no-deploy revert to noble's own packages:
+kubectl -n <ns> annotate --overwrite ovhdedicatedmachine <name> tuist.dev/openssh=backport
+kubectl -n <ns> annotate --overwrite ovhdedicatedmachine <name> tuist.dev/openssh=stock
+# (vultrmachine for Vultr hosts). Removing the annotation leaves the host as it is.
+kubectl get node <name> -o jsonpath='{.metadata.annotations.tuist\.dev/openssh-applied}{"\n"}'
+```
+
+- No annotation, an unknown value, or `backport` on an image without the
+  packages never dials the host, so the code ships dark. Annotations live on
+  the Machine, which deploys do not reset.
+- The provider pipes the packages over its pinned SSH connection, and
+  `host_openssh.sh` runs as the transient oneshot unit `tuist-openssh-switch`,
+  so a dropped connection cannot stop it half way; the next reconcile finds
+  the result. It refuses (exit 3, nothing changed) unless ssh.service has
+  `KillMode=process` and the target sshd accepts the live config (`sshd -t`
+  from the unpacked package). It keeps the stock packages it replaces in
+  `/var/lib/tuist/openssh/stock`, so the revert does not need the archive.
+  `policy-rc.d` stops dpkg restarting sshd unchecked; after the install it
+  runs `sshd -t`, restarts ssh.service (sessions survive), and needs a local
+  connection to reach user authentication, with ML-KEM for the backport.
+  Any failure reinstalls the previous packages (exit 3); exit 5 means that
+  failed too. The Node's `tuist.dev/openssh-applied` or
+  `tuist.dev/openssh-failed` holds the mode and script hash; a failed switch
+  is not retried until it changes. Log on the host:
+  `/var/lib/tuist/openssh/switch.log`.
+- A listener systemd stopped tracking (`ssh.service: Found left-over process
+  ... (sshd)` in syslog) survives every `KillMode=process` restart and keeps
+  accepting beside the new one. After a switch it runs the other version's
+  per-connection binary: a 9.6 listener re-execs `/usr/sbin/sshd -R`, which
+  10.x refuses (`sshd[...]: -R not supported here` in syslog), and the
+  connection resets before authentication. The restart therefore stops every
+  `[listener]` in ssh.service's control group but its `MainPID`, and fails
+  (rolling back) if one does not exit. A switch the provider could not reach
+  logs `OpenSSH switch did not finish; will retry` and is retried only on
+  the 10-minute resync.
+- Roll the backport beyond one host only after a staging host has gone
+  backport → stock → backport with each step stamped on the Node within a
+  minute of the annotation, and the provider's own dials reached it from an
+  exempt address (the pod subnet) with no resets.
+- OpenSSH 9.8+ penalises source addresses that fail to authenticate
+  (`PerSourcePenalties`, on by default): 5 s per failed authentication and
+  1 s per connection dropped before it, and once an address has 15 s it is
+  refused until they lapse. Callers that share an address (cluster egress,
+  the kube-impersonator's orb tunnel) would share the penalty, so `backport`
+  hosts exempt them in `/etc/ssh/sshd_config.d/005-tuist-penalty-exempt.conf`
+  (`PerSourcePenaltyExemptList`): the pod subnet from
+  `kube-system/kubeadm-config` plus `--ssh-ingress-allow-cidrs`. Changing
+  either rewrites only the drop-in; `stock` removes it, since 9.6 rejects the
+  keyword.
+- Ubuntu 26.04's security updates are not picked up by `apt`: bump
+  `OPENSSH_NOBLE_SOURCE` and its sha256s with each `resolute-security`
+  release, which rolls every `backport` host on its next resync. The weekly
+  `OpenSSH Noble Backport` workflow fails, and posts to Slack, when the pin
+  is behind, and prints the new pins.
 
 ## Node memory governance
 

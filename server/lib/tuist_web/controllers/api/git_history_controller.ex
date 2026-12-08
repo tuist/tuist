@@ -470,7 +470,11 @@ defmodule TuistWeb.API.GitHistoryController do
 
       result =
         Upload.with_entries(key, project.account, kind, fn entries ->
-          GitHistory.record_upload(repository_id, sha, entries, base_sha)
+          # A write a job finishes reads the upload again.
+          case GitHistory.record_upload(repository_id, sha, entries, base_sha, key) do
+            :queued -> {:keep, :queued}
+            result -> result
+          end
         end)
 
       case result do

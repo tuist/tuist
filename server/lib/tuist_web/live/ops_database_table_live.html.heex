@@ -40,6 +40,7 @@
             <.filter_dropdown
               id="ops-db-table-filter"
               label={dgettext("dashboard", "Filter")}
+              all_used_label={dgettext("dashboard", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_filters}
             />
@@ -59,6 +60,10 @@
           </div>
           <div :if={Enum.any?(@active_filters)} data-part="ops-db-table-active-filters">
             <.active_filter :for={filter <- @active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_filters}
+              label={dgettext("dashboard", "Clear filters")}
+            />
           </div>
 
           <.alert :if={@preview_error} status="error" title={@preview_error} />

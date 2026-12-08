@@ -266,6 +266,7 @@ defmodule Tuist.Runners.GitLab do
         account_id: account.id,
         fleet_name: target.pool_name,
         requested_dispatch_label: target.requested_dispatch_label,
+        runner_image: Map.get(target, :runner_image),
         platform: Atom.to_string(target.platform),
         vcpus: target.vcpus,
         memory_gb: target.memory_gb,

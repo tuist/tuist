@@ -6,8 +6,10 @@ import OpenAPIRuntime
 import Path
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistHAR
 
+@Suite(.coverageAttribution)
 struct HARRecordingMiddlewareTests {
     @Test(.inTemporaryDirectory)
     func intercept_recordsResponseInDetachedTask() async throws {

@@ -31,6 +31,13 @@ hcloudLoadBalancerExporter:
 # chart owns pulse-dashboard-auth, including the write-only Basic auth keys
 # the collectors use. No backend runs in this release.
 
+# How the workload collectors reach Pulse: `http`, or `https` verified
+# against the Pulse release's CA (Secret pulse-tls-ca). Set per environment,
+# only once its Pulse serves TLS (infra/helm/pulse `tls.mode` serve). See
+# README.md, "Pulse TLS", for the order and the no-deploy revert.
+pulseClient:
+  scheme: http
+
 # Upstream grafana/k8s-monitoring chart values. Everything under this key
 # is passed verbatim to the subchart — see
 # https://github.com/grafana/k8s-monitoring-helm/tree/main/charts/k8s-monitoring
@@ -2816,14 +2823,15 @@ k8s-monitoring:
         // and filtering a day of every cluster log for these few thousand lines
         // exhausted the datanode's scan memory. The table is created on first
         // write with a 30-day TTL, since its lines carry session IDs and URLs.
-        // Same endpoint, credentials and on-disk buffer as pulse_logs.
+        // Same endpoint, credentials, TLS and on-disk buffer as pulse_logs
+        // (pulse-client in the overlays).
         loki.write "pulse_web_logs" {
           wal {
             enabled = true
             max_segment_age = "1h"
           }
           endpoint {
-            url = "http://pulse.observability.svc.cluster.local:4000/v1/loki/api/v1/push"
+            url = coalesce(remote.kubernetes.configmap.pulse_client.data["scheme-override"], remote.kubernetes.configmap.pulse_client.data["scheme"]) + "://pulse.observability.svc.cluster.local:4000/v1/loki/api/v1/push"
             headers = {
               "X-Pulse-DB-Name" = "public",
               "X-Pulse-Pipeline-Name" = "loki_otlp",
@@ -2833,6 +2841,9 @@ k8s-monitoring:
             basic_auth {
               username = convert.nonsensitive(remote.kubernetes.secret.pulse_logs.data["ingest-username"])
               password = remote.kubernetes.secret.pulse_logs.data["ingest-password"]
+            }
+            tls_config {
+              ca_pem = convert.nonsensitive(coalesce(remote.kubernetes.secret.pulse_tls_ca.data["ca.crt"], ""))
             }
           }
         }

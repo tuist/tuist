@@ -533,12 +533,17 @@ defmodule TuistWeb.BazelInvocationsLive do
             <.filter_dropdown
               id="bazel-invocations-filter-dropdown"
               label={dgettext("dashboard_projects", "Filter")}
+              all_used_label={dgettext("dashboard_projects", "All filters in use")}
               available_filters={@available_filters}
               active_filters={@active_filters}
             />
           </div>
           <div :if={Enum.any?(@active_filters)} data-part="active-filters">
             <.active_filter :for={filter <- @active_filters} filter={filter} />
+            <.clear_filters
+              active_filters={@active_filters}
+              label={dgettext("dashboard_projects", "Clear filters")}
+            />
           </div>
           <div :if={Enum.any?(@invocations)} data-part="bazel-invocations-table">
             <.table
@@ -980,6 +985,7 @@ defmodule TuistWeb.BazelInvocationsLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_projects", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure"],
         options_display_names: %{
@@ -995,6 +1001,7 @@ defmodule TuistWeb.BazelInvocationsLive do
         id: "command",
         field: :command,
         display_name: dgettext("dashboard_projects", "Command"),
+        placeholder: dgettext("dashboard_projects", "Enter command"),
         type: :text,
         operator: :=~,
         value: ""
@@ -1005,6 +1012,7 @@ defmodule TuistWeb.BazelInvocationsLive do
         id: "is_ci",
         field: :is_ci,
         display_name: dgettext("dashboard_projects", "Environment"),
+        searchable: false,
         type: :option,
         options: [:ci, :local],
         options_display_names: %{

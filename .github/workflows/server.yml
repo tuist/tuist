@@ -10,6 +10,7 @@ on:
       - tuist_ex/**
       - noora/**
       - condukt/**
+      - mldsa/**
       - .github/workflows/server.yml
       - .github/actions/setup-server-mix/action.yml
       - .github/actions/mise/action.yml
@@ -24,6 +25,7 @@ on:
       - tuist_ex/**
       - noora/**
       - condukt/**
+      - mldsa/**
       - .github/workflows/server.yml
       - .github/actions/setup-server-mix/action.yml
       - .github/actions/mise/action.yml
@@ -620,7 +622,7 @@ jobs:
           MIX_OS_DEPS_COMPILE_PARTITION_COUNT: 1
         run: ./mise/tasks/security.sh
   docker_build:
-    name: Docker build
+    name: Docker build (${{ matrix.debian_suite }})
     # Bigger shape: the server image build (Elixir release compile inside
     # the dind sidecar) OOMs the 2 vCPU / 8 GB default microVM.
     # Pushes to main skip it: server-release.yml and
@@ -629,6 +631,12 @@ jobs:
     runs-on: tuist-linux-large
     timeout-minutes: 75
     if: github.repository == 'tuist/tuist' && github.event_name != 'push' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && github.event_name != 'schedule'
+    # Managed environments pick their suite in server.image.debianSuite; both
+    # must build and boot until every environment runs trixie.
+    strategy:
+      fail-fast: false
+      matrix:
+        debian_suite: [bookworm, trixie]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -655,6 +663,7 @@ jobs:
             --build-arg TUIST_VERSION=1.24.11.11 \
             --build-arg MIX_ENV=prod \
             --build-arg APT_CACHE_BUST=${{ github.sha }} \
+            --build-arg DEBIAN_SUITE=${{ matrix.debian_suite }} \
             "$GITHUB_WORKSPACE" > "$log_file" 2>&1 &
           build_pid=$!
           while kill -0 "$build_pid" 2>/dev/null; do
@@ -684,6 +693,7 @@ jobs:
             --env TUIST_SSO_REQUIRE_LOGIN_DOMAIN_VERIFICATION=true \
             --env TUIST_OBJECT_STORAGE_PROVIDER=azure_blob \
             --env TUIST_PROMETHEUS_ENABLED=1 \
+            --env DEBIAN_SUITE=${{ matrix.debian_suite }} \
             tuist/tuist \
             /app/bin/tuist eval '
               :web = Tuist.Environment.mode()
@@ -699,6 +709,12 @@ jobs:
               {:ok, _} = Application.ensure_all_started(:inets)
               {:ok, {{_, 200, _}, _, _}} = :httpc.request(~c"http://127.0.0.1:9091/metrics")
               :ok = Supervisor.stop(supervisor)
+              # Trixie builds OTP against OpenSSL 3.5, so TLS offers ML-KEM first.
+              if System.fetch_env!("DEBIAN_SUITE") == "trixie" do
+                true = :mlkem768 in :crypto.supports(:kems)
+                {:ok, _} = Application.ensure_all_started(:ssl)
+                [:x25519mlkem768 | _] = :ssl.groups(:default)
+              end
             '
       - name: Install Trivy
         env:

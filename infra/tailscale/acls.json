@@ -4,43 +4,26 @@
 // The file lives in the repo so changes go through code review,
 // not via someone's browser session.
 //
-// HOW IT REACHES THE TAILNET: today, by hand. Paste this file into
-// the Tailscale admin console under "Access controls". Nothing in
-// CI applies it, so a merged change to this file has NO effect
-// until someone does that, a fact worth remembering when a fresh
-// grant appears not to work.
+// HOW IT REACHES THE TAILNET: .github/workflows/tailscale-policy.yml.
+// Pull requests validate this file and run its tests on Tailscale's
+// side; a merge to main applies it once a required reviewer approves
+// the `tailscale-policy` GitHub environment; an hourly check reports
+// drift. A merged change has no effect until that approval, a fact
+// worth remembering when a fresh grant appears not to work. Until the
+// workflow's identities are set up, it is still pasted by hand.
 //
-// Manual is a DECISION, not a platform limitation, and not an
-// oversight to go fix. Tailscale does expose the policy file over
-// its API (`GET`/`POST /api/v2/tailnet/<tailnet>/acl`, accepting
-// HuJSON and honouring `If-Match` for optimistic concurrency, plus
-// an `/acl/validate` endpoint), and ships an official GitHub Action,
-// `tailscale/gitops-acl-action`, that runs `action: test` on pull
-// requests and `action: apply` on merge.
+// The apply credential's `policy_file` scope is whole-file: it can
+// open production data planes, widen what existing credentials may
+// join as (tagOwners), take routes (autoApprovers) and turn on SSH
+// from a tag. It therefore holds no stored secret (GitHub OIDC
+// federated identity, minted only by that environment's job from the
+// workflow on main), and a person, never an agent, approves every
+// apply. Threat model, setup and break-glass:
+// infra/tailscale/README.md.
 //
-// We are not using it yet, because the `policy_file` scope is
-// whole-file: there is no way to authorise a credential for "may
-// edit the staging grants" and nothing else. A CI identity able to
-// apply this file could therefore add a
-// `tailscale.com/cap/kubernetes` grant on
-// `tag:tuist-k8s-production` handing its holder
-// `tuist-production-write`, exactly the elevation the JIT flow
-// exists to gate behind a stated intent, a TTL and a second human.
-// Automating the paste would put that capability behind "can land a
-// commit on main" instead. The `tests` block below cannot backstop
-// it either: Tailscale's test engine does not resolve `autogroup:*`,
-// so the human grants are precisely the ones an automated `apply`
-// would validate the least.
-//
-// Revisit when both halves have an answer: federated identity
-// (GitHub Actions OIDC, so no long-lived secret, see
-// https://tailscale.com/kb/1581/workload-identity-federation) for
-// the credential, and some way to keep production-tier grants off
-// the automated path. Until then, a human pastes it.
-//
-// Note the OAuth client we already have, used by tuist-ops's
-// TuistOps.JIT.TailscaleClient, is deliberately `users:read` only
-// and cannot write this file.
+// Note the OAuth client used by tuist-ops's
+// TuistOps.JIT.TailscaleClient is deliberately `users:read` only and
+// cannot write this file.
 //
 // There is no catch-all grant. Every path on the tailnet is one of the
 // grants below; a flow that is not listed is denied. When something stops
@@ -258,6 +241,9 @@
 		//          this way or not at all. Without this port the VM cannot
 		//          connect, which is silent: its logs reach neither kubectl
 		//          nor Loki.
+		//   :8443  the same ClickHouse over HTTPS, which the xcresult VMs
+		//          move to at clickhouse.managed.tls.mode `use`. Granted
+		//          ahead of that step; 8123 goes once every env is at `only`.
 		//   :4317  the Alloy receiver's OTLP gRPC intake, for the xcresult
 		//          VMs' spans (TUIST_OTEL_EXPORTER_OTLP_ENDPOINT in
 		//          values-managed-production.yaml).
@@ -277,17 +263,17 @@
 		{
 			"src": ["tag:tuist-macmini-staging"],
 			"dst": ["tag:tuist-k8s-staging"],
-			"ip":  ["tcp:5432", "tcp:8123", "tcp:4317", "tcp:3100"],
+			"ip":  ["tcp:5432", "tcp:8123", "tcp:8443", "tcp:4317", "tcp:3100"],
 		},
 		{
 			"src": ["tag:tuist-macmini-canary"],
 			"dst": ["tag:tuist-k8s-canary"],
-			"ip":  ["tcp:5432", "tcp:8123", "tcp:4317", "tcp:3100"],
+			"ip":  ["tcp:5432", "tcp:8123", "tcp:8443", "tcp:4317", "tcp:3100"],
 		},
 		{
 			"src": ["tag:tuist-macmini-production"],
 			"dst": ["tag:tuist-k8s-production"],
-			"ip":  ["tcp:5432", "tcp:8123", "tcp:4317", "tcp:3100"],
+			"ip":  ["tcp:5432", "tcp:8123", "tcp:8443", "tcp:4317", "tcp:3100"],
 		},
 		{
 			// The in-cluster ClickHouse as a Tailscale Service, served by the
@@ -297,18 +283,18 @@
 			// cover.
 			"src": ["tag:tuist-macmini-production"],
 			"dst": ["svc:tuist-clickhouse-production"],
-			"ip":  ["tcp:8123"],
+			"ip":  ["tcp:8123", "tcp:8443"],
 		},
 		{
 			// The same for staging's and canary's in-cluster ClickHouse.
 			"src": ["tag:tuist-macmini-staging"],
 			"dst": ["svc:tuist-clickhouse-staging"],
-			"ip":  ["tcp:8123"],
+			"ip":  ["tcp:8123", "tcp:8443"],
 		},
 		{
 			"src": ["tag:tuist-macmini-canary"],
 			"dst": ["svc:tuist-clickhouse-canary"],
-			"ip":  ["tcp:8123"],
+			"ip":  ["tcp:8123", "tcp:8443"],
 		},
 		{
 			// The CNPG pooler, for when it is served the same way
@@ -595,8 +581,9 @@
 		// have no route to the other site's machines segment until the
 		// inter-site link carries it. The hosts only: their pf refuses the
 		// VMs the tailnet range, and zot takes pushes from whoever reaches it.
+		// Canary's borrowed rack host pulls through the same cache.
 		{
-			"src": ["tag:tuist-macmini-production"],
+			"src": ["tag:tuist-macmini-production", "tag:tuist-macmini-canary"],
 			"dst": ["tag:tuist-rack-node"],
 			"ip":  ["tcp:5000"],
 		},
@@ -886,7 +873,7 @@
 	// cluster tags hold tcp:22 to the minis for drift updates, so the SSH
 	// policy is the only thing between them and a VM shell. The test
 	// engine doesn't resolve `autogroup:*`, so the admin rule has no
-	// accept assertion here; check it by hand after a paste.
+	// accept assertion here; check it by hand after an apply.
 	"sshTests": [
 		{
 			"src":  "tag:tuist-k8s-staging",
@@ -922,7 +909,7 @@
 	// human grants (Talos, MDM, Omada UI, rack SSH, macOS fleet SSH,
 	// staging kubectl) are
 	// exercised only by the live access decisions in the console. Check
-	// them by hand after a paste (NOTES.md in the draft lists how).
+	// them by hand after an apply.
 	"tests": [
 		// Cluster -> same-env Mac minis: scrape, drift SSH and VNC relay.
 		{
@@ -1026,6 +1013,7 @@
 			"accept": [
 				"tag:tuist-k8s-staging:5432",
 				"tag:tuist-k8s-staging:8123",
+				"tag:tuist-k8s-staging:8443",
 				"tag:tuist-k8s-staging:4317",
 				"tag:tuist-k8s-staging:3100",
 				"10.128.0.10:4000",
@@ -1036,6 +1024,7 @@
 				"tag:tuist-k8s-staging:80",
 				"tag:tuist-k8s-production:5432",
 				"tag:tuist-k8s-production:8123",
+				"tag:tuist-k8s-production:8443",
 				"tag:tuist-k8s-production:3100",
 				"tag:tuist-k8s-canary:5432",
 				"tag:tuist-macmini-staging:22",
@@ -1049,6 +1038,7 @@
 			"accept": [
 				"tag:tuist-k8s-canary:5432",
 				"tag:tuist-k8s-canary:8123",
+				"tag:tuist-k8s-canary:8443",
 				"tag:tuist-k8s-canary:4317",
 				"tag:tuist-k8s-canary:3100",
 			],
@@ -1063,6 +1053,7 @@
 			"accept": [
 				"tag:tuist-k8s-production:5432",
 				"tag:tuist-k8s-production:8123",
+				"tag:tuist-k8s-production:8443",
 				"tag:tuist-k8s-production:4317",
 				"tag:tuist-k8s-production:3100",
 				"tag:tuist-rack-node:5000",
@@ -1096,6 +1087,7 @@
 			"deny": [
 				"tag:tuist-k8s-staging:5432",
 				"tag:tuist-k8s-staging:8123",
+				"tag:tuist-k8s-staging:8443",
 				"tag:tuist-k8s-staging:4317",
 				"tag:tuist-k8s-staging:443",
 				"tag:tuist-k8s-production:3100",
@@ -1118,6 +1110,7 @@
 			"deny": [
 				"tag:tuist-k8s-production:5432",
 				"tag:tuist-k8s-production:8123",
+				"tag:tuist-k8s-production:8443",
 				"tag:tuist-k8s-production:4317",
 				"tag:tuist-k8s-production:80",
 				"tag:tuist-k8s-production:9000",

@@ -46,6 +46,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"0 5 * * *", Tuist.Sandboxes.Workers.RetentionWorker},
     {"@hourly", Tuist.Sandboxes.Workers.DiskSnapshotRetentionWorker},
     {"*/10 * * * *", Tuist.Sandboxes.Workers.RefreshMacSnapshotsWorker},
+    {"*/10 * * * *", Tuist.Sandboxes.Workers.KeepRestoreImagesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ArchiveSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ExpireSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ReapSimulatorsWorker},

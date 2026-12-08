@@ -8,9 +8,10 @@ import TuistConfig
 import TuistConstants
 import TuistHTTP
 
+import TestCoverageAttribution
 @testable import TuistConfigLoader
 
-@Suite(.serialized)
+@Suite(.serialized, .coverageAttribution)
 struct ConfigLoaderTests {
     @Test(.inTemporaryDirectory)
     func loadConfig_returns_toml_config_when_toml_exists() async throws {

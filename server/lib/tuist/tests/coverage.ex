@@ -68,6 +68,7 @@ defmodule Tuist.Tests.Coverage do
   alias Tuist.Tests.Coverage.Evidence
   alias Tuist.Tests.Coverage.ExcludedPaths
   alias Tuist.Tests.Coverage.RunInputs
+  alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.Coverage.Workers.TotalsWorker
   alias Tuist.Tests.CoverageFileLayout
@@ -223,6 +224,9 @@ defmodule Tuist.Tests.Coverage do
   end
 
   defp rows(coverage) do
+    paths = Scope.patterns(value(coverage, :paths, []))
+    scope = Scope.new(paths)
+
     files =
       case value(coverage, :path, nil) do
         nil ->
@@ -236,11 +240,16 @@ defmodule Tuist.Tests.Coverage do
           |> Stream.map(&(&1 |> JSON.decode!() |> file_row()))
       end
 
+    # Files outside the project's scope are never stored, so no figure or
+    # reader has to leave them out.
+    files = if scope, do: Stream.filter(files, &Scope.in_scope?(scope, &1.path)), else: files
+
     %{
       partial: value(coverage, :partial, false),
       tool: value(coverage, :tool, ""),
       tool_version: value(coverage, :tool_version, ""),
       platform: value(coverage, :platform, ""),
+      paths: paths,
       files: files
     }
   end
@@ -342,6 +351,7 @@ defmodule Tuist.Tests.Coverage do
         tool: value(coverage, :tool, ""),
         tool_version: value(coverage, :tool_version, ""),
         platform: value(coverage, :platform, ""),
+        paths: Scope.patterns(value(coverage, :paths, [])),
         shard_index: shard_index,
         expected_shards: expected_shards
       }
@@ -615,6 +625,7 @@ defmodule Tuist.Tests.Coverage do
       git_object_format: folded.object_format,
       scheme: test.scheme || "",
       platform: Map.get(coverage, :platform) || "",
+      paths: Map.get(coverage, :paths) || [],
       git_commit_sha: test.git_commit_sha || "",
       covered_lines: covered,
       executable_lines: executable,
@@ -765,7 +776,7 @@ defmodule Tuist.Tests.Coverage do
 
   @retention_tables %{
     files: ["coverage_files", "coverage_run_files", "coverage_file_layouts", "test_impact_diffs"],
-    runs: ["coverage_runs", "test_impact_runs"]
+    runs: ["coverage_runs"]
   }
 
   @commit_retention_tables ["coverage_file_deltas", "coverage_commit_targets"]
@@ -796,18 +807,10 @@ defmodule Tuist.Tests.Coverage do
         {table, days}
       end
 
-    # A dirty run's uncommitted paths keep the file retention, its row the run's.
-    files_days = Environment.coverage_retention_days().files
-
-    IngestRepo.query!(
-      "ALTER TABLE test_impact_runs MODIFY COLUMN dirty_files Array(Tuple(String, LowCardinality(String), String)) " <>
-        "DEFAULT [] TTL toDateTime(inserted_at) + INTERVAL #{files_days} DAY"
-    )
-
     listing_days = GitHistory.listing_retention_days()
     IngestRepo.query!("ALTER TABLE git_commit_files MODIFY TTL toDateTime(inserted_at) + INTERVAL #{listing_days} DAY")
 
-    detail ++ commits ++ [{"test_impact_runs.dirty_files", files_days}, {"git_commit_files", listing_days}]
+    detail ++ commits ++ [{"git_commit_files", listing_days}]
   end
 
   # The run's own rows keep the file retention; its evidence (every other

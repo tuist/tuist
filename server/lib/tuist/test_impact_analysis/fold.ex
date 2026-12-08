@@ -13,6 +13,17 @@ defmodule Tuist.TestImpactAnalysis.Fold do
     that skipped tests, by filter or through its impact run, isn't full,
     since it doesn't say which tests exist.
 
+  A run from a checkout with uncommitted changes records evidence like any
+  other: a version is keyed by the blobs the run executed, its working
+  tree's, so it matches wherever those contents come back, committed or not.
+  Its confirmations sit at its checkout key (`Checkout.key/3`), so they only
+  count where its uncommitted tracked files are the baseline's. It makes a
+  baseline when its client sent its whole uncommitted list, which selection
+  lays over later diffs (`Checkout.overlay/2`), as a CI job regenerating a
+  lock file needs; runs at one commit with different working trees make
+  different baselines. A dirty run of an older client, which didn't send the
+  list, makes none and confirms at a key no baseline matches.
+
   The evidence expires two days after its report
   (`Tuist.Tests.Coverage.Evidence.retention_days/0`), so a run close to that
   age records nothing: a commit folded again days later keeps what it has.
@@ -23,8 +34,10 @@ defmodule Tuist.TestImpactAnalysis.Fold do
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.TestImpactAnalysis.Baseline
+  alias Tuist.TestImpactAnalysis.Checkout
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TestEvidence
+  alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Evidence
   alias Tuist.Tests.Coverage.Instrumentation
@@ -51,13 +64,14 @@ defmodule Tuist.TestImpactAnalysis.Fold do
       runs = with_selection_skips(project.id, runs)
       whole = whole_evidence(project.id, runs)
       runs = Enum.filter(runs, &MapSet.member?(whole, &1.test_run_id))
+      runs = with_checkouts(project, runs)
 
       TestEvidence.record(project, Enum.sort_by(runs, & &1.ran_at, NaiveDateTime))
 
       runs
-      |> Enum.filter(&(Map.get(&1, :partial) == false))
-      |> Enum.group_by(&scope/1)
-      |> Enum.each(fn {scope, scope_runs} -> insert_baseline(project, scope, scope_runs) end)
+      |> Enum.filter(&(Map.get(&1, :partial) == false and Map.get(&1, :checkout_state) != :unknown))
+      |> Enum.group_by(&{scope(&1), &1.checkout_state})
+      |> Enum.each(fn {{scope, _state}, scope_runs} -> insert_baseline(project, scope, scope_runs) end)
 
       Repo.delete_all(from(b in Baseline, where: b.project_id == ^project.id and b.expires_at <= ^DateTime.utc_now()))
     end
@@ -83,6 +97,7 @@ defmodule Tuist.TestImpactAnalysis.Fold do
           platform: platform || "",
           git_branch: Map.get(List.first(runs), :git_branch) || "",
           test_run_ids: run_ids,
+          dirty_impact_run_id: Map.get(List.first(runs), :dirty_impact_run_id),
           ran_at: ran_at,
           expires_at: expires_at(ran_at),
           inserted_at: DateTime.truncate(DateTime.utc_now(), :second)
@@ -90,6 +105,38 @@ defmodule Tuist.TestImpactAnalysis.Fold do
       ],
       on_conflict: :nothing
     )
+  end
+
+  # Each run's checkout: a clean one confirms at its commit, its state "";
+  # a dirty one whose impact run holds its whole uncommitted list confirms at
+  # its checkout key and makes baselines of its working-tree state, keeping
+  # that impact run; any other dirty one confirms at a key nothing matches,
+  # its state `:unknown`.
+  defp with_checkouts(project, runs) do
+    dirty = Enum.filter(runs, &(Map.get(&1, :git_dirty) == true))
+
+    checkouts =
+      Storage.checkouts(project.id, for(run <- dirty, run.test_impact_run_id, uniq: true, do: run.test_impact_run_id))
+
+    Enum.map(runs, fn run ->
+      cond do
+        Map.get(run, :git_dirty) != true ->
+          Map.merge(run, %{checkout_state: "", dirty_impact_run_id: nil})
+
+        match?(%{complete: true}, Map.get(checkouts, run.test_impact_run_id)) ->
+          %{files: files, tracked_files: patterns, paths: paths} = Map.fetch!(checkouts, run.test_impact_run_id)
+          matcher = TrackedFiles.matcher(project, patterns, paths)
+
+          Map.merge(run, %{
+            checkout_state: Checkout.state(files),
+            checkout_key: Checkout.key(run.git_commit_sha, files, matcher),
+            dirty_impact_run_id: run.test_impact_run_id
+          })
+
+        true ->
+          Map.merge(run, %{checkout_state: :unknown, checkout_key: "#{run.git_commit_sha}~unknown"})
+      end
+    end)
   end
 
   defp scope(run), do: {run.git_repository_id, run.git_commit_sha, run.scheme || "", run.platform}

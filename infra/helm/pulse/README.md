@@ -309,6 +309,55 @@ identity that Kubernetes `podSelector`/`ipBlock` rules never match; without
 this policy Hubble shows them as `POLICY_DENIED` and Pulse has no
 `tuist-kube-apiserver` or `tuist-etcd` series. Pulse still authenticates them.
 
+### TLS (`tls.mode`)
+
+The frontends serve TLS on their HTTP (4000) and Postgres (4003) ports when
+`tls.mode.<environment>` says so, one step per deploy, staging first, then
+canary, then production:
+
+| Mode | 4000 and 4003 accept | Rolls |
+| --- | --- | --- |
+| `off` | plaintext | - |
+| `serve` | TLS and plaintext on the same port (`[http.tls]` and `[postgres.tls]` mode `prefer`) | frontends |
+| `only` | TLS only (`require`); the readiness probe moves to HTTPS | frontends |
+
+`serve` changes nothing for a client that keeps `http://`. Between `serve`
+and `only`, move each client to `https://` and have it verify against the CA
+in Secret `pulse-tls-ca` (`ca.crt`), in its own deploy: the Alloy writers
+(`infra/helm/k8s-monitoring`), the server's `TUIST_PULSE_URL` and the
+`sentryPulse` DSNs (server, registry, Kura), Symptoms, and Grafana's data
+sources through the PDC agents. The chart refuses `off` to `only` and back in
+one deploy. cert-manager issues the CA (`pulse-tls-ca`) and the frontends'
+certificate (Certificate `pulse-tls`, Secret `pulse-frontend-cert`, renewed a month before it expires and reloaded
+without a restart), because Pulse's deployer cannot read Secrets back to keep
+a Helm-generated CA; both Secrets outlive a return to `off`. The frontends
+mount only the certificate and its key. Clients in other namespaces need the
+CA certificate copied to them, which the client steps add. rustls on
+aws-lc-rs offers X25519MLKEM768 first, so a client that supports it gets
+hybrid post-quantum key exchange; one that does not gets X25519.
+
+The frontends read the mode as env (`PULSE_FRONTEND__HTTP__TLS__MODE` and
+`PULSE_FRONTEND__POSTGRES__TLS__MODE`) from ConfigMap `pulse-frontend-tls`,
+then from `pulse-tls-override`, which the chart never renders. Kubernetes keeps
+the last source's value, and `config.toml` leaves `mode` out because Pulse
+ranks its config file above env. So each step reverts without a deploy, and the
+revert survives later deploys (`observability` write; canary and production
+need an elevation):
+
+```sh
+# From only: plaintext again (prefer). From serve: TLS off (disable).
+kubectl -n observability create configmap pulse-tls-override \
+  --from-literal=PULSE_FRONTEND__HTTP__TLS__MODE=prefer \
+  --from-literal=PULSE_FRONTEND__POSTGRES__TLS__MODE=prefer
+kubectl -n observability rollout restart deployment/pulse-frontend
+```
+
+Delete `pulse-tls-override` and restart the frontends to undo it, and before
+the next step forward. By deploy:
+
+- Revert from `only`: `serve` admits plaintext again.
+- Revert from `serve`: `off`. Move clients back to `http://` first.
+
 ## Errors
 
 Errors are Sentry events stored one row per event in `errors`. Pulse accepts

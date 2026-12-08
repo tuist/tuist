@@ -20,19 +20,25 @@ import TuistHTTP
         public let storageKey: String?
         /// The platform the tests ran on (`ios`, `macos`, …).
         public let platform: String?
+        /// The project's coverage paths, repository-relative, a `!` in front of an exclusion: the
+        /// files the coverage was scoped to, which the server stores the run under. Empty is the
+        /// whole repository.
+        public let paths: [String]
 
         public init(
             tool: String,
             partial: Bool,
             files: [XcodeCoverageFile]? = nil,
             storageKey: String? = nil,
-            platform: String? = nil
+            platform: String? = nil,
+            paths: [String] = []
         ) {
             self.tool = tool
             self.partial = partial
             self.files = files
             self.storageKey = storageKey
             self.platform = platform
+            self.paths = paths
         }
     }
 #endif

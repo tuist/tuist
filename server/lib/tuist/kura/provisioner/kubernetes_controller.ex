@@ -777,7 +777,18 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
       cpu_revision_suffix(entitlements) <>
       memory_revision_suffix(region, entitlements) <>
       claim_revision_suffix(claim) <>
-      egress_revision_suffix(egress) <> private_endpoint_revision_suffix(region)
+      egress_revision_suffix(egress) <>
+      private_endpoint_revision_suffix(region) <> control_plane_revision_suffix(region)
+  end
+
+  # The control-plane URL reaches existing instances only through a revision
+  # change, and only the move to the internal TLS URL (server.internalTLS.kura)
+  # moves it: every region on its plaintext URL keeps its revision and rolls
+  # nothing. Moving it re-applies each instance, which the controller rolls
+  # behind its primary handoff together with the CA it then mounts.
+  defp control_plane_revision_suffix(region) do
+    tls_url = Environment.kura_tuist_tls_url()
+    if tls_url && tuist_base_url(region) == tls_url, do: "+cptls", else: ""
   end
 
   # Reapply existing private instances when replicas or their entrance changes.

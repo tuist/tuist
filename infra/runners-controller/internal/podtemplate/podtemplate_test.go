@@ -142,8 +142,11 @@ func TestBuild_LinuxScheduling(t *testing.T) {
 	if _, present := pod.Spec.NodeSelector["tuist.dev/runtime"]; present {
 		t.Errorf("nodeSelector should NOT carry tuist.dev/runtime on Linux pools")
 	}
-	if len(pod.Spec.Tolerations) != 2 {
-		t.Fatalf("Tolerations = %+v, want the bare-metal runner-tier plus the reservation toleration", pod.Spec.Tolerations)
+	if len(pod.Spec.Tolerations) != 3 {
+		t.Fatalf("Tolerations = %+v, want the bare-metal runner-tier plus the reservation and floor tolerations", pod.Spec.Tolerations)
+	}
+	if floor := pod.Spec.Tolerations[2]; floor.Key != FloorTaintKey || floor.Value != ReservationValue(basePool("linux").Name) || floor.Effect != "NoSchedule" {
+		t.Errorf("floor Toleration = %+v, want %s=%s:NoSchedule for the pool alone", floor, FloorTaintKey, ReservationValue(basePool("linux").Name))
 	}
 	tol := pod.Spec.Tolerations[0]
 	if tol.Key != "tuist.dev/runner-tier" || tol.Value != "bare-metal" || tol.Effect != "NoSchedule" {
@@ -217,6 +220,65 @@ func TestBuild_LinuxTokenHoldersRunTheSidecarImage(t *testing.T) {
 	// Without a sidecar image every container keeps the pool's image.
 	if got := initContainerByName(t, build(t, pool), "poller").Image; got != pool.Spec.Image {
 		t.Errorf("poller image without a sidecar image = %q, want %q", got, pool.Spec.Image)
+	}
+}
+
+func TestWithDispatchTLS_MovesOnlyTheTokenHoldersToTLS(t *testing.T) {
+	const tlsURL = "https://server.tuist.svc.cluster.local/api/internal/runners/dispatch"
+	pod := build(t, basePool("linux"))
+	WithDispatchTLS(pod, tlsURL, "tuist-tuist-server-internal-ca")
+
+	for _, name := range []string{"poller", "metrics", "shell"} {
+		c := initContainerByName(t, pod, name)
+		if got := envValue(c.Env, "TUIST_RUNNER_DISPATCH_TLS_URL"); got != tlsURL {
+			t.Errorf("%s TLS URL = %q, want %q", name, got, tlsURL)
+		}
+		// The plaintext URL stays: it names the report URL the job receives.
+		if got := envValue(c.Env, "TUIST_RUNNER_DISPATCH_URL"); got != "http://internal-dispatch" {
+			t.Errorf("%s dispatch URL = %q, want the plaintext one", name, got)
+		}
+		if got := envValue(c.Env, "TUIST_RUNNER_DISPATCH_CA_FILE"); got != DispatchCAMountPath+"/ca.crt" {
+			t.Errorf("%s CA file = %q", name, got)
+		}
+		// curl would take an unhashed SSL_CERT_DIR as its only CA path.
+		if got, want := envValue(c.Env, "SSL_CERT_DIR"), map[bool]string{true: DispatchCAMountPath}[name == "shell"]; got != want {
+			t.Errorf("%s SSL_CERT_DIR = %q, want %q", name, got, want)
+		}
+		mounted := false
+		for _, m := range c.VolumeMounts {
+			mounted = mounted || (m.MountPath == DispatchCAMountPath && m.ReadOnly)
+		}
+		if !mounted {
+			t.Errorf("%s does not mount the CA read-only at %s", name, DispatchCAMountPath)
+		}
+	}
+	// The job's container never sees the TLS URL or the CA.
+	runner := pod.Spec.Containers[0]
+	if envValue(runner.Env, "TUIST_RUNNER_DISPATCH_TLS_URL") != "" || envValue(runner.Env, "TUIST_RUNNER_DISPATCH_CA_FILE") != "" {
+		t.Errorf("runner container got the dispatch TLS env: %v", runner.Env)
+	}
+	cas := 0
+	for _, v := range pod.Spec.Volumes {
+		if v.ConfigMap != nil && v.ConfigMap.Name == "tuist-tuist-server-internal-ca" {
+			cas++
+		}
+	}
+	if cas != 1 {
+		t.Errorf("CA ConfigMap volumes = %d, want 1", cas)
+	}
+
+	// macOS Pods have none of these sidecars, and an empty URL (the switch
+	// off) changes nothing.
+	mac := build(t, basePool("macos"))
+	before := len(mac.Spec.Volumes)
+	WithDispatchTLS(mac, tlsURL, "tuist-tuist-server-internal-ca")
+	if len(mac.Spec.Volumes) != before {
+		t.Errorf("macOS Pod got a CA volume")
+	}
+	off := build(t, basePool("linux"))
+	WithDispatchTLS(off, "", "tuist-tuist-server-internal-ca")
+	if envValue(initContainerByName(t, off, "poller").Env, "TUIST_RUNNER_DISPATCH_TLS_URL") != "" {
+		t.Errorf("empty TLS URL still moved the poller")
 	}
 }
 
@@ -1853,4 +1915,12 @@ func hasMount(mounts []corev1.VolumeMount, name, path string) bool {
 		}
 	}
 	return false
+}
+
+func TestBuild_RefusesImagePoolWithoutAgentImage(t *testing.T) {
+	pool := basePool("linux")
+	pool.Spec.ImagePool = true
+	if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "ghcr.io/tuist/sidecar:test", "", "", "", ""); err == nil {
+		t.Fatal("Build returned no error for an image pool without agentImage")
+	}
 }

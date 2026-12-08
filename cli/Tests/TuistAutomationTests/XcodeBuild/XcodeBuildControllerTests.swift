@@ -9,6 +9,7 @@ import TuistEnvironment
 import TuistProcess
 import TuistSupport
 
+import TestCoverageAttribution
 @testable import TuistAutomation
 @testable import TuistTesting
 
@@ -18,6 +19,7 @@ final class MockFormatter: Formatting {
     }
 }
 
+@Suite(.coverageAttribution)
 struct XcodeBuildControllerTests {
     var subject: XcodeBuildController!
     var formatter = MockFormatter()

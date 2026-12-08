@@ -95,6 +95,20 @@ removes all but the account.
   editors, shells) as root: the host holds kubelet and Tailscale credentials.
 - The CA key is fleet config and hashed; the principal comes from `NodeName`
   and the tart user from `SSHUser`, both per-host.
+- The operator tier's `tuist-ops-diag` (UID 481, principal `ops@<NodeName>`)
+  shares the drop-in's `Match` block, the guard and the auth log. Its pf rule
+  blocks only private, link-local and multicast destinations and loopback, so
+  it reaches the public internet. Its one extra sudo command is
+  `/usr/local/libexec/tuist-diag-vm` (`hostSSHVMWrapperBody`), which checks
+  every argument because sudoers cannot: it touches only `diag-*` VMs, starts
+  one only from a local `tuist-golden-*` base, within `HostCPU`/`HostMemoryMB`,
+  with at least 20% free disk (rack hosts sit between 15% and 30%) and while no other VM runs, and shares only the
+  operator's scratch directory and an empty `env`. Never give it a `tart`
+  subcommand that pulls, pushes, resizes or shares another path. It records its
+  VMs in `/private/var/db/tuist-diag-vm`, and the guard runs its `cleanup` once
+  no operator session is left. Its `powermode automatic|low|high` sets the
+  host's energy mode without a drain, records the mode it found there first,
+  and `cleanup` puts that mode back, so a session's change never outlives it.
 
 ## OS installer session
 

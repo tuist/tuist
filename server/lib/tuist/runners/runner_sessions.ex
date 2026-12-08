@@ -209,6 +209,16 @@ defmodule Tuist.Runners.RunnerSessions do
   Session-only occupancy is capped at six hours, matching the billing
   safety bound. A live claim still keeps a genuinely long-running Pod
   counted after that point; only an orphaned open session is ignored.
+
+  A Pod counts for the pool that holds it, named by its
+  `<pool>-runner-<hex>` name, not for the session's `fleet_name`, which
+  names the pool the job was routed to. They differ when a line's own
+  runner takes a job routed to its candidate pool
+  (`Catalog.claimable_fleet_names/1`). Counting those Pods for the
+  candidate sized it to the line's work: on 2026-12-07 the bundle-27
+  macOS 27 candidate reported 4 to 7 occupied with 0 to 2 claimed and grew
+  to 8 runners, while the line's own pool sat Pending for rack seats.
+  Claims already carry the claiming Pod's pool.
   """
   def occupied_counts_per_fleet do
     query = """
@@ -219,7 +229,7 @@ defmodule Tuist.Runners.RunnerSessions do
 
       UNION
 
-      SELECT fleet_name, pod_name
+      SELECT COALESCE(substring(pod_name FROM '^(.+)-runner-[0-9a-f]+$'), fleet_name) AS fleet_name, pod_name
       FROM runner_sessions
       WHERE ended_at IS NULL
         AND pod_name <> ''

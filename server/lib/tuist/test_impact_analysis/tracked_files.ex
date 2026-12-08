@@ -10,18 +10,24 @@ defmodule Tuist.TestImpactAnalysis.TrackedFiles do
   request (`tracked_files`), repository-relative globs. A pattern starting
   with `!` excludes the files it matches, defaults included, so a project
   can opt out of a default.
+
+  Only files inside the project's coverage paths (`Tuist.Tests.Coverage.Scope`)
+  are tracked: another product's build file in the same repository never
+  makes this project's run fall back.
   """
   alias Tuist.GitHistory
   alias Tuist.Projects.Project
   alias Tuist.Tests.Coverage.ExcludedPaths
+  alias Tuist.Tests.Coverage.Scope
 
-  defstruct includes: [], exclude_globs: [], excludes: nil, include_pattern: nil
+  defstruct includes: [], exclude_globs: [], excludes: nil, include_pattern: nil, scope: nil
 
   @doc """
   The matcher for a project's defaults and its configured `patterns`: each
-  include with whether it's a default, and the excludes.
+  include with whether it's a default, and the excludes, within the coverage
+  `paths` the run was configured with (all of the repository when empty).
   """
-  def matcher(%Project{} = project, patterns \\ []) do
+  def matcher(%Project{} = project, patterns \\ [], paths \\ []) do
     {excludes, configured} =
       (patterns || [])
       |> Enum.map(&String.trim/1)
@@ -38,7 +44,8 @@ defmodule Tuist.TestImpactAnalysis.TrackedFiles do
       includes: Enum.map(includes, fn {glob, default?} -> {glob, default?, glob |> regex() |> Regex.compile!()} end),
       exclude_globs: excludes,
       excludes: excludes |> ExcludedPaths.pattern() |> ExcludedPaths.compile(),
-      include_pattern: includes |> Enum.map(&elem(&1, 0)) |> ExcludedPaths.pattern()
+      include_pattern: includes |> Enum.map(&elem(&1, 0)) |> ExcludedPaths.pattern(),
+      scope: Scope.new(paths)
     }
   end
 
@@ -47,7 +54,7 @@ defmodule Tuist.TestImpactAnalysis.TrackedFiles do
   nil when none does or an exclude matches it.
   """
   def match(%__MODULE__{} = matcher, path) do
-    if ExcludedPaths.excluded?(matcher.excludes, path) do
+    if ExcludedPaths.excluded?(matcher.excludes, path) or not Scope.in_scope?(matcher.scope, path) do
       nil
     else
       Enum.find_value(matcher.includes, fn {glob, default?, regex} ->
@@ -77,12 +84,15 @@ defmodule Tuist.TestImpactAnalysis.TrackedFiles do
 
   @doc """
   Keeps the tracked ones of `files` (`%{path}`) read from a query narrowed
-  by `include_pattern`: those no exclude matches.
+  by `include_pattern`: those no exclude matches, inside the scope.
   """
-  def reject_excluded(%__MODULE__{excludes: nil}, files), do: files
+  def reject_excluded(%__MODULE__{excludes: nil, scope: nil}, files), do: files
 
-  def reject_excluded(%__MODULE__{} = matcher, files),
-    do: Enum.reject(files, &ExcludedPaths.excluded?(matcher.excludes, &1.path))
+  def reject_excluded(%__MODULE__{} = matcher, files) do
+    files
+    |> Enum.reject(&ExcludedPaths.excluded?(matcher.excludes, &1.path))
+    |> then(&Scope.filter(matcher.scope, &1))
+  end
 
   @doc """
   The effective patterns, as `%{pattern, default}`: the includes in the

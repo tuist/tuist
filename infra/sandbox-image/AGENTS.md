@@ -100,7 +100,11 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   default cwd and `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
   `HOME=/root`, `LANG=C.UTF-8` merged under the request's env. A `started`
   frame carries the exec id that `kill` targets; a timed out command is
-  killed and reported as exit 124.
+  killed and reported as exit 124. `pty` (protocol version 2) runs a login
+  shell, or one `bash -lc` command, on a new terminal as `user` in
+  `/workspace` and, after its `started` frame, carries binary PTY frames
+  both ways (`internal/protocol`: data, resize, EOF, signal; exit last); a
+  caller that goes away hangs the shell up.
 - `sbx-worker` reads `ANTHROPIC_SESSION_ID`, `ANTHROPIC_WORK_ID`,
   `ANTHROPIC_ENVIRONMENT_ID`, `ANTHROPIC_ENVIRONMENT_KEY`,
   `ANTHROPIC_WORK_SECRET` and optionally `ANTHROPIC_BASE_URL` (honoured by the
@@ -226,6 +230,28 @@ are the only extra lines allowed. Then it packs the builder's rootfs into an
 installer image. `sandbox-orbs-validation.yml`'s `imagebuild` input runs it for the
 `default` and `ci` templates on a GitHub-hosted KVM runner and boots the result
 with `validate-firecracker.sh` and `validate-ci-template.sh`.
+
+Account images use `-source` instead of `-layout`: an anonymous pull of a
+docker.io or ghcr.io reference pinned by SHA-256 (fixed token endpoints, no
+Docker credentials, public addresses only, every blob checked, exactly one
+linux/amd64 manifest), with tighter limits (4 GiB encoded, 8 GiB content,
+12 GiB expanded layers including discarded content, 1M paths, 20 minutes).
+`-upload-url-file` and `-result-file` go together: the rootfs and metadata are
+tarred, gzipped and PUT to one presigned HTTPS URL without following
+redirects, and the result file gets the archive's SHA-256 and sizes.
+`sandbox-image.yml` publishes the `imagebuild` target as `<tag>-imagebuild`;
+the server (`Tuist.Images.Builds`) runs it as a non-root Kata Job in
+`tuist-image-builds` only when `accountImages.builderImage` pins it by
+digest. The Pod runs at most 20 minutes from its start on a node, after up to
+30 minutes waiting for a seat. It has no Pod priority, since a preempting
+one could evict a runner already running a customer's job; instead it is
+pinned to the Linux runner fleet (`node.cluster.x-k8s.io/pool`) and the
+runners-controller retires an idle warm runner for it when it waits.
+sandboxd installs a converted artifact as template `img-<sha256>`
+with `install_template`'s `artifact` (`ACCOUNT_IMAGES`); the server sends it
+before a create of that template (`Tuist.Sandboxes`, account-checked by
+`Tuist.Images.runnable/2`), and `validation/validate-account-image.sh` boots
+one by hand on staging.
 
 Releases use the builder. `sandbox-image.yml` runs `scripts/imagebuild.sh`
 (OCI layout of the guest, then sbx-imagebuild) for both templates and builds

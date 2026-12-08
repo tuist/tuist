@@ -64,6 +64,7 @@ defmodule Tuist.Sandboxes.Capacity do
   import Ecto.Query
 
   alias Tuist.Environment
+  alias Tuist.Images
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Repo
@@ -94,8 +95,13 @@ defmodule Tuist.Sandboxes.Capacity do
   # evict at imagefs.available<15% (infra/k8s/clusters/bare-metal.yaml), and
   # /data also holds the runner-cache image and the Kata devmapper pool, so a
   # placement that only fits beside the next memory image still drove hosts
-  # into eviction (2026-11-30).
-  @kubelet_free_percent 15
+  # into eviction (2026-11-30). The line sits at the disk guard's 20% instead
+  # (runnersFleetLinux.cacheVolumes.diskGuardFreePercent): below it the
+  # cache-volumes agent taints the host tuist.dev/disk-guard, which then takes
+  # no new sandboxes and archives its paused ones. A placement that left the
+  # host between 15% and 20% free would trip it (it held xnmp9 and jdkg4 on
+  # 2026-12-04).
+  @kubelet_free_percent 20
   # Per sandbox beyond its three images: the vmstate file, the capped
   # console log and metadata.
   @sandbox_disk_overhead_bytes 64 * @mib
@@ -126,6 +132,9 @@ defmodule Tuist.Sandboxes.Capacity do
   # queued: it must still acknowledge within the queue's five seconds.
   @grow_wait_ms 15_000
   @admission_grow_wait_ms 2_500
+  # How many growths a placement asks for when a concurrent placement keeps
+  # reserving the one that landed (`place_by_growing/4`).
+  @growth_attempts 3
   # How long a resume waits out a growth the kubelet deferred while the
   # grant still offers the memory, before its sandbox is moved off.
   @resume_deferral_wait_ms 60_000
@@ -659,7 +668,12 @@ defmodule Tuist.Sandboxes.Capacity do
           is_integer(Map.get(info, :rootfs_bytes)),
           do: {name, info.rootfs_bytes}
 
-    case for({^template, size} <- sizes, do: size) do
+    installable = for %{name: ^template, rootfs_bytes: size} <- Map.get(node, :installable_templates, []), do: size
+
+    installable =
+      if Images.sandbox_template?(template), do: [Images.sandbox_rootfs_bytes() | installable], else: installable
+
+    case for({^template, size} <- sizes, do: size) ++ installable do
       [] -> sizes |> Enum.map(&elem(&1, 1)) |> Enum.max(fn -> 0 end)
       matching -> Enum.max(matching)
     end
@@ -1183,10 +1197,52 @@ defmodule Tuist.Sandboxes.Capacity do
 
   defp execution_capacity?(_node, _sandbox), do: false
 
+  # A node that installs the template on demand counts as ready: the
+  # create installs it first (`installable_template/2`).
+  # A converted account image (`img-<sha256>`) is ready on every node that
+  # installs account images (`Tuist.Images.runnable/2` authorized the
+  # account); the create installs it first unless the node holds it.
   defp template_ready?(node, template) do
+    installed?(node, template) or installable_template(node, template) != nil or
+      (Images.sandbox_template?(template) and Map.get(node, :account_images, false))
+  end
+
+  @doc "Whether `node` reports `template` installed and ready."
+  def holds_template?(node, template), do: installed?(node, template)
+
+  defp installed?(node, template) do
     node
     |> Map.get(:templates, [])
     |> Enum.any?(fn candidate -> candidate.name == template and candidate.ready end)
+  end
+
+  @doc """
+  The `install_template` args a create of `template` on `node` must send
+  first: the node installs the template on demand and does not report the
+  tag it would install. `nil` when the node holds that tag, or installs no
+  such template.
+  """
+  def installable_template(node, template) do
+    with %{tag: tag} = args <- Enum.find(Map.get(node, :installable_templates, []), &(&1.name == template)) do
+      reported? = Enum.any?(Map.get(node, :templates, []), &(&1.name == template and &1.tag == tag and &1.ready))
+      if reported?, do: nil, else: args
+    end
+  end
+
+  @doc """
+  The connected nodes that hold `template` already, which a create prefers
+  over nodes that would install it first. `[]` when no ready node would
+  install it, so templates every node holds keep the ordinary ranking.
+  """
+  def holding_nodes(template) when is_binary(template) do
+    {holding, installing} =
+      Enum.split_with(ready_nodes(template), fn node ->
+        if Images.sandbox_template?(template),
+          do: installed?(node, template),
+          else: installable_template(node, template) == nil
+      end)
+
+    if installing == [], do: [], else: Enum.map(holding, & &1.name)
   end
 
   @doc """
@@ -1294,9 +1350,10 @@ defmodule Tuist.Sandboxes.Capacity do
   eviction line cannot take its whole ceiling (`filesystem_room?/2`), the
   grant's outcome when the runners controller does not allow the memory (`:ci_reclaim`, `:allocation_limit`, `:expired`,
   `:missing_grant`, `:replaced_pod`), `:cpu` when it cannot hold the sandbox's CPU guarantee (`cpu_room?/2`), `:ceiling` when the carve-out cannot
-  grow that far, `:growth_failed` when the grant allowed a growth that did
-  not land (the kubelet deferred it), and `:room` when the node has room
-  by now.
+  grow that far, `:growth_failed` when the memory does not fit yet but the
+  grant and the ceiling allow a growth (the placement may not have tried this
+  node: it grows one node at a time, and a growth can also be deferred or
+  taken by a concurrent placement), and `:room` when the node has room by now.
   """
   def refusal_reasons(%Sandbox{template: template} = sandbox, node_names) when is_list(node_names) do
     ready = Map.new(ready_nodes(template), &{&1.name, &1})
@@ -1415,12 +1472,30 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
+  # Placements racing for one node can see the same growth land:
+  # `ask_for_growth/2` sizes a growth on the rows already reserved there, so a
+  # placement that asks while another's growth is landing asks for the limit
+  # the other one already asked for. The first to reserve takes it, and the
+  # other grows again, now counting that reservation, within the same wait.
+  # Giving up instead sent a disk snapshot spawn off all its snapshot's nodes
+  # while a sibling spawn took the growth (production, 2026-12-07).
   defp place_by_growing(ranked, charge, reserve, prefer) do
-    with {:ok, grown} <- grow_somewhere(ranked, charge, wait_ms(:grow_wait_ms), :reported, prefer: prefer),
+    deadline = System.monotonic_time(:millisecond) + wait_ms(:grow_wait_ms)
+    place_by_growing(ranked, charge, reserve, prefer, deadline, @growth_attempts)
+  end
+
+  defp place_by_growing(ranked, charge, reserve, prefer, deadline, attempts) do
+    remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    with {:ok, grown} <- grow_somewhere(ranked, charge, remaining, :reported, prefer: prefer),
          :ok <- reserve.(grown) do
       {:ok, grown.name, :grown}
     else
-      _no_room -> {:error, :no_capacity}
+      :no_capacity when attempts > 1 and remaining > 0 ->
+        place_by_growing(ranked, charge, reserve, prefer, deadline, attempts - 1)
+
+      _no_room ->
+        {:error, :no_capacity}
     end
   end
 
@@ -1468,7 +1543,12 @@ defmodule Tuist.Sandboxes.Capacity do
             admitted(sandbox)
 
           {:error, reason}
-          when reason in [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit, :sandbox_account_busy] ->
+          when reason in [
+                 :sandbox_concurrency_limit,
+                 :sandbox_macos_concurrency_limit,
+                 :sandbox_member_concurrency_limit,
+                 :sandbox_account_busy
+               ] ->
             {:error, reason}
 
           _no_room ->
@@ -2016,7 +2096,7 @@ defmodule Tuist.Sandboxes.Capacity do
   def shrink(%{name: node_name} = node, urgent \\ false) do
     case lower_limit(node, urgent) do
       {:ok, limit} ->
-        reclaim_cgroup(node_name, limit)
+        limit = node_name |> reclaim_cgroup(limit) |> settle_limit(node, limit)
 
         with :ok <- resize(node, limit) do
           Logger.info("sandboxes: shrank a node's carve-out", node: node_name, memory_bytes: limit)
@@ -2036,7 +2116,11 @@ defmodule Tuist.Sandboxes.Capacity do
            true <- pod_name == elastic.pod_name,
            row = at_least_floor(row, elastic.memory_floor_bytes),
            false <- (held?(row) or executing?(node)) and not urgent do
-        needed = reserved_bytes(node_name) + resume_room_bytes(node_name, urgent) + @daemon_reserve_bytes
+        reserved = reserved_bytes(node_name)
+
+        needed =
+          max(reserved + resume_room_bytes(node_name, urgent), reserved + burst_reach_bytes(node_name)) +
+            @daemon_reserve_bytes
 
         target =
           needed
@@ -2092,6 +2176,27 @@ defmodule Tuist.Sandboxes.Capacity do
     if runs_agent_sandbox?(node_name), do: max(held, @resume_headroom_bytes), else: held
   end
 
+  # What the running bursting guests on the node can reach past their
+  # charge: their whole boot memory, since the daemon caps each VM's cgroup
+  # (`memory.max`) at its share of the carve-out's headroom and a guest whose
+  # balloon deflated touches memory past its last reported Pss. Never given
+  # back, not even under CI pressure or reclaim: shrinking below it
+  # OOM-killed busy 16 GiB guests in their own cgroup, 9 of 11 Linux
+  # `firecracker exited: signal: killed` deaths from 2026-11-21 to
+  # 2026-12-04 (production).
+  defp burst_reach_bytes(node_name) do
+    from(s in Sandbox,
+      where:
+        s.node_name == ^node_name and s.purpose == :agent and s.state in ^@charged_states and
+          not is_nil(s.memory_limit_mb)
+    )
+    |> Repo.all()
+    |> Enum.map(fn sandbox ->
+      max(Sandbox.boot_memory_mb(sandbox) * @mib + @vm_overhead_bytes - charge_bytes(sandbox), 0)
+    end)
+    |> Enum.sum()
+  end
+
   defp runs_agent_sandbox?(node_name) do
     Repo.exists?(
       from s in Sandbox,
@@ -2127,6 +2232,9 @@ defmodule Tuist.Sandboxes.Capacity do
     target = max(limit - @shrink_reclaim_margin_bytes, 0)
 
     case Nodes.call(node_name, "reclaim", %{target_bytes: target}, timeout: 10_000) do
+      {:ok, %{"used_bytes" => used}} when is_integer(used) ->
+        {:ok, used}
+
       {:ok, _cgroup} ->
         :ok
 
@@ -2137,6 +2245,45 @@ defmodule Tuist.Sandboxes.Capacity do
         )
     end
   end
+
+  # What the cgroup still charges after the reclaim is guest memory the
+  # kernel cannot drop without swap: a limit below it would OOM-kill a VM,
+  # so the shrink stops above it, a margin up, as the reclaim itself does.
+  defp settle_limit({:ok, used}, %{name: node_name, elastic: elastic}, limit)
+       when used + @shrink_reclaim_margin_bytes > limit do
+    raised = (used + @shrink_reclaim_margin_bytes) |> round_up_to_step() |> min(elastic.memory_ceiling_bytes)
+
+    fn ->
+      lock(node_name)
+
+      case Repo.get(SandboxNode, node_name) do
+        %SandboxNode{pod_name: pod_name, memory_limit_bytes: ^limit} = row when pod_name == elastic.pod_name ->
+          row |> SandboxNode.changeset(%{memory_limit_bytes: max(raised, limit)}) |> Repo.update!()
+          max(raised, limit)
+
+        %SandboxNode{memory_limit_bytes: current} ->
+          current
+
+        nil ->
+          limit
+      end
+    end
+    |> Repo.transaction()
+    |> case do
+      {:ok, settled} ->
+        if settled > limit,
+          do:
+            Logger.warning("sandboxes: kept a node's carve-out above what its guests still hold",
+              node: node_name,
+              bytes: used,
+              memory_bytes: settled
+            )
+
+        settled
+    end
+  end
+
+  defp settle_limit(_reclaim, _node, limit), do: limit
 
   @doc """
   Whether the node's daemon CPU request can be resized: its daemon names its

@@ -55,11 +55,10 @@
     color: var(--noora-button-secondary-label);
     font: var(--noora-font-weight-medium) var(--noora-font-body-medium);
 
-    /* The hover background fades in over the root's, as on Button. It
-       starts 1px down so the root's top highlight stays visible. */
+    /* The hover background fades in over the root's, as on Button. */
     &::before {
       position: absolute;
-      inset: 1px 0 0;
+      inset: 0;
       z-index: -1;
       opacity: 0;
       transition: opacity 150ms var(--noora-ease-hover);

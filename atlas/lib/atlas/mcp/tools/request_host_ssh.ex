@@ -8,8 +8,10 @@ defmodule Atlas.MCP.Tools.RequestHostSSH do
   `/approvals`; the person approves it from their browser session; the
   identical call then asks tuist-ops (`Atlas.TuistOps`) to sign that key, as
   that person, into a short-lived certificate for the host's `tuist-diag`
-  user. The approval's digest covers the key, so the certificate can only go
-  to the key the person approved. tuist-ops still requires an engineering
+  user, or `tuist-ops-diag` for the `operator` tier, which may run diag VMs
+  on a cordoned macOS host through `tuist-diag-vm`. The approval's digest
+  covers the key and the tier, so the certificate can only go to the key and
+  access level the person approved. tuist-ops still requires an engineering
   tailnet role, and the orb reaches the host only through the
   kube-impersonator's `/orb-ssh/<machine>` tunnel, which opens only for the
   thread the approver created. Every env needs approval, staging included.
@@ -53,6 +55,15 @@ defmodule Atlas.MCP.Tools.RequestHostSSH do
           "maximum" => 60,
           "description" => "How long the certificate and tunnel last, at most 60 minutes."
         },
+        "tier" => %{
+          "type" => "string",
+          "enum" => ["diag", "operator"],
+          "default" => "diag",
+          "description" =>
+            "`diag` (default): read-only inspection as `tuist-diag`. `operator`: macOS only, as " <>
+              "`tuist-ops-diag`, internet access and `sudo -n /usr/local/libexec/tuist-diag-vm` to run " <>
+              "`diag-*` VMs; use it only on a host you have cordoned and drained."
+        },
         "public_key" => %{
           "type" => "string",
           "maxLength" => 200,
@@ -89,7 +100,7 @@ defmodule Atlas.MCP.Tools.RequestHostSSH do
   # The hidden, non-admin user the certificate logs in as
   # (infra/macos-host-bootstrap installHostSSH on macOS, and
   # cluster-api-provider-tuist controllers/linux/host_ssh.go on OVH Linux).
-  @host_user "tuist-diag"
+  @host_users %{"diag" => "tuist-diag", "operator" => "tuist-ops-diag"}
 
   @impl EMCP.Tool
   def description do
@@ -101,12 +112,14 @@ defmodule Atlas.MCP.Tools.RequestHostSSH do
       "approval of the person you work for: the first call files a request and returns a link, the person approves " <>
       "it in Atlas, and the same call with identical arguments then returns the certificate once. Connect through " <>
       "`infra/k8s/orb-host-ssh`, which makes the key and the tunnel. Never approve it yourself. Do only what the " <>
-      "intent says."
+      "intent says. `tier: \"operator\"` instead logs in as `tuist-ops-diag`, which may reach the internet and run " <>
+      "`diag-*` VMs on a cordoned macOS host through `sudo -n /usr/local/libexec/tuist-diag-vm`."
   end
 
   def execute(conn, args) do
     with :ok <- Tool.authorize_authenticated(conn, "Host SSH"),
          :ok <- validate(args),
+         tier = Map.get(args, "tier", "diag"),
          :ok <- TuistOps.configured(),
          {:ok, %User{} = user, approval} <- approve(conn, args),
          {:ok, body} <-
@@ -117,13 +130,14 @@ defmodule Atlas.MCP.Tools.RequestHostSSH do
              "intent" => args["intent"],
              "ttl_seconds" => args["duration_minutes"] * 60,
              "public_key" => args["public_key"],
+             "tier" => tier,
              "approval_id" => approval.id
            }) do
       {:ok,
        %{
          env: body["env"],
          machine: body["machine"],
-         user: @host_user,
+         user: Map.fetch!(@host_users, tier),
          principal: body["principal"],
          certificate: body["certificate"],
          expires_at: body["expires_at"]

@@ -40,6 +40,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "#{user.account.name}/my-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -92,6 +93,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "#{user.account.name}/my-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -122,6 +124,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "tuist-org/my-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -152,6 +155,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "tuist-org/my-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -182,6 +186,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "#{user.account.name}/my-gradle-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "gradle",
@@ -214,6 +219,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "#{user.account.name}/my-bazel-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "bazel",
@@ -276,6 +282,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => response["id"],
                "full_name" => "#{user.account.name}/my-cargo-project",
                "default_branch" => "main",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "token" => ""
@@ -478,6 +485,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => project_one.id,
                  "full_name" => "tuist-org/#{project_one.name}",
                  "default_branch" => project_one.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(project_one.visibility),
                  "build_system" => Atom.to_string(project_one.build_system),
                  "token" => ""
@@ -489,6 +497,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => project_two.id,
                  "full_name" => "#{user_account.name}/#{project_two.name}",
                  "default_branch" => project_two.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(project_two.visibility),
                  "build_system" => Atom.to_string(project_two.build_system),
                  "token" => ""
@@ -531,6 +540,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => project_one.id,
                  "full_name" => "tuist-org/#{project_one.name}",
                  "default_branch" => project_one.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(project_one.visibility),
                  "build_system" => Atom.to_string(project_one.build_system),
                  "token" => ""
@@ -542,6 +552,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => project_two.id,
                  "full_name" => "#{user_account.name}/#{project_two.name}",
                  "default_branch" => project_two.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(project_two.visibility),
                  "build_system" => Atom.to_string(project_two.build_system),
                  "token" => ""
@@ -597,6 +608,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => allowed_project.id,
                  "full_name" => "#{account.name}/#{allowed_project.name}",
                  "default_branch" => allowed_project.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(allowed_project.visibility),
                  "build_system" => Atom.to_string(allowed_project.build_system),
                  "token" => ""
@@ -621,6 +633,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                  "id" => project.id,
                  "full_name" => "#{project.account.name}/#{project.name}",
                  "default_branch" => project.default_branch,
+                 "sandbox_prebuild_interval_hours" => nil,
                  "visibility" => Atom.to_string(project.visibility),
                  "build_system" => Atom.to_string(project.build_system),
                  "token" => ""
@@ -653,6 +666,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => project.id,
                "full_name" => "#{account.name}/#{project.name}",
                "default_branch" => project.default_branch,
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -699,6 +713,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => project.id,
                "full_name" => "#{account.name}/#{project.name}",
                "default_branch" => project.default_branch,
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "build_system" => "xcode",
@@ -786,6 +801,55 @@ defmodule TuistWeb.API.ProjectsControllerTest do
   end
 
   describe "PUT /api/projects/:account_handle/:project_handle" do
+    test "sets, preserves, and disables the prebuild schedule", %{conn: conn, user: user} do
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+      conn = Authentication.put_current_user(conn, user)
+      url = ~p"/api/projects/#{user.account.name}/#{project.name}"
+
+      for hours <- [6, 24, 168] do
+        response =
+          conn |> put_req_header("content-type", "application/json") |> put(url, sandbox_prebuild_interval_hours: hours)
+
+        assert json_response(response, :ok)["sandbox_prebuild_interval_hours"] == hours
+        assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == hours
+      end
+
+      response = conn |> put_req_header("content-type", "application/json") |> put(url, default_branch: "trunk")
+      assert json_response(response, :ok)["sandbox_prebuild_interval_hours"] == 168
+
+      response =
+        conn |> put_req_header("content-type", "application/json") |> put(url, sandbox_prebuild_interval_hours: 0)
+
+      assert json_response(response, :ok)["sandbox_prebuild_interval_hours"] == nil
+      assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == nil
+      assert Projects.get_project_by_id(project.id).default_branch == "trunk"
+    end
+
+    test "rejects invalid schedules and unauthorized schedule updates", %{conn: conn, user: user} do
+      project = ProjectsFixtures.project_fixture(account_id: user.account.id)
+      {:ok, project} = Projects.update_project(project, %{sandbox_prebuild_interval_hours: 24})
+      url = ~p"/api/projects/#{user.account.name}/#{project.name}"
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> put(url, sandbox_prebuild_interval_hours: 12)
+
+      assert json_response(response, :bad_request)
+
+      stranger = AccountsFixtures.user_fixture(preload: [:account])
+
+      response =
+        conn
+        |> Authentication.put_current_user(stranger)
+        |> put_req_header("content-type", "application/json")
+        |> put(url, sandbox_prebuild_interval_hours: 0)
+
+      assert json_response(response, :forbidden)
+      assert Projects.get_project_by_id(project.id).sandbox_prebuild_interval_hours == 24
+    end
+
     test "updates a Cargo project without exposing an unsupported enum to shipped clients", %{conn: conn, user: user} do
       project = ProjectsFixtures.project_fixture(account_id: user.account.id, build_system: :cargo)
 
@@ -801,6 +865,7 @@ defmodule TuistWeb.API.ProjectsControllerTest do
                "id" => project.id,
                "full_name" => "#{user.account.name}/#{project.name}",
                "default_branch" => "develop",
+               "sandbox_prebuild_interval_hours" => nil,
                "repository_url" => nil,
                "visibility" => "private",
                "token" => ""

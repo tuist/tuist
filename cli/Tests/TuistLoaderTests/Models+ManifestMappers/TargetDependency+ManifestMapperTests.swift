@@ -7,6 +7,7 @@ import TuistSupport
 import XcodeGraph
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistLoader
 @testable import TuistTesting
 
@@ -296,6 +297,7 @@ final class DependencyManifestMapperTests: TuistUnitTestCase {
     }
 }
 
+@Suite(.coverageAttribution)
 struct ExternalDependencyStatusManifestMapperTests {
     private let externalDependencies: [String: [XcodeGraph.TargetDependency]] = [
         "MCP": [

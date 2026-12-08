@@ -160,7 +160,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     expected_entity = %{type: :test_case, id: triggered_id}
 
-    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity ->
+    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity, _phase ->
       assert actions == automation.trigger_actions
       :ok
     end)
@@ -193,7 +193,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     expected_entity = %{type: :test_case, id: affected_id}
 
-    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity ->
+    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity, _phase ->
       assert actions == automation.trigger_actions
       :ok
     end)
@@ -234,7 +234,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       []
     end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert {:snooze, 0} = run_recent_test_case_runs(automation.id)
@@ -261,7 +261,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       raise "evaluation failed"
     end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert_raise RuntimeError, "evaluation failed", fn ->
@@ -281,7 +281,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     expect(ClickHouseRepo, :all, fn _query -> [] end)
     reject(&FlakyTestsMonitor.evaluate/2)
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert {:snooze, 0} = run_recent_test_case_runs(automation.id)
@@ -319,7 +319,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     expect(ClickHouseRepo, :all, fn _query -> [] end)
     reject(&FlakyTestsMonitor.evaluate/2)
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert {:snooze, 0} =
@@ -381,7 +381,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
     end)
 
     expect(Automations, :list_active_alert_events, 2, fn _alert_id, [^test_case_id] -> [] end)
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert {:snooze, 0} = run_recent_test_case_runs_for_project(project.id)
@@ -460,7 +460,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       []
     end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     log =
@@ -502,7 +502,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       []
     end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert {:snooze, 0} = run_recent_test_case_runs(automation.id)
@@ -528,7 +528,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
     reject(&ClickHouseRepo.all/1)
     reject(&FlakyTestsMonitor.evaluate/1)
     reject(&FlakyTestsMonitor.evaluate/2)
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert :ok = run_recent_test_case_runs(disabled.id)
@@ -546,7 +546,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       [%{test_case_id: already, triggered_at: NaiveDateTime.utc_now()}]
     end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert :ok = run(automation.id)
@@ -574,7 +574,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     expected_entity = %{type: :test_case, id: recovered_id}
 
-    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity ->
+    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity, :recovered ->
       assert actions == automation.recovery_actions
       :ok
     end)
@@ -620,7 +620,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     # No recovery actions run (the test was manually moved out of the filter),
     # but the alert re-arms so it can fire again later.
-    expect(ActionExecutor, :execute_actions, fn actions, ^automation, %{type: :test_case, id: ^recovered_id} ->
+    expect(ActionExecutor, :execute_actions, fn actions, ^automation, %{type: :test_case, id: ^recovered_id}, _phase ->
       assert actions == []
       :ok
     end)
@@ -649,7 +649,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       [%{test_case_id: recovered_id, triggered_at: triggered_recently}]
     end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert :ok = run(automation.id)
@@ -677,7 +677,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
     expect(ClickHouseRepo, :all, fn _query, _opts -> [{recovered_id, 7}] end)
 
     expected_entity = %{type: :test_case, id: recovered_id}
-    expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity -> :ok end)
+    expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity, _phase -> :ok end)
 
     expect(Automations, :create_alert_event, fn %{
                                                   alert_id: id,
@@ -712,7 +712,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
     # should not fire.
     expect(ClickHouseRepo, :all, fn _query, _opts -> [{recovered_id, 2}] end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert :ok = run(automation.id)
@@ -738,7 +738,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
     # A single batched query regardless of candidate count — no N+1.
     expect(ClickHouseRepo, :all, 1, fn _query, _opts -> [] end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert :ok = run(automation.id)
@@ -772,7 +772,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
     expect(ClickHouseRepo, :all, fn _query, _opts -> [{ready_id, 6}, {not_ready_id, 3}] end)
 
     expected_entity = %{type: :test_case, id: ready_id}
-    expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity -> :ok end)
+    expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity, _phase -> :ok end)
 
     expect(Automations, :create_alert_event, fn %{test_case_id: ^ready_id, status: "recovered"} -> :ok end)
 
@@ -822,7 +822,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
     end)
 
     expected_entity = %{type: :test_case, id: ready_id}
-    expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity -> :ok end)
+    expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity, _phase -> :ok end)
     expect(Automations, :create_alert_event, fn %{test_case_id: ^ready_id, status: "recovered"} -> :ok end)
 
     assert :ok = run(automation.id)
@@ -857,7 +857,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       [%{test_case_id: test_case_id, triggered_at: base}]
     end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
     assert :ok = run(automation.id)
   end
@@ -912,7 +912,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
     end)
 
     expected_entity = %{type: :test_case, id: ready_id}
-    expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity -> :ok end)
+    expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity, _phase -> :ok end)
     expect(Automations, :create_alert_event, fn %{test_case_id: ^ready_id, status: "recovered"} -> :ok end)
 
     assert :ok = run(automation.id)
@@ -938,7 +938,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
         recovery_actions: [%{"type" => "change_state", "state" => "enabled"}]
       )
 
-    stub(ActionExecutor, :execute_actions, fn actions, _alert, %{id: id} ->
+    stub(ActionExecutor, :execute_actions, fn actions, _alert, %{id: id}, _phase ->
       if actions != [], do: send(test_pid, {:actions, id, actions})
       :ok
     end)
@@ -1028,7 +1028,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     test_pid = self()
 
-    stub(ActionExecutor, :execute_actions, fn _actions, _alert, %{id: id} ->
+    stub(ActionExecutor, :execute_actions, fn _actions, _alert, %{id: id}, _phase ->
       send(test_pid, {:recovered, id})
       :ok
     end)
@@ -1065,7 +1065,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     # The opt-in undo actions are withheld (empty list) even though the alert
     # defines recovery_actions, because recovery is disabled.
-    expect(ActionExecutor, :execute_actions, fn actions, ^automation, %{type: :test_case, id: ^recovered_id} ->
+    expect(ActionExecutor, :execute_actions, fn actions, ^automation, %{type: :test_case, id: ^recovered_id}, _phase ->
       assert actions == []
       :ok
     end)
@@ -1109,7 +1109,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
     reject(&ClickHouseRepo.all/1)
     reject(&Tests.get_test_case_states/2)
 
-    expect(ActionExecutor, :execute_actions, fn actions, ^automation, %{type: :test_case, id: ^recovered_id} ->
+    expect(ActionExecutor, :execute_actions, fn actions, ^automation, %{type: :test_case, id: ^recovered_id}, _phase ->
       assert actions == []
       :ok
     end)
@@ -1135,7 +1135,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       [%{test_case_id: stale_id, triggered_at: NaiveDateTime.add(NaiveDateTime.utc_now(), -30, :day)}]
     end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert :ok = run(automation.id)
@@ -1151,7 +1151,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
     reject(&FlakyTestsMonitor.evaluate/1)
     reject(&FlakyTestsMonitor.evaluate_by_run_count/1)
     reject(&FlakyTestsMonitor.evaluate_by_reliability_rate/1)
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     expect(Automations, :list_active_alert_events, fn _id -> [] end)
@@ -1201,7 +1201,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       stub(FlakyTestsMonitor, :measurable_test_case_ids, fn _, ids -> ids end)
       test_pid = self()
 
-      stub(ActionExecutor, :execute_actions, fn actions, _, %{id: id} ->
+      stub(ActionExecutor, :execute_actions, fn actions, _, %{id: id}, _phase ->
         send(test_pid, {:action, id, actions})
         if id == failing_id, do: {:error, :channel_not_found}, else: :ok
       end)
@@ -1238,7 +1238,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       stub(FlakyTestsMonitor, :evaluate, fn _alert -> %{triggered: [id]} end)
       test_pid = self()
 
-      stub(ActionExecutor, :execute_actions, fn actions, _alert, %{id: ^id} ->
+      stub(ActionExecutor, :execute_actions, fn actions, _alert, %{id: ^id}, _phase ->
         send(test_pid, {:executed, actions})
         :ok
       end)
@@ -1307,7 +1307,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       assert [%{test_case_id: ^id}] = Automations.list_active_alert_events(automation.id)
       assert %{^id => %{state: "enabled", is_flaky: false}} = Tests.get_test_case_states(automation.project_id, [id])
 
-      reject(&ActionExecutor.execute_actions/3)
+      reject(&ActionExecutor.execute_actions/4)
       assert :ok = run(automation.id)
     end
 
@@ -1345,7 +1345,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
         :ok
       end)
 
-      expect(ActionExecutor, :execute_actions, fn actions, ^automation, %{type: :test_case, id: ^muted} ->
+      expect(ActionExecutor, :execute_actions, fn actions, ^automation, %{type: :test_case, id: ^muted}, _phase ->
         assert actions == automation.trigger_actions
         :ok
       end)
@@ -1363,7 +1363,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       end)
 
       # No trigger actions on the baseline path.
-      reject(&ActionExecutor.execute_actions/3)
+      reject(&ActionExecutor.execute_actions/4)
 
       expect(Automations, :establish_alert_baseline, fn ^automation, evaluate_batch ->
         assert evaluate_batch.([tc1, tc2]) == [tc1, tc2]
@@ -1388,7 +1388,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
       expected_entity = %{type: :test_case, id: newcomer}
 
-      expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity -> :ok end)
+      expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity, _phase -> :ok end)
 
       expect(Automations, :create_alert_event, fn %{
                                                     alert_id: id,
@@ -1422,7 +1422,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
       expect(Automations, :list_active_alert_events, fn _id -> [] end)
 
-      reject(&ActionExecutor.execute_actions/3)
+      reject(&ActionExecutor.execute_actions/4)
       reject(&Automations.create_alert_event/1)
 
       assert :ok = run(automation.id)
@@ -1448,7 +1448,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       expect(Automations, :list_active_alert_events, fn _id -> [] end)
 
       expected_entity = %{type: :test_case, id: validated_id}
-      expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity -> :ok end)
+      expect(ActionExecutor, :execute_actions, fn _actions, ^automation, ^expected_entity, _phase -> :ok end)
 
       expect(Automations, :create_alert_event, fn %{test_case_id: ^validated_id, status: "triggered"} -> :ok end)
 
@@ -1474,7 +1474,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
         :ok
       end)
 
-      reject(&ActionExecutor.execute_actions/3)
+      reject(&ActionExecutor.execute_actions/4)
 
       assert :ok = run(automation.id)
     end
@@ -1500,7 +1500,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     expected_entity = %{type: :test_case, id: cleanup_id}
 
-    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity ->
+    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity, _phase ->
       assert actions == automation.trigger_actions
       :ok
     end)
@@ -1538,7 +1538,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     expected_entity = %{type: :test_case, id: unreliable_id}
 
-    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity ->
+    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity, _phase ->
       assert actions == automation.trigger_actions
       :ok
     end)
@@ -1614,7 +1614,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
       ]
     end)
 
-    reject(&ActionExecutor.execute_actions/3)
+    reject(&ActionExecutor.execute_actions/4)
     reject(&Automations.create_alert_event/1)
 
     assert :ok = run(automation.id)
@@ -1647,7 +1647,7 @@ defmodule Tuist.Automations.Workers.AlertEvaluationWorkerTest do
 
     expected_entity = %{type: :test_case, id: recovered_id}
 
-    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity ->
+    expect(ActionExecutor, :execute_actions, fn actions, ^automation, ^expected_entity, _phase ->
       assert actions == automation.recovery_actions
       :ok
     end)

@@ -34,7 +34,16 @@ defmodule TuistCommon.SentryHTTPClient do
                [
                  {Finch,
                   name: @pulse_finch_name,
-                  pools: %{default: [conn_opts: [transport_opts: [timeout: 2_000]]]}},
+                  pools: %{
+                    default: [
+                      conn_opts: [
+                        # The Pulse CA while TLS is on (TuistCommon.PulseTLS).
+                        transport_opts:
+                          [timeout: 2_000] ++
+                            Application.get_env(:tuist_common, :sentry_pulse_transport_opts, [])
+                      ]
+                    ]
+                  }},
                  {Task.Supervisor, name: @pulse_tasks, max_children: @pulse_max_in_flight}
                ],
                [strategy: :one_for_one]

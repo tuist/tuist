@@ -105,6 +105,11 @@ codebaseSearch:
     enabled: true
 
 server:
+  # Optional `tuist-server-overrides` ConfigMap and Secret, owned by
+  # operators rather than the chart: switches that must turn off without a
+  # deploy live there.
+  runtimeOverrides:
+    enabled: true
   serviceAccount:
     create: true
     name: tuist-server

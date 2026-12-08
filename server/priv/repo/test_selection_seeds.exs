@@ -11,7 +11,7 @@
 #     one before, as if the newest baseline's coverage had not completed yet,
 #     so the commit has two diffs;
 #   - the diff of a commit against its baseline is the difference between
-#     the two commits' file listings (`git_commit_files`), plus a few
+#     the two commits' files (`GitHistory.commit_files/3`), plus a few
 #     non-code files (a strings file, a doc, a test file, now and then
 #     `Package.resolved`);
 #   - each test run gets one impact run, which the test run points to
@@ -23,11 +23,12 @@
 #     evidence includes selects nothing); a changed tracked file and a
 #     few others fall back; some runs are sharded, packed by duration, with a
 #     shard plan that points to the impact run;
-#   - a selected run stores its decision as coverage-based test selection
-#     does (`Tuist.TestImpactAnalysis.Decision`): the tests it selected in
-#     `test_impact_run_selected`, against the baseline runs it records
-#     (`baseline_run_ids`), whose other tests in the requested modules are
-#     the ones it skipped; each baseline test with evidence gets a version
+#   - impact runs are PostgreSQL rows (`Tuist.TestImpactAnalysis.RunRecord`),
+#     and a selected run stores its decision on its row as coverage-based
+#     test selection does (`Tuist.TestImpactAnalysis.Decision.encode_stored/2`):
+#     the tests it selected, numbered among the tests of the baseline runs
+#     it records (`baseline_run_ids`) in the requested modules, the others
+#     being the ones it skipped; each baseline test with evidence gets a version
 #     and a passing confirmation there (`test_evidence_*`), with the files
 #     it executed.
 #
@@ -41,7 +42,9 @@ alias Tuist.IngestRepo
 alias Tuist.Projects
 alias Tuist.Shards.ShardPlan
 alias Tuist.Shards.ShardPlanTestSuite
+alias Tuist.TestImpactAnalysis.Decision
 alias Tuist.TestImpactAnalysis.Run
+alias Tuist.TestImpactAnalysis.RunRecord
 alias Tuist.TestImpactAnalysis.Storage
 
 defmodule TestSelectionSeed do
@@ -123,8 +126,9 @@ end
 {:ok, project} = Projects.get_project_by_slug("tuist/tuist")
 now = NaiveDateTime.utc_now()
 
-for table <- ~w(test_impact_diffs test_impact_runs test_impact_run_selected test_evidence_versions
-                test_evidence_confirmations test_evidence_filesets) do
+Tuist.Repo.delete_all(from(r in RunRecord, where: r.project_id == ^project.id))
+
+for table <- ~w(test_impact_diffs test_evidence_versions test_evidence_confirmations test_evidence_filesets) do
   IngestRepo.query!("ALTER TABLE #{table} DELETE WHERE project_id = {project_id:Int64} SETTINGS mutations_sync = 2", %{
     "project_id" => project.id
   })
@@ -147,10 +151,10 @@ commits =
 main_commits = Enum.filter(commits, &(&1.branch == project.default_branch))
 branch_commits = Enum.reject(commits, &(&1.branch == project.default_branch))
 
+repository_id = Tuist.GitHistory.repository_id(project.account_id, "https://github.com/tuist/tuist")
+
 listing = fn sha ->
-  "SELECT path, git_blob_id FROM git_commit_files WHERE sha = {sha:String}"
-  |> TestSelectionSeed.query(%{"sha" => sha})
-  |> Map.new(fn [path, blob] -> {path, blob} end)
+  repository_id |> Tuist.GitHistory.commit_files(sha) |> Map.new(&{&1.path, &1.git_blob_id})
 end
 
 listings = Map.new(commits, &{&1.sha, listing.(&1.sha)})
@@ -540,16 +544,37 @@ seeded
 |> Enum.uniq_by(&{&1.commit_sha, &1.baseline_sha})
 |> Enum.each(&Storage.put_diff(Map.put(&1, :project_id, project.id)))
 
+# Each run with its decision: the tests it selected, with the rule and path
+# that selected them, over the baseline runs' tests in its requested modules.
 seeded
-|> Enum.map(fn %{run: run} ->
-  %{
-    run
-    | build_context: Map.reject(run.build_context, fn {_key, value} -> value == "" end),
-      rule_trace: Enum.map(run.rule_trace, &{&1.rule, &1.selected, &1.skipped, &1.verdict})
-  }
+|> Enum.map(fn %{run: run, selected: selected, baseline: baseline} ->
+  run =
+    struct(Run, %{
+      run
+      | build_context: Map.reject(run.build_context, fn {_key, value} -> value == "" end),
+        rule_trace: Enum.map(run.rule_trace, &{&1.rule, &1.selected, &1.skipped, &1.verdict})
+    })
+
+  universe = if baseline, do: Decision.universe_ids(project.id, run.baseline_run_ids, run.requested_modules), else: []
+  # Tests the baseline never ran (new ones) aren't stored: they run anyway.
+  in_universe = MapSet.new(universe)
+
+  decision =
+    with true <- baseline != nil,
+         {:ok, decision} <-
+           selected
+           |> Enum.filter(&MapSet.member?(in_universe, &1.test_case_id))
+           |> Map.new(&{&1.test_case_id, {&1.reason, &1.matched_path || ""}})
+           |> Decision.encode_stored(universe) do
+      decision
+    else
+      _ -> %{}
+    end
+
+  run |> Storage.record(decision) |> Map.from_struct() |> Map.delete(:__meta__)
 end)
-|> Enum.chunk_every(2_000)
-|> Enum.each(&IngestRepo.insert_all(Run, &1))
+|> Enum.chunk_every(500)
+|> Enum.each(&Tuist.Repo.insert_all(RunRecord, &1))
 
 # The evidence of each baseline a selected run decided against: a version
 # and a passing confirmation per test with evidence there, with the files
@@ -568,8 +593,13 @@ seeded
       {test, paths, :erlang.phash2(paths, 4_294_967_296)}
     end)
 
-  params = %{"project_id" => project.id, "scope" => key, "sha" => baseline.sha, "run_id" => run_id,
-    "at" => baseline.ran_at}
+  params = %{
+    "project_id" => project.id,
+    "scope" => key,
+    "sha" => baseline.sha,
+    "run_id" => run_id,
+    "at" => baseline.ran_at
+  }
 
   tests
   |> Enum.chunk_every(2_000)
@@ -615,32 +645,6 @@ seeded
       rows
     )
   end)
-end)
-
-# Each selected run's decision: the tests it selected, with the rule and
-# path that selected them.
-seeded
-|> Enum.filter(& &1.baseline)
-|> Enum.flat_map(fn %{run: run, selected: selected} ->
-  Enum.map(selected, &{run, &1})
-end)
-|> Enum.chunk_every(5_000)
-|> Enum.each(fn chunk ->
-  IngestRepo.query!(
-    """
-    INSERT INTO test_impact_run_selected
-      (project_id, test_impact_run_id, test_case_id, module_name, suite_name, reason, matched_path, inserted_at)
-    SELECT {project_id:Int64}, toUUID(t.1), toUUID(t.2), t.3, t.4, t.5, t.6, now64(6)
-    FROM (SELECT arrayJoin({tests:Array(Tuple(String, String, String, String, String, String))}) AS t)
-    """,
-    %{
-      "project_id" => project.id,
-      "tests" =>
-        Enum.map(chunk, fn {run, test} ->
-          {run.id, test.test_case_id, test.module_name, test.suite_name, test.reason, test.matched_path || ""}
-        end)
-    }
-  )
 end)
 
 # Shard plans that distribute the sharded runs' selected tests by suite.

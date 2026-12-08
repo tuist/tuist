@@ -13,6 +13,7 @@ defmodule Tuist.Webhooks.Dispatcher do
   of crashing the upstream write.
   """
   alias Tuist.AppBuilds.Preview
+  alias Tuist.Environment
   alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Webhooks
@@ -33,10 +34,10 @@ defmodule Tuist.Webhooks.Dispatcher do
     actor_id = Keyword.get(opts, :actor_id)
     alert_id = Keyword.get(opts, :alert_id)
 
-    with %Projects.Project{account_id: account_id} <- Repo.get(Projects.Project, test_case.project_id),
+    with %Projects.Project{account_id: account_id} = project <- get_project(test_case.project_id),
          [_ | _] = endpoints <-
            Webhooks.list_endpoints_subscribed_to(account_id, "test_case.updated") do
-      object = test_case_snapshot(test_case)
+      object = test_case_snapshot(test_case, Repo.preload(project, :account))
 
       body = %{
         "object" => object,
@@ -63,12 +64,14 @@ defmodule Tuist.Webhooks.Dispatcher do
   def dispatch_test_case_created(_project_id, []), do: :ok
 
   def dispatch_test_case_created(project_id, test_cases) when is_list(test_cases) do
-    with %Projects.Project{account_id: account_id} <- Repo.get(Projects.Project, project_id),
+    with %Projects.Project{account_id: account_id} = project <- get_project(project_id),
          [_ | _] = endpoints <-
            Webhooks.list_endpoints_subscribed_to(account_id, "test_case.created") do
+      project = Repo.preload(project, :account)
+
       test_cases
       |> Stream.flat_map(fn test_case ->
-        body = %{"object" => test_case_snapshot(test_case)}
+        body = %{"object" => test_case_snapshot(test_case, project)}
         Stream.map(endpoints, &build_job(&1, "test_case.created", body))
       end)
       |> insert_jobs()
@@ -144,6 +147,43 @@ defmodule Tuist.Webhooks.Dispatcher do
     end
   end
 
+  @doc """
+  Enqueues an `automation.triggered` or `automation.recovered` delivery to
+  the one endpoint a `send_webhook` automation action targets.
+
+  Unlike the account-wide fan-out above, the automation picks the endpoint,
+  so this delivers only when that endpoint belongs to the automation's
+  account and still subscribes to the event type; otherwise it returns
+  `{:ok, :skipped}`. Enqueue failures are returned so the automation batch
+  retries instead of recording the transition as done.
+  """
+  def dispatch_automation_event(alert, test_case, endpoint_id, phase) when phase in [:triggered, :recovered] do
+    event_type = "automation.#{phase}"
+
+    with %Projects.Project{} = project <- get_project(alert.project_id),
+         {:ok, endpoint_id} <- Ecto.UUID.cast(endpoint_id),
+         {:ok, endpoint} <- Webhooks.get_account_endpoint(endpoint_id, project.account_id),
+         true <- event_type in endpoint.event_types do
+      body = %{
+        "object" => test_case_snapshot(test_case, Repo.preload(project, :account)),
+        "automation" => %{
+          "id" => alert.id,
+          "name" => alert.name,
+          "monitor_type" => alert.monitor_type
+        }
+      }
+
+      case endpoint |> build_job(event_type, body) |> Oban.insert() do
+        {:ok, _job} -> :ok
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      _ -> {:ok, :skipped}
+    end
+  end
+
+  defp get_project(project_id), do: Repo.get(Projects.Project, project_id)
+
   defp build_job(endpoint, event_type, body) do
     event_id = Ecto.UUID.generate()
 
@@ -178,8 +218,11 @@ defmodule Tuist.Webhooks.Dispatcher do
       :ok
   end
 
-  defp test_case_snapshot(test_case) do
+  defp test_case_snapshot(test_case, project) do
     %{
+      "account_handle" => project.account.name,
+      "project_handle" => project.name,
+      "url" => "#{Environment.app_url()}/#{project.account.name}/#{project.name}/tests/test-cases/#{test_case.id}",
       "id" => test_case.id,
       "name" => test_case.name,
       "module_name" => test_case.module_name,

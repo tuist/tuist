@@ -57,6 +57,8 @@ impl Http<'_> {
             .session
             .access_token()
             .map_err(|_| "Sign in again to continue")?;
+        // reqwest's TLS takes the process-wide provider; see `rustls` in the workspace manifest.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = reqwest::blocking::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
@@ -105,6 +107,7 @@ pub struct ThreadsPanel {
     sign_in_required: bool,
     loaded: bool,
     open: Option<Value>,
+    pending: Option<Value>,
     error: Option<SharedString>,
     busy: bool,
     prompt: Entity<TextInput>,
@@ -116,13 +119,15 @@ pub struct ThreadsPanel {
     new_activity: bool,
     suggestions_scroll: ScrollHandle,
     task: Option<Task<()>>,
+    inbox_request: Option<Task<()>>,
+    inbox_busy: bool,
     follow: Option<Task<()>>,
     /// Whether the window is in front; the inbox is followed only then.
     active: bool,
-    /// The inbox's live socket while the list shows (see `sync_inbox`).
+    /// The inbox's live socket keeps both the sidebar and list current.
     inbox: Option<Task<()>>,
     _activation: Subscription,
-    _submitted: [Subscription; 3],
+    _submitted: [Subscription; 4],
 }
 
 impl ThreadsPanel {
@@ -134,12 +139,13 @@ impl ThreadsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let prompt = cx.new(|cx| TextInput::new("What do you want to talk about?", cx));
-        let reply = cx.new(|cx| TextInput::new("Reply", cx));
+        let prompt = cx.new(|cx| TextInput::multiline("What do you want to talk about?", cx));
+        let reply = cx.new(|cx| TextInput::named("Reply", "Write a reply…", cx).embedded());
         let submitted = [
             cx.subscribe(&prompt, |this, _, _: &Submitted, cx| this.start(cx)),
             cx.subscribe(&reply, |this, _, _: &Submitted, cx| this.send(cx)),
             cx.observe(&reply, |_, _, cx| cx.notify()),
+            cx.observe(&prompt, |_, _, cx| cx.notify()),
         ];
         let mut panel = Self {
             session,
@@ -149,7 +155,7 @@ impl ThreadsPanel {
             scope: None,
             picker: None,
             picked: None,
-            focus_composer: false,
+            focus_composer: navigation.read(cx).luft.compose.is_some(),
             sync,
             _navigation: cx.observe(&navigation, |this, _, cx| this.sync_navigation(cx)),
             navigation,
@@ -160,6 +166,7 @@ impl ThreadsPanel {
             sign_in_required: false,
             loaded: false,
             open: None,
+            pending: None,
             error: None,
             busy: false,
             prompt,
@@ -169,6 +176,8 @@ impl ThreadsPanel {
             new_activity: false,
             suggestions_scroll: ScrollHandle::new(),
             task: None,
+            inbox_request: None,
+            inbox_busy: false,
             follow: None,
             active: window.is_window_active(),
             inbox: None,
@@ -179,11 +188,11 @@ impl ThreadsPanel {
             }),
             _submitted: submitted,
         };
+        panel.request("threads", json!({}), cx);
         if panel.navigation.read(cx).luft.thread_id.is_some() {
             panel.sync_navigation(cx);
-        } else {
-            panel.request("threads", json!({}), cx);
         }
+        panel.sync_inbox(cx);
         panel
     }
 
@@ -192,17 +201,15 @@ impl ThreadsPanel {
         self.scope = Some(cx.observe(&scope, |this, scope, cx| {
             let organization = scope.read(cx).organization();
             if this.organization != organization {
-                let using_organization = this.handle != this.personal;
                 this.organization = organization;
                 this.picker = None;
-                if using_organization {
-                    this.choose_account(this.personal.clone(), cx);
-                }
+                this.choose_account(scope.read(cx).handle(), cx);
                 cx.notify();
             }
         }));
     }
 
+    #[cfg(test)]
     pub(super) fn account_handle(&self) -> Option<String> {
         self.handle.clone()
     }
@@ -211,6 +218,8 @@ impl ThreadsPanel {
         self.sync
             .update(cx, |sync, cx| sync.set_account(handle.clone(), cx));
         self.task = None;
+        self.inbox_request = None;
+        self.inbox_busy = false;
         self.follow = None;
         self.inbox = None;
         self.picker = None;
@@ -219,14 +228,17 @@ impl ThreadsPanel {
         self.busy = false;
         self.loaded = false;
         self.open = None;
+        self.pending = None;
         self.route_id = None;
+        self.error = None;
+        self.available = true;
+        self.sign_in_required = false;
         self.list.clear();
         self.threads = Arc::new(Mutex::new(Threads::new()));
         self.prompt
             .update(cx, |input, cx| input.set_value(String::new(), cx));
         self.reply
             .update(cx, |input, cx| input.set_value(String::new(), cx));
-        self.navigate(Destination::THREADS, cx);
         self.request("threads", json!({}), cx);
     }
 
@@ -258,7 +270,7 @@ impl ThreadsPanel {
             )
         });
         self.picked = Some(cx.subscribe(&picker, |this, _, event: &PromptEvent, cx| {
-            if !this.can_pick() {
+            if matches!(event, PromptEvent::Chosen(_)) && !this.can_pick() {
                 return;
             }
             let input = if this.open.is_some() {
@@ -284,14 +296,21 @@ impl ThreadsPanel {
     }
 
     fn sync_navigation(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        if self.navigation.read(cx).luft.compose.is_some() {
+            self.focus_composer = true;
+        }
         let id = self.navigation.read(cx).luft.thread_id.clone();
         if id == self.route_id && (id.is_none() || self.open.is_some() || self.busy) {
             return;
         }
+        self.task = None;
+        self.busy = false;
         self.route_id = id.clone();
         self.picker = None;
         self.picked = None;
         self.open = None;
+        self.pending = None;
         self.follow = None;
         self.reply
             .update(cx, |input, cx| input.set_value(String::new(), cx));
@@ -302,16 +321,13 @@ impl ThreadsPanel {
         self.sync_inbox(cx);
     }
 
-    /// Follows the inbox while its list shows in the active window, where threads are on
+    /// Follows the inbox in the active window, where threads are on
     /// and the session can use them, so a thread that starts working, answers or finishes
     /// changes its row without Refresh. The core's `Live` decides when to connect,
     /// heartbeat and reconnect, and how often the list may reload (`refresh_ms`).
     fn sync_inbox(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.active
-            && self.route_id.is_none()
-            && self.available
-            && !self.sign_in_required
-            && self.handle.is_some();
+        let wanted =
+            self.active && self.available && !self.sign_in_required && self.handle.is_some();
         if !wanted {
             // Dropping the task drops its socket, which closes the connection.
             self.inbox = None;
@@ -329,9 +345,8 @@ impl ThreadsPanel {
             INBOX,
             cx,
             |this, cx| {
-                // A request in flight shows the latest anyway, or is the
-                // person's own; try again on the next read.
-                if this.busy || this.route_id.is_some() {
+                // Sidebar reads never replace a conversation fetch or send.
+                if this.inbox_busy {
                     return false;
                 }
                 this.request("threads", json!({}), cx);
@@ -353,8 +368,14 @@ impl ThreadsPanel {
             self.error = Some("This account has no handle to own threads.".into());
             return cx.notify();
         };
-        self.busy = true;
-        self.error = None;
+        if operation == "threads" {
+            self.inbox_busy = true;
+        } else {
+            self.busy = true;
+        }
+        if operation != "threads" || self.route_id.is_none() {
+            self.error = None;
+        }
         let session = self.session.clone();
         let threads = self.threads.clone();
         let navigation_revision = self.navigation.read(cx).luft.revision;
@@ -438,7 +459,7 @@ impl ThreadsPanel {
             }
             result
         });
-        self.task = Some(cx.spawn(async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             if let Some(data) = cached.await {
                 let _ = this.update(cx, |this, cx| {
                     if this.navigation.read(cx).luft.revision == navigation_revision {
@@ -449,11 +470,20 @@ impl ThreadsPanel {
             }
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
-                this.busy = false;
+                if operation == "threads" {
+                    this.inbox_busy = false;
+                } else {
+                    this.busy = false;
+                }
                 this.finish(operation, result, navigation_revision, cx);
                 cx.notify();
             });
-        }));
+        });
+        if operation == "threads" {
+            self.inbox_request = Some(task);
+        } else {
+            self.task = Some(task);
+        }
         cx.notify();
     }
 
@@ -467,7 +497,9 @@ impl ThreadsPanel {
         let data = match result {
             Ok(data) => data,
             Err(error) => {
-                self.error = Some(error.into());
+                if operation != "threads" || self.route_id.is_none() {
+                    self.error = Some(error.into());
+                }
                 return;
             }
         };
@@ -492,13 +524,8 @@ impl ThreadsPanel {
                 }
             }
             _ => {
-                if operation == "start_thread" {
-                    self.prompt
-                        .update(cx, |input, cx| input.set_value(String::new(), cx));
-                }
-                if operation == "send_message" {
-                    self.reply
-                        .update(cx, |input, cx| input.set_value(String::new(), cx));
+                if matches!(operation, "start_thread" | "send_message") {
+                    self.pending = None;
                 }
                 let working = data["working"] == true;
                 let id = data["id"].as_str().map(str::to_owned);
@@ -534,6 +561,56 @@ impl ThreadsPanel {
                 }
             }
         }
+    }
+
+    /// The same inbox supplies navigation even while another section is open.
+    pub(super) fn sidebar(
+        &self,
+        scroll: &ScrollHandle,
+        theme: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let navigation = self.navigation.read(cx);
+        let active =
+            navigation.tab == tuist_navigation::Tab::Threads && navigation.preview.is_none();
+        let selected = navigation.luft.thread_id.clone();
+        let mut rows = Vec::new();
+        for thread in &self.list {
+            let Some(id) = thread["id"].as_str().map(str::to_owned) else {
+                continue;
+            };
+            let title = thread["title"]
+                .as_str()
+                .filter(|title| !title.trim().is_empty())
+                .or_else(|| thread["goal"].as_str())
+                .unwrap_or("New conversation")
+                .to_owned();
+            let current = active && selected.as_deref() == Some(id.as_str());
+            let selector = format!("sidebar-thread-{id}");
+            rows.push(
+                Button::new(SharedString::from(selector.clone()), "", Variant::Ghost)
+                    .render(Some(scroll), window, cx, move |this, _, cx| {
+                        this.navigate(Destination::Conversation("threads", id.clone()), cx)
+                    })
+                    .debug_selector(move || selector.clone())
+                    .aria_label(title.clone())
+                    .text_size(crate::theme::SIDEBAR_FONT_SIZE)
+                    .text_color(theme.text)
+                    .when(current, |row| {
+                        row.bg(theme.accent.opacity(0.08))
+                            .font_weight(FontWeight::MEDIUM)
+                            .aria_description("Current conversation")
+                    })
+                    .h_7()
+                    .px_1p5()
+                    .gap_0()
+                    .cursor_default()
+                    .min_w_0()
+                    .child(div().min_w_0().flex_1().truncate().child(title)),
+            );
+        }
+        div().flex().flex_col().flex_none().children(rows)
     }
 
     /// Whether the end of the list shows, within a few pixels. The offset grows
@@ -574,9 +651,20 @@ impl ThreadsPanel {
 
     fn start(&mut self, cx: &mut Context<Self>) {
         let content = self.prompt.read(cx).value().trim().to_owned();
-        if !self.busy && !content.is_empty() {
-            self.request("start_thread", json!({ "content": content }), cx);
+        if !self.busy && self.pending.is_none() && !content.is_empty() {
+            self.submit("start_thread", json!({ "content": content }), cx);
+            self.prompt
+                .update(cx, |input, cx| input.set_value(String::new(), cx));
         }
+    }
+
+    fn submit(&mut self, operation: &'static str, args: Value, cx: &mut Context<Self>) {
+        let mut pending = tuist_app_core::compose::compose(&json!({"submission":args}));
+        pending["operation"] = json!(operation);
+        let args = pending["args"].clone();
+        self.pending = Some(pending);
+        self.scroll_to_bottom();
+        self.request(operation, args, cx);
     }
 
     fn send(&mut self, cx: &mut Context<Self>) {
@@ -585,143 +673,137 @@ impl ThreadsPanel {
             return;
         };
         if !self.busy
+            && self.pending.is_none()
             && !content.is_empty()
             && self.open.as_ref().unwrap()["working"] != true
             && self.open.as_ref().unwrap()["reauthorization_required"] != true
         {
             let args = json!({ "id": id, "content": content });
-            self.request("send_message", args, cx);
+            self.submit("send_message", args, cx);
+            self.reply
+                .update(cx, |input, cx| input.set_value(String::new(), cx));
         }
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
-        self.navigate(Destination::THREADS, cx);
-    }
-
-    /// Above the list: what conversations are, and a refresh control.
-    fn inbox(&self, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let refresh = Button::new("refresh-threads", "Refresh", Variant::Secondary)
-            .enabled(!self.busy)
-            .render(Some(&self.scroll), window, cx, |this, _, cx| {
-                if let Some(id) = this.route_id.clone() {
-                    this.request("thread", json!({"id":id}), cx);
-                } else {
-                    this.request("threads", json!({}), cx);
-                }
-            });
-        let mut rows = Vec::new();
-        for thread in &self.list {
-            let Some(id) = thread["id"].as_str().map(str::to_owned) else {
-                continue;
-            };
-            let title = thread["title"]
-                .as_str()
-                .or(thread["goal"].as_str())
-                .unwrap_or_default()
-                .to_owned();
-            let state = match thread["state"].as_str() {
-                Some("queued") => "Queued",
-                Some("running") => "Running",
-                Some("completed") => "Ready to review",
-                Some("failed") => "Needs attention",
-                Some("outcome_unknown") => "Outcome unknown",
-                _ => "",
-            };
-            let in_progress = thread["section"] == "in_progress";
-            rows.push(
-                Button::new(
-                    SharedString::from(format!("thread-{id}")),
-                    title,
-                    Variant::Ghost,
-                )
-                .render(Some(&self.scroll), window, cx, move |this, _, cx| {
-                    this.navigate(Destination::Conversation("threads", id.clone()), cx)
-                })
-                .w_full()
-                .min_h(px(44.))
-                .justify_between()
-                .border_b_1()
-                .border_color(theme.border)
-                .rounded_none()
-                .child(
-                    div()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(if in_progress {
-                            theme.accent
-                        } else {
-                            theme.text_muted
-                        })
-                        .child(state),
-                ),
-            );
-        }
-        let empty = self.loaded && self.list.is_empty();
+    fn compose(
+        &mut self,
+        theme: Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         div()
-            .flex()
-            .flex_col()
-            .gap_4()
+            .id("new-conversation-page")
+            .debug_selector(|| "new-conversation-page".into())
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .child(
                 div()
+                    .w_full()
+                    .max_w(px(640.))
+                    .mx_auto()
+                    .p_6()
                     .flex()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
                     .gap_4()
+                    .child(
+                        Button::new("cancel-conversation", "Cancel", Variant::Ghost)
+                            .render(Some(&self.scroll), window, cx, |this, _, cx| {
+                                this.navigation.update(cx, |navigation, cx| {
+                                    navigation.select(tuist_navigation::Tab::Home);
+                                    cx.notify();
+                                });
+                            })
+                            .debug_selector(|| "cancel-conversation".into())
+                            .self_start(),
+                    )
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(gpui::text!("New conversation")),
+                    )
                     .child(
                         div()
                             .text_color(theme.text_muted)
                             .whitespace_normal()
                             .child(gpui::text!(
-                                "Conversations run on Tuist's servers. You don't need a repository or a machine."
+                                "Ask a question or describe what you'd like to work on."
                             )),
                     )
-                    .child(refresh),
-            )
-            .when(!self.available, |column| {
-                column.child(if self.sign_in_required {
-                    gpui::text!(
-                        "Your session is from an earlier version of Luft. Sign out from the account menu and sign in again to use threads."
-                    )
-                } else {
-                    gpui::text!("Threads aren't enabled for this account or server.")
-                })
-            })
-            .when(self.available && empty, |column| {
-                column.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_1()
-                        .py_16()
-                        .child(
+                    .child(self.prompt.clone())
+                    .when(!self.available, |column| {
+                        column.child(div().text_color(theme.text_muted).child(gpui::text!(
+                            if self.sign_in_required {
+                                "Sign out from the account menu and sign in again to use threads."
+                            } else {
+                                "Threads aren't enabled for this account or server."
+                            }
+                        )))
+                    })
+                    .when(self.can_pick(), |column| {
+                        column
+                            .child(
+                                Button::new("pick-prompt", "Choose prompt", Variant::Ghost)
+                                    .render(Some(&self.scroll), window, cx, |this, _, cx| {
+                                        if this.picker.is_some() {
+                                            this.picker = None;
+                                        } else {
+                                            this.show_picker(cx);
+                                        }
+                                        cx.notify();
+                                    })
+                                    .self_start(),
+                            )
+                            .children(self.picker.clone())
+                    })
+                    .when_some(self.error.clone(), |column, error| {
+                        column.child(
                             div()
-                                .text_base()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(gpui::text!("Big things start here")),
+                                .text_color(theme.error)
+                                .whitespace_normal()
+                                .child(gpui::text!(error.to_string())),
                         )
-                        .child(div().text_color(theme.text_muted).child(gpui::text!(
-                            "Ask a question, explore an idea, or solve a problem with Tuist below."
-                        ))),
-                )
-            })
-            .child(div().flex().flex_col().children(rows))
+                    })
+                    .child(
+                        Button::new("start-conversation", "Start conversation", Variant::Primary)
+                            .enabled(
+                                !self.busy
+                                    && self.available
+                                    && !self.prompt.read(cx).value().trim().is_empty(),
+                            )
+                            .render(Some(&self.scroll), window, cx, |this, _, cx| this.start(cx))
+                            .self_end(),
+                    ),
+            )
     }
 
     fn conversation(&self, thread: &Value, theme: Theme) -> Div {
         let working = thread["working"] == true;
-        let messages = thread["messages"].as_array().cloned().unwrap_or_default();
+        let mut messages = thread["messages"].as_array().cloned().unwrap_or_default();
+        if let Some(pending) = &self.pending {
+            let id = &pending["args"]["request_id"];
+            if !messages.iter().any(|message| message["request_id"] == *id) {
+                messages.push(pending["message"].clone());
+            }
+        }
         div()
             .flex()
             .flex_col()
             .gap_5()
-            .children(messages.into_iter().map(|item| {
-                message(
+            .children(messages.into_iter().enumerate().map(|(index, item)| {
+                div().id(("thread-message", index)).child(message(
                     item["role"].as_str().unwrap_or_default(),
                     item["content"].as_str().unwrap_or_default().to_owned(),
                     theme,
-                )
+                    &self.scroll,
+                ))
             }))
+            .when(self.pending.is_some(), |column| {
+                column.child(div().text_color(theme.text_muted).child(gpui::text!(
+                    if self.error.is_some() { "Not sent. Retry to send this message." } else { "Sending…" }
+                )))
+            })
             .when(working, |column| {
                 column.child(
                     div()
@@ -734,35 +816,22 @@ impl ThreadsPanel {
             })
     }
 
-    /// A bar above an open conversation: back to the inbox, and its title.
-    fn conversation_header(
-        &self,
-        thread: &Value,
-        theme: Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    /// Identifies the open conversation; the sidebar owns navigation.
+    fn conversation_header(&self, thread: &Value, theme: Theme) -> Div {
         let title = thread["title"]
             .as_str()
             .or(thread["goal"].as_str())
             .unwrap_or_default()
             .to_owned();
-        let back = Button::new("close-thread", "← Threads", Variant::Ghost).render(
-            None,
-            window,
-            cx,
-            |this, _, cx| this.close(cx),
-        );
         div()
             .flex_none()
             .flex()
             .items_center()
             .gap_3()
-            .h(px(44.))
+            .h(px(40.))
             .px_3()
             .border_b_1()
             .border_color(theme.border)
-            .child(back.text_color(theme.accent))
             .child(
                 div()
                     .min_w_0()
@@ -776,7 +845,14 @@ impl ThreadsPanel {
 impl Render for ThreadsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::for_appearance(window.appearance(), cx);
-        let open = self.open.clone();
+        let open = self.open.clone().or_else(|| {
+            self.pending.as_ref().map(|pending| {
+                json!({
+                    "id":pending["args"]["request_id"], "title":pending["args"]["content"],
+                    "working":false, "messages":[],
+                })
+            })
+        });
         if self.focus_composer {
             self.focus_composer = false;
             window.focus(
@@ -787,6 +863,9 @@ impl Render for ThreadsPanel {
                 },
                 cx,
             );
+        }
+        if open.is_none() && self.route_id.is_none() {
+            return self.compose(theme, window, cx);
         }
         let working = open.as_ref().is_some_and(|t| t["working"] == true);
         // Scrolling notifies this view, so each frame sees the reader's position.
@@ -853,7 +932,7 @@ impl Render for ThreadsPanel {
         let (body, header, input, send) = match &open {
             Some(thread) => (
                 self.conversation(thread, theme),
-                Some(self.conversation_header(thread, theme, window, cx)),
+                Some(self.conversation_header(thread, theme)),
                 self.reply.clone(),
                 if thread["reauthorization_required"] == true {
                     Button::new(
@@ -870,13 +949,18 @@ impl Render for ThreadsPanel {
                     .debug_selector(|| "reauthorize-thread".into())
                 } else {
                     Button::new("send-reply", "Send", Variant::Primary)
-                        .enabled(!self.busy && !working)
+                        .enabled(
+                            !self.busy
+                                && !working
+                                && self.pending.is_none()
+                                && !self.reply.read(cx).value().trim().is_empty(),
+                        )
                         .render(None, window, cx, |this, _, cx| this.send(cx))
                         .debug_selector(|| "send-reply".into())
                 },
             ),
             None => (
-                self.inbox(theme, window, cx),
+                div().child(gpui::text!("Loading conversation…")),
                 None,
                 self.prompt.clone(),
                 Button::new("start-conversation", "Start conversation", Variant::Primary)
@@ -887,7 +971,14 @@ impl Render for ThreadsPanel {
         let suggestions = open
             .as_ref()
             .and_then(|thread| thread["suggestions"].as_array())
-            .filter(|_| !self.busy && self.reply.read(cx).value().is_empty())
+            .filter(|_| {
+                !self.busy
+                    && !working
+                    && self.pending.is_none()
+                    && self.picker.is_none()
+                    && open.as_ref().unwrap()["reauthorization_required"] != true
+                    && self.reply.read(cx).value().is_empty()
+            })
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
@@ -917,13 +1008,21 @@ impl Render for ThreadsPanel {
                     },
                 )
                 .debug_selector(move || format!("suggestion-{index}"))
+                .aria_description(
+                    "Suggested next step. Adds an editable draft to your reply; does not send it.",
+                )
+                .cursor_default()
+                .text_xs()
+                .font_weight(FontWeight::NORMAL)
+                .min_h_6()
+                .rounded_full()
                 .when_some(icon, |button, icon| {
                     button.child(
                         svg()
                             .path(icon)
-                            .size(px(16.))
+                            .size_3()
                             .flex_none()
-                            .text_color(theme.text),
+                            .text_color(theme.text_muted),
                     )
                 })
             })
@@ -933,48 +1032,6 @@ impl Render for ThreadsPanel {
             .flex()
             .flex_col()
             .size_full()
-            .when(open.is_none(), |column| {
-                column.child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_2()
-                        .px_6()
-                        .py_2()
-                        .child(gpui::text!(format!(
-                            "Account: {}",
-                            self.handle.as_deref().unwrap_or_default()
-                        )))
-                        .when_some(self.organization.clone(), |row, organization| {
-                            let selected = self.handle.as_ref() == Some(&organization);
-                            row.child(
-                                Button::new(
-                                    "thread-account",
-                                    if selected {
-                                        "Use personal account".to_owned()
-                                    } else {
-                                        format!("Use {organization}")
-                                    },
-                                    Variant::Secondary,
-                                )
-                                .enabled(!self.busy)
-                                .render(
-                                    None,
-                                    window,
-                                    cx,
-                                    move |this, _, cx| {
-                                        let handle = if selected {
-                                            this.personal.clone()
-                                        } else {
-                                            Some(organization.clone())
-                                        };
-                                        this.choose_account(handle, cx);
-                                    },
-                                ),
-                            )
-                        }),
-                )
-            })
             .children(header)
             .child(
                 div()
@@ -998,12 +1055,53 @@ impl Render for ThreadsPanel {
                                     .px_6()
                                     .py_6()
                                     .when_some(self.error.clone(), |column, error| {
-                                        column.child(
-                                            div()
-                                                .text_color(theme.error)
-                                                .whitespace_normal()
-                                                .child(gpui::text!(error.to_string())),
-                                        )
+                                        column
+                                            .child(
+                                                div()
+                                                    .text_color(theme.error)
+                                                    .whitespace_normal()
+                                                    .child(gpui::text!(error.to_string())),
+                                            )
+                                            .child(
+                                                Button::new(
+                                                    "retry-threads",
+                                                    "Retry",
+                                                    Variant::Secondary,
+                                                )
+                                                .enabled(!self.busy)
+                                                .render(
+                                                    Some(&self.scroll),
+                                                    window,
+                                                    cx,
+                                                    |this, _, cx| {
+                                                        if let Some(pending) = this.pending.clone()
+                                                        {
+                                                            let operation = if pending["operation"]
+                                                                == "start_thread"
+                                                            {
+                                                                "start_thread"
+                                                            } else {
+                                                                "send_message"
+                                                            };
+                                                            this.request(
+                                                                operation,
+                                                                pending["args"].clone(),
+                                                                cx,
+                                                            );
+                                                        } else if let Some(id) =
+                                                            this.route_id.clone()
+                                                        {
+                                                            this.request(
+                                                                "thread",
+                                                                json!({"id":id}),
+                                                                cx,
+                                                            );
+                                                        } else {
+                                                            this.request("threads", json!({}), cx);
+                                                        }
+                                                    },
+                                                ),
+                                            )
                                     })
                                     .child(body),
                             ),
@@ -1015,40 +1113,74 @@ impl Render for ThreadsPanel {
                     div()
                         .id("thread-suggestions")
                         .debug_selector(|| "thread-suggestions".into())
+                        .role(gpui::Role::Group)
+                        .aria_label("Suggested next steps")
                         .flex()
                         .flex_none()
+                        .w_full()
+                        .max_w(px(760.))
+                        .mx_auto()
+                        .min_w_0()
                         .overflow_x_scroll()
                         .track_scroll(&self.suggestions_scroll)
                         .gap_2()
-                        .px_6()
-                        .py_2()
+                        .px_4()
+                        .pt_2()
+                        .pb_1()
                         .children(suggestions),
                 )
             })
-            .when(self.can_pick(), |column| {
-                column
-                    .child(
-                        Button::new(
-                            "pick-prompt",
-                            if self.picker.is_some() {
-                                "Close prompts"
-                            } else {
-                                "Choose prompt"
-                            },
-                            Variant::Secondary,
-                        )
-                        .render(None, window, cx, |this, _, cx| {
-                            if this.picker.is_some() {
-                                this.picker = None;
-                            } else {
-                                this.show_picker(cx);
-                            }
-                            cx.notify();
-                        }),
+            .when(open.is_some(), |column| {
+                let controls = self.can_pick().then(|| {
+                    Button::new(
+                        "pick-prompt",
+                        if self.picker.is_some() {
+                            "Close prompts"
+                        } else {
+                            "Prompts"
+                        },
+                        Variant::Ghost,
                     )
-                    .children(self.picker.clone())
+                    .render(None, window, cx, |this, window, cx| {
+                        if this.picker.is_some() {
+                            this.picker = None;
+                            window.focus(&this.reply.focus_handle(cx), cx);
+                        } else {
+                            this.show_picker(cx);
+                        }
+                        cx.notify();
+                    })
+                    .debug_selector(|| "pick-prompt".into())
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                });
+                column.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(
+                            composer(&input, controls, send, theme, window, cx)
+                                .debug_selector(|| "reply-composer".into()),
+                        )
+                        .children(self.picker.clone().map(|picker| {
+                            div()
+                                .absolute()
+                                .bottom_full()
+                                .left_4()
+                                .right_4()
+                                .max_w(px(760.))
+                                .mx_auto()
+                                .rounded_lg()
+                                .border_1()
+                                .border_color(theme.border)
+                                .bg(theme.background)
+                                .shadow_md()
+                                .p_2()
+                                .occlude()
+                                .child(picker)
+                        })),
+                )
             })
-            .child(composer(&input, send, theme).debug_selector(|| "reply-composer".into()))
     }
 }
 
@@ -1064,6 +1196,147 @@ mod tests {
         for _ in 0..2 {
             cx.update(|window, cx| window.draw(cx).clear(cx));
         }
+    }
+
+    #[gpui::test]
+    fn sidebar_opens_threads_from_home_and_reveals_keyboard_focus(cx: &mut TestAppContext) {
+        cx.update(crate::keyboard::init);
+        let directory = tempfile::tempdir().unwrap();
+        let accounts = Accounts::new(Directories {
+            config: directory.path().join("config"),
+            state: directory.path().join("state"),
+            data: directory.path().join("data"),
+        });
+        let session = Arc::new(
+            accounts
+                .current_session(Url::parse("https://example.test").unwrap())
+                .unwrap(),
+        );
+        let navigation = cx.new(|_| Navigation::default());
+        let (workspace, cx) = cx.add_window_view(|window, cx| {
+            super::super::Workspace::new(
+                tuist_session::Account {
+                    id: "person".into(),
+                    handle: None,
+                    email: None,
+                },
+                "https://example.test".into(),
+                session,
+                navigation.clone(),
+                window,
+                cx,
+            )
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(size(px(640.), px(400.)));
+        draw(cx);
+        // Resize by dragging the actual divider, including both limits. A compact
+        // window must retain room for the conversation, not only the sidebar.
+        for (target, expected) in [(280., 280.), (600., 320.), (80., 160.)] {
+            let handle = cx.debug_bounds("sidebar-resize-handle").unwrap().center();
+            cx.simulate_mouse_down(handle, gpui::MouseButton::Left, gpui::Modifiers::none());
+            cx.simulate_mouse_move(
+                gpui::point(handle.x + px(8.), handle.y),
+                gpui::MouseButton::Left,
+                gpui::Modifiers::none(),
+            );
+            draw(cx);
+            let end = gpui::point(px(target), handle.y);
+            cx.simulate_mouse_move(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+            draw(cx);
+            cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
+            draw(cx);
+            assert_eq!(
+                cx.debug_bounds("primary-navigation").unwrap().size.width,
+                px(expected)
+            );
+        }
+        // Keyboard users can resize the same divider; double-click resets it.
+        let handle = cx.debug_bounds("sidebar-resize-handle").unwrap().center();
+        cx.simulate_click(handle, gpui::Modifiers::none());
+        cx.simulate_keystrokes("right");
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("primary-navigation").unwrap().size.width,
+            px(176.)
+        );
+        let handle = cx.debug_bounds("sidebar-resize-handle").unwrap().center();
+        cx.simulate_mouse_move(handle, None, gpui::Modifiers::none());
+        cx.simulate_mouse_down(handle, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: handle,
+            button: gpui::MouseButton::Left,
+            modifiers: gpui::Modifiers::none(),
+            click_count: 2,
+        });
+        draw(cx);
+        assert_eq!(
+            cx.debug_bounds("primary-navigation").unwrap().size.width,
+            px(200.)
+        );
+        workspace.update(cx, |workspace, cx| {
+            workspace.threads.update(cx, |panel, cx| {
+                let mut rows: Vec<_> = (0..18).map(|i| json!({
+                    "id": format!("thread-{i}"), "title": format!("Conversation {i}: {}", "Long title ".repeat(10)),
+                    "section": "active"
+                })).collect();
+                rows.push(json!({"id":"archived", "title":"Archived conversation", "section":"archived"}));
+                panel.finish("threads", Ok(json!({"available":true, "threads":rows})), 0, cx);
+                cx.notify();
+            });
+        });
+        draw(cx);
+        let first = cx.debug_bounds("sidebar-thread-thread-0").unwrap();
+        assert!(first.left() >= px(0.) && first.right() <= px(200.));
+        assert!(cx.debug_bounds("sidebar-thread-archived").is_none());
+        let switcher = cx.debug_bounds("workspace-switcher").unwrap();
+        let focus = workspace.read_with(cx, |workspace, _| {
+            workspace.destination_focus[tuist_navigation::Tab::Threads as usize].clone()
+        });
+        cx.update(|window, cx| window.focus(&focus, cx));
+        draw(cx);
+        for _ in 0..18 {
+            cx.update(|window, cx| window.focus_next(cx));
+            draw(cx);
+        }
+        let last = cx.debug_bounds("sidebar-thread-thread-17").unwrap();
+        let viewport = cx.debug_bounds("sidebar-conversations").unwrap();
+        assert!(
+            last.top() >= viewport.top() && last.bottom() <= viewport.bottom(),
+            "last: {last:?}, viewport: {viewport:?}, offset: {:?}",
+            workspace.read_with(cx, |workspace, _| workspace.sidebar_scroll.offset())
+        );
+        assert_eq!(cx.debug_bounds("workspace-switcher").unwrap(), switcher);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+        });
+        draw(cx);
+        navigation.read_with(cx, |navigation, _| {
+            assert_eq!(navigation.tab, tuist_navigation::Tab::Threads);
+            assert_eq!(navigation.luft.thread_id.as_deref(), Some("thread-17"));
+        });
+        // The first row can be opened directly after returning to Home, too.
+        navigation.update(cx, |navigation, cx| {
+            navigation.select(tuist_navigation::Tab::Home);
+            cx.notify();
+        });
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.update(|window, cx| window.focus_next(cx));
+        draw(cx);
+        let first = cx.debug_bounds("sidebar-thread-thread-0").unwrap();
+        cx.simulate_click(first.center(), gpui::Modifiers::none());
+        draw(cx);
+        navigation.read_with(cx, |navigation, _| {
+            assert_eq!(navigation.luft.thread_id.as_deref(), Some("thread-0"))
+        });
+        workspace.update(cx, |workspace, cx| {
+            workspace
+                .threads
+                .update(cx, |panel, cx| panel.choose_account(None, cx));
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("sidebar-thread-thread-0").is_none());
     }
 
     #[gpui::test]
@@ -1190,7 +1463,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn cached_inbox_stays_keyboard_navigable_while_refreshing(cx: &mut TestAppContext) {
+    fn new_thread_keeps_the_draft_when_cancelled(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::keyboard::init(cx);
             crate::input::init(cx);
@@ -1208,27 +1481,33 @@ mod tests {
         );
         let navigation = cx.new(|_| Navigation::default());
         let selected = navigation.clone();
-        let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
-        let (_, cx) = cx.add_window_view(|window, cx| {
+        let (panel, cx) = cx.add_window_view(|window, cx| {
             let sync =
                 cx.new(|cx| ReadSync::new(session.clone(), None, navigation.clone(), window, cx));
             let mut panel = ThreadsPanel::new(session, None, navigation, sync, window, cx);
             panel.task = None;
-            panel.busy = true;
+            panel.busy = false;
             panel.loaded = true;
-            panel.list = vec![json!({"id":id,"title":"Cached conversation","state":"completed"})];
+            panel.focus_composer = true;
             panel
         });
         cx.update(|window, _| window.activate_window());
         draw(cx);
-        cx.update(|window, cx| window.focus_next(cx));
+        assert!(cx.debug_bounds("reply-composer").is_none());
+        assert!(cx.debug_bounds("new-conversation-page").is_some());
+        cx.simulate_input("Keep this draft");
+        cx.update(|window, cx| window.focus_prev(cx));
         cx.simulate_keystrokes("enter");
         cx.simulate_event(KeyUpEvent {
             keystroke: Keystroke::parse("enter").unwrap(),
         });
         draw(cx);
         selected.read_with(cx, |navigation, _| {
-            assert_eq!(navigation.luft.thread_id.as_deref(), Some(id))
+            assert_eq!(navigation.tab, tuist_navigation::Tab::Home);
+            assert!(navigation.luft.thread_id.is_none());
+        });
+        panel.read_with(cx, |panel, cx| {
+            assert_eq!(panel.prompt.read(cx).value(), "Keep this draft");
         });
     }
 
@@ -1364,7 +1643,27 @@ mod tests {
     fn sending_a_reply_scrolls_to_it_from_history(cx: &mut TestAppContext) {
         let (panel, cx) = scrolled_up_conversation(cx);
         panel.update(cx, |panel, cx| {
+            panel
+                .reply
+                .update(cx, |input, cx| input.set_value("First message".into(), cx));
+            panel.send(cx);
+            assert_eq!(panel.reply.read(cx).value(), "");
+            assert_eq!(
+                panel.pending.as_ref().unwrap()["message"]["content"],
+                "First message"
+            );
+            // This window has no authenticated handle: a refused send keeps
+            // the receipt for Retry rather than losing the person's message.
+            assert!(panel.error.is_some());
+            panel
+                .reply
+                .update(cx, |input, cx| input.set_value("Next draft".into(), cx));
+        });
+        draw(cx);
+        panel.update(cx, |panel, cx| {
             panel.finish("send_message", Ok(conversation(31, true)), 0, cx);
+            assert_eq!(panel.reply.read(cx).value(), "Next draft");
+            assert!(panel.pending.is_none());
             cx.notify();
         });
         draw(cx);
@@ -1407,9 +1706,13 @@ mod tests {
         cx.simulate_resize(size(px(440.), px(300.)));
         draw(cx);
         let viewport = cx.debug_bounds("thread-suggestions").unwrap();
+        assert!(viewport.size.height <= px(40.));
+        assert!(cx.debug_bounds("close-prompts").is_none());
         assert!(cx.debug_bounds("suggestion-2").unwrap().right() > viewport.right());
-        // Back, first suggestion, second suggestion, then the short third one.
-        for _ in 0..4 {
+        // Retry, then the suggestions. Include Jump to latest only
+        // when the transcript actually overflows this viewport.
+        let stops = 4 + usize::from(cx.debug_bounds("jump-to-latest").is_some());
+        for _ in 0..stops {
             cx.update(|window, cx| window.focus_next(cx));
             draw(cx);
         }
@@ -1426,8 +1729,100 @@ mod tests {
         });
         draw(cx);
         panel.read_with(cx, |panel, cx| {
-            assert_eq!(panel.reply.read(cx).value(), "Run tests")
+            assert_eq!(panel.reply.read(cx).value(), "Run tests");
+            assert!(panel.pending.is_none());
         });
         assert!(cx.debug_bounds("thread-suggestions").is_none());
+        // A completed turn replaces the chips automatically, without touching
+        // the person's existing draft or submitting a suggested action.
+        panel.update(cx, |panel, cx| {
+            panel.finish(
+                "thread",
+                Ok(json!({"id":"example", "working":false, "messages":[],
+                "suggestions":["Review the test results"]})),
+                0,
+                cx,
+            );
+            assert_eq!(panel.reply.read(cx).value(), "Run tests");
+            panel
+                .reply
+                .update(cx, |input, cx| input.set_value(String::new(), cx));
+            cx.notify();
+        });
+        draw(cx);
+        assert!(cx.debug_bounds("suggestion-0").is_some());
+        assert!(cx.debug_bounds("suggestion-1").is_none());
+        for state in ["working", "busy", "pending", "reauthorization"] {
+            panel.update(cx, |panel, cx| {
+                match state {
+                    "working" => panel.open.as_mut().unwrap()["working"] = json!(true),
+                    "busy" => panel.busy = true,
+                    "pending" => panel.pending = Some(json!({})),
+                    _ => panel.open.as_mut().unwrap()["reauthorization_required"] = json!(true),
+                }
+                cx.notify();
+            });
+            draw(cx);
+            assert!(cx.debug_bounds("thread-suggestions").is_none(), "{state}");
+            panel.update(cx, |panel, cx| {
+                panel.busy = false;
+                panel.pending = None;
+                panel.open.as_mut().unwrap()["working"] = json!(false);
+                panel.open.as_mut().unwrap()["reauthorization_required"] = json!(false);
+                cx.notify();
+            });
+        }
+        draw(cx);
+        assert!(cx.debug_bounds("thread-suggestions").is_some());
+    }
+
+    #[gpui::test]
+    fn saved_prompts_open_explicitly_without_reflowing_the_composer(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::keyboard::init(cx);
+            crate::input::init(cx);
+            super::super::init(cx);
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let session = Arc::new(
+            Accounts::new(Directories {
+                config: directory.path().join("config"),
+                state: directory.path().join("state"),
+                data: directory.path().join("data"),
+            })
+            .current_session(Url::parse("https://example.test").unwrap())
+            .unwrap(),
+        );
+        let navigation = cx.new(|_| Navigation::default());
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let sync =
+                cx.new(|cx| ReadSync::new(session.clone(), None, navigation.clone(), window, cx));
+            let mut panel = ThreadsPanel::new(session, None, navigation, sync, window, cx);
+            panel.task = None;
+            panel.handle = Some("team".into());
+            panel.open = Some(json!({"id":"example", "working":false, "messages":[]}));
+            panel
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(size(px(440.), px(300.)));
+        draw(cx);
+        let composer = cx.debug_bounds("reply-composer").unwrap();
+        assert!(cx.debug_bounds("close-prompts").is_none());
+        let button = cx.debug_bounds("pick-prompt").unwrap();
+        cx.simulate_click(button.center(), gpui::Modifiers::none());
+        draw(cx);
+        assert!(cx.debug_bounds("close-prompts").is_some());
+        assert_eq!(cx.debug_bounds("reply-composer").unwrap(), composer);
+        // The isolated test session has no credentials. Failure offers Retry,
+        // not a permanent Refresh button, and Escape still dismisses it.
+        assert!(cx.debug_bounds("retry-prompts").is_some());
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+        assert!(cx.debug_bounds("close-prompts").is_none());
+        assert_eq!(cx.debug_bounds("reply-composer").unwrap(), composer);
+        panel.read_with(cx, |panel, cx| {
+            assert!(panel.picker.is_none());
+            assert!(panel.reply.read(cx).value().is_empty());
+        });
     }
 }

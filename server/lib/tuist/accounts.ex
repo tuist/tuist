@@ -1262,6 +1262,7 @@ defmodule Tuist.Accounts do
       {:ok, %{user: user}} ->
         user = Repo.preload(user, :account)
         Tuist.Analytics.user_create(user)
+        Attribution.record_signup(Keyword.get(opts, :attribution))
         flag_threat_indicators(user.account, user.email)
 
         {:ok, user}

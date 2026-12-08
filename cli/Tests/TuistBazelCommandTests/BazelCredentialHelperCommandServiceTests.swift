@@ -8,8 +8,10 @@ import TuistEnvironmentTesting
 import TuistServer
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistBazelCommand
 
+@Suite(.coverageAttribution)
 struct BazelCredentialHelperCommandServiceTests {
     private let serverURL = URL(string: "https://test.tuist.dev")!
 

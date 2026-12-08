@@ -6,16 +6,19 @@
 # available inside the builder image. All COPY sources are therefore
 # repo-relative (e.g. `atlas/mix.exs`, `noora`).
 # The builder matches the Elixir and Erlang versions in the root mise.toml.
-# hexpm/elixir uses date-pinned tags; bookworm-20260623-slim is the
-# combination that has a published image for that Elixir/OTP pair.
+# hexpm/elixir uses date-pinned tags.
 # The Condukt native dependency needs GNU C Library 2.38 or newer, so the
-# runner uses Debian Trixie.
+# runner uses Debian Trixie. The builder must use Trixie too: OTP's crypto
+# enables ML-KEM, and with it the post-quantum x25519mlkem768 TLS group, only
+# when it is compiled against OpenSSL 3.5, and the release ships the builder's
+# crypto. A Bookworm-built crypto offers only classical groups even when the
+# runner links OpenSSL 3.5.
 #
 # Base images are pinned by digest so Struo can cache individual instructions
 # in CI without a moving tag serving a stale image. A reference with both a
 # tag and a digest is pulled by the digest alone, so each image is written
 # out as one literal and its tag and digest change in the same edit.
-ARG BUILDER_IMAGE=hexpm/elixir:1.20.5-erlang-29.1.3-debian-bookworm-20261123-slim@sha256:feeeefac76e848dd8cc8b003ebfadf00225db2a4bbe195a3f6442b8a807b308a
+ARG BUILDER_IMAGE=hexpm/elixir:1.20.5-erlang-29.1.3-debian-trixie-20261123-slim@sha256:dd2f7f6045aeb22b7645270a32c32d531671cec4371cec13eb897f064240a176
 ARG RUNNER_IMAGE=debian:trixie-slim@sha256:a29215f6a35e51e22adffa17f89e9d2ef06214e64a2bad10d765c46aea49f11f
 
 # Keep Aube 1.6.2's esbuild behavior, but rebuild its embedded TLS verifier/roots.
@@ -102,6 +105,7 @@ ENV MIX_ENV="prod"
 # A noora change then recompiles noora alone instead of every dependency.
 COPY noora/mix.exs noora/mix.lock /noora/
 COPY condukt/mix.exs /condukt/mix.exs
+COPY mldsa/mix.exs /mldsa/mix.exs
 
 # install mix dependencies
 COPY atlas/mix.exs atlas/mix.lock ./
@@ -126,6 +130,12 @@ RUN mix deps.compile noora --force
 COPY condukt/lib /condukt/lib
 COPY condukt/priv /condukt/priv
 RUN mix deps.compile condukt
+
+# The ML-DSA NIF that signs air-gapped license files, built from vendored C.
+COPY mldsa/Makefile /mldsa/Makefile
+COPY mldsa/lib /mldsa/lib
+COPY mldsa/c_src /mldsa/c_src
+RUN mix deps.compile mldsa
 
 # Copied before the code because they rarely change: every instruction after
 # the one an edit invalidates runs again.

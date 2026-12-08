@@ -1,4 +1,9 @@
 # Only read for the sandbox setup below: on macOS the CLI reads Tuist.swift.
 [sandbox.macos]
-    prebuild = ".agents/sandbox-prebuild"
-    boot = ".agents/sandbox-boot"
+    prebuild = "sandbox/macos-prebuild"
+    boot = "sandbox/macos-boot"
+
+# What this repository's Amp Orbs boot from, built by Tuist instead of Amp's
+# .agents/setup.
+[sandbox.linux]
+    prebuild = "sandbox/linux-prebuild"

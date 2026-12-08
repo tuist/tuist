@@ -1,12 +1,14 @@
 rootProject.name = "tuist-gradle-plugin"
 
 plugins {
-    id("dev.tuist") version "0.25.1"
+    id("dev.tuist") version "0.26.0"
 }
 
 tuist {
     coverage {
         enabled = true
+        // Only the plugin's files: a change elsewhere in the monorepo selects no test.
+        paths.add("**")
     }
     selectiveTesting {
         strategy = "coverage"

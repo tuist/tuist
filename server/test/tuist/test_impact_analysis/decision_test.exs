@@ -115,6 +115,37 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
     count
   end
 
+  test "a decision reads back from its universe's positions, and only against the universe it decided" do
+    ids = Enum.map(1..20_000, fn _ -> UUIDv7.generate() end)
+
+    test = fn id, decision, reason, path ->
+      %{test_case_id: id, decision: decision, reason: reason, matched_path: path}
+    end
+
+    # Gaps past one and two varint bytes, the universe's first and last
+    # tests, and a skipped test that keeps the file its module gained.
+    sorted = Enum.sort(ids)
+
+    picks = %{
+      Enum.at(sorted, 0) => test.(Enum.at(sorted, 0), :selected, :impacted, "Sources/A.swift"),
+      Enum.at(sorted, 200) => test.(Enum.at(sorted, 200), :selected, :impacted, "Sources/A.swift"),
+      Enum.at(sorted, 17_000) => test.(Enum.at(sorted, 17_000), :selected, :failed_last_run, nil),
+      Enum.at(sorted, 17_001) => test.(Enum.at(sorted, 17_001), :skipped, :unaffected, "Sources/New.swift"),
+      Enum.at(sorted, 19_999) => test.(Enum.at(sorted, 19_999), :selected, :no_evidence, nil)
+    }
+
+    decisions =
+      Map.merge(Map.new(ids, &{&1, test.(&1, :skipped, :unaffected, nil)}), picks)
+
+    encoded = Decision.encode(decisions)
+
+    assert Decision.decode(encoded, Enum.shuffle(ids)) ==
+             {:ok, Map.new(picks, fn {id, test} -> {id, {test.reason, test.matched_path}} end)}
+
+    assert Decision.decode(encoded, tl(ids)) == :error
+    assert Decision.decode(encoded, [UUIDv7.generate() | tl(ids)]) == :error
+  end
+
   test "a full run's evidence decides each test with its reason", %{project: project} do
     {_run, result} = decide(project, "c2", [changed("Sources/Math.swift", "m2"), changed("Sources/Zeta.swift", "z2", [])])
 

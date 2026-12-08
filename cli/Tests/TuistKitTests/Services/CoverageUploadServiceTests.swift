@@ -3,6 +3,7 @@ import FileSystemTesting
 import Foundation
 import Mockable
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistCore
 import TuistServer
@@ -11,6 +12,7 @@ import TuistXCResultService
 import XCResultParser
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct CoverageUploadServiceTests {
     private let xcResultService = MockXCResultServicing()
     private let settingsService = MockGetCoverageSettingsServicing()
@@ -63,6 +65,22 @@ struct CoverageUploadServiceTests {
         #expect(prepared.coverage.platform == nil)
         #expect(prepared.testRunId == nil)
         verify(uploader).upload(file: .any, to: .any).called(0)
+    }
+
+    @Test(.withMockedDependencies()) func leavesOutTheFilesOutsideTheCoveragePaths() async throws {
+        stubParser(files: 3)
+        given(settingsService).inlineThresholdBytes(fullHandle: .any, serverURL: .any).willReturn(5_000_000)
+
+        let prepared = try #require(await subject.prepare(
+            resultBundlePath: try AbsolutePath(validating: "/run.xcresult"),
+            manifest: manifest,
+            fullHandle: "tuist/tuist",
+            serverURL: serverURL,
+            paths: ["Sources/**", "!Sources/File1.swift"]
+        ))
+
+        #expect(prepared.coverage.files?.map(\.path) == ["Sources/File0.swift", "Sources/File2.swift"])
+        #expect(prepared.coverage.paths == ["Sources/**", "!Sources/File1.swift"])
     }
 
     @Test(.withMockedDependencies()) func recordsThePlatformTheTestsRanOn() async throws {

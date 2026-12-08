@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::fmt::Display;
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -87,6 +88,7 @@ use crate::query_handler::{
 };
 use crate::request_memory_limiter::ServerMemoryLimiter;
 use crate::server::Server;
+use crate::tls::{ReloadableTlsServerConfig, TlsMode, TlsOption, maybe_watch_server_tls_config};
 
 pub mod authorize;
 #[cfg(feature = "dashboard")]
@@ -112,6 +114,7 @@ pub mod result;
 pub mod sentry;
 pub mod splunk;
 mod timeout;
+pub mod tls_listener;
 pub mod utils;
 mod workload_scheduler;
 
@@ -300,6 +303,10 @@ pub struct HttpOptions {
     /// Sentry envelope endpoint; more are refused with Sentry's rate-limit
     /// headers. 0 disables the limit. See http/sentry.rs.
     pub sentry_events_per_minute: u32,
+
+    /// Tuist: TLS on the HTTP port. `prefer` serves TLS and plaintext on the
+    /// same port, `require` only TLS; see http/tls_listener.rs.
+    pub tls: TlsOption,
 }
 
 impl Default for HttpOptions {
@@ -314,6 +321,7 @@ impl Default for HttpOptions {
             enable_api_server: false,
             api_server_addr: format!("127.0.0.1:{}", DEFAULT_HTTP_API_ADDR_PORT),
             sentry_events_per_minute: sentry::DEFAULT_EVENTS_PER_MINUTE,
+            tls: TlsOption::default(),
         }
     }
 }
@@ -1692,7 +1700,7 @@ impl Server for HttpServer {
 
     async fn start(&mut self, listening: SocketAddr) -> Result<()> {
         let (tx, rx) = oneshot::channel();
-        let serve = {
+        let (serve, listening) = {
             let mut shutdown_tx = self.shutdown_tx.lock().await;
             ensure!(
                 shutdown_tx.is_none(),
@@ -1704,46 +1712,60 @@ impl Server for HttpServer {
             let app = self.build(self.make_app())?;
             let listener = tokio::net::TcpListener::bind(listening)
                 .await
-                .context(AddressBindSnafu { addr: listening })?
-                .tap_io(|tcp_stream| {
-                    if let Err(e) = tcp_stream.set_nodelay(true) {
-                        error!(e; "Failed to set TCP_NODELAY on incoming connection");
-                    }
-                });
-            let serve = axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<SocketAddr>(),
-            );
+                .context(AddressBindSnafu { addr: listening })?;
+            let listening = listener.local_addr().context(InternalIoSnafu)?;
+            let make_service = app.into_make_service_with_connect_info::<SocketAddr>();
+            let shutdown = rx.map(drop);
 
             // FIXME(yingwen): Support keepalive.
             // See:
             // - https://github.com/tokio-rs/axum/discussions/2939
             // - https://stackoverflow.com/questions/73069718/how-do-i-keep-alive-tokiotcpstream-in-rust
-            // let server = axum::Server::try_bind(&listening)
-            //     .with_context(|_| AddressBindSnafu { addr: listening })?
-            //     .tcp_nodelay(true)
-            //     // Enable TCP keepalive to close the dangling established connections.
-            //     // It's configured to let the keepalive probes first send after the connection sits
-            //     // idle for 59 minutes, and then send every 10 seconds for 6 times.
-            //     // So the connection will be closed after roughly 1 hour.
-            //     .tcp_keepalive(Some(Duration::from_secs(59 * 60)))
-            //     .tcp_keepalive_interval(Some(Duration::from_secs(10)))
-            //     .tcp_keepalive_retries(Some(6))
-            //     .serve(app.into_make_service());
+
+            let serve = if self.options.tls.mode == TlsMode::Disable {
+                let listener = listener.tap_io(|tcp_stream| {
+                    if let Err(e) = tcp_stream.set_nodelay(true) {
+                        error!(e; "Failed to set TCP_NODELAY on incoming connection");
+                    }
+                });
+                axum::serve(listener, make_service)
+                    .with_graceful_shutdown(shutdown)
+                    .into_future()
+                    .boxed()
+            } else {
+                // Tuist: TLS on the same port; see http/tls_listener.rs.
+                self.options.tls.validate()?;
+                let tls = Arc::new(ReloadableTlsServerConfig::try_new(
+                    self.options.tls.clone(),
+                )?);
+                maybe_watch_server_tls_config(tls.clone())?;
+                let listener = tls_listener::MaybeTlsListener::new(
+                    listener,
+                    tls,
+                    self.options.tls.should_force_tls(),
+                )
+                .context(InternalIoSnafu)?
+                // A no-op tap, for axum's `ConnectInfo<SocketAddr>` impl.
+                .tap_io(|_| {});
+                axum::serve(listener, make_service)
+                    .with_graceful_shutdown(shutdown)
+                    .into_future()
+                    .boxed()
+            };
 
             *shutdown_tx = Some(tx);
 
-            serve
+            (serve, listening)
         };
-        let listening = serve.local_addr().context(InternalIoSnafu)?;
-        info!("{} server is bound to {}", self.kind(), listening);
+        info!(
+            "{} server is bound to {} (TLS: {:?})",
+            self.kind(),
+            listening,
+            self.options.tls.mode
+        );
 
         common_runtime::spawn_global(async move {
-            if let Err(e) = serve
-                .with_graceful_shutdown(rx.map(drop))
-                .await
-                .context(InternalIoSnafu)
-            {
+            if let Err(e) = serve.await.context(InternalIoSnafu) {
                 error!(e; "Failed to shutdown http server");
             }
         });

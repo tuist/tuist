@@ -468,16 +468,6 @@ msgstr ""
 msgid "Analyzing screenshot…"
 msgstr ""
 
-#: lib/atlas_web/live/sales_live.ex:456
-#, elixir-autogen, elixir-format
-msgid "Annualizes the MRR equivalent and assumes those renewable customer contracts renew."
-msgstr ""
-
-#: lib/atlas_web/live/sales_live.ex:449
-#, elixir-autogen, elixir-format
-msgid "Annualizes the MRR equivalent and assumes those renewable customer contracts renew. USD-denominated contracts are converted to EUR using the latest ECB reference published on %{date}."
-msgstr ""
-
 #: lib/atlas_web/live/account_live.ex:1704
 #, elixir-autogen, elixir-format
 msgid "Attach Tuist handles that Atlas should use for future usage joins."
@@ -915,11 +905,6 @@ msgstr ""
 #: lib/atlas_web/live/account_live/formatters.ex:107
 #, elixir-autogen, elixir-format
 msgid "No upcoming invoices"
-msgstr ""
-
-#: lib/atlas_web/live/sales_live.ex:445
-#, elixir-autogen, elixir-format
-msgid "Normalizes each renewable customer contract by term length to estimate monthly recurring revenue in EUR."
 msgstr ""
 
 #: lib/atlas_web/live/account_live/formatters.ex:14
@@ -3212,11 +3197,6 @@ msgstr ""
 #: lib/atlas_web/live/insurance_show_live.ex:91
 #, elixir-autogen, elixir-format
 msgid "Annual premium"
-msgstr ""
-
-#: lib/atlas_web/live/finance_live.ex:361
-#, elixir-autogen, elixir-format
-msgid "Annual revenue expected if every customer in the renewal base renews on the same commercial terms."
 msgstr ""
 
 #: lib/atlas_web/live/gtm_email_live.ex:1076
@@ -13936,4 +13916,24 @@ msgstr ""
 #: lib/atlas_web/live/acquisition_live.ex:150
 #, elixir-autogen, elixir-format
 msgid "Acquisition pages"
+msgstr ""
+
+#: lib/atlas_web/live/finance_live.ex:361
+#, elixir-autogen, elixir-format
+msgid "Annual revenue expected if every customer in the renewal base renews on the same commercial terms, plus the last 30 days of Pro plan usage annualized."
+msgstr ""
+
+#: lib/atlas_web/live/sales_live.ex:458
+#, elixir-autogen, elixir-format
+msgid "Annualizes the MRR equivalent and assumes those renewable customer contracts renew and Pro plan usage holds."
+msgstr ""
+
+#: lib/atlas_web/live/sales_live.ex:451
+#, elixir-autogen, elixir-format
+msgid "Annualizes the MRR equivalent and assumes those renewable customer contracts renew and Pro plan usage holds. USD amounts are converted to EUR using the latest ECB reference published on %{date}."
+msgstr ""
+
+#: lib/atlas_web/live/sales_live.ex:445
+#, elixir-autogen, elixir-format
+msgid "Normalizes each renewable customer contract by term length and adds the Pro plan usage paid in the last 30 days to estimate monthly recurring revenue in EUR."
 msgstr ""

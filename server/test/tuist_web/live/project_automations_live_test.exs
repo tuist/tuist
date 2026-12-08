@@ -553,6 +553,50 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
              ] = automation.trigger_actions
     end
 
+    test "adds a send_webhook action that only saves once an endpoint subscribed to the event is picked", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      {:ok, endpoint, _secret} =
+        Tuist.Webhooks.create_endpoint(organization.account.id, %{
+          "name" => "Amp flaky triage",
+          "url" => "https://example.com/amp",
+          "event_types" => ["automation.triggered"]
+        })
+
+      {:ok, lv, _html} = open(conn, organization, project)
+
+      render_hook(lv, "open_create_automation_modal", %{})
+      render_hook(lv, "update_create_automation_form_name", %{"value" => "Wake Amp"})
+      html = render_hook(lv, "add_create_automation_form_trigger_action", %{"data" => "send_webhook"})
+      assert html =~ "Amp flaky triage"
+      assert html =~ ~s(disabled="" type="button" phx-click="save_automation")
+
+      render_hook(lv, "save_automation", %{})
+      assert [] = Automations.list_alerts(project.id)
+
+      render_hook(lv, "update_create_automation_form_action_webhook", %{
+        "data" => endpoint.id,
+        "index" => "1",
+        "context" => "trigger"
+      })
+
+      render_hook(lv, "save_automation", %{})
+
+      assert [automation] = Automations.list_alerts(project.id)
+      endpoint_id = endpoint.id
+
+      assert [
+               %{"type" => "add_label"},
+               %{
+                 "type" => "send_webhook",
+                 "webhook_endpoint_id" => ^endpoint_id,
+                 "webhook_endpoint_name" => "Amp flaky triage"
+               }
+             ] = automation.trigger_actions
+    end
+
     test "deleting all trigger actions does not save (validation rejects empty list)", %{
       conn: conn,
       organization: organization,

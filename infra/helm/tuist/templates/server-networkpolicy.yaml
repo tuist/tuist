@@ -23,6 +23,10 @@ spec:
           port: epmd
         - protocol: TCP
           port: erlang-dist
+        {{- if ne (include "tuist.distributionTLSMode" .) "off" }}
+        - protocol: TCP
+          port: {{ .Values.server.cluster.tls.port }}
+        {{- end }}
     {{- end }}
     - from:
         - namespaceSelector:
@@ -34,6 +38,24 @@ spec:
       ports:
         - protocol: TCP
           port: http
+    {{- if .Values.sandboxPorts.enabled }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ports") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- end }}
+    {{- if .Values.sandboxSsh.enabled }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "sandbox-ssh") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- end }}
     {{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
     - from:
         - namespaceSelector:
@@ -45,6 +67,10 @@ spec:
       ports:
         - protocol: TCP
           port: http
+        {{- if ne (include "tuist.internalTLSMode" $) "off" }}
+        - protocol: TCP
+          port: https-internal
+        {{- end }}
     {{- end }}
     {{- if .Values.server.networkPolicy.kuraEnabled }}
     - from:
@@ -57,6 +83,10 @@ spec:
       ports:
         - protocol: TCP
           port: http
+        {{- if include "tuist.internalTLSKura" $ }}
+        - protocol: TCP
+          port: https-internal
+        {{- end }}
     {{- end }}
     {{- with .Values.server.networkPolicy.observabilityNamespace }}
     - from:
@@ -80,6 +110,10 @@ spec:
       ports:
         - protocol: TCP
           port: http
+        {{- if ne (include "tuist.internalTLSMode" $) "off" }}
+        - protocol: TCP
+          port: https-internal
+        {{- end }}
     # The remote-execution release in the same namespace: its gateways call
     # the execution API and its daemons dial the node WebSocket.
     - from:
@@ -92,6 +126,10 @@ spec:
       ports:
         - protocol: TCP
           port: http
+        {{- if ne (include "tuist.internalTLSMode" $) "off" }}
+        - protocol: TCP
+          port: https-internal
+        {{- end }}
     {{- end }}
   {{- else }}
   policyTypes: [Egress]
@@ -107,6 +145,10 @@ spec:
           port: 4369
         - protocol: TCP
           port: {{ .Values.server.cluster.distributionPort }}
+        {{- if ne (include "tuist.distributionTLSMode" .) "off" }}
+        - protocol: TCP
+          port: {{ .Values.server.cluster.tls.port }}
+        {{- end }}
     {{- end }}
     - to:
         - namespaceSelector:

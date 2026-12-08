@@ -71,6 +71,8 @@ defmodule Tuist.Runners.Catalog do
   # already lives. A single global unit would force one Price to fix both
   # platforms' rates at a hardcoded ratio, and would prevent scoping a
   # credit grant, discount, or contract to one platform.
+  # Suffix of a shape's shared account-image pool (`image_pool?/1`).
+  @image_pool_suffix "-images"
   @compute_unit_bp 10_000
   @vcpu_weight 8
   @platform_baseline_units %{linux: 8 * 2 + 8, macos: 8 * 8 + 24}
@@ -164,6 +166,18 @@ defmodule Tuist.Runners.Catalog do
   end
 
   @doc """
+  Whether `fleet_name` is a shape's shared account-image pool: its runner
+  Pods each run one queued job's account image (`runner_workflow_jobs.runner_image`)
+  instead of a Tuist runner image, so a Pod takes only jobs of its image.
+  """
+  def image_pool?(fleet_name) when is_binary(fleet_name) do
+    String.starts_with?(fleet_name, Tuist.Environment.runners_linux_pool_name_prefix() <> "-") and
+      String.ends_with?(fleet_name, @image_pool_suffix)
+  end
+
+  def image_pool?(_fleet_name), do: false
+
+  @doc """
   Exact Linux fleet names and their configured whole-vCPU and GiB
   resources. Partial units round up so admission never understates a
   runner's reservation.
@@ -190,7 +204,22 @@ defmodule Tuist.Runners.Catalog do
         }
       end)
 
-    shape_resources ++ pool_resources
+    image_pool_resources =
+      if Tuist.Environment.runner_linux_image_pools?() do
+        for shape <- shapes(:linux) do
+          %{
+            fleet_name:
+              pool_name(%{platform: :linux, vcpus: shape.vcpus, memory_gb: shape.memory_gb, account_image_id: true}),
+            platform: :linux,
+            vcpus: shape.vcpus,
+            memory_gb: shape.memory_gb
+          }
+        end
+      else
+        []
+      end
+
+    shape_resources ++ pool_resources ++ image_pool_resources
   end
 
   @doc """
@@ -354,9 +383,15 @@ defmodule Tuist.Runners.Catalog do
       when is_integer(vcpus) and is_integer(memory_gb) do
     base = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-#{vcpus}vcpu-#{memory_gb}gb"
 
-    case linux_os_suffix(Map.get(profile, :os_version)) do
-      nil -> base
-      suffix -> "#{base}-#{suffix}"
+    # An account image runs on the shape's shared image pool, whatever the
+    # profile's OS: the image is the OS.
+    if is_nil(Map.get(profile, :account_image_id)) do
+      case linux_os_suffix(Map.get(profile, :os_version)) do
+        nil -> base
+        suffix -> "#{base}-#{suffix}"
+      end
+    else
+      base <> @image_pool_suffix
     end
   end
 
@@ -504,6 +539,31 @@ defmodule Tuist.Runners.Catalog do
   end
 
   def site_pool_name(_profile), do: nil
+
+  @doc """
+  The candidate rack pool of `pool`, `<pool>-candidate`, when the environment
+  declares one (`TUIST_RUNNERS_SITE_POOLS`), else `nil`. The chart renders it
+  for a line whose next runner image is in rollout
+  (`runnersFleet.runnerImageCandidateDigests`), on the line's default shape.
+  """
+  def candidate_pool_name(pool) when is_binary(pool) do
+    candidate = pool <> "-candidate"
+    if Map.has_key?(Tuist.Environment.runners_site_pools(), candidate), do: candidate
+  end
+
+  def candidate_pool_name(_pool), do: nil
+
+  @doc """
+  The pools whose queued jobs a runner of `fleet_name` takes: its own, and,
+  for a line's own pool, its candidate pool's. Jobs routed to a candidate then
+  run on whichever image has a runner free first, so trying a release never
+  makes a job wait for a candidate runner while its line has a warm one.
+  Explicit `shape-macos-…` pool labels stay pinned to their requested pool;
+  the queue query excludes them when claiming another pool's jobs.
+  """
+  def claimable_fleet_names(fleet_name) when is_binary(fleet_name) do
+    [fleet_name | List.wrap(candidate_pool_name(fleet_name))]
+  end
 
   @doc """
   `fleet_name` prefixes that identify `platform` jobs in

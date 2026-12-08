@@ -77,9 +77,11 @@ defmodule TuistEx.Analytics.TestSelection do
   # A server that stores the checkout's files (they're uploaded first, once
   # per commit, as a diff from a commit it knows) resolves the baseline and
   # diffs it itself: one request, and no diff from the client but a dirty
-  # checkout's own changes. Otherwise, against an older server or when the
-  # files couldn't be stored yet, the client asks for the baseline and sends
-  # its diff, as before.
+  # checkout's own changes. When this run's files couldn't be stored (still
+  # being written, the upload failed, no remote URL), the request says why,
+  # and a server that then can't diff records a fallback with that reason:
+  # every test runs. Only an older server, without the files endpoints, gets
+  # the baseline request and the client's own diff.
   defp do_decide(index, root, checkout, options) do
     environment = options[:environment]
     limits = limits(environment)
@@ -88,11 +90,20 @@ defmodule TuistEx.Analytics.TestSelection do
     case upload_checkout(root, checkout, limits, options) do
       :stored ->
         index
-        |> server_resolved(root, checkout, context, limits, options)
+        |> server_resolved(root, checkout, context, options)
         |> files_stored(checkout.sha)
 
       :legacy ->
         client_diffed(index, root, checkout, context, limits, options)
+
+      reason ->
+        server_resolved(
+          index,
+          root,
+          checkout,
+          context,
+          Keyword.put(options, :fallback_reason, reason)
+        )
     end
   end
 
@@ -123,7 +134,7 @@ defmodule TuistEx.Analytics.TestSelection do
     access = if Env.ci?(environment), do: limits.remote_access, else: :none
 
     with url when url not in [nil, ""] <- Env.without_credentials(remote),
-         status when status in [:known, :written] <-
+         :stored <-
            GitHistory.upload_files(
              root,
              checkout.sha,
@@ -132,61 +143,55 @@ defmodule TuistEx.Analytics.TestSelection do
              parent_shas: checkout.parent_shas,
              limits: %{limits | remote_access: access},
              request: Keyword.get(options, :request, &HTTP.project_request/4)
-           ) do
+           )
+           |> stored() do
       :stored
     else
-      _ -> :legacy
-    end
-  end
+      :unsupported ->
+        :legacy
 
-  defp server_resolved(index, root, checkout, context, limits, options) do
-    # A dirty checkout falls back on the server; only its own changes, which
-    # the run keeps, are sent.
-    dirty =
-      if Git.dirty?(root) do
-        case Git.changed_files(root, "HEAD", [], limits) do
-          {:ok, %{files: files}} ->
-            for file <- files,
-                file.dirty,
-                do: %{path: file.path, status: file.status, blob: file.blob, dirty: true}
+      :queued ->
+        "commit_files_pending"
 
-          _ ->
-            []
-        end
-      end
+      other ->
+        problem = if other in [nil, ""], do: "the remote URL is unknown", else: inspect(other)
 
-    index
-    |> run_body(root, checkout, context, options)
-    |> Map.merge(%{resolve_baseline: true, dirty: not is_nil(dirty), changed_files: dirty})
-    |> Map.reject(fn {_key, value} -> value in [nil, []] end)
-    |> create_run(options)
-    |> case do
-      # The server couldn't diff the stored files (the baseline's aren't
-      # stored, say): the diff from the baseline it resolved, as an older
-      # server would get it.
-      {:diff_required, baseline} ->
-        client_diffed(
-          index,
-          root,
-          checkout,
-          context,
-          limits,
-          options,
-          {:baseline, baseline, false}
+        Report.debug(
+          "tuist analytics: coverage-based test selection could not store the commit's files: " <>
+            problem
         )
 
-      outcome ->
-        outcome
+        "commit_files_unavailable"
     end
   end
 
-  # `known` is a baseline the server already resolved, which spares asking.
-  defp client_diffed(index, root, checkout, context, limits, options, known \\ nil) do
+  defp stored(status) when status in [:known, :written], do: :stored
+  defp stored(status), do: status
+
+  defp server_resolved(index, root, checkout, context, options) do
+    # No diff: the server takes the committed one from the stored files and
+    # lays a dirty checkout's `uncommitted_files` (`run_body/5`) over it.
+    index
+    |> run_body(root, checkout, context, options)
+    |> Map.merge(%{
+      resolve_baseline: true,
+      dirty: Git.dirty?(root),
+      # Why the checkout's files weren't stored: what a server that can't
+      # diff the stored files records.
+      fallback_reason: options[:fallback_reason]
+    })
+    |> Map.reject(fn {_key, value} -> value in [nil, []] end)
+    |> create_run(options)
+  end
+
+  # Against a server without the files endpoints: the baseline request,
+  # then the client's own diff from it.
+  defp client_diffed(index, root, checkout, context, limits, options) do
     environment = options[:environment]
     refs = deepening_refs(environment)
 
     {baseline, ancestors, refs} =
-      case known || resolve_baseline(checkout, [], context, options) do
+      case resolve_baseline(checkout, [], context, options) do
         {:unavailable, "history_unknown"} ->
           Git.deepen_once(root, refs, limits)
           ancestors = Git.ancestor_shas(root, @ancestor_limit)
@@ -239,10 +244,33 @@ defmodule TuistEx.Analytics.TestSelection do
       modules: index |> modules() |> Enum.map(&%{name: &1, skipped: false}),
       git_branch: Env.git_branch(environment),
       tracked_files: tracked_files(root, options[:config], options[:dir]),
+      paths: coverage_paths(root, options[:config], options[:dir]),
       mix: context
     }
 
+    body = Map.merge(body, uncommitted(root))
     if body.head_sha == checkout.sha, do: body, else: Map.put(body, :commit_sha, checkout.sha)
+  end
+
+  # A dirty checkout says so on every run, fallbacks included, with every file
+  # it changed against HEAD and HEAD's blob of each, so the run can be a
+  # baseline later checkouts are compared with.
+  defp uncommitted(root) do
+    with true <- Git.dirty?(root),
+         {:ok, [_ | _] = files} <- Git.uncommitted_files(root) do
+      %{
+        dirty: true,
+        uncommitted_files:
+          Enum.map(
+            files,
+            &(&1
+              |> Map.take([:path, :status, :blob, :head_blob])
+              |> Map.reject(fn {_k, v} -> is_nil(v) end))
+          )
+      }
+    else
+      _ -> %{}
+    end
   end
 
   defp context(options) do
@@ -355,20 +383,21 @@ defmodule TuistEx.Analytics.TestSelection do
              )
          }}
 
-      {:error, {:http, 409, %{"reason" => "diff_required", "baseline_sha" => baseline}}}
-      when is_binary(baseline) ->
-        {:diff_required, baseline}
-
       # An outcome this client doesn't know runs everything, as a fallback.
       # The tracked files the checkout changed, which the server doesn't
-      # echo back, are kept so a `dirty_checkout` names what made it dirty.
+      # echo back, are kept so a `dirty_checkout` (an older server's) names
+      # what made it dirty.
       {:ok, %{"id" => id} = run} when is_binary(id) ->
         {:fallback,
          %{
            run_id: id,
            reason: run["reason"],
            matched_path: run["matched_path"],
-           dirty_paths: for(%{dirty: true, path: path} <- body[:changed_files] || [], do: path)
+           dirty_paths:
+             Enum.uniq(
+               for(%{dirty: true, path: path} <- body[:changed_files] || [], do: path) ++
+                 for(%{path: path} <- body[:uncommitted_files] || [], do: path)
+             )
          }}
 
       {:ok, other} ->
@@ -450,8 +479,58 @@ defmodule TuistEx.Analytics.TestSelection do
     Enum.uniq(dependencies ++ configured)
   end
 
-  defp in_project(prefix, glob) when prefix in [nil, ""], do: String.trim_leading(glob, "/")
-  defp in_project(prefix, glob), do: Path.join(prefix, String.trim_leading(glob, "/"))
+  @doc """
+  The coverage paths the test report and the runs request send,
+  repository-relative: the project's `tuist: [coverage: [paths: [...]]]`,
+  written relative to the project's directory (a `!` pattern excludes), plus
+  the `lib/**` and `priv/**` of every path dependency inside the repository,
+  whose code the tests run. Empty, the whole repository, when the project
+  configured none.
+  """
+  def coverage_paths(root, config, project_dir) do
+    prefix = relative(Path.expand(project_dir), root)
+
+    configured =
+      for pattern <- get_in(config, [:tuist, :coverage, :paths]) || [],
+          is_binary(pattern),
+          pattern = String.trim(pattern),
+          pattern not in ["", "!"] do
+        case pattern do
+          "!" <> glob -> "!" <> in_project(prefix, glob)
+          glob -> in_project(prefix, glob)
+        end
+      end
+
+    if Enum.all?(configured, &String.starts_with?(&1, "!")) do
+      configured
+    else
+      dependencies =
+        for dir <- path_dependencies(root),
+            sub <- ["lib", "priv"],
+            do: Path.join([dir, sub, "**"])
+
+      Enum.uniq(configured ++ dependencies)
+    end
+  end
+
+  defp in_project(prefix, glob) when prefix in [nil, ""],
+    do: normalize(String.trim_leading(glob, "/"))
+
+  defp in_project(prefix, glob), do: normalize(Path.join(prefix, String.trim_leading(glob, "/")))
+
+  # Resolves `..` segments, so `../tuist_common/**` written in `server/`
+  # matches `tuist_common/**`.
+  defp normalize(glob) do
+    glob
+    |> String.split("/")
+    |> Enum.reduce([], fn
+      "..", [previous | rest] when previous != ".." -> rest
+      ".", acc -> acc
+      segment, acc -> [segment | acc]
+    end)
+    |> Enum.reverse()
+    |> Enum.join("/")
+  end
 
   defp path_dependencies(root) do
     deps_dir = Path.expand(Mix.Project.deps_path())

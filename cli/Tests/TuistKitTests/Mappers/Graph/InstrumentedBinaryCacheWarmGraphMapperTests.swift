@@ -5,8 +5,10 @@ import TuistCore
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct InstrumentedBinaryCacheWarmGraphMapperTests {
     @Test func map_marksTheRepositoryBinariesOnly() async throws {
         let localPath = try AbsolutePath(validating: "/local")

@@ -5,6 +5,7 @@ Tart Layer 2 over `macos-tahoe-xcode`: one VM per Pod, one ephemeral GitHub Acti
 ## Runtime contracts
 
 - Runtime identity/home/workspace remain `runner`, `/Users/runner`, `/Users/runner/work`; absolute paths are shared with GitHub-hosted cache artifacts. `admin` is Packer's provisioning identity, not a runtime service/auto-login target.
+- On macOS 26 guests, keep guest RPC in a LaunchDaemon running as runner and clipboard/display handling in the GUI LaunchAgent. macOS 27 guests (`*-macos-27` profiles) keep the base's GUI LaunchAgent RPC and get neither the daemon nor the wrapper: there the daemon logged the command but never returned it, so the bake's readiness check timed out (runner image release run 47637522878). Commands must enter runner's bootstrap and audit session through `guest-rpc-exec.sh`: a system-session process cannot capture the desktop even with TCC grants. Root is needed only for `launchctl asuser`; drop back to runner before executing the command and preserve its environment. The image bake runs `guest-rpc-exec_test.py` and a real desktop capture; run the same Python test as runner on a Mac when changing the wrapper.
 
 Because the base images provision as `admin` and jobs run as
 `runner`, anything the base installs under `admin` has to be
@@ -558,6 +559,24 @@ added to catch that failed on `admin`'s unwritable cache instead.
   first-run panes such as Apple Account, Privacy, Siri, Screen Time,
   and automatic software update so VNC opens on the runner desktop
   instead of Setup Assistant.
+- Background-item notices. `setup-assistant.sh` disables runner's
+  `com.apple.backgroundtaskmanagement.agent` (launchd's disabled list keeps
+  it off across boots) and deletes the notices the build already posted, so
+  VNC does not open on a stack of "App Background Activity" and "Multiple
+  Extensions Added" banners. backgroundtaskmanagementd then logs a failed
+  connection instead of posting; login items still load. Turning the sender
+  off in notification settings (`group.com.apple.usernoted` `apps` flags)
+  did not stop them on macOS 27.
+- Screen Recording. `tcc-approvals.sh screen-capture` grants
+  `kTCCServiceScreenCapture` to the same clients as the Finder rows in the
+  system TCC.db (SIP is off on these guests), and records them in runner's
+  `group.com.apple.replayd/ScreenCaptureApprovals.plist` as alerted in 2100.
+  Without the row `screencapture` fails with "could not create image from
+  display"; without the record the first capture leaves a Screen Recording
+  prompt on the desktop (checked on a macOS 27 runner: a past date alerted
+  again). replayd creates that container on its first capture, so the step
+  runs after the build's capture test, and `screen-capture-check` runs after
+  the final reboot.
 - `pmset`, `com.apple.screensaver`, and `com.apple.autologout`
   defaults — keep the ephemeral runner desktop from sleeping, locking,
   or auto-logging-out during interactive VNC sessions.
@@ -700,6 +719,18 @@ creating the runner user, the build moves admin's CoreSimulator
 directory into runner's home when its devices hold more than 1 GB. The
 move is a rename on the same volume, so it adds under 1 GB to the
 stacked overlay (measured: 1.18 to 2.10 GB allocated).
+
+The build then gives runner each warmed device's launchd_sim store
+(`/private/var/tmp/com.apple.CoreSimulator.SimDevice.<udid>`; under
+admin, `launchctl disable` inside the simulator is lost at shutdown)
+and sets `com.apple.PosterBoard` in its `disabled.plist`, the file
+`launchctl disable user/foreground/com.apple.PosterBoard` writes. The
+poster extensions hold every core for about 40 s after a boot; with them
+off, a job's first install took 13.3 s instead of 20.1 s (median of 12
+runs each, iPhone 18 Pro on Xcode 27.2). The wallpaper the warm boot
+rendered still shows, and UI tests, system alerts and screenshots
+behaved the same. Only warmed devices have a store, so devices a job
+creates keep PosterBoard.
 
 ### Stacked images
 

@@ -78,6 +78,7 @@ spec:
           env:
             - name: TUIST_MODE
               value: swift_registry_sync
+            {{- with include "tuist.pulseTLSEnv" (dict "root" . "client" "server") }}{{ . | nindent 12 }}{{ end }}
             {{- if ne .Values.postgresql.mode "cnpg" }}
             {{- if .Values.swiftRegistrySync.managedSecrets }}
             # Managed non-CNPG installs compose DATABASE_URL from the
@@ -93,8 +94,7 @@ spec:
             - name: TUIST_DATABASE_POOLED
               value: "1"
             {{- end }}
-            - name: TUIST_USE_SSL_FOR_DATABASE
-              value: "0"
+            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" .Values.postgresql.cnpg.pooler.enabled) | nindent 12 }}
             {{- end }}
             # Managed environments use the dedicated
             # tuist_swift_registry_sync database role. Non-managed previews use
@@ -204,8 +204,14 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if include "tuist.cnpgCAMounted" . }}
+            {{- include "tuist.cnpgCAVolumeMount" . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.swiftRegistrySync.tmpSizeLimit | quote }}
+        {{- if include "tuist.cnpgCAMounted" . }}
+        {{- include "tuist.cnpgCAVolume" . | nindent 8 }}
+        {{- end }}
 {{- end }}

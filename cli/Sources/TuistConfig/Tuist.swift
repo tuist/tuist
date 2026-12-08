@@ -37,9 +37,13 @@ public struct Tuist: Equatable, Hashable, Sendable {
     public struct TestInsights: Equatable, Hashable, Sendable {
         public struct Coverage: Equatable, Hashable, Sendable {
             public let upload: Bool
+            /// The globs coverage and coverage-based selection act on (a `!` pattern excludes), as the configuration
+            /// wrote them. Empty for the whole repository.
+            public let paths: [String]
 
-            public init(upload: Bool = false) {
+            public init(upload: Bool = false, paths: [String] = []) {
                 self.upload = upload
+                self.paths = paths
             }
         }
 

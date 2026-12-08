@@ -29,17 +29,29 @@ fi
 
 # The last deploy is the latest-finishing successful deploy job, not the
 # newest run: runs reach an environment in lock order, not creation order.
+# Every run's jobs are read, ten at a time: one by one, the 50 calls took
+# about 70 seconds inside each stage's lock.
+jobs_dir="$(mktemp -d)"
+trap 'rm -rf "$jobs_dir"' EXIT
+export REPO JOBS_DIR="$jobs_dir"
+export JOBS_JQ="[.jobs[] | select(.conclusion == \"success\" and (.name | endswith(\"$suffix\"))) | .completed_at] | max // empty"
+awk -v self="$RUN_ID" '$1 != "" && $1 != self' <<< "$runs" |
+  xargs -P 10 -L 1 bash -c 'gh api "repos/$REPO/actions/runs/$0/jobs?per_page=100" --jq "$JOBS_JQ" \
+    > "$JOBS_DIR/$0" 2> /dev/null || touch "$JOBS_DIR/$0.failed"'
+for failed in "$jobs_dir"/*.failed; do
+  [ -e "$failed" ] || continue
+  run_id="$(basename "$failed" .failed)"
+  echo "::warning::Could not read jobs of run $run_id; deploying."
+  proceed true
+done
+
 last_at=""
 last_sha=""
 while read -r run_id sha; do
   if [ -z "$run_id" ] || [ "$run_id" = "$RUN_ID" ]; then
     continue
   fi
-  if ! at="$(gh api "repos/$REPO/actions/runs/$run_id/jobs?per_page=100" \
-    --jq "[.jobs[] | select(.conclusion == \"success\" and (.name | endswith(\"$suffix\"))) | .completed_at] | max // empty")"; then
-    echo "::warning::Could not read jobs of run $run_id; deploying."
-    proceed true
-  fi
+  at="$(cat "$jobs_dir/$run_id")"
   if [ -n "$at" ] && [[ "$at" > "$last_at" ]]; then
     last_at=$at
     last_sha=$sha

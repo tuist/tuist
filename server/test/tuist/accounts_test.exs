@@ -3,6 +3,7 @@ defmodule Tuist.AccountsTest do
   use TuistTestSupport.Cases.StubCase, billing: true
   use Mimic
 
+  import Ecto.Query
   import ExUnit.CaptureLog
   import TuistTestSupport.Fixtures.AccountsFixtures
 
@@ -35,6 +36,7 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Kura.Server
   alias Tuist.Kura.UsageEvent
   alias Tuist.Kura.Workers.ProvisionOnDemandWorker
+  alias Tuist.Marketing.Attribution
   alias Tuist.Marketing.Attribution.SignupAttribution
   alias Tuist.Projects
   alias Tuist.Repo
@@ -2606,13 +2608,30 @@ defmodule Tuist.AccountsTest do
     test "stores a campaign of many-code-point characters, cut to fit its column" do
       # Each "é" here is two code points: 200 graphemes overflow varchar(255).
       campaign = String.duplicate("e\u0301", 300)
-      attribution = Tuist.Marketing.Attribution.from_params(%{"utm_source" => "chatgpt.com", "utm_campaign" => campaign})
+      attribution = Attribution.from_params(%{"utm_source" => "chatgpt.com", "utm_campaign" => campaign})
 
       assert {:ok, user} = Accounts.create_user(unique_user_email(), attribution: attribution)
 
       stored = Repo.get!(SignupAttribution, user.id)
       assert stored.source == "chatgpt.com"
       assert length(String.codepoints(stored.campaign)) == 200
+    end
+
+    test "counts a sign-up by the page that led to it, without the time, the user or a visitor hash" do
+      stub(Environment, :tuist_hosted?, fn -> true end)
+      page = "/pricing-#{System.unique_integer([:positive])}"
+      attribution = Attribution.signup_from_params(%{"from_page" => page})
+
+      assert {:ok, user} = Accounts.create_user(unique_user_email(), attribution: attribution)
+
+      week = Date.beginning_of_week(Date.utc_today(), :monday)
+      site = Attribution.pageview_site(URI.parse(Environment.app_url()).host)
+
+      assert [%{kind: "signup", site: ^site, week: ^week}] =
+               Tuist.ClickHouseRepo.all(from(c in Tuist.Marketing.Attribution.Conversion, where: c.path == ^page))
+
+      # A page alone is not a first touch.
+      assert Repo.get(SignupAttribution, user.id) == nil
     end
 
     test "signs the user up without an attribution that does not fit its columns" do

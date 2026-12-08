@@ -16,6 +16,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
   """
   use GenServer, restart: :temporary
 
+  alias Tuist.Environment
   alias Tuist.RemoteExecution
   alias Tuist.RemoteExecution.Settings
   alias Tuist.RemoteExecution.Usage
@@ -55,6 +56,8 @@ defmodule Tuist.RemoteExecution.Scheduler do
   @token_min_remaining_seconds 780
   # The gateway stops using a lease this long before its node expires it.
   @lease_margin_ms 5_000
+  # How long starting a scheduler waits for peers to report their uptime.
+  @host_lookup_ms 1_000
 
   def name(account_id), do: {:global, {__MODULE__, account_id}}
 
@@ -118,15 +121,46 @@ defmodule Tuist.RemoteExecution.Scheduler do
   defp ensure_started(account_id) do
     case whereis(account_id) do
       nil ->
-        case DynamicSupervisor.start_child(@supervisor, {__MODULE__, account_id: account_id}) do
-          {:ok, pid} -> {:ok, pid}
-          {:error, {:already_started, pid}} -> {:ok, pid}
-          _ -> {:error, :unavailable}
-        end
+        with {:error, :unavailable} <- start_on(host(), account_id), do: start_on(node(), account_id)
 
       pid ->
         {:ok, pid}
     end
+  end
+
+  # The scheduler's operations live only in its process, so stopping its
+  # node loses them. A rolling server update replaces the oldest pods first:
+  # started on whichever node took the request, a scheduler a rollout lost
+  # came back on another old pod and was lost again (twice in one rollout on
+  # 2026-12-07). The youngest web node is the last one a rollout replaces.
+  defp host do
+    nodes = Node.list()
+
+    nodes
+    |> :erpc.multicall(__MODULE__, :uptime_ms, [], @host_lookup_ms)
+    |> Enum.zip(nodes)
+    |> Enum.flat_map(fn
+      {{:ok, uptime}, node} when is_integer(uptime) -> [{uptime, node}]
+      _older_release_or_not_web -> []
+    end)
+    |> Enum.concat([{uptime_ms() || 0, node()}])
+    |> Enum.min_by(&elem(&1, 0))
+    |> elem(1)
+  end
+
+  @doc false
+  # How long this node has run, for `host/0` on its peers; nil off web nodes,
+  # which take no remote execution requests.
+  def uptime_ms, do: if(Environment.web?(), do: elem(:erlang.statistics(:wall_clock), 0))
+
+  defp start_on(node, account_id) do
+    case DynamicSupervisor.start_child({@supervisor, node}, {__MODULE__, account_id: account_id}) do
+      {:ok, pid} -> {:ok, pid}
+      {:error, {:already_started, pid}} -> {:ok, pid}
+      _ -> {:error, :unavailable}
+    end
+  catch
+    :exit, _ -> {:error, :unavailable}
   end
 
   # A scheduler that stops mid-call loses its operations by design. The caller

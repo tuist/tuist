@@ -57,8 +57,12 @@ const stageJobWaitCap = 20 * time.Minute
 type upcomingImages map[string]string
 
 func listUpcomingImages(ctx context.Context, k8s client.Reader, namespace string) (upcomingImages, error) {
+	return listImageAnnouncements(ctx, k8s, namespace, upcomingImagesLabel)
+}
+
+func listImageAnnouncements(ctx context.Context, k8s client.Reader, namespace, label string) (upcomingImages, error) {
 	list := &corev1.ConfigMapList{}
-	if err := k8s.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{upcomingImagesLabel: "true"}); err != nil {
+	if err := k8s.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{label: "true"}); err != nil {
 		return nil, err
 	}
 	out := upcomingImages{}
@@ -139,6 +143,28 @@ func (p *Prewarmer) stage(ctx context.Context) {
 	if budgeted {
 		images = budgetImages(rankImageLines(pools, upcoming, p.Fleet, held, p.clock()), budget)
 	}
+	// Runners go first. Prewarm the next standalone bases even before their
+	// overlays publish, but only for lines this host's budget would stage.
+	bases, err := listImageAnnouncements(ctx, p.K8s, p.RunnerNamespace, upcomingBasesLabel)
+	baseSet := map[string]struct{}{}
+	if err != nil {
+		logger.Error(err, "list upcoming bases; not prewarming bases")
+	} else {
+		baseBudget := -1
+		if budgeted {
+			baseBudget = budget
+		}
+		plan := basePrewarmPlan{pools: pools, upcoming: upcoming, bases: bases, budget: baseBudget}
+		missing, err := p.Goldens.uncachedBases(ctx, plan.images(p.Fleet, held, p.clock()))
+		if err != nil {
+			logger.Error(err, "list cached bases; not prewarming bases")
+		} else {
+			for _, image := range missing {
+				baseSet[image] = struct{}{}
+				images = append(images, image)
+			}
+		}
+	}
 	if len(images) == 0 {
 		p.jobsDeferredSince = time.Time{}
 		return
@@ -161,12 +187,29 @@ func (p *Prewarmer) stage(ctx context.Context) {
 			return
 		}
 		// A later image may be an overlay that fits where this one does not.
-		overlay := sharesHeldBase(pools, upcoming, held, image)
-		if !roomToPull(disk, pullBytes(overlay, bundlePull(pools, upcoming, image)), defaultGoldenReclaimFreeFloor) {
+		_, base := baseSet[image]
+		overlay := !base && sharesHeldBase(pools, upcoming, held, image)
+		bundle := bundlePull(pools, upcoming, image)
+		if base {
+			bundle = bundlePull(pools, bases, image)
+		}
+		if !roomToPull(disk, pullBytes(overlay, bundle), defaultGoldenReclaimFreeFloor) {
 			logger.Info("not staging runner image on disk space", "freePercent", disk.FreePercent(), "overlay", overlay, "image", image)
 			continue
 		}
 		started := time.Now()
+		if base {
+			err := p.Goldens.prewarmBase(tart.InBackground(ctx), image)
+			switch {
+			case errors.Is(err, errMirrorSyncing):
+				logger.Info("the rack image cache is still fetching a runner base", "image", image)
+			case err != nil:
+				logger.Error(err, "prewarm runner base", "image", image)
+			default:
+				logger.Info("prewarmed runner base", "image", image, "duration", time.Since(started).String())
+			}
+			continue
+		}
 		name, materialized, err := p.Goldens.ensureGolden(tart.InBackground(ctx), image)
 		switch {
 		case errors.Is(err, errMirrorSyncing):
@@ -385,7 +428,7 @@ func (p *Prewarmer) stageImages(pools []runnerPoolSpec, upcoming upcomingImages,
 
 // heldGoldens names the golden bases on this host's disk.
 func (r *Reconciler) heldGoldens(ctx context.Context) (map[string]struct{}, error) {
-	vms, err := r.Tart.List(ctx)
+	vms, err := r.Tart.ListLocal(ctx)
 	if err != nil {
 		return nil, err
 	}

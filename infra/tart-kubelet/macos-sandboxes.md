@@ -28,8 +28,8 @@ Deploy all of the following before enabling an account:
 3. A **new runner image containing the `TUIST_SANDBOX` boot guard** from this
    change. An older image can halt when it finds no CI dispatch token. The chart
    uses the configured, versioned Xcode 26.6 runner image by default, and on a
-   rack with `rackFleet.runners.stackedImages` the rack hosts boot its stacked
-   build, as their CI pools do. Releases carry an unchanged standalone build
+   rack whose runners run `rackFleet.runners.stackedImages` (also in an env that
+   borrows the hosts) the rack hosts boot its stacked build, as their CI pools do. Releases carry an unchanged standalone build
    forward, so it can predate the guard; the stacked build is rebuilt every
    release. Each fleet gets its own control DaemonSet because the image comes
    from the control Pod's config annotation. `sandboxes.macos.image` pins one
@@ -111,16 +111,33 @@ the default moves. Callers pick one with an exact `xcode_version`
   connected host reports it ready, and the claim selects the Xcode as above;
   a bundled Xcode has no template of its own. Every rack host already holds
   bundle-27 for CI, so its templates cost no disk.
+- **macOS release.** A bundle's image runs the release the bundle names
+  (`osVersion`, Tahoe without one); `macos` and an Xcode's own image run
+  Tahoe. A create or prebuild that names `os_version` (`macos-27`), or whose
+  repository pins `os` in its `tuist.toml`, boots the template of a served
+  bundle of that release holding its Xcode (`Tuist.Sandboxes.Xcode.template_for/3`)
+  and is refused when none does. So sandboxes run a release other than Tahoe
+  only once `sandboxes.macos.bundles` lists one of its bundles, such as
+  `bundle-27-macos-27`, which needs room for its image in the golden budget.
 - **Lifetime.** A sandbox keeps its template, and a resume reads only the VM's
   own disks. Dropping an Xcode from the list stops new creates on it; its
   sandboxes keep running and resuming. Every 30 minutes the host deletes the
   cached images in its sandbox store that no configured or prepared template,
-  sandbox record, warm VM or disk snapshot names (`collectImages`); `tart
-  delete` collects their disk files that no remaining VM or image uses. A
-  restore of an archive made on a deleted image prepares that image again
-  (see below). Until 2026-11-30 nothing was collected: rack hosts held 80
-  images there, every template image since 2026-11-06, and about 590 GB of
-  their disk files no longer shared blocks with the CI store.
+  sandbox record, warm VM or disk snapshot names, nor the server's archives
+  (`collectImages`); `tart delete` collects their disk files that no
+  remaining VM or image uses. Every ten minutes the server sends each host
+  (`keep_images`) the images of macOS sandboxes archived in the last 7 days
+  and of archived macOS disk snapshots, which the host keeps in
+  `archive-images` across restarts. The collector keeps one of those only
+  while its base, its largest disk file, is one an image it keeps anyway
+  holds (`sharesHeldBase`), so it costs the host only its overlay: on
+  2026-12-07 the week's archives named 14 images, about 453 GB per host
+  beyond the current ones, all but 19 GB of it on earlier bases. A restore
+  of an archive made on a deleted image prepares that image again (see below), and logs how long
+  that took as `macOS restore image prepared` (`pull_ms`). Until 2026-11-30
+  nothing was collected: rack hosts held 80 images there, every template
+  image since 2026-11-06, and about 590 GB of their disk files no longer
+  shared blocks with the CI store.
 
 ## Capacity and CI sharing
 
@@ -201,7 +218,11 @@ delete meanwhile interrupts it. A create with `from_archive` clones the same
 image on another host (the create's `template_tag`; when the template has moved
 to a newer release, the host seeds or pulls that earlier digest of the same
 repository, usually only its runner layer since releases share the base chunks,
-and keeps it for later restores), puts the archived files in place (the archived config
+and keeps it for later restores; a pull runs in the background for up to three
+hours, apart from any create, and the host refuses the restore with
+`macOS archived image downloading` until it is done, which the server shows as
+`archived_image_downloading` and places the next resume of that image on the
+same Mac; a pulled image is kept six hours whatever its base), puts the archived files in place (the archived config
 keeps the guest install's machine identity), cold boots and remounts the
 workspace volume at `/Users/runner/work`. Processes, simulators and memory are
 lost. Only a sandbox whose guest flushed its disks (`/bin/sync` through
@@ -340,7 +361,10 @@ Native runtime stdout/stderr use regular files, so loss of the kubelet does not
 break a live VM’s output pipes. A missing process without a valid checkpoint is
 an error; it never silently cold boots a replacement. An interrupted initial creation requires explicit deletion
 and retry. Unknown VMs or journals from another Node incarnation require operator
-reconciliation and keep CI admission closed on that host.
+reconciliation and keep CI admission closed on that host; every refused launch
+names the sandbox and the Node its journal belongs to. Lending a rack host to
+another env, and returning it, wait for its sandboxes to be archived so this
+does not happen there.
 
 Resident pause/resume uses Apple Virtualization in a private Tart 2.41.1 build,
 pinned to commit `543453404cd1b15c1338b6b70e162d000c8ba5e2`. It does not replace the
@@ -351,7 +375,11 @@ invalidate previous checkpoint proof before the guest can modify disk again.
 Creation and evicted restore wait for a successful ping through the guest bridge,
 including its shared executable. A built-in command can succeed before this
 bridge is executable after restoration. Readiness retries remain bounded by the
-lifecycle context and process lifetime; failure keeps capacity charged.
+lifecycle context and process lifetime; failure keeps capacity charged. The
+pings overlap (`pingGuest`): one starts every second, at most four at once,
+because a `tart exec` started before the guest agent listens waits out its
+gRPC client's reconnect backoff instead of connecting as soon as the agent
+listens.
 
 Guest execs and managed workers retain completion proof. Process groups are
 terminated and reaped at completion or timeout. Uncertain completion remains
@@ -404,6 +432,58 @@ deletes retry after restart. The existing server 14-day cleanup applies; orphan
 VMs are deleted on reconnect when their server row no longer exists. Runtime/tool
 versions and template caches are deliberately retained for compatibility; reclaim
 those only after verifying no journal or checkpoint references them.
+
+## Encrypted store
+
+Every APFS volume on an Apple Silicon Mac's internal SSD is already encrypted
+by the SSD's AES engine. With FileVault off (auto-login needs it off), its key
+is protected only by the Mac's hardware UID: the SSD cannot be read in another
+machine, but anyone who boots the Mac reads the store. A host whose Node carries
+`sandboxes.tuist.dev/macos-store=encrypted` keeps the store on its own encrypted
+APFS volume, `TuistSandboxes` in the boot container, mounted at the store path
+(`internal/macosandbox/store.go`). Its passphrase is the hex of the host's
+sandbox node key, which only the server holds (`Tuist.Sandboxes.NodeKeys`,
+shared with Linux LUKS), so a rebooted host's store stays locked until the
+server releases the key, and deleting the key's row erases the store.
+
+- Before taking the store lock, the service reads its Node. Unlabelled and
+  without `.macos-sandboxes.encrypted` (a marker beside the store that
+  conversion writes before creating the volume), it goes on as before and runs
+  no `diskutil`. Otherwise it fetches the key from
+  `POST /_internal/sandboxes/node-key` with a token bound to its control Pod
+  (`tuist-macos-sandboxd`, audience naming the request key), over the same
+  sealed transport as Linux, pinned to the control config's
+  `key_service_public_key` (`sandboxes.macos.encryptedStore.enabled`). A host
+  can bind tokens only to Pods on its own Node, so the key is the host's.
+- An existing volume is unlocked and mounted. Without one, a store with no
+  journal, sandbox VM, warm VM or disk snapshot is converted: its `tart/cache`
+  moves to `/var/lib/tart-userdata/.macos-sandbox-images` and its built
+  `runtimes` to `/var/lib/tart-userdata/.macos-sandbox-runtimes`, the rest is
+  deleted (tools and configuration are rewritten), and the volume is created.
+  A store that still holds any of those stays plain until the next start.
+- `tart/cache` and `runtimes` on the volume link to those directories on the
+  Data volume, so seeding keeps APFS-cloning template images and the host
+  serves without rebuilding its runtime. A store converted before `runtimes`
+  moved keeps its copy on the volume.
+  It holds only Tuist's published images: every write of a stacked sandbox,
+  its workspace volume included, is in its VM's `overlay.asif`, and journals,
+  logs, checkpoints and disk snapshots are on the volume. A standalone image
+  would be copied across volumes on every clone, so only enable it on hosts
+  that run stacked images.
+- A volume the node key cannot unlock (its key row was deleted, so its data
+  is already unreadable) stays locked. To replace it, annotate the Node
+  `sandboxes.tuist.dev/macos-store-reset=true`: on the next failed unlock the
+  host deletes the volume, creates a new one with the current key and removes
+  the annotation. A volume the key unlocks is never deleted.
+- While the labelled store is locked, CI is admitted: no VM runs from a locked
+  store, and sandbox Pods keep their capacity in the scheduler. A host that
+  cannot read its Node stays closed, as recovery does.
+
+To enable a host: archive or delete its sandboxes and disk snapshots, label its
+Node, and restart tart-kubelet on it. The label only converts: a host with the
+volume keeps unlocking it without the label, since starting plain would hide its
+sandboxes under an empty store. Going back means draining the host and deleting
+the volume (`diskutil apfs deleteVolume TuistSandboxes`).
 
 ## Disk snapshots
 

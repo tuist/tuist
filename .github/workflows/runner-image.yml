@@ -107,6 +107,14 @@ jobs:
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
           echo "base=${BASE_IMAGE}" >> "$GITHUB_OUTPUT"
 
+      - name: Upload post-reboot desktop
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: runner-desktop-after-reboot
+          path: infra/runner-image/build/desktop-after-reboot.png
+          if-no-files-found: ignore
+
       - name: Restore nvram.bin if missing
         env:
           BASE_IMAGE: ${{ steps.build.outputs.base }}

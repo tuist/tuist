@@ -57,11 +57,14 @@ type rackConvergeOptions struct {
 	// KubeletVersion is the exact kubelet release to run, without the `v`.
 	KubeletVersion string
 	// K8sMinor is the pkgs.k8s.io channel, e.g. "v1.34".
-	K8sMinor     string
-	ClusterCAPEM []byte
-	ClusterDNS   string
-	NodeLabels   map[string]string
-	NodeTaints   []corev1.Taint
+	K8sMinor string
+	// TailscaleVersion is the exact Tailscale release to run; empty leaves the
+	// package as the install put it.
+	TailscaleVersion string
+	ClusterCAPEM     []byte
+	ClusterDNS       string
+	NodeLabels       map[string]string
+	NodeTaints       []corev1.Taint
 
 	// ManagementMAC is the management port's, the one AMT shares with the
 	// host: the host's boot MAC on a host with AMT, empty on one without.
@@ -224,6 +227,9 @@ func rackNodeConfig(o rackConvergeOptions) infrav1.RackNodeConfig {
 		},
 		Containerd: infrav1.RackNodeContainerd{ConfigPath: "/etc/containerd/config.toml"},
 		Kubelet:    infrav1.RackNodeKubelet{Channel: o.K8sMinor, Version: o.KubeletVersion},
+	}
+	if o.TailscaleVersion != "" {
+		cfg.Tailscale = &infrav1.RackNodeTailscale{Version: o.TailscaleVersion}
 	}
 	// Cilium writes its own CNI configuration on a cluster-network node, and
 	// the bridge's would shadow it.

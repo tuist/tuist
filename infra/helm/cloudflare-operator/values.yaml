@@ -29,6 +29,8 @@ namespace: cloudflare-operator
 #   - Zone WAF:Edit (rate limits and custom firewall rules)
 #   - Cache Rules:Edit (CloudflareCacheRule)
 #   - Zone Settings:Edit (CloudflareBotManagement)
+#   - SSL and Certificates:Edit (CloudflareCustomCertificate, unless
+#     certificatesToken is enabled)
 externalSecret:
   enabled: true
   secretStoreRef:
@@ -37,6 +39,17 @@ externalSecret:
   refreshInterval: 1h
   # 1Password item title
   itemTitle: cloudflare-operator
+
+# A separate token for CloudflareCustomCertificate, synced into the Secret
+# cloudflare-operator-certificates-token (key `token`), which the edge
+# certificates' DNS-01 Issuer also reads. Scopes, on the zone only:
+# Zone:Read, SSL and Certificates:Edit, and DNS:Edit for the Issuer. When
+# enabled, custom certificates never use the main token; until the Secret
+# syncs they report the missing token and change nothing.
+certificatesToken:
+  enabled: false
+  itemTitle: cloudflare-operator-certificates
+  field: password
 
 # Deployment plumbing.
 serviceAccount:
@@ -64,3 +77,8 @@ installCRDs: true
 # override this only if you provision the Secret out-of-band and set
 # externalSecret.enabled=false.
 tokenSecretName: ""
+
+# kubernetes.io/tls Secrets in this namespace that CloudflareCustomCertificate
+# CRs upload. The operator gets `get` on exactly these names; a CR pointing
+# anywhere else fails with Forbidden and changes nothing.
+customCertificateSecrets: []

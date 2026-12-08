@@ -118,6 +118,7 @@ struct CargoTestImpact {
                 modules: modules
             )
         }
+        let patterns = await scopePatterns(repository: repository)
         let request = TestImpactRunRequest(
             buildSystem: "cargo",
             headSHA: gitInfo.sha ?? checkout.sha,
@@ -132,7 +133,8 @@ struct CargoTestImpact {
             testPlan: nil,
             destination: nil,
             scope: scope,
-            trackedFiles: await trackedFiles(repository: repository)
+            trackedFiles: patterns.trackedFiles,
+            paths: patterns.paths
         )
         switch await createRunService.createTestImpactRun(
             fullHandle: context.reporting.handle, serverURL: context.reporting.serverURL, request: request
@@ -229,17 +231,22 @@ struct CargoTestImpact {
         }
     }
 
-    /// The project's tracked-file patterns, relative to the repository as the server matches them. They are written
-    /// relative to the Cargo workspace root; a pattern outside the repository can't match a changed file.
-    private func trackedFiles(repository: AbsolutePath) async -> [String] {
-        let patterns = context.reporting.selectionTrackedFiles ?? []
-        guard !patterns.isEmpty else { return [] }
+    /// The project's tracked-file patterns and coverage paths, relative to the repository as the server matches them.
+    /// Both are written relative to the Cargo workspace root; a pattern outside the repository can't match a changed
+    /// file.
+    private func scopePatterns(repository: AbsolutePath) async -> (trackedFiles: [String], paths: [String]) {
+        let trackedFiles = context.reporting.selectionTrackedFiles ?? []
+        let paths = context.reporting.coveragePaths
+        guard !trackedFiles.isEmpty || !paths.isEmpty else { return ([], []) }
         let metadata = await context.reporting.process.packageMetadata(
             executable: context.executable, arguments: context.arguments, directory: context.directory,
             environment: context.environment
         )
         let workspace = metadata?["workspace_root"] as? String ?? context.directory.pathString
-        return Self.repositoryRelative(patterns, workspace: workspace, repository: repository.pathString)
+        return (
+            Self.repositoryRelative(trackedFiles, workspace: workspace, repository: repository.pathString),
+            CargoCoveragePaths.resolve(paths, metadata: metadata, workspace: workspace, repository: repository.pathString)
+        )
     }
 
     static func repositoryRelative(_ patterns: [String], workspace: String, repository: String) -> [String] {

@@ -122,6 +122,8 @@ defmodule TuistWeb.TestSelection.Components do
   def fallback_label("dirty_checkout"), do: dgettext("dashboard_tests", "Uncommitted changes")
   def fallback_label("diff_too_large"), do: dgettext("dashboard_tests", "Diff too large")
   def fallback_label("diff_unavailable"), do: dgettext("dashboard_tests", "Diff unavailable")
+  def fallback_label("commit_files_pending"), do: dgettext("dashboard_tests", "Commit files pending")
+  def fallback_label("commit_files_unavailable"), do: dgettext("dashboard_tests", "Commit files not uploaded")
   def fallback_label("history_unknown"), do: dgettext("dashboard_tests", "Commit unknown")
   def fallback_label(reason), do: reason
 
@@ -163,7 +165,25 @@ defmodule TuistWeb.TestSelection.Components do
     do: dgettext("dashboard_tests", "More than 5,000 files changed since the baseline.")
 
   def fallback_description("diff_unavailable"),
-    do: dgettext("dashboard_tests", "The changed files since the baseline couldn't be read.")
+    do:
+      dgettext(
+        "dashboard_tests",
+        "The changed files since the baseline couldn't be read: Tuist has neither the diff nor the files of both commits, usually because the baseline's files were never uploaded or have expired."
+      )
+
+  def fallback_description("commit_files_pending"),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "Tuist was still storing the checked-out commit's files, so it couldn't diff them against the baseline."
+      )
+
+  def fallback_description("commit_files_unavailable"),
+    do:
+      dgettext(
+        "dashboard_tests",
+        "The checked-out commit's files couldn't be uploaded to Tuist, so it couldn't diff them against the baseline: the upload failed, or the repository's remote URL is unknown."
+      )
 
   def fallback_description("history_unknown"),
     do:
@@ -174,13 +194,27 @@ defmodule TuistWeb.TestSelection.Components do
 
   def fallback_description(reason), do: reason
 
-  @doc "The docs on tracked files."
-  def tracked_files_docs_url, do: "https://tuist.dev/en/docs/guides/features/selective-testing#tracked-files"
+  @doc "The docs on a build system's tracked files, or the selective testing overview for one without a guide."
+  def tracked_files_docs_url("xcode"), do: tracked_files_docs_url("generated-xcode-project", "#tracked-files")
+  def tracked_files_docs_url("mix"), do: tracked_files_docs_url("elixir", "#tracked-files")
+  def tracked_files_docs_url("gradle"), do: tracked_files_docs_url("gradle", "#tracked-files")
+  def tracked_files_docs_url("cargo"), do: tracked_files_docs_url("rust", "#tracked-files")
+  def tracked_files_docs_url(_build_system), do: "https://tuist.dev/en/docs/guides/features/selective-testing"
+
+  defp tracked_files_docs_url(guide, anchor),
+    do: "https://tuist.dev/en/docs/guides/features/selective-testing/#{guide}#{anchor}"
+
+  @doc "The docs on a build system's coverage paths; nil for one without a guide."
+  def coverage_paths_docs_url("xcode"), do: tracked_files_docs_url("generated-xcode-project", "#monorepos")
+  def coverage_paths_docs_url("mix"), do: tracked_files_docs_url("elixir", "#monorepos")
+  def coverage_paths_docs_url("cargo"), do: tracked_files_docs_url("rust", "#monorepos")
+  def coverage_paths_docs_url("gradle"), do: tracked_files_docs_url("gradle", "#monorepos")
+  def coverage_paths_docs_url(_build_system), do: nil
 
   @doc "Where a build system's projects configure their tracked files."
   def tracked_files_config("xcode"), do: "Tuist.swift"
   def tracked_files_config("mix"), do: "mix.exs"
-  def tracked_files_config("gradle"), do: "build.gradle.kts"
+  def tracked_files_config("gradle"), do: "settings.gradle.kts"
   def tracked_files_config("cargo"), do: "Cargo.toml"
   def tracked_files_config("bazel"), do: "tuist.toml"
   def tracked_files_config(_build_system), do: dgettext("dashboard_tests", "your project's Tuist configuration")

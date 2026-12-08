@@ -4,9 +4,11 @@ import Path
 import Testing
 import TuistSupport
 
+import TestCoverageAttribution
 @testable import TuistCore
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct XCFrameworkSignatureProviderTests {
     private var subject: XCFrameworkSignatureProvider!
 

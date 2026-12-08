@@ -166,13 +166,12 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     refute has_element?(lv, "[data-part='empty-targets']")
   end
 
-  test "lists a run from a dirty checkout as discarded, and says why the commit is incomplete", %{
+  test "counts a run from a dirty checkout like any run, labelled Uncommitted in the Test Runs tab", %{
     conn: conn,
     base: base,
     organization: organization,
     project: project
   } do
-    # Lands after the commit's clean run, and still folds it.
     dirty =
       CoverageFixtures.run_with_coverage(project, organization.account, [file("Sources/C.swift", [1, 1])], %{
         git_commit_sha: "b",
@@ -183,42 +182,12 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     Commits.signal_complete(project, "b")
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b")
-    status = lv |> element("#coverage-detail [data-part='badges']") |> render()
-    assert status =~ "Incomplete"
-    assert status =~ "uncommitted changes"
-    assert has_element?(lv, "#coverage-dirty-runs", "Test Runs from a checkout with uncommitted changes don't count")
-    assert has_element?(lv, "#coverage-dirty-runs", "The Test Runs tab lists them as Discarded.")
-    assert has_element?(lv, "#widget-coverage", "66.7%")
+    refute lv |> element("#coverage-detail [data-part='badges']") |> render() =~ "Incomplete"
+    assert has_element?(lv, "#widget-coverage", "75.0%")
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
-    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}", "Discarded")
-  end
-
-  test "shows a commit only dirty CI runs measured as incomplete, with the same banner, and its runs", %{
-    conn: conn,
-    base: base,
-    organization: organization,
-    project: project
-  } do
-    dirty =
-      CoverageFixtures.run_with_coverage(project, organization.account, [file("Sources/A.swift", [1, 0])], %{
-        git_commit_sha: "d",
-        git_dirty: true
-      })
-
-    Commits.signal_complete(project, "d")
-
-    {:ok, lv, _html} = live(conn, base <> "/commits/d")
-    assert lv |> element("#coverage-detail [data-part='badges']") |> render() =~ "Incomplete"
-    assert has_element?(lv, "#coverage-dirty-runs", "The Test Runs tab lists them as Discarded.")
-    assert has_element?(lv, "#widget-coverage", "0.0%")
-
-    {:ok, lv, _html} = live(conn, base <> "/commits/d?tab=runs")
-    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}", "Discarded")
-
-    # A clean commit shows no banner.
-    {:ok, lv, _html} = live(conn, base <> "/commits/b")
-    refute has_element?(lv, "#coverage-dirty-runs")
+    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}", "Full")
+    assert has_element?(lv, "#coverage-run-kind-#{dirty.id}-uncommitted", "Uncommitted")
   end
 
   test "reloads for the commit's own runs only, and keeps the page when its coverage is gone", %{

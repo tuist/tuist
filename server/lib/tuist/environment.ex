@@ -558,13 +558,25 @@ defmodule Tuist.Environment do
   # Postgrex verifies the peer and hostname by default for `true` and keyword
   # lists, and sets SNI from the host of each connection, so neither is pinned
   # here. `true` also defers loading the OS trust store to connect time.
+  #
+  # TUIST_DATABASE_SSL_SERVER_NAME names the host the certificate must match
+  # when it differs from the one dialed: CNPG's PgBouncer pooler presents the
+  # cluster's `<cluster>-rw` certificate, which does not list the pooler's
+  # Service. It is sent as SNI and checked as the hostname.
   def database_ssl_options do
     ca_cert_file = System.get_env("TUIST_DATABASE_SSL_CA_CERT_FILE")
 
+    server_name =
+      case System.get_env("TUIST_DATABASE_SSL_SERVER_NAME") do
+        name when name in [nil, ""] -> []
+        name -> [server_name_indication: String.to_charlist(name)]
+      end
+
     cond do
       not truthy?(System.get_env("TUIST_DATABASE_SSL_VERIFY", "0")) -> [verify: :verify_none]
-      ca_cert_file in [nil, ""] -> true
-      true -> [cacertfile: validate_database_ca_cert_file!(ca_cert_file)]
+      ca_cert_file in [nil, ""] and server_name == [] -> true
+      ca_cert_file in [nil, ""] -> [cacerts: :public_key.cacerts_get()] ++ server_name
+      true -> [cacertfile: validate_database_ca_cert_file!(ca_cert_file)] ++ server_name
     end
   end
 
@@ -702,8 +714,25 @@ defmodule Tuist.Environment do
     end)
   end
 
+  @doc """
+  The server URL managed Kura nodes enroll, authorize and report against.
+
+  `TUIST_KURA_TUIST_TLS_URL` (the internal API over TLS, rendered by the chart
+  with `server.internalTLS.kura`) wins unless `TUIST_INTERNAL_TLS_CAP` is set:
+  the operator's runtime revert (`mise run k8s:internal-tls-cap`) moves Kura
+  back to the plaintext URL with every other internal caller.
+  """
   def kura_tuist_base_url do
-    System.get_env("TUIST_KURA_TUIST_BASE_URL")
+    kura_tuist_tls_url() || System.get_env("TUIST_KURA_TUIST_BASE_URL")
+  end
+
+  @doc "The internal TLS URL Kura nodes use, or nil while they stay on plaintext."
+  def kura_tuist_tls_url do
+    case {System.get_env("TUIST_KURA_TUIST_TLS_URL", ""), System.get_env("TUIST_INTERNAL_TLS_CAP", "")} do
+      {"", _cap} -> nil
+      {url, ""} -> url
+      {_url, _cap} -> nil
+    end
   end
 
   @doc "The public gRPC endpoint of the remote execution gateways, such as `grpcs://execution.tuist.dev`."
@@ -914,12 +943,26 @@ defmodule Tuist.Environment do
     System.get_env("TUIST_LICENSE_VERIFY_KEY") || get([:license, :verify_key], secrets)
   end
 
+  def license_algorithms(secrets \\ secrets()) do
+    System.get_env("TUIST_LICENSE_ALGORITHMS") || get([:license, :algorithms], secrets)
+  end
+
   def use_ipv6?(secrets \\ secrets()) do
     get([:use_ipv6], secrets)
   end
 
   def redis_conn_name do
     :redis
+  end
+
+  # PEM file with the CA that signs a `rediss://` Valkey's certificate, such as
+  # the embedded Valkey's chart-generated CA. Without it Redix verifies against
+  # CAStore.
+  def redis_ca_cert_file do
+    case System.get_env("TUIST_REDIS_CA_CERT_FILE") do
+      value when value in [nil, ""] -> nil
+      value -> value
+    end
   end
 
   def redis_url(secrets \\ secrets()) do
@@ -1057,9 +1100,10 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  PEM-encoded Ed25519 PUBLIC key used to verify operator access grant
-  tokens minted by ops.tuist.dev. nil when unset, in which case grant
-  verification fails closed (no operator grants are honoured).
+  PEM-encoded PUBLIC keys used to verify operator access grant tokens
+  minted by ops.tuist.dev: one Ed25519 key, or several PEM blocks one after
+  another while a key or algorithm rolls over. nil when unset, in which case
+  grant verification fails closed (no operator grants are honoured).
   """
   def operator_grant_public_key(secrets \\ secrets()) do
     get([:operator_grant, :public_key], secrets)
@@ -1072,6 +1116,34 @@ defmodule Tuist.Environment do
   """
   def operator_grant_audience(secrets \\ secrets()) do
     get([:operator_grant, :audience], secrets, default_value: "tuist-server")
+  end
+
+  @doc """
+  Extra PEM public keys operator grants may be signed with, beside
+  `operator_grant_public_key/1`: a successor key during a rollover. Read from
+  `TUIST_OPERATOR_GRANT_ADDITIONAL_PUBLIC_KEYS`, which managed environments
+  keep in the operator-owned `tuist-server-overrides` Secret rather than the
+  chart, so adding or dropping a key is a Secret edit plus a rollout restart.
+  """
+  def operator_grant_additional_public_keys(secrets \\ secrets()) do
+    get([:operator_grant, :additional_public_keys], secrets)
+  end
+
+  @doc """
+  The JWS algorithms operator grants may use, as the comma-separated
+  `TUIST_OPERATOR_GRANT_ALGORITHMS`, or nil when unset, which accepts every
+  algorithm this release knows (`TuistWeb.OperatorGrant.accepted_algorithms/0`).
+  Names the release doesn't know are dropped there, so a list of only unknown
+  names accepts no grant.
+  """
+  def operator_grant_algorithms(secrets \\ secrets()) do
+    case get([:operator_grant, :algorithms], secrets) do
+      value when is_binary(value) and value != "" ->
+        value |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+      _ ->
+        nil
+    end
   end
 
   @doc """
@@ -1136,6 +1208,17 @@ defmodule Tuist.Environment do
       value when is_integer(value) -> value
       value when is_binary(value) -> String.to_integer(value)
     end
+  end
+
+  @doc """
+  Whether cache-signing grants carry a `kid` header: the RFC 7638 thumbprint
+  of the signing key, which lets a CLI that pins several keys (Ed25519 now,
+  ML-DSA later) pick the one that signed. Off by default, so a release changes
+  no grant until an environment sets `TUIST_CACHE_GRANT_KEY_ID=1`. Released
+  CLIs ignore the header, so turning it on or off changes nothing for them.
+  """
+  def cache_grant_key_id_enabled?(secrets \\ secrets()) do
+    [:cache_grant, :key_id] |> get(secrets) |> to_string() |> truthy?()
   end
 
   def faro_collector_url(secrets \\ secrets()) do
@@ -1659,8 +1742,53 @@ defmodule Tuist.Environment do
     get([:loki, :url], secrets)
   end
 
+  # The managed chart's `use` step sets TUIST_CLICKHOUSE_URL to the HTTPS URL
+  # and also passes the plaintext one. TUIST_CLICKHOUSE_TLS_OVERRIDE comes from
+  # a ConfigMap the chart does not own, so an operator can send clients back to
+  # plaintext with a restart and no deploy ("Encrypting internal links" in
+  # infra/helm/tuist/README.md). Temporary: remove once TLS is stable everywhere.
   def clickhouse_url(secrets \\ secrets()) do
-    get([:clickhouse, :url], secrets)
+    plaintext_url = System.get_env("TUIST_CLICKHOUSE_PLAINTEXT_URL")
+
+    if System.get_env("TUIST_CLICKHOUSE_TLS_OVERRIDE") in ["off", "serve"] and plaintext_url not in [nil, ""] do
+      plaintext_url
+    else
+      get([:clickhouse, :url], secrets)
+    end
+  end
+
+  # Connection options for a ClickHouse repo, from its URL's scheme. Ecto drops
+  # the scheme when it parses the URL, so it is passed back explicitly. An
+  # `https://` URL verifies the server against TUIST_CLICKHOUSE_CA_CERT_PEM
+  # (the managed server's chart-generated CA) or, without it, the OS store.
+  # The CA arrives as PEM content rather than a file because the xcresult
+  # processors run in Tart VMs that get env but no volumes.
+  def clickhouse_connection_options(url) do
+    case url && URI.parse(url) do
+      %URI{scheme: "https"} ->
+        cacerts =
+          case System.get_env("TUIST_CLICKHOUSE_CA_CERT_PEM") do
+            pem when pem in [nil, ""] -> :public_key.cacerts_get()
+            pem -> clickhouse_ca_certs!(pem)
+          end
+
+        [scheme: "https", tls_options: [verify: :verify_peer, cacerts: cacerts]]
+
+      _ ->
+        [scheme: "http", tls_options: []]
+    end
+  end
+
+  # tart-kubelet writes a VM's env file with newlines escaped as a literal
+  # `\\n` (infra/tart-kubelet escapeEnvValue), so the xcresult processors
+  # receive the PEM on one line.
+  defp clickhouse_ca_certs!(pem) do
+    pem = String.replace(pem, "\\n", "\n")
+
+    case for {:Certificate, der, :not_encrypted} <- :public_key.pem_decode(pem), do: der do
+      [] -> raise "TUIST_CLICKHOUSE_CA_CERT_PEM must hold PEM CA certificates"
+      ders -> ders
+    end
   end
 
   def ops_clickhouse_url(secrets \\ secrets()) do
@@ -2554,6 +2682,18 @@ defmodule Tuist.Environment do
     System.get_env("TUIST_RUNNERS_NAMESPACE", "tuist-runners")
   end
 
+  # Unset until the isolated builder and its namespace policies are deployed.
+  def account_image_builder, do: System.get_env("TUIST_ACCOUNT_IMAGE_BUILDER")
+
+  # The Linux runner fleet (its node.cluster.x-k8s.io/pool) account image
+  # builders run on. The runners-controller frees an idle runner there for a
+  # builder that is waiting for a seat.
+  def account_image_builder_fleet, do: System.get_env("TUIST_ACCOUNT_IMAGE_BUILDER_FLEET", "runners-linux")
+
+  # Set by the chart when it renders each Linux shape's shared `-images`
+  # RunnerPool, so profiles can select account images only where a pool runs them.
+  def runner_linux_image_pools?, do: System.get_env("TUIST_RUNNER_LINUX_IMAGE_POOLS") == "1"
+
   @doc """
   Kubernetes namespace the sandboxd DaemonSet runs in. The node
   WebSocket endpoint only accepts ServiceAccount tokens reviewed
@@ -2829,6 +2969,22 @@ defmodule Tuist.Environment do
       _ -> nil
     end
   end
+
+  def sandbox_ports_domain, do: Application.get_env(:tuist, :sandbox_ports_domain)
+
+  def sandbox_ports_service_account_username, do: Application.get_env(:tuist, :sandbox_ports_service_account_username)
+
+  @doc """
+  Username of the ServiceAccount the `ssh tuist.run` gateway presents to
+  `POST /_internal/sandboxes/ssh` (`TUIST_SANDBOX_SSH_SERVICE_ACCOUNT_USERNAME`).
+  """
+  def sandbox_ssh_service_account_username, do: Application.get_env(:tuist, :sandbox_ssh_service_account_username)
+
+  @doc """
+  The host members `ssh` to (`TUIST_SANDBOX_SSH_HOST`, such as `tuist.run`),
+  set where the gateway runs. Without it the settings page hides SSH keys.
+  """
+  def sandbox_ssh_host, do: Application.get_env(:tuist, :sandbox_ssh_host)
 
   @doc """
   Username of the ServiceAccount the Kura volumes CSI node plugin presents to

@@ -49,6 +49,7 @@ func main() {
 	var connectivityDiagnosticsInstances string
 	var connectivityDiagnosticsExpiresAt string
 	var connectivityDiagnosticsPrepare bool
+	var serverCAConfigMap string
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -65,6 +66,8 @@ func main() {
 	flag.StringVar(&connectivityDiagnosticsInstances, "connectivity-diagnostics-instances", "", "Comma-separated exact KuraInstance names enabling built-in connectivity telemetry in watch-namespace")
 	flag.StringVar(&connectivityDiagnosticsExpiresAt, "connectivity-diagnostics-expires-at", "", "Absolute RFC3339 expiry, at most 24 hours ahead; missing or invalid disables diagnostics")
 	flag.BoolVar(&connectivityDiagnosticsPrepare, "connectivity-diagnostics-prepare", false, "Prepare restart-free diagnostics on new StatefulSets and normal runtime image changes; requires the compatible controller rollback floor")
+
+	flag.StringVar(&serverCAConfigMap, "server-ca-configmap", "", "ConfigMap in watch-namespace with the server's internal CA (ca.crt), mounted by instances whose control-plane URL is https in the cluster")
 
 	flag.StringVar(&stableZone, "stable-dns-zone-id", "", "Delegated cache.tuist.dev Route53 hosted zone; empty disables stable DNS")
 	flag.StringVar(&stableOwner, "stable-dns-owner", "", "Unique cluster identity for shared box health checks")
@@ -141,6 +144,7 @@ func main() {
 		ConnectivityDiagnosticsInstances: probeInstances,
 		ConnectivityDiagnosticsExpiresAt: probeExpiry,
 		ConnectivityDiagnosticsPrepare:   connectivityDiagnosticsPrepare,
+		ServerCAConfigMap:                serverCAConfigMap,
 	}
 	if stableZone != "" {
 		if watchNamespace == "" {

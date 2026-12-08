@@ -73,6 +73,9 @@ spec:
                 agentImage:
                   type: string
                   description: Linux only, requires sidecarImage. OCI ref of the image that carries Tuist's runner agent under /opt/tuist-agent; an init container copies it into the runner Pod so `image` can be one Tuist did not build.
+                imagePool:
+                  type: boolean
+                  description: Linux only, requires agentImage. Each runner Pod runs the account image of one queued job instead of `image`, and takes only jobs of that image.
                 fleetSelector:
                   type: string
                   description: Value of `tuist.dev/fleet=<name>` Pods in this pool pin to via nodeSelector.
@@ -268,6 +271,34 @@ spec:
                         pool where one account's fan-outs are larger than the
                         pool's 90th percentile burst. 0 keeps the learned
                         value.
+                    learnedSpareHoldMinutes:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      description: |
+                        Counts the pool as in use, for its learned floor, for
+                        this many minutes after it last had work
+                        (status.lastDemandAt, stamped every ten minutes),
+                        instead of only the hour the server's p95 looks back.
+                        0 keeps the one hour.
+                    learnedSpareFromHourUTC:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      maximum: 23
+                      description: |
+                        With learnedSpareUntilHourUTC, counts the pool as in
+                        use, for its learned floor, every day from this hour
+                        (inclusive), UTC. Off unless below
+                        learnedSpareUntilHourUTC.
+                    learnedSpareUntilHourUTC:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      maximum: 24
+                      description: |
+                        End of the daily learnedSpareFromHourUTC window
+                        (exclusive), UTC.
                     protectFloorFromSandboxes:
                       type: boolean
                       default: false

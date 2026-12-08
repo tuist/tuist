@@ -122,8 +122,12 @@ It never reformats or resizes an existing image; growing one is an operator
 step ("Changing the cache size"). A dedicated block device with
 XFS is also supported with automatic provisioning disabled.
 
-Kata runner hosts collect unused container images at 70% host-filesystem usage,
-targeting 65%, before the disk guard stops admission at 80% (cleared at 75%).
+Kata runner hosts collect unused container images at 77% host-filesystem usage,
+targeting 74%, before the disk guard stops admission at 80% (cleared at 75%).
+Images are at most about 2% of `/data`, and the cache image, Kata pool and
+sandbox data alone keep these hosts at 55-75%. A lower threshold cannot reach
+its target, so every pass deletes every idle runner image, as 70/65 did on
+every host above 70% after its 2026-12-01 rollout.
 The 24-hour image age limit alone is insufficient after kubelet restarts, which
 reset its in-memory last-use times. Kura cache hosts retain the default image-GC
 thresholds. This policy does not shrink the preallocated cache or delete active
@@ -543,6 +547,40 @@ subtracts the allocated and predicted volumes of every job whose runner session
 is still open there. A job that does not fit loses the preference and is still
 dispatched as usual. The `prefetch` results and subsequent `attach{source="local"}` observations
 should determine whether its bounded extra bandwidth earns enough later hits.
+
+**macOS warm-spare placement.**
+
+Queued jobs supply `preferred_nodes` in scaling signals. When no queued
+candidates exist, `recent_preferred_nodes` predicts the next job instead:
+up to five distinct `(account, repository, workflow, job)` identities among the
+fleet's newest 100 claimed, running or completed jobs enqueued in the last
+24 hours. Skipped and cancelled jobs are excluded. Each server replica caches
+those identities for one minute; current holder labels, volume predictions and
+cache-room accounting still go through `VolumeAffinities.preferred_nodes/3`.
+The recent list is never computed alongside queued placement, so the two lists
+cannot independently spend the same host's remaining cache room.
+
+New warm runner Pods use this list as a soft preference, with no preference
+beyond the entries that fit. Host reservations use it only after the existing
+eligibility, convergence, sandbox reclaim and golden-image priorities. A warm
+spare still cannot wait out a running job or retire a same-size sibling's
+warm runner. Neither runner counts nor dispatch wait times change. Missing
+signals or an older server preserve the previous placement behavior.
+
+The controller's `reserving node to fit a starved runner` log records whether
+the reservation is queued-job-backed, signal availability, queued/recent holder
+sets, and every considered host's exclusion reason, immediate-clearance status,
+occupants to wait for, sandbox excess CPU, golden image, holder membership and
+sandbox-session status. These are the selection-time alternatives, emitted on
+the reservation attempt rather than on every polling tick. A no-eligible-host
+snapshot is available at verbosity 1.
+
+This improves the chance that a spare is already on a holder before demand
+arrives; it does not promise that every future job starts warm. Other accounts
+can use the pool, caches can be evicted, and a recent job need not predict the
+next one. After rollout, correlate reservation logs with the resulting Pod's
+node and cache-volume uses; compare build and shard jobs separately, alongside
+queue latency. A build-only cohort cannot establish a shard hit-rate improvement.
 
 Publishing a generation supersedes every other host's replica of that volume.
 When maintenance finds a superseded replica last used (cloned, restored or

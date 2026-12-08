@@ -25,6 +25,7 @@ defmodule LuftServer.Threads.Host do
   alias LuftServer.Agents.Kind
   alias LuftServer.Agents.Lease
   alias LuftServer.Agents.SessionStore
+  alias LuftServer.Config
   alias LuftServer.Repo
   alias LuftServer.Threads
   alias LuftServer.Threads.Agent
@@ -699,9 +700,22 @@ defmodule LuftServer.Threads.Host do
         {:error,
          "This thread already works on another repository. Start a new thread for this one."}
 
-      {:error, reason} when reason in [:repository_access_denied, :github_identity_missing] ->
+      {:error, :github_identity_missing} ->
+        # The link opens Connect GitHub in the owner's Luft app; the core recognizes this
+        # refusal by its first sentence, so keep that sentence unchanged.
+        connect =
+          "luft://app/profile/github?" <> URI.encode_query(%{"server" => Config.public_url()})
+
         {:error,
-         "The thread's owner cannot read this repository on GitHub, or has not linked a GitHub identity."}
+         "The thread's owner has no linked GitHub identity. The account's GitHub App installation is not a personal GitHub connection. The owner connects GitHub in Luft by opening #{connect} (give them this link as a Markdown link titled Connect GitHub) and authorizing with the same verified email as their Luft account, then retries checkout. Retrying before connecting cannot resolve this refusal."}
+
+      {:error, :repository_access_denied} ->
+        {:error,
+         "GitHub reports that the thread's owner's linked GitHub account cannot read this repository. The owner needs repository access on GitHub before retrying checkout; the account's GitHub App installation alone does not grant personal access."}
+
+      {:error, :repository_access_unavailable} ->
+        {:error,
+         "The thread owner's GitHub repository permission could not be verified. This does not establish missing access or a missing GitHub connection. Try again when GitHub's permission check is available."}
 
       {:error, :repository_too_large} ->
         {:error, "This repository is too large to check out."}

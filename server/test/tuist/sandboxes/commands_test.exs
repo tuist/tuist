@@ -43,6 +43,19 @@ defmodule Tuist.Sandboxes.CommandsTest do
     })
   end
 
+  test "expiry preserves a command result recorded while cancellation is in flight" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+    command = running_command(sandbox)
+
+    expect(Nodes, :call, fn "node-a", "exec", _args, _opts ->
+      assert %SandboxCommand{status: :exited, exit_code: 0} = Commands.record(sandbox, command, :exited, 0)
+      {:ok, %{"exit_code" => 0}}
+    end)
+
+    assert :ok = Commands.cancel_expired(sandbox, "expired")
+    assert %SandboxCommand{status: :exited, exit_code: 0} = Repo.reload!(command)
+  end
+
   describe "start/2" do
     test "runs several commands under one shared residency" do
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")

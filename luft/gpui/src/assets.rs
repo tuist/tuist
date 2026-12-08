@@ -73,6 +73,10 @@ const EMBEDDED: &[(&str, &[u8])] = &[
         include_bytes!("../resources/icons/search.svg"),
     ),
     (
+        "icons/chevron-down.svg",
+        include_bytes!("../resources/icons/chevron-down.svg"),
+    ),
+    (
         "icons/circle-check.svg",
         include_bytes!("../resources/icons/circle-check.svg"),
     ),

@@ -81,11 +81,20 @@ impl KeyboardControl for Stateful<Div> {
             })
         });
         let bounds = state.read(cx).bounds.clone();
+        let handle = focus
+            .cloned()
+            .unwrap_or_else(|| state.read(cx).handle.clone());
         self.relative()
             .role(gpui::Role::Button)
             .aria_label(label)
-            .track_focus(&state.read(cx).handle)
-            .focus(|style| style.border_2().border_color(theme.text))
+            .track_focus(&handle)
+            .focus_visible(|style| {
+                style.shadow(vec![
+                    gpui::BoxShadow::new(px(0.), px(0.), theme.accent)
+                        .spread_radius(px(1.))
+                        .inset(),
+                ])
+            })
             .child(
                 canvas(move |value, _, _| bounds.set(value), |_, _, _, _| {})
                     .absolute()
@@ -96,7 +105,7 @@ impl KeyboardControl for Stateful<Div> {
 
 /// Reveal only the obscured edge, without jumping every focused item to the top.
 pub fn reveal(bounds: Bounds<Pixels>, scroll: &ScrollHandle, window: &mut Window, cx: &mut App) {
-    // Focus adds a 2px border after the bounds above were captured.
+    // Leave room for pixel rounding at the scroll viewport's clipped edge.
     let viewport = scroll.bounds().inset(px(2.));
     let y = if bounds.top() < viewport.top() {
         viewport.top() - bounds.top()

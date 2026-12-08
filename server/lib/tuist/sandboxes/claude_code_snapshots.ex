@@ -57,6 +57,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
+  alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Archives
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.DiskSnapshot
@@ -87,6 +88,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     :no_node,
     :sandbox_concurrency_limit,
     :sandbox_macos_concurrency_limit,
+    :sandbox_member_concurrency_limit,
     :sandbox_account_busy,
     :node_disconnected,
     :not_connected,
@@ -341,26 +343,25 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   snapshot (nil for a setup with only `boot`), the setup `config` (nil for
   an environment's script), the repository's canonical name, the template
   and the ready snapshot, if any.
-  A malformed repository is `{:error, :invalid_parameters}`.
+  A malformed repository is `{:error, :invalid_parameters}`, and an Xcode or
+  macOS the server does not serve the error `Xcode.served/1` or
+  `Xcode.template_for/3` gives when the caller named it, and
+  `{:error, {:unserved_repository_toolchain, xcode, os}}` when the
+  repository pins it.
   """
   def mac_source(%Account{} = account, repository, attrs) when is_binary(repository) do
-    attrs = Sandboxes.platform_defaults(attrs)
-    # The template the Mac boots, after `Sandboxes.create_sandbox/3` moves an
-    # Xcode to the bundle holding it: its snapshot, and the build of one, are
-    # keyed by that template, which is also the one the builder boots.
-    attrs = Map.update(attrs, :template, nil, &Xcode.bundle_template_for(account, &1))
-
     cond do
       not Regex.match?(@repository, repository) ->
         {:error, :invalid_parameters}
 
-      Map.get(attrs, :platform) not in [:darwin, "darwin"] ->
+      Map.get(Sandboxes.platform_defaults(attrs), :platform) not in [:darwin, "darwin"] ->
         {:ok, nil}
 
       true ->
         with repository when is_binary(repository) <- connected_repository(account, repository),
              {config, environments} when not is_nil(config) or environments != [] <-
-               mac_environments(account, repository) do
+               mac_environments(account, repository),
+             {:ok, attrs} <- mac_attrs(account, attrs, config) do
           environment_snapshots =
             Enum.map(environments, fn environment ->
               {environment,
@@ -369,7 +370,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
                  repository,
                  mac_setup_sha256(environment.macos_setup_script),
                  template: attrs.template,
-                 workspace_gb: attrs.workspace_gb
+                 min_workspace_gb: attrs.workspace_gb
                )}
             end)
 
@@ -378,16 +379,19 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
               snapshot
             end)
 
+          # A Mac from a larger snapshot boots with the snapshot's workspace,
+          # and its rebuild keeps that size.
           {:ok,
            %{
              agent_environment: environment,
              config: config,
              repository: repository,
              template: attrs.template,
-             workspace_gb: attrs.workspace_gb,
+             workspace_gb: if(snapshot, do: snapshot.workspace_gb, else: attrs.workspace_gb),
              snapshot: snapshot
            }}
         else
+          {:error, _reason} = error -> error
           _none -> {:ok, nil}
         end
     end
@@ -395,6 +399,38 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
 
   def mac_source(_account, nil, _attrs), do: {:ok, nil}
   def mac_source(_account, _repository, _attrs), do: {:error, :invalid_parameters}
+
+  # The shape and template of the Mac: its creator's Xcode, macOS or
+  # template, else the pair the repository's `tuist.toml` pins, else the
+  # defaults. The template is the one the Mac boots, after an Xcode moves to
+  # the image holding it on that macOS (`Xcode.template_for/3`): its
+  # snapshot, and the build of one, are keyed by that template, which is
+  # also the one the builder boots. A pair no image serves is an error, the
+  # repository's too: the Mac would otherwise build with another toolchain
+  # than the one its repository asks for.
+  defp mac_attrs(account, attrs, config) do
+    named? = Enum.any?([:xcode_version, :os_version, :template], &Map.get(attrs, &1))
+
+    attrs =
+      if named? or is_nil(config),
+        do: attrs,
+        else: Map.merge(attrs, %{xcode_version: Map.get(config, :xcode), os_version: Map.get(config, :os)})
+
+    attrs = Sandboxes.platform_defaults(attrs)
+
+    with :ok <- Xcode.served(Map.get(attrs, :xcode_version)),
+         {:ok, template} <- Xcode.template_for(account, attrs.template, Map.get(attrs, :os_version)) do
+      {:ok, %{attrs | template: template}}
+    else
+      # The caller named nothing: the error has to say the pair came from
+      # the repository's `tuist.toml`.
+      {:error, _reason} when not named? and not is_nil(config) ->
+        {:error, {:unserved_repository_toolchain, Map.get(config, :xcode), Map.get(config, :os)}}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
 
   @doc """
   Starts building the macOS snapshot of a `mac_source/3` that had none, or
@@ -435,14 +471,18 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   (`Tuist.Sandboxes.Workers.RefreshMacSnapshotsWorker`, every ten minutes),
   so a session's Mac boots from a snapshot of the head instead of waiting
   for `request_mac_build/1`'s six hours. A snapshot is in use while Macs
-  were created for its repository on its template in the last day, and is
+  were created or active for its repository on its template in the last day, and is
   rebuilt at most every half hour. The Macs keep booting from it until the
   new one is saved.
 
   A repository's committed setup is not rebuilt for every move: only once
   its snapshot is as old as its projects' schedule asks
   (`RepositorySetups.rebuild_interval_hours/2`, off by default), or when
-  the `prebuild` script itself changed since the snapshot's commit.
+  the `prebuild` script itself changed since the snapshot's commit. The
+  schedule also refreshes the snapshot of the Xcode and macOS the
+  repository's `tuist.toml` pins when no Mac was created from it in the
+  last day, but only while the account has used a Mac in the last day.
+  Builder sandboxes and remote execution do not count as usage.
   """
   def refresh_mac_snapshots do
     now = DateTime.utc_now()
@@ -456,14 +496,18 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
       preload: [agent_environment: e]
     )
     |> Repo.all()
-    |> Enum.filter(&(mac_current?(&1) and mac_in_use?(&1, now)))
-    |> Enum.group_by(&{&1.account_id, &1.repository})
+    |> Enum.filter(&mac_current?/1)
+    |> Enum.map(&{&1, mac_in_use?(&1, now)})
+    |> Enum.filter(fn {snapshot, in_use?} ->
+      in_use? or mac_pinned_in_use?(snapshot, now)
+    end)
+    |> Enum.group_by(fn {snapshot, _in_use?} -> {snapshot.account_id, snapshot.repository} end)
     |> Enum.each(fn {{account_id, repository}, snapshots} ->
       case default_branch_head(account_id, repository) do
         {:ok, head} ->
-          for %DiskSnapshot{commit_sha: commit} = snapshot <- snapshots,
+          for {%DiskSnapshot{commit_sha: commit} = snapshot, in_use?} <- snapshots,
               commit != head,
-              refresh?(snapshot) do
+              refresh?(snapshot, in_use?) do
             _ =
               start_mac_build(%{
                 agent_environment: snapshot.agent_environment,
@@ -482,8 +526,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   end
 
   # A Linux environment's snapshot follows its default branch. A committed
-  # setup's follows its projects' schedule, and an edit of its prebuild.
-  defp refresh?(%DiskSnapshot{agent_environment: %AgentEnvironment{kind: :repository_setup} = setup} = snapshot) do
+  # setup's follows its projects' schedule, and, while Macs use it, an edit
+  # of its prebuild.
+  defp refresh?(%DiskSnapshot{agent_environment: %AgentEnvironment{kind: :repository_setup} = setup} = snapshot, in_use?) do
     case Repo.get(Account, snapshot.account_id) do
       nil ->
         false
@@ -492,16 +537,36 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
         interval = RepositorySetups.rebuild_interval_hours(account, snapshot.repository)
 
         (is_integer(interval) and older_than?(snapshot, interval * 3600)) or
-          RepositorySetups.prebuild_changed?(
-            account,
-            snapshot.repository,
-            RepositorySetups.prebuild_path(setup),
-            snapshot.commit_sha
-          )
+          (in_use? and
+             RepositorySetups.prebuild_changed?(
+               account,
+               snapshot.repository,
+               RepositorySetups.prebuild_path(setup),
+               snapshot.commit_sha
+             ))
     end
   end
 
-  defp refresh?(_snapshot), do: true
+  defp refresh?(_snapshot, _in_use?), do: true
+
+  # The snapshot of the Xcode and macOS its repository's `tuist.toml` pins,
+  # which the projects' schedule keeps fresh while the account uses Macs,
+  # even if no Mac booted this particular image lately. Snapshots of other
+  # Xcodes are refreshed only while Macs use them.
+  defp mac_pinned_in_use?(
+         %DiskSnapshot{
+           template: template,
+           account_id: account_id,
+           agent_environment: %AgentEnvironment{kind: :repository_setup, xcode_version: xcode, os_version: os}
+         },
+         now
+       )
+       when is_binary(xcode) or is_binary(os) do
+    Xcode.template_for(nil, Xcode.template(xcode), os) == {:ok, template} and
+      Repo.exists?(recently_used_macs(account_id, now))
+  end
+
+  defp mac_pinned_in_use?(_snapshot, _now), do: false
 
   # Built with the environment's current macOS setup script; an older one is
   # rebuilt by the next Mac that asks for the repository.
@@ -509,13 +574,24 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     do: script not in [nil, ""] and mac_setup_sha256(script) == snapshot.setup_sha256
 
   defp mac_in_use?(%DiskSnapshot{} = snapshot, now) do
+    Repo.exists?(
+      from(s in recently_used_macs(snapshot.account_id, now),
+        where: s.repository == ^snapshot.repository and s.template == ^snapshot.template
+      )
+    )
+  end
+
+  defp recently_used_macs(account_id, now) do
     since = DateTime.add(now, -@mac_refresh_used_hours, :hour)
 
-    Repo.exists?(
-      from(s in Sandbox,
-        where: s.account_id == ^snapshot.account_id and s.repository == ^snapshot.repository,
-        where: s.template == ^snapshot.template and s.inserted_at >= ^since and s.state != :error
-      )
+    # Builds share their ID with their builder. Use durable history so a
+    # builder never keeps schedules alive, even after snapshot retirement.
+    from(s in Sandbox,
+      left_join: b in RepositorySnapshotBuild,
+      on: b.id == s.id,
+      where: s.account_id == ^account_id and s.platform == :darwin and s.purpose == :agent,
+      where: is_nil(b.id) and s.state != :error,
+      where: s.inserted_at >= ^since or s.last_active_at >= ^since
     )
   end
 
@@ -566,7 +642,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   Starts a build of `repository`'s snapshot on `platform` now, as
   `POST .../sandboxes/prebuilds` asks, whatever the age of its
   snapshot: on `:darwin` with what prepares the account's Macs for it
-  (`mac_source/3`, for `xcode_version`'s template), on `:linux` with the
+  (`mac_source/3`, for the template of `xcode_version` and `os_version`, or
+  of the pair the repository pins when neither is given), on `:linux` with the
   setup script of the account's oldest enabled Linux Claude Code environment
   that has one. A failed build of the same key no longer holds it: an
   explicit request is a retry. Answers `{:ok, build}` (the `DiskSnapshot`
@@ -574,27 +651,42 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   when nothing prepares the repository's sandboxes on that platform (or it
   is not connected to one of the account's projects), or a validation error.
   """
-  def start_prebuild(account, repository, platform, xcode_version \\ nil)
+  def start_prebuild(account, repository, platform, xcode_version \\ nil, os_version \\ nil)
 
-  def start_prebuild(%Account{} = account, repository, :darwin, xcode_version) do
-    with :ok <- Xcode.served(xcode_version),
-         {:ok, %{agent_environment: %AgentEnvironment{}} = source} <-
-           mac_source(account, repository, %{platform: :darwin, xcode_version: xcode_version}) do
-      clear_failed(
-        source.agent_environment,
-        source.repository,
-        mac_setup_sha256(source.agent_environment.macos_setup_script),
-        source.template
-      )
+  def start_prebuild(%Account{} = account, repository, :darwin, xcode_version, os_version) do
+    case mac_source(account, repository, %{platform: :darwin, xcode_version: xcode_version, os_version: os_version}) do
+      {:ok, %{agent_environment: %AgentEnvironment{}} = source} ->
+        clear_failed(
+          source.agent_environment,
+          source.repository,
+          mac_setup_sha256(source.agent_environment.macos_setup_script),
+          source.template
+        )
 
-      start_mac_build(source)
-    else
-      {:ok, _none} -> {:error, :no_repository_setup}
-      {:error, _reason} = error -> error
+        start_mac_build(source)
+
+      {:ok, _none} ->
+        {:error, :no_repository_setup}
+
+      {:error, _reason} = error ->
+        error
     end
   end
 
-  def start_prebuild(%Account{} = account, repository, :linux, _xcode_version) do
+  def start_prebuild(%Account{} = account, repository, :linux, xcode_version, _os_version) do
+    case orb_source(account, repository) do
+      {:ok, %{agent_environment: setup}} ->
+        clear_failed(setup, repository, setup_sha256(setup.setup_script), orb_template())
+        start_orb_build(setup, repository)
+
+      _none ->
+        start_environment_prebuild(account, repository, xcode_version)
+    end
+  end
+
+  def start_prebuild(_account, _repository, _platform, _xcode_version, _os_version), do: {:error, :invalid_parameters}
+
+  defp start_environment_prebuild(%Account{} = account, repository, _xcode_version) do
     with true <- is_binary(repository) and Regex.match?(@repository, repository),
          repository when is_binary(repository) <- connected_repository(account, repository),
          %AgentEnvironment{setup_script: script} = environment <- linux_environment(account) do
@@ -607,7 +699,95 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     end
   end
 
-  def start_prebuild(_account, _repository, _platform, _xcode_version), do: {:error, :invalid_parameters}
+  @doc """
+  What prepares the Amp Orbs of `repository` (a github.com `owner/name` one
+  of the account's projects is connected to): `{:ok, %{agent_environment:
+  setup, snapshot: ready | nil}}` when its `tuist.toml` commits a
+  `[sandbox.linux]` `prebuild`, else `{:ok, nil}`. `snapshot` is the newest
+  ready one built from the current `prebuild` on a template tag the fleet
+  creates with, in an Orb's default template and workspace size. When GitHub
+  cannot be read, the row the last read left stands in.
+  """
+  def orb_source(%Account{} = account, repository) when is_binary(repository) do
+    with true <- Regex.match?(@repository, repository) || {:ok, nil},
+         repository when is_binary(repository) <- connected_repository(account, repository) || {:ok, nil},
+         %AgentEnvironment{setup_script: script} = setup when script not in [nil, ""] <-
+           orb_setup(account, repository) || {:ok, nil} do
+      setup = %{setup | account: account}
+
+      snapshot =
+        DiskSnapshots.find_ready_for_repository(setup, repository, setup_sha256(script),
+          template: orb_template(),
+          workspace_gb: orb_workspace_gb()
+        )
+
+      {:ok, %{agent_environment: setup, repository: repository, snapshot: snapshot}}
+    else
+      {:ok, nil} -> {:ok, nil}
+      # A setup row with only a macOS prebuild.
+      %AgentEnvironment{} -> {:ok, nil}
+    end
+  end
+
+  def orb_source(_account, _repository), do: {:ok, nil}
+
+  defp orb_setup(account, repository) do
+    case RepositorySetups.config(account, repository, :linux) do
+      {:ok, config} ->
+        RepositorySetups.sync(account, repository, config, :linux)
+
+      {:error, _reason} ->
+        case RepositorySetups.get(account, repository) do
+          {:ok, setup} -> setup
+          {:error, :not_found} -> nil
+        end
+    end
+  end
+
+  @doc """
+  Starts a build of an Orb prebuild for `source` (`orb_source/2`) unless it
+  has a ready snapshot younger than its projects' rebuild schedule. A build
+  already running, or one that failed in the last hour, is left alone.
+  """
+  def request_orb_build(%{agent_environment: setup, repository: repository, snapshot: snapshot}) do
+    if is_nil(snapshot) or older_than?(snapshot, max_age_seconds(setup, repository)) do
+      case start_orb_build(setup, repository) do
+        {:ok, _build} -> :ok
+        {:error, _reason} -> :ok
+      end
+    else
+      :ok
+    end
+  end
+
+  def request_orb_build(_source), do: :ok
+
+  defp start_orb_build(setup, repository) do
+    result =
+      DiskSnapshots.start_build(setup, repository, setup_sha256(setup.setup_script),
+        platform: :linux,
+        template: orb_template(),
+        workspace_gb: orb_workspace_gb()
+      )
+
+    case result do
+      {:ok, build} ->
+        Logger.info("sandboxes: Orb prebuild started", disk_snapshot_id: build.id, repository: repository)
+
+      {:error, reason} ->
+        Logger.info("sandboxes: Orb prebuild not started", repository: repository, reason: inspect(reason))
+    end
+
+    result
+  end
+
+  defp orb_template, do: orb_shape().template
+  defp orb_workspace_gb, do: orb_shape().workspace_gb
+
+  defp orb_shape do
+    {:ok, shape} = AmpOrbs.orb_type("linux")
+    shape
+  end
 
   defp linux_environment(%Account{id: account_id}) do
     Repo.one(
@@ -679,10 +859,23 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
 
         {:error, _reason} ->
           case RepositorySetups.get(account, repository) do
-            {:ok, setup} -> {%{prebuild: RepositorySetups.prebuild_path(setup), boot: nil}, [setup]}
-            {:error, :not_found} -> {nil, linux_mac_environments(account)}
+            {:ok, setup} ->
+              {%{
+                 prebuild: RepositorySetups.prebuild_path(setup),
+                 boot: nil,
+                 xcode: setup.xcode_version,
+                 os: setup.os_version
+               }, [setup]}
+
+            {:error, :not_found} ->
+              {nil, linux_mac_environments(account)}
           end
       end
+
+    # A setup row can hold only a `[sandbox.linux]` prebuild, which prepares
+    # no Mac.
+    environments =
+      Enum.filter(environments, &(&1.kind != :repository_setup or &1.macos_setup_script not in [nil, ""]))
 
     {config, Enum.map(environments, &%{&1 | account: account})}
   end
@@ -714,6 +907,18 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   defp mac_build?(%DiskSnapshot{platform: :darwin}, %AgentEnvironment{platform: :linux}), do: true
   defp mac_build?(%DiskSnapshot{platform: :darwin}, %AgentEnvironment{kind: :repository_setup}), do: true
   defp mac_build?(_build, _agent_environment), do: false
+
+  # A Linux build of a repository setup runs its `[sandbox.linux]` prebuild
+  # for the Amp Orbs of the repository (`Tuist.Sandboxes.AmpOrbs`): in an
+  # Orb's default shape, with the clone where Amp keeps an Orb's primary
+  # repository, so Amp finds its checkout already there.
+  defp orb_build?(%DiskSnapshot{platform: :linux}, %AgentEnvironment{kind: :repository_setup}), do: true
+  defp orb_build?(_build, _agent_environment), do: false
+
+  @orb_checkout "/workspace/amp/repo"
+
+  @doc "Where an Orb's primary checkout lives, as Amp lays out a Linux Orb."
+  def orb_checkout, do: @orb_checkout
 
   defp script(build, agent_environment) do
     if mac_build?(build, agent_environment),
@@ -789,21 +994,32 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   defp create_builder(build, agent_environment) do
     # A Mac build takes the default macOS shape: the snapshot holds only disks.
     attrs =
-      if mac_build?(build, agent_environment),
-        do: %{
-          agent_environment_id: agent_environment.id,
-          platform: :darwin,
-          template: build.template,
-          workspace_gb: build.workspace_gb
-        },
-        else: %{
-          agent_environment_id: agent_environment.id,
-          platform: agent_environment.platform,
-          template: agent_environment.template,
-          vcpus: agent_environment.vcpus,
-          memory_mb: agent_environment.memory_mb,
-          workspace_gb: agent_environment.workspace_gb
-        }
+      cond do
+        mac_build?(build, agent_environment) ->
+          %{
+            agent_environment_id: agent_environment.id,
+            platform: :darwin,
+            template: build.template,
+            workspace_gb: build.workspace_gb
+          }
+
+        orb_build?(build, agent_environment) ->
+          {:ok, shape} = AmpOrbs.orb_type("linux")
+
+          shape
+          |> Map.take([:platform, :template, :vcpus, :memory_mb])
+          |> Map.merge(%{agent_environment_id: agent_environment.id, workspace_gb: build.workspace_gb})
+
+        true ->
+          %{
+            agent_environment_id: agent_environment.id,
+            platform: agent_environment.platform,
+            template: agent_environment.template,
+            vcpus: agent_environment.vcpus,
+            memory_mb: agent_environment.memory_mb,
+            workspace_gb: agent_environment.workspace_gb
+          }
+      end
 
     case Sandboxes.create_sandbox(agent_environment.account, attrs, id: build.id) do
       {:ok, sandbox} -> start_command(build, agent_environment, sandbox)
@@ -828,7 +1044,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     # (`CommandCredentials`, the CI preset on the account's cache), and the
     # build records the default branch's head it clones, which
     # `refresh_mac_snapshots/0` compares against.
-    started_by = if mac_build?(build, agent_environment), do: :snapshot_build
+    # An Orb build's prebuild compiles too, through the same cache grant.
+    started_by =
+      if mac_build?(build, agent_environment) or orb_build?(build, agent_environment), do: :snapshot_build
+
     if started_by, do: record_commit(build)
 
     case Commands.start(sandbox, %{
@@ -879,9 +1098,16 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # `tuist sandbox sync` puts the session's worktree by default:
   # `$HOME/work/<name>`, the workspace's root.
   defp clone_path(build, agent_environment, sandbox) do
-    if mac_build?(build, agent_environment),
-      do: Path.join(Sandboxes.workspace(sandbox), build.repository |> String.split("/") |> List.last()),
-      else: Path.join([Sandboxes.workspace(sandbox), "claude-code" | String.split(build.repository, "/")])
+    cond do
+      mac_build?(build, agent_environment) ->
+        Path.join(Sandboxes.workspace(sandbox), build.repository |> String.split("/") |> List.last())
+
+      orb_build?(build, agent_environment) ->
+        @orb_checkout
+
+      true ->
+        Path.join([Sandboxes.workspace(sandbox), "claude-code" | String.split(build.repository, "/")])
+    end
   end
 
   defp save(build, sandbox) do

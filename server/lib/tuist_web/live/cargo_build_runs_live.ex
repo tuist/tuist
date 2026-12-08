@@ -32,6 +32,7 @@ defmodule TuistWeb.CargoBuildRunsLive do
         id: "status",
         field: :status,
         display_name: dgettext("dashboard_builds", "Status"),
+        searchable: false,
         type: :option,
         options: ["success", "failure"],
         options_display_names: %{
@@ -44,6 +45,7 @@ defmodule TuistWeb.CargoBuildRunsLive do
         id: "git_branch",
         field: :git_branch,
         display_name: dgettext("dashboard_builds", "Branch"),
+        placeholder: dgettext("dashboard_builds", "Enter branch"),
         type: :text,
         operator: :=~,
         value: ""
@@ -52,6 +54,7 @@ defmodule TuistWeb.CargoBuildRunsLive do
         id: "rust_version",
         field: :rust_version,
         display_name: dgettext("dashboard_builds", "Rust version"),
+        placeholder: dgettext("dashboard_builds", "Enter Rust version"),
         type: :text,
         operator: :=~,
         value: ""
@@ -60,6 +63,7 @@ defmodule TuistWeb.CargoBuildRunsLive do
         id: "is_ci",
         field: :is_ci,
         display_name: dgettext("dashboard_builds", "Environment"),
+        searchable: false,
         type: :option,
         options: [true, false],
         options_display_names: %{true => "CI", false => dgettext("dashboard_builds", "Local")},

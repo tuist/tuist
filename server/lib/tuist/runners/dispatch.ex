@@ -37,6 +37,7 @@ defmodule Tuist.Runners.Dispatch do
   alias Tuist.Accounts
   alias Tuist.Environment
   alias Tuist.FeatureFlags
+  alias Tuist.Images.Image
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client
   alias Tuist.Runners.Allowance
@@ -138,7 +139,10 @@ defmodule Tuist.Runners.Dispatch do
   Counts `count` jobs of `provider` that were not queued for `reason`
   (`:allowance_exhausted` or `:runners_disabled`), or were parked because
   their runner credential cannot be minted until the account acts
-  (`:account_mint_failed`, `:repository_mint_failed`), on
+  (`:account_mint_failed`, `:repository_mint_failed`), or were refused
+  because a personal account owns their repository, which GitHub never lets
+  the App register a runner for (`:repository_not_org_owned`: not queued from
+  a github.com webhook, or finished as `refused` when its mint failed), on
   `tuist_runners_dispatch_refused_count`. A job over its account's
   concurrency limit is queued instead and waits as withheld work.
 
@@ -190,6 +194,19 @@ defmodule Tuist.Runners.Dispatch do
     if Allowance.exhausted?(account), do: {:error, :allowance_exhausted}, else: :ok
   end
 
+  # GitHub never lets the Tuist App register a runner for a repository a
+  # personal account owns (see `Tuist.GitHub.Client.generate_jit_config/3`),
+  # so queueing its job would only claim runners that fail to mint. Decided
+  # here for github.com deliveries only: they are signed with the Tuist App's
+  # secret, so the owner type is GitHub's word. A GHES delivery's sender
+  # controls the payload and its App may hold the permission; dispatch still
+  # refuses those jobs when the mint fails.
+  defp check_repository_owner(%{account_id: account_id}, _repo) when is_integer(account_id), do: :ok
+
+  defp check_repository_owner(_installation, %{"owner" => %{"type" => "User"}}), do: {:error, :repository_not_org_owned}
+
+  defp check_repository_owner(_installation, _repo), do: :ok
+
   defp handle_queued(payload, installation) do
     handle_queueable(payload, installation, &Jobs.enqueue_if_missing/1)
   end
@@ -208,6 +225,7 @@ defmodule Tuist.Runners.Dispatch do
     with {:ok, account} <- fetch_enabled_account(installation),
          :ok <- check_allowance(account),
          {:ok, target} <- resolve_dispatch_target(account, requested),
+         :ok <- check_repository_owner(installation, repo),
          :ok <- enqueue_fun.(enqueue_attrs(account, target, full_name, job)) do
       Logger.info("runners: enqueued",
         account: account.name,
@@ -259,6 +277,20 @@ defmodule Tuist.Runners.Dispatch do
 
         report_refused("github", :runners_disabled)
         {:ignored, :runners_disabled}
+
+      {:error, :repository_not_org_owned} ->
+        # Like an exhausted allowance, nothing tells the customer: the job
+        # stays queued on GitHub until GitHub cancels it a day later.
+        Logger.info(
+          "runners: repository is not owned by a GitHub organization, which Tuist runners require; " <>
+            "not dispatching",
+          owner: owner,
+          repo: full_name,
+          workflow_job_id: Map.get(job, "id")
+        )
+
+        report_refused("github", :repository_not_org_owned)
+        {:ignored, :repository_not_org_owned}
 
       {:error, :no_matching_pool} ->
         # Legacy pool fallback path: nothing matched the requested
@@ -668,6 +700,7 @@ defmodule Tuist.Runners.Dispatch do
       account_id: account.id,
       fleet_name: target.pool_name,
       requested_dispatch_label: target.requested_dispatch_label,
+      runner_image: Map.get(target, :runner_image),
       platform: Atom.to_string(target.platform),
       vcpus: target.vcpus,
       memory_gb: target.memory_gb,
@@ -721,7 +754,8 @@ defmodule Tuist.Runners.Dispatch do
            requested_dispatch_label: Profile.dispatch_label(profile),
            platform: profile.platform,
            vcpus: profile.vcpus,
-           memory_gb: profile.memory_gb
+           memory_gb: profile.memory_gb,
+           runner_image: profile_runner_image(profile)
          }}
 
       {:error, :no_matching_profile} = err ->
@@ -741,18 +775,26 @@ defmodule Tuist.Runners.Dispatch do
 
   defp profile_pool_name(_account, profile), do: Catalog.pool_name(profile)
 
+  # A profile that selects an account image runs its digest-pinned source on
+  # the shape's `-images` pool (`Catalog.pool_name/1`); the job row records it
+  # so dispatch hands the job only to a runner Pod of that image.
+  defp profile_runner_image(%Profile{account_image: %Image{source: source}}), do: source
+  defp profile_runner_image(_profile), do: nil
+
   # A line whose next runner image is in rollout runs it on a second rack pool
   # beside its own, `<pool>-candidate` (`runnersFleet.runnerImageCandidateDigests`),
   # on its default shape only. Accounts on `runner_image_candidate_rollout` take
   # it; every other account, and every other shape, keeps the line's own pool.
-  defp candidate_pool_name(_account, nil), do: nil
-
+  # A runner of the line's own pool also takes the candidate's queued jobs
+  # (`Catalog.claimable_fleet_names/1`), so a flagged job never waits on the
+  # candidate while the line has a warm runner.
   defp candidate_pool_name(account, pool) do
-    candidate = pool <> "-candidate"
-
-    if Map.has_key?(Environment.runners_site_pools(), candidate) and
-         FeatureFlags.runner_image_candidate_rollout_enabled?(account),
-       do: candidate
+    with candidate when is_binary(candidate) <- Catalog.candidate_pool_name(pool),
+         true <- FeatureFlags.runner_image_candidate_rollout_enabled?(account) do
+      candidate
+    else
+      _ -> nil
+    end
   end
 
   # A bundle in rollout (`flagged`) takes only accounts on

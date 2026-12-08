@@ -219,6 +219,7 @@ defmodule TuistWeb.PrebuildsLive do
         id: "state",
         field: :state,
         display_name: dgettext("dashboard_sandboxes", "Status"),
+        searchable: false,
         type: :option,
         options: @states,
         options_display_names: Map.new(@states, &{&1, state_label(&1)}),
@@ -336,6 +337,19 @@ defmodule TuistWeb.PrebuildsLive do
   # The same colours as the Platform column on the Runners pages.
   def platform_badge_color("darwin"), do: "information"
   def platform_badge_color(_), do: "attention"
+
+  @doc """
+  The Prebuilds bar chart's options: the shared sandboxes bar layout, with
+  only the first and last dates labelled, as the line charts do, so a long
+  range doesn't print a label under every bar.
+  """
+  def builds_chart_options(dates, analytics_preset) do
+    put_in(
+      SandboxesLive.concurrency_chart_options(analytics_preset),
+      [:xAxis, :axisLabel, :customValues],
+      [List.first(dates), List.last(dates)]
+    )
+  end
 
   def success_rate_series(analytics) do
     [

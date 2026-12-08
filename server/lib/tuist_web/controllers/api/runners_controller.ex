@@ -170,6 +170,13 @@ defmodule TuistWeb.API.RunnersController do
         description:
           "The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26."
       },
+      account_image_id: %Schema{
+        type: :string,
+        format: :uuid,
+        nullable: true,
+        description:
+          "The account image a Linux profile's jobs run instead of its OS release's Tuist runner image. Each job then starts on a fresh runner that pulls the image."
+      },
       protected: %Schema{type: :boolean},
       runs_on_label: %Schema{
         type: :string,
@@ -302,6 +309,7 @@ defmodule TuistWeb.API.RunnersController do
     :memory_gb,
     :xcode_version,
     :os_version,
+    :account_image_id,
     :cache_writer_all_branches,
     :cache_writer_default_branch,
     :cache_writer_branches
@@ -318,6 +326,13 @@ defmodule TuistWeb.API.RunnersController do
       type: :string,
       description:
         "An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default."
+    },
+    account_image_id: %Schema{
+      type: :string,
+      format: :uuid,
+      nullable: true,
+      description:
+        "A converted account image to run this Linux profile's jobs on instead of its OS release, or null to go back to the OS release. Runners pull the image for every job, so these jobs start cold."
     },
     cache_writer_all_branches: %Schema{
       type: :boolean,
@@ -908,7 +923,7 @@ defmodule TuistWeb.API.RunnersController do
   operation(:update_profile,
     summary: "Update a runner profile.",
     description:
-      "Changes the profile's machine shape, Xcode version, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows.",
+      "Changes the profile's machine shape, Xcode version, account image, or which jobs save its custom cache volume changes. Omitted fields keep their value; the name and platform can't change. Narrowing the cache saving policy discards pending saves it no longer allows.",
     operation_id: "updateRunnerProfile",
     parameters: @account_parameters ++ @profile_name_parameters,
     request_body: {"Profile changes", "application/json", %Schema{type: :object, properties: @profile_change_properties}},
@@ -1064,6 +1079,7 @@ defmodule TuistWeb.API.RunnersController do
       :memory_gb,
       :xcode_version,
       :os_version,
+      :account_image_id,
       :protected,
       :cache_writer_all_branches,
       :cache_writer_default_branch,

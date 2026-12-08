@@ -1,0 +1,205 @@
+defmodule TuistWeb.Internal.SandboxSSHController do
+  @moduledoc """
+  The `ssh tuist.run` gateway's control calls (`infra/sandbox-ssh`). Every
+  call names the public key the SSH client authenticated with, and
+  `Tuist.Sandboxes.SSH` looks it up again, so the gateway holds no
+  credential of its own beyond its ServiceAccount.
+  """
+  use TuistWeb, :controller
+
+  alias Tuist.Accounts.SSHKeyRequest
+  alias Tuist.Accounts.UserSSHKey
+  alias Tuist.Environment
+  alias Tuist.Kubernetes.Client
+  alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.SSH
+  alias TuistWeb.RateLimit
+
+  plug :rate_limit
+  plug :authenticate_gateway
+
+  # A key no profile holds yet: the terminal shows a link where a member adds
+  # it, then waits on `link_status`.
+  def create(conn, %{"operation" => "link_start", "public_key" => public_key} = params) do
+    client_ip = client_ip(params["client_ip"])
+
+    with :ok <- rate_limit_links(client_ip),
+         {:ok, code, request} <- SSHKeyRequest.start(public_key, client_ip) do
+      json(conn, link(code, request))
+    else
+      {:error, :rate_limited} -> refuse(conn, :too_many_requests, "rate_limited", "Too many new keys from this address.")
+      {:error, :already_registered} -> json(conn, %{status: "added"})
+      {:error, _} -> send_resp(conn, :bad_request, "")
+    end
+  end
+
+  def create(conn, %{"operation" => "link_status", "public_key" => public_key, "code" => code}) do
+    json(conn, %{status: to_string(SSHKeyRequest.status(code, public_key))})
+  end
+
+  def create(conn, %{"operation" => operation, "public_key" => public_key} = params) do
+    case SSH.authenticate(public_key) do
+      {:ok, key} -> run(conn, operation, key, params)
+      {:error, :unauthorized} -> send_resp(conn, :unauthorized, "")
+    end
+  end
+
+  def create(conn, _params), do: send_resp(conn, :bad_request, "")
+
+  defp run(conn, "authenticate", key, _params) do
+    json(conn, %{handle: key.user.account.name, accounts: key |> SSH.accounts() |> Enum.map(& &1.name)})
+  end
+
+  defp run(conn, "list", key, _params) do
+    json(conn, %{sandboxes: key |> SSH.list() |> Enum.map(&SSH.serialize/1)})
+  end
+
+  defp run(conn, "resolve", key, params) do
+    case SSH.resolve(key, params["target"]) do
+      :lobby ->
+        json(conn, %{result: "lobby"})
+
+      {:ok, sandbox} ->
+        json(conn, %{result: "sandbox", sandbox: SSH.serialize(sandbox)})
+
+      {:none, account} ->
+        json(conn, %{result: "none", account: account.name})
+
+      {:error, :ambiguous} ->
+        refuse(conn, :conflict, "ambiguous", "Several sandboxes start with that; type more of the id.")
+
+      {:error, _} ->
+        refuse(conn, :not_found, "not_found", "No sandbox or account you can reach matches that.")
+    end
+  end
+
+  defp run(conn, "create", key, params) do
+    case SSH.create(key, params["account"], params["platform"]) do
+      {:ok, sandbox} -> json(conn, %{sandbox: SSH.serialize(sandbox)})
+      {:error, reason} -> sandbox_error(conn, reason)
+    end
+  end
+
+  defp run(conn, "connect", key, %{"id" => id} = params) when is_binary(id) do
+    case SSH.connect(key, id, params["session_public_key"]) do
+      {:ok, relay} -> json(conn, %{relay | sandbox: SSH.serialize(relay.sandbox)})
+      {:error, reason} -> sandbox_error(conn, reason)
+    end
+  end
+
+  defp run(conn, "keepalive", key, %{"id" => id}) when is_binary(id) do
+    case SSH.keepalive(key, id) do
+      :ok -> json(conn, %{})
+      {:error, reason} -> sandbox_error(conn, reason)
+    end
+  end
+
+  defp run(conn, "keys", key, _params) do
+    keys =
+      Enum.map(UserSSHKey.list(key.user), fn ssh_key ->
+        %{
+          name: ssh_key.name,
+          fingerprint: ssh_key.fingerprint,
+          type: ssh_key.public_key |> String.split(" ") |> hd(),
+          added_at: ssh_key.inserted_at,
+          last_used_at: ssh_key.last_used_at,
+          current: ssh_key.id == key.id
+        }
+      end)
+
+    json(conn, %{keys: keys})
+  end
+
+  # Added at once with the signed-in key's sign-in (`UserSSHKey.add_from_key/3`);
+  # the member gets the usual "SSH key added" email.
+  defp run(conn, "add_key", key, %{"new_public_key" => new_public_key}) when is_binary(new_public_key) do
+    case UserSSHKey.add_from_key(key, new_public_key) do
+      {:ok, added} ->
+        json(conn, %{name: added.name, fingerprint: added.fingerprint})
+
+      {:error, :too_many_keys} ->
+        refuse(conn, :conflict, "too_many_keys", "You can add up to #{UserSSHKey.max_keys()} SSH keys.")
+
+      {:error, %Ecto.Changeset{errors: [public_key: {_, [{:constraint, :unique} | _]}]}} ->
+        refuse(conn, :conflict, "already_registered", "That key is already on a Tuist profile.")
+
+      {:error, %Ecto.Changeset{}} ->
+        refuse(conn, :bad_request, "invalid_public_key", "That is not a supported OpenSSH public key.")
+    end
+  end
+
+  defp run(conn, "remove_key", key, %{"key" => selector}) when is_binary(selector) do
+    case UserSSHKey.remove(key.user, selector) do
+      {:ok, removed} -> json(conn, %{name: removed.name, fingerprint: removed.fingerprint})
+      {:error, :ambiguous} -> refuse(conn, :conflict, "ambiguous", "Several keys have that name; use the fingerprint.")
+      {:error, :not_found} -> refuse(conn, :not_found, "not_found", "None of your keys has that name or fingerprint.")
+    end
+  end
+
+  defp run(conn, _operation, _key, _params), do: send_resp(conn, :bad_request, "")
+
+  defp link(code, request) do
+    %{
+      status: "pending",
+      code: SSHKeyRequest.format(code),
+      url: url(~p"/auth/ssh/#{code}"),
+      fingerprint: request.fingerprint,
+      expires_at: request.expires_at
+    }
+  end
+
+  defp client_ip(ip) when is_binary(ip) do
+    case :inet.parse_address(String.to_charlist(ip)) do
+      {:ok, address} -> address |> :inet.ntoa() |> to_string()
+      _ -> nil
+    end
+  end
+
+  defp client_ip(_ip), do: nil
+
+  defp rate_limit_links(client_ip) do
+    case RateLimit.hit("sandbox_ssh_link:ip:#{client_ip || "unknown"}", limit: 20, window: to_timeout(minute: 10)) do
+      {:allow, _} -> :ok
+      {:deny, _} -> {:error, :rate_limited}
+    end
+  end
+
+  defp sandbox_error(conn, :not_found), do: refuse(conn, :not_found, "not_found", "Sandbox not found.")
+
+  defp sandbox_error(conn, :pty_unsupported),
+    do: refuse(conn, :conflict, "pty_unsupported", "This sandbox's node does not support SSH yet.")
+
+  defp sandbox_error(conn, reason) when reason == :invalid_session_key,
+    do: refuse(conn, :bad_request, "invalid_session_key", "The gateway sent no usable session key.")
+
+  defp sandbox_error(conn, :session_key_refused),
+    do: refuse(conn, :conflict, "session_key_refused", "The sandbox would not accept this session's sign-in key.")
+
+  defp sandbox_error(conn, reason) do
+    %{status: status, code: code, message: message} = Query.error(reason)
+    refuse(conn, status, code, message)
+  end
+
+  defp refuse(conn, status, code, message), do: conn |> put_status(status) |> json(%{code: code, message: message})
+
+  defp rate_limit(conn, _opts) do
+    peer = conn.remote_ip |> :inet.ntoa() |> to_string()
+
+    case RateLimit.hit("sandbox_ssh:ip:#{peer}", limit: 6000, window: to_timeout(minute: 1)) do
+      {:allow, _} -> conn
+      {:deny, _} -> conn |> send_resp(:too_many_requests, "") |> halt()
+    end
+  end
+
+  defp authenticate_gateway(conn, _opts) do
+    conn = put_resp_header(conn, "cache-control", "no-store")
+
+    with expected when is_binary(expected) and expected != "" <- Environment.sandbox_ssh_service_account_username(),
+         ["Bearer " <> token] <- get_req_header(conn, "authorization"),
+         {:ok, %{username: ^expected}} <- Client.create_bound_token_review(token, "tuist-sandbox-ssh", timeout: 5000) do
+      conn
+    else
+      _ -> conn |> send_resp(:unauthorized, "") |> halt()
+    end
+  end
+end

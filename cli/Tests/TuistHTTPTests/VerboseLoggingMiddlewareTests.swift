@@ -3,8 +3,10 @@ import HTTPTypes
 import OpenAPIRuntime
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistHTTP
 
+@Suite(.coverageAttribution)
 struct VerboseLoggingMiddlewareTests {
     @Test func redacts_authorization_header() {
         let headers: HTTPFields = [

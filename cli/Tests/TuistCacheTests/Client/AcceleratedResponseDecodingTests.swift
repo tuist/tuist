@@ -3,6 +3,7 @@ import HTTPTypes
 import OpenAPIRuntime
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistCache
 
 /// The regional cache serves hot reads from a path that writes its own HTTP responses
@@ -11,6 +12,7 @@ import Testing
 /// content type before it decodes the status: a mismatch is rejected as a transport
 /// error, which makes the typed case unreachable on that path even though the status is
 /// right.
+@Suite(.coverageAttribution)
 struct AcceleratedResponseDecodingTests {
     private struct StubTransport: ClientTransport {
         let response: HTTPResponse

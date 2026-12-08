@@ -117,7 +117,7 @@ defmodule TuistWeb.API.ShardsController do
              type: :string,
              format: :uuid,
              description:
-               "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests."
+               "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests. A run that can't be read, or whose selection can't, answers 503 with `Retry-After` rather than a plan without it."
            }
          },
          required: [:reference]
@@ -128,7 +128,10 @@ defmodule TuistWeb.API.ShardsController do
       forbidden: {"The authenticated subject is not authorized", "application/json", Error},
       too_many_requests: Responses.authorization_throttled(),
       not_found: {"The project doesn't exist", "application/json", Error},
-      bad_request: {"Invalid parameters", "application/json", Error}
+      bad_request: {"Invalid parameters", "application/json", Error},
+      service_unavailable:
+        {"The impact run `test_impact_run_id` names can't be read yet; retry after `Retry-After` seconds",
+         "application/json", Error}
     }
   )
 
@@ -151,14 +154,24 @@ defmodule TuistWeb.API.ShardsController do
       test_impact_run_id: Map.get(body_params, :test_impact_run_id)
     }
 
-    result =
-      Shards.create_shard_plan(selected_project, params,
-        runner_grant: runner_grant(conn),
-        public_storage:
-          selected_project.build_system != :xcode or
-            version_at_least?(Headers.get_cli_version(conn), @public_shard_storage_minimum_cli_version)
-      )
+    case Shards.create_shard_plan(selected_project, params,
+           runner_grant: runner_grant(conn),
+           public_storage:
+             selected_project.build_system != :xcode or
+               version_at_least?(Headers.get_cli_version(conn), @public_shard_storage_minimum_cli_version)
+         ) do
+      {:error, :selection_unavailable} ->
+        conn
+        |> put_status(:service_unavailable)
+        |> put_resp_header("retry-after", "2")
+        |> json(%{message: "The test impact run #{params.test_impact_run_id} can't be read yet; retry this request"})
 
+      result ->
+        respond_with_plan(conn, selected_project, result)
+    end
+  end
+
+  defp respond_with_plan(conn, selected_project, result) do
     response = %{
       id: result.plan.id,
       reference: result.plan.reference,

@@ -59,6 +59,20 @@ enum SandboxOutput {
         ].joined(separator: "\n")
     }
 
+    static func settings(_ settings: ServerSandboxSettings) -> String {
+        let limit = settings.running_sandboxes_per_member.map(String.init) ?? "not set"
+        var lines = [
+            "Sandbox settings".bold(),
+            "Limit running sandboxes per member: \(settings.member_limit_enabled ? "on" : "off")",
+            "Running sandboxes per member: \(limit)",
+        ]
+        // Servers that predate the setting don't send it.
+        if let creatorOnly = settings.creator_only_access {
+            lines.append("Limit sandbox access to their creator: \(creatorOnly ? "on" : "off")")
+        }
+        return lines.joined(separator: "\n")
+    }
+
     static func buildRow(_ build: PrebuildsPage.prebuildsPayloadPayload) -> [String] {
         [
             build.id, build.repository ?? "-", platform(build.platform), build.state.capitalized,

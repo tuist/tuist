@@ -135,6 +135,13 @@ cancellable and leaves the reserve intact. See
     there (`runner_site` accounts, or the pool's own dispatch label), and
     a rack pool spans every site whose runners are on, so its queue is
     served by whichever site has room.
+  - Account image builders (`controllers/image_builds.go`, enabled by
+    `TUIST_IMAGE_BUILDS_NAMESPACE`) are Kata Pods the server pins to a
+    Linux fleet. Bound ones leave the fleet budget like a sandbox daemon's
+    carve-out; one refused for capacity for `preemptionWait` also leaves it
+    and joins the planner as a starved pool (`account-image-builds`) with
+    no seats to give. Builders never preempt anything themselves, so a
+    customer job is never evicted: only idle warm runners yield.
   - Demand is counted in the allocator's per-Pod cost, minus seats
     already on their way back, so consecutive ticks do not over-preempt
     while a Tart VM tears down. A pool returns the seats it holds above
@@ -170,6 +177,14 @@ cancellable and leaves the reserve intact. See
     (runners dashboard, "Idle runners preempted for a starved sibling
     pool"). A mark older than `preemptionSettle` is ignored.
 
+  A runner image candidate pool (`tuist.dev/runner-image-candidate=true`, the
+  chart's `…-candidate` pools) scales like any pool, but it never counts as
+  starved for preemption and takes no host reservation, so it never evicts or
+  holds seats its line's runners need. Its jobs also run on the line's own
+  warm runners (the server's `Catalog.claimable_fleet_names/1`), so a cold
+  candidate never makes a job wait. On 2026-12-03 its preemption and
+  reservations cut its line from about 20 warm runners to 1.
+
   Bytes are fleet-wide, like the allocator's budget, so on its own the
   plan can free two small seats on different hosts for a guest that needs
   one whole host. On macOS, when every starved pool's shape seats at most
@@ -182,8 +197,7 @@ cancellable and leaves the reserve intact. See
   surplus the fast reservation needs. When no host qualifies, the node
   reservation (below) waits out the jobs instead.
 
-  The capacity unit is allocatable memory bytes on both platforms; only
-  what the per-Pod cost includes differs:
+  The allocator uses memory bytes on both platforms and CPU millicores on Linux:
 
   - Linux: budget = sum of allocatable memory across nodes labeled
     `node.cluster.x-k8s.io/pool=<FleetSelector>` (scaled by
@@ -195,8 +209,7 @@ cancellable and leaves the reserve intact. See
     cannot be read, the autoscaler leaves replicas unchanged rather
     than scaling with an incomplete cost. Pool-list and sibling-signal
     failures still use the independent per-pool target so a transient
-    read failure cannot freeze scale-up for queued work. Memory is the
-    only dimension — Kata pins it per microVM and CPU is oversubscribed.
+    read failure cannot freeze scale-up for queued work. Apply the same priority tiers to allocatable CPU less daemon CPU, including RuntimeClass CPU overhead in each Pod's cost, then bound the memory targets by those CPU grants. Independent shape caps do not account for different shapes sharing the same CPUs. Real load stays funded in both dimensions; warm stock yields when either is full. Count pending daemon shrinks at their larger allocated/applied CPU until the kubelet releases it.
 
     Queued CI and sandbox work have equal admission priority with zero additional
     warm sandbox memory. The fleet's first enabled pool publishes short-lived
@@ -236,8 +249,37 @@ cancellable and leaves the reserve intact. See
     server places new sessions and remote execution VMs there only when no
     other host can, and remote execution's warm slots go there last. Nothing
     is revoked or refused, so the host empties as its sessions end while the
-    rest of the fleet has room. The annotation comes off once the floor is
-    seated. Retired runners are
+    rest of the fleet has room. The host is also tainted
+    `tuist.dev/floor-for=<pool>:NoSchedule`, which only that pool's runners
+    tolerate, and the pool's reconciler retires other pools' idle runners
+    there (`retireIdlePodsOnFloorHosts`), so small shapes stop packing onto
+    it while its jobs finish. Queued jobs come first: while the jobs no idle
+    runner of their pool takes need more CPU than the other hosts have free
+    (idle unprotected runners count as free), hosts lose the taint, the last
+    chosen first, but keep the mark, so the floor returns to the same host. A
+    host marked for another floor is picked last, so the 16 vCPU floors do
+    not trade half-emptied hosts. The host's DaemonSets tolerate the taint.
+    Annotation and taint come off once the floor is seated. A node annotated
+    `tuist.dev/sandbox-maintenance=true` has its agent sandboxd grant
+    reclaimed, never the remote execution worker's, and is not cordoned, so
+    CI and remote execution keep it. The sandbox encryption rollout
+    (`controllers/sandbox_encryption.go`, chart
+    `sandboxes.encryptedData.rollout`, off by default) sets it on one node
+    at a time, waits for the server's strict drain check
+    (`Sandboxes.encryption_drain/1`: errored rows, snapshots and the node's
+    own report all block), labels the node, restarts only that node's
+    sandboxd and template Pods and verifies the node before it moves on. It
+    keeps its phase in `tuist.dev/sandbox-encryption-phase`; `failed` stops
+    the whole rollout and leaves the node in maintenance for a person.
+    While that node's daemon is away (restarted by the rollout, or replaced
+    by a DaemonSet rollout during the drain) it is cordoned, marked
+    `tuist.dev/sandbox-encryption-cordoned`: in maintenance the daemon holds
+    only its floor and an unbound Pod counts for nothing, so on 2026-12-04 a
+    queued 16-vCPU runner took rdtw5's last CPU and its replacement sandboxd
+    (which never preempts CI) sat Pending. DaemonSet Pods tolerate the
+    cordon; it is lifted once the daemon is Ready in the drain, or once the
+    node is done or failed, and never when someone else set it.
+    Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick
     would otherwise retire another runner for it. While a growth waits, and
@@ -390,7 +432,7 @@ cancellable and leaves the reserve intact. See
     service until it cleared. Waiting is correct there, and the
     allocator's cross-pool reclaim already arranges it.
 
-    Before the ordinary reservation graces, a five-second sustained `Insufficient` rejection may reserve a host only when fresh dispatchable demand exceeds bound idle runners and its idle victims are warm, nonstale, past their grace, and entirely surplus to their pools' current replica allocations. Confirm fit with uncached Pods across namespaces, including native sandbox VM slots; never accelerate a reservation that must wait for a running job or count a deleting runner's seat twice. Keep the slower paths below.
+    Before the ordinary reservation graces, a five-second sustained `Insufficient` rejection may reserve a host only when fresh dispatchable demand exceeds bound idle runners and its idle victims are warm, nonstale and past their grace. On macOS they must also be surplus to their pools' replica allocations. On Linux, allocated warm runners may yield when fresh victim-pool signals show that warm, unmarked, current-template runners on other hosts cover its queued jobs and withheld contender. Confirm fit with uncached Pods across namespaces, including native sandbox VM slots; never accelerate a reservation that must wait for a running job or count a deleting runner's seat twice. Keep the slower paths and the one-host reservation limit.
 
     When a qualifying Pod has sat unscheduled past `reservationGrace`
     (2m), or past `idleHostReservationGrace` (30s) when the best
@@ -400,11 +442,20 @@ cancellable and leaves the reserve intact. See
     flight and non-runner Pods once its idle runners are retired. Pods
     outside the runners namespace are not counted except sandbox daemons,
     whose allocation is read separately and cannot be drained by retiring
-    runners. The RunnerPool reconciler
+    runners. Choosing and releasing the host counts each daemon at its chart
+    floor (`MEMORY_FLOOR_GIB`, `CPU_FLOOR_MILLI`; `nodeAfterSandboxReclaim`),
+    because a reserved host's grant has the server pause its idle sandboxes
+    and shrink the daemons; ties go to the host whose sandboxes hold the least
+    above it. "Clears at once" still counts them as they are, so a warm spare
+    never takes such a host and a queued job waits the full grace. Counted as
+    they are, no host qualified while every host ran a sandbox (2026-12-03:
+    the 16vcpu-64gb pool took no reservation for nearly two hours). The RunnerPool reconciler
     then taints one eligible host
     `tuist.dev/reserved-for=<pool>:NoSchedule`, preferring a host that
     clears at once, then the fewest running jobs and, among those, one
-    already holding the pool's golden image. Every runner Pod
+    already holding the pool's golden image, then one the signals'
+    `preferred_nodes` name as holding the queued jobs' cache volumes, so
+    the job behind the reservation attaches them warm. Every runner Pod
     tolerates that key at its OWN pool's value, so the host stops
     admitting everyone else while its seats accumulate. Running jobs are
     waited out, never evicted; only idle runner Pods of other pools are
@@ -440,7 +491,17 @@ cancellable and leaves the reserve intact. See
     same-size sibling's warm runner also took a whole host, so retiring it
     only moves the cold start (2026-11-25: a 16 vCPU spare held b05 for
     13.5 minutes and the next job waited 472 s; the two rack 16 vCPU pools
-    retired each other's warm runner all day). Unknown demand (no signals
+    retired each other's warm runner all day). On macOS it also retires only
+    runners beyond their own pool's allocation (alive Pods over
+    `spec.replicas`), the rule the fast path already applies: one within it
+    is recreated at once and takes the next seat a finished job frees, so
+    the swap only boots both pools (2026-12-06: on a rack allocated 44 of 44
+    slots, the 16 vCPU pool took 43 reservations for 42 jobs in an hour,
+    each retiring two allocated 8 vCPU runners). That holds only while the
+    spare's own pool has an idle bound runner: with none, no host on a fully
+    allocated rack holds only surplus, the spare never lands and every job
+    starts cold (2026-12-07: about two 16 vCPU spares unplaced for up to 38
+    minutes, queue p90 29 s). Unknown demand (no signals
     client, or a failed fetch) counts as queued.
 
     A timed-out release rests the host for `reservationCooldown` (15m)
@@ -1267,7 +1328,17 @@ image, an `agent` init container copies `/opt/tuist-agent` into the
 `/opt/tuist` (`TUIST_AGENT_ROOT`), and `dind-externals` copies the
 externals from the agent image instead. Only `runner` runs the job
 image. Changing `agentImage` replaces the pool's idle Pods
-(`isStaleAgentImage`):
+(`isStaleAgentImage`).
+
+An image pool (`spec.imagePool`, Helm's per-shape `-images` pools behind
+`runnersFleetLinux.accountImagePools`) runs account images and needs
+`agentImage`. It keeps no warm runners: the reconciler creates one Pod per
+queued job in the server's `images` signal (digest-pinned only), running
+that job's image, and retires idle Pods of an image no queued job needs after
+`imagePoolSurplusGrace`. `spec.image` is only a placeholder there, so its
+Pods are never stale on image (`controllers/image_pool.go`).
+
+The containers:
 
 - **`poller` init container** — the only container that mounts the
   audience-scoped projected token (`tuist-runner-token`). Runs

@@ -59,8 +59,9 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let fullHandleService: FullHandleServicing
     private let sandboxesService: SandboxesServicing
+    let simulatorsService: SimulatorsServicing
     private let prebuildsService: PrebuildsServicing
-    private let commandRunner: CommandRunning
+    let commandRunner: CommandRunning
     private let serverAuthenticationController: ServerAuthenticationControlling
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (TimeInterval) async throws -> Void
@@ -71,6 +72,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
         fullHandleService: FullHandleServicing = FullHandleService(),
         sandboxesService: SandboxesServicing = SandboxesService(),
+        simulatorsService: SimulatorsServicing = SimulatorsService(),
         prebuildsService: PrebuildsServicing = PrebuildsService(),
         commandRunner: CommandRunning = CommandRunner(),
         serverAuthenticationController: ServerAuthenticationControlling = ServerAuthenticationController(),
@@ -82,6 +84,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         self.serverEnvironmentService = serverEnvironmentService
         self.fullHandleService = fullHandleService
         self.sandboxesService = sandboxesService
+        self.simulatorsService = simulatorsService
         self.prebuildsService = prebuildsService
         self.commandRunner = commandRunner
         self.serverAuthenticationController = serverAuthenticationController
@@ -145,6 +148,47 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         try output(sandbox, options: options) { SandboxOutput.details($0) }
     }
 
+    func expose(options: SandboxOptions.Values, sandboxID: String, port: Int) async throws {
+        guard (1 ... 65535).contains(port) else { throw ValidationError("The port must be between 1 and 65535.") }
+        let (accountHandle, serverURL) = try await resolve(options)
+        let exposure = try await sandboxesService.exposeSandboxPort(
+            accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID, port: port
+        )
+        if options.json {
+            try Noora.current.json(exposure)
+        } else {
+            Noora.current.passthrough("\(exposure.url)\n")
+        }
+    }
+
+    func ports(options: SandboxOptions.Values, sandboxID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let ports = try await sandboxesService.listSandboxPorts(
+            accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID
+        )
+        if options.json {
+            try Noora.current.json(ports)
+        } else {
+            let text = ports.ports.isEmpty ? "No exposed HTTPS ports.\n" : ports.ports.map {
+                "\($0.port)\t\($0.url)\t\($0.visibility)\n"
+            }.joined()
+            Noora.current.passthrough("\(text)")
+        }
+    }
+
+    func unexpose(options: SandboxOptions.Values, sandboxID: String, port: Int) async throws {
+        guard (1 ... 65535).contains(port) else { throw ValidationError("The port must be between 1 and 65535.") }
+        let (accountHandle, serverURL) = try await resolve(options)
+        try await sandboxesService.unexposeSandboxPort(
+            accountHandle: accountHandle, serverURL: serverURL, sandboxID: sandboxID, port: port
+        )
+        if options.json {
+            try Noora.current.json(["revoked": true])
+        } else {
+            Noora.current.passthrough("HTTPS URL revoked. Existing streams close within 45 seconds.\n")
+        }
+    }
+
     func analytics(options: SandboxOptions.Values, start: Date?, end: Date?) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         let analytics = try await sandboxesService.getSandboxAnalytics(
@@ -156,11 +200,35 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         try output(analytics, options: options) { SandboxOutput.analytics($0) }
     }
 
+    func showSettings(options: SandboxOptions.Values) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let settings = try await sandboxesService.getSandboxSettings(accountHandle: accountHandle, serverURL: serverURL)
+        try output(settings, options: options) { SandboxOutput.settings($0) }
+    }
+
+    func updateSettings(
+        options: SandboxOptions.Values,
+        memberLimitEnabled: Bool?,
+        runningPerMember: Int?,
+        creatorOnlyAccess: Bool? = nil
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let settings = try await sandboxesService.updateSandboxSettings(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            memberLimitEnabled: memberLimitEnabled,
+            runningSandboxesPerMember: runningPerMember,
+            creatorOnlyAccess: creatorOnlyAccess
+        )
+        try output(settings, options: options) { SandboxOutput.settings($0) }
+    }
+
     func create(
         options: SandboxOptions.Values,
         platform: ServerSandboxPlatform?,
         template: String?,
         xcodeVersion: String? = nil,
+        osVersion: String? = nil,
         vcpus: Int?,
         memoryGB: Int?,
         workspaceGB: Int?,
@@ -177,6 +245,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                 platform: platform,
                 template: template,
                 xcodeVersion: xcodeVersion,
+                osVersion: osVersion,
                 vcpus: vcpus,
                 memoryMB: memoryGB.map { $0 * 1024 },
                 workspaceGB: workspaceGB,
@@ -618,6 +687,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         repository: String,
         platform: ServerPrebuildPlatform?,
         xcodeVersion: String?,
+        osVersion: String? = nil,
         wait: Bool = false
     ) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
@@ -626,7 +696,8 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             serverURL: serverURL,
             repository: repository,
             platform: platform,
-            xcodeVersion: xcodeVersion
+            xcodeVersion: xcodeVersion,
+            osVersion: osVersion
         )
         guard wait else {
             try output(build, options: options) { build in
@@ -733,7 +804,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
 
     /// A spinner while the server works, which can take a while when it boots, restores or waits for a node.
     /// JSON output skips it so scripts read only the response.
-    private func step<Value>(
+    func step<Value>(
         _ message: String,
         done: String,
         options: SandboxOptions.Values,
@@ -749,7 +820,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         ) { _ in try await work() }
     }
 
-    private func output<Value: Codable>(
+    func output<Value: Codable>(
         _ value: Value,
         options: SandboxOptions.Values,
         human: (Value) -> String
@@ -763,7 +834,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
 
     /// The account from `--account`, falling back to the account in the project's full handle, and the server URL
     /// from the project's configuration.
-    private func resolve(_ options: SandboxOptions.Values) async throws -> (String, URL) {
+    func resolve(_ options: SandboxOptions.Values) async throws -> (String, URL) {
         let directory = try await Environment.current.pathRelativeToWorkingDirectory(options.path)
         let config = try await configLoader.loadConfig(path: directory)
         guard let accountHandle = try options.account

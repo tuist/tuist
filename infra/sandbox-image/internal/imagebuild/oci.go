@@ -2,6 +2,7 @@ package imagebuild
 
 import (
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -62,10 +63,12 @@ type imageConfig struct {
 
 // image is a linux/amd64 image read from an OCI image layout directory.
 type image struct {
-	dir    string
-	digest string
-	config imageConfig
-	layers []descriptor
+	dir                            string
+	digest                         string
+	config                         imageConfig
+	layers                         []descriptor
+	ctx                            context.Context
+	maxExpanded, remainingExpanded int64
 }
 
 // openLayout reads the OCI image layout at dir and picks its linux/amd64
@@ -241,7 +244,35 @@ func (img *image) openLayer(i int) (*layerReader, error) {
 		gz.Multistream(true)
 		lr.Reader, lr.gz = gz, gz
 	}
+	lr.Reader = &expandedReader{Reader: lr.Reader, image: img}
 	return lr, nil
+}
+
+type expandedReader struct {
+	io.Reader
+	image *image
+}
+
+func (r *expandedReader) Read(p []byte) (int, error) {
+	if r.image.maxExpanded > 0 && r.image.remainingExpanded < 0 {
+		return 0, fmt.Errorf("image exceeds expanded-layer limit")
+	}
+	if r.image.ctx != nil {
+		if err := r.image.ctx.Err(); err != nil {
+			return 0, err
+		}
+	}
+	if r.image.maxExpanded > 0 && int64(len(p)) > r.image.remainingExpanded+1 {
+		p = p[:r.image.remainingExpanded+1]
+	}
+	n, err := r.Reader.Read(p)
+	if r.image.maxExpanded > 0 {
+		r.image.remainingExpanded -= int64(n)
+		if r.image.remainingExpanded < 0 {
+			return n, fmt.Errorf("image exceeds expanded-layer limit")
+		}
+	}
+	return n, err
 }
 
 // drain reads what is left of the compressed blob so its digest is checked.

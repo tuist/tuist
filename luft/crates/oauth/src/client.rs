@@ -86,6 +86,8 @@ impl Default for OAuthClient {
 #[cfg(feature = "network")]
 impl OAuthClient {
     pub fn new() -> Self {
+        // reqwest's TLS takes the process-wide provider; see `rustls` in the workspace manifest.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let http = Client::builder()
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())

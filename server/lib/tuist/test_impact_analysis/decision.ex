@@ -24,10 +24,12 @@ defmodule Tuist.TestImpactAnalysis.Decision do
   module's skip list names its tests rather than the module and a test the
   file adds runs.
 
-  Only the selected tests are stored (`store/3`, `test_impact_run_selected`):
+  Only the selected tests are stored, on the PostgreSQL run (`encode/1`):
   the skipped ones are the baseline runs' other tests in the requested
   modules, read back by `stored/2`.
   """
+  import Bitwise
+
   alias Tuist.IngestRepo
   alias Tuist.Projects.Project
   alias Tuist.TestImpactAnalysis.Storage
@@ -36,26 +38,26 @@ defmodule Tuist.TestImpactAnalysis.Decision do
 
   @settings [select_sequential_consistency: 1, max_threads: 4]
   @zero_uuid "00000000-0000-0000-0000-000000000000"
-  @insert_chunk_size 10_000
 
   @doc """
   The first changed file, in path order, that is one of the project's
   tracked files (`Tuist.TestImpactAnalysis.TrackedFiles`: its build
-  system's defaults plus the configured `patterns`): a change that can
-  affect any test without showing in coverage. `%{path, pattern, default}`,
-  or nil when none is.
+  system's defaults plus the configured `patterns`, within the coverage
+  `paths`): a change that can affect any test without showing in coverage.
+  `%{path, pattern, default}`, or nil when none is.
   """
-  def tracked_path(%Project{} = project, changed_files, patterns \\ []) do
-    project |> TrackedFiles.matcher(patterns) |> TrackedFiles.first_match(changed_files)
+  def tracked_path(%Project{} = project, changed_files, patterns \\ [], paths \\ []) do
+    project |> TrackedFiles.matcher(patterns, paths) |> TrackedFiles.first_match(changed_files)
   end
 
   @doc """
   Decides the tests the `baseline`'s runs (`Tuist.TestImpactAnalysis.Baseline`)
   executed in `request.requested_modules` against `changed_files`
   (`%{path, status, blob, affected_modules}`, the diff from the baseline's
-  commit, stored for the request's commit). `request` has the checked-out
-  `commit_sha`, `scheme`, `platform`, `requested_modules` and
-  `tracked_files`. Returns each test's `%{test_case_id, module_name,
+  commit within the coverage paths). `request` has the checked-out
+  `commit_sha`, the whole `diff` the evidence is matched against (the
+  request's own, never the stored copy read back), `scheme`, `platform`,
+  `requested_modules` and `tracked_files`. Returns each test's `%{test_case_id, module_name,
   suite_name, name, decision, reason, matched_path}` by test case id.
   """
   def decide(_project, %{requested_modules: []}, _baseline, _changed_files), do: %{}
@@ -99,17 +101,11 @@ defmodule Tuist.TestImpactAnalysis.Decision do
   # set of the version they confirmed: the diff's paths are what changed
   # since those runs.
   defp explained(project_id, request, baseline) do
+    {diff_sql, diff_params} = Storage.strings_param("diff", Enum.map(request.diff, & &1.path))
+
     """
     WITH #{universe_sql()},
-    diff_paths AS (
-      SELECT tupleElement(f, 1) AS path
-      FROM (
-        SELECT changed_files FROM test_impact_diffs
-        WHERE project_id = {project_id:Int64} AND commit_sha = {commit_sha:String} AND baseline_sha = {baseline_sha:String}
-        LIMIT 1
-      )
-      ARRAY JOIN changed_files AS f
-    ),
+    diff_paths AS (SELECT arrayJoin(#{diff_sql}) AS path),
     base_versions AS (
       SELECT test_case_id, argMax(fileset_id, recorded_at) AS fileset_id FROM test_evidence_confirmations
       WHERE project_id = {project_id:Int64} AND scope = {scope:UInt64} AND test_run_id IN {run_ids:Array(UUID)}
@@ -133,14 +129,14 @@ defmodule Tuist.TestImpactAnalysis.Decision do
     FROM universe AS u
     LEFT JOIN changed AS c ON c.test_case_id = u.test_case_id
     """
-    |> query!(%{
-      project_id: project_id,
-      run_ids: baseline.test_run_ids,
-      modules: request.requested_modules,
-      commit_sha: request.commit_sha,
-      baseline_sha: baseline.commit_sha,
-      scope: TestEvidence.scope(baseline.scheme, baseline.platform)
-    })
+    |> query!(
+      Map.merge(diff_params, %{
+        project_id: project_id,
+        run_ids: baseline.test_run_ids,
+        modules: request.requested_modules,
+        scope: TestEvidence.scope(baseline.scheme, baseline.platform)
+      })
+    )
     |> Enum.map(fn [id, module_name, suite_name, name, failed, changed_path, changed_test_path] ->
       %{
         test_case_id: id,
@@ -194,37 +190,119 @@ defmodule Tuist.TestImpactAnalysis.Decision do
   end
 
   @doc """
-  Stores the decision's selected tests for the impact run `run_id`, and the
-  skipped ones with a matched path (`mark_added/2`), which keep it.
+  The decision as the PostgreSQL run holds it (`RunRecord`): its selected
+  tests and the skipped ones with a matched path (`mark_added/2`), grouped
+  by reason and matched path, each group the tests' positions in the run's
+  universe (every test it decided, ordered by test case id), as
+  `%{decision, universe_count, universe_digest}`. Positions take a byte or
+  two each where test case ids would take 16, so a decision over 200k tests
+  stays tens of kilobytes; the universe's size and digest tell `stored/2`
+  whether the universe it reads again is the one decided.
   """
-  def store(project_id, run_id, decisions) do
-    inserted_at = NaiveDateTime.utc_now()
+  def encode(decisions) do
+    {:ok, encoded} =
+      decisions
+      |> Map.values()
+      |> Enum.filter(&stored?/1)
+      |> Map.new(&{&1.test_case_id, {to_string(&1.reason), &1.matched_path || ""}})
+      |> encode_stored(Map.keys(decisions))
 
-    decisions
-    |> Map.values()
-    |> Enum.filter(&(&1.decision == :selected or &1.matched_path not in [nil, ""]))
-    |> Enum.chunk_every(@insert_chunk_size)
-    |> Enum.each(fn tests ->
-      IngestRepo.query!(
-        """
-        INSERT INTO test_impact_run_selected
-          (project_id, test_impact_run_id, test_case_id, module_name, suite_name, reason, matched_path, inserted_at)
-        SELECT {project_id:Int64}, {run_id:UUID}, toUUID(t.1), t.2, t.3, t.4, t.5, {inserted_at:DateTime64(6)}
-        FROM (SELECT arrayJoin({tests:Array(Tuple(String, String, String, String, String))}) AS t)
-        """,
-        %{
-          project_id: project_id,
-          run_id: run_id,
-          inserted_at: inserted_at,
-          tests:
-            Enum.map(
-              tests,
-              &{&1.test_case_id, &1.module_name, &1.suite_name, to_string(&1.reason), &1.matched_path || ""}
-            )
-        },
-        settings: [insert_quorum: "auto", insert_quorum_timeout: 10_000]
-      )
-    end)
+    encoded
+  end
+
+  @doc """
+  `encode/1` for a decision already reduced to its stored tests,
+  `%{test_case_id => {reason, matched_path}}`, over the universe
+  `universe_ids`: `:error` when a stored test isn't in the universe.
+  """
+  def encode_stored(stored, universe_ids) do
+    ids = Enum.sort(universe_ids)
+    positions = ids |> Enum.with_index() |> Map.new()
+
+    if Enum.all?(Map.keys(stored), &Map.has_key?(positions, &1)) do
+      groups =
+        stored
+        |> Enum.group_by(fn {_id, {reason, path}} -> {to_string(reason), path || ""} end, fn {id, _} ->
+          Map.fetch!(positions, id)
+        end)
+        |> Enum.sort()
+        |> Enum.map(fn {{reason, path}, positions} -> {reason, path, varints(Enum.sort(positions))} end)
+
+      {:ok,
+       %{
+         decision: :erlang.term_to_binary(groups, compressed: 6),
+         universe_count: length(ids),
+         universe_digest: universe_digest(ids)
+       }}
+    else
+      :error
+    end
+  end
+
+  @doc """
+  The tests a decision `encode/1` stored, `%{test_case_id => {reason, matched_path}}`,
+  given its universe's test case ids: `:error` when they aren't the universe
+  it decided, the baseline runs' tests having expired since.
+  """
+  def decode(%{decision: decision, universe_count: count, universe_digest: digest}, ids) when is_binary(decision) do
+    ids = Enum.sort(ids)
+
+    if length(ids) == count and universe_digest(ids) == digest do
+      universe = List.to_tuple(ids)
+
+      selected =
+        for {reason, path, positions} <- :erlang.binary_to_term(decision, [:safe]),
+            position <- positions(positions),
+            into: %{},
+            do: {elem(universe, position), {String.to_existing_atom(reason), if(path != "", do: path)}}
+
+      {:ok, selected}
+    else
+      :error
+    end
+  end
+
+  def decode(_run, _ids), do: :error
+
+  @doc """
+  The stored decision's groups as `{reason, matched_path, positions}`, the
+  positions among the run's universe sorted by test case id, read from the
+  decision alone: for a reader that numbers the universe itself (in
+  ClickHouse) once `decode/2` confirmed it's the run's. Empty without a
+  decision.
+  """
+  def groups(%{decision: decision}) when is_binary(decision) do
+    for {reason, path, positions} <- :erlang.binary_to_term(decision, [:safe]), do: {reason, path, positions(positions)}
+  end
+
+  def groups(_run), do: []
+
+  defp stored?(test), do: test.decision == :selected or test.matched_path not in [nil, ""]
+
+  defp universe_digest(ids), do: :sha256 |> :crypto.hash(ids) |> binary_part(0, 16)
+
+  # Sorted positions as the gaps between them, each a little-endian base-128
+  # varint: consecutive positions take a byte each.
+  defp varints(positions) do
+    positions
+    |> Enum.map_reduce(-1, fn position, previous -> {varint(position - previous - 1), position} end)
+    |> elem(0)
+    |> IO.iodata_to_binary()
+  end
+
+  defp varint(value) when value < 128, do: <<value>>
+  defp varint(value), do: [<<1::1, value &&& 127::7>>, varint(value >>> 7)]
+
+  defp positions(binary), do: positions(binary, -1, 0, 0, [])
+
+  defp positions(<<>>, _previous, _value, _shift, positions), do: Enum.reverse(positions)
+
+  defp positions(<<1::1, bits::7, rest::binary>>, previous, value, shift, positions),
+    do: positions(rest, previous, value ||| bits <<< shift, shift + 7, positions)
+
+  defp positions(<<0::1, bits::7, rest::binary>>, previous, value, shift, positions) do
+    position = previous + 1 + (value ||| bits <<< shift)
+    positions(rest, position, 0, 0, [position | positions])
   end
 
   @doc """
@@ -252,21 +330,9 @@ defmodule Tuist.TestImpactAnalysis.Decision do
       modules: run.requested_modules
     }
 
-    selected =
-      """
-      SELECT toString(test_case_id), reason, matched_path FROM test_impact_run_selected FINAL
-      WHERE project_id = {project_id:Int64} AND test_impact_run_id = {run_id:UUID}
-      """
-      |> query!(params)
-      |> Map.new(fn [id, reason, path] -> {id, {String.to_existing_atom(reason), if(path != "", do: path)}} end)
-
-    # A decision written only in part, its storing having failed midway,
-    # counts as none.
-    if Enum.count(selected, fn {_id, {reason, _path}} -> reason != :unaffected end) == run.selected_count do
+    with {selected, universe} <- selected(run, params) do
       tests =
-        "WITH #{universe_sql()} SELECT toString(test_case_id), m, s, n FROM universe"
-        |> query!(params)
-        |> Enum.map(fn [id, module_name, suite_name, name] ->
+        Enum.map(universe, fn [id, module_name, suite_name, name] ->
           {decision, {reason, path}} =
             case Map.get(selected, id) do
               nil -> {:skipped, {:unaffected, nil}}
@@ -288,6 +354,55 @@ defmodule Tuist.TestImpactAnalysis.Decision do
       %{tests: tests}
     end
   end
+
+  # The run's stored tests and its universe, or nil when the universe is no
+  # longer the one decided (`decode/2`).
+  defp selected(run, params) do
+    universe = universe!(params)
+
+    case decode(run, Enum.map(universe, &hd/1)) do
+      {:ok, selected} -> {selected, universe}
+      :error -> nil
+    end
+  end
+
+  defp universe!(params),
+    do: query!("WITH #{universe_sql()} SELECT toString(test_case_id), m, s, n FROM universe", params)
+
+  @doc """
+  The test case ids of the universe a decision over the runs `run_ids` and
+  `modules` numbered (`encode/1`): what `decode/2` checks a stored decision
+  against.
+  """
+  def universe_ids(_project_id, [], _modules), do: []
+  def universe_ids(_project_id, _run_ids, []), do: []
+
+  def universe_ids(project_id, run_ids, modules) do
+    "WITH #{universe_sql()} SELECT toString(test_case_id) FROM universe"
+    |> query!(%{project_id: project_id, run_ids: run_ids, modules: modules})
+    |> Enum.map(&hd/1)
+  end
+
+  @doc """
+  The groups the run `run` (with its `decision`, `baseline_run_ids` and
+  `requested_modules`) stored (`groups/1`), or `:error` when it stored no
+  decision or its universe changed since. ClickHouse checks the universe by
+  its size and digest, so its ids never leave it.
+  """
+  def stored_groups(%{decision: decision, universe_count: count, universe_digest: digest} = run)
+      when is_binary(decision) and run.baseline_run_ids != [] and run.requested_modules != [] do
+    # Hex: the driver doesn't return raw bytes intact.
+    hex = Base.encode16(digest || "")
+
+    "WITH #{universe_sql()} SELECT count(), hex(substring(SHA256(arrayStringConcat(arraySort(groupArray(toString(test_case_id))))), 1, 16)) FROM universe"
+    |> query!(%{project_id: run.project_id, run_ids: run.baseline_run_ids, modules: run.requested_modules})
+    |> case do
+      [[^count, ^hex]] -> groups(run)
+      _ -> :error
+    end
+  end
+
+  def stored_groups(_run), do: :error
 
   @doc "How many tests the `baseline`'s runs executed in each of `modules`, as `%{module => count}`, 0 for one they didn't."
   def module_counts(_project_id, _baseline, []), do: %{}

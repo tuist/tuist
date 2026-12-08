@@ -932,8 +932,8 @@ STORE_A=3a898800-6402-11f1-ab1d-b1bd5a0f6400
 
 ### Before the move
 
-1. **Merge the first pull request and paste the ACL** (remote). Paste
-   `infra/tailscale/acls.json` into the admin console's Access controls.
+1. **Merge the first pull request and apply the ACL** (remote). Approve the
+   Tailnet policy apply for its change to `infra/tailscale/acls.json`.
 
 2. **Copy the rack's 1Password items** (remote) from `tuist-k8s-staging` to
    `tuist-k8s-production`, byte for byte, with 1Password's own copy to another
@@ -1359,13 +1359,15 @@ first.
 2. In production's `rackFleet.hosts`, set the host's `lendTo` to the borrowing
    env and deploy.
 3. Watch it: `kubectl get rh` in production shows the lease's state (Offered,
-   Draining while production's jobs on the host finish, then Lent), and
+   Draining while production's jobs on the host finish and its server
+   archives the host's macOS sandboxes, then Lent), and
    `kubectl $S get rhl` in the borrowing env shows the borrower's (Accepted,
    then Active once its runtime is on the host, with the Node it registers as
    `<rackFleet.name>-<host>`).
 
 **Return it**: drop `lendTo` in production and deploy. The borrower drains its
-Node, so its running jobs finish, and releases the host; production then takes
+Node, so its running jobs finish, waits for its server to archive the host's
+macOS sandboxes, and releases the host; production then takes
 the runtime back and bootstraps its own (Returning, then Reclaimed). It also
 deletes the tailnet devices the host ran as; if its tailnet API cannot, a
 `TailnetCleanupFailed` event names them for the Tailscale admin console.
@@ -1413,7 +1415,7 @@ Until its item exists and its env runs the change, a host stays exactly as it
 is: production pushes nothing to it, and its old Node keeps running jobs. The
 borrower drains that Node (`tuist-tuist-rack-fleet-<host>`) only once it has
 reached the host with its own key, which needs the staging and canary grants in
-`infra/tailscale/acls.json` pasted, then takes the host over and deletes it.
+`infra/tailscale/acls.json` applied, then takes the host over and deletes it.
 Each env's rack jobs wait out that drain and the push, a few minutes.
 
 Afterwards, in a later change: drop canary's `joiningNodes`, staging's leftover

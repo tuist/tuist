@@ -255,6 +255,20 @@
         flex-shrink: 0;
       }
 
+      & > [data-part="action-hint"] {
+        color: var(--noora-surface-label-secondary);
+        font: var(--noora-font-weight-regular) var(--noora-font-body-small);
+
+        & a {
+          color: var(--noora-button-primary-background);
+          text-decoration: none;
+
+          &:hover {
+            text-decoration: underline;
+          }
+        }
+      }
+
       & > [data-part="action-fields"] {
         display: flex;
         flex: 1;

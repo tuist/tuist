@@ -402,12 +402,17 @@ defmodule TuistWeb.OnceRunLive do
               <.filter_dropdown
                 id="once-actions-filter-dropdown"
                 label={dgettext("dashboard_projects", "Filter")}
+                all_used_label={dgettext("dashboard_projects", "All filters in use")}
                 available_filters={@available_filters}
                 active_filters={@active_filters}
               />
             </div>
             <div :if={Enum.any?(@active_filters)} data-part="active-filters">
               <.active_filter :for={filter <- @active_filters} filter={filter} />
+              <.clear_filters
+                active_filters={@active_filters}
+                label={dgettext("dashboard_projects", "Clear filters")}
+              />
             </div>
             <div :if={Enum.any?(@actions)} data-part="once-actions-table">
               <.table id="once-actions-table" rows={@actions} row_key={& &1.id}>
@@ -1219,6 +1224,7 @@ defmodule TuistWeb.OnceRunLive do
         id: "result",
         field: :result,
         display_name: dgettext("dashboard_projects", "Status"),
+        searchable: false,
         type: :option,
         options: results,
         options_display_names: Map.new(results, &{&1, action_status_label(&1)}),
@@ -1228,6 +1234,7 @@ defmodule TuistWeb.OnceRunLive do
         id: "cache",
         field: :cache,
         display_name: dgettext("dashboard_projects", "Cache"),
+        searchable: false,
         type: :option,
         options: ["hit", "miss"],
         options_display_names: %{

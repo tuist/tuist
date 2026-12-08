@@ -497,6 +497,13 @@ pub(crate) fn secure_endpoint(
     roots: rustls::RootCertStore,
     additional_blocked: Vec<String>,
 ) -> Result<Endpoint, String> {
+    // tonic builds its rustls config from the process-wide default provider,
+    // which is the only way to choose its key-exchange groups. The first
+    // endpoint installs it; nothing else in the proxy installs one.
+    let _ = crate::certificate_trust::crypto_provider(
+        crate::certificate_trust::classical_key_exchange(),
+    )
+    .install_default();
     endpoint
         .tls_config_with_verifier(
             ClientTlsConfig::new(),

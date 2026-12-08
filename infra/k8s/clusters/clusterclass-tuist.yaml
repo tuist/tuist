@@ -511,6 +511,48 @@ spec:
         openAPIV3Schema:
           type: boolean
           default: true
+    # Encryption at rest for Secrets in the workload cluster's etcd, with
+    # secretbox (XSalsa20-Poly1305, 256-bit key). The key comes from the
+    # Secret `<cluster>-etcd-encryption` (key `key`) in org-tuist on the mgmt
+    # cluster, which a person creates before the first step. Every step rolls
+    # that cluster's control plane. Runbook: "Encryption at rest" in
+    # infra/k8s/clusters/README.md.
+    #
+    #   off              no EncryptionConfiguration (what every cluster ran
+    #                    before this variable existed)
+    #   identity-first   reads secretbox and plaintext, writes plaintext
+    #   secretbox-first  reads both, writes secretbox
+    #
+    # identity stays listed in both steps, so going back to identity-first is
+    # always one roll and reads everything already encrypted. A member that
+    # lists no secretbox cannot read what a secretbox-first member wrote, so
+    # off and secretbox-first must never meet in one control plane: the rule
+    # below refuses a change between them. It only sees a change from a value
+    # the Cluster already had, which is why every Cluster CR declares this
+    # variable, starting at off, and none removes it. No default, so a Cluster
+    # that does not declare it renders exactly what it did before.
+    - name: etcdEncryptionAtRest
+      required: false
+      schema:
+        openAPIV3Schema:
+          type: string
+          enum: ["off", identity-first, secretbox-first]
+          x-kubernetes-validations:
+            - rule: "self == oldSelf || self == 'identity-first' || oldSelf == 'identity-first'"
+              message: "etcdEncryptionAtRest moves through identity-first: off -> identity-first -> secretbox-first and back, one completed control-plane roll per step"
+    # Key and certificate algorithm for everything kubeadm and Cluster API
+    # issue from now on: API server, etcd and front-proxy leaf certificates,
+    # kubeconfig client certificates, and the CAs and ServiceAccount key of a
+    # Cluster created with it set. Existing CAs and ServiceAccount keys are
+    # not rotated. Unset is Cluster API's RSA-2048. Setting it rolls the
+    # control plane. None of these choices is post-quantum; ECDSA keeps
+    # rotation cheap until kubeadm supports ML-DSA.
+    - name: pkiEncryptionAlgorithm
+      required: false
+      schema:
+        openAPIV3Schema:
+          type: string
+          enum: [ECDSA-P256, ECDSA-P384, RSA-3072, RSA-4096]
     # Rollout switch for a kubeadm control-plane join failure observed with
     # ControlPlaneKubeletLocalMode on the Hetzner nodes. Keep this opt-in so
     # each environment can validate the compatibility fallback separately.
@@ -768,12 +810,12 @@ spec:
             - op: replace
               path: "/spec/template/spec/kubeadmConfigSpec/clusterConfiguration/apiServer/extraArgs"
               valueFrom:
-                template: '[{"name": "kubelet-preferred-address-types", "value": {{ .kubeletPreferredAddressTypes | quote }} }{{ if .aggregateApiServerMetrics }}, {"name": "allow-metric-labels-manifest", "value": "/etc/kubernetes/metric-labels.yaml"}{{ end }}{{ if .apiServerAuditLog }}, {"name": "audit-policy-file", "value": "/etc/kubernetes/audit-policy.yaml"}, {"name": "audit-log-path", "value": "/var/log/kubernetes/audit/audit.log"}, {"name": "audit-log-format", "value": "json"}, {"name": "audit-log-maxage", "value": "30"}, {"name": "audit-log-maxbackup", "value": "10"}, {"name": "audit-log-maxsize", "value": "100"}{{ end }}{{ if .githubActionsOIDCAudience }}, {"name": "authentication-config", "value": "/etc/kubernetes/authentication-config.yaml"}{{ end }}]'
+                template: '[{"name": "kubelet-preferred-address-types", "value": {{ .kubeletPreferredAddressTypes | quote }} }{{ if .aggregateApiServerMetrics }}, {"name": "allow-metric-labels-manifest", "value": "/etc/kubernetes/metric-labels.yaml"}{{ end }}{{ if .apiServerAuditLog }}, {"name": "audit-policy-file", "value": "/etc/kubernetes/audit-policy.yaml"}, {"name": "audit-log-path", "value": "/var/log/kubernetes/audit/audit.log"}, {"name": "audit-log-format", "value": "json"}, {"name": "audit-log-maxage", "value": "30"}, {"name": "audit-log-maxbackup", "value": "10"}, {"name": "audit-log-maxsize", "value": "100"}{{ end }}{{ if .githubActionsOIDCAudience }}, {"name": "authentication-config", "value": "/etc/kubernetes/authentication-config.yaml"}{{ end }}{{ if and .etcdEncryptionAtRest (ne .etcdEncryptionAtRest "off") }}, {"name": "encryption-provider-config", "value": "/etc/kubernetes/encryption/config.yaml"}{{ end }}]'
     # Builds the apiserver extraVolumes array for every opt-in feature that
     # needs one. A single patch, because each feature adding the whole array
     # at the same path would replace the other's.
     - name: ApiServerExtraVolumes
-      enabledIf: "{{ if or .aggregateApiServerMetrics .apiServerAuditLog .githubActionsOIDCAudience }}true{{end}}"
+      enabledIf: '{{ if or .aggregateApiServerMetrics .apiServerAuditLog .githubActionsOIDCAudience (and .etcdEncryptionAtRest (ne .etcdEncryptionAtRest "off")) }}true{{end}}'
       definitions:
         - selector:
             apiVersion: controlplane.cluster.x-k8s.io/v1beta2
@@ -810,6 +852,13 @@ spec:
                     mountPath: /etc/kubernetes/authentication-config.yaml
                     readOnly: true
                     pathType: File
+                  {{- end }}
+                  {{- if and .etcdEncryptionAtRest (ne .etcdEncryptionAtRest "off") }}
+                  - name: etcd-encryption
+                    hostPath: /etc/kubernetes/encryption
+                    mountPath: /etc/kubernetes/encryption
+                    readOnly: true
+                    pathType: Directory
                   {{- end }}
     - name: ApiServerMetricLabelAggregation
       enabledIf: "{{ if .aggregateApiServerMetrics }}true{{end}}"
@@ -978,6 +1027,112 @@ spec:
                               valueExpression: "has(claims.ref) ? claims.ref : ''"
                             - key: tuist.dev/github-workflow-ref
                               valueExpression: "has(claims.workflow_ref) ? claims.workflow_ref : ''"
+    # Encryption at rest for Secrets; see the etcdEncryptionAtRest variable
+    # and "Encryption at rest" in README.md. The flag is added by
+    # KubeadmControlPlaneKubeletAddressTypes and the directory's volume by
+    # ApiServerExtraVolumes, which own those arrays.
+    #
+    # An EncryptionConfiguration carries its key inline, so the key and the
+    # provider order arrive separately: the key from the cluster's
+    # `<cluster>-etcd-encryption` Secret on the mgmt cluster (a missing Secret
+    # stops Cluster API from bootstrapping the new Machine, so the roll waits
+    # with the old members serving), the order from this patch, and a command
+    # before kubeadm joins the two. The API server refuses to start without
+    # the rendered file, so a member never runs unencrypted by accident.
+    - name: EtcdEncryptionAtRest
+      enabledIf: '{{ if and .etcdEncryptionAtRest (ne .etcdEncryptionAtRest "off") }}true{{end}}'
+      definitions:
+        - selector:
+            apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+            kind: KubeadmControlPlaneTemplate
+            matchResources:
+              controlPlane: true
+          jsonPatches:
+            - op: add
+              path: "/spec/template/spec/kubeadmConfigSpec/files/-"
+              valueFrom:
+                template: |
+                  owner: root:root
+                  path: /etc/kubernetes/encryption/key
+                  permissions: "0600"
+                  contentFrom:
+                    secret:
+                      name: {{ .builtin.cluster.name }}-etcd-encryption
+                      key: key
+            - op: add
+              path: "/spec/template/spec/kubeadmConfigSpec/files/-"
+              valueFrom:
+                # The first provider writes; every listed one reads. identity
+                # stays listed in both steps so a step back reads everything.
+                template: |
+                  owner: root:root
+                  path: /etc/kubernetes/encryption/config.template.yaml
+                  permissions: "0600"
+                  content: |
+                    apiVersion: apiserver.config.k8s.io/v1
+                    kind: EncryptionConfiguration
+                    resources:
+                      - resources:
+                          - secrets
+                        providers:
+                    {{- if eq .etcdEncryptionAtRest "secretbox-first" }}
+                          - secretbox:
+                              keys:
+                                - name: key1
+                                  secret: "@SECRETBOX_KEY@"
+                          - identity: {}
+                    {{- else }}
+                          - identity: {}
+                          - secretbox:
+                              keys:
+                                - name: key1
+                                  secret: "@SECRETBOX_KEY@"
+                    {{- end }}
+            - op: add
+              path: "/spec/template/spec/kubeadmConfigSpec/files/-"
+              value:
+                owner: root:root
+                path: /usr/local/sbin/tuist-etcd-encryption-config
+                permissions: "0755"
+                content: |
+                  #!/bin/sh
+                  # Writes /etc/kubernetes/encryption/config.yaml from the
+                  # ClusterClass's template and the key Cluster API copied from
+                  # <cluster>-etcd-encryption. awk reads the key from its file,
+                  # so it never appears in a command line.
+                  set -eu
+                  dir=/etc/kubernetes/encryption
+                  umask 077
+                  bytes="$(tr -d ' \t\r\n' < "$dir/key" | base64 -d 2>/dev/null | wc -c)"
+                  if [ "$bytes" -ne 32 ]; then
+                    echo "tuist-etcd-encryption-config: $dir/key is not a base64 32-byte key" >&2
+                    exit 1
+                  fi
+                  awk 'NR == FNR { key = $0; gsub(/[ \t\r]/, "", key); next } { gsub(/@SECRETBOX_KEY@/, key); print }' \
+                    "$dir/key" "$dir/config.template.yaml" > "$dir/config.yaml.tmp"
+                  if grep -q '@SECRETBOX_KEY@' "$dir/config.yaml.tmp"; then
+                    echo "tuist-etcd-encryption-config: key not substituted" >&2
+                    exit 1
+                  fi
+                  mv "$dir/config.yaml.tmp" "$dir/config.yaml"
+            - op: add
+              path: "/spec/template/spec/kubeadmConfigSpec/preKubeadmCommands/-"
+              value: /usr/local/sbin/tuist-etcd-encryption-config
+    # See the pkiEncryptionAlgorithm variable. kubeadm writes the field to the
+    # kubeadm-config ConfigMap, so later joins use it too.
+    - name: PKIEncryptionAlgorithm
+      enabledIf: '{{ if .pkiEncryptionAlgorithm }}true{{end}}'
+      definitions:
+        - selector:
+            apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+            kind: KubeadmControlPlaneTemplate
+            matchResources:
+              controlPlane: true
+          jsonPatches:
+            - op: add
+              path: "/spec/template/spec/kubeadmConfigSpec/clusterConfiguration/encryptionAlgorithm"
+              valueFrom:
+                variable: pkiEncryptionAlgorithm
     # kubeadm's local-mode join points the bootstrap kubelet at the new node's
     # control-plane endpoint before that endpoint exists. On the affected
     # Hetzner nodes, the kubelet cannot finish its certificate bootstrap, so

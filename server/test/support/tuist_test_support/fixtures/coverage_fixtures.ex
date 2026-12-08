@@ -10,7 +10,11 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
   alias Tuist.GitHistory
   alias Tuist.GitHistory.CommitListing
   alias Tuist.GitHistory.CommitParent
+  alias Tuist.GitHistory.CommitUpload
+  alias Tuist.GitHistory.FileChanges
   alias Tuist.GitHistory.Ref
+  alias Tuist.GitHistory.Repository, as: GitRepository
+  alias Tuist.GitHistory.Workers.FileChangesWorker
   alias Tuist.IngestRepo
   alias Tuist.Projects
   alias Tuist.Repo
@@ -53,7 +57,8 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
   @doc """
   Stores a commit's file listing in the account's fixture repository, as the
   CLI uploads it from a clean checkout: what the unmeasured files are read
-  against. `truncated: true` stores it as cut at the file limit.
+  against. `truncated: true` stores it as cut at the file limit. The file
+  changes' write the listing queues runs before it returns.
   """
   def seed_listing(account, sha, paths, opts \\ []) do
     repository_id = repository_id(account)
@@ -66,7 +71,66 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
       truncated: Keyword.get(opts, :truncated, false)
     )
 
+    write_file_changes(repository_id, sha)
     repository_id
+  end
+
+  @doc """
+  Runs the file changes' write a stored listing queued
+  (`Tuist.GitHistory.Workers.FileChangesWorker`), as the queue would.
+  """
+  def write_file_changes(repository_id, sha) do
+    if FileChanges.postgres?(repository_id) do
+      FileChanges.write(repository_id, sha)
+      settle_file_changes(repository_id)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Forgets a commit's stored listing and the place its file changes were
+  written at, as when it expired, so a listing recorded again replaces it.
+  """
+  def forget_listing(repository_id, sha) do
+    Repo.delete_all(from(u in CommitUpload, where: u.repository_id == ^repository_id and u.sha == ^sha))
+    Repo.delete_all(from(l in CommitListing, where: l.repository_id == ^repository_id and l.sha == ^sha))
+    :ok
+  end
+
+  @doc "Runs `settle_file_changes/1` for each of the account's repositories."
+  def settle_account_file_changes(account_id) do
+    from(r in GitRepository, where: r.account_id == ^account_id and r.file_changes_store == "postgres", select: r.id)
+    |> Repo.all()
+    |> Enum.each(&settle_file_changes/1)
+  end
+
+  @doc """
+  Runs the repository's queued file changes' writes
+  (`Tuist.GitHistory.Workers.FileChangesWorker`), and those they queue, as the
+  queue would.
+  """
+  def settle_file_changes(repository_id, rounds \\ 50)
+  def settle_file_changes(_repository_id, 0), do: raise("file changes' writes keep queueing more")
+
+  def settle_file_changes(repository_id, rounds) do
+    jobs =
+      Repo.all(
+        from(j in Oban.Job,
+          where: j.worker == ^Oban.Worker.to_string(FileChangesWorker),
+          where: j.state in ["available", "scheduled"],
+          where: fragment("(?->>'repository_id')::bigint = ?", j.args, ^repository_id),
+          order_by: j.id
+        )
+      )
+
+    if jobs != [] do
+      Repo.delete_all(from(j in Oban.Job, where: j.id in ^Enum.map(jobs, & &1.id)))
+      Enum.each(jobs, &FileChangesWorker.perform/1)
+      settle_file_changes(repository_id, rounds - 1)
+    end
+
+    :ok
   end
 
   @doc """
@@ -124,6 +188,8 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
       )
 
     {:ok, run} = Tests.get_test(run.id)
+    # The run's branch may have taken over commits written at another place.
+    settle_account_file_changes(account.id)
     if recompute, do: recompute_commit(run)
     run
   end
@@ -131,7 +197,9 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
   @doc "Republishes the run's commit coverage, as the `CommitWorker` does after a run reports."
   def recompute_commit(run) do
     if run.git_commit_sha not in [nil, ""] do
-      Commits.recompute(Projects.get_project_by_id(run.project_id), run.git_commit_sha)
+      project = Projects.get_project_by_id(run.project_id)
+      Commits.recompute(project, run.git_commit_sha)
+      settle_account_file_changes(project.account_id)
     end
   end
 
@@ -242,8 +310,12 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
       end
 
     case Keyword.get(opts, :listing, :complete) do
-      :none -> :ok
-      listing -> GitHistory.record_listing(repository_id, sha, [], files_count: 0, truncated: listing == :truncated)
+      :none ->
+        :ok
+
+      listing ->
+        GitHistory.record_listing(repository_id, sha, [], files_count: 0, truncated: listing == :truncated)
+        write_file_changes(repository_id, sha)
     end
 
     Repo.insert!(%CoverageCommit{

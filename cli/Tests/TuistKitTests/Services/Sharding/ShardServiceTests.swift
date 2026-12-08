@@ -13,8 +13,10 @@ import TuistServer
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct ShardServiceTests {
     // MARK: - testIdentifiers derivation
 

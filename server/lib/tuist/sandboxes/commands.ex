@@ -33,6 +33,7 @@ defmodule Tuist.Sandboxes.Commands do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.CommandCredentials
+  alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.RepositoryBoot
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
@@ -129,6 +130,7 @@ defmodule Tuist.Sandboxes.Commands do
                  """ <>
                  ~S"""
                  end=$(( $(date +%s) + TUIST_WAIT ))
+                 polls=0
                  while :; do
                    state=running
                    if [ -e "$d/exit_code" ]; then
@@ -141,7 +143,10 @@ defmodule Tuist.Sandboxes.Commands do
                    [ "$state" != running ] && break
                    [ "$so" -gt "$TUIST_STDOUT_OFFSET" ] || [ "$se" -gt "$TUIST_STDERR_OFFSET" ] && break
                    [ "$(date +%s)" -ge "$end" ] && break
-                   sleep 0.5
+                   # Every 0.1 s for the first two seconds, so a short command's
+                   # exit reaches the caller at once, then every 0.5 s.
+                   polls=$((polls + 1))
+                   if [ "$polls" -le 20 ]; then sleep 0.1; else sleep 0.5; fi
                  done
                  # Killing the session also kills the shell that writes exit_code.
                  [ "$state" = lost ] && [ -s "$d/killed" ] && state=exited
@@ -335,6 +340,7 @@ defmodule Tuist.Sandboxes.Commands do
       command: script,
       cwd: Map.get(params, :cwd),
       stdin: Map.get(params, :stdin) == true,
+      track_activation: Map.get(params, :track_activation) == true,
       deadline_at: DateTime.add(DateTime.utc_now(:second), div(timeout_ms, 1000) + 1)
     }
     |> Ecto.Changeset.change()
@@ -617,9 +623,12 @@ defmodule Tuist.Sandboxes.Commands do
     |> Enum.each(fn command ->
       _ = kill(sandbox, command.id, "cancelled", &Sandboxes.exec_running/3, note)
 
-      command
-      |> Ecto.Changeset.change(status: :cancelled, finished_at: DateTime.utc_now(:second))
-      |> Repo.update!()
+      now = DateTime.utc_now(:second)
+
+      # A watcher may have already recorded the exit while cancellation ran.
+      Repo.update_all(from(c in SandboxCommand, where: c.id == ^command.id and c.status == :running),
+        set: [status: :cancelled, finished_at: now, updated_at: now]
+      )
     end)
   end
 
@@ -663,16 +672,31 @@ defmodule Tuist.Sandboxes.Commands do
   gives the sandbox back once no command runs.
   """
   def record(sandbox, %SandboxCommand{status: :running} = command, status, exit_code) when status != :running do
-    {:ok, updated} =
-      command
-      |> Ecto.Changeset.change(status: status, exit_code: exit_code, finished_at: DateTime.utc_now(:second))
-      |> Repo.update()
+    now = DateTime.utc_now(:second)
 
-    release_if_idle(sandbox)
-    updated
+    query = from(c in SandboxCommand, where: c.id == ^command.id and c.status == :running, select: c)
+
+    # The watcher and a reader can both see the same exit with a stale running row.
+    case Repo.update_all(query, set: [status: status, exit_code: exit_code, finished_at: now, updated_at: now]) do
+      {1, [updated]} ->
+        if updated.track_activation and status == :exited and exit_code == 0 do
+          record_api_success(sandbox)
+        end
+
+        release_if_idle(sandbox)
+        updated
+
+      {0, []} ->
+        Repo.get!(SandboxCommand, command.id)
+    end
   end
 
   def record(_sandbox, command, _status, _exit_code), do: command
+
+  @doc "Records a successful explicit API execution on a plain sandbox."
+  def record_api_success(%Sandbox{} = sandbox) do
+    if Sandboxes.member_sandbox?(sandbox), do: Events.record(sandbox, "api_command_succeeded"), else: :ok
+  end
 
   @doc """
   Ends the shared residency, and releases the macOS host hold, once none of

@@ -226,6 +226,30 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:error, :no_node} = Capacity.place(new_sandbox(template))
     end
 
+    test "places on a node that installs the template on demand, reserving its rootfs", %{template: template} do
+      install = %{name: template, tag: "sha-2", image: "ghcr.io/tuist/t:sha-2-ci", rootfs_bytes: 16 * @gib}
+
+      node =
+        connect(node_name(), "other-#{template}", %{
+          templates: [%{name: "other-#{template}", tag: "sha-2", ready: true, rootfs_bytes: 20 * @gib}],
+          installable_templates: [install]
+        })
+
+      {:ok, _pid, info} = Nodes.lookup(node)
+      assert Capacity.installable_template(info, template) == install
+      assert Capacity.disk_ceiling_bytes(%{workspace_gb: 0, template: template}, info) < 17 * @gib
+      assert Capacity.holding_nodes(template) == []
+      reject(&Nodes.call/4)
+      assert {:ok, ^node} = Capacity.place(new_sandbox(template))
+
+      # Once the node reports the installed tag it holds the template.
+      installed = %{name: template, tag: "sha-2", ready: true, rootfs_bytes: 16 * @gib}
+      holder = connect(node_name(), template, %{templates: [installed], installable_templates: [install]})
+      {:ok, _pid, info} = Nodes.lookup(holder)
+      assert Capacity.installable_template(info, template) == nil
+      assert Capacity.holding_nodes(template) == [holder]
+    end
+
     test "refuses a node the charge would overflow when nothing is reclaimable", %{template: template} do
       node = connect(node_name(), template)
       # 4 x (4096 + 64) MiB = 16.25 GiB on a 19.5 GiB budget: a fifth does not fit.
@@ -531,18 +555,18 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
     end
 
-    test "keeps the kubelet's 15% of the filesystem free", %{template: template} do
-      # 140 GiB free fits a memory image, but not beside the 150 GiB the
-      # kubelet needs free on a 1000 GiB filesystem.
+    test "keeps the disk guard's 20% of the filesystem free", %{template: template} do
+      # 190 GiB free fits a memory image, but not beside the 200 GiB the
+      # disk guard needs free on a 1000 GiB filesystem.
       connect(node_name(), template, %{
-        disk: %{total_bytes: 1000 * @gib, available_bytes: 140 * @gib, sandboxes_bytes: 0, budget_bytes: 0}
+        disk: %{total_bytes: 1000 * @gib, available_bytes: 190 * @gib, sandboxes_bytes: 0, budget_bytes: 0}
       })
 
       assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
 
       roomy =
         connect(node_name(), template, %{
-          disk: %{total_bytes: 1000 * @gib, available_bytes: 200 * @gib, sandboxes_bytes: 0, budget_bytes: 0}
+          disk: %{total_bytes: 1000 * @gib, available_bytes: 250 * @gib, sandboxes_bytes: 0, budget_bytes: 0}
         })
 
       assert {:ok, ^roomy} = Capacity.place(new_sandbox(template))
@@ -551,12 +575,12 @@ defmodule Tuist.Sandboxes.CapacityTest do
     test "needs free space above the kubelet's line for the new sandbox's whole ceiling", %{template: template} do
       templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
 
-      # 20 GiB above the 150 GiB line takes a memory image and fits the
+      # 20 GiB above the 200 GiB line takes a memory image and fits the
       # budget, but not the 10 + 8 + 4 GiB a sandbox can grow to.
       node =
         connect(node_name(), template, %{
           templates: templates,
-          disk: %{total_bytes: 1000 * @gib, available_bytes: 171 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
+          disk: %{total_bytes: 1000 * @gib, available_bytes: 221 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
         })
 
       sandbox = new_sandbox(template, workspace_gb: 10)
@@ -576,7 +600,7 @@ defmodule Tuist.Sandboxes.CapacityTest do
       connect(name, template, %{
         templates: templates,
         sandboxes: [%{id: reported.id, state: "running"}],
-        disk: %{total_bytes: 1000 * @gib, available_bytes: 201 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
+        disk: %{total_bytes: 1000 * @gib, available_bytes: 251 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
       })
 
       assert {:ok, ^name} = Capacity.place(new_sandbox(template, workspace_gb: 10))
@@ -812,6 +836,32 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert %SandboxNode{memory_limit_bytes: limit, pod_name: "sandboxd-" <> ^node} = Repo.get(SandboxNode, node)
       assert limit == 9 * @gib
       assert Capacity.memory_limit_bytes(node_info(node)) == 9 * @gib
+    end
+
+    test "grows again when a concurrent placement reserves the growth that landed", %{template: template} do
+      node = connect_elastic(template, %{elastic: %{memory_ceiling_bytes: 32 * @gib}})
+      resident(template, node)
+      test_pid = self()
+
+      # The first growth (9 GiB) lands just as a sibling placement, which had
+      # asked for the same limit, reserves it.
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn "tuist-sandboxes", "sandboxd-" <> ^node, bytes ->
+        if bytes == 9 * @gib do
+          sandbox_fixture(template: template, state: :creating, node_name: node, memory_mb: 4096)
+        end
+
+        send(test_pid, {:resized, bytes})
+        :ok = Nodes.update(node, %{capacity: %{memory_bytes: bytes, cpus: 16}})
+        {:ok, %{}}
+      end)
+
+      sandbox = new_sandbox(template)
+
+      assert {:ok, ^node} = Capacity.place(sandbox)
+      assert %Sandbox{node_name: ^node} = Repo.reload!(sandbox)
+      assert_received {:resized, 9_663_676_416}
+      # Three 4160 MiB guests plus the 512 MiB reserve need 12.7 GiB.
+      assert_received {:resized, 13_958_643_712}
     end
 
     test "grows a preferred node's carve-out over a freer node's", %{template: template} do
@@ -1127,6 +1177,57 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert limit == 8 * @gib
     end
 
+    test "never shrinks below what running bursting guests can reach, not even under CI pressure",
+         %{template: template} do
+      node =
+        connect_elastic(template, %{
+          capacity: %{memory_bytes: 40 * @gib, cpus: 16},
+          elastic: %{memory_floor_bytes: @gib}
+        })
+
+      insert_row(node, "sandboxd-" <> node, 40 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
+
+      for _ <- 1..2 do
+        sandbox_fixture(
+          template: template,
+          state: :running,
+          node_name: node,
+          memory_mb: 8192,
+          memory_limit_mb: 16_384,
+          metered_memory_bytes: 10 * @gib
+        )
+      end
+
+      stub(Nodes, :call, fn ^node, "reclaim", _args, _opts -> {:ok, %{}} end)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+
+      # Each guest can reach its 16 GiB boot memory and its VMM, however
+      # little its last report showed: 2 × 16448 MiB plus the reserve.
+      assert {:ok, limit} = Capacity.shrink(node_info(node), true)
+      assert limit == 33 * @gib
+    end
+
+    test "stops a shrink above what the daemon could not reclaim", %{template: template} do
+      node = connect_elastic(template, %{capacity: %{memory_bytes: 24 * @gib, cpus: 16}})
+      insert_row(node, "sandboxd-" <> node, 24 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
+      resident(template, node)
+
+      stub(Nodes, :call, fn ^node, "reclaim", _args, _opts ->
+        {:ok, %{"memory_bytes" => 24 * @gib, "used_bytes" => 15 * @gib}}
+      end)
+
+      expect(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, bytes ->
+        assert bytes == 16 * @gib
+        {:ok, %{}}
+      end)
+
+      # The target is 13 GiB, but 15 GiB stay charged: the shrink keeps them
+      # and the reclaim margin, rounded up.
+      assert {:ok, limit} = Capacity.shrink(node_info(node))
+      assert limit == 16 * @gib
+      assert %SandboxNode{memory_limit_bytes: ^limit} = Repo.get(SandboxNode, node)
+    end
+
     test "holds a carve-out grown a moment ago", %{template: template} do
       node = connect_elastic(template, %{capacity: %{memory_bytes: 12 * @gib, cpus: 16}})
       insert_row(node, "sandboxd-" <> node, 12 * @gib, DateTime.utc_now(:second))
@@ -1325,11 +1426,11 @@ defmodule Tuist.Sandboxes.CapacityTest do
 
     test "execution VMs need free space above the kubelet's line for their whole ceiling, whatever their budget" do
       # The worker's budget takes many VMs, but the filesystem it shares
-      # with the host's agent daemon has 50 GiB above the 150 GiB line:
+      # with the host's agent daemon has 50 GiB above the 200 GiB line:
       # one 30 + 4 GiB ceiling.
       {node, image} =
         connect_execution(%{
-          disk: %{total_bytes: 1000 * @gib, available_bytes: 201 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
+          disk: %{total_bytes: 1000 * @gib, available_bytes: 251 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
         })
 
       reject(&KubernetesClient.resize_sandbox_daemon_memory/3)

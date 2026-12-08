@@ -1037,7 +1037,7 @@ mini_referencing() {
     [ "$status" -eq 0 ]
     [ "$(yq '.kind' <<<"$output")" = "RackSite" ]
     [ "$(yq '.metadata.name' <<<"$output")" = "ber1" ]
-    [ "$(yq '[.spec.contractedPower[] | "\(.from)=\(.watts)"] | join(" ")' <<<"$output")" = "2026-10-05=3000 2027-02-05=5000 2027-06-05=8000" ]
+    [ "$(yq '[.spec.contractedPower[] | "\(.from)=\(.watts)"] | join(" ")' <<<"$output")" = "2026-10-05=3000 2026-12-09=4000 2027-02-05=5000 2027-06-05=8000" ]
     # quoted, or YAML reads it as a timestamp rather than the date string the
     # CRD expects
     [[ "$output" == *'from: "2026-10-05"'* ]]

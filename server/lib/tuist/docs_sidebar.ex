@@ -312,7 +312,13 @@ defmodule Tuist.Docs.Sidebar do
                 slug: "/en/guides/features/selective-testing/generated-xcode-project",
                 icon: "brand_apple"
               },
-              %Item{label: "Gradle", slug: "/en/guides/features/selective-testing/gradle", icon: "brand_gradle"}
+              %Item{
+                label: "Elixir",
+                slug: "/en/guides/features/selective-testing/elixir",
+                icon: "brand_elixir"
+              },
+              %Item{label: "Gradle", slug: "/en/guides/features/selective-testing/gradle", icon: "brand_gradle"},
+              %Item{label: "Rust", slug: "/en/guides/features/selective-testing/rust", icon: "brand_rust"}
             ]
           },
           %Item{
@@ -681,6 +687,7 @@ defmodule Tuist.Docs.Sidebar do
               }
             ]
           },
+          %Item{label: "Amp", slug: "/en/guides/integrations/amp"},
           %Item{label: "Grafana", slug: "/en/guides/integrations/grafana"},
           %Item{label: "Slack", slug: "/en/guides/integrations/slack"},
           %Item{label: "Webhooks", slug: "/en/guides/integrations/webhooks"},

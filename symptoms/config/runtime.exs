@@ -38,10 +38,34 @@ if config_env() != :test do
 
   if port = System.get_env("SYMPTOMS_METRICS_PORT"), do: config(:symptoms, metrics_port: String.to_integer(port))
 
+  # TLS to Pulse (infra/helm/symptoms pulse.tls): the chart sets the CA only
+  # once it found it, so without it both sources stay on http://. An
+  # operator's SYMPTOMS_PULSE_TLS_OVERRIDE=off sends a restarted pod back to
+  # http:// without a deploy. Pulse serves both on the same port.
+  pulse_cacerts =
+    case System.get_env("SYMPTOMS_PULSE_CA_CERT_PEM") do
+      pem when pem in [nil, ""] ->
+        nil
+
+      pem ->
+        if System.get_env("SYMPTOMS_PULSE_TLS_OVERRIDE") != "off" do
+          case for {:Certificate, der, :not_encrypted} <- :public_key.pem_decode(pem), do: der do
+            [] -> raise "SYMPTOMS_PULSE_CA_CERT_PEM must hold PEM CA certificates"
+            ders -> ders
+          end
+        end
+    end
+
+  pulse_url = fn
+    "http://" <> rest when is_list(pulse_cacerts) -> "https://" <> rest
+    url -> url
+  end
+
   config :symptoms,
          Symptoms.Sources.Prometheus,
          present.(
-           base_url: System.get_env("SYMPTOMS_PROMETHEUS_URL"),
+           cacerts: pulse_cacerts,
+           base_url: pulse_url.(System.get_env("SYMPTOMS_PROMETHEUS_URL")),
            user: System.get_env("SYMPTOMS_PROMETHEUS_USER"),
            token: System.get_env("SYMPTOMS_PROMETHEUS_TOKEN")
          )
@@ -49,7 +73,8 @@ if config_env() != :test do
   config :symptoms,
          Symptoms.Sources.Pulse,
          present.(
-           base_url: System.get_env("SYMPTOMS_PULSE_URL"),
+           cacerts: pulse_cacerts,
+           base_url: pulse_url.(System.get_env("SYMPTOMS_PULSE_URL")),
            user: System.get_env("SYMPTOMS_PULSE_USER"),
            token: System.get_env("SYMPTOMS_PULSE_TOKEN")
          )

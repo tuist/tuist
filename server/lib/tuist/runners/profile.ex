@@ -37,6 +37,7 @@ defmodule Tuist.Runners.Profile do
 
   alias Tuist.Accounts.Account
   alias Tuist.Environment
+  alias Tuist.Images.Image
 
   @name_format ~r/^[a-z][a-z0-9-]{0,31}$/
 
@@ -77,6 +78,10 @@ defmodule Tuist.Runners.Profile do
     field :docker_cache, :boolean, default: true
 
     belongs_to :account, Account
+    # A Linux profile's jobs run this account image (`Tuist.Images`) instead
+    # of the OS release's Tuist runner image, on a pool of its own
+    # (`Catalog.pool_name/1`). NULL runs `os_version`.
+    belongs_to :account_image, Image, type: UUIDv7
 
     timestamps(type: :utc_datetime)
   end
@@ -124,7 +129,8 @@ defmodule Tuist.Runners.Profile do
         :cache_writer_default_branch,
         :cache_writer_branches,
         :cached_checkouts,
-        :docker_cache
+        :docker_cache,
+        :account_image_id
       ])
       |> validate_required([
         :account_id,
@@ -145,6 +151,7 @@ defmodule Tuist.Runners.Profile do
         message: "a profile with this name already exists in this account"
       )
       |> foreign_key_constraint(:account_id)
+      |> foreign_key_constraint(:account_image_id)
       |> validate_cache_writer_branches()
 
     case get_field(changeset, :platform) do
@@ -157,6 +164,10 @@ defmodule Tuist.Runners.Profile do
 
       :macos ->
         changeset
+        |> validate_change(:account_image_id, fn
+          :account_image_id, nil -> []
+          :account_image_id, _ -> [account_image_id: "is only available for Linux profiles"]
+        end)
         |> validate_required([:xcode_version])
         |> validate_shape(shapes)
         |> validate_xcode_version(xcode_versions)

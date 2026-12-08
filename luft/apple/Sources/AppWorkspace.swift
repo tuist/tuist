@@ -32,7 +32,12 @@ struct AppWorkspace: View {
     @State private var conversationRequests: [AppNavigation.Tab: UUID] = [:]
     #if os(iOS)
         @State private var preferredColumn = NavigationSplitViewColumn.detail
+        @State private var showingSidebar = false
+        @State private var sidebarDragOffset: CGFloat?
+        @GestureState private var sidebarGestureActive = false
         @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+        @Environment(\.layoutDirection) private var layoutDirection
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #elseif os(macOS)
         @Environment(\.openSettings) private var openSettings
         @AppStorage("settings-pane") private var settingsPane = "app"
@@ -51,13 +56,7 @@ struct AppWorkspace: View {
                 // now would flash it before a signed-in workspace.
                 Color.clear
             } else if client.view.active == nil {
-                #if os(iOS)
-                    NavigationStack {
-                        LogInView(client: client).toolbar { profileButton }
-                    }
-                #else
-                    LogInView(client: client)
-                #endif
+                LogInView(client: client)
             } else {
                 #if os(macOS)
                     // On the Mac, a source-list sidebar takes the place of the tab bar. Conversations
@@ -90,7 +89,14 @@ struct AppWorkspace: View {
                     }
                     .id(client.view.generation)
                 #else
-                    workspaceSplitView.id(client.view.generation)
+                    Group {
+                        if horizontalSizeClass == .compact {
+                            workspaceDrawer
+                        } else {
+                            workspaceSplitView
+                        }
+                    }
+                    .id(client.view.generation)
                 #endif
             }
         }
@@ -133,6 +139,11 @@ struct AppWorkspace: View {
         })
         .focusedSceneValue(\.commandPalette, client.view.active == nil ? nil : CommandPaletteAction {
             #if os(iOS)
+                if horizontalSizeClass == .compact {
+                    setSidebar(true)
+                    showingPalette = true
+                    return
+                }
                 preferredColumn = .sidebar
             #endif
             showingPalette.toggle()
@@ -258,6 +269,7 @@ struct AppWorkspace: View {
             )) {
                 Button("OK") { client.error = nil }
             } message: { Text(verbatim: client.error ?? "") }
+            .modifier(ConnectGitHubPrompt(client: client))
             // A newer preview found at launch or on returning: suggest it once; Profile keeps the Update row.
             .alert("New version available", isPresented: $updater.suggesting) {
                 Button("Update") { Task { await updater.install() } }
@@ -345,8 +357,116 @@ struct AppWorkspace: View {
             }
         }
     #else
-        /// The system collapses the sidebar into full-screen push/back navigation on iPhone,
-        /// and keeps it alongside the destination when an iPad has room for both columns.
+        private var workspaceDrawer: some View {
+            GeometryReader { geometry in
+                let width = geometry.size.width - 64
+                let direction: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
+                let offset = sidebarDragOffset ?? (showingSidebar ? width : 0)
+                let progress = offset / width
+                let canGoBack = (tab == .lounges || tab == .dms) && openConversations[tab] != nil
+                ZStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Group {
+                            if showingPalette {
+                                Text("Search").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                            } else {
+                                Menu {
+                                    workspaceAccounts
+                                } label: {
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text(verbatim: client.view.accounts.first(where: \.selected)?.name ?? "Luft")
+                                            .font(.title2.bold())
+                                        Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                                    }
+                                }
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+
+                        ThreadsView(
+                            client: client, starting: .constant(false), inbox: inboxes.threads(client.view.generation),
+                            searchPresented: $showingPalette, open: { open($0) },
+                            drawerSettings: { showingProfile = true },
+                            drawerNewConversation: {
+                                setSidebar(false)
+                                client.startConversation()
+                            }
+                        )
+                    }
+                    .frame(width: width)
+                    .accessibilityHidden(!showingSidebar)
+                    .allowsHitTesting(showingSidebar)
+                    .accessibilityAction(.escape) { setSidebar(false) }
+
+                    destinationStack(tab)
+                        .frame(width: geometry.size.width)
+                        .background(Noora.backgroundPrimary.ignoresSafeArea())
+                        .scrollDisabled(showingSidebar || sidebarDragOffset != nil)
+                        .allowsHitTesting(!showingSidebar)
+                        .accessibilityHidden(showingSidebar)
+                        .overlay {
+                            Color.black.opacity(0.08 * progress).ignoresSafeArea().allowsHitTesting(false)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 28 * progress))
+                        .shadow(color: .black.opacity(0.16 * progress), radius: 16)
+                        .offset(x: offset * direction)
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    if !showingSidebar, !canGoBack {
+                        // Reserve the edge swipe before the detail's scroll view sees the touch.
+                        Color.clear.frame(width: 24).contentShape(Rectangle())
+                            .accessibilityHidden(true)
+                    }
+                }
+                .overlay(alignment: .trailing) {
+                    if showingSidebar {
+                        Color.clear.frame(width: 64).contentShape(Rectangle())
+                            .onTapGesture { setSidebar(false) }
+                            .accessibilityLabel("Close sidebar")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { setSidebar(false) }
+                    }
+                }
+                .simultaneousGesture(DragGesture(minimumDistance: 10)
+                    .updating($sidebarGestureActive) { _, active, _ in active = true }
+                    .onChanged { gesture in
+                        let travel = gesture.translation.width * direction
+                        if sidebarDragOffset == nil {
+                            let edge = direction > 0 ? gesture.startLocation.x : geometry.size.width - gesture.startLocation.x
+                            guard abs(travel) > abs(gesture.translation.height),
+                                  showingSidebar ? travel < 0 : (!canGoBack && edge < 24 && travel > 0)
+                            else { return }
+                        }
+                        sidebarDragOffset = min(width, max(0, (showingSidebar ? width : 0) + travel))
+                    }
+                    .onEnded { gesture in
+                        guard let sidebarDragOffset else { return }
+                        let distance = abs(sidebarDragOffset - (showingSidebar ? width : 0))
+                        let projected = (showingSidebar ? width : 0) + gesture.predictedEndTranslation.width * direction
+                        setSidebar((distance >= 64 ? projected : sidebarDragOffset) > width / 2)
+                    })
+                .onChange(of: sidebarGestureActive) { _, active in
+                    if !active, sidebarDragOffset != nil { setSidebar(showingSidebar) }
+                }
+            }
+            .background(Noora.backgroundPrimary.ignoresSafeArea())
+            .onChange(of: client.view.navigation.revision) { _, _ in setSidebar(false) }
+            .onChange(of: client.view.generation) { _, _ in setSidebar(false) }
+        }
+
+        private func setSidebar(_ visible: Bool) {
+            guard showingSidebar != visible || sidebarDragOffset != nil else { return }
+            if !visible { showingPalette = false }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+                showingSidebar = visible
+                sidebarDragOffset = nil
+            }
+        }
+
+        /// Regular widths keep the system's two-column layout.
         private var workspaceSplitView: some View {
             NavigationSplitView(preferredCompactColumn: $preferredColumn) {
                 ThreadsView(
@@ -398,6 +518,13 @@ struct AppWorkspace: View {
                     default: destination(.list(tab))
                     }
                 }
+                .toolbar {
+                    if horizontalSizeClass == .compact {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Open sidebar", systemImage: "sidebar.leading") { setSidebar(true) }
+                        }
+                    }
+                }
                 .navigationDestination(for: WorkspaceRoute.self) { destination($0) }
             }
         }
@@ -420,7 +547,7 @@ struct AppWorkspace: View {
             }
         }
 
-        /// A sidebar selection reveals the detail column; the system owns its transition.
+        /// A sidebar selection reveals the detail once the core publishes the destination.
         private func open(_ route: WorkspaceRoute) {
             let url: String
             switch route {
@@ -429,8 +556,8 @@ struct AppWorkspace: View {
             // Lounges and DMs open at their list, not a conversation left open there.
             case let .list(tab): url = "/\(tab.rawValue)"
             }
-            // Reveal only after the core publishes the new destination. Revealing here
-            // pushes the previous screen, then replaces its stack halfway through the animation.
+            // Selecting the current route need not advance the core's revision.
+            if url == client.view.navigation.path { setSidebar(false) }
             Task { await client.perform("navigate", ["url": url]) }
         }
     #endif
@@ -778,6 +905,22 @@ extension EnvironmentValues {
     }
 #endif
 
+struct ActivityDetailsSetting: View {
+    @AppStorage private var technicalDetails: Bool
+
+    static func key(_ profileID: String?) -> String {
+        "technical-activity-details/\(profileID ?? "signed-out")"
+    }
+
+    init(profileID: String) {
+        _technicalDetails = AppStorage(wrappedValue: false, Self.key(profileID))
+    }
+
+    var body: some View {
+        Toggle("Show technical activity details", isOn: $technicalDetails)
+    }
+}
+
 /// The shipping app's Profile page (`app/Sources/TuistProfile/ProfileView.swift`).
 /// Switching accounts and adding profiles live in the account menu: Profile's
 /// navigation bar on iOS and the sidebar footer on macOS.
@@ -857,6 +1000,18 @@ struct ProfileView: View {
                     value: account.server.hasSuffix("/")
                         ? String(account.server.dropLast()) : account.server
                 )
+                ActivityDetailsSetting(profileID: account.id).id(account.id)
+            }
+
+            if !account.rejected {
+                Section {
+                    Button("Connect GitHub") {
+                        Task { await client.signIn(server: account.server, provider: "github", profileID: account.id) }
+                    }
+                    .disabled(client.signingIn)
+                } footer: {
+                    Text("Threads clone repositories as your GitHub account. Use the email verified on your Luft account.")
+                }
             }
 
             // Organization-owned servers have a separate destination in the navigation list.
@@ -901,10 +1056,36 @@ struct ProfileView: View {
     }
 }
 
+/// `/profile/github`, such as an agent's link for a missing GitHub identity, asks before the
+/// browser opens, so no link starts a sign-in by itself. Dismissing it returns to Profile.
+private struct ConnectGitHubPrompt: ViewModifier {
+    let client: AppClient
+
+    func body(content: Content) -> some View {
+        content.alert("Connect GitHub", isPresented: Binding(
+            get: { client.view.navigation.connect_github && client.view.active != nil },
+            set: { shown in
+                guard !shown, client.view.navigation.connect_github else { return }
+                Task { await client.perform("navigate", ["url": "/profile"]) }
+            }
+        )) {
+            Button("Connect GitHub") {
+                guard let active = client.view.active else { return }
+                Task { await client.signIn(server: active.server, provider: "github", profileID: active.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Threads clone repositories as your GitHub account. Use the email verified on your Luft account.")
+        }
+    }
+}
+
 /// Preferences for this app and device, independent of the selected workspace.
 struct AppPreferencesSections: View {
     let client: AppClient
     let updater: PreviewUpdater
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+    private static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
     var body: some View {
         Section {
@@ -916,10 +1097,8 @@ struct AppPreferencesSections: View {
             NotificationsSection(client: client)
         }
         Section {
-            LabeledContent(
-                "App version",
-                value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
-            )
+            // Previews share one version; the build number tells them apart.
+            LabeledContent("App version", value: "\(Self.version) (\(Self.build))")
             PreviewUpdateRow(updater: updater)
         }
     }

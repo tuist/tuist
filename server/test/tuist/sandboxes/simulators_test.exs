@@ -4,10 +4,12 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
 
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
+  alias Tuist.ClickHouseRepo
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.Simulator
   alias Tuist.Sandboxes.Simulators
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -82,6 +84,36 @@ defmodule Tuist.Sandboxes.SimulatorsTest do
     assert {:error, {:device_not_found, "iPhone 1"}} = Simulators.create(account, "iPhone 1")
     assert Simulators.list(account) == []
     refute Repo.exists?(from(s in Sandbox, where: s.account_id == ^account.id))
+  end
+
+  test "only a completed launch in the registered cloud simulator counts as activation" do
+    account = AccountsFixtures.account_fixture()
+    {:ok, simulator} = Simulators.create(account, "iPhone 18 Pro")
+    other_mac = sandbox_fixture(account: account, platform: :darwin, template: "macos")
+
+    args = %{
+      "sandbox_id" => simulator.sandbox_id,
+      "session" => simulator.id,
+      "device" => simulator.device_id,
+      "app_id" => "dev.tuist.App"
+    }
+
+    expect(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 6, stdout: "", stderr: ""}} end)
+    assert {:error, :app_not_found} = Query.run(:launch_app, account, args)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "dev.tuist.App", stderr: ""}} end)
+    assert {:ok, _} = Query.run(:launch_app, account, Map.delete(args, "session"))
+    assert {:ok, _} = Query.run(:launch_app, account, %{args | "sandbox_id" => other_mac.id})
+    assert {:ok, %{app_id: "dev.tuist.App"}} = Query.run(:launch_app, account, args)
+
+    SandboxEvent.Buffer.flush()
+
+    assert ClickHouseRepo.all(
+             from(e in SandboxEvent,
+               where: e.account_id == ^account.id and e.event == "simulator_app_launched",
+               select: {e.sandbox_id, e.source}
+             )
+           ) == [{simulator.sandbox_id, "api"}]
   end
 
   test "device actions on a simulator's session keep it; reaping deletes idle and stuck simulators" do

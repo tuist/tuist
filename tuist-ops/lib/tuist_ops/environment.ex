@@ -32,6 +32,13 @@ defmodule TuistOps.Environment do
   def project_access_signing_key, do: System.get_env("PROJECT_ACCESS_SIGNING_KEY")
 
   @doc """
+  Whether grant tokens carry a `kid` header (the signing key's thumbprint).
+  Off unless `PROJECT_ACCESS_KEY_ID` is `1` or `true`; servers verify grants
+  with or without it.
+  """
+  def project_access_key_id_enabled?, do: System.get_env("PROJECT_ACCESS_KEY_ID") in ["1", "true"]
+
+  @doc """
   Unencrypted OpenSSH Ed25519 private key of the host SSH CA, which
   signs the certificates orbs use to reach macOS hosts
   (`TuistOps.HostSSH`). nil when unset: every certificate request then

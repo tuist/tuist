@@ -17,6 +17,11 @@ defmodule Atlas.TuistAcquisition do
       already existed, users an organization provisioned through SCIM, and
       Tuist's agent accounts are left out: they are seat growth inside
       existing teams, not acquisition.
+    * Runner activations are personal or administered accounts whose first
+      successful Tuist Runners job started after signup and account eligibility
+      and finished less than 14 days after signup. Each account counts once
+      on the day of the credited signup, whose selection does not depend on
+      the report window. Recent cohorts have not had the full 14 days to activate.
     * Customers are the paying accounts those signups brought: a personal
       account, or an organization they administer, with an active or
       past-due Pro or Enterprise subscription that started after they signed
@@ -48,12 +53,15 @@ defmodule Atlas.TuistAcquisition do
   @paid_plans [1, 3]
   @paying_statuses ["active", "past_due"]
 
-  @metrics [:landings, :signups, :attributed_signups, :customers]
+  @metrics [:landings, :signups, :attributed_signups, :runner_activations, :simulator_activations, :customers]
 
   # Landing channels read per window, at most a few hundred bytes each per
   # chart bucket: with up to 32 buckets that stays well inside the ClickHouse
   # proxy's 5 MiB result.
   @max_landing_channels 100
+  # Bound total work and the JSON sent back through the Postgres SQL proxy.
+  @max_simulator_accounts 10_000
+  @simulator_batch_size 1_000
   @other_source "(other)"
 
   # Keeps the users `u` who arrived on their own. A teammate is a member of an
@@ -134,15 +142,15 @@ defmodule Atlas.TuistAcquisition do
   optionally narrowed to one `:source` and one `:campaign` (`utm_campaign`).
   `:site` picks whose landings count: `"tuist.dev"` (the default) or
   `"struo.run"`, whose pages report landings through the Tuist server's
-  landing beacon. Signups and customers are Tuist accounts, so they are only
-  measured for tuist.dev; for struo.run they are zero.
+  landing beacon. Signups, activations and customers are only measured
+  for tuist.dev; for struo.run they are zero.
 
   Returns `{:ok, %{totals: %{metric => count}, previous: %{metric => count},
   series: %{metric => [{date, count}]}, granularity: :day | :week | :month,
   channels: [channel], sources: [source]}}`. `previous` holds the totals of the
   equally long window before, and `sources` every named source in the window
   (of the `:campaign`, when given), ignoring `:source`. Each channel is `%{source, medium, campaign, content,
-  landings, signups, customers}` (empty strings for missing values) sorted by
+  landings, signups, runner_activations, simulator_activations, customers}` (empty strings for missing values) sorted by
   signups, then landings. `subscriptions` lists the paying subscriptions of the
   window's signups, newest first, as `%{account, plan, status, subscribed_on,
   signed_up_on, source, medium, campaign, content}`. `campaigns` totals every
@@ -166,19 +174,19 @@ defmodule Atlas.TuistAcquisition do
       cond do
         configured_fun.() ->
           with {:ok, landings} <- landings(previous_start, start_date, end_date, site, ch_query),
-               {:ok, signups} <- site_signups(site, previous_start, end_date, pg_query),
+               {:ok, signups, simulators_available?} <- site_signups(site, previous_start, end_date, pg_query, ch_query),
                {:ok, subscriptions} <- site_subscriptions(site, start_date, end_date, pg_query),
-               do: {:ok, landings ++ signups, subscriptions}
+               do: {:ok, landings ++ signups, subscriptions, simulators_available?}
 
         Environment.dev?() ->
           rows = sample_rows(previous_start, end_date)
-          {:ok, rows, sample_subscriptions(rows, start_date)}
+          {:ok, rows, sample_subscriptions(rows, start_date), true}
 
         true ->
           {:error, :not_configured}
       end
 
-    with {:ok, rows, subscriptions} <- data do
+    with {:ok, rows, subscriptions, simulators_available?} <- data do
       {current, previous} = Enum.split_with(rows, &(Date.compare(&1.day, start_date) != :lt))
 
       narrow =
@@ -197,8 +205,24 @@ defmodule Atlas.TuistAcquisition do
          sources: current |> Enum.filter(&(is_nil(campaign) or &1.campaign == campaign)) |> sources(),
          subscriptions: subscriptions
        })
-       |> then(&Map.merge(&1, %{campaigns: campaigns(&1.channels), effectiveness: effectiveness(&1)}))}
+       |> then(&Map.merge(&1, %{campaigns: campaigns(&1.channels), effectiveness: effectiveness(&1)}))
+       |> mark_simulator_availability(simulators_available?)}
     end
+  end
+
+  defp mark_simulator_availability(funnel, true), do: funnel
+
+  defp mark_simulator_availability(funnel, false) do
+    unavailable = &Map.put(&1, :simulator_activations, nil)
+
+    %{
+      funnel
+      | totals: unavailable.(funnel.totals),
+        previous: unavailable.(funnel.previous),
+        channels: Enum.map(funnel.channels, unavailable),
+        campaigns: Enum.map(funnel.campaigns, unavailable),
+        series: Map.update!(funnel.series, :simulator_activations, &Enum.map(&1, fn {day, _} -> {day, nil} end))
+    }
   end
 
   @doc """
@@ -246,6 +270,8 @@ defmodule Atlas.TuistAcquisition do
         ads: group |> Enum.map(& &1.content) |> Enum.reject(&(&1 == "")) |> Enum.uniq() |> Enum.sort(),
         landings: sum(group, :landings),
         signups: sum(group, :signups),
+        runner_activations: sum(group, :runner_activations),
+        simulator_activations: sum(group, :simulator_activations),
         customers: sum(group, :customers)
       }
     end)
@@ -284,8 +310,23 @@ defmodule Atlas.TuistAcquisition do
   # are bucketed by the chart's granularity, on the bucket's first day inside
   # the window, and the previous window, which only feeds totals, collapses
   # onto its first day.
-  defp site_signups("tuist.dev", start_date, end_date, pg_query), do: signups(start_date, end_date, pg_query)
-  defp site_signups(_site, _start_date, _end_date, _pg_query), do: {:ok, []}
+  defp site_signups("tuist.dev", start_date, end_date, pg_query, ch_query) do
+    cohort = signup_cohort_sql(start_date, end_date)
+
+    {launches, available?} =
+      case first_simulator_launches(cohort, start_date, end_date, pg_query, ch_query) do
+        {:ok, launches} ->
+          {launches, true}
+
+        {:error, _} ->
+          Logger.warning("Tuist acquisition simulator activation data unavailable")
+          {[], false}
+      end
+
+    with {:ok, rows} <- signups(cohort, launches, pg_query), do: {:ok, rows, available?}
+  end
+
+  defp site_signups(_site, _start_date, _end_date, _pg_query, _ch_query), do: {:ok, [], true}
 
   defp site_subscriptions("tuist.dev", start_date, end_date, pg_query),
     do: subscriptions(start_date, end_date, pg_query)
@@ -350,10 +391,8 @@ defmodule Atlas.TuistAcquisition do
     end
   end
 
-  # One row holding every (day, channel) group as JSON: the Postgres proxy caps
-  # result rows, and a year of daily channels can exceed it.
-  defp signups(start_date, end_date, pg_query) do
-    sql = """
+  defp signup_cohort_sql(start_date, end_date) do
+    """
     WITH signups AS (
       SELECT u.id AS user_id,
              u.created_at,
@@ -369,15 +408,88 @@ defmodule Atlas.TuistAcquisition do
         AND #{@independent_user}
     ),
     owners AS (
-      SELECT a.id AS account_id, a.user_id
+      SELECT a.id AS account_id, a.user_id, a.created_at AS eligible_at
       FROM accounts a
       WHERE a.user_id IN (SELECT user_id FROM signups)
       UNION ALL
-      SELECT a.id, ur.user_id
+      SELECT a.id, ur.user_id, GREATEST(a.created_at, ur.created_at)
       FROM users_roles ur
       JOIN roles r ON r.id = ur.role_id AND r.resource_type = 'Organization' AND r.name = 'admin'
       JOIN accounts a ON a.organization_id = r.resource_id
       WHERE ur.user_id IN (SELECT user_id FROM signups)
+    ),
+    cohort_accounts AS (
+      SELECT DISTINCT account_id FROM owners
+    )
+    """
+  end
+
+  # One row holding every (day, channel) group as JSON: the Postgres proxy caps
+  # result rows, and a year of daily channels can exceed it.
+  defp signups(cohort, launches, pg_query) do
+    launch_data = launches |> JSON.encode!() |> Base.encode16(case: :lower)
+
+    sql = """
+    #{cohort},
+    -- Pick the winner among all eligible owners, not just those in the report.
+    activation_owners AS (
+      SELECT a.id AS account_id, a.user_id, a.created_at AS eligible_at
+      FROM cohort_accounts ca JOIN accounts a ON a.id = ca.account_id
+      WHERE a.user_id IS NOT NULL
+      UNION ALL
+      SELECT a.id, ur.user_id, GREATEST(a.created_at, ur.created_at)
+      FROM cohort_accounts ca JOIN accounts a ON a.id = ca.account_id
+      JOIN roles r ON r.resource_id = a.organization_id AND r.resource_type = 'Organization' AND r.name = 'admin'
+      JOIN users_roles ur ON ur.role_id = r.id
+    ),
+    activation_signups AS (
+      SELECT o.account_id, u.id AS user_id, o.eligible_at, u.created_at, COALESCE(sa.source, '') AS source
+      FROM activation_owners o JOIN users u ON u.id = o.user_id
+      LEFT JOIN signup_attributions sa ON sa.user_id = u.id
+      WHERE #{@independent_user}
+    ),
+    -- Find the first success before comparing it to signup and membership.
+    -- A pre-existing runner user must not count as a newly activated account.
+    first_successes AS (
+      SELECT a.account_id, j.started_at, j.completed_at
+      FROM cohort_accounts a
+      CROSS JOIN LATERAL (
+        SELECT COALESCE(execution.job_started_at, j.started_at) AS started_at,
+               COALESCE(execution.job_ended_at, j.completed_at) AS completed_at
+        FROM runner_workflow_jobs j
+        #{TuistServer.runner_execution_join()}
+        WHERE j.account_id = a.account_id AND j.conclusion = 'success'
+          AND COALESCE(execution.job_started_at, j.started_at) IS NOT NULL
+          AND COALESCE(execution.job_ended_at, j.completed_at) >= COALESCE(execution.job_started_at, j.started_at)
+        ORDER BY completed_at, j.workflow_job_id
+        LIMIT 1
+      ) j
+    ),
+    activated_accounts AS (
+      SELECT DISTINCT ON (s.account_id) s.account_id, s.user_id
+      FROM activation_signups s
+      JOIN first_successes j ON j.account_id = s.account_id
+        AND j.started_at >= GREATEST(s.created_at, s.eligible_at) AT TIME ZONE 'UTC'
+        AND j.completed_at < (s.created_at + interval '14 days') AT TIME ZONE 'UTC'
+      ORDER BY s.account_id, s.source = '', s.created_at, s.user_id
+    ),
+    activations_per_user AS (
+      SELECT user_id, count(*) AS activations FROM activated_accounts GROUP BY user_id
+    ),
+    simulator_launches AS (
+      SELECT * FROM json_to_recordset(convert_from(decode('#{launch_data}', 'hex'), 'UTF8')::json)
+        AS l(account_id bigint, launched_at timestamp)
+    ),
+    simulator_accounts AS (
+      SELECT DISTINCT ON (s.account_id) s.account_id, s.user_id
+      FROM activation_signups s
+      JOIN simulator_launches l ON l.account_id = s.account_id
+        AND l.launched_at >= GREATEST(s.created_at, s.eligible_at)
+        AND l.launched_at < s.created_at + interval '14 days'
+      ORDER BY s.account_id, s.source = '', s.created_at, s.user_id
+    ),
+    simulator_activations_per_user AS (
+      SELECT user_id, count(*) AS activations FROM simulator_accounts GROUP BY user_id
     ),
     -- Each paying account once, credited like its subscriptions: to the
     -- earliest signup of the window behind it, preferring an attributed one,
@@ -398,9 +510,13 @@ defmodule Atlas.TuistAcquisition do
     grouped AS (
       SELECT s.day, s.source, s.medium, s.campaign, s.content,
              count(*) AS signups,
+             COALESCE(sum(a.activations), 0) AS runner_activations,
+             COALESCE(sum(sim.activations), 0) AS simulator_activations,
              COALESCE(sum(c.customers), 0) AS customers
       FROM signups s
       LEFT JOIN customers_per_user c ON c.user_id = s.user_id
+      LEFT JOIN activations_per_user a ON a.user_id = s.user_id
+      LEFT JOIN simulator_activations_per_user sim ON sim.user_id = s.user_id
       GROUP BY s.day, s.source, s.medium, s.campaign, s.content
     )
     SELECT COALESCE((SELECT json_agg(row_to_json(grouped)) FROM grouped), '[]') AS groups
@@ -417,6 +533,8 @@ defmodule Atlas.TuistAcquisition do
            |> Map.merge(%{
              day: parse_date(group["day"]),
              signups: to_integer(group["signups"]),
+             runner_activations: to_integer(group["runner_activations"]),
+             simulator_activations: to_integer(group["simulator_activations"]),
              customers: to_integer(group["customers"])
            })
          end)}
@@ -427,6 +545,66 @@ defmodule Atlas.TuistAcquisition do
       {:error, reason} ->
         Logger.warning("Tuist acquisition signups query failed: #{inspect(reason)}")
         {:error, reason}
+    end
+  end
+
+  # Find the first launch before filtering to the cohort dates, so older
+  # accounts don't activate again when they launch an app during the window.
+  defp first_simulator_launches(cohort, start_date, end_date, pg_query, ch_query) do
+    cohort_query = """
+    #{cohort}
+    SELECT count(*) AS count, COALESCE(json_agg(account_id), '[]') AS simulator_account_ids
+    FROM (SELECT account_id FROM cohort_accounts LIMIT #{@max_simulator_accounts + 1}) bounded
+    """
+
+    with {:ok, %{"rows" => [%{"count" => count, "simulator_account_ids" => ids}]}} <- pg_query.(cohort_query, limit: 1),
+         true <- to_integer(count) <= @max_simulator_accounts,
+         {:ok, ids} <- if(is_binary(ids), do: JSON.decode(ids), else: {:ok, ids}),
+         true <- is_list(ids) and length(ids) == to_integer(count) do
+      ids
+      |> Enum.chunk_every(@simulator_batch_size)
+      |> Enum.reduce_while({:ok, []}, fn ids, {:ok, launches} ->
+        case simulator_launch_batch(ids, start_date, end_date, ch_query) do
+          {:ok, batch} -> {:cont, {:ok, batch ++ launches}}
+          {:error, _} = error -> {:halt, error}
+        end
+      end)
+    else
+      _ -> {:error, :simulator_cohort_unavailable}
+    end
+  end
+
+  defp simulator_launch_batch(ids, start_date, end_date, ch_query) do
+    sql = """
+    SELECT toJSONString(groupArray(map('account_id', toString(account_id), 'launched_at', toString(first_at, 'UTC')))) AS launches
+    FROM (
+      SELECT account_id, min(inserted_at) AS first_at
+      FROM sandbox_events
+      WHERE event = 'simulator_app_launched' AND source = 'api' AND inserted_at < {end_ts:DateTime('UTC')}
+        AND account_id IN {account_ids:Array(Int64)}
+      GROUP BY account_id
+      HAVING first_at >= {start_ts:DateTime('UTC')}
+    )
+    """
+
+    params = %{
+      "account_ids" => ids,
+      "start_ts" => "#{start_date} 00:00:00",
+      "end_ts" => "#{Date.add(end_date, 15)} 00:00:00"
+    }
+
+    case ch_query.(sql, params: params, limit: 1) do
+      {:ok, %{"rows" => [%{"launches" => launches}], "truncated" => false}} when is_binary(launches) ->
+        case JSON.decode(launches) do
+          {:ok, launches} when is_list(launches) -> {:ok, launches}
+          _ -> {:error, :invalid_simulator_data}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
+
+      _ ->
+        {:error, :simulator_activations_unavailable}
     end
   end
 
@@ -542,6 +720,8 @@ defmodule Atlas.TuistAcquisition do
         content: content,
         landings: landings,
         signups: signups,
+        runner_activations: if(signups > 0 and noise.(:runner_activations) < 0.8, do: 1, else: 0),
+        simulator_activations: if(signups > 0 and noise.(:simulator_activations) < 0.7, do: 1, else: 0),
         customers: min(customers, signups)
       }
     end
@@ -578,6 +758,8 @@ defmodule Atlas.TuistAcquisition do
         Map.merge(key, %{
           landings: sum(group, :landings),
           signups: sum(group, :signups),
+          runner_activations: sum(group, :runner_activations),
+          simulator_activations: sum(group, :simulator_activations),
           customers: sum(group, :customers)
         })
       end)
@@ -593,6 +775,8 @@ defmodule Atlas.TuistAcquisition do
         landings: series(rows, :landings, start_date, end_date, granularity),
         signups: series(rows, :signups, start_date, end_date, granularity),
         attributed_signups: series(attributed, :signups, start_date, end_date, granularity),
+        runner_activations: series(rows, :runner_activations, start_date, end_date, granularity),
+        simulator_activations: series(rows, :simulator_activations, start_date, end_date, granularity),
         customers: series(rows, :customers, start_date, end_date, granularity)
       }
     }
@@ -603,6 +787,8 @@ defmodule Atlas.TuistAcquisition do
       landings: sum(rows, :landings),
       signups: sum(rows, :signups),
       attributed_signups: rows |> Enum.filter(&(&1.source != "")) |> sum(:signups),
+      runner_activations: sum(rows, :runner_activations),
+      simulator_activations: sum(rows, :simulator_activations),
       customers: sum(rows, :customers)
     }
   end

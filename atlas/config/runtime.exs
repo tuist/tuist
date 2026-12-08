@@ -464,6 +464,13 @@ if license_signing_private_key = System.get_env("ATLAS_LICENSE_SIGNING_PRIVATE_K
   config :atlas, :licenses, signing_private_key: license_signing_private_key
 end
 
+# Setting the seed turns on hybrid ed25519+mldsa65 license files, for the
+# license and account IDs in the scope or, without one, every license. See
+# server/docs/license-signatures.md before changing either.
+config :atlas, :licenses,
+  mldsa65_signing_seed: System.get_env("ATLAS_LICENSE_MLDSA65_SIGNING_SEED"),
+  mldsa65_scope: System.get_env("ATLAS_LICENSE_MLDSA65_SCOPE")
+
 # Headless-browser pool for the `browse_url` MCP tool. Off by default; set
 # CHROME_PATH (typically baked into the Docker image) to enable.
 if chrome_path = System.get_env("CHROME_PATH") do
@@ -633,6 +640,16 @@ case System.get_env("MCP_PROXY_SERVERS") do
         "account-rulesets.read"
       ]
 
+      # Identity and refresh, zone lookup by name, and account API token
+      # management (Cloudflare's OAuth catalogue has no user-token scope).
+      cloudflare_token_scopes = [
+        "user:read",
+        "account:read",
+        "offline_access",
+        "zone.read",
+        "account-api-tokens.write"
+      ]
+
       config :atlas, :mcp_proxy,
         servers: [
           %{
@@ -778,6 +795,25 @@ case System.get_env("MCP_PROXY_SERVERS") do
             scopes: cloudflare_read_scopes,
             max_scopes: cloudflare_read_scopes,
             tool_allowlist: ["search", "execute", "docs", "whoami"]
+          },
+          # A second Cloudflare connection whose grant may change account API
+          # token policies, kept apart so the general one above stays
+          # read-only. Agents see only `whoami` here; the token tools
+          # (Atlas.Integrations.CloudflareTokens) send fixed requests through
+          # its `execute`, and every policy change waits for the caller's
+          # approval of the exact before/after policy. User-owned tokens have
+          # no OAuth scope and stay a dashboard edit by their owner.
+          %{
+            name: "cloudflare-tokens",
+            url: "https://mcp.cloudflare.com/mcp",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.cloudflare.com/authorize",
+            token_url: "https://mcp.cloudflare.com/token",
+            registration_url: "https://mcp.cloudflare.com/register",
+            scopes: cloudflare_token_scopes,
+            max_scopes: cloudflare_token_scopes,
+            allowed_user_emails: ["marek@tuist.dev", "pedro@tuist.dev"],
+            tool_allowlist: ["whoami"]
           },
           # Stripe's hosted MCP server, reached with each person's own Stripe
           # login: Stripe's consent screen picks the accounts and sandboxes

@@ -12,8 +12,10 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/scaling"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -458,6 +460,53 @@ func TestSandboxAllocationsAvoidHostsForAnUnseatedProtectedFloor(t *testing.T) {
 	if grants["node-b"].Avoid || grants["node-b.remote-execution"].Avoid {
 		t.Fatal("an open host must not be avoided")
 	}
+	floorTaints := func() map[string]string {
+		out := map[string]string{}
+		for _, name := range []string{"node-a", "node-b", "node-c", "node-d"} {
+			node := &corev1.Node{}
+			if err := c.Get(context.Background(), client.ObjectKey{Name: name}, node); err != nil {
+				t.Fatal(err)
+			}
+			if v := floorTaintValue(node); v != "" {
+				out[name] = v
+			}
+		}
+		return out
+	}
+	// The avoided host also stops taking other pools' runners.
+	if got := floorTaints(); len(got) != 1 || got["node-c"] != big.Name {
+		t.Fatalf("floor taints = %v, want only node-c for %s", got, big.Name)
+	}
+
+	// Queued jobs come first. Without node-c the fleet has about 26 CPUs
+	// free; 14 small jobs beyond small's one idle runner need 28, so the
+	// host's taint lifts, and 10 (20 CPUs) leave it tainted. The mark stays
+	// either way, so the floor comes back to the same host.
+	for _, tc := range []struct {
+		queued  int32
+		tainted int
+	}{{15, 0}, {11, 1}} {
+		fleet.members[small.Name] = fleetMember{pool: small, queued: tc.queued}
+		if err := r.publishSandboxAllocations(context.Background(), big, fleet); err != nil {
+			t.Fatal(err)
+		}
+		if got, taints := avoidedFor(), floorTaints(); len(got) != 1 || got["node-c"] != big.Name || len(taints) != tc.tainted {
+			t.Fatalf("%d small jobs queued: avoided %v, tainted %v, want node-c avoided and %d tainted", tc.queued, got, taints, tc.tainted)
+		}
+	}
+	fleet.members[small.Name] = fleetMember{pool: small}
+
+	// big's reconciler retires the other pools' idle runners on its host.
+	pools := &RunnerPoolReconciler{Client: c, APIReader: c}
+	if err := pools.retireIdlePodsOnFloorHosts(context.Background(), big); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: "tuist-runners", Name: "small-warm"}, &corev1.Pod{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("small's idle runner on big's floor host must be retired, got %v", err)
+	}
+	if err := c.Get(context.Background(), client.ObjectKey{Namespace: "tuist-runners", Name: "big-warm"}, &corev1.Pod{}); err != nil {
+		t.Fatalf("the floor's own runner must stay: %v", err)
+	}
 
 	// Once a second idle runner of the floor is seated, node-c reopens.
 	second := withCPU(idleLinuxRunner("big-warm-2", big.Name, "node-b", 32, time.Hour), "30")
@@ -468,10 +517,29 @@ func TestSandboxAllocationsAvoidHostsForAnUnseatedProtectedFloor(t *testing.T) {
 	if err := r.publishSandboxAllocations(context.Background(), big, fleet); err != nil {
 		t.Fatal(err)
 	}
-	if got := avoidedFor(); len(got) != 0 {
-		t.Fatalf("a seated floor must stop avoiding its hosts, still avoided: %v", got)
+	if got, taints := avoidedFor(), floorTaints(); len(got) != 0 || len(taints) != 0 {
+		t.Fatalf("a seated floor must stop holding its hosts, still avoided %v, tainted %v", got, taints)
 	}
 	if grants["node-c"].Avoid || grants["node-c.remote-execution"].Avoid {
 		t.Fatalf("reopened host's grants still avoided: %+v %+v", grants["node-c"], grants["node-c.remote-execution"])
+	}
+}
+
+// Two floors never trade a host: one held for another pool's floor ranks
+// after every open host, even one with more sandbox CPU, so a host half
+// emptied for one floor is not handed to the other.
+func TestSandboxFloorHostsPreferHostsNoOtherFloorHolds(t *testing.T) {
+	big := linuxFleetPool("big", 1, 32768, 1, 10)
+	big.Spec.PodCPUMilli = 30000
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+	riseL := func(name string) corev1.Node { return *linuxNodeWithResources(name, "runners-linux", 31, 125*1024) }
+	held := riseL("node-a")
+	held.Annotations = map[string]string{sandboxAvoidForAnnotation: "other"}
+	nodes := []corev1.Node{held, riseL("node-b")}
+	daemons := []sandboxDaemon{{node: "node-b", cpuMilli: 4000}}
+
+	avoided, yielded := sandboxFloorHosts(nodes, nil, daemons, map[string]*tuistv1.RunnerPool{big.Name: big}, nil)
+	if len(avoided) != 1 || avoided["node-b"] != big.Name || len(yielded) != 0 {
+		t.Fatalf("avoided %v, yielded %v, want only node-b for %s", avoided, yielded, big.Name)
 	}
 }

@@ -6,8 +6,10 @@ import TuistGenerator
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct LocalPackageTestFocusTests {
     @Test(arguments: [false, true])
     func preservesTestDependencyClosureUnlessExplicitlyFocused(explicitFocus: Bool) throws {

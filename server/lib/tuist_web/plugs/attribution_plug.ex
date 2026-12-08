@@ -15,7 +15,9 @@ defmodule TuistWeb.Plugs.AttributionPlug do
     * `:signup` (the sign-up and sign-in pages): a visit from another site
       without campaign parameters is redirected to the same page with the site
       as `utm_source` and `referral` as `utm_medium`, so the page's URL carries
-      the first touch like any campaign link.
+      the first touch like any campaign link. A visit from one of this site's
+      marketing or documentation pages is redirected with that page as
+      `from_page`, so the sign-up is counted by the page that led to it.
     * `:oauth_request` (an identity provider sign-in starting): the campaign
       the sign-up page passed along is held on the server for an hour under
       the OAuth `state` sent through the provider, for the callback to pick up.
@@ -27,6 +29,7 @@ defmodule TuistWeb.Plugs.AttributionPlug do
   import Plug.Conn
 
   alias Tuist.Marketing.Attribution
+  alias TuistWeb.Marketing.Localization
   alias TuistWeb.RateLimit
   alias TuistWeb.RemoteIp
 
@@ -64,27 +67,28 @@ defmodule TuistWeb.Plugs.AttributionPlug do
   def call(%Plug.Conn{method: "GET", request_path: path} = conn, :signup) when path in @signup_entry_paths do
     conn = fetch_query_params(conn)
 
-    with nil <- Attribution.from_params(conn.query_params),
-         host when is_binary(host) <- referrer_host(conn) do
-      # Appended to the raw query, which keeps the page's own parameters
-      # exactly as they came, nested and repeated ones included.
-      query =
-        [conn.query_string, URI.encode_query(%{"utm_source" => host, "utm_medium" => "referral"})]
-        |> Enum.reject(&(&1 == ""))
-        |> Enum.join("&")
+    case Map.merge(referral_campaign(conn), from_page(conn)) do
+      additions when additions == %{} ->
+        conn
 
-      conn
-      |> redirect(to: path <> "?" <> query)
-      |> halt()
-    else
-      _ -> conn
+      additions ->
+        # Appended to the raw query, which keeps the page's own parameters
+        # exactly as they came, nested and repeated ones included.
+        query =
+          [conn.query_string, URI.encode_query(additions)]
+          |> Enum.reject(&(&1 == ""))
+          |> Enum.join("&")
+
+        conn
+        |> redirect(to: path <> "?" <> query)
+        |> halt()
     end
   end
 
   def call(%Plug.Conn{method: "GET"} = conn, :oauth_request) do
     conn = fetch_query_params(conn)
 
-    case Attribution.from_params(conn.query_params) do
+    case Attribution.signup_from_params(conn.query_params) do
       nil ->
         conn
 
@@ -116,6 +120,39 @@ defmodule TuistWeb.Plugs.AttributionPlug do
       RateLimit.hit("attribution:#{RemoteIp.get(conn)}", limit: @writes_per_client, window: to_timeout(hour: 1))
     )
   end
+
+  defp referral_campaign(conn) do
+    with nil <- Attribution.from_params(conn.query_params),
+         host when is_binary(host) <- referrer_host(conn) do
+      %{"utm_source" => host, "utm_medium" => "referral"}
+    else
+      _ -> %{}
+    end
+  end
+
+  # The marketing or documentation page a visit left for the sign-up form,
+  # read once from this site's `Referer` and then carried in the URL like a
+  # campaign, so the sign-up can be counted by the page that led to it
+  # (`Tuist.Marketing.Attribution.record_signup/1`). Kept as the page's
+  # English path, as the pageview beacon counts it.
+  defp from_page(conn) do
+    param = Attribution.signup_page_param()
+
+    with nil <- conn.query_params[param],
+         [referer | _] <- get_req_header(conn, "referer"),
+         %URI{host: host, path: path} when is_binary(path) <- URI.parse(referer),
+         true <- same_host?(host, conn.host),
+         page = path |> Localization.path_without_locale() |> trim_trailing_slash(),
+         true <- Attribution.page_path?(page),
+         %{type: type} when type in [:marketing, :docs] <- Phoenix.Router.route_info(TuistWeb.Router, "GET", page, host) do
+      %{param => page}
+    else
+      _ -> %{}
+    end
+  end
+
+  defp trim_trailing_slash("/"), do: "/"
+  defp trim_trailing_slash(path), do: String.trim_trailing(path, "/")
 
   defp referrer_host(conn) do
     conn |> get_req_header("referer") |> List.first() |> Attribution.external_referrer_host(conn.host)

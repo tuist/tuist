@@ -150,6 +150,8 @@ const KURA_OTEL_SERVICE_NAME: &str = "KURA_OTEL_SERVICE_NAME";
 const KURA_OTEL_DEPLOYMENT_ENVIRONMENT: &str = "KURA_OTEL_DEPLOYMENT_ENVIRONMENT";
 const KURA_SENTRY_DSN: &str = "KURA_SENTRY_DSN";
 const KURA_SENTRY_PULSE_DSN: &str = "KURA_SENTRY_PULSE_DSN";
+const KURA_SENTRY_PULSE_CA_CERT_PEM: &str = "KURA_SENTRY_PULSE_CA_CERT_PEM";
+const KURA_SENTRY_PULSE_TLS_OVERRIDE: &str = "KURA_SENTRY_PULSE_TLS_OVERRIDE";
 const KURA_REQUEST_LOG_SAMPLE_RATE: &str = "KURA_REQUEST_LOG_SAMPLE_RATE";
 const KURA_SLOW_REQUEST_THRESHOLD_MS: &str = "KURA_SLOW_REQUEST_THRESHOLD_MS";
 const KURA_WARNING_LOG_INTERVAL_MS: &str = "KURA_WARNING_LOG_INTERVAL_MS";
@@ -302,6 +304,11 @@ pub struct Config {
     /// `sentry_dsn`; an unparseable value is reported and ignored rather than
     /// failing startup, so this copy can never stop Kura.
     pub sentry_pulse_dsn: Option<String>,
+    /// The CA, as PEM, that Pulse's TLS certificate is verified against
+    /// instead of the native trust store. When set, an `http://` Pulse DSN
+    /// moves to `https://` on the same port. `KURA_SENTRY_PULSE_TLS_OVERRIDE`
+    /// `off` leaves it unset, so a restart sends the copy back to plaintext.
+    pub sentry_pulse_ca_pem: Option<String>,
     pub request_log_sample_rate: f64,
     pub slow_request_threshold_ms: u64,
     pub warning_log_interval_ms: u64,
@@ -1857,6 +1864,18 @@ impl Config {
         let sentry_pulse_dsn = lookup(KURA_SENTRY_PULSE_DSN)
             .map(|value| value.trim().to_owned())
             .filter(|value| !value.is_empty());
+        let sentry_pulse_tls_off =
+            lookup(KURA_SENTRY_PULSE_TLS_OVERRIDE).is_some_and(|value| value.trim() == "off");
+        let sentry_pulse_ca_pem = lookup(KURA_SENTRY_PULSE_CA_CERT_PEM)
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty() && !sentry_pulse_tls_off);
+        let sentry_pulse_dsn = match (sentry_pulse_dsn, &sentry_pulse_ca_pem) {
+            (Some(dsn), Some(_)) => Some(match dsn.strip_prefix("http://") {
+                Some(rest) => format!("https://{rest}"),
+                None => dsn,
+            }),
+            (dsn, _) => dsn,
+        };
         let request_log_sample_rate = optional_parsed_value(
             &mut lookup,
             KURA_REQUEST_LOG_SAMPLE_RATE,
@@ -2126,6 +2145,7 @@ impl Config {
             ),
             sentry_dsn,
             sentry_pulse_dsn,
+            sentry_pulse_ca_pem,
             request_log_sample_rate,
             slow_request_threshold_ms,
             warning_log_interval_ms,
@@ -3665,6 +3685,43 @@ mod tests {
         let config = config_from(&[(KURA_SENTRY_PULSE_DSN, "not-a-sentry-dsn")])
             .expect("an invalid sentry pulse dsn must not fail configuration");
         assert_eq!(config.sentry_pulse_dsn.as_deref(), Some("not-a-sentry-dsn"));
+    }
+
+    #[test]
+    fn from_lookup_moves_the_sentry_pulse_dsn_to_tls_with_its_ca_unless_overridden() {
+        let dsn = (
+            KURA_SENTRY_PULSE_DSN,
+            "http://sentry:secret@pulse.observability:4000/v1/sentry/kura/1",
+        );
+        let ca = (
+            KURA_SENTRY_PULSE_CA_CERT_PEM,
+            " -----BEGIN CERTIFICATE-----\n",
+        );
+
+        let config = config_from(&[dsn, ca]).expect("a pulse CA must be accepted");
+        assert_eq!(
+            config.sentry_pulse_dsn.as_deref(),
+            Some("https://sentry:secret@pulse.observability:4000/v1/sentry/kura/1")
+        );
+        assert_eq!(
+            config.sentry_pulse_ca_pem.as_deref(),
+            Some("-----BEGIN CERTIFICATE-----")
+        );
+
+        for value in ["off", " off\n"] {
+            let config = config_from(&[dsn, ca, (KURA_SENTRY_PULSE_TLS_OVERRIDE, value)])
+                .expect("the override must be accepted");
+            assert_eq!(config.sentry_pulse_dsn.as_deref(), Some(dsn.1));
+            assert_eq!(config.sentry_pulse_ca_pem, None);
+        }
+
+        let config = config_from(&[dsn, ca, (KURA_SENTRY_PULSE_TLS_OVERRIDE, "")])
+            .expect("an empty override must be accepted");
+        assert!(config.sentry_pulse_dsn.unwrap().starts_with("https://"));
+
+        let config = config_from(&[dsn]).expect("no CA keeps the dsn");
+        assert_eq!(config.sentry_pulse_dsn.as_deref(), Some(dsn.1));
+        assert_eq!(config.sentry_pulse_ca_pem, None);
     }
 
     #[test]

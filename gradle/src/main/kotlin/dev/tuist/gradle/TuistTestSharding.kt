@@ -282,6 +282,9 @@ abstract class TuistPrepareTestShardsTask : DefaultTask() {
     @get:Internal
     abstract val trackedFiles: ListProperty<String>
 
+    @get:Internal
+    abstract val coveragePaths: ListProperty<String>
+
     @TaskAction
     fun execute() {
         val shardingService = createShardingService()
@@ -320,7 +323,8 @@ abstract class TuistPrepareTestShardsTask : DefaultTask() {
                 rootDirectory = rootDirectory.get().asFile,
                 rootProjectName = rootProjectName.get(),
                 moduleTestDirectories = moduleTestDirectories.get().mapValues { it.value.split('\n').filter(String::isNotEmpty) },
-                trackedFiles = trackedFiles.get()
+                trackedFiles = trackedFiles.get(),
+                coveragePaths = coveragePaths.get()
             ).decide(modules)
             TestSelectionInvocation.log(outcome, logger)
             // Whatever the outcome, as the CLI sends it: the server links a fallback's shards to it too.
@@ -501,6 +505,7 @@ abstract class TuistTestShardingPlugin @Inject constructor(
                     rootProjectName.set(config.rootProjectName)
                     moduleTestDirectories.set(project.provider { dependents.value.mapValues { it.value.joinToString("\n") } })
                     trackedFiles.set(config.trackedFiles)
+                    coveragePaths.set(CoveragePaths.of(project.gradle, config))
                 }
             }
         }

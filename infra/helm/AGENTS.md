@@ -16,8 +16,8 @@ The runner queue-time p90 rule is in `k8s-monitoring/runner-queue-time-alert-rul
 tested by `test-runner-queue-time-alert.sh`; it reads a server histogram, so
 renaming its `limit_held` or `platform` tags breaks the rule.
 Runner macOS host-health rules are in `k8s-monitoring/runner-macos-host-alert-rules.json`;
-`test-runner-macos-host-alerts.sh` tests their risk, socket-count and collector
-freshness expressions with promtool. Keep the four `macos_host_*` metric families
+`test-runner-macos-host-alerts.sh` tests their risk, socket-count, collector
+freshness and wired-memory expressions with promtool. Keep the four `macos_host_*` metric families
 in the Mac scrape allow-list. Rule JSON is a Grafana provisioning payload, not a
 Helm-installed resource; publishing it is a separate rollout step.
 

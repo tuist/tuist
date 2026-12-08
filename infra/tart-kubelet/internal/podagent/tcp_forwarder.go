@@ -143,6 +143,10 @@ func rawTCPRelay(client net.Conn, target string, logger *slog.Logger) {
 	copyBidirectional(client, upstream)
 }
 
+// upstreamDrainTimeout bounds how long a relay keeps reading the upstream
+// after its client stopped sending.
+const upstreamDrainTimeout = 2 * time.Second
+
 func copyBidirectional(client net.Conn, upstream net.Conn) {
 	var copies sync.WaitGroup
 	copies.Add(2)
@@ -154,6 +158,10 @@ func copyBidirectional(client net.Conn, upstream net.Conn) {
 		} else {
 			_ = upstream.Close()
 		}
+		// Once the client is gone, give the upstream a moment to finish its
+		// reply. An upstream that never closes its side, such as Tart's VNC
+		// server, would otherwise keep this relay and Stop() waiting.
+		_ = upstream.SetReadDeadline(time.Now().Add(upstreamDrainTimeout))
 	}()
 	go func() {
 		defer copies.Done()

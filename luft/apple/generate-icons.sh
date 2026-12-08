@@ -19,6 +19,9 @@ ink = Image.new("RGBA", source.size, (25, 25, 25, 255))
 ink.putalpha(alpha)
 ink = ink.crop(alpha.getbbox())
 ink.save(web / "wind-wave.webp", lossless=True, method=6)
+ink.resize((276, round(276 * ink.height / ink.width)), Image.Resampling.LANCZOS).save(
+    "apple/Resources/Assets.xcassets/LuftWindMark.imageset/wind-mark.png", optimize=True
+)
 
 # A larger optical size keeps a horizontal pen stroke legible as an app icon.
 source = Image.new("RGB", (1024, 1024), "white")

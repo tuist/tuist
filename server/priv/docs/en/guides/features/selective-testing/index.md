@@ -7,28 +7,32 @@
 ---
 # Selective testing {#selective-testing}
 
-As projects grow, running every test on every push stops being viable. Tuist Selective Testing drastically reduces test time by running only the tests affected by what changed since the last successful run, using our <.localized_link href="/guides/features/projects/hashing">hashing algorithm</.localized_link>. For other ways to cut test time, such as sharding and fixing slow tests, see [Slow tests](https://tuist.dev/solutions/slow-tests).
+As projects grow, running every test on every push stops being viable. Tuist Selective Testing runs only the tests your change can affect, so continuous integration lands feedback in seconds. For other ways to cut test time, such as sharding and fixing slow tests, see [Slow tests](https://tuist.dev/solutions/slow-tests).
 
-## Supported build systems {#supported-build-systems}
+Tuist decides what a change can affect in one of two ways:
 
-- <.localized_link href="/guides/features/selective-testing/generated-xcode-project">Generated Xcode project</.localized_link>
-- <.localized_link href="/guides/features/selective-testing/gradle">Gradle</.localized_link>, with the coverage strategy
+- **By hashing.** In generated Xcode projects, Tuist hashes each test target and its dependencies with our <.localized_link href="/guides/features/projects/hashing">hashing algorithm</.localized_link>, and skips the targets whose hash already passed.
+- **By coverage.** Tuist records which files each test executed on earlier runs, and runs only the tests whose code the change since a recent full run touched. A changed file no test executed, such as a README, selects no test.
 
-Support for other build systems is planned.
-
-## Tracked files {#tracked-files}
-
-Coverage-based selection runs the tests whose recorded coverage includes a changed file, so a changed file no test's coverage includes, such as a README, selects no test. Some files can affect tests without showing up in their coverage: dependency pins, build settings, a fixture a test reads, or a resource loaded at runtime. When a file matching a tracked-file pattern changes, coverage isn't applied and every test runs.
-
-Tuist tracks each build system's manifests, lockfiles and build settings by default. Add your own glob patterns, relative to your project's directory, next to the coverage strategy. A pattern starting with `!` excludes the files it matches, Tuist's defaults included:
-
-- **Generated Xcode project:** `trackedFiles` in `Tuist.swift`, as <.localized_link href="/guides/features/selective-testing/generated-xcode-project#tracked-files">its guide</.localized_link> describes.
-- **Mix:** `tracked_files` in `mix.exs`:
-
-```elixir
-def project do
-  [tuist: [selective_testing: [strategy: :coverage, tracked_files: ["test/fixtures/**", "!config/dev.exs"]]]]
-end
-```
-
-A test run's Selective Testing tab lists every pattern the run used in its Config tab, with where each one comes from and which one matched a changed file.
+<.home_cards>
+  <.home_card
+    title="Generated projects"
+    details="Skip test targets whose hash already passed, or select tests by coverage, in Tuist generated projects with tuist test."
+    link="/guides/features/selective-testing/generated-xcode-project"
+/>
+  <.home_card
+    title="Elixir"
+    details="Run only the tests a change can affect in Elixir projects tested with mix test --cover."
+    link="/guides/features/selective-testing/elixir"
+/>
+  <.home_card
+    title="Gradle"
+    details="Skip the tests a change can't affect in Gradle projects, with the coverage each test recorded."
+    link="/guides/features/selective-testing/gradle"
+/>
+  <.home_card
+    title="Rust"
+    details="Skip the Cargo tests a change can't affect, with the coverage each test recorded under tuist cargo test."
+    link="/guides/features/selective-testing/rust"
+/>
+</.home_cards>

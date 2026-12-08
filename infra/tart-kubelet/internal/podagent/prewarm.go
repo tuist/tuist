@@ -36,6 +36,9 @@ const defaultPrewarmTimeout = time.Hour
 // Pod's first VM takes.
 type goldenEnsurer interface {
 	ensureGolden(ctx context.Context, image string) (name string, materialized bool, err error)
+	// Base prewarming keeps only an OCI record, not a runnable golden.
+	prewarmBase(ctx context.Context, image string) error
+	uncachedBases(ctx context.Context, bases []string) ([]string, error)
 	// heldGoldens names the golden bases on this host's disk.
 	heldGoldens(ctx context.Context) (map[string]struct{}, error)
 	// podsAwaitGolden reports whether a Pod waits on a golden pull.

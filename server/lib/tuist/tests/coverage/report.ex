@@ -109,8 +109,7 @@ defmodule Tuist.Tests.Coverage.Report do
   @doc """
   A run behind a commit or branch (`Tuist.Tests.Coverage.Commits.run_cursor_page/3`):
   `full`, `partial` when it skipped tests on purpose (one that skipped every
-  test measured nothing: no lines, 0%), or `discarded` when it ran from a dirty checkout, whose coverage
-  never joins its commit's.
+  test measured nothing: no lines, 0%), and `git_dirty`, whether its checkout had uncommitted changes.
   """
   def run_row(run) do
     %{
@@ -118,6 +117,7 @@ defmodule Tuist.Tests.Coverage.Report do
       git_commit_sha: run.git_commit_sha,
       scheme: run.scheme,
       status: run_status(run),
+      git_dirty: Map.get(run, :git_dirty) || false,
       covered_lines: run.covered_lines,
       executable_lines: run.executable_lines,
       coverage: Coverage.percentage(run.covered_lines, run.executable_lines),
@@ -125,7 +125,6 @@ defmodule Tuist.Tests.Coverage.Report do
     }
   end
 
-  defp run_status(%{git_dirty: true}), do: "discarded"
   defp run_status(%{partial: true}), do: "partial"
   defp run_status(_run), do: "full"
 

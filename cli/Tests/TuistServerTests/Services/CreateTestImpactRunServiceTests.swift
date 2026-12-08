@@ -2,8 +2,10 @@ import Foundation
 import OpenAPIRuntime
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct CreateTestImpactRunServiceTests {
     private typealias Output = Operations.createTestImpactRun.Output
 
@@ -25,7 +27,8 @@ struct CreateTestImpactRunServiceTests {
             scheme: "Shop",
             testPlan: nil,
             destination: nil,
-            trackedFiles: ["Fixtures/**", "!Docs/**"]
+            trackedFiles: ["Fixtures/**", "!Docs/**"],
+            paths: ["App/**", "!App/Legacy/**"]
         )
     }
 
@@ -59,6 +62,7 @@ struct CreateTestImpactRunServiceTests {
         #expect(body.xcode == .init(destination: nil, scheme: "Shop", test_plan: nil))
         #expect(body.dirty == true)
         #expect(body.tracked_files == ["Fixtures/**", "!Docs/**"])
+        #expect(body.paths == ["App/**", "!App/Legacy/**"])
         #expect(body.changed_files_count == 3)
         #expect(body.changed_files == [
             .init(affected_modules: nil, blob: "b1", path: "Configs/Base.xcconfig", status: "M"),

@@ -11,8 +11,10 @@ import TuistGit
 import TuistRootDirectoryLocator
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct CoverageBuildSourcesServiceTests {
     private let gitController = MockGitControlling()
     private let rootDirectoryLocator = MockRootDirectoryLocating()

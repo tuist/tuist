@@ -27,9 +27,11 @@ func pattern(n int, seed byte) []byte {
 // sessionClient is the client side of a resumable forward, as the CLI runs
 // it.
 type sessionClient struct {
-	t        *testing.T
-	relay    string
-	send     []byte
+	t     *testing.T
+	relay string
+	send  []byte
+	// end sends 'F' after send, as when the local client closed its side.
+	end      bool
 	mu       sync.Mutex
 	received []byte
 	fin      bool
@@ -74,6 +76,13 @@ func (c *sessionClient) attach(ticket string, dropAfter int) bool {
 			}
 			sendAt = end
 			time.Sleep(time.Millisecond)
+		}
+		if c.end {
+			wmu.Lock()
+			if writeRecord(w, recordFin, nil) == nil {
+				_ = w.Flush()
+			}
+			wmu.Unlock()
 		}
 	}()
 	for {
@@ -196,5 +205,61 @@ func TestSessionResumesAfterTheRelayConnectionDrops(t *testing.T) {
 	sum = sha256.Sum256([]byte("third"))
 	if _, err = m.OpenPort(ctx, protocol.OpenPortArgs{SandboxID: a.SandboxID, Port: port, TicketSHA256: hex.EncodeToString(sum[:]), ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(), Session: session}); err == nil {
 		t.Fatal("resumed a finished session")
+	}
+}
+
+func TestSessionClientEndHalfClosesTheGuestConnection(t *testing.T) {
+	m, _, _, a := harness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	fromClient := pattern(2<<20, 3)
+	reply := []byte("received everything")
+	guest, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer guest.Close()
+	gotByGuest := make(chan []byte, 1)
+	go func() {
+		conn, err := guest.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		// A slow reader: the client's 'F' arrives while most of its bytes
+		// still wait for the guest.
+		time.Sleep(300 * time.Millisecond)
+		got, _ := io.ReadAll(conn)
+		gotByGuest <- got
+		// The guest answers after the client's end, as a server does.
+		_, _ = conn.Write(reply)
+	}()
+	relay, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.PortRelay = relay.Addr().String()
+	go ServePorts(ctx, relay, func() *Manager { return m })
+	sum := sha256.Sum256([]byte("ticket"))
+	if _, err = m.OpenPort(ctx, protocol.OpenPortArgs{SandboxID: a.SandboxID, Port: guest.Addr().(*net.TCPAddr).Port, TicketSHA256: hex.EncodeToString(sum[:]), ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(), Session: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	client := &sessionClient{t: t, relay: relay.Addr().String(), send: fromClient, end: true}
+	if !client.attach("ticket", 0) {
+		t.Fatal("the session did not finish")
+	}
+	select {
+	case got := <-gotByGuest:
+		if !bytes.Equal(got, fromClient) {
+			t.Fatalf("the guest received %d of the client's %d bytes", len(got), len(fromClient))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the guest never saw the client's end")
+	}
+	if !bytes.Equal(client.received, reply) {
+		t.Fatalf("client received %q, want the guest's reply", client.received)
 	}
 }

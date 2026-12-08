@@ -4,6 +4,7 @@ import Testing
     import CommonCrypto
 #endif
 
+import TestCoverageAttribution
 @testable import TuistRunnerCommand
 
 /// Replays fixed input and records what the handshake wrote.
@@ -27,6 +28,7 @@ private actor ScriptedStream: RunnerVNCByteStream {
     }
 }
 
+@Suite(.coverageAttribution)
 struct RunnerVNCHandshakeTests {
     private let version = Data("RFB 003.008\n".utf8)
     private let challenge = Data((0 ..< 16).map { UInt8($0) })
@@ -68,6 +70,19 @@ struct RunnerVNCHandshakeTests {
     @Test func offersTheViewerAPasswordWhileTheRelayGetsNoAuthentication() async throws {
         let relay = ScriptedStream(relayInput)
         let viewer = ScriptedStream(version + Data([2]) + expectedResponse)
+
+        try await RunnerVNCHandshake.bridge(viewer: viewer, relay: relay, password: "tuistvnc", challenge: { challenge })
+
+        #expect(await relay.output == version + Data([1]))
+        #expect(await viewer.output == version + Data([1, 2]) + challenge + Data([0, 0, 0, 0]))
+    }
+
+    /// macOS Screen Sharing answers Apple's RFB 3.889. Passed on unchanged, Tart's VNC server would expect Apple's
+    /// authentication and the relay would drop the connection.
+    @Test func speaksStandardRFB38ToBothSidesWhenTheViewerAnswersApplesVersion() async throws {
+        let apple = Data("RFB 003.889\n".utf8)
+        let relay = ScriptedStream(apple + Data([1, 1]) + Data([0, 0, 0, 0]))
+        let viewer = ScriptedStream(apple + Data([2]) + expectedResponse)
 
         try await RunnerVNCHandshake.bridge(viewer: viewer, relay: relay, password: "tuistvnc", challenge: { challenge })
 

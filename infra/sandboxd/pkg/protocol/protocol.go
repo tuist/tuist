@@ -39,6 +39,11 @@ const (
 	// snapshots, so the node can create sandboxes from it without the
 	// download. The answer is a SaveDisksResult.
 	OpCopyDisks = "copy_disks"
+	// OpInstallTemplate installs a template tag from its template image
+	// when the node lacks it (InstallTemplateArgs), so templates other than
+	// the default reach only the nodes that run them. The answer is an
+	// InstallTemplateResult.
+	OpInstallTemplate = "install_template"
 	// OpHoldResidency keeps a running macOS sandbox from idle eviction while
 	// detached guest work (an Amp Orb's turn) that the host cannot observe
 	// runs; a pause or OpReleaseResidency with the same work ID ends it.
@@ -58,7 +63,27 @@ const (
 	// OpenPortResult. A separate op, so a host that predates reverse
 	// forwards refuses it instead of treating it as a forward.
 	OpOpenReversePort = "open_reverse_port"
+	// OpOpenPTY admits one interactive terminal in a running Linux sandbox
+	// (`ssh tuist.run`): the node accepts it on its direct endpoint
+	// (`GET /v1/pty`) from a caller that presents the ticket whose SHA-256
+	// the command carries before ExpiresAtMs. Args: OpenPTYArgs; the answer
+	// is empty.
+	OpOpenPTY = "open_pty"
+	// OpRecover makes a sandbox whose VM exited unexpectedly paused again,
+	// to cold boot on its own disks at the next resume. Args: SandboxArgs.
+	OpRecover = "recover"
+	// OpKeepImages names the images a macOS host keeps cached for archives
+	// it may restore (KeepImagesArgs), replacing the previous list, so a
+	// restore of an earlier release does not pull its image again. A host
+	// keeps only those on a base it already holds.
+	OpKeepImages = "keep_images"
 )
+
+// KeepImagesArgs are the digest-pinned images the server's archives of
+// macOS sandboxes and disk snapshots were made on.
+type KeepImagesArgs struct {
+	Images []string `json:"images"`
+}
 
 const (
 	EventWorkerExited  = "worker_exited"
@@ -265,6 +290,14 @@ type Hello struct {
 	// image (a disk snapshot's archive) takes a CacheGrant too; it cold
 	// boots like a disk-snapshot create.
 	CacheGrantsFromArchive bool `json:"cache_grants_from_archive,omitempty"`
+	// InstallableTemplates are the templates the daemon installs on demand
+	// (OpInstallTemplate) for its current default tag: the server places a
+	// create of one on the node as if it held it and sends exactly these
+	// args first when the node does not report that tag.
+	InstallableTemplates []InstallTemplateArgs `json:"installable_templates,omitempty"`
+	// AccountImages: install_template takes an Artifact (ACCOUNT_IMAGES), so
+	// the server can place a create of an "img-<sha256>" template here.
+	AccountImages bool `json:"account_images,omitempty"`
 }
 
 type Result struct {
@@ -320,6 +353,9 @@ type Report struct {
 	Templates          []TemplateInfo `json:"templates,omitempty"`
 	DefaultTemplate    string         `json:"default_template,omitempty"`
 	DefaultTemplateTag string         `json:"default_template_tag,omitempty"`
+	// InstallableTemplates follows the default tag, which moves between
+	// hellos (Hello.InstallableTemplates).
+	InstallableTemplates []InstallTemplateArgs `json:"installable_templates,omitempty"`
 }
 
 type Command struct {
@@ -405,6 +441,10 @@ type SandboxArgs struct {
 type PauseArgs struct {
 	SandboxID string `json:"sandbox_id"`
 	SyncDisks bool   `json:"sync_disks,omitempty"`
+	// Force, on macOS hosts, pauses even while the guest reports work, for a
+	// sandbox past its lifetime whose commands the server cancelled. Hosts
+	// that predate it ignore it and keep refusing.
+	Force bool `json:"force,omitempty"`
 }
 
 // SaveDisksArgs asks for a paused sandbox's disks to be saved. Shutdown, on
@@ -465,6 +505,40 @@ type ArchiveDisksArgs struct {
 	PartURLs   []string `json:"part_urls"`
 	// Seal is ArchiveArgs.Seal.
 	Seal *ArchiveSeal `json:"seal,omitempty"`
+}
+
+// InstallTemplateArgs names a template tag and the template image that
+// carries it (the installer image's /template files). RootfsBytes is the size
+// the rootfs is grown to, as the installer's ROOTFS_SIZE.
+//
+// Artifact, instead of Image, installs a converted account image: the tar.gz
+// of rootfs.ext4 and metadata.json that Tuist.Images.Builds stores. Its name
+// is "img-" and the artifact's SHA-256, its tag that SHA-256's first 12 hex
+// digits, so a template name names one artifact on every node, and it boots
+// with the kernel, initramfs and tools drive of the default template's
+// current tag.
+type InstallTemplateArgs struct {
+	Name        string            `json:"name"`
+	Tag         string            `json:"tag"`
+	Image       string            `json:"image,omitempty"`
+	Artifact    *TemplateArtifact `json:"artifact,omitempty"`
+	RootfsBytes int64             `json:"rootfs_bytes"`
+}
+
+// TemplateArtifact is a presigned GET URL for an account image artifact and
+// the artifact's SHA-256 (lowercase hex). The URL is a credential: the daemon
+// never logs or echoes it.
+type TemplateArtifact struct {
+	URL    string `json:"url"`
+	SHA256 string `json:"sha256"`
+}
+
+// InstallTemplateResult: Installed is false when the node already had the
+// tag (or another install finished it), DurationMs covers this call.
+type InstallTemplateResult struct {
+	Installed   bool  `json:"installed"`
+	RootfsBytes int64 `json:"rootfs_bytes"`
+	DurationMs  int64 `json:"duration_ms"`
 }
 
 // CopyDisksArgs asks for a disk snapshot to be filled from its archive. The
@@ -614,6 +688,13 @@ type OpenPortArgs struct {
 	TicketSHA256 string `json:"ticket_sha256"`
 	ExpiresAtMs  int64  `json:"expires_at_ms"`
 	Session      string `json:"session,omitempty"`
+}
+
+// OpenPTYArgs admits one terminal in SandboxID (OpOpenPTY).
+type OpenPTYArgs struct {
+	SandboxID    string `json:"sandbox_id"`
+	TicketSHA256 string `json:"ticket_sha256"`
+	ExpiresAtMs  int64  `json:"expires_at_ms"`
 }
 
 // OpenReversePortArgs admits a reverse forward's listener on Port, or with

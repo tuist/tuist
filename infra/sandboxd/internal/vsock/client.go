@@ -84,7 +84,59 @@ type request struct {
 	TimeoutMs       int64             `json:"timeout_ms,omitempty"`
 	Target          string            `json:"target,omitempty"`
 	Signal          int               `json:"signal,omitempty"`
+	Rows            uint16            `json:"rows,omitempty"`
+	Cols            uint16            `json:"cols,omitempty"`
 }
+
+// PTYRequest is an interactive terminal (sbx-agent's pty op): Cmd runs as
+// one shell command, or a login shell when it is empty.
+type PTYRequest struct {
+	Cmd        string
+	Term       string
+	Rows, Cols uint16
+}
+
+// OpenPTY starts a terminal in the guest and returns the connection, which
+// carries sbx-agent's PTY frames from then on (protocol.PTYData and the
+// rest), for the caller to splice. Agents before protocol version 2 answer
+// with an unknown op error.
+func (c *Client) OpenPTY(ctx context.Context, req PTYRequest) (net.Conn, error) {
+	cn, err := c.open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stop := watchContext(ctx, cn)
+	defer stop()
+	pty := request{ID: c.nextID(), Op: "pty", Rows: req.Rows, Cols: req.Cols}
+	if req.Cmd != "" {
+		pty.Cmd = []string{req.Cmd}
+	}
+	if req.Term != "" {
+		pty.Env = map[string]string{"TERM": req.Term}
+	}
+	if err := cn.send(pty); err != nil {
+		cn.Close()
+		return nil, fmt.Errorf("agent pty: %w", err)
+	}
+	resp, err := cn.recv()
+	if err != nil {
+		cn.Close()
+		return nil, fmt.Errorf("agent pty: %w", err)
+	}
+	if resp.Type != "started" {
+		cn.Close()
+		return nil, &AgentError{Op: "pty", Message: resp.Message}
+	}
+	// Frames the guest wrote right after started sit in the reader.
+	return bufferedConn{Conn: cn.Conn, reader: cn.reader}, nil
+}
+
+type bufferedConn struct {
+	net.Conn
+	reader *bufio.Reader
+}
+
+func (b bufferedConn) Read(p []byte) (int, error) { return b.reader.Read(p) }
 
 type response struct {
 	ID              string  `json:"id"`

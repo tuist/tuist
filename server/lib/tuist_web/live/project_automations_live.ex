@@ -10,6 +10,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
   alias Tuist.Automations.Alerts.Alert
   alias Tuist.Environment
   alias Tuist.Slack
+  alias Tuist.Webhooks
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.SlackOAuthController
 
@@ -28,6 +29,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
     socket =
       socket
       |> assign(:slack_configured, Environment.slack_configured?())
+      |> assign(:webhook_endpoints, Webhooks.list_endpoints(selected_account.id))
       |> assign(
         :can_manage_automations,
         Authorization.authorize(:automation_alert_create, current_user, selected_project) == :ok
@@ -540,6 +542,28 @@ defmodule TuistWeb.ProjectAutomationsLive do
     {:noreply, assign(socket, create_automation_form_trigger_actions: actions)}
   end
 
+  def handle_event(
+        "update_create_automation_form_action_webhook",
+        %{"data" => endpoint_id, "index" => index, "context" => context},
+        socket
+      )
+      when context in ["trigger", "recovery"] do
+    key = String.to_existing_atom("create_automation_form_#{context}_actions")
+
+    case Enum.find(socket.assigns.webhook_endpoints, &(&1.id == endpoint_id)) do
+      nil ->
+        {:noreply, socket}
+
+      endpoint ->
+        actions =
+          update_action_at(socket.assigns[key], String.to_integer(index), fn action ->
+            Map.merge(action, %{"webhook_endpoint_id" => endpoint.id, "webhook_endpoint_name" => endpoint.name})
+          end)
+
+        {:noreply, assign(socket, key, actions)}
+    end
+  end
+
   def handle_event("toggle_create_automation_form_recovery", _params, socket) do
     {:noreply,
      assign(socket, create_automation_form_recovery_enabled: not socket.assigns.create_automation_form_recovery_enabled)}
@@ -648,7 +672,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   def handle_event("save_automation", _params, %{assigns: assigns} = socket) do
     if condition_inputs_valid?(assigns) and rolling_window_inputs_valid?(assigns) and
-         day_window_inputs_valid?(assigns) and slack_actions_configured?(assigns) do
+         day_window_inputs_valid?(assigns) and actions_configured?(assigns) do
       save_automation(socket)
     else
       {:noreply, socket}
@@ -705,6 +729,10 @@ defmodule TuistWeb.ProjectAutomationsLive do
   defp new_action("change_state", :trigger, _metric), do: default_change_state_action("muted")
   defp new_action("change_state", :recovery, _metric), do: default_change_state_action("enabled")
   defp new_action("send_slack", context, metric), do: default_send_slack_action(context, metric)
+
+  defp new_action("send_webhook", _context, _metric),
+    do: %{"type" => "send_webhook", "webhook_endpoint_id" => "", "webhook_endpoint_name" => ""}
+
   defp new_action("add_label_flaky", _context, _metric), do: %{"type" => "add_label", "label" => "flaky"}
   defp new_action("remove_label_flaky", _context, _metric), do: %{"type" => "remove_label", "label" => "flaky"}
   defp new_action(_, :recovery, _metric), do: default_change_state_action("enabled")
@@ -821,18 +849,26 @@ defmodule TuistWeb.ProjectAutomationsLive do
     end
   end
 
-  defp configured_actions(actions), do: Enum.reject(actions, &unconfigured_slack_action?/1)
+  defp configured_actions(actions), do: Enum.reject(actions, &unconfigured_action?/1)
 
-  defp unconfigured_slack_action?(%{"type" => "send_slack"} = action), do: action["channel"] in [nil, ""]
-  defp unconfigured_slack_action?(_action), do: false
+  defp unconfigured_action?(%{"type" => "send_slack"} = action), do: action["channel"] in [nil, ""]
+  defp unconfigured_action?(%{"type" => "send_webhook"} = action), do: action["webhook_endpoint_id"] in [nil, ""]
+  defp unconfigured_action?(_action), do: false
 
-  def slack_actions_configured?(assigns) do
+  @doc """
+  Endpoints a send_webhook action can target in `context`: those subscribed to
+  the event that context sends.
+  """
+  def webhook_endpoints_for(endpoints, :trigger), do: Enum.filter(endpoints, &("automation.triggered" in &1.event_types))
+  def webhook_endpoints_for(endpoints, :recovery), do: Enum.filter(endpoints, &("automation.recovered" in &1.event_types))
+
+  def actions_configured?(assigns) do
     recovery_actions =
       if assigns.create_automation_form_recovery_enabled,
         do: assigns.create_automation_form_recovery_actions,
         else: []
 
-    not Enum.any?(assigns.create_automation_form_trigger_actions ++ recovery_actions, &unconfigured_slack_action?/1)
+    not Enum.any?(assigns.create_automation_form_trigger_actions ++ recovery_actions, &unconfigured_action?/1)
   end
 
   defp form_action_summary(%{"type" => "add_label", "label" => "flaky"}),
@@ -1101,6 +1137,7 @@ defmodule TuistWeb.ProjectAutomationsLive do
 
   def action_type_label("change_state"), do: dgettext("dashboard_projects", "Change state")
   def action_type_label("send_slack"), do: dgettext("dashboard_projects", "Send Slack notification")
+  def action_type_label("send_webhook"), do: dgettext("dashboard_projects", "Send webhook")
   def action_type_label("add_label"), do: dgettext("dashboard_projects", "Add label")
   def action_type_label("remove_label"), do: dgettext("dashboard_projects", "Remove label")
   def action_type_label(_), do: dgettext("dashboard_projects", "Unknown")
@@ -1120,6 +1157,11 @@ defmodule TuistWeb.ProjectAutomationsLive do
   def action_row_summary(%{"type" => "send_slack", "channel" => channel}) when channel != "", do: "Slack: #{channel}"
 
   def action_row_summary(%{"type" => "send_slack"}), do: dgettext("dashboard_projects", "Slack: not configured")
+
+  def action_row_summary(%{"type" => "send_webhook", "webhook_endpoint_name" => name})
+      when is_binary(name) and name != "", do: dgettext("dashboard_projects", "Webhook: %{name}", name: name)
+
+  def action_row_summary(%{"type" => "send_webhook"}), do: dgettext("dashboard_projects", "Webhook: not configured")
 
   def action_row_summary(%{"type" => "add_label", "label" => label}),
     do: dgettext("dashboard_projects", "Add label: %{label}", label: label)

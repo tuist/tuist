@@ -40,6 +40,9 @@ type Launcher struct {
 	// SizedMemory makes snapshots write a mem file as long as the guest's
 	// memory (sparse) rather than a short marker, as Uffd loads need.
 	SizedMemory bool
+	// ModelMemory models three guest pages and the dirty log for snapshot
+	// lifecycle tests, instead of writing marker strings into memory files.
+	ModelMemory bool
 	// HungRestores makes the guest of every snapshot load that resumes it
 	// never answer, as one snapshotted while it hung does. Cold boots
 	// answer as usual.
@@ -90,6 +93,10 @@ func (l *Launcher) Launch(ctx context.Context, spec vm.Spec) (vm.Instance, error
 		hung:       l.HungRestores,
 		failKill:   l.FailKill,
 		refuseLoad: l.RefuseSnapshotLoads,
+	}
+	if l.ModelMemory {
+		inst.model = make([]byte, 3*4096)
+		inst.dirty = make(map[int]bool)
 	}
 	if err := inst.start(); err != nil {
 		return nil, err
@@ -175,7 +182,12 @@ type Instance struct {
 	once     sync.Once
 	// FailSnapshotCreate makes PUT /snapshot/create answer 400.
 	FailSnapshotCreate bool
-	balloonStats       firecracker.BalloonStatistics
+	// AfterSnapshot runs after the files are written and the dirty log is
+	// cleared, before the HTTP response. Set before making snapshot calls.
+	AfterSnapshot func(context.Context)
+	balloonStats  firecracker.BalloonStatistics
+	model         []byte
+	dirty         map[int]bool
 
 	launcher  *Launcher
 	startedAt uint64
@@ -295,6 +307,13 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 		i.mu.Unlock()
 		for _, key := range []string{"snapshot_path", "mem_file_path"} {
 			p, _ := call.Body[key].(string)
+			if key == "mem_file_path" && i.model != nil {
+				if err := i.snapshotMemory(i.HostPath(p), call.Body["snapshot_type"] == "Diff"); err != nil {
+					fault(500, err.Error())
+					return
+				}
+				continue
+			}
 			content := key + " " + i.spec.ID + " " + strconv.FormatInt(time.Now().UnixNano(), 10)
 			if key == "snapshot_path" {
 				content += " mem_bytes=" + strconv.FormatInt(memBytes, 10)
@@ -318,6 +337,9 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		if i.AfterSnapshot != nil {
+			i.AfterSnapshot(r.Context())
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPut && r.URL.Path == "/snapshot/load":
 		if i.refuseLoad {
@@ -337,6 +359,17 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 		i.mu.Lock()
 		i.memBytes = memBytes
 		i.mu.Unlock()
+		if i.model != nil {
+			data, err := os.ReadFile(i.HostPath(mem))
+			if err != nil || len(data) != len(i.model) {
+				fault(400, "invalid modeled memory image")
+				return
+			}
+			i.mu.Lock()
+			copy(i.model, data)
+			clear(i.dirty)
+			i.mu.Unlock()
+		}
 		if backend["backend_type"] == "Uffd" {
 			memory, release, err := guestMemory(i.HostPath(mem), memBytes)
 			if err != nil {

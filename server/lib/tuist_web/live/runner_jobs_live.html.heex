@@ -499,6 +499,7 @@
         <.filter_dropdown
           id="filter-dropdown"
           label={dgettext("dashboard_runners", "Filter")}
+          all_used_label={dgettext("dashboard_runners", "All filters in use")}
           available_filters={@available_filters}
           active_filters={@active_filters}
         />
@@ -535,6 +536,10 @@
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">
         <.active_filter :for={filter <- @active_filters} filter={filter} />
+        <.clear_filters
+          active_filters={@active_filters}
+          label={dgettext("dashboard_runners", "Clear filters")}
+        />
       </div>
       <div :if={not Enum.empty?(@jobs)} data-part="runner-jobs-table">
         <.table

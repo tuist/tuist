@@ -131,6 +131,12 @@ type OVHDedicatedMachineReconciler struct {
 	KataExtraEnableAnnotations []string
 	// HostSSHRunScript is the test seam for the host SSH repair.
 	HostSSHRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
+
+	// OpenSSHBackport is the OpenSSH the image carries for hosts annotated
+	// tuist.dev/openssh=backport (host_openssh.go); nil when it has none.
+	OpenSSHBackport *OpenSSHBackportPackages
+	// OpenSSHRunScript is the test seam for the OpenSSH switch.
+	OpenSSHRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=ovhdedicatedmachines,verbs=get;list;watch;create;update;patch;delete
@@ -429,6 +435,12 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 				return ctrl.Result{RequeueAfter: 20 * time.Second}, nil
 			}
 			r.reconcileHostSSH(ctx, machine, node)
+			reconcileHostOpenSSH(ctx, r.Client, r.Recorder, machine, node, r.OpenSSHBackport, func(ctx context.Context, script string) error {
+				if r.OpenSSHRunScript != nil {
+					return r.OpenSSHRunScript(ctx, machine, script)
+				}
+				return r.runPinnedHostScript(ctx, machine, "OpenSSH switch", script)
+			})
 			// A box draining for a kubelet config re-push, or waiting for a
 			// slot to, comes back well before the resync.
 			if drainRecheck > 0 && networkErr == nil && egressErr == nil {

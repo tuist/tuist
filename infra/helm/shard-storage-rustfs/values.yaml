@@ -80,6 +80,12 @@ actionsCache:
 snapshots:
   bucket: ""
   maxGB: 0
+  # Keep the quota with RustFS's sharded reservation protocol (v2), whose
+  # small uploads commit about three times faster than the classic one's.
+  # Needs an image with infra/rustfs-image's quota patch: stock 1.0.6 rejects
+  # concurrent first uploads under it. Switching an existing bucket is a
+  # one-time step (README).
+  shardedQuota: false
 # Bucket for the main chart's Docker Hub pull-through cache (registryCache),
 # capped by a hard RustFS quota of maxGB (decimal). It gets its own user, whose
 # credentials are copied to Secret <release>-docker-mirror in serverNamespace;

@@ -38,7 +38,9 @@ on:
       - .github/scripts/linux-runner-image-*
       - .github/scripts/ghcr-manifest-digest*
       - .github/scripts/helm-adopt-release-objects*
+      - .github/scripts/external-secrets-presync*
       - .github/scripts/helm-move-release-objects*
+      - .github/scripts/helm-release-size*
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
       - .github/scripts/trusted-proxies-preflight*
@@ -64,7 +66,9 @@ on:
       - .github/scripts/linux-runner-image-*
       - .github/scripts/ghcr-manifest-digest*
       - .github/scripts/helm-adopt-release-objects*
+      - .github/scripts/external-secrets-presync*
       - .github/scripts/helm-move-release-objects*
+      - .github/scripts/helm-release-size*
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
       - .github/scripts/trusted-proxies-preflight*
@@ -311,6 +315,24 @@ jobs:
             echo "::error::render/validation failed for: ${failed[*]}"
             exit 1
           fi
+      # Helm stores the chart and the rendered release in a Secret that
+      # Kubernetes caps at 1 MiB; over it, the deploy fails creating the
+      # Secret. Measured on the chart as server-deployment.yml installs it,
+      # without crds/ and README.md, with placeholder images, so it fails
+      # with headroom (95%) and warns from 85%.
+      - name: tuist release fits its release Secret
+        run: |
+          set -euo pipefail
+          chart="$(mktemp -d)/tuist"
+          cp -R infra/helm/tuist "$chart"
+          rm -r "$chart/crds" "$chart/README.md"
+          for env in production canary staging; do
+            echo "$env:"
+            bash .github/scripts/helm-release-size.sh tuist "$chart" --namespace tuist \
+              -f "$chart/values-managed-common.yaml" \
+              -f "$chart/values-managed-$env.yaml" \
+              -f "$chart/values-ci.yaml"
+          done
       # Check cookie ownership after the full manifest render validation.
       - name: Test cluster cookie ownership and managed environment wiring
         run: python3 infra/helm/tuist/test-cluster-cookie.py
@@ -322,10 +344,14 @@ jobs:
         run: python3 infra/helm/tuist/test-sso-domain-verification.py
       - name: Test ClickHouse tailnet Service exposure
         run: python3 infra/helm/tuist/test-clickhouse-tailnet.py
+      - name: Test Pulse client TLS fails closed without the Pulse CA
+        run: python3 infra/helm/tuist/test-pulse-tls.py
       - name: CNPG promotion stays in the environment write tier
         run: |
           mise use -g yq@4.52.5
           bash infra/helm/pomerium/test-access-tiers.sh
+      - name: Test sandbox HTTPS rollout gates and isolation
+        run: python3 infra/helm/tuist/test-sandbox-ports.py
       # A release a deploy waits on must not run pods on a rack node, or a dark
       # rack fails every deploy. See "Deploys and the rack's health" in
       # infra/rack-nodes/AGENTS.md.
@@ -350,6 +376,8 @@ jobs:
           bash .github/scripts/ghcr-manifest-digest.test.sh
       - name: Deploys adopt objects already annotated for their release
         run: bash .github/scripts/helm-adopt-release-objects.test.sh
+      - name: Deploys sync their ExternalSecrets before the upgrade
+        run: bash .github/scripts/external-secrets-presync.test.sh
       - name: Deploys move objects only from the release that owns them
         run: bash .github/scripts/helm-move-release-objects.test.sh
       - name: Canary waits for its macOS hosts to run the operator's tart-kubelet

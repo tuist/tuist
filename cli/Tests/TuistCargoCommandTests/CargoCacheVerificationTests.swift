@@ -5,8 +5,10 @@ import Path
 import Testing
 import TuistREAPI
 
+import TestCoverageAttribution
 @testable import TuistCargoCommand
 
+@Suite(.coverageAttribution)
 struct CargoCacheVerificationTests {
     @Test func samplesTheSameUnitsInEveryCheckout() throws {
         let arguments = { (root: String) in

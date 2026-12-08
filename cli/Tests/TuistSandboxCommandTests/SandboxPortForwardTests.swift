@@ -1,8 +1,10 @@
 import Foundation
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistSandboxCommand
 
+@Suite(.coverageAttribution)
 struct SandboxPortForwardTests {
     @Test func ports_accept_one_port_or_local_and_sandbox_ports() throws {
         #expect(try SandboxPortForward.ports("3200") == (3200, 3200))
@@ -117,5 +119,23 @@ struct SandboxPortForwardTests {
         // An acknowledgement beyond what was sent is ignored rather than dropping bytes.
         session.acknowledge(99)
         #expect(await session.next(from: 5, limit: 64, stop: { false })?.data == Data("f".utf8))
+    }
+
+    @Test func a_session_sends_at_most_a_window_ahead_of_what_the_sandbox_acknowledged() async {
+        let session = SandboxForwardSession()
+        await session.append(Data("abcdef".utf8))
+        session.endLocal()
+        #expect(await session.next(from: 0, limit: 3, window: 4, stop: { false })?.data == Data("abc".utf8))
+        // Three bytes are in flight, so only one more fits, and the stream has not ended with it.
+        let second = await session.next(from: 3, limit: 3, window: 4, stop: { false })
+        #expect(second?.data == Data("d".utf8))
+        #expect(second?.ended == false)
+        // The sandbox acknowledged one byte, which makes room for one more.
+        session.acknowledge(1)
+        #expect(await session.next(from: 4, limit: 3, window: 4, stop: { false })?.data == Data("e".utf8))
+        session.acknowledge(5)
+        let last = await session.next(from: 5, limit: 3, window: 4, stop: { false })
+        #expect(last?.data == Data("f".utf8))
+        #expect(last?.ended == true)
     }
 }

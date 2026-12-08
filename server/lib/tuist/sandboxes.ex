@@ -14,7 +14,10 @@ defmodule Tuist.Sandboxes do
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
+  alias Tuist.Images
+  alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
@@ -42,6 +45,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.Workers.PauseIdleOrbWorker
   alias Tuist.Sandboxes.Workers.PauseSandboxWorker
   alias Tuist.Sandboxes.Xcode
+  alias Tuist.Storage
   alias Tuist.Tasks
 
   require Logger
@@ -51,6 +55,7 @@ defmodule Tuist.Sandboxes do
   @default_pause_grace_seconds 30
   @shared_command_pause_grace_seconds 20
   @create_timeout to_timeout(second: 120)
+  @install_template_timeout to_timeout(minute: 30)
   # How long an Orb or agent sandbox may run (`pause_long_running/0`): idle,
   # and at all.
   @max_idle_running_hours 12
@@ -67,6 +72,15 @@ defmodule Tuist.Sandboxes do
   @restore_room_poll_ms to_timeout(second: 10)
   @restore_room_reserve_ms to_timeout(minute: 1)
   @macos_restore_timeout to_timeout(minute: 31)
+  # How a Mac refuses a restore whose archived image it has no disk room to
+  # pull (`TartRuntime.PrepareRestore` in tart-kubelet's macosandbox).
+  @archived_image_refusal "macOS sandbox capacity unavailable: no room to pull the archived image"
+  # How a Mac refuses a restore while it pulls the archived image in the
+  # background, up to three hours. Not a capacity refusal: passing it to the
+  # next Mac would start another pull of 60 to 170 GB there. The next resume
+  # of that image goes to the same Mac first, for as long as it holds it.
+  @archived_image_pulling "macOS archived image downloading"
+  @archived_image_pull_ttl to_timeout(hour: 6)
   # How often a restore whose node connection dropped asks the node about it.
   @restore_poll_ms 2_000
   # How long a node whose connection dropped gets to reconnect. A
@@ -114,6 +128,7 @@ defmodule Tuist.Sandboxes do
   """
   defdelegate archive(sandbox), to: Archives, as: :request
   defdelegate archivable?(sandbox), to: Archives
+  defdelegate encryption_drain(node_name), to: Archives
 
   # ----- Agent environments -----
 
@@ -141,13 +156,14 @@ defmodule Tuist.Sandboxes do
 
   @doc """
   Fills the shape and template `attrs` leave out with the defaults of their
-  platform. An `xcode_version` without a platform is macOS, and picks the
-  template of that Xcode (`Tuist.Sandboxes.Xcode`); the changesets validate it.
+  platform. An `xcode_version` or `os_version` without a platform is macOS,
+  and the Xcode picks its template (`Tuist.Sandboxes.Xcode`); the changesets
+  validate both.
   """
   def platform_defaults(attrs) do
     attrs = attrs |> Enum.reject(fn {_key, value} -> is_nil(value) end) |> Map.new()
     xcode_version = Map.get(attrs, :xcode_version)
-    attrs = if xcode_version, do: Map.put_new(attrs, :platform, :darwin), else: attrs
+    attrs = if xcode_version || Map.get(attrs, :os_version), do: Map.put_new(attrs, :platform, :darwin), else: attrs
 
     defaults =
       if Map.get(attrs, :platform) in [:darwin, "darwin"] do
@@ -582,6 +598,37 @@ defmodule Tuist.Sandboxes do
         is_nil(sandbox.provider_environment_id) and sandbox.purpose == :agent
 
   @doc """
+  Whether `subject` may reach inside `sandbox` (commands, files, ports, SSH
+  and devices) as far as creator-only access goes. Off, the account's
+  default, it allows everyone. On (`sandbox_creator_only_access`), only a
+  plain sandbox's creator reaches inside it, administrators included: the
+  user in `created_by_user_id`, through a session, MCP or an OAuth account
+  token they authorized, or, when no user created it, the account token in
+  `created_by_account_token_id`. A sandbox created with a credential that
+  names neither, such as the token an Amp Orb or a Claude Code session
+  exchanges, is then reached by nobody. Members still list and manage every
+  sandbox. Integration sandboxes keep their own rule (`member_sandbox?/1`).
+  """
+  def creator_access?(subject, %Sandbox{} = sandbox) do
+    %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
+    not account.sandbox_creator_only_access or not member_sandbox?(sandbox) or created?(subject, sandbox)
+  end
+
+  defp created?({:mcp_user, subject}, sandbox), do: created?(subject, sandbox)
+  defp created?(%User{id: id}, %Sandbox{created_by_user_id: id}) when not is_nil(id), do: true
+
+  defp created?(%AuthenticatedAccount{issued_by: %User{id: id}}, %Sandbox{created_by_user_id: id}) when not is_nil(id),
+    do: true
+
+  defp created?(%AuthenticatedAccount{issued_by: nil, token_id: id}, %Sandbox{
+         created_by_user_id: nil,
+         created_by_account_token_id: id
+       })
+       when not is_nil(id), do: true
+
+  defp created?(_subject, _sandbox), do: false
+
+  @doc """
   Logs who acted inside a sandbox's guest, through the API's exec and
   commands or the MCP device tools. No row stores the caller, so this line is
   the only record of who ran what kind of action in which sandbox. `kind`
@@ -601,7 +648,7 @@ defmodule Tuist.Sandboxes do
   """
   def guest_actor(%User{id: id}, _bearer), do: "user #{id}"
 
-  def guest_actor(%Tuist.Accounts.AuthenticatedAccount{} = subject, bearer) do
+  def guest_actor(%AuthenticatedAccount{} = subject, bearer) do
     "account token #{subject.token_id || "(exchanged)"} of account #{subject.account.id}" <>
       if(subject.issued_by, do: " issued by user #{subject.issued_by.id}", else: "") <>
       if(subject.agent_registration_id, do: " through registration #{subject.agent_registration_id}", else: "") <>
@@ -732,17 +779,11 @@ defmodule Tuist.Sandboxes do
       |> platform_defaults()
       |> Map.put(:account_id, account_id)
 
-    # A restore keeps the template its disk snapshot was taken on.
-    attrs =
-      if Keyword.get(opts, :from_disk_snapshot),
-        do: attrs,
-        else: Map.update(attrs, :template, nil, &Xcode.bundle_template_for(account, &1))
-
-    # The id is set before admission so the request keeps one identity
-    # across the limit's retries (`Concurrency.recorded/3`).
-    changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id) || Ecto.UUID.generate()}, attrs)
-
-    with {:ok, requested} <- Ecto.Changeset.apply_action(changeset, :insert),
+    with {:ok, attrs} <- boot_template(account, attrs, Keyword.get(opts, :from_disk_snapshot)),
+         # The id is set before admission so the request keeps one identity
+         # across the limit's retries (`Concurrency.recorded/3`).
+         changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id) || Ecto.UUID.generate()}, attrs),
+         {:ok, requested} <- Ecto.Changeset.apply_action(changeset, :insert),
          true <-
            Tuist.FeatureFlags.sandbox_platform_enabled?(account, requested.platform) ||
              {:error, {:platform_not_enabled, requested.platform}},
@@ -769,6 +810,33 @@ defmodule Tuist.Sandboxes do
   end
 
   defp allowance_exhausted?(account), do: Pricing.billing_started?() and Allowance.exhausted?(account)
+
+  # The template the create boots: an Xcode's moves to the image that holds
+  # it, on the macOS release `os_version` names when there is one
+  # (`Xcode.template_for/3`). A restore keeps the template its disk snapshot
+  # was taken on, and a Linux sandbox its own; the changeset refuses an
+  # `os_version` there.
+  defp boot_template(_account, attrs, snapshot) when not is_nil(snapshot), do: {:ok, attrs}
+
+  # A converted account image (`img-<artifact sha256>`) boots only for the
+  # account that converted it, while the conversion has not expired.
+  defp boot_template(account, %{template: "img-" <> _ = template} = attrs, _snapshot) do
+    case Images.runnable(account, template) do
+      {:ok, _image} -> {:ok, attrs}
+      {:error, :not_found} -> {:error, :image_not_runnable}
+    end
+  end
+
+  defp boot_template(account, %{template: template} = attrs, _snapshot) when is_binary(template) do
+    os_version = if Map.get(attrs, :platform) in [:darwin, "darwin"], do: Map.get(attrs, :os_version)
+
+    with :ok <- if(os_version, do: Xcode.served(Map.get(attrs, :xcode_version)), else: :ok),
+         {:ok, template} <- Xcode.template_for(account, template, os_version) do
+      {:ok, %{attrs | template: template}}
+    end
+  end
+
+  defp boot_template(_account, attrs, _snapshot), do: {:ok, attrs}
 
   @doc """
   The connected nodes that would attach `cache` to a template create: they
@@ -849,7 +917,12 @@ defmodule Tuist.Sandboxes do
           boot_ms: data["boot_ms"]
         )
 
-        boot_event = Events.boot(boot_source(source, data), System.monotonic_time(:millisecond) - started_at)
+        boot_event =
+          Events.boot(
+            boot_source(source, data),
+            System.monotonic_time(:millisecond) - started_at,
+            create_wait_ms(data, started_at)
+          )
 
         # An archive restore boots the sandbox's own disks with no cache grant,
         # so it keeps the record of the cache those disks received.
@@ -1046,6 +1119,9 @@ defmodule Tuist.Sandboxes do
   defp boot_source({:archive, _source}, _data), do: "archive"
   defp boot_source(_source, %{"disk_snapshot_archive" => true}), do: "disk_snapshot_archive"
   defp boot_source(_source, %{"disk_snapshot_id" => id}) when is_binary(id), do: "disk_snapshot"
+  # The template booted after the disk snapshot (or its archive) could not:
+  # its duration includes the failed attempt, so it is not a template boot's.
+  defp boot_source(%DiskSnapshot{}, _data), do: "template_fallback"
   defp boot_source(_source, %{"warm" => true}), do: "warm"
   defp boot_source(_source, _data), do: "template"
 
@@ -1055,12 +1131,16 @@ defmodule Tuist.Sandboxes do
     do: create_on_macos_host(sandbox, args, &place_macos_create/2, @create_timeout, [])
 
   defp place_and_create(sandbox, args, nil, prefer) do
+    # Nodes that hold the template come before nodes that would install it.
+    prefer = if prefer == [], do: Capacity.holding_nodes(sandbox.template), else: prefer
+
     placed =
       if prefer == [],
         do: Capacity.place(sandbox),
         else: Capacity.place(sandbox, fn _node -> true end, prefer: prefer)
 
     with {:ok, node_name} <- placed,
+         :ok <- install_template(node_name, sandbox),
          sandbox = Repo.reload!(sandbox),
          {:ok, data} <- node_call(%{sandbox | node_name: node_name}, "create", args, timeout: @create_timeout) do
       {:ok, node_name, data}
@@ -1071,7 +1151,8 @@ defmodule Tuist.Sandboxes do
   # the host's template moved on, and downloads the disk delta before it
   # boots, within the host's own 30 minutes.
   defp place_and_create(%Sandbox{platform: :darwin} = sandbox, args, {:archive, source}, _prefer) do
-    args = Map.merge(args, %{from_archive: source, template_tag: sandbox.template_tag})
+    sandbox = %{sandbox | template: Xcode.restore_template(sandbox.template)}
+    args = Map.merge(args, %{template: sandbox.template, from_archive: source, template_tag: sandbox.template_tag})
     create_on_macos_host(sandbox, args, &place_macos_restore/2, @macos_restore_timeout, [])
   end
 
@@ -1219,6 +1300,14 @@ defmodule Tuist.Sandboxes do
         {:ok, data} ->
           {:ok, node_name, data}
 
+        {:error, @archived_image_pulling <> _image} ->
+          KeyValueStore.put(archived_image_pull_key(args.template_tag), node_name,
+            ttl: @archived_image_pull_ttl,
+            persist_across_deployments: true
+          )
+
+          {:error, {:host_busy, :archived_image_pulling}}
+
         {:error, reason} = error ->
           if host_refused?(reason) do
             Logger.info("sandboxes: macOS host refused the create, trying the next one",
@@ -1227,7 +1316,10 @@ defmodule Tuist.Sandboxes do
               reason: inspect(reason)
             )
 
-            sandbox |> release_node() |> create_on_macos_host(args, place, timeout, [node_name | refused])
+            sandbox
+            |> release_node()
+            |> create_on_macos_host(args, place, timeout, [node_name | refused])
+            |> after_host_refusal(reason)
           else
             error
           end
@@ -1422,6 +1514,14 @@ defmodule Tuist.Sandboxes do
   defp host_refused?("macOS sandbox capacity unavailable: " <> detail), do: not String.contains?(detail, "\n")
   defp host_refused?(_reason), do: false
 
+  # A restore every Mac turned down, one of them because pulling the image
+  # the archive was made on would leave too little disk, says so rather than
+  # that every host is busy: a whole earlier image is 60 to 170 GB.
+  defp after_host_refusal({:error, :no_capacity}, @archived_image_refusal <> _detail),
+    do: {:error, {:host_busy, :archived_image_room}}
+
+  defp after_host_refusal(result, _reason), do: result
+
   defp create_after_failed_clone(
          sandbox,
          args,
@@ -1504,6 +1604,68 @@ defmodule Tuist.Sandboxes do
 
   defp create_from_disk_snapshot_archive(sandbox, args, %DiskSnapshot{}), do: place_and_create(sandbox, args, nil)
 
+  # A template the node installs on demand (the `ci` template without its
+  # installer DaemonSet) is installed before the create, outside its
+  # deadline: pulling the `ci` image took 140 s on staging.
+  defp install_template(node_name, %Sandbox{template: template} = sandbox) do
+    with {:ok, _pid, node} <- Nodes.lookup(node_name),
+         %{} = install <- install_args(node, sandbox) do
+      started = System.monotonic_time(:millisecond)
+
+      case Nodes.call(node_name, "install_template", install, timeout: @install_template_timeout) do
+        {:ok, data} ->
+          verb = if data["installed"], do: "installed", else: "already present"
+
+          Logger.info("sandboxes: on-demand template #{verb}",
+            node: node_name,
+            template: template,
+            tag: install.tag,
+            duration_ms: System.monotonic_time(:millisecond) - started
+          )
+
+          :ok
+
+        {:error, reason} = error ->
+          Logger.warning("sandboxes: template install failed",
+            node: node_name,
+            template: template,
+            tag: install.tag,
+            reason: inspect(reason)
+          )
+
+          error
+      end
+    else
+      {:error, :image_not_runnable} = error -> error
+      _holds_it_or_disconnected -> :ok
+    end
+  end
+
+  # A converted account image the node does not hold yet comes from its
+  # artifact through a presigned URL, which only the node sees: the logs name
+  # the tag, a prefix of the artifact's digest.
+  defp install_args(node, %Sandbox{template: template, account_id: account_id}) do
+    if Images.sandbox_template?(template) do
+      account = Repo.get(Account, account_id)
+
+      with false <- Capacity.holds_template?(node, template),
+           %Account{} <- account,
+           {:ok, %{artifact: %{"key" => key, "sha256" => sha256}}} <- Images.runnable(account, template) do
+        %{
+          name: template,
+          tag: binary_part(sha256, 0, 12),
+          artifact: %{url: Storage.generate_download_url(key, account, expires_in: 1800), sha256: sha256},
+          rootfs_bytes: Images.sandbox_rootfs_bytes()
+        }
+      else
+        true -> nil
+        _expired_or_gone -> {:error, :image_not_runnable}
+      end
+    else
+      Capacity.installable_template(node, template)
+    end
+  end
+
   # Gives back the node `Capacity.place_on_node/2` reserved, so the sandbox
   # can be placed anew: the reservation is the row's `node_name`.
   defp release_node(%Sandbox{id: id} = sandbox) do
@@ -1579,6 +1741,7 @@ defmodule Tuist.Sandboxes do
   # `archive` is the sandbox itself, or the disk snapshot it is created from.
   defp place_macos_restore(sandbox, refused, archive \\ nil) do
     subject = archive || sandbox
+    subject = %{subject | template: Xcode.restore_template(subject.template)}
     site = Archives.restore_site(subject)
 
     restores = fn node ->
@@ -1586,11 +1749,23 @@ defmodule Tuist.Sandboxes do
         node.name not in refused
     end
 
-    case MacosCapacity.place(sandbox, &(restores.(&1) and MacosCapacity.runs_image?(&1, subject)), claims_warm: false) do
-      {:error, :no_capacity} -> MacosCapacity.place(sandbox, restores, claims_warm: false)
-      placed -> placed
+    # Then the Mac that pulled the archived image, or is pulling it: another
+    # one would pull it again.
+    pulled_on = KeyValueStore.get(archived_image_pull_key(subject.template_tag), persist_across_deployments: true)
+
+    with {:error, :no_capacity} <-
+           MacosCapacity.place(sandbox, &(restores.(&1) and MacosCapacity.runs_image?(&1, subject)), claims_warm: false),
+         {:error, :no_capacity} <- place_on(sandbox, pulled_on, restores) do
+      MacosCapacity.place(sandbox, restores, claims_warm: false)
     end
   end
+
+  defp place_on(sandbox, node_name, restores) when is_binary(node_name),
+    do: MacosCapacity.place(sandbox, &(&1.name == node_name and restores.(&1)), claims_warm: false)
+
+  defp place_on(_sandbox, _node_name, _restores), do: {:error, :no_capacity}
+
+  defp archived_image_pull_key(image), do: ["macos_archived_image_pull", image]
 
   # An archive with lazy disks, or a sealed one, restores only on nodes
   # that read them.
@@ -1618,6 +1793,9 @@ defmodule Tuist.Sandboxes do
   defp count_refusal(%Sandbox{platform: platform}, operation, :no_capacity) do
     :telemetry.execute([:tuist, :sandboxes, :refused], %{count: 1}, %{platform: platform, operation: operation})
   end
+
+  defp count_refusal(sandbox, operation, {:host_busy, :archived_image_room}),
+    do: count_refusal(sandbox, operation, :no_capacity)
 
   defp count_refusal(_sandbox, _operation, _reason), do: :ok
 
@@ -1743,7 +1921,41 @@ defmodule Tuist.Sandboxes do
   end
 
   defp running_or_resume(%Sandbox{state: :archived} = sandbox), do: sandbox |> restore() |> start_lifetime()
+
+  defp running_or_resume(%Sandbox{platform: :linux, state: :error, error_message: "firecracker exited" <> _} = sandbox)
+       when is_binary(sandbox.node_name) do
+    with {:ok, sandbox} <- recover(sandbox), do: running_or_resume(sandbox)
+  end
+
   defp running_or_resume(%Sandbox{state: state}), do: {:error, {:invalid_state, state}}
+
+  # A Linux sandbox whose VM died under it (sandboxd saw its Firecracker
+  # exit: an OOM kill, a crash) still has its disks on its node. The node
+  # marks it paused for a cold boot on them (`recover`), so the next turn
+  # gets its files back instead of a stranded sandbox; its processes are
+  # gone. sandboxd refuses it when the disks are not whole, and the
+  # sandbox then stays errored as before.
+  defp recover(sandbox) do
+    case node_call(sandbox, "recover", %{sandbox_id: sandbox.id}, timeout: 30_000) do
+      {:ok, _} ->
+        Logger.info("sandboxes: recovered a sandbox whose VM died",
+          sandbox_id: sandbox.id,
+          node: sandbox.node_name,
+          reason: sandbox.error_message
+        )
+
+        update_sandbox(sandbox, %{state: :paused, paused_at: now(), error_message: nil})
+
+      {:error, reason} ->
+        Logger.warning("sandboxes: could not recover a sandbox whose VM died",
+          sandbox_id: sandbox.id,
+          node: sandbox.node_name,
+          reason: inspect(reason)
+        )
+
+        {:error, {:invalid_state, :error}}
+    end
+  end
 
   # A sandbox with a lifetime runs at most that long after each resume, so
   # one that expired and is used again gets a whole lifetime.
@@ -1912,7 +2124,7 @@ defmodule Tuist.Sandboxes do
                 {:ok, :skipped}
               else
                 Commands.cancel_expired(sandbox, @expired_note)
-                do_pause(sandbox)
+                do_pause(sandbox, force: true)
               end
 
             _sandbox ->
@@ -1922,8 +2134,22 @@ defmodule Tuist.Sandboxes do
         wait: false
       )
 
-    with {:ok, %Sandbox{state: :paused} = paused} <- result do
-      Logger.info("sandboxes: paused a sandbox whose lifetime ended at #{paused.expires_at}", sandbox_id: id)
+    case result do
+      {:ok, %Sandbox{state: :paused} = paused} ->
+        Logger.info("sandboxes: paused a sandbox whose lifetime ended at #{paused.expires_at}", sandbox_id: id)
+
+      {:error, :locked} ->
+        :ok
+
+      {:error, reason} ->
+        # Retried every minute; a refusal that repeats keeps the sandbox, its
+        # host slot and its billing running past its lifetime.
+        Logger.warning("sandboxes: could not pause a sandbox whose lifetime ended: #{inspect(reason)}",
+          sandbox_id: id
+        )
+
+      _ ->
+        :ok
     end
   end
 
@@ -1976,7 +2202,7 @@ defmodule Tuist.Sandboxes do
         with_fresh(id, fn
           %Sandbox{state: :running, running_since: ^since} = sandbox ->
             Commands.cancel_expired(sandbox, @ran_too_long_note)
-            do_pause(sandbox)
+            do_pause(sandbox, force: true)
 
           _sandbox ->
             {:ok, :skipped}
@@ -1993,8 +2219,15 @@ defmodule Tuist.Sandboxes do
   # Every pause flushes the guest's page cache first: an archive or disk
   # snapshot keeps only the disks, and the node refuses either one after a
   # pause that did not sync.
-  defp do_pause(%Sandbox{state: :running, node_name: node_name} = sandbox) when is_binary(node_name) do
-    case node_call(sandbox, "pause", %{sandbox_id: sandbox.id, sync_disks: true}, []) do
+  # `force: true` asks a macOS host to pause even while the guest reports
+  # work: only for a sandbox past its lifetime or run-time cap, whose commands
+  # the caller just cancelled. A leaked guest exec marker otherwise refused
+  # every expiry pause of a production Mac for five days (2026-12-01). Linux
+  # nodes and older hosts ignore it.
+  defp do_pause(sandbox, opts \\ [])
+
+  defp do_pause(%Sandbox{state: :running, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
+    case node_call(sandbox, "pause", pause_args(sandbox, opts), []) do
       {:ok, data} ->
         Logger.info("sandboxes: sandbox paused",
           sandbox_id: sandbox.id,
@@ -2046,7 +2279,12 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  defp do_pause(%Sandbox{state: :running}), do: {:error, :no_node}
+  defp do_pause(%Sandbox{state: :running}, _opts), do: {:error, :no_node}
+
+  defp pause_args(%Sandbox{id: id}, opts) do
+    args = %{sandbox_id: id, sync_disks: true}
+    if Keyword.get(opts, :force, false), do: Map.put(args, :force, true), else: args
+  end
 
   @doc """
   Pauses a running sandbox even while a turn holds it, for a node drain
@@ -2228,7 +2466,8 @@ defmodule Tuist.Sandboxes do
   single-use `ticket` to send there as `tuist-port-ticket <ticket>\\n`
   within `expires_at`; the node holds only the ticket's hash
   (`infra/tart-kubelet/macos-sandboxes.md`). Linux sandboxes answer
-  `:ports_unsupported`.
+  `:ports_unsupported`. With `resume: false`, rereads the sandbox and refuses
+  paused or expired instances without admitting compute (browser URLs).
   """
   #
   # `session: "new"` makes the connection resumable: the answer carries the
@@ -2238,7 +2477,7 @@ defmodule Tuist.Sandboxes do
   def open_port(sandbox, port, opts \\ [])
 
   def open_port(%Sandbox{platform: :darwin} = sandbox, port, opts) when is_integer(port) and port in 1..65_535 do
-    with {:ok, args} <- put_session(%{port: port}, opts), do: admit_port(sandbox, "open_port", args)
+    with {:ok, args} <- put_session(%{port: port}, opts), do: admit_port(sandbox, "open_port", args, opts)
   end
 
   def open_port(%Sandbox{platform: :darwin}, _port, _opts), do: {:error, :invalid_port}
@@ -2290,7 +2529,43 @@ defmodule Tuist.Sandboxes do
   def open_reverse_port(%Sandbox{platform: :darwin}, _port, _connection, _opts), do: {:error, :invalid_port}
   def open_reverse_port(%Sandbox{}, _port, _connection, _opts), do: {:error, :ports_unsupported}
 
-  defp admit_port(sandbox, op, args) do
+  @doc """
+  Admits one interactive terminal in a Linux sandbox, resuming it first, for
+  `ssh tuist.run`. The node's sandboxd accepts it on its direct endpoint
+  (`DIRECT_EXEC_ADDR`) from a caller that presents the ticket whose SHA-256
+  the `open_pty` command carries, within a minute, and runs a login shell
+  (or the command the caller names there) on a guest terminal. The server
+  dials only the endpoint the node advertised in its `hello`, never one an
+  answer names. macOS sandboxes reach their own `sshd` through
+  `open_port/3` instead.
+  """
+  def open_pty(%Sandbox{platform: :linux} = sandbox) do
+    ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    expires_at = DateTime.add(now(), @port_ticket_ttl_seconds, :second)
+
+    args = %{
+      sandbox_id: sandbox.id,
+      ticket_sha256: :sha256 |> :crypto.hash(ticket) |> Base.encode16(case: :lower),
+      expires_at_ms: DateTime.to_unix(expires_at, :millisecond)
+    }
+
+    with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- ensure_exec_capacity(sandbox),
+         {:ok, _pid, %{direct_exec_endpoint: "http://" <> endpoint}} <- Nodes.lookup(node_name),
+         %URI{host: host, port: port} when is_binary(host) and is_integer(port) <- URI.parse("http://" <> endpoint),
+         {:ok, _answer} <- node_call(running, "open_pty", args, []) do
+      record_activity(running)
+      {:ok, %{relay_host: host, relay_port: port, ticket: ticket, expires_at: expires_at}}
+    else
+      {:ok, %Sandbox{}} -> {:error, :no_node}
+      {:error, "unknown op" <> _} -> {:error, :pty_unsupported}
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :pty_unsupported}
+    end
+  end
+
+  def open_pty(%Sandbox{}), do: {:error, :pty_unsupported}
+
+  defp admit_port(sandbox, op, args, opts \\ []) do
     ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
     expires_at = DateTime.add(now(), @port_ticket_ttl_seconds, :second)
 
@@ -2307,7 +2582,7 @@ defmodule Tuist.Sandboxes do
     # (`FeatureFlags.macos_relay_derived_address_enabled?/1`) is on.
     derived? = Tuist.FeatureFlags.macos_relay_derived_address_enabled?()
 
-    with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- ensure_exec_capacity(sandbox),
+    with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- port_capacity(sandbox, opts),
          {:ok, derived_host} <- port_relay_host(node_name, derived?),
          {:ok, %{"relay_host" => reported, "relay_port" => reported_port} = answer} <- node_call(running, op, args, []),
          {:ok, host, relay_port} <- port_relay_target(node_name, derived?, derived_host, reported, reported_port) do
@@ -2326,6 +2601,22 @@ defmodule Tuist.Sandboxes do
       {:error, "port forwarding is not enabled" <> _} -> {:error, :ports_unsupported}
       {:error, "the connection is gone" <> _} -> {:error, :connection_gone}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp port_capacity(sandbox, opts) do
+    if Keyword.get(opts, :resume, true) do
+      ensure_exec_capacity(sandbox)
+    else
+      case Repo.get(Sandbox, sandbox.id) do
+        %Sandbox{state: :running, expires_at: expires_at} = current ->
+          if is_nil(expires_at) or DateTime.after?(expires_at, now()),
+            do: {:ok, current},
+            else: {:error, :invalid_state}
+
+        _ ->
+          {:error, :invalid_state}
+      end
     end
   end
 
@@ -2731,6 +3022,13 @@ defmodule Tuist.Sandboxes do
   end
 
   defp schedule_idle_pause(%Sandbox{}, _after_work), do: :ok
+
+  @doc """
+  Marks a running sandbox active, as an exec does, so a session that runs
+  no command through the server, such as an `ssh tuist.run` terminal, does
+  not leave it to the idle pause.
+  """
+  def keep_active(%Sandbox{} = sandbox), do: record_activity(sandbox)
 
   defp record_activity(%Sandbox{id: id}) do
     timestamp = now()
@@ -3488,6 +3786,12 @@ defmodule Tuist.Sandboxes do
   defp error_message(reason) when is_binary(reason), do: reason
   defp error_message(:no_node), do: "no node with the template ready is connected"
   defp error_message(:no_capacity), do: "no node has memory or disk left for the sandbox"
+
+  defp error_message({:host_busy, :archived_image_room}),
+    do: "no Mac has the disk room to pull the image the archive was made on"
+
+  defp error_message({:host_busy, :archived_image_pulling}), do: "a Mac is downloading the image the archive was made on"
+
   defp error_message(:locked), do: "another operation on the sandbox is in progress"
   defp error_message(:not_connected), do: "node is not connected"
   defp error_message(:node_disconnected), do: "node disconnected during the operation"
@@ -3497,7 +3801,12 @@ defmodule Tuist.Sandboxes do
   defp node_call(%Sandbox{platform: :linux} = sandbox, "create", args, opts),
     do: create_call(sandbox.node_name, args, opts)
 
-  defp node_call(sandbox, op, args, opts) do
+  defp node_call(sandbox, "create", args, opts),
+    do: stamp_create_sent(fn -> do_node_call(sandbox, "create", args, opts) end)
+
+  defp node_call(sandbox, op, args, opts), do: do_node_call(sandbox, op, args, opts)
+
+  defp do_node_call(sandbox, op, args, opts) do
     args = if sandbox.platform == :darwin, do: Map.put(args, :node_uid, sandbox.node_uid), else: args
 
     case Nodes.call(sandbox.node_name, op, args, opts) do
@@ -3523,10 +3832,10 @@ defmodule Tuist.Sandboxes do
 
     case cache_grant(node_name, args, cache) do
       nil ->
-        Nodes.call(node_name, "create", args, opts)
+        send_create(node_name, args, opts)
 
       grant ->
-        case Nodes.call(node_name, "create", Map.put(args, :cache_grant, grant), opts) do
+        case send_create(node_name, Map.put(args, :cache_grant, grant), opts) do
           {:ok, data} ->
             {:ok, Map.put(data, "cache", cache)}
 
@@ -3538,11 +3847,33 @@ defmodule Tuist.Sandboxes do
                 reason: reason
               )
 
-              Nodes.call(node_name, "create", args, opts)
+              send_create(node_name, args, opts)
             else
               error
             end
         end
+    end
+  end
+
+  defp send_create(node_name, args, opts), do: stamp_create_sent(fn -> Nodes.call(node_name, "create", args, opts) end)
+
+  # The part of a boot's duration before the create that booted the VM was
+  # sent: room, placement, and failed attempts before it.
+  defp create_wait_ms(%{"create_sent_ms" => sent_ms}, started_at) when is_integer(sent_ms),
+    do: max(sent_ms - started_at, 0)
+
+  defp create_wait_ms(_data, _started_at), do: 0
+
+  # Stamps a successful create's answer with when it was sent (monotonic ms,
+  # "create_sent_ms"), so `boot/5` can tell how much of a boot's duration
+  # passed before the create that booted the VM: waits for room, placement
+  # and failed attempts before a fallback.
+  defp stamp_create_sent(call) do
+    sent_ms = System.monotonic_time(:millisecond)
+
+    case call.() do
+      {:ok, data} when is_map(data) -> {:ok, Map.put(data, "create_sent_ms", sent_ms)}
+      result -> result
     end
   end
 

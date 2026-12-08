@@ -13,8 +13,8 @@ defmodule TuistWeb.TestSelection.RunTab do
     module-level selective testing table instead when it has one.
   - Changed files: what changed since the baseline, the tracked-file
     pattern that matches each tracked one, and how many tests it selected.
-  - Config: the tracked-file patterns the run used, each with where it
-    comes from.
+  - Config: the coverage paths the run was scoped to, and the tracked-file
+    patterns it used, each with where it comes from.
   - Debug, for Tuist operators only: the trace of the rules that decided it.
 
   A fallback without a baseline shows the outcome and the Config tab only.
@@ -25,7 +25,7 @@ defmodule TuistWeb.TestSelection.RunTab do
   use TuistWeb, :html
   use Noora
 
-  import TuistWeb.Coverage.Components, only: [coverage_empty: 1, short_sha: 1, parent_dir: 1]
+  import TuistWeb.Coverage.Components, only: [coverage_empty: 1, short_sha: 1, parent_dir: 1, tooltip_badge_cell: 1]
   import TuistWeb.TestSelection.Components
 
   alias Tuist.Accounts
@@ -531,7 +531,7 @@ defmodule TuistWeb.TestSelection.RunTab do
         </div>
 
         <.alert
-          :if={@diff && @selection_run.dirty}
+          :if={@diff && @selection_run.dirty && @selection_run.reason == "dirty_checkout"}
           id="selection-files-dirty"
           type="secondary"
           status="information"
@@ -562,10 +562,24 @@ defmodule TuistWeb.TestSelection.RunTab do
               />
             </:col>
             <:col :let={file} label={dgettext("dashboard_tests", "Change")}>
-              <.status_badge_cell
-                status={file_status(file.status)}
-                label={file_status_label(file.status)}
-              />
+              <div data-part="selection-file-change">
+                <.status_badge_cell
+                  status={file_status(file.status)}
+                  label={file_status_label(file.status)}
+                />
+                <.tooltip_badge_cell
+                  :if={Map.get(file, :dirty) == true}
+                  id={"selection-file-uncommitted-#{:erlang.phash2(file.path)}"}
+                  label={dgettext("dashboard_tests", "Uncommitted")}
+                  color="information"
+                  description={
+                    dgettext(
+                      "dashboard_tests",
+                      "The run's checkout had this change without committing it. It was compared by its working-tree contents, as a committed change is."
+                    )
+                  }
+                />
+              </div>
             </:col>
             <:col :let={file} label={dgettext("dashboard_tests", "Tracked")}>
               <.badge_cell
@@ -727,13 +741,52 @@ defmodule TuistWeb.TestSelection.RunTab do
     >
       <.card_section data-part="selection-table-section">
         <div data-part="section-header">
+          <h3 data-part="section-title">{dgettext("dashboard_tests", "Coverage paths")}</h3>
+          <span data-part="section-description">
+            {if @selection_run.paths == [],
+              do:
+                dgettext(
+                  "dashboard_tests",
+                  "No coverage paths were configured, so every file of the repository counts."
+                ),
+              else:
+                dgettext(
+                  "dashboard_tests",
+                  "Only changed files these patterns match were considered, before the tracked files below. A pattern starting with ! excludes the files it matches."
+                )}
+            <.link
+              :if={coverage_paths_docs_url(@selection_run.build_system)}
+              href={coverage_paths_docs_url(@selection_run.build_system)}
+              target="_blank"
+            >
+              {dgettext("dashboard_tests", "Learn more")}
+            </.link>
+          </span>
+        </div>
+        <div :if={@selection_run.paths != []} data-part="selection-table">
+          <.table id="selection-coverage-paths-table" rows={@selection_run.paths} row_key={& &1}>
+            <:col :let={path} label={dgettext("dashboard_tests", "Pattern")}>
+              <.text_cell label={path} />
+            </:col>
+            <:col :let={path} label={dgettext("dashboard_tests", "Effect")}>
+              <.text_cell label={
+                if String.starts_with?(path, "!"),
+                  do: dgettext("dashboard_tests", "Excludes"),
+                  else: dgettext("dashboard_tests", "Includes")
+              } />
+            </:col>
+          </.table>
+        </div>
+      </.card_section>
+      <.card_section data-part="selection-table-section">
+        <div data-part="section-header">
           <h3 data-part="section-title">{dgettext("dashboard_tests", "Tracked files")}</h3>
           <span data-part="section-description">
             {dgettext(
               "dashboard_tests",
               "A change to a file these patterns match runs every test. A pattern starting with ! excludes the files it matches."
             )}
-            <.link href={tracked_files_docs_url()} target="_blank">
+            <.link href={tracked_files_docs_url(@selection_run.build_system)} target="_blank">
               {dgettext("dashboard_tests", "Learn more")}
             </.link>
           </span>

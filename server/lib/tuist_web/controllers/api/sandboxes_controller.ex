@@ -8,8 +8,10 @@ defmodule TuistWeb.API.SandboxesController do
   alias Tuist.Sandboxes.Anthropic.Federation
   alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.Files
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Schemas, as: SandboxSchemas
+  alias Tuist.Sandboxes.Simulators
   alias Tuist.Sandboxes.Uploads
   alias TuistWeb.API.Authorization.AuthorizationPlug
   alias TuistWeb.API.Responses
@@ -22,6 +24,18 @@ defmodule TuistWeb.API.SandboxesController do
     render_error: TuistWeb.RenderAPIErrorPlug
   )
 
+  # A cloud simulator's device actions run fixed scripts on its Mac, so they
+  # need the same guest access as `exec` there (`require_simulator_guest_access/2`).
+  @simulator_actions [
+    :simulator_input,
+    :simulator_ui,
+    :simulator_screenshot,
+    :simulator_launch,
+    :simulator_open_url,
+    :simulator_install,
+    :simulator_upload
+  ]
+
   # Members, and account tokens with `account:sandboxes:write`, use and
   # manage every sandbox in the account (`:sandboxes_write`). Agent
   # environments, which hold Anthropic credentials, and Orb dispatch stay
@@ -30,6 +44,7 @@ defmodule TuistWeb.API.SandboxesController do
   @member_actions [
     :index,
     :analytics,
+    :show_settings,
     :create,
     :show,
     :exec,
@@ -42,6 +57,8 @@ defmodule TuistWeb.API.SandboxesController do
     :write_command_stdin,
     :cancel_command,
     :create_upload,
+    :write_file,
+    :read_file,
     :pause,
     :resume,
     :extend,
@@ -51,6 +68,7 @@ defmodule TuistWeb.API.SandboxesController do
     :index_simulators,
     :create_simulator,
     :delete_simulator
+    | @simulator_actions
   ]
 
   # The actions that run code in the guest, read what ran there or hand it files.
@@ -64,15 +82,16 @@ defmodule TuistWeb.API.SandboxesController do
     :stream_command_logs,
     :write_command_stdin,
     :cancel_command,
-    :create_upload
+    :create_upload,
+    :write_file,
+    :read_file
   ]
 
   plug AuthorizationPlug, {:account, :sandboxes, :write} when action in @member_actions
   plug AuthorizationPlug, {:account, :account, :update} when action not in @member_actions
   plug(TuistWeb.Plugs.RequireSandboxesPlug)
   plug :require_guest_access when action in @guest_actions
-
-  tags ["Sandboxes"]
+  plug :require_simulator_guest_access when action in @simulator_actions
 
   # `:not_connected` is the Orb's node away (its daemon restarting): the
   # resume never reached it, so the spawn is safe to retry, as on the
@@ -82,6 +101,7 @@ defmodule TuistWeb.API.SandboxesController do
     :not_connected,
     :sandbox_concurrency_limit,
     :sandbox_macos_concurrency_limit,
+    :sandbox_member_concurrency_limit,
     :sandbox_account_busy,
     :locked
   ]
@@ -256,7 +276,8 @@ defmodule TuistWeb.API.SandboxesController do
   }
 
   operation(:dispatch_amp_orb,
-    summary: "Dispatch a self-hosted Amp Orb lifecycle job.",
+    tags: ["Sandbox agent environments"],
+    summary: "Dispatch an Amp orb lifecycle job.",
     description:
       "Idempotently spawns, pauses or deletes an account's Orb. Uses the installed Firecracker template; arbitrary OCI images are not imported. A pause with `snapshot_id` saves the Orb's disks as a project snapshot, and a spawn of a new Orb with a saved `snapshot_id` starts from it.",
     operation_id: "dispatchAmpOrb",
@@ -322,7 +343,8 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:create_agent_environment,
-    summary: "Connect an Anthropic self-hosted environment to the account.",
+    tags: ["Sandbox agent environments"],
+    summary: "Connect an Anthropic environment.",
     description:
       "Stores the environment key encrypted and starts serving the environment's work queue with sandboxes shaped by the given template and resources.",
     operation_id: "createSandboxAgentEnvironment",
@@ -401,7 +423,8 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:update_agent_environment,
-    summary: "Update the agent settings of a connected environment.",
+    tags: ["Sandbox agent environments"],
+    summary: "Update an agent environment.",
     description:
       "Sets how Tuist authenticates to Anthropic to start agent sessions (an API key, or the four Workload Identity Federation ids, which take precedence), the model, the system prompt, a Claude Code environment's setup scripts and a macOS environment's Xcode. Changing the model or the prompt drops the cached agent so the next session creates a new one.",
     operation_id: "updateSandboxAgentEnvironment",
@@ -457,7 +480,9 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:index_agent_environments,
-    summary: "List the Anthropic environments connected to the account.",
+    tags: ["Sandbox agent environments"],
+    summary: "List agent environments.",
+    description: "Lists the Anthropic self-hosted environments connected to the account.",
     operation_id: "listSandboxAgentEnvironments",
     parameters: @account_parameters,
     responses:
@@ -480,7 +505,9 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:delete_agent_environment,
-    summary: "Disconnect an Anthropic environment and delete its sandboxes.",
+    tags: ["Sandbox agent environments"],
+    summary: "Disconnect an agent environment.",
+    description: "Disconnects the Anthropic environment from the account and deletes its sandboxes.",
     operation_id: "deleteSandboxAgentEnvironment",
     parameters:
       @account_parameters ++
@@ -506,7 +533,9 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:list_prebuilds,
-    summary: "List the account's prebuilds (30-day history). Requires account administration.",
+    tags: ["Sandbox prebuilds"],
+    summary: "List prebuilds.",
+    description: "Lists the account's prebuilds from the last 30 days. Requires account administration.",
     operation_id: "listPrebuilds",
     parameters: SandboxSchemas.parameters(:list_prebuilds),
     responses:
@@ -520,7 +549,9 @@ defmodule TuistWeb.API.SandboxesController do
     do: respond(conn, Query.run(:list_prebuilds, account, string_keys(params)))
 
   operation(:show_prebuild,
-    summary: "Get a prebuild and its retained script output. Requires account administration.",
+    tags: ["Sandbox prebuilds"],
+    summary: "Get a prebuild.",
+    description: "Returns a prebuild and its retained script output. Requires account administration.",
     operation_id: "getPrebuild",
     parameters: SandboxSchemas.parameters(:show_prebuild),
     responses:
@@ -534,7 +565,8 @@ defmodule TuistWeb.API.SandboxesController do
     do: respond(conn, Query.run(:show_prebuild, account, string_keys(params)))
 
   operation(:create_prebuild,
-    summary: "Start a repository's prebuild now.",
+    tags: ["Sandbox prebuilds"],
+    summary: "Start a prebuild.",
     description:
       "Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one.",
     operation_id: "createPrebuild",
@@ -561,7 +593,8 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:index,
-    summary: "List the account's sandboxes.",
+    tags: ["Sandboxes"],
+    summary: "List sandboxes.",
     description: "Newest first by default. Deleted sandboxes are not listed.",
     operation_id: "listSandboxes",
     parameters: SandboxSchemas.parameters(:list),
@@ -576,7 +609,8 @@ defmodule TuistWeb.API.SandboxesController do
     do: respond(conn, Query.run(:list, account, string_keys(params)))
 
   operation(:analytics,
-    summary: "Get the account's sandbox analytics for a time range.",
+    tags: ["Sandboxes"],
+    summary: "Get sandbox analytics.",
     description:
       "vCPU-hours, sandboxes created, session, setup and time-to-start durations, and peak vCPUs and memory against the account's limits, each with its trend against the range of the same length before it. Defaults to the last 30 days; the maximum range is 90 days.",
     operation_id: "getSandboxAnalytics",
@@ -591,7 +625,43 @@ defmodule TuistWeb.API.SandboxesController do
   def analytics(%{assigns: %{selected_account: account}} = conn, params),
     do: respond(conn, Query.run(:analytics, account, string_keys(params)))
 
+  operation(:show_settings,
+    tags: ["Sandboxes"],
+    summary: "Get sandbox settings.",
+    description:
+      "The per-member limit on running sandboxes and whether only a sandbox's creator reaches inside it. Requires an account member.",
+    operation_id: "getSandboxSettings",
+    parameters: SandboxSchemas.parameters(:settings),
+    responses: Map.put(@error_responses, :ok, {"Sandbox settings", "application/json", SandboxSchemas.settings()})
+  )
+
+  def show_settings(%{assigns: %{selected_account: account}} = conn, _params),
+    do: respond(conn, Query.run(:settings, account, %{}))
+
+  operation(:update_settings,
+    tags: ["Sandboxes"],
+    summary: "Update sandbox settings.",
+    description:
+      "Turns the per-member limit on running sandboxes on or off and sets it, and limits reaching inside a sandbox to its creator. Only the fields given change. Requires an account admin.",
+    operation_id: "updateSandboxSettings",
+    parameters: [account_handle: [in: :path, type: :string, required: true]],
+    request_body:
+      {"Settings", "application/json",
+       %{SandboxSchemas.inputs(:update_settings) | title: "UpdateSandboxSettings"}
+       |> Map.update!(:properties, &Map.delete(&1, :account_handle))
+       |> Map.update!(:required, &List.delete(&1, :account_handle)), required: true},
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Sandbox settings", "application/json", SandboxSchemas.settings()},
+        bad_request: {"Invalid settings", "application/json", Error}
+      })
+  )
+
+  def update_settings(%{assigns: %{selected_account: account}, body_params: body} = conn, _params),
+    do: respond(conn, Query.run(:update_settings, account, string_keys(body)))
+
   operation(:create,
+    tags: ["Sandboxes"],
     summary: "Create a sandbox.",
     description:
       "Boots a bare sandbox VM from the template and answers once it runs. When every host is busy it waits up to 25 seconds for one to free up before it answers 503 with the code `fleet_busy` and a `retry-after`; don't retry that in a loop. Every error carries a stable `code`.",
@@ -617,7 +687,8 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:index_simulators,
-    summary: "List the account's cloud simulators.",
+    tags: ["Sandbox simulators"],
+    summary: "List simulators.",
     operation_id: "listSimulators",
     parameters: @account_parameters,
     responses: Map.put(@error_responses, :ok, {"Simulators", "application/json", SandboxSchemas.response(:simulators)})
@@ -627,7 +698,8 @@ defmodule TuistWeb.API.SandboxesController do
     do: respond(conn, Query.run(:simulators, account, string_keys(params)))
 
   operation(:create_simulator,
-    summary: "Create a cloud simulator.",
+    tags: ["Sandbox simulators"],
+    summary: "Create a simulator.",
     description:
       "Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.",
     operation_id: "createSimulator",
@@ -654,7 +726,8 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:delete_simulator,
-    summary: "Delete a cloud simulator.",
+    tags: ["Sandbox simulators"],
+    summary: "Delete a simulator.",
     operation_id: "deleteSimulator",
     parameters: SandboxSchemas.parameters(:delete_simulator),
     responses:
@@ -671,7 +744,138 @@ defmodule TuistWeb.API.SandboxesController do
     end
   end
 
+  @simulator_parameters @account_parameters ++
+                          [
+                            simulator_id: [
+                              in: :path,
+                              type: :string,
+                              required: true,
+                              description: "The simulator's `id`."
+                            ]
+                          ]
+
+  @simulator_error_responses @error_responses
+                             |> Map.merge(@node_error_responses)
+                             |> Map.merge(%{
+                               not_found:
+                                 {"The simulator, its device or the element was not found", "application/json", Error},
+                               bad_request: {"Invalid params", "application/json", Error}
+                             })
+
+  operation(:simulator_input,
+    tags: ["Sandbox simulators"],
+    summary: "Send input to a simulator.",
+    description:
+      "Taps, swipes, types, presses a key or a hardware button on the simulator, as `send_sandbox_device_input` does on a sandbox's device.",
+    operation_id: "sendSimulatorInput",
+    parameters: @simulator_parameters,
+    request_body: {"Input", "application/json", SandboxSchemas.simulator_inputs(:device_input)},
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"Input sent", "application/json", SandboxSchemas.response(:device_input)})
+  )
+
+  def simulator_input(conn, params), do: simulator_action(conn, :device_input, params)
+
+  operation(:simulator_ui,
+    tags: ["Sandbox simulators"],
+    summary: "Get a simulator's accessibility tree.",
+    operation_id: "getSimulatorUI",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(
+        @simulator_error_responses,
+        :ok,
+        {"Accessibility tree", "application/json", SandboxSchemas.response(:device_ui)}
+      )
+  )
+
+  def simulator_ui(conn, params), do: simulator_action(conn, :device_ui, params)
+
+  operation(:simulator_screenshot,
+    tags: ["Sandbox simulators"],
+    summary: "Capture a simulator screenshot.",
+    operation_id: "getSimulatorScreenshot",
+    parameters: @simulator_parameters,
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"Screenshot", "application/json", SandboxSchemas.simulator_screenshot()})
+  )
+
+  def simulator_screenshot(conn, params) do
+    case Query.run({:simulator, :screenshot}, conn.assigns.selected_account, string_keys(params)) do
+      {:ok, shot} -> json(conn, Map.take(shot, [:device, :mime_type, :width, :height, :data]))
+      error -> respond(conn, error)
+    end
+  end
+
+  operation(:simulator_install,
+    tags: ["Sandbox simulators"],
+    summary: "Install an app on a simulator.",
+    description:
+      "Installs an iOS simulator app on the simulator, from a Preview of one of the account's projects (`preview_id`, which you must be able to read) or from an upload (`upload_id`), and with `launch: true` launches it. The simulator's Mac downloads the app from the account's storage.",
+    operation_id: "installSimulatorApp",
+    parameters: @simulator_parameters,
+    request_body: {"Install", "application/json", SandboxSchemas.simulator_install()},
+    responses:
+      @simulator_error_responses
+      |> Map.put(:ok, {"App installed", "application/json", SandboxSchemas.simulator_installed()})
+      |> Map.put(:unprocessable_entity, {"The app does not run on a simulator", "application/json", Error})
+  )
+
+  def simulator_install(%{assigns: %{selected_account: account}, body_params: body} = conn, params) do
+    params = Map.merge(string_keys(body), string_keys(params))
+    respond(conn, Query.run({:simulator, :install}, account, params, TuistWeb.Authentication.authenticated_subject(conn)))
+  end
+
+  operation(:simulator_upload,
+    tags: ["Sandbox simulators"],
+    summary: "Create a simulator upload.",
+    description:
+      "Returns a presigned URL to PUT a simulator .app to, as a zip or gzipped tar with the .app at its root, and the `id` that `installSimulatorApp` takes as `upload_id`. The URL expires at `expires_at`, an hour from now, and the file is deleted soon after.",
+    operation_id: "createSimulatorUpload",
+    parameters: @simulator_parameters,
+    responses: Map.put(@simulator_error_responses, :ok, {"Upload", "application/json", SandboxSchemas.simulator_upload()})
+  )
+
+  def simulator_upload(%{assigns: %{selected_account: account}} = conn, params) do
+    case Query.run({:simulator, :upload}, account, string_keys(params)) do
+      {:ok, upload} -> json(conn, Map.take(upload, [:id, :upload_url, :expires_at]))
+      error -> respond(conn, error)
+    end
+  end
+
+  operation(:simulator_launch,
+    tags: ["Sandbox simulators"],
+    summary: "Launch an app on a simulator.",
+    description:
+      "Launches the installed app with `app_id`, restarting a running copy. Install it first with `installSimulatorApp`.",
+    operation_id: "launchSimulatorApp",
+    parameters: @simulator_parameters,
+    request_body: {"App", "application/json", SandboxSchemas.simulator_inputs(:launch_app)},
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"App launched", "application/json", SandboxSchemas.response(:launch_app)})
+  )
+
+  def simulator_launch(conn, params), do: simulator_action(conn, :launch_app, params)
+
+  operation(:simulator_open_url,
+    tags: ["Sandbox simulators"],
+    summary: "Open a URL on a simulator.",
+    operation_id: "openSimulatorURL",
+    parameters: @simulator_parameters,
+    request_body: {"URL", "application/json", SandboxSchemas.simulator_inputs(:open_url)},
+    responses:
+      Map.put(@simulator_error_responses, :ok, {"URL opened", "application/json", SandboxSchemas.response(:open_url)})
+  )
+
+  def simulator_open_url(conn, params), do: simulator_action(conn, :open_url, params)
+
+  defp simulator_action(%{assigns: %{selected_account: account}} = conn, action, params) do
+    body = if is_map(conn.body_params), do: string_keys(conn.body_params), else: %{}
+    respond(conn, Query.run({:simulator, action}, account, Map.merge(body, string_keys(params))))
+  end
+
   operation(:show,
+    tags: ["Sandboxes"],
     summary: "Get a sandbox.",
     operation_id: "getSandbox",
     parameters: @sandbox_parameters,
@@ -686,7 +890,8 @@ defmodule TuistWeb.API.SandboxesController do
     do: respond(conn, Query.run(:show, account, string_keys(params)))
 
   operation(:exec,
-    summary: "Run a shell command in a sandbox.",
+    tags: ["Sandbox commands"],
+    summary: "Run a command.",
     description:
       "Runs the command with `/bin/bash -lc` inside the sandbox, resuming it first when paused, and returns the exit code with the captured output (capped at 1 MiB per stream).",
     operation_id: "execSandboxCommand",
@@ -725,14 +930,22 @@ defmodule TuistWeb.API.SandboxesController do
       opts = if timeout_ms = Map.get(body_params, :timeout_ms), do: [timeout_ms: timeout_ms], else: []
 
       case Sandboxes.exec(sandbox, ["/bin/bash", "-lc", body_params.command], opts) do
-        {:ok, result} -> json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
-        {:error, reason} -> sandbox_error(conn, reason)
+        {:ok, %{exit_code: 0} = result} ->
+          Commands.record_api_success(sandbox)
+          json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
+
+        {:ok, result} ->
+          json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
+
+        {:error, reason} ->
+          sandbox_error(conn, reason)
       end
     end)
   end
 
   operation(:connect_port,
-    summary: "Forward a TCP connection to a port in a sandbox.",
+    tags: ["Sandbox ports"],
+    summary: "Connect to a sandbox port.",
     description:
       "Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.",
     operation_id: "connectSandboxPort",
@@ -809,7 +1022,8 @@ defmodule TuistWeb.API.SandboxesController do
   defp put_port_session(conn, _relay), do: conn
 
   operation(:listen_port,
-    summary: "Forward connections from a port in a sandbox back to the caller.",
+    tags: ["Sandbox ports"],
+    summary: "Listen on a sandbox port.",
     description:
       ~s|A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.|,
     operation_id: "listenSandboxPort",
@@ -893,7 +1107,8 @@ defmodule TuistWeb.API.SandboxesController do
                         [command_id: [in: :path, type: :string, required: true, description: "The command identifier."]]
 
   operation(:start_command,
-    summary: "Start a command in a sandbox.",
+    tags: ["Sandbox commands"],
+    summary: "Start a command.",
     description:
       "Starts the command detached in the sandbox, resuming it first, and answers at once. Stream its output with `GET .../commands/:command_id/logs`. A sandbox runs several commands at once; while any runs, it is not paused for idleness. An agent turn holding the sandbox refuses commands with 409.",
     operation_id: "startSandboxCommand",
@@ -960,6 +1175,7 @@ defmodule TuistWeb.API.SandboxesController do
         body_params
         |> Map.take([:command, :args, :env, :cwd, :stdin, :timeout_ms, :id])
         |> Map.put(:started_by, TuistWeb.Authentication.authenticated_subject(conn))
+        |> Map.put(:track_activation, Sandboxes.member_sandbox?(sandbox))
 
       case Commands.start(sandbox, params) do
         {:ok, command} -> conn |> put_status(:accepted) |> json(command)
@@ -969,7 +1185,8 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:index_commands,
-    summary: "List a sandbox's commands.",
+    tags: ["Sandbox commands"],
+    summary: "List commands.",
     description: "The 100 most recent commands, newest first. Finished commands are kept for seven days.",
     operation_id: "listSandboxCommands",
     parameters: @sandbox_parameters,
@@ -992,7 +1209,8 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:show_command,
-    summary: "Get a sandbox command.",
+    tags: ["Sandbox commands"],
+    summary: "Get a command.",
     description: "With `wait_seconds`, waits until the command ends or the time passes.",
     operation_id: "getSandboxCommand",
     parameters:
@@ -1024,7 +1242,8 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:stream_command_logs,
-    summary: "Stream a sandbox command's output.",
+    tags: ["Sandbox commands"],
+    summary: "Stream a command's output.",
     description:
       "Streams the command's stdout and stderr as newline-delimited JSON (`application/x-ndjson`) from the given byte offsets until the command ends, then a final `exit` line. The server ends a stream after about 50 minutes without an `exit` line; reconnect with the last offsets to continue.",
     operation_id: "streamSandboxCommandLogs",
@@ -1125,7 +1344,8 @@ defmodule TuistWeb.API.SandboxesController do
   defp send_lines(conn, lines), do: chunk(conn, Enum.map(lines, &[JSON.encode!(&1), ?\n]))
 
   operation(:write_command_stdin,
-    summary: "Write to a sandbox command's stdin.",
+    tags: ["Sandbox commands"],
+    summary: "Write to a command's stdin.",
     description:
       "Appends the data to the stdin of a command started with `stdin: true`. With `close`, ends its stdin after the data.",
     operation_id: "writeSandboxCommandStdin",
@@ -1180,7 +1400,8 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:cancel_command,
-    summary: "Stop a sandbox command.",
+    tags: ["Sandbox commands"],
+    summary: "Stop a command.",
     description: "Sends SIGTERM to the command's process group, then SIGKILL after five seconds.",
     operation_id: "cancelSandboxCommand",
     parameters: @command_parameters,
@@ -1204,7 +1425,8 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:create_upload,
-    summary: "Create an upload for a sandbox.",
+    tags: ["Sandboxes"],
+    summary: "Create a sandbox upload.",
     description:
       "Returns presigned URLs to the account's object storage: PUT a file to `upload_url` and have a command in the sandbox GET `download_url`, which moves large files much faster than a command's stdin. Both expire at `expires_at`, an hour from now, and the file is deleted soon after.",
     operation_id: "createSandboxUpload",
@@ -1228,12 +1450,158 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def create_upload(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _params) do
-    with_sandbox(conn, account, sandbox_id, &json(conn, Uploads.create(account, &1)))
+    with_sandbox(conn, account, sandbox_id, &json(conn, Map.delete(Uploads.create(account, &1), :id)))
+  end
+
+  # The ingress takes request bodies up to 50 MiB (`proxy-body-size` in
+  # infra/helm/tuist); larger files go through `createSandboxUpload`.
+  @max_write_bytes 50 * 1024 * 1024
+
+  @file_path_parameter [
+    path: [
+      in: :query,
+      type: %Schema{type: :string, minLength: 1, maxLength: 4096},
+      required: true,
+      description: "The file's path in the sandbox, absolute or relative to the sandbox's workspace."
+    ]
+  ]
+
+  operation(:write_file,
+    summary: "Write a file in a sandbox.",
+    description:
+      "Writes the request body, as `application/octet-stream` of at most 50 MiB, to `path` in the sandbox, resuming it first when paused. A `Content-Encoding` other than `identity` is refused, so a compressed body is never written compressed. Missing parent directories are created. The file is replaced atomically, keeping an existing file's owner and mode; a symbolic link is written through, and a file whose owner the sandbox's user cannot keep is rewritten in place, which a failed write can leave partial. A new file belongs to the user `execSandboxCommand` runs as. The bytes travel through the account's storage and the sandbox downloads them with `curl`, which its image must have. Larger files go through `createSandboxUpload`.",
+    operation_id: "writeSandboxFile",
+    parameters: @sandbox_parameters ++ @file_path_parameter,
+    request_body:
+      {"The file's content", "application/octet-stream", %Schema{format: :binary, description: "The file's bytes."},
+       required: true},
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        ok:
+          {"File written", "application/json",
+           %Schema{
+             title: "SandboxFileWritten",
+             type: :object,
+             properties: %{
+               path: %Schema{type: :string, description: "The path as requested."},
+               size: %Schema{type: :integer, description: "The file's size in bytes after the write."}
+             },
+             required: [:path, :size]
+           }},
+        bad_request:
+          {"The path is invalid or names a directory, or the body has a Content-Encoding", "application/json", Error},
+        not_found: {"The sandbox was not found", "application/json", Error},
+        request_entity_too_large: {"The body is larger than 50 MiB", "application/json", Error},
+        unprocessable_entity: {"The transfer failed in the sandbox or the account's storage", "application/json", Error}
+      })
+  )
+
+  def write_file(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id, path: path}} = conn, _params) do
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      source = Briefly.create!()
+
+      try do
+        with {:ok, conn} <- identity_encoding(conn),
+             {:ok, conn} <- receive_body(conn, source) do
+          log_guest_command(conn, sandbox, "write file")
+
+          case Files.write(account, sandbox, path, source) do
+            {:ok, written} -> json(conn, written)
+            {:error, reason} -> sandbox_error(conn, reason)
+          end
+        end
+      after
+        File.rm(source)
+      end
+    end)
+  end
+
+  operation(:read_file,
+    summary: "Read a file in a sandbox.",
+    description:
+      "Responds with the content of the regular file at `path` in the sandbox, of any size, as `application/octet-stream`, resuming the sandbox first when paused. The `x-tuist-file-size` header carries the file's size, which a client compares with the bytes it received to detect a cut transfer. The sandbox uploads the file through the account's storage with `curl`, which its image must have.",
+    operation_id: "readSandboxFile",
+    parameters: @sandbox_parameters ++ @file_path_parameter,
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        ok: {"The file's content", "application/octet-stream", %Schema{type: :string, format: :binary}},
+        bad_request: {"The path is invalid or names a directory", "application/json", Error},
+        not_found: {"The sandbox or the file was not found", "application/json", Error},
+        unprocessable_entity: {"The transfer failed in the sandbox", "application/json", Error}
+      })
+  )
+
+  def read_file(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id, path: path}} = conn, _params) do
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      log_guest_command(conn, sandbox, "read file")
+
+      case Files.read(account, sandbox, path, &send_file_content(conn, &1, &2)) do
+        {:ok, conn} -> conn
+        {:error, reason} -> sandbox_error(conn, reason)
+      end
+    end)
+  end
+
+  defp send_file_content(conn, size, chunks) do
+    conn =
+      conn
+      |> put_resp_content_type("application/octet-stream", nil)
+      |> put_resp_header("x-tuist-file-size", Integer.to_string(size))
+      |> put_resp_header("cache-control", "no-store")
+      |> send_chunked(:ok)
+
+    Enum.reduce_while(chunks, conn, fn data, conn ->
+      case chunk(conn, data) do
+        {:ok, conn} -> {:cont, conn}
+        {:error, _reason} -> {:halt, conn}
+      end
+    end)
+  end
+
+  # The body is written as it arrives, so a compressed one would land
+  # compressed in the sandbox.
+  defp identity_encoding(conn) do
+    if Enum.all?(get_req_header(conn, "content-encoding"), &(String.downcase(String.trim(&1)) in ["", "identity"])) do
+      {:ok, conn}
+    else
+      conn
+      |> put_status(:bad_request)
+      |> json(%{message: "Send the file's bytes without a Content-Encoding.", code: "invalid_request"})
+    end
+  end
+
+  defp receive_body(conn, path) do
+    File.open!(path, [:write, :binary], fn file -> read_body_into(conn, file, 0) end)
+  end
+
+  defp read_body_into(conn, file, size) do
+    case Plug.Conn.read_body(conn, length: 1_048_576, read_length: 65_536, read_timeout: 30_000) do
+      {status, bytes, conn} when status in [:ok, :more] ->
+        size = size + byte_size(bytes)
+
+        if size > @max_write_bytes do
+          sandbox_error(conn, :file_too_large)
+        else
+          :ok = IO.binwrite(file, bytes)
+          if status == :more, do: read_body_into(conn, file, size), else: {:ok, conn}
+        end
+
+      {:error, _reason} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{message: "The request body could not be read.", code: "invalid_request"})
+    end
   end
 
   operation(:pause,
+    tags: ["Sandboxes"],
     summary: "Pause a sandbox.",
-    description: "Snapshots the VM to the node's disk. Refused while a worker or command is running.",
+    description:
+      "Snapshots the VM to the node's disk. Refused with 409 `sandbox_busy` while a worker or an exec runs, or, on a macOS sandbox, while a port connection is open: a port forward or a browser on an exposed port. Commands started with `POST .../commands` do not block a macOS pause: they freeze with the VM and continue when it resumes.",
     operation_id: "pauseSandbox",
     parameters: @sandbox_parameters,
     responses:
@@ -1249,6 +1617,7 @@ defmodule TuistWeb.API.SandboxesController do
     do: respond(conn, Query.run(:pause, account, string_keys(params)))
 
   operation(:resume,
+    tags: ["Sandboxes"],
     summary: "Resume a paused sandbox.",
     operation_id: "resumeSandbox",
     parameters: @sandbox_parameters,
@@ -1265,7 +1634,8 @@ defmodule TuistWeb.API.SandboxesController do
     do: respond(conn, Query.run(:resume, account, string_keys(params)))
 
   operation(:extend,
-    summary: "Extend a sandbox's lifetime.",
+    tags: ["Sandboxes"],
+    summary: "Extend a sandbox.",
     description:
       "Starts the sandbox's lifetime again from now, with `lifetime_seconds` when given (at most 24 hours). A sandbox created through this API has its running commands cancelled and is paused and archived once its lifetime ends; sandboxes an integration owns have no lifetime and answer 409.",
     operation_id: "extendSandbox",
@@ -1286,6 +1656,7 @@ defmodule TuistWeb.API.SandboxesController do
     do: respond(conn, Query.run(:extend, account, params |> Map.merge(body_params) |> string_keys()))
 
   operation(:delete,
+    tags: ["Sandboxes"],
     summary: "Delete a sandbox.",
     operation_id: "deleteSandbox",
     parameters: @sandbox_parameters,
@@ -1306,6 +1677,7 @@ defmodule TuistWeb.API.SandboxesController do
   end
 
   operation(:archive,
+    tags: ["Sandboxes"],
     summary: "Archive a paused sandbox.",
     description:
       "Queues moving the paused sandbox's disks to object storage, which frees them on its node. The sandbox stays `paused` until the upload completes and then becomes `archived`; resuming restores it.",
@@ -1365,24 +1737,50 @@ defmodule TuistWeb.API.SandboxesController do
   # administrator, which also keeps the `account:sandboxes:write` grant a
   # Claude Code session or an Orb exchanges out of everyone else's sessions.
   defp require_guest_access(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _opts) do
+    with {:ok, sandbox} <- Sandboxes.get_sandbox(account, sandbox_id),
+         reason when not is_nil(reason) <- guest_denial(conn, account, sandbox) do
+      conn |> sandbox_error(reason) |> halt()
+    else
+      _ -> conn
+    end
+  end
+
+  # The checks of `require_guest_access/2`, on the simulator's Mac, which is
+  # logged like an `exec` there with the action alone, never its input.
+  defp require_simulator_guest_access(
+         %{assigns: %{selected_account: account}, params: %{simulator_id: simulator_id}} = conn,
+         _opts
+       ) do
+    with {:ok, simulator} <- Simulators.get(account, simulator_id),
+         {:ok, sandbox} <- Sandboxes.get_sandbox(account, simulator.sandbox_id) do
+      case guest_denial(conn, account, sandbox) do
+        nil ->
+          log_guest_command(conn, sandbox, conn |> action_name() |> Atom.to_string() |> String.replace("_", " "))
+          conn
+
+        reason ->
+          conn |> sandbox_error(reason) |> halt()
+      end
+    else
+      _ -> conn
+    end
+  end
+
+  defp guest_denial(conn, account, sandbox) do
     subject = TuistWeb.Authentication.authenticated_subject(conn)
 
-    case Sandboxes.get_sandbox(account, sandbox_id) do
-      {:ok, sandbox} ->
-        cond do
-          not Sandboxes.member_sandbox?(sandbox) and
-              Tuist.Authorization.authorize(:account_update, subject, account) != :ok ->
-            conn |> sandbox_error(:integration_sandbox) |> halt()
+    cond do
+      not Sandboxes.creator_access?(subject, sandbox) ->
+        :creator_only
 
-          Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(subject, sandbox) ->
-            conn |> sandbox_error(:guest_grant_exceeded) |> halt()
+      not Sandboxes.member_sandbox?(sandbox) and Tuist.Authorization.authorize(:account_update, subject, account) != :ok ->
+        :integration_sandbox
 
-          true ->
-            conn
-        end
+      Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(subject, sandbox) ->
+        :guest_grant_exceeded
 
-      _ ->
-        conn
+      true ->
+        nil
     end
   end
 

@@ -704,7 +704,7 @@ fn home_uses_selected_scope_and_never_the_offline_thread_store() {
 }
 
 #[test]
-fn home_presents_a_refused_refresh_as_sign_in_required_on_the_first_read() {
+fn home_routes_to_login_on_the_first_refused_refresh() {
     for wrapped in [false, true] {
         for status in [400, 401, 503] {
             let (mut client, mut host) = (MobileClient::new(), Fake::default());
@@ -728,12 +728,14 @@ fn home_presents_a_refused_refresh_as_sign_in_required_on_the_first_read() {
             if status == 503 {
                 assert_eq!(response["error"], "Token service unavailable");
                 assert!(response["data"].is_null());
+                assert!(response["view"]["active_profile_id"].is_string());
                 continue;
             }
             assert!(response.get("error").is_none(), "{response}");
             assert_eq!(response["data"]["reason"], "sign_in_required");
             assert!(response["data"]["snapshot"].is_null());
-            assert_eq!(response["view"]["generation"], generation);
+            assert!(response["view"]["active_profile_id"].is_null());
+            assert!(response["view"]["generation"].as_u64() > generation.as_u64());
             assert!(host.directory.is_none(), "Home opened an offline store");
             assert!(host.responses.is_empty());
         }
@@ -1315,6 +1317,62 @@ fn pkce_tamper_and_cancel_are_single_use_and_preserve_selection() {
     assert!(c.attempt.is_none());
 }
 #[test]
+fn connecting_github_keeps_the_profile_and_refuses_another_account() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let id = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    // A link opens Profile with Connect GitHub offered; it never starts the browser itself.
+    let opened = call(
+        &mut c,
+        &mut h,
+        "navigate",
+        json!({"url":"luft://app/profile/github?server=https%3A%2F%2Fone.test"}),
+    );
+    assert_eq!(opened["view"]["navigation"]["tab"], "profile");
+    assert_eq!(opened["view"]["navigation"]["connect_github"], true);
+    assert_eq!(opened["view"]["navigation"]["path"], "/profile/github");
+    assert!(c.attempt.is_none());
+    let connect = |c: &mut MobileClient, h: &mut Fake, user: u64| {
+        h.responses
+            .push_back((200, json!({"luft_oauth_client_id":LUFT_CLIENT_ID})));
+        // The profile decides the server, not the caller.
+        let begun = call(
+            c,
+            h,
+            "begin_sign_in",
+            json!({"provider":"github","profile_id":id,"server":"https://two.test"}),
+        );
+        let url = Url::parse(begun["data"]["url"].as_str().unwrap()).unwrap();
+        assert_eq!(url.host_str(), Some("one.test"));
+        assert!(url.path().ends_with("/oauth2/github"), "{url}");
+        let state = url
+            .query_pairs()
+            .find(|(k, _)| k == "state")
+            .unwrap()
+            .1
+            .to_string();
+        h.responses.push_back((
+            200,
+            json!({"access_token":token(i64::MAX,user),"refresh_token":format!("refresh-{user}-connected")}),
+        ));
+        call(
+            c,
+            h,
+            "finish_sign_in",
+            json!({"url":format!("{CALLBACK}?code=code&state={state}")}),
+        )
+    };
+    let other = connect(&mut c, &mut h, 2);
+    assert_eq!(other["error"], CONNECTED_OTHER_ACCOUNT);
+    assert_eq!(other["view"]["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(other["view"]["active_profile_id"], id);
+    assert_eq!(c.vault.profiles[0].refresh, "refresh-1");
+    let same = connect(&mut c, &mut h, 1);
+    assert!(same.get("error").is_none(), "{same}");
+    assert_eq!(same["view"]["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(same["view"]["active_profile_id"], id);
+    assert_eq!(c.vault.profiles[0].refresh, "refresh-1-connected");
+}
+#[test]
 fn callbacks_require_exact_route_and_unique_parameters() {
     for suffix in ["/", "/other", ":123", "@evil.test", ""] {
         let (mut c, mut h) = (MobileClient::new(), Fake::default());
@@ -1471,20 +1529,47 @@ fn rotated_pair_survives_failed_write_and_retries_before_any_network() {
 }
 #[test]
 fn transient_refresh_keeps_pair_definitive_rejection_blocks_profile() {
-    for (status, body, rejected) in [
-        (503, json!({}), false),
-        (400, json!({"error":"invalid_grant"}), true),
-        (401, json!({}), true),
-        (200, json!({"access_token":"only"}), true),
+    for (status, body, reason) in [
+        (503, json!({}), None),
+        (400, json!({"error":"invalid_grant"}), Some("invalid_grant")),
+        (401, json!({}), Some("unauthorized")),
+        (
+            200,
+            json!({"access_token":"only"}),
+            Some("incomplete_token_response"),
+        ),
+        (
+            200,
+            json!({"access_token":"malformed","refresh_token":"rotated-secret"}),
+            Some("invalid_access_token"),
+        ),
+        (
+            200,
+            json!({"access_token":token(i64::MAX,2),"refresh_token":"rotated-secret"}),
+            Some("identity_mismatch"),
+        ),
     ] {
         let (mut c, mut h) = (MobileClient::new(), Fake::default());
         let id = login(&mut c, &mut h, "https://one.test", 1, 1);
+        let before = call(&mut c, &mut h, "snapshot", json!({}));
         h.responses.push_back((status, body));
         let result = call(&mut c, &mut h, "projects", json!({}));
         assert!(result["error"].is_string());
-        assert_eq!(c.vault.profiles[0].rejected, rejected);
-        assert_eq!(c.vault.profiles[0].refresh, "refresh-1");
-        if rejected {
+        assert_eq!(result["view"]["profiles"][0]["id"], id);
+        assert_eq!(result["view"]["profiles"][0]["rejected"], reason.is_some());
+        let messages: Vec<_> = h
+            .logs
+            .iter()
+            .filter(|message| message.starts_with("session:"))
+            .map(String::as_str)
+            .collect();
+        if let Some(reason) = reason {
+            assert_eq!(
+                messages,
+                [format!("session: refresh rejected reason={reason}")]
+            );
+            assert!(result["view"]["active_profile_id"].is_null());
+            assert!(result["view"]["generation"].as_u64() > before["view"]["generation"].as_u64());
             assert!(
                 call(
                     &mut c,
@@ -1494,6 +1579,19 @@ fn transient_refresh_keeps_pair_definitive_rejection_blocks_profile() {
                 )["error"]
                     .is_string()
             );
+            let mut reopened = MobileClient::new();
+            let snapshot = call(&mut reopened, &mut h, "snapshot", json!({}));
+            assert!(snapshot["view"]["active_profile_id"].is_null());
+            assert_eq!(
+                login(&mut reopened, &mut h, "https://one.test", 1, i64::MAX),
+                id
+            );
+            let snapshot = call(&mut reopened, &mut h, "snapshot", json!({}));
+            assert_eq!(snapshot["view"]["active_profile_id"], id);
+        } else {
+            assert!(messages.is_empty());
+            assert_eq!(result["view"]["active_profile_id"], id);
+            assert_eq!(c.vault.profiles[0].refresh, "refresh-1");
         }
     }
 }
@@ -2486,6 +2584,7 @@ fn luft_route_catalog_roundtrips_and_rejects_ambiguous_urls() {
     let server = Url::parse("https://one.test/base/").unwrap();
     for (path, destination) in [
         ("/profile", Destination::Profile),
+        ("/profile/github", Destination::ConnectGitHub),
         ("/ops", Destination::Ops),
         ("/threads", Destination::THREADS),
         ("/threads/new", Destination::NewThread { dictate: false }),
@@ -3371,6 +3470,54 @@ fn cards_get_the_height_of_their_size_class_and_unshowable_ones_fall_back_to_tex
     // Offline, the stored conversation keeps the same frames.
     let cached = call(&mut c, &mut h, "cached_thread", json!({"id":SERVER_ID}));
     assert_eq!(shown(&cached), expected, "{cached}");
+}
+
+#[test]
+fn checkout_activity_distinguishes_refusals_from_an_unavailable_permission_check() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let messages = [
+        ("running", "", json!({"state": "running"})),
+        (
+            "complete",
+            "Checked out tuist/tuist (main) at /workspace/repository on threads/example.",
+            json!({"state": "succeeded", "repository": "tuist/tuist", "branch": "main"}),
+        ),
+        (
+            "complete",
+            "Tool failed: The thread's owner has no linked GitHub identity.",
+            json!({"state": "missing_identity"}),
+        ),
+        (
+            "complete",
+            "Tool failed: GitHub reports that the thread's owner's linked GitHub account cannot read this repository.",
+            json!({"state": "access_denied"}),
+        ),
+        (
+            "complete",
+            "Tool failed: The thread owner's GitHub repository permission could not be verified.",
+            json!({"state": "access_unavailable"}),
+        ),
+        (
+            "complete",
+            "Tool failed: The owner hasn't linked GitHub or doesn't have access.",
+            json!({"state": "blocked"}),
+        ),
+        (
+            "complete",
+            "Cancelled: the run ended before this call finished.",
+            json!({"state": "unknown"}),
+        ),
+    ];
+    h.responses.push_back((200, server_thread(json!(messages.iter().map(|(status, content, _)| {
+        json!({"role": "tool", "toolName": "request_repository", "toolStatus": status, "content": content})
+    }).collect::<Vec<_>>()))));
+    let thread = call(&mut c, &mut h, "thread", json!({"id": SERVER_ID}));
+    for (index, (_, content, expected)) in messages.iter().enumerate() {
+        let result = &thread["data"]["messages"][index]["toolResult"];
+        assert_eq!(&result["checkout"], expected);
+        assert_eq!(result["raw"], *content);
+    }
 }
 
 #[test]

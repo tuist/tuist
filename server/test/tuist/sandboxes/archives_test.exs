@@ -19,6 +19,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DiskSnapshot
+  alias Tuist.Sandboxes.DiskSnapshotCopy
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.ProviderEnvironment
@@ -363,6 +364,44 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       assert %{reclaiming: false, drained: false} = Archives.node_drain("node-a")
       assert [] = all_enqueued(worker: ArchiveSandboxesWorker)
+    end
+
+    test "the encryption drain waits for errored rows, snapshots and the node's own report", %{account: account} do
+      info = %{sandboxes: [], disk: %{snapshots_bytes: 0}, templates: [%{name: "default", ready: true}]}
+      stub(Nodes, :lookup, fn "node-a" -> {:error, :not_connected} end)
+      stub(Nodes, :call, fn "node-a", "delete_disks", _args, _opts -> {:ok, %{}} end)
+
+      errored = sandbox_fixture(account: account, state: :error, node_name: "node-a")
+      unarchived = disk_snapshot_fixture(account: account)
+      archived = disk_snapshot_fixture(account: account, archived_at: DateTime.utc_now())
+      disk_snapshot_copy_fixture(unarchived, node_name: "node-a")
+
+      # node_drain lets an errored row through; erasing the disk under it must not.
+      assert %{drained: true} = Archives.node_drain("node-a")
+      drain = Archives.encryption_drain("node-a")
+      assert %{empty: false, connected: false, template_ready: false} = drain
+      assert "node not connected" in drain.blocking
+      assert "sandbox #{errored.id} error" in drain.blocking
+
+      # Each call drops one copy and one archived snapshot's node copy, never a snapshot only the node holds.
+      refute Repo.exists?(from(c in DiskSnapshotCopy, where: c.node_name == "node-a"))
+      assert Repo.reload!(archived).node_name == nil
+      assert Repo.reload!(unarchived).node_name == "node-a"
+      assert "1 disk snapshots" in drain.blocking
+
+      Repo.delete!(errored)
+      Repo.delete!(unarchived)
+
+      stub(Nodes, :lookup, fn "node-a" ->
+        {:ok, self(), %{info | sandboxes: [%{id: "left"}], disk: %{snapshots_bytes: 7}}}
+      end)
+
+      assert %{empty: false, connected: true, blocking: ["node reports 1 sandboxes", "node reports 7 snapshot bytes"]} =
+               Archives.encryption_drain("node-a")
+
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), info} end)
+
+      assert %{empty: true, connected: true, template_ready: true, blocking: []} = Archives.encryption_drain("node-a")
     end
 
     test "a resume its node refuses for room queues that sandbox's archive", %{account: account} do
@@ -1924,6 +1963,108 @@ defmodule Tuist.Sandboxes.ArchivesTest do
                Sandboxes.resume(session)
     end
 
+    # On 2026-12-02 production moved every Xcode into bundles, and Macs
+    # stopped offering `macos-xcode-*` templates: every archived session of
+    # one was refused by every host as if the fleet were full.
+    test "an archived session of an Xcode a bundle now holds restores under the bundle's template of it",
+         %{account: account} do
+      stub(Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
+
+      stub(Environment, :macos_sandbox_bundles, fn ->
+        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.1.1", "26.6"]}]
+      end)
+
+      bundled = mac("mac-c", tag: "image:bundle-26")
+      bundled = %{bundled | templates: Enum.map(bundled.templates, &%{&1 | name: "macos-bundle-26-xcode-26-1-1"})}
+      connect([bundled])
+
+      session =
+        evicted(account, mac("mac-a"),
+          template: "macos-xcode-26-1-1",
+          state: :archived,
+          node_name: nil,
+          archive_key: "k",
+          archive_bytes: 1,
+          archive_sha256: "s",
+          archived_at: hours_ago(1)
+        )
+
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+      stub(Storage, :delete_object, fn _key, _account -> :ok end)
+
+      # The archived image can have a base the Mac lacks, 60 to 170 GB: a Mac
+      # without the room for it refuses, and the caller hears why, not that
+      # every host is busy. The session stays archived.
+      expect(Nodes, :call, fn "mac-c", "create", _args, _opts ->
+        {:error,
+         "macOS sandbox capacity unavailable: no room to pull the archived image ghcr.io/tuist/tuist-runner@sha256:aa"}
+      end)
+
+      assert {:error, {:host_busy, :archived_image_room}} = Sandboxes.resume(session)
+
+      assert %Sandbox{state: :archived, node_name: nil, error_message: "no Mac has the disk room" <> _} =
+               Repo.reload!(session)
+
+      expect(Nodes, :call, fn "mac-c",
+                              "create",
+                              %{
+                                template: "macos-bundle-26-xcode-26-1-1",
+                                template_tag: "image:26.1",
+                                xcode_version: "26.1.1"
+                              },
+                              _opts ->
+        {:ok, %{"template_tag" => "image:26.1"}}
+      end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "mac-c"}} = Sandboxes.resume(session)
+    end
+
+    # On 2026-12-07 pulls of archived images ran past the 30 minutes a
+    # restore's create allows, and every tart-kubelet restart cancelled one.
+    # The Mac now pulls in the background and refuses the restore until it
+    # is done; the next resume goes back to it rather than starting another
+    # pull elsewhere.
+    test "an archived session whose image a Mac is downloading stays archived and resumes on that Mac",
+         %{account: account} do
+      connect([mac("mac-c", tag: "image:27.0"), mac("mac-d", tag: "image:27.0")])
+      tag = "image:26.1-#{System.unique_integer([:positive])}"
+
+      session =
+        evicted(account, mac("mac-a"),
+          template_tag: tag,
+          state: :archived,
+          node_name: nil,
+          archive_key: "k",
+          archive_bytes: 1,
+          archive_sha256: "s",
+          archived_at: hours_ago(1)
+        )
+
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+      stub(Storage, :delete_object, fn _key, _account -> :ok end)
+      test_pid = self()
+
+      expect(Nodes, :call, fn node_name, "create", %{template_tag: ^tag}, _opts ->
+        send(test_pid, {:pulling_on, node_name})
+        {:error, "macOS archived image downloading: ghcr.io/tuist/tuist-runner@sha256:aa"}
+      end)
+
+      assert {:error, {:host_busy, :archived_image_pulling}} = Sandboxes.resume(session)
+      assert_received {:pulling_on, pulling_on}
+
+      assert %Sandbox{state: :archived, node_name: nil, error_message: "a Mac is downloading" <> _} =
+               Repo.reload!(session)
+
+      # A sandbox on the Mac that pulled ranks it below the other one.
+      evicted(account, %{name: pulling_on, generation: "uid-#{pulling_on}"}, state: :running, resident: true)
+
+      expect(Nodes, :call, fn ^pulling_on, "create", %{template_tag: ^tag}, _opts ->
+        {:ok, %{"template_tag" => tag}}
+      end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: ^pulling_on}} = Sandboxes.resume(session)
+    end
+
     test "an archived session a Mac refuses restores on the next one, trying Macs without a warm VM first",
          %{account: account} do
       warm = mac("mac-w")
@@ -2931,6 +3072,52 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       expect(Storage, :delete_all_objects, fn ^prefix, %Account{} -> :ok end)
       expect(Storage, :delete_all_objects, fn ^prefix, %S3Target{id: "gra-v1", bucket: "sandbox-archives"} -> :ok end)
       assert :ok = Archives.purge_account(account)
+    end
+  end
+
+  describe "keep_restore_images/0" do
+    test "sends every macOS host the images of recent macOS archives and of archived macOS snapshots", %{
+      account: account
+    } do
+      recent = "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("a", 64)
+      snapshot = "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("b", 64)
+      stale = "ghcr.io/tuist/tuist-runner@sha256:" <> String.duplicate("c", 64)
+
+      archived = fn opts ->
+        sandbox_fixture([account: account, platform: :darwin, state: :archived, node_name: nil] ++ opts)
+      end
+
+      archived.(template_tag: recent, archived_at: hours_ago(24))
+      archived.(template_tag: recent, archived_at: hours_ago(1))
+      # Older than the window: its restore pulls the image.
+      archived.(template_tag: stale, archived_at: hours_ago(8 * 24))
+      # Not archived, or Linux: nothing to restore on a Mac.
+      sandbox_fixture(account: account, platform: :darwin, state: :paused, template_tag: stale, archived_at: hours_ago(1))
+      sandbox_fixture(account: account, state: :archived, template_tag: "sha-linux", archived_at: hours_ago(1))
+      disk_snapshot_fixture(account: account, platform: :darwin, template_tag: snapshot, archived_at: hours_ago(24 * 30))
+      disk_snapshot_fixture(account: account, platform: :darwin, template_tag: stale)
+
+      stub(Nodes, :connected_nodes, fn ->
+        [
+          %{name: "mac-a", platform: "darwin"},
+          %{name: "linux-a", platform: "linux"},
+          %{name: "mac-b", platform: "darwin"}
+        ]
+      end)
+
+      stub(Nodes, :command_args, fn name, args -> Map.put(args, :node_uid, "uid-" <> name) end)
+      test_pid = self()
+
+      stub(Nodes, :call, fn name, "keep_images", args, _opts ->
+        send(test_pid, {:kept, name, args})
+        if name == "mac-b", do: {:error, "unsupported macOS sandbox operation \"keep_images\""}, else: {:ok, nil}
+      end)
+
+      assert :ok = Archives.keep_restore_images()
+
+      assert_received {:kept, "mac-a", %{images: [^recent, ^snapshot], node_uid: "uid-mac-a"}}
+      assert_received {:kept, "mac-b", %{images: [^recent, ^snapshot]}}
+      refute_received {:kept, "linux-a", _args}
     end
   end
 end

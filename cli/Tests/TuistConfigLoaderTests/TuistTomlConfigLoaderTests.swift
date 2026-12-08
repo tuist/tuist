@@ -7,8 +7,10 @@ import Testing
 import TuistConstants
 import TuistRootDirectoryLocator
 
+import TestCoverageAttribution
 @testable import TuistConfigLoader
 
+@Suite(.coverageAttribution)
 struct TuistTomlConfigLoaderTests {
     private let fileSystem = FileSystem()
 

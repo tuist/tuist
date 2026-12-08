@@ -886,7 +886,8 @@ public struct TestService { // swiftlint:disable:this type_body_length
                 platform: platform.flatMap { try? XcodeGraph.Platform.from(commandLineValue: $0) }
                     ?? resolvedDestination.flatMap(XcodeGraph.Platform.init(xcodebuildDestination:)),
                 coverage: UploadResultBundleService.uploadsCoverage(config: config),
-                trackedFiles: config.testInsights.selectiveTesting?.trackedFiles ?? []
+                trackedFiles: config.testInsights.selectiveTesting?.trackedFiles ?? [],
+                coveragePaths: config.testInsights.coverage.paths
             ),
             gitController: gitController,
             resolveBaselineService: resolveTestImpactBaselineService,

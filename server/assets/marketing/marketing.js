@@ -84,6 +84,15 @@ const hooks = {
   PlaceCursorAtEnd: lazyHook(() =>
     import("noora/hooks/hooks.js").then(({ PlaceCursorAtEnd }) => ({ default: PlaceCursorAtEnd })),
   ),
+  NooraFilterNumber: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterNumber }) => ({ default: NooraFilterNumber })),
+  ),
+  NooraFilterChip: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterChip }) => ({ default: NooraFilterChip })),
+  ),
+  NooraFilterValueForm: lazyHook(() =>
+    import("noora/hooks/hooks.js").then(({ NooraFilterValueForm }) => ({ default: NooraFilterValueForm })),
+  ),
   BuildTimeline: lazyHook(() => import("../app/js/BuildTimeline.js")),
   ...colocatedHooks,
 };

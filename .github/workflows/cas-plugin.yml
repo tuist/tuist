@@ -81,9 +81,12 @@ jobs:
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork != true)
     steps:
       - uses: actions/checkout@v4
+      # --locked installs from cas-plugin/mise.lock and writes no lockfile. Without it mise
+      # rewrites the root mise.lock, and the dirty checkout keeps the run's coverage from
+      # counting toward the commit, so coverage-based selection never has a baseline.
       - uses: ./.github/actions/mise
         with:
-          install_args: "rust tuist"
+          install_args: "--locked rust tuist"
           working_directory: cas-plugin
           cache: "false"
       - name: Authenticate with Tuist
@@ -116,7 +119,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mise
         with:
-          install_args: "rust"
+          install_args: "--locked rust"
           working_directory: cas-plugin
           cache: "false"
       - name: Build without Tuist credentials

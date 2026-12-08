@@ -366,9 +366,10 @@ announcement names its image for the line, tart-kubelet ranks it in the line's
 golden budget slot, kept beside the image the line's own pool still runs. It
 adds `tuist.dev/runner-image-candidate`,
 which the staging gate skips, and not `tuist.dev/macos-sandbox-template`, since
-sandboxes never boot it. It keeps at most one warm runner, the line's
-own floor capped at one, and learns none: a learned floor kept 8 to 12 idle
-runners on a bundle only one account used.
+sandboxes never boot it. It scales like any image, with the line's floors, and
+the line's own pool also takes its queued jobs
+(`Tuist.Runners.Catalog.claimable_fleet_names/1`), so a flagged job never waits
+for a candidate runner while the line has a warm one.
 */}}
 {{- $variants := list (dict "name" $poolName "image" $poolImage "dispatchLabel" (printf "shape-macos-%s%s" $sitePart $xcodeTag) "candidate" false) }}
 {{- if $site }}
@@ -382,10 +383,6 @@ runners on a bundle only one account used.
 {{- end }}
 {{- end }}
 {{- range $variant := $variants }}
-{{- $candidateFloor := 0 }}
-{{- if and $variant.candidate (dig "enabled" false (default dict $autoscaling)) }}
-{{- $candidateFloor = min 1 (dig "minWarmPoolFloor" 1 $autoscaling) }}
-{{- end }}
 ---
 apiVersion: tuist.dev/v1alpha1
 kind: RunnerPool
@@ -429,7 +426,7 @@ metadata:
     {{- end }}
 spec:
   labels: []
-  replicas: {{ ternary $candidateFloor $replicas $variant.candidate }}
+  replicas: {{ $replicas }}
   image: {{ $variant.image | quote }}
   os: darwin
   fleetSelector: {{ $placement.fleet | quote }}
@@ -447,14 +444,20 @@ spec:
   {{- if $autoscaling }}
   autoscaling:
     enabled: {{ dig "enabled" false $autoscaling }}
-    minWarmPoolFloor: {{ ternary $candidateFloor (dig "minWarmPoolFloor" 1 $autoscaling) $variant.candidate }}
+    {{- if $variant.candidate }}
+    {{- /* A candidate keeps at most one runner warm and otherwise scales on its own
+    queue: the line's pool, which also claims its profile-routed jobs, holds
+    the warm runners its accounts learned (`Tuist.Runners.LearnedWarmFloors`),
+    on the image every account of the line can use. A learned floor here held
+    seats customers' bursts needed. */}}
+    minWarmPoolFloor: {{ min 1 (dig "minWarmPoolFloor" 1 $autoscaling) }}
+    holdRecentPeak: false
+    {{- else }}
+    minWarmPoolFloor: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
-    {{- if not $variant.candidate }}
     maxLearnedWarmPoolFloor: {{ . }}
     {{- end }}
-    {{- end }}
     {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
-    {{- if not $variant.candidate }}
     minLearnedWarmPoolFloor: {{ . }}
     {{- end }}
     {{- end }}
@@ -795,6 +798,12 @@ can raise it.
 {{- $shapeRuntimeClass := .Values.runnersFleetLinux.shapeRuntimeClass | default "" }}
 {{- $shapeAutoscalingDefaults := .Values.runnersFleetLinux.shapeAutoscaling | default dict }}
 {{- $osVersions := include "tuist.runnersLinuxOSVersions" $ | fromJsonArray }}
+{{- /* A shape's account-image pool (`accountImagePools`) rides along as one
+more variant: suffix `images`, no warm runners, and spec.image only a
+placeholder, since each Pod runs its job's image (`spec.imagePool`). */}}
+{{- if include "tuist.runnersLinuxImagePools" $ }}
+{{- $osVersions = append $osVersions (dict "tag" "images" "default" false "image" $shapeImage "agentImage" $.Values.runnersFleetLinux.agentImage "imagePool" true "autoscaling" (dict "minWarmPoolFloor" 0 "maxLearnedWarmPoolFloor" 0 "minLearnedWarmPoolFloor" 0)) }}
+{{- end }}
 {{- range $shape := $shapes }}
 {{- range $os := $osVersions }}
 {{- $vcpus := required "runnersFleetLinux.shapes[].vcpus required" $shape.vcpus | int }}
@@ -856,7 +865,9 @@ metadata:
     {{- if $isDefault }}
     tuist.dev/shape-default: "true"
     {{- end }}
-    tuist.dev/os-version: {{ $os.osVersion | quote }}
+    {{- with $os.osVersion }}
+    tuist.dev/os-version: {{ . | quote }}
+    {{- end }}
     {{- if $os.default }}
     tuist.dev/os-default: "true"
     {{- end }}
@@ -875,6 +886,9 @@ spec:
   os: linux
   {{- with $os.agentImage }}
   agentImage: {{ . | quote }}
+  {{- end }}
+  {{- if $os.imagePool }}
+  imagePool: true
   {{- end }}
   fleetSelector: {{ $hostFleetName | quote }}
   dispatchLabel: {{ $dispatchLabel | quote }}
@@ -907,8 +921,8 @@ spec:
   {{- if ne $shapeRuntimeClass "kata-qemu" }}
   {{- fail "exclusive CPUs require runnersFleetLinux.shapeRuntimeClass kata-qemu" }}
   {{- end }}
-  {{- if ne (mod $vcpus 2) 0 }}
-  {{- fail (printf "runnersFleetLinux.shapes[%s].exclusiveCPUs requires an even number of vcpus" $shapeKey) }}
+  {{- if ne (mod $podCPU 2000) 0 }}
+  {{- fail (printf "runnersFleetLinux.shapes[%s].exclusiveCPUs requires an even number of vcpus, or guestVCPUs" $shapeKey) }}
   {{- end }}
   {{- if $kataPodFixedTooSmall }}
   {{- fail (printf "runnersFleetLinux.shapes[%s].exclusiveCPUs needs kataContainers.podFixed.memory of at least 3584Mi (Kata's 2Gi guest base plus host headroom), got %v" $shapeKey $.Values.kataContainers.podFixed.memory) }}
@@ -929,6 +943,15 @@ spec:
     {{- end }}
     {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
     minLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
+    {{- with dig "learnedSpareHoldMinutes" 0 $autoscaling }}
+    learnedSpareHoldMinutes: {{ . }}
+    {{- end }}
+    {{- with dig "learnedSpareFromHourUTC" 0 $autoscaling }}
+    learnedSpareFromHourUTC: {{ . }}
+    {{- end }}
+    {{- with dig "learnedSpareUntilHourUTC" 0 $autoscaling }}
+    learnedSpareUntilHourUTC: {{ . }}
     {{- end }}
     {{- if dig "protectFloorFromSandboxes" false $autoscaling }}
     protectFloorFromSandboxes: true

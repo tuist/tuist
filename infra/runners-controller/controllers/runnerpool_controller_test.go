@@ -2171,3 +2171,94 @@ func TestRunnerTerminationOutcome(t *testing.T) {
 		}
 	}
 }
+
+// A darwin runner takes one of its host's two VM slots, the same slot a
+// macOS sandbox reservation takes, so the scheduler cannot bind a runner
+// into a seat a sandbox holds. Linux runners are not Tart VMs.
+func TestCreateRunner_RequestsAMacosVMSlotForDarwinPools(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pool *tuistv1.RunnerPool
+		want int64
+	}{
+		{"darwin", func() *tuistv1.RunnerPool { p := newPool("macos-vm-darwin", "img", 1); p.Spec.OS = "darwin"; return p }(), 1},
+		{"linux", newLinuxKataPool("macos-vm-linux", 1, 6), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := mustScheme(t)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.pool).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+			r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch", DindImage: "dind", MacosVMResource: true}
+			if _, err := r.createRunner(context.Background(), tc.pool, 0, ""); err != nil {
+				t.Fatalf("createRunner: %v", err)
+			}
+			var pods corev1.PodList
+			if err := c.List(context.Background(), &pods); err != nil || len(pods.Items) != 1 {
+				t.Fatalf("pods = %d, err %v; want 1", len(pods.Items), err)
+			}
+			res := pods.Items[0].Spec.Containers[0].Resources
+			if got := res.Requests[podtemplate.MacosVMResource]; got.Value() != tc.want {
+				t.Errorf("request = %s VM slots, want %d", got.String(), tc.want)
+			}
+			if got := res.Limits[podtemplate.MacosVMResource]; got.Value() != tc.want {
+				t.Errorf("limit = %s VM slots, want %d", got.String(), tc.want)
+			}
+		})
+	}
+}
+
+// TestReconcile_RollsIdlePodsOntoTheDispatchTLSURL guards the move of warm
+// Linux Pods' sidecars to and from the internal API's TLS URL: the switch
+// going on, and internal-tls-cap rewriting the URL to plaintext, must
+// replace idle Pods, so none polls a TLS listener the server then stops.
+func TestReconcile_RollsIdlePodsOntoTheDispatchTLSURL(t *testing.T) {
+	const tlsURL = "https://server.tuist.svc.cluster.local/api/internal/runners/dispatch"
+	const capped = "http://server.tuist.svc.cluster.local:80/api/internal/runners/dispatch"
+	const ca = "tuist-tuist-server-internal-ca"
+	cases := []struct {
+		name               string
+		builtWith, current string
+		wantRolled         bool
+	}{
+		{"switch off, Pod without TLS", "", "", false},
+		{"switch on, Pod without TLS", "", tlsURL, true},
+		{"switch on, Pod on TLS", tlsURL, tlsURL, false},
+		{"capped to plaintext, Pod on TLS", tlsURL, capped, true},
+		{"switch off again, Pod on TLS", tlsURL, "", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			scheme := mustScheme(t)
+			pool := newLinuxKataPool("p", 1, 1)
+			pod, err := podtemplate.Build(pool, "p-runner-old", "p-runner-old", "http://dispatch", "http://internal-dispatch", "", "", "", "", "", "")
+			if err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			podtemplate.WithDispatchTLS(pod, tc.builtWith, ca)
+			pod.Status.Phase = corev1.PodPending
+			pod.Status.InitContainerStatuses = []corev1.ContainerStatus{{Name: "poller", State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pool, pod).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+			r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch", DispatchInternalURL: "http://internal-dispatch"}
+			if tc.current != "" {
+				r.DispatchTLSURL, r.DispatchCAConfigMap = tc.current, ca
+			}
+			if _, err := r.Reconcile(context.Background(), ctrl.Request{NamespacedName: nn(pool.Namespace, pool.Name)}); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			pods := &corev1.PodList{}
+			if err := c.List(context.Background(), pods); err != nil {
+				t.Fatalf("list pods: %v", err)
+			}
+			rolled := true
+			for _, p := range pods.Items {
+				if p.Name == "p-runner-old" {
+					rolled = false
+				} else if got := p.Annotations[podtemplate.DispatchTLSAnnotation]; got != tc.current {
+					t.Errorf("replacement %s dispatch TLS URL = %q, want %q", p.Name, got, tc.current)
+				}
+			}
+			if rolled != tc.wantRolled {
+				t.Fatalf("idle Pod rolled = %v, want %v (pods %v)", rolled, tc.wantRolled, podNames(pods.Items))
+			}
+		})
+	}
+}

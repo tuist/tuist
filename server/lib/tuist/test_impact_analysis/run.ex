@@ -10,50 +10,67 @@ defmodule Tuist.TestImpactAnalysis.Run do
   every test module in scope: `skipped_modules` maps each module the client
   skipped because its hash matched to its number of tests in the baseline,
   and those tests count as requested and skipped. Shard plans and test runs
-  point to it; it knows nothing about either. This is a ClickHouse entity.
+  point to it; it knows nothing about either. PostgreSQL holds it with its
+  decision (`Tuist.TestImpactAnalysis.RunRecord`), read as this struct.
   """
   use Ecto.Schema
 
   import Ecto.Changeset
 
   @primary_key {:id, Ecto.UUID, autogenerate: false}
-  schema "test_impact_runs" do
-    field :project_id, Ch, type: "Int64"
-    field :inserted_at, Ch, type: "DateTime64(6)"
-    field :head_sha, Ch, type: "String"
-    field :commit_sha, Ch, type: "String"
-    field :baseline_sha, Ch, type: "Nullable(String)"
-    field :baseline_run_ids, Ch, type: "Array(UUID)", default: []
-    field :git_branch, Ch, type: "String", default: ""
+  embedded_schema do
+    field :project_id, :integer
+    field :inserted_at, :naive_datetime_usec
+    field :head_sha, :string
+    field :commit_sha, :string
+    field :baseline_sha, :string
+    field :baseline_run_ids, {:array, Ecto.UUID}, default: []
+    field :git_branch, :string, default: ""
     field :dirty, :boolean, default: false
-    field :strategy, Ch, type: "LowCardinality(String)", default: "coverage"
-    field :build_system, Ch, type: "LowCardinality(String)"
-    field :platform, Ch, type: "LowCardinality(String)", default: ""
-    field :build_context, Ch, type: "Map(LowCardinality(String), String)", default: %{}
-    field :requested_modules, Ch, type: "Array(LowCardinality(String))", default: []
-    field :skipped_modules, Ch, type: "Map(LowCardinality(String), UInt32)", default: %{}
-    field :outcome, Ch, type: "LowCardinality(String)"
-    field :reason, Ch, type: "LowCardinality(String)", default: ""
-    field :matched_path, Ch, type: "String", default: ""
-    field :matched_pattern, Ch, type: "String", default: ""
-    field :tracked_files, Ch, type: "Array(String)", default: []
-    field :rules_version, Ch, type: "LowCardinality(String)", default: ""
+    field :strategy, :string, default: "coverage"
+    field :build_system, :string
+    field :platform, :string, default: ""
+    field :build_context, {:map, :string}, default: %{}
+    field :requested_modules, {:array, :string}, default: []
+    field :skipped_modules, {:map, :integer}, default: %{}
+    field :outcome, :string
+    field :reason, :string, default: ""
+    field :matched_path, :string, default: ""
+    field :matched_pattern, :string, default: ""
+    field :tracked_files, {:array, :string}, default: []
+    field :paths, {:array, :string}, default: []
+    field :rules_version, :string, default: ""
 
-    field :rule_trace, Ch,
-      type: "Array(Tuple(LowCardinality(String), UInt32, UInt32, LowCardinality(String)))",
-      default: []
+    field :rule_trace, {:array, :any}, default: []
 
     # A dirty checkout's uncommitted changes: the changed files its client
-    # marked `dirty`, as path, status and blob. Kept for the file retention,
-    # and left out of queries unless selected, since lists never need it.
-    field :dirty_files, Ch,
-      type: "Array(Tuple(String, LowCardinality(String), String))",
-      default: [],
-      load_in_query: false
+    # marked `dirty`, as path, status and blob. Empty on a run read back:
+    # `Tuist.TestImpactAnalysis.Storage.dirty_files/2` reads them.
+    field :dirty_files, {:array, :any}, default: []
 
-    field :requested_count, Ch, type: "UInt32", default: 0
-    field :skipped_count, Ch, type: "UInt32", default: 0
-    field :selected_count, Ch, type: "UInt32", default: 0
+    # For each of `dirty_files`, the checked-out commit's blob of the path
+    # (empty when the working tree added it or the client didn't say).
+    field :dirty_head_blobs, {:array, :string}, default: []
+
+    # The baseline came from a dirty checkout, so the run's diff was laid over
+    # its uncommitted files and stored under the run (`Runs.diff_sha/1`).
+    field :baseline_dirty, :boolean, default: false
+    # The diff the server took from Git file state (`resolve_baseline`), read
+    # from there again rather than stored (`Tuist.Tests.Selections.get_diff/1`).
+    field :server_diff, :boolean, default: false
+
+    field :requested_count, :integer, default: 0
+    field :skipped_count, :integer, default: 0
+    field :selected_count, :integer, default: 0
+
+    # The decision (`Tuist.TestImpactAnalysis.Decision.encode/1`), from the
+    # PostgreSQL row (`Tuist.TestImpactAnalysis.RunRecord`).
+    field :universe_count, :integer, virtual: true, default: 0
+    field :universe_digest, :binary, virtual: true
+    field :decision, :binary, virtual: true
+    # The groups the decision stored (`Decision.stored_groups/1`): nil until
+    # read, `:error` when it stored none or its universe changed.
+    field :selected_tests, :any, virtual: true
   end
 
   def create_changeset(run \\ %__MODULE__{}, attrs) do
@@ -79,9 +96,13 @@ defmodule Tuist.TestImpactAnalysis.Run do
       :matched_path,
       :matched_pattern,
       :tracked_files,
+      :paths,
       :rules_version,
       :rule_trace,
       :dirty_files,
+      :dirty_head_blobs,
+      :baseline_dirty,
+      :server_diff,
       :requested_count,
       :skipped_count,
       :selected_count

@@ -523,6 +523,8 @@ internal class TestImpactClient(
         val modules: List<ModulePayload>,
         @SerializedName("git_branch") val gitBranch: String?,
         @SerializedName("tracked_files") val trackedFiles: List<String> = emptyList(),
+        /** The project's coverage paths, repository-relative; absent for the whole repository. */
+        val paths: List<String>? = null,
         val gradle: GradleBlock
     )
 
@@ -590,7 +592,8 @@ internal class TestImpactSelector(
         rootProject: String,
         modules: List<String>,
         affectedModules: (String) -> List<String>,
-        trackedFiles: List<String> = emptyList()
+        trackedFiles: List<String> = emptyList(),
+        paths: List<String> = emptyList()
     ): TestImpactOutcome {
         if (modules.isEmpty()) return TestImpactOutcome.Unavailable("the build runs no test task")
         val checkout = try {
@@ -638,6 +641,7 @@ internal class TestImpactSelector(
             modules = modules.map { TestImpactClient.ModulePayload(it) },
             gitBranch = gitInfo.branch(),
             trackedFiles = trackedFiles,
+            paths = paths.ifEmpty { null },
             gradle = gradle
         )
         val baselineSha = baseline.baselineSha
@@ -703,7 +707,9 @@ internal data class TestSelectionInvocation(
     /** Each module's test source directories relative to the root project's. */
     val moduleTestDirectories: Map<String, List<String>>,
     /** The project's tracked-file patterns, relative to the root project, `!` before an exclusion. */
-    val trackedFiles: List<String> = emptyList()
+    val trackedFiles: List<String> = emptyList(),
+    /** The project's coverage paths, relative to the root project (`CoveragePaths.of`). */
+    val coveragePaths: List<String> = emptyList()
 ) {
     /** The publisher of the history [decide] published before its baseline request, once it has. */
     var historyPublisher: GitHistoryPublisher? = null
@@ -744,7 +750,13 @@ internal data class TestSelectionInvocation(
                 // The report reuses it through `GitHistoryHandoff` instead of publishing again.
                 publishHistory = { runCatching { publisher.publish() } },
                 deepenBudgetSeconds = { history.settings().deepenBudgetSeconds }
-            ).decide(rootProjectName, modules, affected::of, TrackedFiles.repositoryRelative(trackedFiles, rootRelative))
+            ).decide(
+                rootProjectName,
+                modules,
+                affected::of,
+                TrackedFiles.repositoryRelative(trackedFiles, rootRelative),
+                CoveragePaths.repositoryRelative(coveragePaths, rootRelative)
+            )
         } catch (e: Exception) {
             TestImpactOutcome.Unavailable(e.message ?: e.javaClass.simpleName)
         }
@@ -792,13 +804,15 @@ internal abstract class TuistTestSelectionValueSource : ValueSource<TestSelectio
         /** Each module and, joined by newlines, its test source directories. */
         val moduleTestDirectories: MapProperty<String, String>
         val trackedFiles: ListProperty<String>
+        val coveragePaths: ListProperty<String>
     }
 
     override fun obtain(): TestSelectionSkips {
         val rootDirectory = parameters.rootDirectory.asFile.get()
         val key = listOf(
             parameters.serverUrl.get(), parameters.tuistProject.orNull, rootDirectory.path, parameters.rootProjectName.get(),
-            parameters.modules.get(), parameters.moduleTestDirectories.get(), parameters.trackedFiles.get()
+            parameters.modules.get(), parameters.moduleTestDirectories.get(), parameters.trackedFiles.get(),
+            parameters.coveragePaths.get()
         )
         // Within one invocation Gradle obtains it again when another input invalidated the
         // configuration cache; the impact run is already recorded, so the decision stands.
@@ -812,7 +826,8 @@ internal abstract class TuistTestSelectionValueSource : ValueSource<TestSelectio
             rootDirectory = rootDirectory,
             rootProjectName = parameters.rootProjectName.get(),
             moduleTestDirectories = parameters.moduleTestDirectories.get().mapValues { it.value.split('\n').filter(String::isNotEmpty) },
-            trackedFiles = parameters.trackedFiles.get()
+            trackedFiles = parameters.trackedFiles.get(),
+            coveragePaths = parameters.coveragePaths.get()
         )
         val outcome = invocation.decide(parameters.modules.get())
         TestSelectionInvocation.log(outcome, Logging.getLogger(TuistTestSelectionValueSource::class.java))

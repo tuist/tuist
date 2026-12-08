@@ -92,7 +92,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert_schema(response, "TestImpactBaseline", Spec.spec())
     end
 
-    test "returns the nearest full run on the platform and whether the diff is stored", %{
+    test "returns the nearest full run on the platform and never a cached diff", %{
       conn: conn,
       user: user,
       project: project
@@ -127,9 +127,11 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert response == %{"baseline_sha" => "base", "diff_cached" => false}
       assert_schema(response, "TestImpactBaseline", Spec.spec())
 
+      # A stored diff isn't offered: the runs request decides from the one the
+      # client sends.
       :ok = Storage.put_diff(%{project_id: project.id, commit_sha: "merge", baseline_sha: "base", changed_files: []})
 
-      assert conn |> post(path, params) |> json_response(:ok) == %{"baseline_sha" => "base", "diff_cached" => true}
+      assert conn |> post(path, params) |> json_response(:ok) == %{"baseline_sha" => "base", "diff_cached" => false}
     end
 
     test "scopes a Mix request's baseline to its block's scheme", %{conn: conn, user: user, project: project} do
@@ -314,7 +316,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert {:ok, %{outcome: "fallback", baseline_sha: nil}} = Storage.get_run(project.id, id)
     end
 
-    test "asks for the client's diff when it can't diff the stored files itself", %{
+    test "falls back with the client's reason when it can't diff the stored files itself", %{
       conn: conn,
       user: user,
       project: project
@@ -333,22 +335,29 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
         commit_sha: "base"
       )
 
+      path = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs"
+
+      params =
+        %{
+          @run_params
+          | head_sha: "head",
+            commit_sha: "head"
+        }
+        |> Map.drop([:baseline_sha, :changed_files, :changed_files_count, :parent_shas])
+        |> Map.put(:resolve_baseline, true)
+
+      response = conn |> post(path, params) |> json_response(:ok)
+
+      assert %{"id" => id, "outcome" => "fallback", "reason" => "diff_unavailable"} = response
+      assert_schema(response, "TestImpactRun", Spec.spec())
+      assert {:ok, %{baseline_sha: "base"}} = Storage.get_run(project.id, id)
+
       response =
         conn
-        |> post(
-          ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs",
-          %{
-            @run_params
-            | head_sha: "head",
-              commit_sha: "head"
-          }
-          |> Map.drop([:baseline_sha, :changed_files, :changed_files_count, :parent_shas])
-          |> Map.put(:resolve_baseline, true)
-        )
-        |> json_response(:conflict)
+        |> post(path, Map.put(params, :fallback_reason, "commit_files_pending"))
+        |> json_response(:ok)
 
-      assert response == %{"reason" => "diff_required", "baseline_sha" => "base"}
-      assert_schema(response, "TestImpactDiffRequired", Spec.spec())
+      assert %{"outcome" => "fallback", "reason" => "commit_files_pending"} = response
     end
 
     test "records a selection against the baseline with its counts and skip list", %{

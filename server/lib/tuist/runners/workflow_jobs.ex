@@ -49,6 +49,7 @@ defmodule Tuist.Runners.WorkflowJobs do
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.JobCompletion
   alias Tuist.Runners.Jobs
+  alias Tuist.Runners.Profile
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.Telemetry
   alias Tuist.Runners.WorkflowJob
@@ -832,19 +833,29 @@ defmodule Tuist.Runners.WorkflowJobs do
   the same candidate map shape in the same deterministic
   `(enqueued_at ASC, workflow_job_id ASC)` order. `enqueued_floor`
   mirrors the ClickHouse read's lookback bound so a flag flip cannot
-  resurface jobs the CH path had already aged out of view.
+  resurface jobs the CH path had already aged out of view. `fleet_names` may
+  be one pool or several (`Catalog.claimable_fleet_names/1`), with the claiming
+  pool first. Only profile-routed jobs may fall back to another pool.
   """
   def pick_queued_top_k(
-        fleet_name,
+        fleet_names,
         ineligible_account_ids,
         excluded_repositories,
         excluded_workflow_job_ids,
         k,
-        %DateTime{} = enqueued_floor
+        %DateTime{} = enqueued_floor,
+        opts \\ []
       )
-      when is_binary(fleet_name) and is_integer(k) and k > 0 do
+      when (is_binary(fleet_names) or is_list(fleet_names)) and is_integer(k) and k > 0 do
+    fleet_names = List.wrap(fleet_names)
+    own_fleet = List.first(fleet_names)
+    profile_labels = Profile.prefix() <> "%"
+
     from(j in WorkflowJob,
-      where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+      where: j.fleet_name in ^fleet_names and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+      # Explicit pool labels (including candidate image probes) must not run
+      # on a different image just because the line has an idle runner.
+      where: j.fleet_name == ^own_fleet or like(j.requested_dispatch_label, ^profile_labels),
       where: ^not_held(),
       order_by: [asc: j.enqueued_at, asc: j.workflow_job_id],
       limit: ^k,
@@ -871,6 +882,7 @@ defmodule Tuist.Runners.WorkflowJobs do
     |> exclude_accounts(ineligible_account_ids)
     |> exclude_repositories(excluded_repositories)
     |> exclude_workflow_jobs(excluded_workflow_job_ids)
+    |> only_runner_image(Keyword.get(opts, :runner_image, :any))
     |> Repo.all()
     |> case do
       [] -> {:error, :empty}
@@ -878,11 +890,60 @@ defmodule Tuist.Runners.WorkflowJobs do
     end
   end
 
+  # A runner Pod of an `-images` pool runs one image, so it takes only jobs
+  # of that image. One whose image could not be read takes nothing.
+  defp only_runner_image(query, :any), do: query
+  defp only_runner_image(query, image) when is_binary(image), do: where(query, [j], j.runner_image == ^image)
+  defp only_runner_image(query, nil), do: where(query, false)
+
+  @doc """
+  The dispatchable `queued` jobs of `fleet_name` as `{account_id,
+  runner_image}`, oldest first and at most `limit`, for an `-images` pool's
+  per-image demand.
+  """
+  def queued_images(fleet_name, %DateTime{} = enqueued_floor, limit) when is_binary(fleet_name) do
+    Repo.all(
+      from(j in WorkflowJob,
+        where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+        where: not is_nil(j.runner_image),
+        where: ^not_held(),
+        order_by: [asc: j.enqueued_at, asc: j.workflow_job_id],
+        limit: ^limit,
+        select: {j.account_id, j.runner_image}
+      )
+    )
+  end
+
+  @doc """
+  Up to `limit` distinct job identities recently served by this fleet, newest
+  first, for speculative warm-spare cache placement. Return at most 100 jobs
+  from the bounded lookback before deduplicating and taking the identity limit.
+  Queued, skipped and cancelled jobs are not evidence of served demand.
+  """
+  def recent_volume_candidates(fleet_name, %DateTime{} = since, limit) do
+    from(j in WorkflowJob,
+      where: j.fleet_name == ^fleet_name and j.enqueued_at > ^since,
+      where: j.status in ["claimed", "running", "completed"],
+      where: is_nil(j.conclusion) or j.conclusion not in ["skipped", "cancelled"],
+      order_by: [desc: j.enqueued_at, desc: j.workflow_job_id],
+      limit: 100,
+      select: %{
+        account_id: j.account_id,
+        repository: j.repository,
+        workflow_name: j.workflow_name,
+        job_name: j.job_name
+      }
+    )
+    |> Repo.all()
+    |> Enum.uniq()
+    |> Enum.take(limit)
+  end
+
   @doc """
   Parks a `queued` job until `until`: dispatch, the autoscaler's queue counts
   and the queue gauges skip it until then. For a job whose runner credential
-  cannot be minted until the customer acts (a repository owned by a personal
-  GitHub account, an uninstalled App), which would otherwise be claimed, fail
+  cannot be minted until the customer acts (an uninstalled App, a missing
+  repository runner endpoint), which would otherwise be claimed, fail
   and re-queue on every retry, and keep its pool scaled for work no runner
   can take. A row that is no longer `queued` is left alone. Returns `:ok`
   when the row was parked, `:noop` otherwise.
@@ -1320,7 +1381,8 @@ defmodule Tuist.Runners.WorkflowJobs do
     job_name: "",
     head_branch: "",
     head_sha: "",
-    requested_dispatch_label: ""
+    requested_dispatch_label: "",
+    runner_image: nil
   ]
 
   defp base_row(attrs) do

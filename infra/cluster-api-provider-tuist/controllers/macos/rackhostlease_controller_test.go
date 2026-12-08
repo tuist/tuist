@@ -117,6 +117,7 @@ func newLeaseReconcilerWith(t *testing.T, intercept func(client.Client) intercep
 		TartKubeletMaxUpdateAttempts: 5,
 		pushRuntime:                  p.fn,
 		probeHost:                    func(context.Context, bootstrap.Config) (string, error) { return "", nil },
+		sandboxState:                 noSandboxes,
 	}, p
 }
 
@@ -368,6 +369,42 @@ func TestBorrowerReleasesTheHostOnReturn(t *testing.T) {
 	}
 	if len(p.configs) != 1 {
 		t.Fatalf("pushed during the return: %d", len(p.configs))
+	}
+}
+
+// Giving a host back with this env's sandboxes still on it would leave the
+// lender's tart-kubelet refusing every VM, so the return waits for them.
+func TestBorrowerKeepsTheHostUntilItsSandboxesAreArchived(t *testing.T) {
+	r, _ := newLeaseReconciler(t, offeredLease(), tailscaleSecret())
+	grant(t, r, reconcileLease(t, r))
+	lease := reconcileLease(t, r)
+	if lease.Status.HostConfigHash == "" {
+		t.Fatal("setup: the runtime was not pushed")
+	}
+	left := &sandboxesLeft{items: []string{"journal:4e33"}}
+	r.sandboxState = left.fn
+	if err := r.Create(context.Background(), &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: borrowedNode}}); err != nil {
+		t.Fatal(err)
+	}
+	lease.Spec.Phase = infrav1.LeaseReturning
+	if err := r.Update(context.Background(), lease); err != nil {
+		t.Fatal(err)
+	}
+
+	lease = reconcileLease(t, r)
+	if lease.Status.State != infrav1.LeaseDraining {
+		t.Fatalf("state = %s with a sandbox on the host, want Draining", lease.Status.State)
+	}
+	if c := conditions.Get(lease, BootstrappedCondition); c == nil || c.Reason != "SandboxesOnHost" || !strings.Contains(c.Message, "journal:4e33") {
+		t.Fatalf("Bootstrapped = %+v, want SandboxesOnHost naming the sandbox", c)
+	}
+	if err := r.Get(context.Background(), types.NamespacedName{Name: borrowedNode}, &corev1.Node{}); err != nil {
+		t.Fatalf("the Node was retired with a sandbox on the host (err %v)", err)
+	}
+
+	left.items = nil
+	if lease = reconcileLease(t, r); lease.Status.State != infrav1.LeaseReleased {
+		t.Fatalf("state = %s once the sandbox was archived, want Released", lease.Status.State)
 	}
 }
 

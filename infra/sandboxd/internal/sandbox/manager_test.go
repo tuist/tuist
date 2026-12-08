@@ -8,9 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
-	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -19,10 +19,10 @@ import (
 	"github.com/tuist/tuist/infra/sandboxd/internal/fakevm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/network"
-	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/sandboxd/internal/template"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vsock"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 )
 
 type eventSink struct {
@@ -612,6 +612,51 @@ func TestCreateFailureCleansUp(t *testing.T) {
 	}
 }
 
+// A sandbox whose VM died (an OOM kill) keeps its disks; recovering it
+// cold boots them at the next resume. One that never saw its VM exit, or
+// whose disks were still arriving from an archive, is refused.
+func TestRecoverSandboxColdBootsAVMThatDied(t *testing.T) {
+	h := newHarness(t)
+	h.create(t, testID, 0)
+	if err := h.m.RecoverSandbox(context.Background(), testID); !errors.Is(err, ErrNotRecoverable) {
+		t.Fatalf("recover of a running sandbox: %v", err)
+	}
+	h.launcher.Last().Crash()
+	h.events.wait(t, protocol.EventSandboxDied, 5*time.Second)
+	root := vm.RootDir(h.jailBase, testID)
+
+	fill := filepath.Join(root, firecracker.WorkspacePath+lazyDiskSuffix)
+	if err := os.WriteFile(fill, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.m.RecoverSandbox(context.Background(), testID); !errors.Is(err, ErrNotRecoverable) {
+		t.Fatalf("recover with a disk still loading: %v", err)
+	}
+	if err := os.Remove(fill); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 { // a retried recover answers as recovered
+		if err := h.m.RecoverSandbox(context.Background(), testID); err != nil {
+			t.Fatalf("recover: %v", err)
+		}
+	}
+	if meta, _ := LoadMetadata(root); meta.State != protocol.StatePaused || !meta.ColdBoot || meta.Error != "" {
+		t.Fatalf("recovered metadata %+v", meta)
+	}
+	if _, err := h.m.Resume(context.Background(), testID); err != nil {
+		t.Fatalf("resume after recover: %v", err)
+	}
+	for _, call := range h.launcher.Last().Calls() {
+		if call.Path == "/snapshot/load" {
+			t.Fatal("a recovered sandbox must cold boot, never load its stale memory image")
+		}
+	}
+	if meta, _ := LoadMetadata(root); meta.State != protocol.StateRunning || meta.ColdBoot {
+		t.Fatalf("after cold boot %+v", meta)
+	}
+}
+
 func TestSandboxDeathIsReported(t *testing.T) {
 	h := newHarness(t)
 	h.create(t, testID, 0)
@@ -1166,6 +1211,10 @@ func (f *fakeOps) CopyDisks(ctx context.Context, args protocol.CopyDisksArgs) (p
 }
 func (f *fakeOps) Delete(ctx context.Context, id string) error {
 	f.calls = append(f.calls, "delete "+id)
+	return nil
+}
+func (f *fakeOps) RecoverSandbox(ctx context.Context, id string) error {
+	f.calls = append(f.calls, "recover "+id)
 	return nil
 }
 func (f *fakeOps) Exec(ctx context.Context, args protocol.ExecArgs, out vsock.OutputFunc) (protocol.ExecResult, error) {
@@ -1813,20 +1862,20 @@ func TestBurstingGuestIsHeldToItsMemoryRequest(t *testing.T) {
 		t.Fatalf("deflated a guest past its container's room: %v", got)
 	}
 	// With room, a guest is left alone.
-	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3072, ActualMiB: 1000, AvailableMemory: mib(1500)})
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3072, ActualMiB: 1000, AvailableMemory: mib(2000)})
 	if given, short := h.m.deflateBalloon(ctx, inst.API(), meta, -1); given != 0 || short {
 		t.Fatalf("deflated a guest with room: %d MiB, short %v", given, short)
 	}
 	if got := balloonTargets(inst); len(got) != 3 {
 		t.Fatalf("deflated a guest with room: %v", got)
 	}
-	// Once 1500 MiB is available again it inflates by that, less a margin.
+	// Once 2000 MiB is available again it inflates by that, less a margin.
 	h.m.holdBalloon(ctx, inst.API(), meta, -1)
-	if got := balloonTargets(inst); len(got) != 4 || got[3] != 1000+1500-balloonMarginMiB {
+	if got := balloonTargets(inst); len(got) != 4 || got[3] != 1000+2000-balloonMarginMiB {
 		t.Fatalf("balloon targets after the burst ended %v", got)
 	}
 	// And to the whole target when the guest has room for it.
-	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 1476, ActualMiB: 1476, AvailableMemory: mib(3000)})
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 1476, ActualMiB: 1476, AvailableMemory: mib(3200)})
 	h.m.holdBalloon(ctx, inst.API(), meta, -1)
 	if got := balloonTargets(inst); len(got) != 5 || got[4] != 3072 {
 		t.Fatalf("balloon targets with room %v", got)
@@ -1948,6 +1997,87 @@ func lastSnapshotType(inst *fakevm.Instance) any {
 		}
 	}
 	return got
+}
+
+// A lost snapshot clears the dirty log but does not update the restore
+// base. Check restored bytes, not just which snapshot type the manager asks
+// for: writes before the loss, writes after it, and untouched pages must all
+// survive. The ordinary Diff case also checks the fake's merge semantics.
+func TestDiffSnapshotsPreserveGuestMemory(t *testing.T) {
+	for _, interruption := range []string{"none", "cancelled_pause", "handover"} {
+		t.Run(interruption, func(t *testing.T) {
+			h := newHarness(t)
+			h.launcher.ModelMemory = true
+			h.m.cfg.DiffSnapshots = true
+			ctx := context.Background()
+			h.create(t, testID, 1)
+			for page, value := range []byte{0x17, 0x39, 0x5b} {
+				h.launcher.Last().WriteGuestPage(page, value)
+			}
+			if _, err := h.m.Pause(ctx, testID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.Resume(ctx, testID); err != nil {
+				t.Fatal(err)
+			}
+			inst := h.launcher.Last()
+			inst.WriteGuestPage(0, 0x7d)
+			switch interruption {
+			case "cancelled_pause":
+				pauseCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				var once sync.Once
+				inst.AfterSnapshot = func(requestCtx context.Context) {
+					once.Do(func() {
+						cancel()
+						<-requestCtx.Done()
+					})
+				}
+				if _, err := h.m.Pause(pauseCtx, testID); !errors.Is(err, context.Canceled) {
+					t.Fatalf("pause after snapshot creation: %v, want cancellation", err)
+				}
+			case "handover":
+				// Model an older daemon that took a snapshot without
+				// recording the loss of tracking before handing the VM over.
+				if err := inst.API().PatchVMState(ctx, firecracker.VMPaused); err != nil {
+					t.Fatal(err)
+				}
+				if err := inst.API().CreateSnapshot(ctx, firecracker.SnapshotCreateParams{
+					SnapshotType: firecracker.SnapshotFull,
+					SnapshotPath: inst.GuestPath("/discarded.snapshot"),
+					MemFilePath:  inst.GuestPath("/discarded.mem"),
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := inst.API().PatchVMState(ctx, firecracker.VMResumed); err != nil {
+					t.Fatal(err)
+				}
+				h.m.Handover(ctx)
+				h = h.restart(t)
+				h.m.cfg.DiffSnapshots = true
+				h.net.Existing = []string{"sbx-" + testID}
+				if err := h.m.Recover(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Include a nonzero-to-zero change: a diff must write dirty
+			// zero pages too, not leave their old nonzero contents behind.
+			inst.WriteGuestPage(1, 0)
+			want := append(bytes.Repeat([]byte{0x7d}, 4096), make([]byte, 4096)...)
+			want = append(want, bytes.Repeat([]byte{0x5b}, 4096)...)
+			for cycle := range 2 {
+				if _, err := h.m.Pause(ctx, testID); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := h.m.Resume(ctx, testID); err != nil {
+					t.Fatal(err)
+				}
+				if got := h.launcher.Last().GuestBytes(); !bytes.Equal(got, want) {
+					t.Fatalf("cycle %d: restored guest memory differs from writes before/after interruption or untouched pages", cycle)
+				}
+			}
+		})
+	}
 }
 
 // A snapshot Firecracker was asked for cleared KVM's dirty log even when

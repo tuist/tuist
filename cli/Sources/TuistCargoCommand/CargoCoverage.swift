@@ -348,6 +348,8 @@ extension CargoCoverage {
         var files: [[String: Any]]
         var partial: Bool
         var evidence: [String: Any]?
+        /// The coverage paths the files and evidence were limited to, repository-relative; empty for all of them.
+        var paths: [String] = []
     }
 
     /// What a test run reports about coverage: whether it was set up to collect it, the tests a narrowed run ran,
@@ -430,6 +432,7 @@ extension CargoCoverage {
         packages: [Package],
         workspaceRoot: String,
         repositoryRoot: String,
+        paths: [String] = [],
         workingDirectory: String,
         remaps: [(from: String, to: String)] = [],
         partial: Bool
@@ -461,18 +464,21 @@ extension CargoCoverage {
         guard let report = await export(
             profiles: runProfiles, objects: objects, functions: true, name: "run", work: work
         ) else { return nil }
-        let files = Self.files(report, resolver: resolver)
-        if files.isEmpty, !report.isEmpty {
+        let measured = Self.files(report, resolver: resolver)
+        if measured.isEmpty, !report.isEmpty {
             AlertController.current.warning(.alert(
                 "The run's code coverage named no file of this repository, so none was uploaded. It measured \(report.keys.sorted().prefix(3).joined(separator: ", "))."
             ))
         }
+        // The server drops files outside the coverage paths too; leaving them out here saves sending them.
+        let scope = CargoCoveragePaths.Scope(paths)
+        let files = scope.map { scope in measured.filter { scope.contains($0["path"] as? String ?? "") } } ?? measured
 
-        guard attributes else { return Result(files: files, partial: partial, evidence: nil) }
+        guard attributes else { return Result(files: files, partial: partial, evidence: nil, paths: paths) }
         let evidence = await evidence(
-            processes: processes, tests: tests, executables: executables, resolver: resolver, work: work
+            processes: processes, tests: tests, executables: executables, resolver: resolver, scope: scope, work: work
         )
-        return Result(files: files, partial: partial, evidence: evidence)
+        return Result(files: files, partial: partial, evidence: evidence, paths: paths)
     }
 
     private static func profiles(in directory: URL) -> [URL] {
@@ -524,6 +530,7 @@ extension CargoCoverage {
         tests: [(module: String, suite: String, name: String)],
         executables: [String],
         resolver: Resolver,
+        scope: CargoCoveragePaths.Scope?,
         work: URL
     ) async -> [String: Any] {
         struct Unit: Hashable {
@@ -568,7 +575,7 @@ extension CargoCoverage {
             var files: [Int] = []
             var lines: [[Int]] = []
             for (source, counts) in report.sorted(by: { $0.key < $1.key }) {
-                guard let path = resolver.repositoryPath(source)?.path else { continue }
+                guard let path = resolver.repositoryPath(source)?.path, scope?.contains(path) ?? true else { continue }
                 let executed = counts.filter { $0.value > 0 }.keys.sorted()
                 guard !executed.isEmpty else { continue }
                 let index = indices[path] ?? {

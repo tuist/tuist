@@ -98,7 +98,7 @@ defmodule Tuist.Pulse do
           redirect: false,
           retry: false,
           receive_timeout: 10_000,
-          connect_options: [timeout: 5_000]
+          connect_options: [timeout: 5_000] ++ tls_options(writer)
         )
 
       case Req.request(request) do
@@ -170,7 +170,7 @@ defmodule Tuist.Pulse do
           redirect: false,
           retry: false,
           receive_timeout: 10_000,
-          connect_options: [timeout: 5_000]
+          connect_options: [timeout: 5_000] ++ tls_options(writer)
         )
 
       case Req.request(request) do
@@ -180,12 +180,23 @@ defmodule Tuist.Pulse do
     end
   end
 
+  # The Pulse CA while TLS to Pulse is on (TuistCommon.PulseTLS); plaintext
+  # requests keep their options unchanged.
+  defp tls_options(%{transport_opts: []}), do: []
+  defp tls_options(%{transport_opts: transport_opts}), do: [transport_opts: transport_opts]
+
   defp sentry_writer do
     with dsn when is_binary(dsn) <- Environment.sentry_pulse_dsn(),
          %URI{scheme: scheme, host: host, port: port, userinfo: userinfo}
          when scheme in ["http", "https"] and is_binary(host) and is_binary(userinfo) <- URI.parse(dsn),
          [key, secret] <- String.split(userinfo, ":", parts: 2) do
-      {:ok, %{base_url: "#{scheme}://#{host}:#{port}", key: key, secret: secret}}
+      {base_url, transport_opts} =
+        TuistCommon.PulseTLS.endpoint(
+          "#{scheme}://#{host}:#{port}",
+          Keyword.get(Environment.pulse_config(), :cacerts)
+        )
+
+      {:ok, %{base_url: base_url, transport_opts: transport_opts, key: key, secret: secret}}
     else
       _ -> {:error, :not_configured}
     end
@@ -563,9 +574,14 @@ defmodule Tuist.Pulse do
     url = Keyword.get(config, :base_url)
     token = Keyword.get(config, :token)
 
-    if valid_url?(url) and header?(token),
-      do: {:ok, %{base_url: String.trim_trailing(url, "/"), token: token}},
-      else: {:error, :not_configured}
+    if valid_url?(url) and header?(token) do
+      {base_url, transport_opts} =
+        TuistCommon.PulseTLS.endpoint(String.trim_trailing(url, "/"), Keyword.get(config, :cacerts))
+
+      {:ok, %{base_url: base_url, transport_opts: transport_opts, token: token}}
+    else
+      {:error, :not_configured}
+    end
   end
 
   defp header?(value) do
@@ -637,7 +653,7 @@ defmodule Tuist.Pulse do
         redirect: false,
         retry: false,
         receive_timeout: 30_000,
-        connect_options: [timeout: 10_000]
+        connect_options: [timeout: 10_000] ++ tls_options(client)
       )
 
     case Req.request(request) do

@@ -62,6 +62,11 @@ struct ThreadsView: View {
     var persistentSelection = false
     /// Reveals the selected destination in the adaptive split view.
     var open: (WorkspaceRoute) -> Void = { _ in }
+    #if os(iOS)
+        var drawerSettings: (() -> Void)?
+        var drawerNewConversation: (() -> Void)?
+        @FocusState private var searchFocused: Bool
+    #endif
     @State private var showingArchived = false
     #if os(iOS)
         @State private var query = ""
@@ -109,8 +114,13 @@ struct ThreadsView: View {
     @ScaledMetric(relativeTo: .body) private var iconWidth = 20.0
 
     var body: some View {
-        list
-            .listStyle(.sidebar)
+        Group {
+            #if os(iOS)
+                searchLayout
+            #else
+                list.listStyle(.sidebar)
+            #endif
+        }
         #if os(macOS)
             .scrollContentBackground(.hidden)
             .background(Noora.backgroundPrimary)
@@ -120,10 +130,6 @@ struct ThreadsView: View {
         .overlay { placeholder }
         #endif
         #if os(iOS)
-        .searchable(
-            text: $query, isPresented: searchPresented,
-            placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search")
-        )
         .task(id: query) {
             guard searchPresented.wrappedValue else { return }
             await search()
@@ -230,6 +236,95 @@ struct ThreadsView: View {
         }
     }
 
+    #if os(iOS)
+        @ViewBuilder private var searchLayout: some View {
+            if let drawerSettings {
+                list
+                    .listStyle(.sidebar)
+                    .scrollContentBackground(.hidden)
+                    .overlay {
+                        if emptyDrawerSearch {
+                            ContentUnavailableView("Search workspace", systemImage: "magnifyingglass")
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .bottomGlassBar {
+                        Group {
+                            if #available(iOS 26, *) {
+                                GlassEffectContainer(spacing: 8) { drawerControls(settings: drawerSettings) }
+                            } else {
+                                drawerControls(settings: drawerSettings)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    }
+                    .onChange(of: searchFocused) { _, focused in
+                        if focused { searchPresented.wrappedValue = true }
+                    }
+                    .onChange(of: searchPresented.wrappedValue) { _, presented in
+                        searchFocused = presented
+                        if !presented { query = "" }
+                    }
+            } else {
+                list
+                    .listStyle(.sidebar)
+                    .searchable(
+                        text: $query, isPresented: searchPresented,
+                        placement: .navigationBarDrawer(displayMode: .always), prompt: Text("Search")
+                    )
+            }
+        }
+
+        private func drawerControls(settings: @escaping () -> Void) -> some View {
+            HStack(spacing: 8) {
+                Button(action: settings) {
+                    Label("Settings", systemImage: "gearshape")
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .interactiveGlass(in: Circle())
+                .accessibilityIdentifier("settings")
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").accessibilityHidden(true)
+                    TextField("Search", text: $query)
+                        .focused($searchFocused)
+                        .accessibilityLabel("Search")
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                    if searchPresented.wrappedValue {
+                        Button { searchPresented.wrappedValue = false } label: {
+                            Label("Cancel", systemImage: "xmark")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
+                        }
+                    }
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, searchPresented.wrappedValue ? 0 : 14)
+                .frame(minHeight: 44)
+                .glass(in: Capsule())
+                if available, let drawerNewConversation {
+                    Button(action: drawerNewConversation) {
+                        Label("New conversation", systemImage: "square.and.pencil")
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .interactiveGlass(in: Circle())
+                    .keyboardShortcut("n", modifiers: .command)
+                }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .foregroundStyle(.primary)
+        }
+
+        private var emptyDrawerSearch: Bool {
+            drawerSettings != nil && searchPresented.wrappedValue && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    #endif
+
     private var list: some View {
         #if os(macOS)
             List(selection: selection) { rows }
@@ -249,7 +344,9 @@ struct ThreadsView: View {
                     }
                 }
             ) : nil) {
-                if searchPresented.wrappedValue || !query.isEmpty {
+                if emptyDrawerSearch {
+                    EmptyView()
+                } else if searchPresented.wrappedValue || !query.isEmpty {
                     searchRows
                 } else {
                     rows
@@ -409,6 +506,7 @@ struct ThreadsView: View {
             let query = query
             searchResults = nil
             searchError = nil
+            guard !emptyDrawerSearch else { return }
             do {
                 let results = try await client.searchWorkspace(query)
                 guard !Task.isCancelled, searchPresented.wrappedValue, query == self.query else { return }
@@ -420,9 +518,12 @@ struct ThreadsView: View {
         }
 
         private func sidebarLink(_ title: LocalizedStringKey, systemImage: String, to route: WorkspaceRoute) -> some View {
-            Button { open(route) } label: {
+            let selected = drawerSettings != nil && route == .list(client.view.navigation.tab)
+            return Button { open(route) } label: {
                 Label(title, systemImage: systemImage)
             }
+            .listRowBackground(selected ? Color.primary.opacity(0.08) : Color.clear)
+            .accessibilityAddTraits(selected ? .isSelected : [])
             .tag(route)
         }
 
@@ -485,7 +586,10 @@ struct ThreadsView: View {
                 Section {
                     ForEach(values) { thread in
                         snoozable(thread) {
+                            let selected = drawerSettings != nil && client.view.navigation.thread_id == thread.id
                             Button { open(.thread(thread.id)) } label: { row(thread) }
+                                .listRowBackground(selected ? Color.primary.opacity(0.08) : Color.clear)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
                                 .tag(WorkspaceRoute.thread(thread.id))
                         }
                     }

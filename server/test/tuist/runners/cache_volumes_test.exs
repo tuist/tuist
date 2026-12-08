@@ -1058,6 +1058,25 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert volume(account).head_id == second.id
   end
 
+  test "a use whose base another use's publication superseded is discarded instead of sealed", %{
+    job: job,
+    account: account
+  } do
+    {:ok, winner} = CacheVolumes.allocate_for_job(job, identity(), attrs("winner"))
+    {:ok, loser} = CacheVolumes.allocate_for_job(job, identity(), attrs("loser"))
+    complete(job)
+    assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", loser.id, report())
+
+    assert {:ok, %{action: "keep"}} = publish_report("node", winner.id)
+
+    assert {:ok, %{action: "delete"}} = CacheVolumes.report("node", loser.id, report())
+    assert Repo.get!(Usage, loser.id).status == "discarded"
+    assert volume(account).head_id == winner.id
+    {:ok, next} = CacheVolumes.allocate_for_job(job, identity(), attrs("next"))
+    assert next.parent_id == winner.id
+    assert {:ok, %{action: "seal"}} = CacheVolumes.report("node", next.id, report())
+  end
+
   test "acknowledging an unmounted allocation releases its retired parent", %{job: job, account: account} do
     {:ok, parent} = CacheVolumes.allocate_for_job(job, identity(), attrs())
     complete(job)
@@ -2902,8 +2921,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
       {:ok, warm} = CacheVolumes.allocate_for_job(job, identity(), mac_attrs("warm", "advanced"))
       assert {:ok, %{action: "keep"}} = publish_report("node", warm.id, %{"size_bytes" => 100_000_000})
 
-      assert {:ok, decision} = finished(cold.id, 15_000_000_000)
-      assert decision == %{action: "seal"}
+      assert {:ok, %{action: "delete"}} = finished(cold.id, 15_000_000_000)
       assert {:error, :conflict} = image(cold.id, "upload")
     end
 

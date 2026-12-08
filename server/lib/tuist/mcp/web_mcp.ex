@@ -92,6 +92,7 @@ defmodule Tuist.MCP.WebMCP do
     Tools.GetCacheRun,
     Tools.ListGenerations,
     Tools.GetGeneration,
+    Tools.GetRun,
     Tools.ListXcodeModuleCacheTargets
   ]
 
@@ -230,8 +231,10 @@ defmodule Tuist.MCP.WebMCP do
     do: [
       Tools.ListSandboxes,
       Tools.GetSandbox,
+      Tools.ListSandboxPorts,
       Tools.GetSandboxAnalytics,
       Tools.ListSimulators,
+      Tools.GetSandboxSettings,
       Tools.ListPrebuilds,
       Tools.GetPrebuild
     ]

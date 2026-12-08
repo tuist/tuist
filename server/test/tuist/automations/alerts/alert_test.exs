@@ -746,6 +746,38 @@ defmodule Tuist.Automations.Alerts.AlertTest do
       assert "contains invalid actions" in errors_on(changeset).trigger_actions
     end
 
+    test "accepts a send_webhook action only for an endpoint of the project's account" do
+      project = ProjectsFixtures.project_fixture()
+      other_project = ProjectsFixtures.project_fixture()
+
+      endpoint = fn account_id ->
+        {:ok, endpoint, _} =
+          Tuist.Webhooks.create_endpoint(account_id, %{
+            "name" => "Amp",
+            "url" => "https://example.com/amp",
+            "event_types" => ["automation.triggered"]
+          })
+
+        endpoint
+      end
+
+      own = endpoint.(project.account_id)
+      foreign = endpoint.(other_project.account_id)
+
+      changeset = fn id ->
+        Alert.changeset(
+          %Alert{},
+          valid_attrs(project, %{"trigger_actions" => [%{"type" => "send_webhook", "webhook_endpoint_id" => id}]})
+        )
+      end
+
+      assert changeset.(own.id).valid?
+
+      assert "references a webhook endpoint outside this account" in errors_on(changeset.(foreign.id)).trigger_actions
+
+      assert "contains invalid actions" in errors_on(changeset.("not-a-uuid")).trigger_actions
+    end
+
     test "accepts a send_slack action with channel and message" do
       project = ProjectsFixtures.project_fixture()
 

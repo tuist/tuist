@@ -71,6 +71,12 @@ Keep desktop sessions separate from `tuist auth login` and shipping-app credenti
 
 ## UI references
 
+- Before designing, changing, or reviewing GPUI UI, load the Luft-local
+  [designing-gpui-interfaces skill](../.agents/skills/designing-gpui-interfaces/SKILL.md).
+  If the agent does not discover nested skills, read that file directly. It
+  bundles Longbridge's design guide; use it with our components and Noora
+  tokens, not as a reason to add GPUI Kit dependencies.
+- For targeted polish, read the matching Luft-local skill: [worst-case data](../.agents/skills/breaking-gpui-layouts/SKILL.md), [layout stability](../.agents/skills/stabilizing-gpui-layout/SKILL.md), [interaction polish](../.agents/skills/polishing-gpui-interactions/SKILL.md), or [motion review](../.agents/skills/reviewing-gpui-motion/SKILL.md). These adapt Emil Kowalski's guidance to native GPUI; browser-specific tooling and CSS examples are not native implementation requirements.
 - Use the [Zed codebase](https://github.com/zed-industries/zed) as the reference
   for gpui usage, desktop UI, and UI patterns: `crates/gpui` (framework and
   examples), `crates/ui` (components), and `crates/workspace` and

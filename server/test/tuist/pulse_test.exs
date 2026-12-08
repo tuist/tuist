@@ -24,6 +24,20 @@ defmodule Tuist.PulseTest do
     %{user: user, account: organization.account, organization: organization, config: config}
   end
 
+  test "queries reach Pulse over TLS, verified against its CA, once the CA is configured", ctx do
+    %{cert: ca} = :public_key.pkix_test_root_cert(~c"pulse-ca", [])
+    config = Keyword.merge(ctx.config, base_url: "http://pulse.internal:4000/", cacerts: [ca])
+    stub(Environment, :pulse_config, fn -> config end)
+
+    expect(Req, :request, fn request ->
+      assert URI.to_string(request.url) == "https://pulse.internal:4000/v1/prometheus/api/v1/query"
+      assert request.options.connect_options == [timeout: 10_000, transport_opts: [verify: :verify_peer, cacerts: [ca]]]
+      response(metric_body([]))
+    end)
+
+    assert {:ok, _} = Pulse.query(ctx.user, ctx.account, "metrics", %{})
+  end
+
   test "logs use readonly SQL rows in the configured database", ctx do
     expect(Req, :request, 3, fn request ->
       assert request.url.path == "/v1/sql"

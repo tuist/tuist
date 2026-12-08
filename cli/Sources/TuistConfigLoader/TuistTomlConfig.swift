@@ -17,10 +17,17 @@ struct TuistTomlConfig: Equatable, Sendable, Decodable {
         }
     }
 
-    /// `[test_insights.coverage]`, read by projects whose only configuration is this file (Cargo).
+    /// `[test_insights.coverage]`, read by projects whose only configuration is this file (Cargo): `upload`, and
+    /// `paths`, the globs relative to the workspace root coverage and coverage-based selection act on (`!` excludes).
     struct TestInsights: Equatable, Sendable, Decodable {
         struct Coverage: Equatable, Sendable, Decodable {
             let upload: Bool?
+            let paths: [String]?
+
+            init(upload: Bool? = nil, paths: [String]? = nil) {
+                self.upload = upload
+                self.paths = paths
+            }
         }
 
         let coverage: Coverage?

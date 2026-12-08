@@ -601,6 +601,7 @@ defmodule TuistWeb.AppLayoutComponents do
       <% tokens_path = ~p"/#{@selected_account.name}/settings/tokens" %>
       <% integrations_path = ~p"/#{@selected_account.name}/settings/integrations" %>
       <% authentication_path = ~p"/#{@selected_account.name}/settings/authentication" %>
+      <% sandboxes_path = ~p"/#{@selected_account.name}/settings/sandboxes" %>
       <% ai_path = ~p"/#{@selected_account.name}/settings/ai/routing" %>
       <.tab_menu_horizontal_item
         label={dgettext("dashboard", "General")}
@@ -624,6 +625,12 @@ defmodule TuistWeb.AppLayoutComponents do
         label={dgettext("dashboard", "Authentication")}
         selected={String.starts_with?(@current_path, authentication_path)}
         navigate={authentication_path}
+      />
+      <.tab_menu_horizontal_item
+        :if={TuistWeb.SandboxSettingsLive.available?(@current_user, @selected_account)}
+        label={dgettext("dashboard", "Sandboxes")}
+        selected={String.starts_with?(@current_path, sandboxes_path)}
+        navigate={sandboxes_path}
       />
       <.tab_menu_horizontal_item
         :if={

@@ -1,0 +1,44 @@
+defmodule Tuist.Images.Image do
+  @moduledoc "An account-owned OCI source. Registration alone does not make it runnable."
+  use Ecto.Schema
+
+  import Ecto.Changeset
+
+  alias Tuist.Accounts.Account
+
+  @primary_key {:id, UUIDv7, autogenerate: true}
+  @component "[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+  @source_format Regex.compile!("\\A(?:docker\\.io|ghcr\\.io)/#{@component}(?:/#{@component})+@sha256:[0-9a-f]{64}\\z")
+
+  schema "account_images" do
+    field :name, :string
+    field :source, :string
+    field :target_platform, :string, default: "linux/amd64"
+    field :state, :string, default: "registered"
+    field :build_id, Ecto.UUID
+    field :build_requested_at, :utc_datetime
+    field :build_error, :string
+    field :artifact, :map
+    belongs_to :account, Account
+
+    timestamps(type: :utc_datetime)
+  end
+
+  def changeset(image, attrs) do
+    image
+    |> cast(attrs, [:name, :source, :target_platform])
+    |> validate_required([:name, :source, :target_platform])
+    |> validate_length(:name, max: 32)
+    |> validate_format(:name, ~r/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/,
+      message: "must start with a letter and contain lowercase letters, digits, and single separating hyphens"
+    )
+    |> validate_length(:source, max: 512)
+    |> validate_format(:source, @source_format,
+      message:
+        "must be a fully qualified docker.io or ghcr.io repository pinned with @sha256 and 64 lowercase hex digits; tags, URLs, and credentials are not accepted"
+    )
+    |> validate_inclusion(:target_platform, ["linux/amd64"])
+    |> unique_constraint(:name, name: :account_images_account_id_name_index)
+    |> foreign_key_constraint(:account_id)
+  end
+end

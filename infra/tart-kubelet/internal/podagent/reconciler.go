@@ -318,9 +318,21 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 		} else if waiting {
 			return ctrl.Result{RequeueAfter: time.Second}, nil
 		}
+		hadVM := r.Store.Get(pod.Namespace, pod.Name) != nil
+		teardownStart := time.Now()
 		if err := r.deletePod(ctx, pod); err != nil {
 			logger.Error(err, "delete failed; will retry")
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
+		}
+		// The host's sandbox capacity check counts a deleted Pod until its
+		// finalizer comes off just below, so this is when its VM slot is
+		// free. On 2026-12-04 a create on larch b03 was refused 39 s after
+		// the warm runner it waited for was retired, and nothing said how
+		// long that runner's VM took to go.
+		if hadVM {
+			logger.Info("pod VM torn down",
+				"teardown", time.Since(teardownStart).Round(time.Millisecond).String(),
+				"sinceDeletion", time.Since(pod.DeletionTimestamp.Time).Round(time.Millisecond).String())
 		}
 		if err := r.completePodDeletion(ctx, pod); err != nil {
 			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
@@ -759,7 +771,7 @@ func goldenNodeLabel(vmName string) (string, bool) {
 // restarts and GC evictions without any shared in-memory state to keep
 // consistent.
 func GoldenNodeLabels(ctx context.Context, t *tart.Client) (map[string]string, error) {
-	vms, err := t.List(ctx)
+	vms, err := t.ListLocal(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -905,7 +917,7 @@ func (r *Reconciler) ensureGolden(ctx context.Context, image string) (name strin
 func (r *Reconciler) materializeGolden(ctx context.Context, image, name string) error {
 	r.pullMu.Lock()
 	defer r.pullMu.Unlock()
-	pulled, err := r.pullGoldenImage(ctx, image)
+	pulled, err := r.pullGoldenImage(ctx, image, true)
 	if err != nil {
 		return err
 	}
@@ -934,14 +946,14 @@ func (r *Reconciler) recordGolden(ctx context.Context) {
 // does or a cache's pull fails. The golden keeps the name image gives it, so
 // where the bytes came from changes nothing a Pod, a Node label or the GC
 // keys on.
-func (r *Reconciler) pullGoldenImage(ctx context.Context, image string) (imagePull, error) {
+func (r *Reconciler) pullGoldenImage(ctx context.Context, image string, reclaim bool) (imagePull, error) {
 	logger := log.FromContext(ctx)
 	mirrors, err := r.Images.sources(ctx, image)
 	if err != nil {
 		return imagePull{}, err
 	}
 	for _, pull := range mirrors {
-		err := r.pullWithReclaim(ctx, pull)
+		err := r.pullWithReclaim(ctx, pull, reclaim)
 		if err == nil {
 			return pull, nil
 		}
@@ -951,7 +963,7 @@ func (r *Reconciler) pullGoldenImage(ctx context.Context, image string) (imagePu
 		logger.Error(err, "pull from the rack image cache failed; pulling from the upstream", "image", image, "mirror", pull.mirror)
 	}
 	upstream := imagePull{ref: image}
-	if err := r.pullWithReclaim(ctx, upstream); err != nil {
+	if err := r.pullWithReclaim(ctx, upstream, reclaim); err != nil {
 		return imagePull{}, err
 	}
 	return upstream, nil
@@ -962,7 +974,7 @@ func (r *Reconciler) pullGoldenImage(ctx context.Context, image string) (imagePu
 // the digest's first provision. RunOnceReclaim is the aggressive variant:
 // under genuine no-space it evicts even within-retention unreferenced
 // goldens, which a non-aggressive pass would keep.
-func (r *Reconciler) pullWithReclaim(ctx context.Context, pull imagePull) error {
+func (r *Reconciler) pullWithReclaim(ctx context.Context, pull imagePull, reclaim bool) error {
 	source := "upstream"
 	if pull.mirror != "" {
 		source = "mirror"
@@ -973,7 +985,7 @@ func (r *Reconciler) pullWithReclaim(ctx context.Context, pull imagePull) error 
 	if err == nil {
 		return nil
 	}
-	if r.GC == nil || !IsNoSpaceError(err) {
+	if !reclaim || r.GC == nil || !IsNoSpaceError(err) {
 		return fmt.Errorf("tart pull: %w", err)
 	}
 	r.GC.RunOnceReclaim(ctx)

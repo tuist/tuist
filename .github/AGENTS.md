@@ -466,9 +466,9 @@ from `tuist-project-tests.yml` (`tuist/tuist Tests`), which runs every macOS `tu
 CLI and the app (cli.yml and app.yml keep builds, lint and the Linux suite). On
 a pull request the unit, app and acceptance tests run selectively: hashing
 skips whole targets, then `Tuist.swift`'s `.coverage()` strategy asks the server
-which XCTest tests of the targets left to run (Swift Testing and the
-acceptance targets, which don't link TestCoverageAttribution, always run when
-their target does; see `server/docs/coverage-test-selection.md`), and
+which tests of the targets left to run (Swift Testing tests outside
+`.coverageAttribution` suites and the acceptance targets, which don't link
+TestCoverageAttribution, always run when their target does; see `server/docs/coverage-test-selection.md`), and
 `coverage-complete` runs `tuist coverage complete` once all three finished,
 whatever their result (not on drafts or forks). On a push to main the
 `cache` job warms the binary cache first, uploading the compilation-cache plugin's `cas.log`
@@ -486,8 +486,10 @@ the same hash (main's full runs
 for every selective run and a pull request's own runs for its later pushes),
 or else one by one from the latest run whose executed files
 match, and so it does for tests skipped by identifier (`--skip-test-targets`,
-`-skip-testing`). Acceptance and Swift Testing tests have no per-test evidence,
-so when skipped they stay gaps (`not_linked` or `no_evidence`).
+`-skip-testing`). Their Swift Testing suites carry `.coverageAttribution` and
+`Project.swift` runs those targets serially, so they record evidence too;
+acceptance tests and `TuistCacheEETests`' Swift Testing tests have none, so when
+skipped they stay gaps (`not_linked` or `no_evidence`).
 Quarantined tests are outside the figure either way. On main a run in progress
 finishes and only the newest push waits behind it, so pushes in between are never
 run and their changes land in the next run's diff; a new push to a
@@ -602,6 +604,17 @@ Automatic Atlas releases retain the conventional-scope policy. Manual recovery o
 ## SwifterPM diagnostics
 
 The SwifterPM E2E workflow probes public Git HTTP status and isolated Git access after a failure. Keep probes credential-free and do not log authorization headers or change the test result.
+
+## Tailnet policy
+
+`workflows/tailscale-policy.yml` validates `infra/tailscale/acls.json` on pull
+requests, applies it on main behind the `tailscale-policy` environment's
+required reviewers, and checks drift hourly, all through GitHub OIDC federated
+identities and `scripts/tailscale-policy.sh`. Keep the apply job on a
+GitHub-hosted runner, never print the live policy (this repository's logs are
+public), and run `bash scripts/tailscale-policy.test.sh` from this directory
+with `hujsonfmt` on PATH. Agents never approve its deployment; see
+`infra/tailscale/README.md`.
 
 ## CodeQL
 
@@ -753,10 +766,19 @@ covered only by the production schedule.
   (`scripts/runner-image-candidates.sh`, tested by its `.test.sh`): a line the
   deploy would move stays on its image, the release's image runs on the
   line's `…-candidate` pool for accounts on `runner_image_candidate_rollout`,
-  and the first deploy after a two-hour soak promotes it. The
+  and the first deploy after a 30-minute soak promotes it when the candidate's
+  failure rate is not above its control's: the same flagged accounts' jobs
+  the line's own runners took (`Tuist.Runners.ImageCandidates`, read through
+  an RPC in a server Pod). A significant regression (one-sided z 2.33, five
+  extra failures) or unreadable outcomes keep it the candidate. With fewer
+  than 30 jobs on either side, a soaked candidate promotes on the line probes
+  alone unless it already failed five jobs; that one soaks up to a day. The
   `tuist-runner-image-candidates` ConfigMap records each candidate's start;
   annotating it `tuist.dev/runner-image-candidates-hold=true` holds every
-  promotion, and a release that skips staging promotes at once. A rollback
+  promotion, and a release that skips staging promotes at once. The release
+  workflow's `promote` job dispatches that deploy 15 minutes after its first
+  one reached production, so a release promotes in about an hour without waiting for a
+  merge. A rollback
   of the line's own image soaks like any release unless it skips staging.
 - Linux runner images release from `linux-runner-image-release.yml`, outside the
   cascade, like macOS's `runner-image-release.yml`: build, tag, stage on canary

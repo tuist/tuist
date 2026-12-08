@@ -184,7 +184,8 @@ defmodule TuistWeb.GradleBuildLive do
   end
 
   def handle_event("update_filter", params, socket) do
-    page_param = filter_page_param(socket.assigns.selected_tab, params["payload_filter_id"])
+    page_param =
+      filter_page_param(socket.assigns.selected_tab, params |> Filter.Operations.payload_filter_ids() |> List.first(""))
 
     updated_query_params =
       params
@@ -646,6 +647,7 @@ defmodule TuistWeb.GradleBuildLive do
         id: "configuration_operation_phase",
         field: :configuration_operation_phase,
         display_name: dgettext("dashboard_gradle", "Phase"),
+        searchable: false,
         type: :option,
         options: ["build", "settings", "project"],
         options_display_names: %{
@@ -660,6 +662,7 @@ defmodule TuistWeb.GradleBuildLive do
         id: "configuration_operation_scope",
         field: :configuration_operation_scope,
         display_name: dgettext("dashboard_gradle", "Configured unit"),
+        placeholder: dgettext("dashboard_gradle", "Enter configured unit"),
         type: :text,
         operator: :=~,
         value: ""
@@ -669,6 +672,7 @@ defmodule TuistWeb.GradleBuildLive do
         field: :configuration_operation_duration_ms,
         display_name: dgettext("dashboard_gradle", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       }
@@ -681,6 +685,7 @@ defmodule TuistWeb.GradleBuildLive do
         id: "artifact_transform_name",
         field: :artifact_transform_name,
         display_name: dgettext("dashboard_gradle", "Transform"),
+        placeholder: dgettext("dashboard_gradle", "Enter transform"),
         type: :text,
         operator: :=~,
         value: ""
@@ -689,6 +694,7 @@ defmodule TuistWeb.GradleBuildLive do
         id: "artifact_transform_artifact",
         field: :artifact_transform_artifact,
         display_name: dgettext("dashboard_gradle", "Artifact"),
+        placeholder: dgettext("dashboard_gradle", "Enter artifact"),
         type: :text,
         operator: :=~,
         value: ""
@@ -697,6 +703,7 @@ defmodule TuistWeb.GradleBuildLive do
         id: "artifact_transform_subject",
         field: :artifact_transform_subject,
         display_name: dgettext("dashboard_gradle", "Subject"),
+        placeholder: dgettext("dashboard_gradle", "Enter subject"),
         type: :text,
         operator: :=~,
         value: ""
@@ -706,6 +713,7 @@ defmodule TuistWeb.GradleBuildLive do
         field: :artifact_transform_duration_ms,
         display_name: dgettext("dashboard_gradle", "Duration"),
         type: :number,
+        unit: :milliseconds,
         operator: :>,
         value: ""
       }
@@ -718,6 +726,7 @@ defmodule TuistWeb.GradleBuildLive do
         id: "outcome",
         field: :outcome,
         display_name: dgettext("dashboard_gradle", "Outcome"),
+        searchable: false,
         type: :option,
         options: [:cache_hit, :local_hit, :remote_hit, :up_to_date, :executed, :failed, :skipped, :no_source],
         options_display_names: %{
@@ -763,6 +772,7 @@ defmodule TuistWeb.GradleBuildLive do
         id: "outcome",
         field: :outcome,
         display_name: dgettext("dashboard_gradle", "Status"),
+        searchable: false,
         type: :option,
         options: [:cache_hit, :local_hit, :remote_hit, :executed],
         options_display_names: %{

@@ -7,6 +7,10 @@
 # link between the sites.
 enabled: true
 namespace: rustfs-larch
+# Upstream 1.0.6 with the sharded quota refill fix (infra/rustfs-image), which
+# snapshots.shardedQuota needs. The StatefulSet is OnDelete: the store pod
+# takes it only when recreated.
+image: ghcr.io/tuist/rustfs:1.0.6-tuist.1@sha256:a41c7c2aa86204efcf6b5b121388573334e505667d2495910e8c699aa9064961
 generateCredentials: true
 target:
   id: rustfs-larch-production-v1
@@ -35,6 +39,9 @@ actionsCache:
 snapshots:
   bucket: snapshots
   maxGB: 500
+  # The quota stays 500 GB, so the setup job writes nothing until the
+  # one-time FORCE=1 switch (README, "Sharded snapshots quota").
+  shardedQuota: true
 runnerEntrances:
   - site: larch
     host: s3-larch.tuist.dev

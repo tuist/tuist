@@ -60,6 +60,96 @@ open class CoverageExtension {
      * builds are never given the agent. Set `false` to leave TestKit builds out.
      */
     var testKit: Boolean? = null
+
+    /**
+     * The files coverage and coverage-based test selection act on, for a build in a repository
+     * that holds other projects: globs (`*`, `**`, `?`, `[...]`) relative to the root project,
+     * `!` in front of an exclusion, which wins. Files outside them are left out of the coverage
+     * and the per-test evidence, and a change to one neither selects a test nor runs every test.
+     * When one pattern includes, the directories of included builds and of projects outside the
+     * root project's directory are added. Empty (default) means the whole repository.
+     */
+    var paths: MutableList<String> = mutableListOf()
+}
+
+internal object CoveragePaths {
+    /**
+     * The coverage paths relative to the root project: the [configured] patterns and, when one of
+     * them includes, the directory of every included build and every project outside the root
+     * project's directory ([moduleDirectories], relative to it), whose code the tests run.
+     */
+    fun of(configured: List<String>, rootDirectory: File, includedBuilds: Collection<File>, moduleDirectories: Collection<String>): List<String> {
+        val patterns = configured.map(String::trim).filter { it.isNotEmpty() && it != "!" }
+        if (patterns.all { it.startsWith("!") }) return patterns
+        val root = rootDirectory.absoluteFile.normalize()
+        val dependencies = includedBuilds.mapNotNull { it.absoluteFile.normalize().relativeToOrNull(root)?.invariantSeparatorsPath } +
+            moduleDirectories.filter { it == ".." || it.startsWith("../") }
+        return (patterns + dependencies.map { if (it.isEmpty()) "**" else "$it/**" }).distinct()
+    }
+
+    /** [of] for a build whose included builds are known: after its projects are loaded. */
+    fun of(gradle: org.gradle.api.invocation.Gradle, config: TuistGradleConfig): List<String> =
+        if (config.coveragePaths.isEmpty()) emptyList()
+        else of(config.coveragePaths, gradle.rootProject.rootDir, gradle.includedBuilds.map { it.projectDir }, config.moduleDirectories.values)
+
+    /** [of]'s patterns relative to the repository, where root project's directory is [rootDirectory] (`""` at its root). */
+    fun repositoryRelative(patterns: List<String>, rootDirectory: String): List<String> =
+        TrackedFiles.repositoryRelative(patterns, rootDirectory).distinct()
+
+    /**
+     * The coverage with only the files inside [paths] (repository-relative), and the paths, which
+     * the server stores the run under and filters the evidence by; unchanged without paths. The
+     * server drops files outside them too; dropping them here saves sending them.
+     */
+    fun within(coverage: CoveragePayload, paths: List<String>): CoveragePayload {
+        if (paths.isEmpty()) return coverage
+        val (excludes, includes) = paths.partition { it.startsWith("!") }
+        val include = regex(includes)
+        val exclude = regex(excludes.map { it.removePrefix("!") })
+        return coverage.copy(
+            files = coverage.files?.filter { file ->
+                (include == null || include.matches(file.path)) && (exclude == null || !exclude.matches(file.path))
+            },
+            paths = paths
+        )
+    }
+
+    private fun regex(globs: List<String>): Regex? =
+        if (globs.isEmpty()) null else Regex(globs.joinToString("|", "(?:", ")") { globRegex(it) })
+
+    /**
+     * A glob as the server translates it (`Tuist.Tests.Coverage.ExcludedPaths`): `*` and `?` stay
+     * within a directory, `**` at the start of a directory matches any number of them, `[...]` is
+     * a class (`!` or `^` negating it), `\` escapes. A glob that is no valid pattern is literal.
+     */
+    private fun globRegex(glob: String): String {
+        val out = StringBuilder()
+        var i = 0
+        var atSegmentStart = true
+        while (i < glob.length) {
+            val c = glob[i]
+            when {
+                atSegmentStart && glob.startsWith("**/", i) -> { out.append("(?:.*/)?"); i += 3; continue }
+                atSegmentStart && glob.startsWith("**", i) && i + 2 == glob.length -> { out.append(".*"); i += 2; continue }
+                glob.startsWith("**", i) -> { out.append("[^/]*"); i += 2 }
+                c == '*' -> { out.append("[^/]*"); i++ }
+                c == '?' -> { out.append("[^/]"); i++ }
+                c == '/' -> { out.append('/'); i++; atSegmentStart = true; continue }
+                c == '\\' && i + 1 < glob.length -> { out.append(Regex.escape(glob[i + 1].toString())); i += 2 }
+                c == '[' && glob.indexOf(']', i + 1) > i + 1 -> {
+                    val end = glob.indexOf(']', i + 1)
+                    var cls = glob.substring(i + 1, end)
+                    val negated = cls.startsWith("!") || cls.startsWith("^")
+                    if (negated) cls = cls.substring(1)
+                    out.append('[').append(if (negated) "^" else "").append(cls.replace(Regex("[\\\\\\[^]")) { "\\" + it.value }).append(']')
+                    i = end + 1
+                }
+                else -> { out.append(Regex.escape(c.toString())); i++ }
+            }
+            atSegmentStart = false
+        }
+        return runCatching { Regex(out.toString()); out.toString() }.getOrElse { Regex.escape(glob) }
+    }
 }
 
 internal object CoverageSettings {
@@ -530,7 +620,9 @@ data class CoveragePayload(
     @SerializedName("tool_version") val toolVersion: String,
     val partial: Boolean,
     val files: List<CoverageFilePayload>?,
-    @SerializedName("storage_key") val storageKey: String? = null
+    @SerializedName("storage_key") val storageKey: String? = null,
+    /** The project's coverage paths, repository-relative; absent for the whole repository. */
+    val paths: List<String>? = null
 )
 
 data class CoverageFilePayload(

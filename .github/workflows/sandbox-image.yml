@@ -250,6 +250,24 @@ jobs:
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-ci
           build-contexts: imagebuild-template=${{ runner.temp }}/template-ci
           build-args: TEMPLATE_SOURCE=imagebuild-template
+      - name: Reuse published account image builder
+        id: existing-imagebuild
+        env:
+          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-imagebuild")
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+      - name: Publish account image builder
+        if: steps.existing-imagebuild.outputs.exists != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          target: imagebuild
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-imagebuild
       - name: Reuse published execution gateway
         id: existing-gateway
         env:

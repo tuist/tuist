@@ -37,13 +37,33 @@ defmodule Mix.Tasks.Tuist.Test.BuildTest do
             {:ok, %{"shards" => []}}
           end)
 
+          Mimic.stub(TuistEx.Auth, :network_publishing?, fn _options -> false end)
+          Mimic.stub(TuistEx.Analytics.GitHistory, :enabled?, fn true -> true end)
+
+          Mimic.stub(TuistEx.Analytics.GitHistory, :collect, fn _dir, _options, _env, true ->
+            %{history: %{head_sha: "head"}}
+          end)
+
+          Mimic.stub(TuistEx.Analytics.GitHistory, :sync, fn %{history: %{head_sha: "head"}}, _options ->
+            send(owner, :synced)
+            {[], "head"}
+          end)
+
           plan = fn outcome ->
-            Mimic.stub(TuistEx.Analytics.TestSelection, :decide, fn _index, _options -> outcome end)
+            Mimic.stub(TuistEx.Analytics.TestSelection, :decide, fn _index, options ->
+              send(owner, {:decided, options[:files_stored]})
+              outcome
+            end)
 
             ExUnit.CaptureIO.capture_io(fn ->
               Mix.Tasks.Tuist.Test.Build.run(["--cover", "--no-upload"])
             end)
 
+            # The commit is in the server's graph before selection uploads
+            # its files, and selection reuses the files the sync stored: the
+            # shards only report the commit long after.
+            assert_received :synced
+            assert_received {:decided, "head"}
             assert_received {:plan, modules, run_id}
             {modules, run_id}
           end

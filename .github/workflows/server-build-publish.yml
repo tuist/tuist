@@ -126,6 +126,7 @@ jobs:
             github_token=${{ secrets.GITHUB_TOKEN }}
           build-args: |
             TUIST_HOSTED=0
+            TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY=${{ vars.TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY }}
             TUIST_VERSION=${{ inputs.version }}
             MIX_ENV=prod
             APT_CACHE_BUST=${{ inputs.ref }}
@@ -167,6 +168,7 @@ jobs:
             github_token=${{ secrets.GITHUB_TOKEN }}
           build-args: |
             TUIST_HOSTED=0
+            TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY=${{ vars.TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY }}
             TUIST_VERSION=${{ inputs.version }}
             MIX_ENV=prod
             APT_CACHE_BUST=${{ inputs.ref }}

@@ -46,10 +46,12 @@ defmodule Tuist.GitHistory do
 
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
+  alias Tuist.GitHistory.ClickHouseFileChanges
   alias Tuist.GitHistory.Commit
   alias Tuist.GitHistory.CommitFile
   alias Tuist.GitHistory.CommitListing
   alias Tuist.GitHistory.CommitParent
+  alias Tuist.GitHistory.CommitUpload
   alias Tuist.GitHistory.FileChanges
   alias Tuist.GitHistory.Ref
   alias Tuist.GitHistory.Repository
@@ -277,7 +279,7 @@ defmodule Tuist.GitHistory do
 
         Repo.insert_all(
           Repository,
-          [%{account_id: account_id, key: key, inserted_at: now, updated_at: now}],
+          [%{account_id: account_id, key: key, file_changes_store: "postgres", inserted_at: now, updated_at: now}],
           on_conflict: :nothing,
           conflict_target: [:account_id, :key]
         )
@@ -875,24 +877,45 @@ defmodule Tuist.GitHistory do
   @doc """
   A place's chain as ranges of positions per ref, nearest first: its ref up
   to the position (`:at`) or just below it (`:below`), then each ref it
-  forks from up to the fork.
+  forks from up to the fork. Each segment also says when the ref's file
+  changes expire (`expires_at`, nil when none were written on it).
   """
   def chain({ref_id, position}, which) do
     hi = if which == :at, do: position, else: position - 1
-    chain(ref_id, hi, MapSet.new([ref_id]))
-  end
 
-  defp chain(ref_id, hi, seen) do
-    segment = %{ref_id: ref_id, hi: hi}
+    # The ref and its ancestors in one query; a ref met twice (a cycle, which
+    # no write makes) ends the chain, as does the depth bound.
+    %{rows: rows} =
+      Repo.query!(
+        """
+        WITH RECURSIVE up (id, parent_ref_id, fork_position, expires_at, depth) AS (
+          SELECT id, parent_ref_id, fork_position, file_changes_expires_at, 0 FROM git_refs WHERE id = $1
+          UNION ALL
+          SELECT r.id, r.parent_ref_id, r.fork_position, r.file_changes_expires_at, up.depth + 1
+          FROM up JOIN git_refs r ON r.id = up.parent_ref_id
+          WHERE up.depth < 1000
+        )
+        SELECT id, fork_position, expires_at FROM up ORDER BY depth
+        """,
+        [ref_id]
+      )
 
-    case Repo.get(Ref, ref_id) do
-      %Ref{parent_ref_id: parent_id, fork_position: fork} when not is_nil(parent_id) ->
-        if MapSet.member?(seen, parent_id),
-          do: [segment],
-          else: [segment | chain(parent_id, fork, MapSet.put(seen, parent_id))]
+    case rows do
+      [] ->
+        [%{ref_id: ref_id, hi: hi, expires_at: nil}]
 
-      _ ->
-        [segment]
+      [[_id, fork, expires_at] | parents] ->
+        {segments, _seen, _hi} =
+          Enum.reduce_while(parents, {[%{ref_id: ref_id, hi: hi, expires_at: expires_at}], MapSet.new([ref_id]), fork}, fn
+            [id, parent_fork, parent_expires], {acc, seen, child_fork} ->
+              if MapSet.member?(seen, id),
+                do: {:halt, {acc, seen, child_fork}},
+                else:
+                  {:cont,
+                   {[%{ref_id: id, hi: child_fork, expires_at: parent_expires} | acc], MapSet.put(seen, id), parent_fork}}
+          end)
+
+        Enum.reverse(segments)
     end
   end
 
@@ -1225,9 +1248,11 @@ defmodule Tuist.GitHistory do
   reaches a commit a ref owns, holding the commit and the unowned ones in
   between, as a branch advanced to it would. Returns whether it did: not
   when a ref owns the commit, or when the chain reaches no owned commit
-  within `:max_depth` (the default `window_commits`), since a ref that forks
-  from none keeps its rows for good. To be called holding the repository's
-  ref lock (`with_refs_lock/2`).
+  within `:max_depth` (the default `window_commits`), unless `root: true`,
+  when the detached ref forks from none and holds the chain from its first
+  commit within the window (Git file changes in PostgreSQL, whose detached
+  rows expire whatever they fork from). To be called holding the
+  repository's ref lock (`with_refs_lock/2`).
 
   The place is the file changes' alone: `position/2`,
   `first_parents_to_segment/3` and commit coverage see the commit as owned
@@ -1241,47 +1266,57 @@ defmodule Tuist.GitHistory do
     unowned? =
       Repo.exists?(from(c in Commit, where: c.repository_id == ^repository_id and c.sha == ^sha and is_nil(c.ref_id)))
 
-    if unowned? do
-      max_depth = Keyword.get(opts, :max_depth) || settings(nil).window_commits
-      name = @detached_prefix <> sha
+    unowned? && detach_unowned(repository_id, sha, opts)
+  end
 
-      # Left by a commit that was pruned and uploaded again.
-      stale = Repo.all(from(r in Ref, where: r.repository_id == ^repository_id and r.name == ^name, select: r.id))
-      released = drop_detached(stale)
-      {unowned, owned} = repository_id |> walk(sha, false, [], max_depth, false) |> Enum.split_while(&is_nil(&1.ref_id))
-      detached? = match?([_anchor | _], owned)
+  defp detach_unowned(repository_id, sha, opts) do
+    max_depth = Keyword.get(opts, :max_depth) || settings(nil).window_commits
+    name = @detached_prefix <> sha
 
-      if detached? do
-        [anchor | _] = owned
-        now = now()
+    # Left by a commit that was pruned and uploaded again.
+    stale = Repo.all(from(r in Ref, where: r.repository_id == ^repository_id and r.name == ^name, select: r.id))
+    released = drop_detached(stale)
+    {unowned, owned} = repository_id |> walk(sha, false, [], max_depth, false) |> Enum.split_while(&is_nil(&1.ref_id))
+    root? = owned == [] and unowned != [] and Keyword.get(opts, :root, false)
+    detached? = match?([_anchor | _], owned) or root?
 
-        {1, [ref]} =
-          Repo.insert_all(
-            Ref,
-            [
-              %{
-                repository_id: repository_id,
-                name: name,
-                parent_ref_id: anchor.ref_id,
-                fork_position: anchor.position,
-                head_sha: sha,
-                detached: true,
-                inserted_at: now,
-                updated_at: now
-              }
-            ],
-            returning: [:id]
-          )
+    if detached?, do: insert_detached(repository_id, name, sha, unowned, owned)
 
-        number(repository_id, ref.id, unowned, anchor.position + anchor.depth)
+    moved = if detached?, do: released ++ Enum.map(unowned, & &1.sha), else: released
+    FileChanges.enqueue_moved(repository_id, List.delete(moved, sha))
+    detached?
+  end
+
+  # The detached ref forks where the walk reached an owned commit, or from
+  # none (a root) below the unowned commits.
+  defp insert_detached(repository_id, name, sha, unowned, owned) do
+    anchor =
+      case owned do
+        [anchor | _] -> anchor
+        [] -> %{ref_id: nil, position: 0, depth: List.last(unowned).depth + 1}
       end
 
-      moved = if detached?, do: released ++ Enum.map(unowned, & &1.sha), else: released
-      FileChanges.enqueue_moved(repository_id, List.delete(moved, sha))
-      detached?
-    else
-      false
-    end
+    now = now()
+
+    {1, [ref]} =
+      Repo.insert_all(
+        Ref,
+        [
+          %{
+            repository_id: repository_id,
+            name: name,
+            parent_ref_id: anchor.ref_id,
+            fork_position: anchor.position,
+            head_sha: sha,
+            detached: true,
+            inserted_at: now,
+            updated_at: now
+          }
+        ],
+        returning: [:id]
+      )
+
+    number(repository_id, ref.id, unowned, anchor.position + anchor.depth)
   end
 
   # A commit's coverage keeps a copy of its place, so a branch's history
@@ -1572,6 +1607,23 @@ defmodule Tuist.GitHistory do
   def pending_files(_repository_id, []), do: []
 
   def pending_files(repository_id, shas) do
+    if FileChanges.postgres?(repository_id) do
+      staged =
+        Repo.all(
+          from(u in CommitUpload,
+            where: u.repository_id == ^repository_id and u.sha in ^shas,
+            distinct: true,
+            select: u.sha
+          )
+        )
+
+      staged -- FileChanges.current_among(repository_id, staged)
+    else
+      clickhouse_pending_files(repository_id, shas)
+    end
+  end
+
+  defp clickhouse_pending_files(repository_id, shas) do
     staged =
       Repo.all(
         from(l in CommitListing,
@@ -1584,7 +1636,8 @@ defmodule Tuist.GitHistory do
     staged -- FileChanges.current_among(repository_id, staged)
   end
 
-  defp stored_listing do
+  @doc false
+  def stored_listing do
     now = DateTime.utc_now()
     truncated_cutoff = DateTime.add(now, -(Environment.coverage_retention_days().files - 1), :day)
 
@@ -1608,6 +1661,14 @@ defmodule Tuist.GitHistory do
 
   @doc "Those of `shas` whose whole file listing is known (`listing_complete?/2`)."
   def complete_listings(repository_id, shas) do
+    # Once in PostgreSQL, a commit's files are read only from its file
+    # changes: its staged objects are only what they are written from.
+    if FileChanges.postgres?(repository_id),
+      do: FileChanges.current_among(repository_id, shas),
+      else: clickhouse_complete_listings(repository_id, shas)
+  end
+
+  defp clickhouse_complete_listings(repository_id, shas) do
     cutoff = listing_cutoff()
 
     listed =
@@ -1637,6 +1698,47 @@ defmodule Tuist.GitHistory do
   without staged files.
   """
   def record_listing(repository_id, sha, files, opts \\ []) do
+    cond do
+      not FileChanges.postgres?(repository_id) ->
+        record_clickhouse_listing(repository_id, sha, files, opts)
+
+      # A stored listing is not asked for again; an upload repeated anyway
+      # stages nothing more, once its parts add up to its file count.
+      listing_staged?(repository_id, sha) ->
+        :ok
+
+      true ->
+        files =
+          Enum.map(
+            files,
+            &%{path: Map.fetch!(&1, :path), git_blob_id: Map.get(&1, :git_blob_id) || "", mode: Map.get(&1, :mode) || 0}
+          )
+
+        FileChanges.stage_listing_part(repository_id, sha, files)
+
+        if Keyword.get(opts, :complete, true) do
+          files_count = Keyword.get_lazy(opts, :files_count, fn -> FileChanges.staged_count(repository_id, sha) end)
+          mark_listed(repository_id, sha, files_count, opts)
+        end
+    end
+
+    :ok
+  end
+
+  defp listing_staged?(repository_id, sha) do
+    files_count =
+      Repo.one(
+        from(l in CommitListing,
+          where: l.repository_id == ^repository_id and l.sha == ^sha,
+          where: ^stored_listing(),
+          select: l.files_count
+        )
+      )
+
+    not is_nil(files_count) and FileChanges.staged_count(repository_id, sha) >= files_count
+  end
+
+  defp record_clickhouse_listing(repository_id, sha, files, opts) do
     now = NaiveDateTime.utc_now()
 
     files
@@ -1655,40 +1757,41 @@ defmodule Tuist.GitHistory do
 
     if Keyword.get(opts, :complete, true) do
       files_count = Keyword.get_lazy(opts, :files_count, fn -> listing_size(repository_id, sha) end)
-
-      Repo.insert_all(
-        CommitListing,
-        [
-          %{
-            repository_id: repository_id,
-            sha: sha,
-            files_count: files_count,
-            truncated: Keyword.get(opts, :truncated, false),
-            inserted_at: DateTime.truncate(DateTime.utc_now(), :second)
-          }
-        ],
-        on_conflict:
-          from(l in CommitListing,
-            where: ^dynamic(not (^stored_listing())),
-            update: [
-              set: [
-                files_count: fragment("EXCLUDED.files_count"),
-                truncated: fragment("EXCLUDED.truncated"),
-                staged: true,
-                base_sha: nil,
-                diff_count: nil,
-                diff_staged_at: nil,
-                inserted_at: fragment("EXCLUDED.inserted_at")
-              ]
-            ]
-          ),
-        conflict_target: [:repository_id, :sha]
-      )
-
-      if not Keyword.get(opts, :truncated, false), do: FileChanges.enqueue(repository_id, sha)
+      mark_listed(repository_id, sha, files_count, opts)
     end
+  end
 
-    :ok
+  defp mark_listed(repository_id, sha, files_count, opts) do
+    Repo.insert_all(
+      CommitListing,
+      [
+        %{
+          repository_id: repository_id,
+          sha: sha,
+          files_count: files_count,
+          truncated: Keyword.get(opts, :truncated, false),
+          inserted_at: DateTime.truncate(DateTime.utc_now(), :second)
+        }
+      ],
+      on_conflict:
+        from(l in CommitListing,
+          where: ^dynamic(not (^stored_listing())),
+          update: [
+            set: [
+              files_count: fragment("EXCLUDED.files_count"),
+              truncated: fragment("EXCLUDED.truncated"),
+              staged: true,
+              base_sha: nil,
+              diff_count: nil,
+              diff_staged_at: nil,
+              inserted_at: fragment("EXCLUDED.inserted_at")
+            ]
+          ]
+        ),
+      conflict_target: [:repository_id, :sha]
+    )
+
+    if not Keyword.get(opts, :truncated, false), do: FileChanges.enqueue(repository_id, sha)
   end
 
   @doc """
@@ -1708,9 +1811,20 @@ defmodule Tuist.GitHistory do
   out) is left as it is: `:written`, or, when an earlier diff's write is
   still queued (`pending_files/2`), that write is tried again.
   """
-  def record_upload(repository_id, sha, entries, base_sha \\ nil)
+  def record_upload(repository_id, sha, entries, base_sha \\ nil, storage_key \\ nil) do
+    cond do
+      missing_listings(repository_id, [sha]) == [] ->
+        known(repository_id, sha)
 
-  def record_upload(repository_id, sha, entries, nil) do
+      FileChanges.postgres?(repository_id) ->
+        FileChanges.record_upload(repository_id, sha, entries, base_sha, storage_key)
+
+      true ->
+        record_clickhouse_upload(repository_id, sha, entries, base_sha)
+    end
+  end
+
+  defp record_clickhouse_upload(repository_id, sha, entries, nil) do
     if missing_listings(repository_id, [sha]) == [] do
       known(repository_id, sha)
     else
@@ -1730,11 +1844,11 @@ defmodule Tuist.GitHistory do
     end
   end
 
-  def record_upload(repository_id, sha, entries, base_sha) do
+  defp record_clickhouse_upload(repository_id, sha, entries, base_sha) do
     if missing_listings(repository_id, [sha]) == [] do
       known(repository_id, sha)
     else
-      staging = FileChanges.stage_diff(repository_id, sha, base_sha, entries)
+      staging = ClickHouseFileChanges.stage_diff(repository_id, sha, base_sha, entries)
 
       Repo.insert_all(
         CommitListing,

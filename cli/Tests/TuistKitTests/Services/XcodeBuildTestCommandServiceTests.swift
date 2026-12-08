@@ -23,9 +23,10 @@ import XcodeGraph
 import protocol XcodeGraphMapper.XcodeGraphMapping
 import XCResultParser
 
+import TestCoverageAttribution
 @testable import TuistKit
 
-@Suite
+@Suite(.coverageAttribution)
 struct XcodeBuildTestCommandServiceTests {
     private let fileSystem = FileSystem()
     private let xcodeBuildController = MockXcodeBuildControlling()

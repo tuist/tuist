@@ -2,11 +2,13 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistCore
 import XcodeGraph
 @testable import TuistCache
 
+@Suite(.coverageAttribution)
 struct SwiftPackageHeadersExporterTests {
     enum ModuleKind: CaseIterable {
         case custom, umbrellaHeader, directory, multipleModules, aliasedModule, symlinkedHeaders, symlinkedHeadersWithoutOriginal
@@ -297,6 +299,7 @@ struct SwiftPackageHeadersExporterTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct SwiftPackageNestedHeadersExportTests {
     /// The Adjust SDK keeps its public headers in `include/AdjustSdk/` and its umbrella header imports them as
     /// `<AdjustSdk/Adjust.h>`. A consumer that finds the cached framework without Tuist's search paths, such as one
@@ -385,6 +388,7 @@ struct SwiftPackageNestedHeadersExportTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct SwiftPackageCachedHeadersMapperTests {
     @Test(.inTemporaryDirectory) func ordinaryBinaryDependenciesDoNotChangeTargets() async throws {
         let root = try #require(FileSystem.temporaryTestDirectory)
@@ -604,6 +608,7 @@ struct SwiftPackageCachedHeadersMapperTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct SwiftPackageProcessedHeadersTests {
     @Test(.inTemporaryDirectory, arguments: [false, true])
     func multipleLibrariesShareProductsWithoutCollisionsOrRedefinitions(directoryModule: Bool) async throws {

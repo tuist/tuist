@@ -15,8 +15,10 @@ import TuistSupport
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct HashSelectiveTestingCommandServiceTests {
     @Test func run_outputsTheHashes_fromMapperEnvironment() async throws {
         try await withMockedDependencies {

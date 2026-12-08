@@ -78,7 +78,7 @@ kube_secret_metadata_resource_version{namespace="default",secret="ignored"} 1
                         writer = writer.replace(block(writer, prefix), "")
                 native = os.environ.get("ALLOY_BINARY")
                 host = "127.0.0.1" if native else "host.docker.internal"
-                writer = re.sub(r'url = "[^"]+"', f'url = "http://{host}:{port}/api/v1/write"', writer)
+                writer = re.sub(r'url = .+', f'url = "http://{host}:{port}/api/v1/write"', writer)
                 relabel = block(config, 'prometheus.relabel "kube_state_metrics"')
                 relabel = relabel.replace("argument.metrics_destinations.value",
                                           f"[prometheus.remote_write.{destination}.receiver]")

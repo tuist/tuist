@@ -296,6 +296,7 @@
                     LabeledContent("Account", value: account.handle ?? account.email ?? "")
                     LabeledContent("Email", value: account.email ?? "")
                     LabeledContent("Server", value: account.server)
+                    ActivityDetailsSetting(profileID: account.id).id(account.id)
                     LabeledContent("Status") {
                         Text(account.rejected ? "Sign In Again" : "Signed In")
                             .foregroundStyle(account.rejected ? .orange : .secondary)

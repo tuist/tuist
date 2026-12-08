@@ -32,6 +32,8 @@ struct AppNavigation: Decodable, Equatable {
     var compose: String?
     /// The open thread's snooze choices show over it (`/threads/{id}/snooze`), decided by the Rust core.
     var snooze = false
+    /// Profile offers to connect GitHub (`/profile/github`), decided by the Rust core.
+    var connect_github = false
     var path: String = "/home"
     var revision: UInt64 = 0
 }
@@ -495,13 +497,15 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         }
     }
 
-    func signIn(server: String, provider: String) async {
+    /// Signs in in the browser. With `profileID`, connects `provider` to that saved
+    /// profile's account instead, and the core refuses any other account.
+    func signIn(server: String, provider: String, profileID: String? = nil) async {
         guard !signingIn else { return }
         signingIn = true
         let attempt = UUID()
         browserAttempt = attempt
         do {
-            let data = try await call("begin_sign_in", ["server": server, "provider": provider])
+            let data = try await call("begin_sign_in", ["server": server, "provider": provider], profileID: profileID)
             guard browserAttempt == attempt, let text = data["url"] as? String, let url = URL(string: text) else {
                 throw AppClientError(message: String(localized: "Sign-in could not be started."))
             }

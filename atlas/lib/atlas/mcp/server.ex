@@ -9,6 +9,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.Audit
   alias Atlas.Automations.Interfaces
   alias Atlas.CodingRepositories
+  alias Atlas.Integrations.CloudflareTokens
   alias Atlas.MCP.Automation
   alias Atlas.MCP.Prompts.GenerateEnterpriseContract, as: GenerateEnterpriseContractPrompt
   alias Atlas.MCP.Proxy
@@ -192,11 +193,14 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetTuistAccount
   alias Atlas.MCP.Tools.GetTuistAccountPlan
   alias Atlas.MCP.Tools.GetTuistAcquisitionFunnel
+  alias Atlas.MCP.Tools.GetTuistActivationTimeline
   alias Atlas.MCP.Tools.GetTuistFeatureFlag
   alias Atlas.MCP.Tools.GetTuistKuraRollout
   alias Atlas.MCP.Tools.GetTuistRunnerBilling
   alias Atlas.MCP.Tools.GetTuistRunnerConcurrencyLimits
+  alias Atlas.MCP.Tools.GetWebJourneys
   alias Atlas.MCP.Tools.GetWebTraffic
+  alias Atlas.MCP.Tools.GrantCloudflareTokenZoneDNSEdit
   alias Atlas.MCP.Tools.IgnoreErrorIssue
   alias Atlas.MCP.Tools.ImportFinancingSchedule
   alias Atlas.MCP.Tools.ImportPublicHolidays
@@ -222,6 +226,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.ListAuditActivities
   alias Atlas.MCP.Tools.ListBlogPostIdeas
   alias Atlas.MCP.Tools.ListBriefs
+  alias Atlas.MCP.Tools.ListCloudflareAccountTokens
   alias Atlas.MCP.Tools.ListCodingRepositories
   alias Atlas.MCP.Tools.ListContractTemplates
   alias Atlas.MCP.Tools.ListCrossDomainClaims
@@ -640,7 +645,9 @@ defmodule Atlas.MCP.Server do
     GetTuistKuraRollout,
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
-    GetWebTraffic
+    GetTuistActivationTimeline,
+    GetWebTraffic,
+    GetWebJourneys
   ]
   # Tuist account tools (runner limits, plans) share the flag tools' scopes and Slack/interface rules.
   @feature_flag_read_tools [
@@ -689,6 +696,8 @@ defmodule Atlas.MCP.Server do
     DownloadMySlackFile,
     PostMySlackMessage,
     SetOVHServerDisplayName,
+    ListCloudflareAccountTokens,
+    GrantCloudflareTokenZoneDNSEdit,
     ListOVHSupportTickets,
     GetOVHSupportTicket,
     CreateOVHSupportTicket,
@@ -962,7 +971,9 @@ defmodule Atlas.MCP.Server do
     GetTuistKuraRollout,
     ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
+    GetTuistActivationTimeline,
     GetWebTraffic,
+    GetWebJourneys,
     ListAssets,
     GetAsset,
     ListAssetFinancings,
@@ -1205,6 +1216,12 @@ defmodule Atlas.MCP.Server do
        when module in [ListCodingRepositories, UpdateCodingRepositorySettings],
        do: CodingRepositories.allowed_context?(conn)
 
+  # Only the people the cloudflare-tokens connection is reserved for, over
+  # their own MCP connection, see the token tools.
+  defp personal_connection_tool_allowed?(conn, module)
+       when module in [ListCloudflareAccountTokens, GrantCloudflareTokenZoneDNSEdit],
+       do: CloudflareTokens.allowed_context?(conn)
+
   defp personal_connection_tool_allowed?(conn, ManageLabelSession), do: ManageLabelSession.allowed_context?(conn)
 
   defp personal_connection_tool_allowed?(conn, module) when module in [GetMyBusinessProfile, UpdateMyBusinessProfile],
@@ -1246,7 +1263,9 @@ defmodule Atlas.MCP.Server do
               GetOVHSupportTicket,
               CreateOVHSupportTicket,
               ReplyOVHSupportTicket,
-              CloseOVHSupportTicket
+              CloseOVHSupportTicket,
+              ListCloudflareAccountTokens,
+              GrantCloudflareTokenZoneDNSEdit
             ], do: "observability"
 
   defp tool_group(RequestClusterElevation), do: "observability"

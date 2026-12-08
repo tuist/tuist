@@ -11,12 +11,15 @@ use url::Url;
 use crate::accounts::{AccountAction, AccountsPanel};
 use crate::keyboard::KeyboardControl;
 use crate::login::{LogIn, LoginEvent};
+use crate::workspace::settings::{Pane, SettingsWindow};
 use crate::workspace::{
-    ShowDms, ShowHome, ShowLounges, ShowOps, ShowProfile, ShowThreads, Workspace, WorkspaceEvent,
+    ShowDms, ShowHome, ShowLounges, ShowProfile, ShowThreads, Workspace, WorkspaceEvent,
 };
 
+mod command_palette;
 mod titlebar;
-pub use titlebar::{ToggleAccountMenu, init};
+pub use command_palette::ToggleCommandPalette;
+pub use titlebar::{ShowSettings, ToggleAccountMenu, init};
 // These tests locate controls with GPUI debug selectors, which GPUI records only
 // with debug assertions, so the optimized release graph cannot run them.
 #[cfg(all(test, debug_assertions))]
@@ -47,9 +50,11 @@ pub struct Root {
     status: Option<Status>,
     editing_accounts: bool,
     busy: bool,
+    show_account_progress: bool,
     error: Option<SharedString>,
     task: Option<Task<()>>,
     menu: Option<Vec<SavedAccount>>,
+    saved_accounts: Vec<SavedAccount>,
     menu_selected: usize,
     focus: FocusHandle,
     avatar_focus: FocusHandle,
@@ -57,8 +62,15 @@ pub struct Root {
     menu_focus: FocusHandle,
     menu_previous_focus: Option<FocusHandle>,
     menu_scroll: ScrollHandle,
+    palette: Option<Entity<command_palette::CommandPalette>>,
+    palette_previous_focus: Option<FocusHandle>,
+    palette_events: Option<Subscription>,
     settings_scroll: ScrollHandle,
     settings_open: bool,
+    settings_window: Option<gpui::WindowHandle<SettingsWindow>>,
+    github_window: Option<gpui::WindowHandle<LogIn>>,
+    github_events: Option<Subscription>,
+    _settings_release: Option<Subscription>,
     _screen_events: Subscription,
     _activation: Subscription,
     _theme: Subscription,
@@ -80,12 +92,25 @@ impl Root {
             if window.is_window_active() && !this.editing_accounts {
                 this.perform(Operation::Sync, window, cx);
             }
+            if let Ok(workspace) = this.screen.clone().downcast::<Workspace>() {
+                workspace.update(cx, |_, cx| cx.notify());
+            }
         });
         let navigation = cx.new(|_| Navigation::default());
         let (screen, status, events) =
             Self::screen_for(&session, &accounts, &navigation, status, window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let saved_accounts = match &status {
+            Some(Status::SignedIn(account)) => vec![SavedAccount {
+                server: session.server().to_string(),
+                id: account.id.clone(),
+                handle: account.handle.clone(),
+                email: account.email.clone(),
+                rejected: false,
+            }],
+            _ => Vec::new(),
+        };
         Self {
             session,
             accounts,
@@ -94,9 +119,11 @@ impl Root {
             status,
             editing_accounts: false,
             busy: false,
+            show_account_progress: false,
             error: None,
             task: None,
             menu: None,
+            saved_accounts,
             menu_selected: 0,
             focus,
             avatar_focus: cx.focus_handle().tab_stop(true),
@@ -104,8 +131,15 @@ impl Root {
             menu_focus: cx.focus_handle(),
             menu_previous_focus: None,
             menu_scroll: ScrollHandle::new(),
+            palette: None,
+            palette_previous_focus: None,
+            palette_events: None,
             settings_scroll: ScrollHandle::new(),
             settings_open: false,
+            settings_window: None,
+            github_window: None,
+            github_events: None,
+            _settings_release: None,
             _screen_events: events,
             _activation: activation,
             _theme: cx.observe_global::<crate::theme::ThemeState>(|_, cx| cx.notify()),
@@ -123,6 +157,9 @@ impl Root {
         if self.menu.is_some() {
             self.close_menu(window, cx);
         }
+        if self.palette.is_some() {
+            self.close_command_palette(window, cx);
+        }
         self.settings_open = false;
         if let Ok(workspace) = self.screen.clone().downcast::<Workspace>() {
             workspace.update(cx, |workspace, cx| workspace.show(destination, window, cx));
@@ -130,8 +167,30 @@ impl Root {
         cx.notify();
     }
 
-    pub fn receive_urls(&mut self, urls: Vec<String>, cx: &mut Context<Self>) {
+    pub fn receive_urls(&mut self, urls: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         for url in urls {
+            if matches!(
+                Route::parse(&url, self.session.server()),
+                Ok(Route::Profile | Route::Luft(tuist_app_core::navigation::Destination::Profile))
+            ) && matches!(self.status, Some(Status::SignedIn(_)))
+                && !self.editing_accounts
+            {
+                self.open_settings(Pane::Account, window, cx);
+                continue;
+            }
+            // An agent's link for a missing GitHub identity opens the Connect GitHub
+            // window, where the person starts the browser sign-in themselves.
+            if matches!(
+                Route::parse(&url, self.session.server()),
+                Ok(Route::Luft(
+                    tuist_app_core::navigation::Destination::ConnectGitHub
+                ))
+            ) && matches!(self.status, Some(Status::SignedIn(_)))
+                && !self.editing_accounts
+            {
+                self.connect_github(window, cx);
+                continue;
+            }
             if url.starts_with("luft://mcp-callback") {
                 if let Ok(workspace) = self.screen.clone().downcast::<Workspace>() {
                     workspace.update(cx, |workspace, cx| workspace.complete_mcp_server(url, cx));
@@ -163,12 +222,25 @@ impl Root {
         if self.busy {
             return;
         }
-        self.busy = true;
+        if matches!(
+            operation,
+            Operation::Accounts | Operation::Switch(_) | Operation::Connect(_) | Operation::SignOut
+        ) {
+            if let Some(handle) = self.github_window.take() {
+                let _ = handle.update(cx, |_, window, _| window.remove_window());
+            }
+            self.close_settings(cx);
+        }
+        let blocking = !matches!(operation, Operation::Menu);
+        self.busy = blocking;
+        self.show_account_progress = blocking && !matches!(operation, Operation::Sync);
         self.error = None;
         let previous_focus = window.focused(cx);
         let previous_screen = self.screen.entity_id();
         // Covered inputs must not keep receiving typing or button activation.
-        window.focus(&self.focus, cx);
+        if blocking {
+            window.focus(&self.focus, cx);
+        }
         let session = self.session.clone();
         let accounts = self.accounts.clone();
         let work = cx.background_executor().spawn(async move {
@@ -202,8 +274,10 @@ impl Root {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
+                this.show_account_progress = false;
                 match result {
                     Ok(Outcome::Accounts(accounts, session, status, menu)) => {
+                        this.saved_accounts = accounts.clone();
                         if this.status.as_ref() != Some(&status) {
                             this.reset_navigation(cx);
                             this.home(session.clone(), Ok(status.clone()), false, window, cx);
@@ -211,10 +285,9 @@ impl Root {
                         this.session = session;
                         this.status = Some(status);
                         if menu {
-                            this.menu = Some(accounts);
-                            this.menu_selected = 0;
-                            this.menu_scroll = ScrollHandle::new();
-                            window.focus(&this.menu_focus, cx);
+                            // Keep an open menu's geometry and selection stable.
+                            // Refreshed metadata is used the next time it opens;
+                            // completion never reopens a dismissed menu.
                             cx.notify();
                             return;
                         }
@@ -282,6 +355,10 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.close_settings(cx);
+        if self.palette.is_some() {
+            self.close_command_palette(window, cx);
+        }
         if reset {
             self.reset_navigation(cx);
         }
@@ -302,6 +379,13 @@ impl Root {
         self.settings_open = false;
         if matches!(self.status, Some(Status::SignedIn(_))) {
             window.focus(&self.avatar_focus, cx);
+            if self.navigation.read(cx).tab == Tab::Profile {
+                self.navigation.update(cx, |navigation, cx| {
+                    navigation.select(Tab::Home);
+                    cx.notify();
+                });
+                self.open_settings(Pane::Account, window, cx);
+            }
         }
         cx.notify();
     }
@@ -344,15 +428,12 @@ impl Root {
                         cx,
                     )
                 });
-                let events = cx.subscribe_in(&view, window, |this, _, event, window, cx| {
-                    this.perform(
-                        match event {
-                            WorkspaceEvent::SignOut => Operation::SignOut,
-                        },
-                        window,
-                        cx,
-                    );
-                });
+                let events =
+                    cx.subscribe_in(&view, window, |this, _, event, window, cx| match event {
+                        WorkspaceEvent::SignOut => this.perform(Operation::SignOut, window, cx),
+                        WorkspaceEvent::Accounts => this.perform(Operation::Accounts, window, cx),
+                        WorkspaceEvent::Settings(pane) => this.open_settings(*pane, window, cx),
+                    });
                 (view.into(), Some(Status::SignedIn(account)), events)
             }
             status => {
@@ -396,7 +477,7 @@ impl Root {
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = crate::theme::Theme::for_appearance(window.appearance(), cx);
-        let obscured = self.busy || self.menu.is_some();
+        let obscured = self.busy || self.menu.is_some() || self.palette.is_some();
         div()
             .id("application")
             .role(gpui::Role::Pane)
@@ -409,8 +490,15 @@ impl Render for Root {
             .bg(theme.background)
             .text_color(theme.text)
             .text_sm()
+            .line_height(gpui::relative(1.4))
+            .on_action(cx.listener(|this, _: &ToggleCommandPalette, window, cx| {
+                this.toggle_command_palette(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ToggleAccountMenu, window, cx| {
                 this.toggle_account_menu(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowSettings, window, cx| {
+                this.open_settings(Pane::App, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowThreads, window, cx| {
                 this.show(Tab::Threads, window, cx);
@@ -423,9 +511,6 @@ impl Render for Root {
             }))
             .on_action(cx.listener(|this, _: &ShowDms, window, cx| {
                 this.show(Tab::Dms, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &ShowOps, window, cx| {
-                this.show(Tab::Ops, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowProfile, window, cx| {
                 this.show(Tab::Profile, window, cx);
@@ -491,31 +576,38 @@ impl Render for Root {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px_4()
-                    .py_1()
+                    .h(gpui::px(24.))
+                    .px_3()
+                    .border_t_1()
+                    .border_color(theme.border)
                     .bg(theme.sidebar)
                     .text_xs()
                     .text_color(theme.text_muted)
-                    .child(gpui::text!(concat!("Tuist ", env!("CARGO_PKG_VERSION"))))
-                    .child(
-                        div()
-                            .id("check-for-updates")
-                            .cursor_pointer()
-                            .text_color(theme.accent)
-                            .keyboard_control(
-                                crate::updates::button_label(cx),
-                                theme,
-                                None,
-                                window,
-                                cx,
+                    .child(gpui::text!(concat!("Luft ", env!("CARGO_PKG_VERSION"))))
+                    .when(
+                        !matches!(self.status, Some(Status::SignedIn(_))),
+                        |status| {
+                            status.child(
+                                div()
+                                    .id("check-for-updates")
+                                    .cursor_pointer()
+                                    .text_color(theme.accent)
+                                    .keyboard_control(
+                                        crate::updates::button_label(cx),
+                                        theme,
+                                        None,
+                                        window,
+                                        cx,
+                                    )
+                                    .child(crate::updates::button_label(cx))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.dispatch_action(&crate::updates::CheckForUpdates);
+                                    })),
                             )
-                            .child(crate::updates::button_label(cx))
-                            .on_click(cx.listener(|_, _, _, cx| {
-                                cx.dispatch_action(&crate::updates::CheckForUpdates);
-                            })),
+                        },
                     ),
             )
-            .when(self.busy, |column| {
+            .when(self.show_account_progress, |column| {
                 column.child(
                     crate::accessibility::announcement(
                         "account-operation",
@@ -575,6 +667,9 @@ impl Render for Root {
             })
             .when(self.menu.is_some(), |column| {
                 column.child(self.account_menu(theme, window, cx))
+            })
+            .when_some(self.palette.clone(), |column, palette| {
+                column.child(palette)
             })
     }
 }
