@@ -882,25 +882,56 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   The blobs of `paths` in the checkout an impact run decided (`commit_sha`,
   `baseline_sha`, `baseline_run_ids`): its baseline runs' blobs with its
   stored diff applied (`Runs.diff_sha/1`, a dirty checkout's own), as the
-  decision compared them. A path neither holds,
-  or one the diff deletes, is left out.
+  decision compared them. A run that took its diff from Git file state
+  (`server_diff`) stored none, so its diff is taken again
+  (`Runs.server_diff/1`); when Git no longer knows either commit's files,
+  nothing is returned rather than the baseline's blobs for paths the commit
+  changed. A path neither holds, or one the diff deletes, is left out.
   """
   def checkout_blobs(_project_id, _run, []), do: %{}
 
+  def checkout_blobs(project_id, %{baseline_run_ids: [_ | _], server_diff: true} = run, paths) do
+    case Runs.server_diff(run) do
+      %{changed_files: files} ->
+        {paths_sql, paths_params} = Storage.strings_param("diff_paths", Enum.map(files, & &1.path))
+        {statuses_sql, statuses_params} = Storage.strings_param("diff_statuses", Enum.map(files, & &1.status))
+        {blobs_sql, blobs_params} = Storage.strings_param("diff_blobs", Enum.map(files, &(&1.blob || "")))
+
+        diff = """
+        SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
+        FROM (SELECT arrayJoin(arrayZip(#{paths_sql}, #{statuses_sql}, #{blobs_sql})) AS f)
+        """
+
+        params = paths_params |> Map.merge(statuses_params) |> Map.merge(blobs_params)
+        checkout_blobs(project_id, run, paths, {diff, params})
+
+      nil ->
+        %{}
+    end
+  end
+
   def checkout_blobs(project_id, %{baseline_run_ids: [_ | _]} = run, paths) do
+    diff = """
+    SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
+    FROM (
+      SELECT changed_files FROM test_impact_diffs
+      WHERE project_id = {project_id:Int64} AND commit_sha = {commit_sha:String} AND baseline_sha = {baseline_sha:String}
+      LIMIT 1
+    )
+    ARRAY JOIN changed_files AS f
+    """
+
+    checkout_blobs(project_id, run, paths, {diff, %{commit_sha: Runs.diff_sha(run), baseline_sha: run.baseline_sha}})
+  end
+
+  def checkout_blobs(_project_id, _run, _paths), do: %{}
+
+  defp checkout_blobs(project_id, run, paths, {diff_sql, diff_params}) do
     {paths_sql, paths_params} = Storage.array_param("paths", "Array(String)", paths)
 
     """
     WITH #{blobs_sql("base", "base_run_ids")},
-    diff AS (
-      SELECT tupleElement(f, 1) AS path, tupleElement(f, 2) AS status, tupleElement(f, 3) AS blob
-      FROM (
-        SELECT changed_files FROM test_impact_diffs
-        WHERE project_id = {project_id:Int64} AND commit_sha = {commit_sha:String} AND baseline_sha = {baseline_sha:String}
-        LIMIT 1
-      )
-      ARRAY JOIN changed_files AS f
-    )
+    diff AS (#{diff_sql})
     SELECT p, head FROM (
       SELECT x.p AS p, if(d.path != '', if(d.status = 'D', '', d.blob), b.blob) AS head
       FROM (SELECT arrayJoin(#{paths_sql}) AS p) AS x
@@ -911,19 +942,14 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     WHERE head != ''
     """
     |> Storage.query!(
-      Map.merge(paths_params, %{
-        project_id: project_id,
-        commit_sha: Runs.diff_sha(run),
-        baseline_sha: run.baseline_sha,
-        base_run_ids: run.baseline_run_ids
-      }),
+      paths_params
+      |> Map.merge(diff_params)
+      |> Map.merge(%{project_id: project_id, base_run_ids: run.baseline_run_ids}),
       settings: @settings
     )
     |> Map.fetch!(:rows)
     |> Map.new(fn [path, blob] -> {path, blob} end)
   end
-
-  def checkout_blobs(_project_id, _run, _paths), do: %{}
 
   # The commits whose tracked files are the baseline's. The request's own
   # check already found the checkout's tracked files equal to the baseline's.
