@@ -1079,6 +1079,9 @@ runnersController:
 runnersFleetLinux:
   enabled: true
   name: runners-linux
+  # Per-shape `-images` pools, so runner profiles can run account images.
+  accountImagePools:
+    enabled: true
   # Exclusive-CPU pools get /dev/kvm from the kvm-nri-plugin DaemonSet. It
   # injects the device only into Pods the controller annotates, which it does
   # only for exclusive-CPU pools; odd shapes keep the device plugin.
