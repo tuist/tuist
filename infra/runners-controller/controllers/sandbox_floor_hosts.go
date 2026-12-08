@@ -31,13 +31,17 @@ const sandboxAvoidForAnnotation = "tuist.dev/sandbox-avoid-for"
 // it beside its Pods that are neither runners nor sandbox daemons, it is
 // healthy, it is not reserved for another pool, and no runner of this size or
 // larger holds it. Preference: reserved for the pool, then already avoided
-// for it (so the choice does not wander between ticks), then the least
-// sandbox CPU, since that host empties soonest; ties break on name.
+// for it (so the choice does not wander between ticks), then not avoided for
+// another pool (so two floors do not trade a host that is half emptied),
+// then the least sandbox CPU, since that host empties soonest; ties break on
+// name.
 //
 // Queued jobs come before the floor: `queued` is each pool's waiting jobs,
 // and while the ones no idle runner of their pool takes need more CPU than
-// the unchosen hosts have free, hosts are given back, the last chosen first.
-func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandboxDaemon, pools map[string]*tuistv1.RunnerPool, queued map[string]int32) map[string]string {
+// the unchosen hosts have free, hosts yield, the last chosen first. A
+// yielded host keeps its mark, so the next tick picks it again, but carries
+// no floor taint; `yielded` names them.
+func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandboxDaemon, pools map[string]*tuistv1.RunnerPool, queued map[string]int32) (avoided map[string]string, yielded map[string]bool) {
 	protected := sandboxProtectedRunners(pods, pools)
 	sandboxCPU := map[string]int64{}
 	for _, d := range daemons {
@@ -79,7 +83,8 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 	}
 	sort.Strings(names)
 
-	avoided := map[string]string{}
+	avoided = map[string]string{}
+	yielded = map[string]bool{}
 	var chosen []string
 	for _, name := range names {
 		pool := pools[name]
@@ -113,6 +118,9 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 			if ax, ay := x.Annotations[sandboxAvoidForAnnotation] == name, y.Annotations[sandboxAvoidForAnnotation] == name; ax != ay {
 				return ax
 			}
+			if ox, oy := x.Annotations[sandboxAvoidForAnnotation] != "", y.Annotations[sandboxAvoidForAnnotation] != ""; ox != oy {
+				return oy
+			}
 			if sandboxCPU[x.Name] != sandboxCPU[y.Name] {
 				return sandboxCPU[x.Name] < sandboxCPU[y.Name]
 			}
@@ -124,7 +132,7 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 		}
 	}
 	if len(chosen) == 0 {
-		return avoided
+		return avoided, yielded
 	}
 
 	// What queued jobs can use: a host's CPU less every Pod on it except
@@ -166,10 +174,10 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 		}
 	}
 	for i := len(chosen) - 1; i >= 0 && demand > room; i-- {
-		delete(avoided, chosen[i])
+		yielded[chosen[i]] = true
 		room += max(free[chosen[i]], 0)
 	}
-	return avoided
+	return avoided, yielded
 }
 
 func reservedFor(node *corev1.Node, pool string) bool {
@@ -181,20 +189,20 @@ func reservedFor(node *corev1.Node, pool string) bool {
 	return false
 }
 
-// markSandboxFloorHosts writes sandboxAvoidForAnnotation and the
-// podtemplate.FloorTaintKey taint to match `avoided`, so remote execution's
+// markSandboxFloorHosts writes sandboxAvoidForAnnotation to match `avoided`
+// and the podtemplate.FloorTaintKey taint to match it less `yielded`, so remote execution's
 // warm slots go to those hosts last, other pools' runners stop landing
 // there (the pool's reconciler retires their idle ones,
 // retireIdlePodsOnFloorHosts), and an operator can see which hosts are kept
 // whole for a floor. Since 2026-12-08 every Linux shape pins its cores, and
 // small runners packing onto the avoided hosts left 16 vCPU floors unseated.
-func (r *AutoscalerReconciler) markSandboxFloorHosts(ctx context.Context, nodes []corev1.Node, avoided map[string]string) error {
+func (r *AutoscalerReconciler) markSandboxFloorHosts(ctx context.Context, nodes []corev1.Node, avoided map[string]string, yielded map[string]bool) error {
 	var errs []error
 	for i := range nodes {
 		node := &nodes[i]
 		taint := floorTaintValue(node)
 		want := ""
-		if avoided[node.Name] != "" {
+		if avoided[node.Name] != "" && !yielded[node.Name] {
 			want = podtemplate.ReservationValue(avoided[node.Name])
 		}
 		if node.Annotations[sandboxAvoidForAnnotation] == avoided[node.Name] && taint == want {
@@ -223,7 +231,7 @@ func (r *AutoscalerReconciler) markSandboxFloorHosts(ctx context.Context, nodes 
 			errs = append(errs, fmt.Errorf("sandbox floor host mark on %s: %w", node.Name, err))
 			continue
 		}
-		log.FromContext(ctx).Info("sandbox floor host", "node", node.Name, "avoidFor", avoided[node.Name])
+		log.FromContext(ctx).Info("sandbox floor host", "node", node.Name, "avoidFor", avoided[node.Name], "tainted", want != "")
 	}
 	return errors.Join(errs...)
 }

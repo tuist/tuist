@@ -255,9 +255,11 @@ cancellable and leaves the reserve intact. See
     there (`retireIdlePodsOnFloorHosts`), so small shapes stop packing onto
     it while its jobs finish. Queued jobs come first: while the jobs no idle
     runner of their pool takes need more CPU than the other hosts have free
-    (idle unprotected runners count as free), hosts are given back, the last
-    chosen first. The host's DaemonSets tolerate the taint. Annotation and
-    taint come off once the floor is seated. A node annotated
+    (idle unprotected runners count as free), hosts lose the taint, the last
+    chosen first, but keep the mark, so the floor returns to the same host. A
+    host marked for another floor is picked last, so the 16 vCPU floors do
+    not trade half-emptied hosts. The host's DaemonSets tolerate the taint.
+    Annotation and taint come off once the floor is seated. A node annotated
     `tuist.dev/sandbox-maintenance=true` has its agent sandboxd grant
     reclaimed, never the remote execution worker's, and is not cordoned, so
     CI and remote execution keep it. The sandbox encryption rollout

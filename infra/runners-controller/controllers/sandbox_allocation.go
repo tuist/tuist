@@ -66,8 +66,8 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	for name, member := range fleet.members {
 		queued[name] = member.queued
 	}
-	avoided := sandboxFloorHosts(nodes.Items, pods.Items, daemons, fleetPools(fleet), queued)
-	taintErr = errors.Join(taintErr, r.markSandboxFloorHosts(ctx, nodes.Items, avoided))
+	avoided, yielded := sandboxFloorHosts(nodes.Items, pods.Items, daemons, fleetPools(fleet), queued)
+	taintErr = errors.Join(taintErr, r.markSandboxFloorHosts(ctx, nodes.Items, avoided, yielded))
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		for _, daemon := range daemons {
