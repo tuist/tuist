@@ -827,12 +827,12 @@ defmodule Tuist.Runners do
     end
   end
 
-  # A warm macOS sandbox pool runs no job; its usage is the sandbox creates
-  # of its shape.
+  # A warm macOS sandbox pool runs no job; its usage is the sandbox boots
+  # of its image and shape.
   defp macos_sandbox_warm_signals(fleet_name) do
-    case MacosSandboxWarmPools.shape(fleet_name) do
+    case MacosSandboxWarmPools.pool(fleet_name) do
       nil -> %{}
-      shape -> MacosSandboxWarmPools.signals(shape)
+      pool -> MacosSandboxWarmPools.signals(pool)
     end
   end
 

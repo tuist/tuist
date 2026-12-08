@@ -21,7 +21,8 @@ defmodule Tuist.Sandboxes.Events do
   sandbox failed with (the row's `error_message`, or `:error_message`), its
   node and its template, so the failure outlives the row, which a caller's
   retry or a delete removes. A `started` row keeps the node it started on,
-  so slow boots can be told apart by host.
+  so slow boots can be told apart by host, and its template, which
+  `Tuist.Runners.MacosSandboxWarmPools` learns each image's warm floor from.
   """
   def record(%Sandbox{} = sandbox, event, extra \\ %{}) when event in @events do
     failed? = event == "failed"
@@ -42,7 +43,7 @@ defmodule Tuist.Sandboxes.Events do
       guaranteed_cpu_milli: Sandbox.guaranteed_cpu_milli(sandbox),
       error_message: (failed? && Map.get(extra, :error_message, sandbox.error_message)) || "",
       node_name: (on_node? && sandbox.node_name) || "",
-      template: (failed? && sandbox.template) || "",
+      template: (on_node? && sandbox.template) || "",
       platform: to_string(sandbox.platform),
       inserted_at: Map.get_lazy(extra, :inserted_at, &NaiveDateTime.utc_now/0)
     })

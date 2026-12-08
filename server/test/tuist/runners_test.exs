@@ -3,7 +3,6 @@ defmodule Tuist.RunnersTest do
 
   import Mimic
   import TuistTestSupport.Fixtures.AccountsFixtures
-  import TuistTestSupport.Fixtures.SandboxesFixtures, only: [sandbox_fixture: 1]
 
   alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
@@ -2431,38 +2430,73 @@ defmodule Tuist.RunnersTest do
       assert %{queued: 1, withheld: 0} = Runners.scaling_signals_for_fleet(fleet)
     end
 
-    # A warm sandbox pool runs no job, so without its shape's creates it
-    # reported no use and the controller gave its slot to idle CI runners.
-    test "reports a warm macOS sandbox pool's use from the creates of its shape" do
-      account = account_fixture()
+    # A warm sandbox pool runs no job, so its use is the template boots of its
+    # image and shape, which `sandbox_events` keeps after the sandbox is
+    # deleted. Each test shape is unique: the events table is shared.
+    test "learns a warm macOS sandbox pool's floor from the boots of its image and shape" do
+      gb = 1_000 + System.unique_integer([:positive])
+      bundle = "bundle-t#{System.unique_integer([:positive])}"
+      pool = "tuist-tuist-runner-pool-macos-sandbox-warm-#{gb}gb"
+      bundle_pool = "tuist-tuist-runner-pool-macos-sandbox-warm-#{bundle}-#{gb}gb"
       now = DateTime.utc_now()
 
-      created = fn platform, memory_mb, minutes_ago ->
-        sandbox_fixture(
-          account: account,
-          platform: platform,
+      stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
+
+      stub(Tuist.Environment, :macos_sandbox_bundles, fn ->
+        [
+          %{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.6"], flagged: false},
+          %{name: bundle, os_version: "macos-27", xcode_versions: ["27.2"], flagged: false}
+        ]
+      end)
+
+      started = fn template, boot_source, gb, seconds_ago ->
+        %{
+          id: UUIDv7.generate(),
+          account_id: 1,
+          sandbox_id: Ecto.UUID.generate(),
+          event: "started",
+          source: "api",
           vcpus: 8,
-          memory_mb: memory_mb,
-          inserted_at: DateTime.add(now, -minutes_ago, :minute)
-        )
+          memory_mb: gb * 1024,
+          workspace_gb: 30,
+          boot_source: boot_source,
+          duration_ms: 0,
+          wait_ms: 0,
+          guaranteed_cpu_milli: 0,
+          error_message: "",
+          node_name: "",
+          template: template,
+          platform: "darwin",
+          inserted_at: now |> DateTime.add(-seconds_ago, :second) |> DateTime.to_naive()
+        }
       end
 
-      created.(:darwin, 8192, 10)
-      created.(:darwin, 8192, 3 * 60)
-      created.(:darwin, 16_384, 2 * 60)
-      # Linux has an 8 x 16384 shape too, and must not count.
-      created.(:linux, 16_384, 5)
-      created.(:darwin, 24_576, 2 * 24 * 60)
+      Tuist.Sandboxes.SandboxEvent.Buffer.insert_all([
+        # The default image: a burst of three 2 h ago (`macos`, the default
+        # Xcode's bundle, and an event from before templates were recorded),
+        # then a warm claim 10 minutes ago.
+        started.("macos", "template", gb, 7_200),
+        started.("macos-bundle-26-xcode-26-6", "template", gb, 7_190),
+        started.("", "template", gb, 7_180),
+        started.("macos", "warm", gb, 600),
+        # Another image's boot counts only toward its own pool.
+        started.("macos-#{bundle}-xcode-27-2", "template", gb, 3 * 3_600),
+        # Snapshot boots never claim a warm VM, and Linux is not a Mac.
+        started.("macos", "disk_snapshot", gb, 300),
+        %{started.("macos", "template", gb, 300) | platform: "linux"},
+        # The last boot of this shape is older than a day.
+        started.("macos", "template", gb + 1, 2 * 86_400)
+      ])
 
-      assert %{hours_with_jobs: 2, cold_jobs: 2, p95_concurrent_last_hour: 1, queued: 0} =
-               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm")
+      # Bursts of 1, 2, 3 and 1: the 90th percentile is 3.
+      assert %{learned_warm_floor: 3, hours_with_jobs: 2, cold_jobs: 4, p95_concurrent_last_hour: 1, queued: 0} =
+               Runners.scaling_signals_for_fleet(pool)
 
-      assert %{hours_with_jobs: 1, cold_jobs: 1, p95_concurrent_last_hour: 0} =
-               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-16gb")
+      assert %{learned_warm_floor: 1, hours_with_jobs: 1, cold_jobs: 1, p95_concurrent_last_hour: 0} =
+               Runners.scaling_signals_for_fleet(bundle_pool)
 
-      # Its last create is older than a day, so it is not in use at all.
-      assert %{hours_with_jobs: 0, cold_jobs: 0, p95_concurrent_last_hour: 0} =
-               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-24gb")
+      assert %{learned_warm_floor: 0, hours_with_jobs: 0, cold_jobs: 0, p95_concurrent_last_hour: 0} =
+               Runners.scaling_signals_for_fleet("tuist-tuist-runner-pool-macos-sandbox-warm-#{gb + 1}gb")
     end
 
     # A custom volume an earlier `CI / build` job of acme/cli attached.
