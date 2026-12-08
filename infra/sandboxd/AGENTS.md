@@ -1128,7 +1128,10 @@ it, so nothing touches the disks afterwards, unless another Firecracker
 version wrote that image (`firecracker_version` in its metadata, empty
 before it was recorded): it is set to `cold_boot` too, because this version
 cannot load it. The daemon exits at startup when it cannot read its own
-Firecracker version. Jail directories without
+Firecracker version. A data directory with no template yet (a Pod that
+started before the template installer seeded a freshly provisioned node) is
+waited on for up to 75 s, under the liveness probe's first kill, before the
+daemon exits. Jail directories without
 `metadata.json` (an interrupted create or template build), `*.building`
 shape directories, shapes another Firecracker version took or built with a
 workspace other than `TEMPLATE_WORKSPACE_GB`, and every `sbx-*` netns of a

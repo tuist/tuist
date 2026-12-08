@@ -332,13 +332,14 @@ func main() {
 		logger.Error("cleaning partial template builds", "error", err)
 		os.Exit(1)
 	}
-	templates, err := store.List()
+	// A Pod on a freshly provisioned data filesystem can start before the
+	// template installer DaemonSet has seeded it. Exiting then crash-looped
+	// the daemon under the kubelet's back-off (11 production Pods, Dec 5-7).
+	waitCtx, stopWait := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	_, err = waitForTemplates(waitCtx, logger, store, templateWaitTimeout, templateWaitInterval)
+	stopWait()
 	if err != nil {
-		logger.Error("listing templates", "error", err)
-		os.Exit(1)
-	}
-	if len(templates) == 0 {
-		logger.Error("no templates under data dir; the init container must seed vmlinux and rootfs.ext4", "dir", store.Dir)
+		logger.Error("waiting for templates under data dir; the template installer must seed vmlinux and rootfs.ext4", "dir", store.Dir, "error", err)
 		os.Exit(1)
 	}
 	// With TEMPLATE_TAG set the daemon runs that tag until it restarts.
