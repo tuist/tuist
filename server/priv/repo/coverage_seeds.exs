@@ -870,9 +870,15 @@ for {branch, head} <- Enum.sort_by(heads, fn {branch, _} -> branch == "main" end
   GitHistory.record_branch_head(repository_id, branch, head, project.default_branch)
 end
 
-for entry <- entries do
-  files = CoverageSeed.listing(entry.state)
-  GitHistory.record_listing(repository_id, sha.(entry.commit.label), files, files_count: length(files))
+# A listing is staged in object storage before it's written, so an environment
+# without a bucket (CI's seed job) seeds the commits without their files.
+if Tuist.Environment.s3_bucket_name() in [nil, ""] do
+  IO.puts("Skipping commit file listings (no object storage bucket configured)")
+else
+  for entry <- entries do
+    files = CoverageSeed.listing(entry.state)
+    GitHistory.record_listing(repository_id, sha.(entry.commit.label), files, files_count: length(files))
+  end
 end
 
 # ---------------------------------------------------------------------------

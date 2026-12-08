@@ -11,7 +11,7 @@
 #     one before, as if the newest baseline's coverage had not completed yet,
 #     so the commit has two diffs;
 #   - the diff of a commit against its baseline is the difference between
-#     the two commits' file listings (`git_commit_files`), plus a few
+#     the two commits' files (`GitHistory.commit_files/3`), plus a few
 #     non-code files (a strings file, a doc, a test file, now and then
 #     `Package.resolved`);
 #   - each test run gets one impact run, which the test run points to
@@ -128,8 +128,7 @@ now = NaiveDateTime.utc_now()
 
 Tuist.Repo.delete_all(from(r in RunRecord, where: r.project_id == ^project.id))
 
-for table <- ~w(test_impact_diffs test_impact_runs test_impact_run_selected test_evidence_versions
-                test_evidence_confirmations test_evidence_filesets) do
+for table <- ~w(test_impact_diffs test_evidence_versions test_evidence_confirmations test_evidence_filesets) do
   IngestRepo.query!("ALTER TABLE #{table} DELETE WHERE project_id = {project_id:Int64} SETTINGS mutations_sync = 2", %{
     "project_id" => project.id
   })
@@ -152,10 +151,10 @@ commits =
 main_commits = Enum.filter(commits, &(&1.branch == project.default_branch))
 branch_commits = Enum.reject(commits, &(&1.branch == project.default_branch))
 
+repository_id = Tuist.GitHistory.repository_id(project.account_id, "https://github.com/tuist/tuist")
+
 listing = fn sha ->
-  "SELECT path, git_blob_id FROM git_commit_files WHERE sha = {sha:String}"
-  |> TestSelectionSeed.query(%{"sha" => sha})
-  |> Map.new(fn [path, blob] -> {path, blob} end)
+  repository_id |> Tuist.GitHistory.commit_files(sha) |> Map.new(&{&1.path, &1.git_blob_id})
 end
 
 listings = Map.new(commits, &{&1.sha, listing.(&1.sha)})
@@ -572,7 +571,7 @@ seeded
       _ -> %{}
     end
 
-  run |> Storage.record(decision) |> Map.from_struct() |> Map.drop([:__meta__])
+  run |> Storage.record(decision) |> Map.from_struct() |> Map.delete(:__meta__)
 end)
 |> Enum.chunk_every(500)
 |> Enum.each(&Tuist.Repo.insert_all(RunRecord, &1))
@@ -594,8 +593,13 @@ seeded
       {test, paths, :erlang.phash2(paths, 4_294_967_296)}
     end)
 
-  params = %{"project_id" => project.id, "scope" => key, "sha" => baseline.sha, "run_id" => run_id,
-    "at" => baseline.ran_at}
+  params = %{
+    "project_id" => project.id,
+    "scope" => key,
+    "sha" => baseline.sha,
+    "run_id" => run_id,
+    "at" => baseline.ran_at
+  }
 
   tests
   |> Enum.chunk_every(2_000)
