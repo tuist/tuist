@@ -225,9 +225,30 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # The cascade's build-capi-operator job built this commit's image
+      # before the lock; this only gives it the release's tags. Without that
+      # image (the job failed, or another caller), build it here.
+      - id: prebuilt
+        name: Tag the prebuilt image
+        env:
+          IMAGE: ghcr.io/tuist/capi-provider-scaleway-applesilicon
+          VERSION: ${{ needs.check-releases.outputs.capi-scaleway-next-version-number }}
+          DEPLOY_SHA: ${{ github.sha }}
+        run: |
+          prebuilt="$IMAGE:sha-${DEPLOY_SHA:0:12}"
+          if docker buildx imagetools inspect "$prebuilt" >/dev/null 2>&1; then
+            docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:latest" "$prebuilt"
+            echo "Tagged $prebuilt as $VERSION and latest."
+            echo "tagged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No $prebuilt; building the image here."
+            echo "tagged=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # Retried once on failure, like the build-images job explains.
       - id: build-push
         name: Build and push
+        if: steps.prebuilt.outputs.tagged != 'true'
         continue-on-error: true
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:

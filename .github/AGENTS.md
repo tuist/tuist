@@ -150,7 +150,9 @@ same environment. When the base cannot be resolved, the push deploys.
 Consecutive runs overlap: there is no workflow-level lock. The release stage
 (`server-release-stage.yml`, lock `release-workflow-main-release`) recomputes
 versions inside its lock, since they come from the latest tags; builds run
-beside it. The canary stage (`server-canary-stage.yml`, lock
+beside it. Build images by commit before the lock and only tag them inside it,
+as `build-capi-operator` does: the next run's release waits on the lock. The
+canary stage (`server-canary-stage.yml`, lock
 `release-workflow-main-canary`) holds canary from the deploy until every gate
 finishes. The production stage (`server-production-stage.yml`, lock
 `release-workflow-main-production`, shared by the hotfix leg) spans the server

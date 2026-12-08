@@ -383,11 +383,17 @@ jobs:
   # Release stage: fleet/runtime component releases, tags and GitHub Releases
   # (server-release-stage.yml), under the release-lane lock. Builds run beside
   # it. It runs whenever check-releases did: its own check decides what to
-  # release, and the deploy legs need its tags.
+  # release, and the deploy legs need its tags. It waits for
+  # build-capi-operator before taking the lock, so the lock covers tagging
+  # that image, not its 5-12 minute build; a failed or skipped build only
+  # means the stage builds the image itself.
   release:
     name: Release
-    needs: [check-releases]
-    if: needs.check-releases.result == 'success' && needs.check-releases.outputs.superseded != 'true'
+    needs: [check-releases, build-capi-operator]
+    if: >-
+      !cancelled() &&
+      needs.check-releases.result == 'success' &&
+      needs.check-releases.outputs.superseded != 'true'
     concurrency:
       group: release-workflow-main-release
       cancel-in-progress: false
@@ -749,6 +755,67 @@ jobs:
           build-args: ${{ matrix.build-args }}
           cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
           cache-to: ${{ matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
+
+  # The CAPI operator image a release of it would ship, built by commit
+  # outside the release-lane lock. The release stage gives it its version
+  # tags. Unlocked check-releases can only see older tags than the stage's
+  # own check, so it never misses a release the stage makes; it may build an
+  # image the stage then skips.
+  build-capi-operator:
+    name: Build CAPI operator image
+    needs: [check-releases]
+    if: >-
+      needs.check-releases.outputs.superseded != 'true' &&
+      needs.check-releases.outputs.capi-scaleway-should-release == 'true'
+    runs-on: tuist-linux-large
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/tuist/capi-provider-scaleway-applesilicon
+      # Reused layers include OpenSSH and Tailscale, built from source.
+      CACHE: ghcr.io/tuist/capi-provider-scaleway-applesilicon-buildcache:main
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          submodules: false
+      - id: tag
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+        run: echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The OpenSSH sources come from Launchpad, which has answered 502.
+      # Retried once like build-images; the cache keeps finished layers.
+      - id: build-push
+        name: Build and push CAPI operator image
+        continue-on-error: true
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: infra/cluster-api-provider-tuist/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.image_tag }}
+          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-to: type=registry,ref=${{ env.CACHE }},mode=max,ignore-error=true
+      - name: Wait before retrying build and push CAPI operator image
+        if: steps.build-push.outcome == 'failure'
+        run: sleep 30
+      - name: Retry build and push CAPI operator image
+        if: steps.build-push.outcome == 'failure'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: infra/cluster-api-provider-tuist/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.image_tag }}
+          cache-from: type=registry,ref=${{ env.CACHE }}
+          cache-to: type=registry,ref=${{ env.CACHE }},mode=max,ignore-error=true
 
   # Builds the macOS server release the xcresult processor boots and publishes
   # it to GHCR as an OCI artifact tagged like the server image. The processor's
