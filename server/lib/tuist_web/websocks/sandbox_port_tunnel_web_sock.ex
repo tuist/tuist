@@ -15,6 +15,15 @@ defmodule TuistWeb.SandboxPortTunnelWebSock do
   `GET .../ports/:port/connect` and gets its own relay connection, whose
   bytes, a resumable session's records included, pass through unchanged.
 
+  An open with `"early": true` may be followed by `D` at once, before the
+  answer: the server holds those bytes until the relay connection opens and
+  sends them first. A client sends them only for a new session, after the
+  upgrade answered `x-tuist-tunnel-features: early-data`, and starts them
+  with its resume record, so an HTTP request through a forward costs one
+  round trip instead of two. A host without sessions could not read those
+  records, so such an open answers `E` with `sessions_unsupported` and drops
+  the bytes, and the client opens the stream again without them.
+
   Streams open for `@open_window_ms` after the upgrade, so revoking access
   takes effect for new connections even when a forward runs for an hour;
   later opens answer `tunnel_expired`, the client opens a new tunnel, and
@@ -86,8 +95,7 @@ defmodule TuistWeb.SandboxPortTunnelWebSock do
           {:error, _reason} -> {:push, [frame(?C, id)], end_stream(state, id)}
         end
 
-      # Bytes for a stream still opening wait with it; the client sends none
-      # before the answer, but nothing forbids it.
+      # Bytes for a stream still opening, as after an early open, wait with it.
       %{^id => stream} ->
         {:ok, put_in(state.streams[id], %{stream | pending: [stream.pending, payload]})}
 
@@ -118,7 +126,16 @@ defmodule TuistWeb.SandboxPortTunnelWebSock do
         end
       end)
 
-    stream = %{socket: nil, pending: [], bytes_in: 0, bytes_out: 0, started: now_ms(), reverse: is_binary(connection)}
+    stream = %{
+      socket: nil,
+      pending: [],
+      bytes_in: 0,
+      bytes_out: 0,
+      started: now_ms(),
+      reverse: is_binary(connection),
+      early: open["early"] == true
+    }
+
     {:ok, %{state | streams: Map.put(state.streams, id, stream), tasks: Map.put(state.tasks, task.ref, id)}}
   end
 
@@ -205,6 +222,29 @@ defmodule TuistWeb.SandboxPortTunnelWebSock do
   end
 
   defp opened(state, id, {:ok, socket, relay}) do
+    if state.streams[id].early and not is_binary(relay[:session]),
+      do: refuse_early(state, id, socket),
+      else: relay_opened(state, id, socket, relay)
+  end
+
+  defp opened(state, id, {:error, reason}), do: refuse_opening(state, id, reason)
+
+  # Early bytes are session records, which a host without sessions would take
+  # for the guest's bytes.
+  defp refuse_early(state, id, socket) do
+    :gen_tcp.close(socket)
+    _ = Sandboxes.port_closed(state.sandbox)
+
+    error = %{
+      status: 409,
+      code: "sessions_unsupported",
+      message: "The sandbox's host has no resumable sessions; open the stream without early data."
+    }
+
+    after_stream(refuse(%{state | streams: Map.delete(state.streams, id)}, id, error))
+  end
+
+  defp relay_opened(state, id, socket, relay) do
     stream = state.streams[id]
 
     with :ok <- :gen_tcp.send(socket, stream.pending),
@@ -226,8 +266,6 @@ defmodule TuistWeb.SandboxPortTunnelWebSock do
         refuse_opening(state, id, {:relay, reason})
     end
   end
-
-  defp opened(state, id, {:error, reason}), do: refuse_opening(state, id, reason)
 
   defp refuse_opening(state, id, reason) do
     error =
