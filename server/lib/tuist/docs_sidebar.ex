@@ -487,7 +487,8 @@ defmodule Tuist.Docs.Sidebar do
             slug: "/en/guides/features/sandboxes",
             items: [
               %Item{label: "Amp", slug: "/en/guides/features/sandboxes/amp"},
-              %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude"}
+              %Item{label: "Claude", slug: "/en/guides/features/sandboxes/claude"},
+              %Item{label: "Vercel AI SDK", slug: "/en/guides/features/sandboxes/ai-sdk"}
             ]
           }
         ]
