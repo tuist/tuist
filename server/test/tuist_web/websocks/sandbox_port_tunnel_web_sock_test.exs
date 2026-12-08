@@ -65,6 +65,40 @@ defmodule TuistWeb.SandboxPortTunnelWebSockTest do
     assert :ok = SandboxPortTunnelWebSock.terminate(:normal, state)
   end
 
+  test "an early open's bytes reach a host with sessions after the ticket, and a host without them never", context do
+    admit = fn
+      _sandbox, 3200, nil, "new" ->
+        {:ok, %{relay_host: "127.0.0.1", relay_port: context.relay_port, ticket: "a", session: "s1"}}
+
+      _sandbox, 3200, nil, _session ->
+        {:ok, %{relay_host: "127.0.0.1", relay_port: context.relay_port, ticket: "b"}}
+    end
+
+    {:ok, state} = SandboxPortTunnelWebSock.init(%{sandbox: context.sandbox, port: 3200, admit: admit})
+
+    {:ok, state} =
+      SandboxPortTunnelWebSock.handle_in({<<?O, 1::32, ~s({"session":"new","early":true})>>, [opcode: :binary]}, state)
+
+    {:ok, state} = SandboxPortTunnelWebSock.handle_in({<<?D, 1::32, "R0">>, [opcode: :binary]}, state)
+    {:ok, state} = SandboxPortTunnelWebSock.handle_in({<<?D, 1::32, "GET /">>, [opcode: :binary]}, state)
+    {:ok, relay} = :gen_tcp.accept(context.listener, 1_000)
+    assert {:push, [{:binary, <<?S, 1::32, opened::binary>>}], state} = next(state)
+    assert JSON.decode!(opened) == %{"session" => "s1"}
+    assert {:ok, "tuist-port-ticket a\nR0GET /"} = :gen_tcp.recv(relay, 27, 1_000)
+
+    # Without sessions the early bytes would reach the guest as its own.
+    {:ok, state} =
+      SandboxPortTunnelWebSock.handle_in({<<?O, 2::32, ~s({"session":"old","early":true})>>, [opcode: :binary]}, state)
+
+    {:ok, state} = SandboxPortTunnelWebSock.handle_in({<<?D, 2::32, "R0GET /">>, [opcode: :binary]}, state)
+    {:ok, refused} = :gen_tcp.accept(context.listener, 1_000)
+    assert {:push, [{:binary, <<?E, 2::32, error::binary>>}], state} = next(state)
+    assert %{"status" => 409, "code" => "sessions_unsupported"} = JSON.decode!(error)
+    assert {:ok, "tuist-port-ticket b\n"} = :gen_tcp.recv(refused, 0, 1_000)
+    assert {:error, :closed} = :gen_tcp.recv(refused, 0, 1_000)
+    assert Map.keys(state.streams) == [1]
+  end
+
   test "refuses a stream with the error response's status and code, and keeps the tunnel", context do
     admit = fn
       _sandbox, _port, _connection, "new" -> {:error, :ports_unsupported}

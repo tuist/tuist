@@ -2509,6 +2509,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       tunnel = conn |> websocket() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/tunnel")
 
       assert tunnel.state == :upgraded
+      assert get_resp_header(tunnel, "x-tuist-tunnel-features") == ["early-data"]
     end
 
     test "a reverse forward opens the guest listener, then claims each announced connection", %{

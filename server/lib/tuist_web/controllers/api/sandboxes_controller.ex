@@ -1027,7 +1027,7 @@ defmodule TuistWeb.API.SandboxesController do
     tags: ["Sandbox ports"],
     summary: "Open a tunnel to a sandbox port.",
     description:
-      ~s|Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.|,
+      ~s|Upgrades to a WebSocket that carries many TCP connections to the port on the sandbox's own loopback, like `GET .../ports/:port/connect` for each, so a new connection costs one round trip instead of a new WebSocket. Each binary frame is one message: a kind byte, the client's big-endian 32-bit stream ID, then the payload. The client sends `O` to open a stream (JSON `{"session": "new"}`, or a session ID to resume one, and `connection` to claim a reverse forward's connection), `D` with bytes and `C` to close it. The server answers `S` (JSON `{"session": …}`, null when the host has no sessions) or `E` (JSON with the `status`, `code` and `message` of an error response), then sends `D` and, when the guest side ends, `C`. With a session, `D` carries the host's session records, as on `connect`. When the 101 carries `x-tuist-tunnel-features: early-data`, an open with `"early": true` for a new session may be followed at once by `D` with the client's resume record and first bytes, which reach the host once the stream opens; a host without sessions then answers `E` with `sessions_unsupported` and drops them. Streams open for 10 minutes; later opens answer `tunnel_expired`, and the tunnel closes once its streams end, so the client opens another. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.|,
     operation_id: "tunnelSandboxPort",
     parameters:
       @sandbox_parameters ++
@@ -1053,6 +1053,9 @@ defmodule TuistWeb.API.SandboxesController do
         log_guest_command(conn, sandbox, "port #{port} tunnel")
 
         conn
+        # Clients send a new session's bytes with its open only when the
+        # server says it holds them (`TuistWeb.SandboxPortTunnelWebSock`).
+        |> put_resp_header("x-tuist-tunnel-features", "early-data")
         |> WebSockAdapter.upgrade(TuistWeb.SandboxPortTunnelWebSock, %{sandbox: sandbox, port: port},
           timeout: to_timeout(minute: 65)
         )
