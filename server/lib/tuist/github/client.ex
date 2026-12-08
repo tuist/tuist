@@ -394,6 +394,29 @@ defmodule Tuist.GitHub.Client do
   end
 
   @doc """
+  The files that differ between two commits, as GitHub's compare
+  (`base...head`) lists them: at most 300, each with its `patch` (the
+  unified diff's hunks), which GitHub leaves out of a file whose diff is too
+  large. Asks for one commit per page: the files come with the first page
+  whatever its size, and the commits aren't needed.
+  """
+  def compare_commits(%{
+        repository_full_handle: repository_full_handle,
+        installation: installation,
+        base: base,
+        head: head
+      }) do
+    api_url = installation_api_url(installation)
+
+    github_request(&Req.get/1,
+      url: "#{api_url}/repos/#{repository_full_handle}/compare/#{base}...#{head}",
+      params: [per_page: 1],
+      installation: installation,
+      api_url: api_url
+    )
+  end
+
+  @doc """
   Fetches a workflow run. The response carries `head_repository` (where the run's
   head commit lives) and `repository` (the base) — comparing them tells whether
   the run originates from a fork, which the runner dispatch uses to decide

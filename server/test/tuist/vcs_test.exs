@@ -344,6 +344,7 @@ defmodule Tuist.VCSTest do
       test_pid = self()
       stub(Environment, :github_app_configured?, fn -> true end)
       stub(Client, :get_comments, fn _ -> {:ok, []} end)
+      stub(Client, :compare_commits, fn _ -> {:error, "Unexpected status code: 404"} end)
 
       stub(Client, :create_comment, fn %{body: body} ->
         send(test_pid, {:comment, body})
@@ -448,9 +449,11 @@ defmodule Tuist.VCSTest do
       # still reports the latest commit, and names it.
       assert post.("first") ==
                String.trim("""
-               **70.0%** `Δ +20.0%` (7 of 10 lines) at #{commit.("head")}
+               | | Coverage | Δ | Covered lines |
+               | - | - | - | - |
+               | Total | **70.0%** | `+20.0%` | 7 of 10 |
 
-               Compared with [base](https://tuist.dev/#{account.name}/#{project.name}/tests/coverage/commits/base), the nearest ancestor of the base commit #{commit.("merge-base")} with complete coverage (1 commit earlier). [View coverage](https://tuist.dev/#{account.name}/#{project.name}/tests/coverage/pulls/7)
+               Coverage at #{commit.("head")}. Compared with [base](https://tuist.dev/#{account.name}/#{project.name}/tests/coverage/commits/base), the nearest ancestor of the base commit #{commit.("merge-base")} with complete coverage (1 commit earlier). [View coverage](https://tuist.dev/#{account.name}/#{project.name}/tests/coverage/pulls/7)
 
                | Module | Coverage | Δ |
                | - | - | - |
@@ -468,6 +471,81 @@ defmodule Tuist.VCSTest do
 
                </details>
                """)
+    end
+
+    test "reports the coverage of the lines the pull request changed, from its base", %{
+      account: account,
+      project: project,
+      post: post
+    } do
+      CoverageFixtures.run_with_coverage(
+        project,
+        account,
+        [
+          CoverageFixtures.file("Sources/Core.swift", [1, 0, 0, 1, 0, 0, 1], targets: ["Core"]),
+          CoverageFixtures.file("Sources/Kit.swift", [1, 1], targets: ["Kit"]),
+          CoverageFixtures.file("Sources/Other.swift", [1, 0], targets: ["Other"])
+        ],
+        %{
+          git_commit_sha: "head",
+          git_ref: "refs/pull/7/merge",
+          is_pull_request: true,
+          pull_request_number: 7,
+          base_branch: "main",
+          merge_base_sha: "merge-base"
+        }
+      )
+
+      Commits.signal_complete(project, "head")
+
+      expect(Client, :compare_commits, fn %{repository_full_handle: "tuist/app", base: "merge-base", head: "head"} ->
+        {:ok,
+         %{
+           "files" => [
+             %{
+               "filename" => "Sources/Core.swift",
+               "status" => "modified",
+               "changes" => 7,
+               "patch" => "@@ -1,3 +1,7 @@\n a\n-b\n+b2\n+c\n+d\n+e\n+f\n g"
+             },
+             %{
+               "filename" => "Sources/Kit.swift",
+               "status" => "modified",
+               "changes" => 1,
+               "patch" => "@@ -2 +2 @@\n-x\n+y"
+             },
+             %{"filename" => "Sources/Gone.swift", "status" => "removed", "changes" => 3}
+           ]
+         }}
+      end)
+
+      comment = post.("head")
+
+      # Core's lines 2-6 changed and only line 4 ran; Kit's line 2 changed and ran.
+      # The removed file has nothing left to cover.
+      assert comment =~ "| Patch | **33.3%** | | 2 of 6 changed |"
+
+      assert comment =~
+               String.trim("""
+               <summary>Changed lines no test covers</summary>
+
+               | File | Patch | Missing lines |
+               | - | - | - |
+               | `Sources/Core.swift` | 20.0% | 2-3, 5-6 |
+               """)
+
+      # Each module's share of the changed lines; Other's lines didn't change.
+      assert comment =~
+               String.trim("""
+               | Module | Coverage | Δ | Patch |
+               | - | - | - | - |
+               | Core | 42.9% | — | 20.0% (1/5) |
+               | Other | 50.0% | — | — |
+               | Kit | 100.0% | — | 100.0% (1/1) |
+               """)
+
+      # The diff's line numbers are cached: a second comment asks GitHub nothing.
+      assert post.("head") =~ "| Patch | **33.3%** |"
     end
 
     test "counts a scheme only a checkout with uncommitted changes ran", %{account: account, project: project, post: post} do

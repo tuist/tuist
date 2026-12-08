@@ -4,6 +4,7 @@ defmodule Tuist.Tests.Coverage.ComparisonTest do
   alias Tuist.Repo
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Comparison
+  alias Tuist.Tests.Coverage.Patch
   alias Tuist.VCS.Workers.CommentWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -199,5 +200,109 @@ defmodule Tuist.Tests.Coverage.ComparisonTest do
              "git_remote_url_origin" => "https://github.com/tuist/app",
              "project_id" => project.id
            }
+  end
+
+  describe "patch coverage" do
+    test "counts the executable lines the diff adds at the commit the runs measured", %{
+      project: project,
+      account: account
+    } do
+      pull_request(project, account, [
+        CoverageFixtures.file("Sources/Core.swift", [1, 0, 1, 0], targets: ["Core", "Shared"]),
+        file("Sources/New.swift", [0, 0], "New"),
+        file("Sources/Other.swift", [1, 0], "Other")
+      ])
+
+      test_pid = self()
+
+      diff = fn base, head ->
+        send(test_pid, {:diff, base, head})
+
+        {:ok,
+         %{
+           files: [
+             # Line 9 isn't executable; line 1 is covered but unchanged.
+             %{path: "Sources/Core.swift", added_lines: [2, 3, 9]},
+             %{path: "Sources/New.swift", added_lines: [1, 2]},
+             %{path: "README.md", added_lines: [1]}
+           ],
+           truncated: false
+         }}
+      end
+
+      assert %{patch: patch} = Comparison.compare(project, "p", diff: diff)
+      # From the pull request's base, not the commit the change is compared with.
+      assert_received {:diff, "m", "p"}
+
+      assert %{covered_lines: 1, executable_lines: 4, coverage: 25.0, truncated: false} = patch
+
+      assert patch.files == [
+               %{
+                 path: "Sources/New.swift",
+                 covered_lines: 0,
+                 executable_lines: 2,
+                 coverage: 0.0,
+                 missing_lines: [[1, 2]],
+                 targets: ["New"]
+               },
+               %{
+                 path: "Sources/Core.swift",
+                 covered_lines: 1,
+                 executable_lines: 2,
+                 coverage: 50.0,
+                 missing_lines: [[2, 2]],
+                 targets: ["Core", "Shared"]
+               }
+             ]
+
+      # A file in two modules counts in each.
+      assert patch.targets == [
+               %{name: "New", covered_lines: 0, executable_lines: 2, coverage: 0.0},
+               %{name: "Core", covered_lines: 1, executable_lines: 2, coverage: 50.0},
+               %{name: "Shared", covered_lines: 1, executable_lines: 2, coverage: 50.0}
+             ]
+
+      assert %{targets: targets} = Comparison.compare(project, "p", diff: diff)
+      patches = Map.new(targets, &{&1.name, &1.patch && &1.patch.coverage})
+      assert patches == %{"Core" => 50.0, "Shared" => 50.0, "New" => 0.0, "Other" => nil}
+    end
+
+    test "doesn't ask for the diff when the stored file changes show no measured file changed", %{
+      project: project,
+      account: account
+    } do
+      CoverageFixtures.seed_listing(account, "m", ["Sources/Core.swift", "README.md"])
+      CoverageFixtures.seed_listing(account, "p", ["Sources/Core.swift", "README.md", "docs/guide.md"])
+      pull_request(project, account, [file("Sources/Core.swift", [1, 0], "Core")])
+
+      assert %{patch: %{executable_lines: 0, coverage: nil, files: []}} =
+               Comparison.compare(project, "p", diff: fn _base, _head -> flunk("asked for the diff") end)
+    end
+
+    test "leaves the patch out when the diff can't be read", %{project: project, account: account} do
+      pull_request(project, account, [file("Sources/Core.swift", [1, 0], "Core")])
+
+      assert %{patch: nil} = Comparison.compare(project, "p", diff: fn _base, _head -> {:error, :not_found} end)
+      assert %{patch: nil} = Comparison.compare(project, "p")
+    end
+  end
+
+  test "added_lines/1 numbers the added and modified lines in the new file" do
+    patch = """
+    @@ -10,4 +10,5 @@ func a() {
+     context
+    -removed
+    +modified
+    +added
+     context
+    @@ -40 +41,2 @@
+    -old
+    +new
+    +another
+    \\ No newline at end of file
+    """
+
+    assert Patch.added_lines(patch) == [11, 12, 41, 42]
+    assert Patch.added_lines(nil) == []
   end
 end
