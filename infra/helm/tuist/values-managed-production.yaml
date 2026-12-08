@@ -1423,7 +1423,11 @@ ovhFleets:
   # answered from Virginia.
   ap-southeast:
     enabled: true
-    replicas: 2
+    # The third (2026-12-07, ns5044342, Advance-1 4x960 NVMe, order 10133508):
+    # admission refused new instances from 2026-11-24 and headroom fell to
+    # 284 GiB after ten new accounts and speechify's 2x64 GiB claim landed in
+    # one week.
+    replicas: 3
     # The endpoint names the OVHcloud entity holding the account, not the box's
     # geography — APAC datacenters bill under the US subsidiary, the same way
     # ca-east's Quebec box does. Every OVH fleet must share one endpoint:
