@@ -277,6 +277,14 @@
       "cliff_config": "grafana-datasource/cliff.toml",
       "initial_version": "0.1.0",
       "include_paths": ["grafana-datasource/**/*"]
+    },
+    {
+      "name": "ai-sdk-sandbox",
+      "tag_prefix": "ai-sdk-sandbox@",
+      "tag_regex": "^ai-sdk-sandbox@[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "cliff_config": "ai-sdk-sandbox/cliff.toml",
+      "initial_version": "0.1.0",
+      "include_paths": ["ai-sdk-sandbox/**/*"]
     }
   ]
 }

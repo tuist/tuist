@@ -18,6 +18,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 | [cas-plugin/](cas-plugin/AGENTS.md) | Xcode CAS plugin and per-machine proxy |
 | [tuist_ex/](tuist_ex/AGENTS.md) | Elixir build and test instrumentation |
 | [condukt/](condukt/AGENTS.md) | Elixir agent framework and native sandboxes |
+| [ai-sdk-sandbox/](ai-sdk-sandbox/AGENTS.md) | Vercel AI SDK sandbox adapter for Tuist sandboxes |
 | [tuist_common/](tuist_common/AGENTS.md) | Shared Elixir utilities |
 | [mldsa/](mldsa/AGENTS.md) | ML-DSA-65 NIF for license signatures |
 | [atlas/](atlas/AGENTS.md) | Internal operations app |
@@ -63,7 +64,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 Use conventional commits with the affected subsystem as scope, for example
 `fix(cli): resolve cache artifact upload issue`. Established scopes are `app`,
 `android`, `server`, `atlas`, `codebase-search`, `registry`, `code`,
-`slack`, `pulse`, `kura`, `luft-server`, `cli`, `tuist-ex`, `noora`, `condukt`, `skills`, `search`, `status`,
+`slack`, `pulse`, `kura`, `luft-server`, `cli`, `tuist-ex`, `noora`, `condukt`, `ai-sdk-sandbox`, `skills`, `search`, `status`,
 `grafana-datasource`, `docs`, and `handbook`.
 
 PR descriptions must explain what changed, why, the root cause for fixes, relevant

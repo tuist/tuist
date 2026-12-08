@@ -1,0 +1,71 @@
+name: AI SDK Sandbox
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ai-sdk-sandbox/**
+      - .github/workflows/ai-sdk-sandbox*.yml
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - ai-sdk-sandbox/**
+      - .github/workflows/ai-sdk-sandbox*.yml
+  merge_group: {}
+  workflow_call:
+    inputs:
+      source-sha:
+        description: "Immutable source selected by the release workflow"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ai-sdk-sandbox-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+
+jobs:
+  build:
+    name: Typecheck and pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: github.repository == 'tuist/tuist' && (github.event.pull_request.draft == false || github.event_name != 'pull_request')
+    defaults:
+      run:
+        working-directory: ai-sdk-sandbox
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source-sha || github.sha }}
+          persist-credentials: false
+      - name: Restore Aube Cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.local/share/aube
+            ~/.cache/aube
+          key: aube-${{ hashFiles('ai-sdk-sandbox/aube-lock.yaml') }}
+      - uses: ./.github/actions/mise-install
+        with:
+          install: "node aube"
+          working-directory: ai-sdk-sandbox
+      - run: aube install --frozen-lockfile
+      - run: aube run typecheck
+      # Packs the published tarball and imports it from a clean project, so a
+      # missing file or a broken export map fails here rather than on npm.
+      - name: Pack and import
+        run: |
+          set -euo pipefail
+          npm pack --pack-destination "$RUNNER_TEMP"
+          consumer="$RUNNER_TEMP/consumer"
+          mkdir -p "$consumer"
+          cd "$consumer"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "$RUNNER_TEMP"/tuist-ai-sdk-sandbox-*.tgz
+          node --input-type=module -e "const m = await import('@tuist/ai-sdk-sandbox'); if (typeof m.createTuistNetworkSandboxSession !== 'function') process.exit(1)"
