@@ -8,7 +8,6 @@ defmodule Tuist.Repo.Migrations.EnqueueGitFileChangesBackfillTest do
   alias Tuist.GitHistory
   alias Tuist.GitHistory.CommitListing
   alias Tuist.GitHistory.FileChanges
-  alias Tuist.GitHistory.Repository
   alias Tuist.GitHistory.Workers.FileChangesWorker
   alias Tuist.Repo.Migrations.EnqueueGitFileChangesBackfill
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -31,11 +30,10 @@ defmodule Tuist.Repo.Migrations.EnqueueGitFileChangesBackfillTest do
         branch_heads: [{"main", "e"}]
       )
 
-    # The migration ran while file changes were in ClickHouse.
-    # credo:disable-for-next-line ExcellentMigrations.CredoCheck.MigrationsSafety
-    Repo.update_all(from(r in Repository, where: r.id == ^repository), set: [file_changes_store: nil])
+    # Listed, with their writes queued but not run.
+    for sha <- ["c", "a", "b", "e", "unowned"],
+        do: GitHistory.record_listing(repository, sha, [%{path: "Sources/#{sha}.swift", git_blob_id: sha}])
 
-    for sha <- ["c", "a", "b", "e", "unowned"], do: CoverageFixtures.seed_listing(account, sha, ["Sources/#{sha}.swift"])
     GitHistory.record_listing(repository, "d", [%{path: "Sources/d.swift", git_blob_id: "d"}], truncated: true)
 
     # The writer already wrote `a`; `e`'s files expired.

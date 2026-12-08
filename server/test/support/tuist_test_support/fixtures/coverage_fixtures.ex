@@ -80,11 +80,8 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
   (`Tuist.GitHistory.Workers.FileChangesWorker`), as the queue would.
   """
   def write_file_changes(repository_id, sha) do
-    if FileChanges.postgres?(repository_id) do
-      FileChanges.write(repository_id, sha)
-      settle_file_changes(repository_id)
-    end
-
+    FileChanges.write(repository_id, sha)
+    settle_file_changes(repository_id)
     :ok
   end
 
@@ -100,7 +97,7 @@ defmodule TuistTestSupport.Fixtures.CoverageFixtures do
 
   @doc "Runs `settle_file_changes/1` for each of the account's repositories."
   def settle_account_file_changes(account_id) do
-    from(r in GitRepository, where: r.account_id == ^account_id and r.file_changes_store == "postgres", select: r.id)
+    from(r in GitRepository, where: r.account_id == ^account_id, select: r.id)
     |> Repo.all()
     |> Enum.each(&settle_file_changes/1)
   end

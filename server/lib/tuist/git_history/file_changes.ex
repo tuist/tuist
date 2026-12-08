@@ -60,12 +60,6 @@ defmodule Tuist.GitHistory.FileChanges do
   One repository's writes run one at a time, under its ref lock, each in one
   transaction with the listing's place, so a reader sees a commit's rows
   together with the place that names them, or neither.
-
-  A repository created before file changes moved here keeps them in
-  ClickHouse (`Tuist.GitHistory.ClickHouseFileChanges`) until
-  `Tuist.GitHistory.Workers.FileChangesBackfillWorker` copies them
-  (`Tuist.GitHistory.Repository`'s `file_changes_store`); the functions
-  here route its writes and reads there meanwhile.
   """
 
   import Ecto.Query
@@ -74,7 +68,6 @@ defmodule Tuist.GitHistory.FileChanges do
   alias Tuist.Accounts.Account
   alias Tuist.Environment
   alias Tuist.GitHistory
-  alias Tuist.GitHistory.ClickHouseFileChanges
   alias Tuist.GitHistory.Commit
   alias Tuist.GitHistory.CommitListing
   alias Tuist.GitHistory.CommitUpload
@@ -82,7 +75,6 @@ defmodule Tuist.GitHistory.FileChanges do
   alias Tuist.GitHistory.Repository
   alias Tuist.GitHistory.Upload
   alias Tuist.GitHistory.Workers.FileChangesWorker
-  alias Tuist.IngestRepo
   alias Tuist.Repo
 
   require Logger
@@ -91,14 +83,6 @@ defmodule Tuist.GitHistory.FileChanges do
   @regular_file 0o100644
   @delete_batch 50_000
   @analyzed_rows 1_000
-
-  @doc """
-  Whether the repository's file changes are in PostgreSQL, rather than
-  still in ClickHouse (`Tuist.GitHistory.Repository`'s `file_changes_store`).
-  """
-  def postgres?(repository_id) do
-    Repo.one(from(r in Repository, where: r.id == ^repository_id, select: r.file_changes_store)) == "postgres"
-  end
 
   @doc "Queues the commit's file changes to be written at its place."
   def enqueue(repository_id, sha), do: FileChangesWorker.enqueue(repository_id, sha)
@@ -246,15 +230,9 @@ defmodule Tuist.GitHistory.FileChanges do
   be copied above a commit that is not going to move, or up its own ref
   (its rows are retired).
   """
-  def write(repository_id, sha) do
-    if postgres?(repository_id),
-      do: write_staged_uploads(repository_id, sha),
-      else: ClickHouseFileChanges.write(repository_id, sha)
-  end
-
   # The staged objects are downloaded before the ref lock is taken, so
   # neither the lock nor a connection is held over a download.
-  defp write_staged_uploads(repository_id, sha) do
+  def write(repository_id, sha) do
     uploads = uploads(repository_id, sha)
     files = Enum.map(uploads, fn _upload -> Upload.temporary_path() end)
 
@@ -404,7 +382,6 @@ defmodule Tuist.GitHistory.FileChanges do
               staged: true,
               base_sha: ^base_sha,
               diff_count: ^diff_count,
-              diff_staged_at: nil,
               inserted_at: ^now
             ]
           ]
@@ -470,17 +447,13 @@ defmodule Tuist.GitHistory.FileChanges do
   repository's ref lock, which this one does not wait for.
   """
   def write_from_diff(repository_id, sha, base_sha, diff, file_limit) do
-    if postgres?(repository_id) do
-      with :ok <- unlisted(repository_id, sha),
-           {:ok, entries} <- entries(diff) do
-        GitHistory.with_refs_lock(
-          repository_id,
-          fn -> write_inline_diff(repository_id, sha, base_sha, entries, file_limit) end,
-          wait: false
-        )
-      end
-    else
-      ClickHouseFileChanges.write_from_diff(repository_id, sha, base_sha, diff, file_limit)
+    with :ok <- unlisted(repository_id, sha),
+         {:ok, entries} <- entries(diff) do
+      GitHistory.with_refs_lock(
+        repository_id,
+        fn -> write_inline_diff(repository_id, sha, base_sha, entries, file_limit) end,
+        wait: false
+      )
     end
   end
 
@@ -738,12 +711,12 @@ defmodule Tuist.GitHistory.FileChanges do
     count
   end
 
-  # A blob id as stored (`copy_blob/1` for the rows a write copies in,
-  # `blob_sql/1` for the move's) and read back (`blob_text/1`): an id Git
-  # prints (40 or 64 lowercase hex characters) as its 20 or 32 bytes, empty
-  # as null (a deleted path), and any other text as its own bytes, so it
-  # reads back as it was sent. Such a text of exactly 20 or 32 bytes gets a
-  # NUL appended, which no text holds, so it is never read as an id.
+  # A blob id as stored (`copy_blob/1`, for the rows a write copies in) and
+  # read back (`blob_text/1`): an id Git prints (40 or 64 lowercase hex
+  # characters) as its 20 or 32 bytes, empty as null (a deleted path), and
+  # any other text as its own bytes, so it reads back as it was sent. Such a
+  # text of exactly 20 or 32 bytes gets a NUL appended, which no text holds,
+  # so it is never read as an id.
   defp copy_blob(""), do: "\\N"
 
   defp copy_blob(blob) when byte_size(blob) in [40, 64] do
@@ -755,15 +728,6 @@ defmodule Tuist.GitHistory.FileChanges do
 
   defp copy_blob(blob) when byte_size(blob) in [20, 32], do: ["\\\\x", Base.encode16(blob <> <<0>>, case: :lower)]
   defp copy_blob(blob), do: ["\\\\x", Base.encode16(blob, case: :lower)]
-
-  defp blob_sql(column) do
-    """
-    CASE WHEN #{column} = '' THEN NULL
-      WHEN #{column} ~ '^([0-9a-f]{40}|[0-9a-f]{64})$' THEN decode(#{column}, 'hex')
-      WHEN octet_length(#{column}) IN (20, 32) THEN convert_to(#{column}, 'UTF8') || '\\x00'::bytea
-      ELSE convert_to(#{column}, 'UTF8') END
-    """
-  end
 
   defp blob_text(nil), do: nil
   defp blob_text(blob) when byte_size(blob) in [20, 32], do: Base.encode16(blob, case: :lower)
@@ -1351,33 +1315,25 @@ defmodule Tuist.GitHistory.FileChanges do
   inside `:directories` (as `Path.dirname/1` names them), or `:paths`.
   """
   def files(repository_id, place, opts \\ []) do
-    if postgres?(repository_id) do
-      chain = chain(place, :at)
+    chain = chain(place, :at)
 
-      {sql, params} =
-        case narrowed_sql(opts) do
-          {ids, params} -> {ids_state_sql(chain, ids), params}
-          nil -> {state_sql(chain, "TRUE"), []}
-        end
+    {sql, params} =
+      case narrowed_sql(opts) do
+        {ids, params} -> {ids_state_sql(chain, ids), params}
+        nil -> {state_sql(chain, "TRUE"), []}
+      end
 
-      Enum.map(
-        Repo.query!("SELECT p.path, s.blob FROM (#{sql}) s JOIN git_paths p ON p.id = s.path_id", [
-          repository_id | params
-        ]).rows,
-        fn [path, blob] -> %{path: path, git_blob_id: blob_text(blob)} end
-      )
-    else
-      ClickHouseFileChanges.files(repository_id, place, opts)
-    end
+    Enum.map(
+      Repo.query!("SELECT p.path, s.blob FROM (#{sql}) s JOIN git_paths p ON p.id = s.path_id", [
+        repository_id | params
+      ]).rows,
+      fn [path, blob] -> %{path: path, git_blob_id: blob_text(blob)} end
+    )
   end
 
   @doc "The blob of each of `paths` at `place`, by path; a path the commit lacks is absent."
   def blobs(repository_id, place, paths) do
-    if postgres?(repository_id) do
-      repository_id |> files(place, paths: paths) |> Map.new(&{&1.path, &1.git_blob_id})
-    else
-      ClickHouseFileChanges.blobs(repository_id, place, paths)
-    end
+    repository_id |> files(place, paths: paths) |> Map.new(&{&1.path, &1.git_blob_id})
   end
 
   @doc """
@@ -1387,17 +1343,11 @@ defmodule Tuist.GitHistory.FileChanges do
   commit's chain and not the other's are compared, in one query: each
   chain's newest row for those paths, side by side.
   """
-  def changed(repository_id, from_place, to_place, opts \\ []) do
-    if postgres?(repository_id),
-      do: changed_in_postgres(repository_id, from_place, to_place, opts),
-      else: ClickHouseFileChanges.changed(repository_id, from_place, to_place, opts)
-  end
-
   # Only the paths with a row on one chain and not the other can differ:
   # they are gathered first, narrowed by their text (a pattern runs over
   # those paths alone, not the repository's every path), and each is looked
   # up on both chains by the primary key (`ids_state_sql/2`).
-  defp changed_in_postgres(repository_id, from_place, to_place, opts) do
+  def changed(repository_id, from_place, to_place, opts \\ []) do
     from_chain = chain(from_place, :at)
     to_chain = chain(to_place, :at)
 
@@ -1560,135 +1510,6 @@ defmodule Tuist.GitHistory.FileChanges do
     |> Enum.map_join(", ", fn {segment, index} ->
       "(#{segment.ref_id}::bigint, #{Map.get(segment, :lo, 0)}, #{segment.hi}, #{index})"
     end)
-  end
-
-  @doc """
-  Moves a repository's file changes from ClickHouse to PostgreSQL, under its
-  ref lock so no write lands in either store meanwhile: copies its live rows
-  (`git_file_changes FINAL`, read on a replica that holds every quorum
-  write), keyed by the same places its listings point at, then sets its
-  `file_changes_store`. A listing staged in ClickHouse and not written yet
-  (`git_commit_files`, `git_commit_diffs`) is dropped rather than copied, so
-  the client is asked for it again. Returns the rows copied, or `:moved`
-  when the repository is already in PostgreSQL. Run by
-  `Tuist.GitHistory.Workers.FileChangesBackfillWorker`.
-  """
-  def backfill(repository_id) do
-    GitHistory.with_refs_lock(repository_id, fn ->
-      if postgres?(repository_id) do
-        :moved
-      else
-        copied = copy_clickhouse_rows(repository_id)
-        Repo.update_all(from(r in Repository, where: r.id == ^repository_id), set: [file_changes_store: "postgres"])
-
-        Repo.delete_all(from(l in CommitListing, where: l.repository_id == ^repository_id and is_nil(l.changes_ref_id)))
-
-        copied
-      end
-    end)
-  end
-
-  @backfill_chunk 50_000
-
-  defp copy_clickhouse_rows(repository_id) do
-    Repo.query!("DROP TABLE IF EXISTS git_backfill")
-
-    Repo.query!("""
-    CREATE TEMP TABLE git_backfill (ref_id bigint NOT NULL, position integer NOT NULL, path text NOT NULL,
-      blob text NOT NULL, mode integer NOT NULL, expires_at timestamptz NOT NULL) ON COMMIT DROP
-    """)
-
-    copy = SQL.stream(Repo, "COPY git_backfill FROM STDIN", [])
-
-    repository_id
-    |> clickhouse_rows()
-    |> Stream.map(fn [ref_id, position, path, blob, mode, expires_at] ->
-      [
-        Integer.to_string(ref_id),
-        ?\t,
-        Integer.to_string(position),
-        ?\t,
-        copy_text(path),
-        ?\t,
-        copy_text(blob),
-        ?\t,
-        Integer.to_string(mode),
-        ?\t,
-        expires_at |> DateTime.from_naive!("Etc/UTC") |> DateTime.to_iso8601(),
-        ?\n
-      ]
-    end)
-    |> Stream.chunk_every(2_000)
-    |> Stream.into(copy)
-    |> Stream.run()
-
-    Repo.query!("ANALYZE git_backfill")
-
-    Repo.query!(
-      "INSERT INTO git_paths (repository_id, path) SELECT DISTINCT $1::bigint, path FROM git_backfill ON CONFLICT DO NOTHING",
-      [repository_id]
-    )
-
-    %{num_rows: copied} =
-      Repo.query!(
-        """
-        INSERT INTO git_file_changes (repository_id, ref_id, path_id, position, blob, mode)
-        SELECT $1, b.ref_id, p.id, b.position, #{blob_sql("b.blob")}, b.mode
-        FROM git_backfill b
-        CROSS JOIN LATERAL (
-          SELECT id FROM git_paths WHERE repository_id = $1 AND md5(path) = md5(b.path) AND path = b.path LIMIT 1
-        ) p
-        ON CONFLICT DO NOTHING
-        """,
-        [repository_id]
-      )
-
-    # A ref's rows expire together, when the last of them would have.
-    Repo.query!(
-      """
-      UPDATE git_refs r SET file_changes_expires_at = b.expires_at
-      FROM (SELECT ref_id, max(expires_at) AS expires_at FROM git_backfill GROUP BY ref_id) b
-      WHERE r.repository_id = $1 AND r.id = b.ref_id
-      """,
-      [repository_id]
-    )
-
-    copied
-  end
-
-  # The repository's live ClickHouse rows, a chunk at a time in key order.
-  defp clickhouse_rows(repository_id) do
-    {0, 0, ""}
-    |> Stream.unfold(fn
-      :done ->
-        nil
-
-      {ref_id, position, path} ->
-        %{rows: rows} =
-          IngestRepo.query!(
-            """
-            SELECT ref_id, position, path, git_blob_id, mode, expires_at
-            FROM git_file_changes FINAL
-            WHERE repository_id = {repository_id:Int64} AND is_deleted = 0 AND expires_at > now()
-              AND (ref_id, position, path) > ({ref_id:Int64}, {position:UInt32}, {path:String})
-            ORDER BY ref_id, position, path
-            LIMIT {limit:UInt32}
-            """,
-            %{repository_id: repository_id, ref_id: ref_id, position: position, path: path, limit: @backfill_chunk},
-            settings: [select_sequential_consistency: 1]
-          )
-
-        case rows do
-          [] ->
-            nil
-
-          rows ->
-            [last_ref_id, last_position, last_path | _rest] = List.last(rows)
-            next = if length(rows) < @backfill_chunk, do: :done, else: {last_ref_id, last_position, last_path}
-            {rows, next}
-        end
-    end)
-    |> Stream.flat_map(& &1)
   end
 
   @doc """

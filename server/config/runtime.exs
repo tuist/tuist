@@ -906,9 +906,6 @@ base_queues = [
   # before them never claim a job they have no worker for.
   coverage_totals: 10,
   coverage_pins_backfill: 1,
-  # Copies each repository's Git file changes from ClickHouse into
-  # PostgreSQL, once (`Tuist.GitHistory.Workers.FileChangesBackfillWorker`).
-  git_history_backfill: 1,
   sandbox_archives: 2,
   sandbox_snapshot_copies: 1
 ]

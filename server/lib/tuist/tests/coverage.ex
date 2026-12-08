@@ -60,7 +60,6 @@ defmodule Tuist.Tests.Coverage do
   alias Tuist.ClickHouse.Inserts
   alias Tuist.ClickHouseRepo
   alias Tuist.Environment
-  alias Tuist.GitHistory
   alias Tuist.IngestRepo
   alias Tuist.Projects
   alias Tuist.Projects.Project
@@ -788,9 +787,9 @@ defmodule Tuist.Tests.Coverage do
   deltas and targets with the commit totals, by when the commit was made
   (`Tuist.Environment.coverage_commit_retention_days/1`). The tables get it
   at creation; this re-applies it after the configuration changed. The
-  commits' uploaded listings, the per-test evidence in `coverage_files`
-  (`Tuist.Tests.Coverage.Evidence.retention_days/0`) and the target sources
-  keep their own fixed days (`Tuist.GitHistory.listing_retention_days/0`).
+  per-test evidence in `coverage_files`
+  (`Tuist.Tests.Coverage.Evidence.retention_days/0`) keeps its own fixed
+  days.
   """
   def apply_retention do
     detail =
@@ -807,10 +806,7 @@ defmodule Tuist.Tests.Coverage do
         {table, days}
       end
 
-    listing_days = GitHistory.listing_retention_days()
-    IngestRepo.query!("ALTER TABLE git_commit_files MODIFY TTL toDateTime(inserted_at) + INTERVAL #{listing_days} DAY")
-
-    detail ++ commits ++ [{"git_commit_files", listing_days}]
+    detail ++ commits
   end
 
   # The run's own rows keep the file retention; its evidence (every other

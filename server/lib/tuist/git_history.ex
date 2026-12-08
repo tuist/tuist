@@ -31,31 +31,27 @@ defmodule Tuist.GitHistory do
   coverage keeps copies of a commit's place so trends outlive the graph's
   window; past it those copies are a snapshot that nothing can rebuild.
 
-  A commit's file listing (`Tuist.GitHistory.CommitFile`) is uploaded once per
-  commit by the first clean checkout that measured it, and answers what files
-  exist at the commit, which of them the project tracks
+  A commit's file listing is uploaded once per commit by the first clean
+  checkout that measured it (`Tuist.GitHistory.CommitUpload`), and answers
+  what files exist at the commit, which of them the project tracks
   (`tracked_files/3`), what blob a path had at an ancestor, and what differs
-  between two commits (`changed_files/4`). Once a ref owns the commit, the
-  listing is stored as the paths it changed (`Tuist.GitHistory.FileChanges`)
-  and read from there; the listing's own rows answer until then. A listed
-  commit no branch or pull request owns is given a detached ref for that
-  (`detach/3`).
+  between two commits (`changed_files/4`). It is stored as the paths it
+  changed on the commit's ref (`Tuist.GitHistory.FileChanges`) and read
+  only from there: until that write, the commit's files are not known. A
+  listed commit no branch or pull request owns is given a detached ref for
+  that (`detach/3`).
   """
 
   import Ecto.Query
 
-  alias Tuist.ClickHouseRepo
   alias Tuist.Environment
-  alias Tuist.GitHistory.ClickHouseFileChanges
   alias Tuist.GitHistory.Commit
-  alias Tuist.GitHistory.CommitFile
   alias Tuist.GitHistory.CommitListing
   alias Tuist.GitHistory.CommitParent
   alias Tuist.GitHistory.CommitUpload
   alias Tuist.GitHistory.FileChanges
   alias Tuist.GitHistory.Ref
   alias Tuist.GitHistory.Repository
-  alias Tuist.IngestRepo
   alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.Tests.Coverage.Deltas
@@ -180,7 +176,7 @@ defmodule Tuist.GitHistory do
   # A listing is only where the commit's file changes are written from.
   @listing_retention_days 2
 
-  @doc "How many days a commit's uploaded listing (`Tuist.GitHistory.CommitFile`) is kept."
+  @doc "How many days a commit's uploaded listing (`Tuist.GitHistory.CommitUpload`) is kept."
   def listing_retention_days, do: @listing_retention_days
 
   @doc """
@@ -279,7 +275,7 @@ defmodule Tuist.GitHistory do
 
         Repo.insert_all(
           Repository,
-          [%{account_id: account_id, key: key, file_changes_store: "postgres", inserted_at: now, updated_at: now}],
+          [%{account_id: account_id, key: key, inserted_at: now, updated_at: now}],
           on_conflict: :nothing,
           conflict_target: [:account_id, :key]
         )
@@ -1600,36 +1596,19 @@ defmodule Tuist.GitHistory do
   @doc """
   Those of `shas` whose files a client uploaded as a diff
   (`record_upload/4`) that can't be read yet: the write from it is queued
-  (another write held the repository's lock, a replica was behind), so
+  (another write held the repository's lock, a part is still missing), so
   `missing_listings/2` leaves them out, but no read of their files finds
   them until the job writes them.
   """
   def pending_files(_repository_id, []), do: []
 
   def pending_files(repository_id, shas) do
-    if FileChanges.postgres?(repository_id) do
-      staged =
-        Repo.all(
-          from(u in CommitUpload,
-            where: u.repository_id == ^repository_id and u.sha in ^shas,
-            distinct: true,
-            select: u.sha
-          )
-        )
-
-      staged -- FileChanges.current_among(repository_id, staged)
-    else
-      clickhouse_pending_files(repository_id, shas)
-    end
-  end
-
-  defp clickhouse_pending_files(repository_id, shas) do
     staged =
       Repo.all(
-        from(l in CommitListing,
-          where: l.repository_id == ^repository_id and l.sha in ^shas and l.staged and not is_nil(l.base_sha),
-          where: l.inserted_at >= ^listing_cutoff(),
-          select: l.sha
+        from(u in CommitUpload,
+          where: u.repository_id == ^repository_id and u.sha in ^shas,
+          distinct: true,
+          select: u.sha
         )
       )
 
@@ -1652,36 +1631,13 @@ defmodule Tuist.GitHistory do
   @doc """
   Whether the commit's whole file listing is known, so a path missing from
   it is not in the commit: its file changes are written where it sits
-  (`Tuist.GitHistory.FileChanges`), or its listing is stored. Not when the
-  client stopped at the file limit (`truncated`), nor, without its file
-  changes, once the listing's files expired (`listing_retention_days/0`),
-  after which the next upload stores it again.
+  (`Tuist.GitHistory.FileChanges`). Not when the client stopped at the file
+  limit (`truncated`), which writes none.
   """
   def listing_complete?(repository_id, sha), do: complete_listings(repository_id, [sha]) != []
 
   @doc "Those of `shas` whose whole file listing is known (`listing_complete?/2`)."
-  def complete_listings(repository_id, shas) do
-    # Once in PostgreSQL, a commit's files are read only from its file
-    # changes: its staged objects are only what they are written from.
-    if FileChanges.postgres?(repository_id),
-      do: FileChanges.current_among(repository_id, shas),
-      else: clickhouse_complete_listings(repository_id, shas)
-  end
-
-  defp clickhouse_complete_listings(repository_id, shas) do
-    cutoff = listing_cutoff()
-
-    listed =
-      Repo.all(
-        from(l in CommitListing,
-          where: l.repository_id == ^repository_id and l.sha in ^shas and l.staged and l.inserted_at >= ^cutoff,
-          where: not l.truncated and is_nil(l.base_sha),
-          select: l.sha
-        )
-      )
-
-    listed ++ FileChanges.current_among(repository_id, shas -- listed)
-  end
+  def complete_listings(repository_id, shas), do: FileChanges.current_among(repository_id, shas)
 
   # A day early: a listing's parts are inserted before the row that marks it
   # stored, and each part expires on its own.
@@ -1698,28 +1654,23 @@ defmodule Tuist.GitHistory do
   without staged files.
   """
   def record_listing(repository_id, sha, files, opts \\ []) do
-    cond do
-      not FileChanges.postgres?(repository_id) ->
-        record_clickhouse_listing(repository_id, sha, files, opts)
+    # A stored listing is not asked for again; an upload repeated anyway
+    # stages nothing more, once its parts add up to its file count.
+    if listing_staged?(repository_id, sha) do
+      :ok
+    else
+      files =
+        Enum.map(
+          files,
+          &%{path: Map.fetch!(&1, :path), git_blob_id: Map.get(&1, :git_blob_id) || "", mode: Map.get(&1, :mode) || 0}
+        )
 
-      # A stored listing is not asked for again; an upload repeated anyway
-      # stages nothing more, once its parts add up to its file count.
-      listing_staged?(repository_id, sha) ->
-        :ok
+      FileChanges.stage_listing_part(repository_id, sha, files)
 
-      true ->
-        files =
-          Enum.map(
-            files,
-            &%{path: Map.fetch!(&1, :path), git_blob_id: Map.get(&1, :git_blob_id) || "", mode: Map.get(&1, :mode) || 0}
-          )
-
-        FileChanges.stage_listing_part(repository_id, sha, files)
-
-        if Keyword.get(opts, :complete, true) do
-          files_count = Keyword.get_lazy(opts, :files_count, fn -> FileChanges.staged_count(repository_id, sha) end)
-          mark_listed(repository_id, sha, files_count, opts)
-        end
+      if Keyword.get(opts, :complete, true) do
+        files_count = Keyword.get_lazy(opts, :files_count, fn -> FileChanges.staged_count(repository_id, sha) end)
+        mark_listed(repository_id, sha, files_count, opts)
+      end
     end
 
     :ok
@@ -1736,29 +1687,6 @@ defmodule Tuist.GitHistory do
       )
 
     not is_nil(files_count) and FileChanges.staged_count(repository_id, sha) >= files_count
-  end
-
-  defp record_clickhouse_listing(repository_id, sha, files, opts) do
-    now = NaiveDateTime.utc_now()
-
-    files
-    |> Stream.map(fn file ->
-      %{
-        repository_id: repository_id,
-        sha: sha,
-        path: Map.fetch!(file, :path),
-        git_blob_id: Map.get(file, :git_blob_id) || "",
-        mode: Map.get(file, :mode) || 0,
-        inserted_at: now
-      }
-    end)
-    |> Stream.chunk_every(@insert_chunk_size)
-    |> Enum.each(&IngestRepo.insert_all(CommitFile, &1))
-
-    if Keyword.get(opts, :complete, true) do
-      files_count = Keyword.get_lazy(opts, :files_count, fn -> listing_size(repository_id, sha) end)
-      mark_listed(repository_id, sha, files_count, opts)
-    end
   end
 
   defp mark_listed(repository_id, sha, files_count, opts) do
@@ -1783,7 +1711,6 @@ defmodule Tuist.GitHistory do
               staged: true,
               base_sha: nil,
               diff_count: nil,
-              diff_staged_at: nil,
               inserted_at: fragment("EXCLUDED.inserted_at")
             ]
           ]
@@ -1802,7 +1729,7 @@ defmodule Tuist.GitHistory do
   (`Tuist.GitHistory.FileChanges.bases/4`; `entries` with `status` too).
   `entries` is read once, in bounded parts. Returns `:written` once the
   commit's files can be read; `:queued` when the write could not finish now
-  (another write of the repository, a replica still catching up, a commit
+  (another write of the repository, a part still missing, a commit
   no ref owns yet), which a job finishes; or `:rejected` when the diff no
   longer applies to the base's files (its file changes expired, or it adds
   a path the base has), and the client uploads the tree instead.
@@ -1812,78 +1739,9 @@ defmodule Tuist.GitHistory do
   still queued (`pending_files/2`), that write is tried again.
   """
   def record_upload(repository_id, sha, entries, base_sha \\ nil, storage_key \\ nil) do
-    cond do
-      missing_listings(repository_id, [sha]) == [] ->
-        known(repository_id, sha)
-
-      FileChanges.postgres?(repository_id) ->
-        FileChanges.record_upload(repository_id, sha, entries, base_sha, storage_key)
-
-      true ->
-        record_clickhouse_upload(repository_id, sha, entries, base_sha)
-    end
-  end
-
-  defp record_clickhouse_upload(repository_id, sha, entries, nil) do
-    if missing_listings(repository_id, [sha]) == [] do
-      known(repository_id, sha)
-    else
-      now = NaiveDateTime.utc_now()
-
-      count =
-        entries
-        |> Stream.map(&Map.merge(&1, %{repository_id: repository_id, sha: sha, inserted_at: now}))
-        |> Stream.chunk_every(@insert_chunk_size)
-        |> Enum.reduce(0, fn rows, count ->
-          IngestRepo.insert_all(CommitFile, rows, settings: [insert_quorum: "auto", insert_quorum_timeout: 10_000])
-          count + length(rows)
-        end)
-
-      record_listing(repository_id, sha, [], files_count: count)
-      write_uploaded(repository_id, sha)
-    end
-  end
-
-  defp record_clickhouse_upload(repository_id, sha, entries, base_sha) do
-    if missing_listings(repository_id, [sha]) == [] do
-      known(repository_id, sha)
-    else
-      staging = ClickHouseFileChanges.stage_diff(repository_id, sha, base_sha, entries)
-
-      Repo.insert_all(
-        CommitListing,
-        [
-          %{
-            repository_id: repository_id,
-            sha: sha,
-            files_count: 0,
-            truncated: false,
-            base_sha: base_sha,
-            diff_count: staging.count,
-            diff_staged_at: DateTime.from_naive!(staging.staged_at, "Etc/UTC"),
-            inserted_at: DateTime.truncate(DateTime.utc_now(), :second)
-          }
-        ],
-        on_conflict:
-          from(l in CommitListing,
-            where: ^dynamic(not (^stored_listing())),
-            update: [
-              set: [
-                files_count: 0,
-                truncated: false,
-                staged: true,
-                base_sha: fragment("EXCLUDED.base_sha"),
-                diff_count: fragment("EXCLUDED.diff_count"),
-                diff_staged_at: fragment("EXCLUDED.diff_staged_at"),
-                inserted_at: fragment("EXCLUDED.inserted_at")
-              ]
-            ]
-          ),
-        conflict_target: [:repository_id, :sha]
-      )
-
-      write_uploaded(repository_id, sha)
-    end
+    if missing_listings(repository_id, [sha]) == [],
+      do: known(repository_id, sha),
+      else: FileChanges.record_upload(repository_id, sha, entries, base_sha, storage_key)
   end
 
   defp known(repository_id, sha) do
@@ -1906,50 +1764,18 @@ defmodule Tuist.GitHistory do
     end
   end
 
-  defp listing_size(repository_id, sha) do
-    ClickHouseRepo.one(
-      from(f in CommitFile,
-        where: f.repository_id == ^repository_id and f.sha == ^sha,
-        select: fragment("uniqExact(?)", f.path)
-      ),
-      settings: [select_sequential_consistency: 1]
-    ) || 0
-  end
-
-  # One HTTP form field per bound path or directory, and ClickHouse refuses a
-  # request over `http_max_fields` (1000 by default).
-  @blob_paths_chunk 900
-
   @doc """
   The files of a commit with their blobs, by path, optionally narrowed to
   the paths one glob pattern matches (`match:` a pattern from
-  `Tuist.Tests.Coverage.ExcludedPaths.pattern/1`). Like every read of a
-  commit's files, from its file changes once they are written where it sits
-  (`Tuist.GitHistory.FileChanges.current/2`), and from its listing otherwise.
+  `Tuist.Tests.Coverage.ExcludedPaths.pattern/1`), read from its file
+  changes once they are written where it sits
+  (`Tuist.GitHistory.FileChanges.current/2`); empty until then.
   """
   def commit_files(repository_id, sha, opts \\ []) do
     case FileChanges.current(repository_id, sha) do
-      nil -> listed_files(repository_id, sha, opts)
+      nil -> []
       place -> repository_id |> FileChanges.files(place, Keyword.take(opts, [:match])) |> Enum.sort_by(& &1.path)
     end
-  end
-
-  defp listed_files(repository_id, sha, opts) do
-    query =
-      from(f in CommitFile,
-        where: f.repository_id == ^repository_id and f.sha == ^sha,
-        group_by: f.path,
-        select: %{path: f.path, git_blob_id: fragment("argMax(?, ?)", f.git_blob_id, f.inserted_at)},
-        order_by: f.path
-      )
-
-    query =
-      case Keyword.get(opts, :match) do
-        nil -> query
-        pattern -> where(query, [f], fragment("match(?, ?)", f.path, ^pattern))
-      end
-
-    ClickHouseRepo.all(query)
   end
 
   @doc """
@@ -1960,32 +1786,15 @@ defmodule Tuist.GitHistory do
 
   def files_in(repository_id, sha, directories) do
     case FileChanges.current(repository_id, sha) do
-      nil -> listed_files_in(repository_id, sha, directories)
+      nil -> []
       place -> FileChanges.files(repository_id, place, directories: directories)
     end
-  end
-
-  defp listed_files_in(repository_id, sha, directories) do
-    directories
-    |> Enum.uniq()
-    |> Enum.chunk_every(@blob_paths_chunk)
-    |> Enum.flat_map(fn chunk ->
-      ClickHouseRepo.all(
-        from(f in CommitFile,
-          where:
-            f.repository_id == ^repository_id and f.sha == ^sha and
-              fragment("if(position(?, '/') > 0, replaceRegexpOne(?, '/[^/]*$', ''), '.')", f.path, f.path) in ^chunk,
-          group_by: f.path,
-          select: %{path: f.path, git_blob_id: fragment("argMax(?, ?)", f.git_blob_id, f.inserted_at)}
-        )
-      )
-    end)
   end
 
   @doc """
   The tracked files of a commit for a project: the paths in the commit's
   listing that the tracked globs (`settings/1`) match, with their blobs.
-  Empty when the project tracks nothing or the listing is not stored.
+  Empty when the project tracks nothing or the commit's files are not known.
   """
   def tracked_files(%Project{} = project, repository_id, sha) do
     case settings(project).tracked_file_globs do
@@ -1995,31 +1804,16 @@ defmodule Tuist.GitHistory do
   end
 
   @doc """
-  The blob of each of `paths` at a commit, keyed by path, from the commit's
-  listing; a path the listing lacks is absent.
+  The blob of each of `paths` at a commit, keyed by path; a path the commit
+  lacks is absent, and every path while the commit's files are not known.
   """
   def blobs_at(_repository_id, _sha, []), do: %{}
 
   def blobs_at(repository_id, sha, paths) do
     case FileChanges.current(repository_id, sha) do
-      nil -> listed_blobs(repository_id, sha, paths)
+      nil -> %{}
       place -> FileChanges.blobs(repository_id, place, paths)
     end
-  end
-
-  defp listed_blobs(repository_id, sha, paths) do
-    paths
-    |> Enum.chunk_every(@blob_paths_chunk)
-    |> Enum.flat_map(fn chunk ->
-      ClickHouseRepo.all(
-        from(f in CommitFile,
-          where: f.repository_id == ^repository_id and f.sha == ^sha and f.path in ^chunk,
-          group_by: f.path,
-          select: {f.path, fragment("argMax(?, ?)", f.git_blob_id, f.inserted_at)}
-        )
-      )
-    end)
-    |> Map.new()
   end
 
   @doc """
@@ -2028,40 +1822,13 @@ defmodule Tuist.GitHistory do
   the path, or `:unknown` unless both commits' whole listings are known
   (`listing_complete?/2`). Narrowed to the paths `:match` (a pattern from
   `Tuist.Tests.Coverage.ExcludedPaths.pattern/1`) matches, to the files
-  directly inside `:directories`, or to `:paths`.
-
-  Between two commits whose file changes are written, only the paths with a
-  row on one commit's chain and not the other's are read.
+  directly inside `:directories`, or to `:paths`. Only the paths with a row
+  on one commit's chain and not the other's are read.
   """
   def changed_files(repository_id, from_sha, to_sha, opts \\ []) do
     case {FileChanges.current(repository_id, from_sha), FileChanges.current(repository_id, to_sha)} do
-      {from, to} when not is_nil(from) and not is_nil(to) ->
-        FileChanges.changed(repository_id, from, to, opts)
-
-      _places ->
-        if listing_complete?(repository_id, from_sha) and listing_complete?(repository_id, to_sha) do
-          from = narrowed_blobs(repository_id, from_sha, opts)
-          to = narrowed_blobs(repository_id, to_sha, opts)
-
-          for path <- (Map.keys(from) ++ Map.keys(to)) |> Enum.uniq() |> Enum.sort(),
-              from[path] != to[path],
-              do: %{path: path, from: from[path], to: to[path]}
-        else
-          :unknown
-        end
-    end
-  end
-
-  defp narrowed_blobs(repository_id, sha, opts) do
-    cond do
-      directories = opts[:directories] ->
-        repository_id |> files_in(sha, directories) |> Map.new(&{&1.path, &1.git_blob_id})
-
-      paths = opts[:paths] ->
-        blobs_at(repository_id, sha, Enum.uniq(paths))
-
-      true ->
-        repository_id |> commit_files(sha, Keyword.take(opts, [:match])) |> Map.new(&{&1.path, &1.git_blob_id})
+      {from, to} when not is_nil(from) and not is_nil(to) -> FileChanges.changed(repository_id, from, to, opts)
+      _places -> :unknown
     end
   end
 end
