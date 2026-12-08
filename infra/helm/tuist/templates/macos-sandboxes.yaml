@@ -156,10 +156,8 @@ spec:
 bundle's stacked image as its templates do. The default Xcode's own bundle
 boots the default image already, so listing it would warm the image twice. */}}
 {{- $warmImages := list (dict "bundle" "" "image" (ternary $rackImage $image $onRack)) }}
-{{- range $bundle := ($warm.bundles | default list) }}
-{{- if not (and $stackedRack $onRack) }}
-{{- fail "sandboxes.macos.warm.bundles needs the warm pools on a rack running stacked images (fleetSelector: the rack fleet)" }}
-{{- end }}
+{{- /* Only a rack running stacked images has bundle templates to claim with. */}}
+{{- range $bundle := (and $stackedRack $onRack | ternary ($warm.bundles | default list) list) }}
 {{- if not (has $bundle ($.Values.sandboxes.macos.bundles | default list)) }}
 {{- fail (printf "sandboxes.macos.warm.bundles: %s is not one of sandboxes.macos.bundles" $bundle) }}
 {{- end }}

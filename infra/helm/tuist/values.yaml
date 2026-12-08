@@ -3199,8 +3199,9 @@ sandboxes:
     # (8192, 16384 or 24576) is a RunnerPool on `fleetSelector` (default: the
     # macOS runner fleet) sharing its warm-pool budget with CI. The images are
     # the default Xcode's and those of the `bundles` listed, which must be
-    # `sandboxes.macos.bundles` other than the default Xcode's and need the
-    # pools on a rack running stacked images.
+    # `sandboxes.macos.bundles` other than the default Xcode's. Bundle pools
+    # render only on a rack running stacked images, the one fleet with bundle
+    # templates.
     #
     # Each pool keeps `minWarmPoolFloor` VMs, or more when it learns a floor:
     # the server reports the burst its image and shape's template boots
