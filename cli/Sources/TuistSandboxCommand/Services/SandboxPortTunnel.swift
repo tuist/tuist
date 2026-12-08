@@ -19,6 +19,8 @@ actor SandboxPortTunnel {
     enum Opened {
         /// The stream, and the session the host made resumable, when the host has sessions.
         case stream(SandboxForwardChannel, session: String?)
+        /// A new session's stream, opened with `early`, which carries bytes before the server's `answer`.
+        case early(SandboxForwardChannel, answer: SandboxPortTunnelAnswer)
         /// The server refused the connection or the tunnel, with the HTTP status when there was one.
         case refused(Int?)
         case failed(Error)
@@ -33,13 +35,16 @@ actor SandboxPortTunnel {
         case unsupported
     }
 
-    /// Opens the tunnel's WebSocket: its HTTP status, nil when there was none, and the channel, only for a 101.
-    typealias Connect = @Sendable () async throws -> (status: Int?, channel: SandboxForwardChannel?)
+    /// Opens the tunnel's WebSocket: its HTTP status, nil when there was none, the channel, only for a 101, and
+    /// whether the server holds a stream's bytes sent before its answer (`x-tuist-tunnel-features: early-data`).
+    typealias Connect = @Sendable () async throws -> (status: Int?, channel: SandboxForwardChannel?, earlyData: Bool)
 
     private let connect: Connect
     private var connecting: (generation: Int, task: Task<Connecting, Never>)?
     private var generation = 0
     private var unsupported = false
+    /// Cleared once the host refused early bytes: it has no sessions to read them as.
+    private var earlyData = true
 
     /// `connect` opens the tunnel's WebSocket, with a fresh token each time.
     init(connect: @escaping Connect) {
@@ -47,8 +52,9 @@ actor SandboxPortTunnel {
     }
 
     /// Opens a stream for the connection `connectURL` (`SandboxPortForward.connectURL`) names: its `session` and, for
-    /// a reverse forward's connection, its `connection`.
-    func open(_ connectURL: URL) async -> Opened {
+    /// a reverse forward's connection, its `connection`. With `early`, a new session's stream comes back before the
+    /// server answered when the server allows it, so its first bytes reach the sandbox a round trip sooner.
+    func open(_ connectURL: URL, early: Bool = false) async -> Opened {
         let items = URLComponents(url: connectURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
         var request: [String: String] = [:]
         for name in ["session", "connection"] {
@@ -64,17 +70,30 @@ actor SandboxPortTunnel {
             case let .failed(error):
                 return .failed(error)
             case let .connected(tunnel):
-                switch await tunnel.open(request) {
-                case let .opened(stream, session):
+                let sendEarly = early && earlyData && tunnel.earlyData && request["session"] == "new"
+                guard let (stream, answer) = await tunnel.open(request, early: sendEarly) else { continue }
+                if sendEarly { return .early(stream, answer: answer) }
+                switch await answer.value {
+                case let .opened(session):
                     return .stream(stream, session: session)
-                case let .refused(status):
+                case let .refused(status, _):
                     return .refused(status)
-                case .retry:
+                case .expired, .dropped:
                     continue
                 }
             }
         }
         return .refused(nil)
+    }
+
+    /// Opens the tunnel ahead of the first connection, so that connection skips the WebSocket's handshakes.
+    func warm() async {
+        _ = await connection()
+    }
+
+    /// Opens later streams without early bytes: the host answered `sessions_unsupported`.
+    func refuseEarlyData() {
+        earlyData = false
     }
 
     /// The open tunnel, connecting one when there is none. Callers that arrive while it connects share that attempt.
@@ -104,7 +123,7 @@ actor SandboxPortTunnel {
                     guard let socket = opened.channel else {
                         return opened.status == 404 ? .unsupported : .refused(opened.status)
                     }
-                    return .connected(SandboxPortTunnelConnection(socket: socket))
+                    return .connected(SandboxPortTunnelConnection(socket: socket, earlyData: opened.earlyData))
                 } catch {
                     return .failed(error)
                 }
@@ -113,15 +132,50 @@ actor SandboxPortTunnel {
     }
 }
 
+/// The server's answer to opening a stream, which comes once.
+final class SandboxPortTunnelAnswer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var answer: SandboxPortTunnelConnection.Answer?
+    private var waiters: [CheckedContinuation<SandboxPortTunnelConnection.Answer, Never>] = []
+
+    var value: SandboxPortTunnelConnection.Answer {
+        get async {
+            await withCheckedContinuation { continuation in
+                let ready: SandboxPortTunnelConnection.Answer? = lock.withLock {
+                    if answer == nil { waiters.append(continuation) }
+                    return answer
+                }
+                if let ready { continuation.resume(returning: ready) }
+            }
+        }
+    }
+
+    /// Sets the answer; later ones are ignored.
+    func fulfill(_ answer: SandboxPortTunnelConnection.Answer) {
+        let waiters: [CheckedContinuation<SandboxPortTunnelConnection.Answer, Never>] = lock.withLock {
+            guard self.answer == nil else { return [] }
+            self.answer = answer
+            defer { self.waiters = [] }
+            return self.waiters
+        }
+        for waiter in waiters {
+            waiter.resume(returning: answer)
+        }
+    }
+}
+
 /// One tunnel WebSocket and its streams. Each message is a kind byte, a big-endian `UInt32` stream ID and the
-/// payload: `O` opens a stream (JSON `session` and `connection`), which the server answers with `S` (JSON `session`)
-/// or `E` (JSON `status` and `code`); `D` carries bytes and `C` closes a stream, both ways.
+/// payload: `O` opens a stream (JSON `session`, `connection` and `early`), which the server answers with `S` (JSON
+/// `session`) or `E` (JSON `status` and `code`); `D` carries bytes and `C` closes a stream, both ways. After an early
+/// open, `D` may follow before the answer.
 final class SandboxPortTunnelConnection: @unchecked Sendable {
-    enum Open {
-        case opened(SandboxForwardChannel, session: String?)
-        case refused(Int?)
-        /// The tunnel ended or expired before the stream opened; open it on another.
-        case retry
+    enum Answer: Sendable {
+        case opened(session: String?)
+        case refused(Int?, code: String?)
+        /// The tunnel is past its open window; nothing reached the host, so the stream opens on another.
+        case expired
+        /// The tunnel ended before the answer; an early stream's bytes may have reached the host.
+        case dropped
     }
 
     static let open: UInt8 = 0x4F // "O"
@@ -130,22 +184,25 @@ final class SandboxPortTunnelConnection: @unchecked Sendable {
     static let data: UInt8 = 0x44 // "D"
     static let close: UInt8 = 0x43 // "C"
 
-    private struct Answer: Decodable {
+    private struct Reply: Decodable {
         let session: String?
         let status: Int?
         let code: String?
     }
 
+    /// Whether the server holds a stream's bytes sent before its answer.
+    let earlyData: Bool
     private let socket: SandboxForwardChannel
     private let lock = NSLock()
     private var lastID: UInt32 = 0
-    private var opening: [UInt32: CheckedContinuation<Open, Never>] = [:]
+    private var opening: [UInt32: SandboxPortTunnelAnswer] = [:]
     private var streams: [UInt32: AsyncThrowingStream<Data, Error>.Continuation] = [:]
     private var ended = false
     private var expired = false
 
-    init(socket: SandboxForwardChannel) {
+    init(socket: SandboxForwardChannel, earlyData: Bool = false) {
         self.socket = socket
+        self.earlyData = earlyData
         Task { await self.receiveMessages() }
     }
 
@@ -161,24 +218,33 @@ final class SandboxPortTunnelConnection: @unchecked Sendable {
         return message
     }
 
-    func open(_ request: [String: String]) async -> Open {
-        let payload = (try? JSONEncoder().encode(request)) ?? Data("{}".utf8)
-        return await withCheckedContinuation { continuation in
-            let id: UInt32? = lock.withLock {
-                guard !ended, !expired else { return nil }
-                lastID += 1
-                opening[lastID] = continuation
-                return lastID
-            }
-            guard let id else { return continuation.resume(returning: .retry) }
-            Task {
-                do {
-                    try await socket.send(Self.message(Self.open, id, payload))
-                } catch {
-                    lock.withLock { opening.removeValue(forKey: id) }?.resume(returning: .retry)
-                }
-            }
+    /// Sends `O` and returns the stream with the server's answer to come, or nil when the tunnel opens no more streams.
+    /// The stream takes bytes at once, but only an `early` open may send any before the answer.
+    func open(_ request: [String: String], early: Bool) async -> (SandboxForwardChannel, SandboxPortTunnelAnswer)? {
+        var body: [String: Any] = request
+        if early { body["early"] = true }
+        let payload = (try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])) ?? Data("{}".utf8)
+        let (messages, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
+        let answer = SandboxPortTunnelAnswer()
+        let id: UInt32? = lock.withLock {
+            guard !ended, !expired else { return nil }
+            lastID += 1
+            opening[lastID] = answer
+            streams[lastID] = continuation
+            return lastID
         }
+        guard let id else { return nil }
+        do {
+            try await socket.send(Self.message(Self.open, id, payload))
+        } catch {
+            lock.withLock {
+                opening[id] = nil
+                streams[id] = nil
+            }
+            continuation.finish(throwing: SandboxWebSocket.Closed())
+            return nil
+        }
+        return (SandboxPortTunnelStream(id: id, tunnel: self, messages: messages), answer)
     }
 
     fileprivate func send(_ id: UInt32, _ data: Data) async throws {
@@ -187,7 +253,9 @@ final class SandboxPortTunnelConnection: @unchecked Sendable {
     }
 
     fileprivate func close(_ id: UInt32) {
-        guard let stream = lock.withLock({ streams.removeValue(forKey: id) }) else { return }
+        let (stream, waiter) = lock.withLock { (streams.removeValue(forKey: id), opening.removeValue(forKey: id)) }
+        waiter?.fulfill(.dropped)
+        guard let stream else { return }
         stream.finish(throwing: SandboxWebSocket.Closed())
         Task { try? await socket.send(Self.message(Self.close, id)) }
     }
@@ -200,25 +268,20 @@ final class SandboxPortTunnelConnection: @unchecked Sendable {
             let payload = Data(message.dropFirst(5))
             switch bytes[0] {
             case Self.opened:
-                let session = (try? JSONDecoder().decode(Answer.self, from: payload))?.session
-                let (messages, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
-                let waiter = lock.withLock {
-                    let waiter = opening.removeValue(forKey: id)
-                    if waiter != nil { streams[id] = continuation }
-                    return waiter
-                }
-                waiter?.resume(returning: .opened(
-                    SandboxPortTunnelStream(id: id, tunnel: self, messages: messages),
-                    session: session
-                ))
+                let session = (try? JSONDecoder().decode(Reply.self, from: payload))?.session
+                lock.withLock { opening.removeValue(forKey: id) }?.fulfill(.opened(session: session))
             case Self.error:
-                let answer = try? JSONDecoder().decode(Answer.self, from: payload)
-                let expired = answer?.code == "tunnel_expired"
-                let waiter = lock.withLock {
+                let reply = try? JSONDecoder().decode(Reply.self, from: payload)
+                let expired = reply?.code == "tunnel_expired"
+                let (waiter, stream) = lock.withLock {
                     if expired { self.expired = true }
-                    return opening.removeValue(forKey: id)
+                    guard let waiter = opening.removeValue(forKey: id) else {
+                        return (SandboxPortTunnelAnswer?.none, AsyncThrowingStream<Data, Error>.Continuation?.none)
+                    }
+                    return (waiter, streams.removeValue(forKey: id))
                 }
-                waiter?.resume(returning: expired ? .retry : .refused(answer?.status))
+                stream?.finish(throwing: SandboxWebSocket.Closed())
+                waiter?.fulfill(expired ? .expired : .refused(reply?.status, code: reply?.code))
             case Self.data:
                 lock.withLock { streams[id] }?.yield(payload)
             case Self.close:
@@ -236,7 +299,7 @@ final class SandboxPortTunnelConnection: @unchecked Sendable {
             return (Array(opening.values), Array(streams.values))
         }
         for waiter in waiters {
-            waiter.resume(returning: .retry)
+            waiter.fulfill(.dropped)
         }
         for stream in open {
             stream.finish(throwing: SandboxWebSocket.Closed())

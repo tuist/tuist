@@ -125,6 +125,15 @@
   carry the host's records
   (`SandboxForwardRecord`, specified in tart-kubelet's `sessions.go`) and a
   dropped WebSocket, such as on a server deploy, is replaced with
+  `?session=<id>` for up to 55 s. On a tunnel whose 101 carries
+  `x-tuist-tunnel-features: early-data`, a new session's stream sends its
+  resume record and local bytes right after `O` (`"early": true`) instead of
+  waiting for `S` and the host's resume record, so a request costs one round
+  trip less; both sides start at offset 0. A host without sessions answers
+  `sessions_unsupported` and the stream opens again without early bytes. A
+  tunnel that drops before an early stream's answer ends that connection,
+  since its bytes may have reached the guest and it has no session to resume.
+  Otherwise a dropped WebSocket is replaced with
   `?session=<id>` for up to 55 s; `SandboxForwardSession` keeps the local bytes
   the sandbox has not acknowledged so nothing is lost or repeated. Without the
   header (an older server or host) the frames carry raw bytes as before.
