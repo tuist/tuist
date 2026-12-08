@@ -3944,6 +3944,13 @@ runnersFleetLinux:
   # did not build. Needs runnersController.sidecarImage. Empty leaves those
   # entries out.
   agentImage: ""
+  # One extra pool per shape, `<pool>-<shape>-images`, for runner profiles
+  # that pick an account image (accountImages): it keeps no warm runners and
+  # creates one Pod per queued job, running that job's image with the agent
+  # from agentImage. Needs agentImage and runnersController.sidecarImage;
+  # without them no pool renders and the server refuses such profiles.
+  accountImagePools:
+    enabled: false
   shapeRuntimeClass: "kata-qemu"
   shapeAutoscaling:
     enabled: true

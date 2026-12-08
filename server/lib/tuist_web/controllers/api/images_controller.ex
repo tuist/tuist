@@ -161,7 +161,7 @@ defmodule TuistWeb.API.ImagesController do
       no_content: "Image registration deleted",
       forbidden: {"Forbidden", "application/json", Error},
       not_found: {"Image not found", "application/json", Error},
-      conflict: {"Build is still active", "application/json", Error},
+      conflict: {"Build is still active, or a runner profile uses the image", "application/json", Error},
       too_many_requests: Responses.authorization_throttled()
     }
 
@@ -175,6 +175,9 @@ defmodule TuistWeb.API.ImagesController do
 
       {:error, :build_in_progress} ->
         conn |> put_status(:conflict) |> json(%{message: "Wait for the image build to finish before deleting it."})
+
+      {:error, :in_use} ->
+        conn |> put_status(:conflict) |> json(%{message: "A runner profile uses this image. Change the profile first."})
     end
   end
 

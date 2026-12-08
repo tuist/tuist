@@ -61,6 +61,9 @@ defmodule Tuist.Runners.WorkflowJob do
     # failed for a reason only the customer can fix, such as an uninstalled
     # GitHub App. See `WorkflowJobs.hold_dispatch/2`.
     field :dispatch_held_until, :utc_datetime_usec
+    # The account image an `-images` pool runs this job on (the profile's
+    # image source, digest-pinned). NULL for jobs on Tuist runner images.
+    field :runner_image, :string
 
     belongs_to :account, Account
 

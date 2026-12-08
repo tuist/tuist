@@ -133,6 +133,23 @@ defmodule Tuist.RunnersTest do
       assert {:error, :pod_retiring} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
     end
 
+    test "an image pool's Pod looks only for jobs of the image it runs, read from the Pod" do
+      fleet = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb-images"
+      image = "ghcr.io/acme/ci@sha256:#{String.duplicate("e5", 32)}"
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", fleet)}
+      end)
+
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" -> {:ok, pod_with_image("pod-1", image)} end)
+      # Its Pods never run the pool's spec.image, so they are never stale.
+      reject(&K8sClient.get_runner_pool/2)
+      reject(&Jobs.pick_queued_top_k/5)
+      expect(Jobs, :pick_queued_top_k, fn ^fleet, _, _, _, _, [runner_image: ^image] -> {:error, :empty} end)
+
+      assert {:error, :no_work_yet} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
     test "refuses a Pod that is already gone before attempting a claim" do
       expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
         {:ok, sa_with_pool_label("pod-1", "fleet-a")}
@@ -2278,6 +2295,45 @@ defmodule Tuist.RunnersTest do
       end
 
       assert %{queued: ^headroom, withheld: 2} = Runners.scaling_signals_for_fleet(fleet)
+    end
+
+    test "reports an image pool's queued jobs per image, oldest image first" do
+      account = account_fixture()
+      stub(Tuist.Environment, :runner_linux_image_pools?, fn -> true end)
+
+      stub(Catalog, :shapes, fn
+        :linux -> [%{vcpus: 4, memory_gb: 16, key: "4vcpu-16gb", default?: true, pool_dispatch_label: ""}]
+        :macos -> []
+      end)
+
+      fleet = "#{Tuist.Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb-images"
+      assert Catalog.image_pool?(fleet)
+      start = DateTime.add(DateTime.utc_now(), -600, :second)
+
+      for {image, i} <- Enum.with_index(["img-b", "img-a", "img-b"]) do
+        :ok =
+          Jobs.enqueue(%{
+            workflow_job_id: 93_000 + i,
+            account_id: account.id,
+            fleet_name: fleet,
+            platform: "linux",
+            vcpus: 4,
+            memory_gb: 16,
+            repository: "acme/cli",
+            workflow_run_id: 930_000 + i,
+            run_attempt: 1,
+            workflow_name: "CI",
+            job_name: "build",
+            head_branch: "main",
+            head_sha: "deadbeef",
+            requested_dispatch_label: "",
+            runner_image: image,
+            enqueued_at: DateTime.add(start, i, :second)
+          })
+      end
+
+      assert %{queued: 3, images: [%{image: "img-b", queued: 2}, %{image: "img-a", queued: 1}]} =
+               Runners.scaling_signals_for_fleet(fleet)
     end
 
     # Warm runners past what the pool's accounts can claim hold seats that

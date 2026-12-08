@@ -228,6 +228,9 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	if injectAgent && (pool.Spec.OS != "linux" || sidecarImage == "") {
 		return nil, fmt.Errorf("refusing to build runner Pod with agentImage: pool %q needs os linux and the controller's sidecar image", pool.Name)
 	}
+	if pool.Spec.ImagePool && !injectAgent {
+		return nil, fmt.Errorf("refusing to build runner Pod for image pool %q without agentImage", pool.Name)
+	}
 	if sidecarImage == "" {
 		sidecarImage = pool.Spec.Image
 	}

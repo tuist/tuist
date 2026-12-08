@@ -843,7 +843,8 @@ defmodule Tuist.Runners.WorkflowJobs do
         excluded_repositories,
         excluded_workflow_job_ids,
         k,
-        %DateTime{} = enqueued_floor
+        %DateTime{} = enqueued_floor,
+        opts \\ []
       )
       when (is_binary(fleet_names) or is_list(fleet_names)) and is_integer(k) and k > 0 do
     fleet_names = List.wrap(fleet_names)
@@ -881,11 +882,36 @@ defmodule Tuist.Runners.WorkflowJobs do
     |> exclude_accounts(ineligible_account_ids)
     |> exclude_repositories(excluded_repositories)
     |> exclude_workflow_jobs(excluded_workflow_job_ids)
+    |> only_runner_image(Keyword.get(opts, :runner_image, :any))
     |> Repo.all()
     |> case do
       [] -> {:error, :empty}
       candidates -> {:ok, candidates}
     end
+  end
+
+  # A runner Pod of an `-images` pool runs one image, so it takes only jobs
+  # of that image. One whose image could not be read takes nothing.
+  defp only_runner_image(query, :any), do: query
+  defp only_runner_image(query, image) when is_binary(image), do: where(query, [j], j.runner_image == ^image)
+  defp only_runner_image(query, nil), do: where(query, false)
+
+  @doc """
+  The dispatchable `queued` jobs of `fleet_name` as `{account_id,
+  runner_image}`, oldest first and at most `limit`, for an `-images` pool's
+  per-image demand.
+  """
+  def queued_images(fleet_name, %DateTime{} = enqueued_floor, limit) when is_binary(fleet_name) do
+    Repo.all(
+      from(j in WorkflowJob,
+        where: j.fleet_name == ^fleet_name and j.status == "queued" and j.enqueued_at > ^enqueued_floor,
+        where: not is_nil(j.runner_image),
+        where: ^not_held(),
+        order_by: [asc: j.enqueued_at, asc: j.workflow_job_id],
+        limit: ^limit,
+        select: {j.account_id, j.runner_image}
+      )
+    )
   end
 
   @doc """
@@ -1355,7 +1381,8 @@ defmodule Tuist.Runners.WorkflowJobs do
     job_name: "",
     head_branch: "",
     head_sha: "",
-    requested_dispatch_label: ""
+    requested_dispatch_label: "",
+    runner_image: nil
   ]
 
   defp base_row(attrs) do

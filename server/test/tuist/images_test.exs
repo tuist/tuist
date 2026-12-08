@@ -143,6 +143,27 @@ defmodule Tuist.ImagesTest do
     assert Images.runnable(account, template) == {:error, :not_found}
   end
 
+  test "an image a runner profile runs cannot be deleted until the profile drops it", %{account: account} do
+    {:ok, image} = Images.register(account, @attrs)
+    image = image |> Ecto.Changeset.change(state: "converted") |> Repo.update!()
+
+    profile =
+      Repo.insert!(%Tuist.Runners.Profile{
+        account_id: account.id,
+        name: "custom",
+        platform: :linux,
+        vcpus: 4,
+        memory_gb: 16,
+        account_image_id: image.id
+      })
+
+    assert Images.delete(account, image.id) == {:error, :in_use}
+    assert Repo.get(Image, image.id)
+
+    profile |> Ecto.Changeset.change(account_image_id: nil) |> Repo.update!()
+    assert :ok = Images.delete(account, image.id)
+  end
+
   test "account deletion removes registrations", %{account: account} do
     assert {:ok, image} = Images.register(account, @attrs)
     Repo.delete!(account)

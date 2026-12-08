@@ -73,6 +73,9 @@ spec:
                 agentImage:
                   type: string
                   description: Linux only, requires sidecarImage. OCI ref of the image that carries Tuist's runner agent under /opt/tuist-agent; an init container copies it into the runner Pod so `image` can be one Tuist did not build.
+                imagePool:
+                  type: boolean
+                  description: Linux only, requires agentImage. Each runner Pod runs the account image of one queued job instead of `image`, and takes only jobs of that image.
                 fleetSelector:
                   type: string
                   description: Value of `tuist.dev/fleet=<name>` Pods in this pool pin to via nodeSelector.

@@ -1000,6 +1000,22 @@ defmodule Tuist.Runners.DispatchTest do
                Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-default"])
     end
 
+    test "routes an account-image profile to the shape's image pool with its source", %{account: account} do
+      stub(Environment, :runner_linux_image_pools?, fn -> true end)
+      source = "ghcr.io/acme/ci@sha256:#{String.duplicate("d4", 32)}"
+      {:ok, image} = Tuist.Images.register(account, %{name: "custom", source: source})
+      image |> Ecto.Changeset.change(state: "converted") |> Repo.update!()
+
+      {:ok, _} =
+        Profiles.create(account, %{"name" => "custom", "vcpus" => 4, "memory_gb" => 16, "account_image_id" => image.id})
+
+      assert {:ok, %{pool_name: "tuist-runner-pool-linux-4vcpu-16gb-images", runner_image: ^source}} =
+               Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-custom"])
+
+      assert {:ok, %{pool_name: "tuist-runner-pool-linux-4vcpu-16gb", runner_image: nil}} =
+               Dispatch.resolve_dispatch_target(account, ["self-hosted", "tuist-default"])
+    end
+
     test "routes each OS version to its own pool", %{account: account} do
       {:ok, _} =
         Profiles.create(account, %{"name" => "jammy", "vcpus" => 4, "memory_gb" => 16, "os_version" => "ubuntu-22.04"})

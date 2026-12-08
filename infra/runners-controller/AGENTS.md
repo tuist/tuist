@@ -1318,7 +1318,17 @@ image, an `agent` init container copies `/opt/tuist-agent` into the
 `/opt/tuist` (`TUIST_AGENT_ROOT`), and `dind-externals` copies the
 externals from the agent image instead. Only `runner` runs the job
 image. Changing `agentImage` replaces the pool's idle Pods
-(`isStaleAgentImage`):
+(`isStaleAgentImage`).
+
+An image pool (`spec.imagePool`, Helm's per-shape `-images` pools behind
+`runnersFleetLinux.accountImagePools`) runs account images and needs
+`agentImage`. It keeps no warm runners: the reconciler creates one Pod per
+queued job in the server's `images` signal (digest-pinned only), running
+that job's image, and retires idle Pods of an image no queued job needs after
+`imagePoolSurplusGrace`. `spec.image` is only a placeholder there, so its
+Pods are never stale on image (`controllers/image_pool.go`).
+
+The containers:
 
 - **`poller` init container** — the only container that mounts the
   audience-scoped projected token (`tuist-runner-token`). Runs

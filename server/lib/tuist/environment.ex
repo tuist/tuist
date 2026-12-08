@@ -2690,6 +2690,10 @@ defmodule Tuist.Environment do
   # builder that is waiting for a seat.
   def account_image_builder_fleet, do: System.get_env("TUIST_ACCOUNT_IMAGE_BUILDER_FLEET", "runners-linux")
 
+  # Set by the chart when it renders each Linux shape's shared `-images`
+  # RunnerPool, so profiles can select account images only where a pool runs them.
+  def runner_linux_image_pools?, do: System.get_env("TUIST_RUNNER_LINUX_IMAGE_POOLS") == "1"
+
   @doc """
   Kubernetes namespace the sandboxd DaemonSet runs in. The node
   WebSocket endpoint only accepts ServiceAccount tokens reviewed

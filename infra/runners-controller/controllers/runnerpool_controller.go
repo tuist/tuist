@@ -622,12 +622,32 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	}
 
+	// An image pool creates a Pod only for a queued job's image that no idle
+	// Pod of the pool runs yet, still within the replica gap and admission.
+	var poolImages []string
+	var surplus map[*corev1.Pod]bool
+	if pool.Spec.ImagePool {
+		demand, err := r.imageDemand(ctx, pool)
+		if err != nil {
+			logger.Error(err, "read image pool demand; creating no runner")
+			createLimit = 0
+		} else {
+			poolImages = imagesToCreate(demand, idleAlive)
+			createLimit = min(createLimit, len(poolImages))
+			surplus = surplusImagePods(demand, idleAlive, r.now())
+		}
+	}
+
 	// Idle Pods take the oldest queued jobs first, so a new Pod's cache
 	// volume preference is the one for the job after them.
 	queuePosition := len(idleAlive)
 	created := 0
 	for i := 0; i < createLimit; i++ {
-		name, err := r.createRunner(ctx, pool, queuePosition+i)
+		image := ""
+		if pool.Spec.ImagePool {
+			image = poolImages[i]
+		}
+		name, err := r.createRunner(ctx, pool, queuePosition+i, image)
 		if err != nil {
 			logger.Error(err, "create runner; will retry")
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
@@ -684,6 +704,31 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		}
 	}
 	retire := max(overflow, forSandboxes)
+	if pool.Spec.ImagePool && surplus != nil {
+		// Surplus Pods (an image no queued job needs) go right after the ones
+		// marked for a sandbox and are always retired; overflow beyond them
+		// takes Pods marked for a sibling, then the rest.
+		imageRank := func(p *corev1.Pod) int {
+			switch rank := markRank(p); {
+			case rank == 0:
+				return 0
+			case surplus[p]:
+				return 1
+			default:
+				return rank + 1
+			}
+		}
+		sort.SliceStable(idleAlive, func(a, b int) bool {
+			return imageRank(idleAlive[a]) < imageRank(idleAlive[b])
+		})
+		leaving := 0
+		for _, p := range idleAlive {
+			if imageRank(p) <= 1 {
+				leaving++
+			}
+		}
+		retire = max(overflow, leaving)
+	}
 	scaledDown := 0
 	for i := 0; i < retire && i < len(idleAlive); i++ {
 		p := idleAlive[i]
@@ -805,7 +850,9 @@ func (r *RunnerPoolReconciler) reconcileDelete(ctx context.Context, pool *tuistv
 // on" from the validated SA name alone. `queuePosition` is the queued
 // job the Pod is expected to take, counted from the oldest, which picks
 // its cache volume placement preference.
-func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.RunnerPool, queuePosition int) (string, error) {
+// `image` is the runner image of an image pool's Pod (the queued job's
+// account image); empty runs the pool's spec.image.
+func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.RunnerPool, queuePosition int, image string) (string, error) {
 	suffix, err := randHex(4)
 	if err != nil {
 		return "", fmt.Errorf("generate suffix: %w", err)
@@ -820,7 +867,12 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 		return "", fmt.Errorf("create sa: %w", err)
 	}
 
-	pod, err := podtemplate.Build(pool, name, name, r.DispatchURL, r.DispatchInternalURL, r.DindImage, r.SidecarImage, r.RegistryMirror, r.ClusterDNSIP, r.ClusterDomain, r.ExecutionEndpoint)
+	template := pool
+	if image != "" {
+		template = pool.DeepCopy()
+		template.Spec.Image = image
+	}
+	pod, err := podtemplate.Build(template, name, name, r.DispatchURL, r.DispatchInternalURL, r.DindImage, r.SidecarImage, r.RegistryMirror, r.ClusterDNSIP, r.ClusterDomain, r.ExecutionEndpoint)
 	if err != nil {
 		return "", fmt.Errorf("build pod: %w", err)
 	}
@@ -1302,7 +1354,8 @@ func guestVCPUsOf(pod *corev1.Pod) int32 {
 // recycle Pending Pods on the next reconcile so a fresh image rolls
 // out without an operator-driven `kubectl delete pod` dance.
 func isStaleImage(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
-	if len(pod.Spec.Containers) == 0 {
+	// An image pool's Pods each run their job's image, never spec.image.
+	if pool.Spec.ImagePool || len(pod.Spec.Containers) == 0 {
 		return false
 	}
 	return pod.Spec.Containers[0].Image != pool.Spec.Image

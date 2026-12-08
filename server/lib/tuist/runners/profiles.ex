@@ -24,6 +24,8 @@ defmodule Tuist.Runners.Profiles do
   """
   import Ecto.Query
 
+  alias Tuist.Environment
+  alias Tuist.Images
   alias Tuist.Repo
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.Catalog
@@ -31,7 +33,7 @@ defmodule Tuist.Runners.Profiles do
 
   @max_per_account 10
 
-  @resource_fields ~w(vcpus memory_gb xcode_version os_version)
+  @resource_fields ~w(vcpus memory_gb xcode_version os_version account_image_id)
 
   @doc """
   Cap on profiles per account. Surfaced so the LiveView can disable
@@ -77,6 +79,7 @@ defmodule Tuist.Runners.Profiles do
     else
       %Profile{}
       |> Profile.changeset(attrs, catalog_opts_for(parse_platform(attrs)))
+      |> validate_account_image(account_id)
       |> Repo.insert()
     end
   end
@@ -194,12 +197,31 @@ defmodule Tuist.Runners.Profiles do
         attrs =
           if platform == :linux and is_nil(profile.os_version), do: put_default_os_version(attrs, :linux), else: attrs
 
-        Profile.changeset(profile, attrs, catalog_opts_for(platform))
+        profile
+        |> Profile.changeset(attrs, catalog_opts_for(platform))
+        |> validate_account_image(profile.account_id)
       else
         Profile.cache_settings_changeset(profile, attrs)
       end
 
     update_revoking_writers(changeset)
+  end
+
+  # Only the account's own image, and only one that passed the guest
+  # contract, can be selected. Another account's image ID reads as absent.
+  defp validate_account_image(changeset, account_id) do
+    Ecto.Changeset.validate_change(changeset, :account_image_id, fn :account_image_id, id ->
+      cond do
+        not Environment.runner_linux_image_pools?() ->
+          [account_image_id: "account images are not available on runners yet"]
+
+        match?({:ok, _}, Images.runner_image(%{id: account_id}, id)) ->
+          []
+
+        true ->
+          [account_image_id: "must be one of this account's converted images"]
+      end
+    end)
   end
 
   defp update_revoking_writers(changeset) do
@@ -366,7 +388,8 @@ defmodule Tuist.Runners.Profiles do
     end)
     |> case do
       nil -> {:error, :no_matching_profile}
-      profile -> {:ok, profile}
+      %Profile{account_image_id: nil} = profile -> {:ok, profile}
+      profile -> {:ok, Repo.preload(profile, :account_image)}
     end
   end
 

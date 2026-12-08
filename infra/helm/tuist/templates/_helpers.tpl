@@ -2329,6 +2329,18 @@ runner agent from `runnersFleetLinux.agentImage`; it is left out the same way
 while that or `runnersController.sidecarImage` is unset, since the agent's
 Pods keep the dispatch token in the sidecars.
 */}}
+{{/*
+Whether each Linux shape renders its account-image pool: "true" or empty.
+The server's TUIST_RUNNER_LINUX_IMAGE_POOLS follows the same answer, so a
+profile can pick an account image only where a pool runs it.
+*/}}
+{{- define "tuist.runnersLinuxImagePools" -}}
+{{- $values := .Values.runnersFleetLinux -}}
+{{- if and $values.enabled $values.shapes (dig "accountImagePools" "enabled" false $values) $values.agentImage .Values.runnersController.sidecarImage -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "tuist.runnersLinuxOSVersions" -}}
 {{- $values := .Values.runnersFleetLinux -}}
 {{- $entries := $values.osVersions | default list -}}

@@ -798,6 +798,12 @@ can raise it.
 {{- $shapeRuntimeClass := .Values.runnersFleetLinux.shapeRuntimeClass | default "" }}
 {{- $shapeAutoscalingDefaults := .Values.runnersFleetLinux.shapeAutoscaling | default dict }}
 {{- $osVersions := include "tuist.runnersLinuxOSVersions" $ | fromJsonArray }}
+{{- /* A shape's account-image pool (`accountImagePools`) rides along as one
+more variant: suffix `images`, no warm runners, and spec.image only a
+placeholder, since each Pod runs its job's image (`spec.imagePool`). */}}
+{{- if include "tuist.runnersLinuxImagePools" $ }}
+{{- $osVersions = append $osVersions (dict "tag" "images" "default" false "image" $shapeImage "agentImage" $.Values.runnersFleetLinux.agentImage "imagePool" true "autoscaling" (dict "minWarmPoolFloor" 0 "maxLearnedWarmPoolFloor" 0 "minLearnedWarmPoolFloor" 0)) }}
+{{- end }}
 {{- range $shape := $shapes }}
 {{- range $os := $osVersions }}
 {{- $vcpus := required "runnersFleetLinux.shapes[].vcpus required" $shape.vcpus | int }}
@@ -859,7 +865,9 @@ metadata:
     {{- if $isDefault }}
     tuist.dev/shape-default: "true"
     {{- end }}
-    tuist.dev/os-version: {{ $os.osVersion | quote }}
+    {{- with $os.osVersion }}
+    tuist.dev/os-version: {{ . | quote }}
+    {{- end }}
     {{- if $os.default }}
     tuist.dev/os-default: "true"
     {{- end }}
@@ -878,6 +886,9 @@ spec:
   os: linux
   {{- with $os.agentImage }}
   agentImage: {{ . | quote }}
+  {{- end }}
+  {{- if $os.imagePool }}
+  imagePool: true
   {{- end }}
   fleetSelector: {{ $hostFleetName | quote }}
   dispatchLabel: {{ $dispatchLabel | quote }}

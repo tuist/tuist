@@ -48,6 +48,15 @@ type Signals struct {
 	// warm spares only when there are no queued candidates. Older servers omit
 	// it, leaving the existing golden-only placement unchanged.
 	RecentPreferredNodes []string `json:"recent_preferred_nodes,omitempty"`
+	// Images is an image pool's dispatchable queued jobs counted by the
+	// account image they run, oldest job first. Other pools omit it.
+	Images []ImageDemand `json:"images,omitempty"`
+}
+
+// ImageDemand is how many dispatchable jobs of an image pool run Image.
+type ImageDemand struct {
+	Image  string `json:"image"`
+	Queued int32  `json:"queued"`
 }
 
 // CurrentOccupancy returns the server's complete capacity-held signal.

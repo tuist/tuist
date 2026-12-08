@@ -1913,3 +1913,11 @@ func hasMount(mounts []corev1.VolumeMount, name, path string) bool {
 	}
 	return false
 }
+
+func TestBuild_RefusesImagePoolWithoutAgentImage(t *testing.T) {
+	pool := basePool("linux")
+	pool.Spec.ImagePool = true
+	if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "ghcr.io/tuist/sidecar:test", "", "", "", ""); err == nil {
+		t.Fatal("Build returned no error for an image pool without agentImage")
+	}
+}

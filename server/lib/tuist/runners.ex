@@ -736,23 +736,73 @@ defmodule Tuist.Runners do
     {queued, withheld} = dispatchable_queued_count(fleet_name)
     {preferred, recent_preferred} = preferred_nodes(fleet_name)
 
-    Map.merge(
-      %{
-        fleet: fleet_name,
-        claimed: claimed,
-        occupied: occupied,
-        queued: queued,
-        withheld: withheld,
-        p95_concurrent_last_hour: RunnerSessions.p95_concurrent_last_hour(fleet_name),
-        learned_warm_floor: claimable_learned_warm_floor(fleet_name),
-        hours_with_jobs: LearnedWarmFloors.hours_with_jobs(fleet_name),
-        cold_jobs: LearnedWarmFloors.cold_jobs(fleet_name),
-        remote_execution_floor_slots: LearnedFloor.slots(),
-        preferred_nodes: preferred,
-        recent_preferred_nodes: recent_preferred
-      },
-      macos_sandbox_warm_signals(fleet_name)
-    )
+    %{
+      fleet: fleet_name,
+      claimed: claimed,
+      occupied: occupied,
+      queued: queued,
+      withheld: withheld,
+      p95_concurrent_last_hour: RunnerSessions.p95_concurrent_last_hour(fleet_name),
+      learned_warm_floor: claimable_learned_warm_floor(fleet_name),
+      hours_with_jobs: LearnedWarmFloors.hours_with_jobs(fleet_name),
+      cold_jobs: LearnedWarmFloors.cold_jobs(fleet_name),
+      remote_execution_floor_slots: LearnedFloor.slots(),
+      preferred_nodes: preferred,
+      recent_preferred_nodes: recent_preferred
+    }
+    |> Map.merge(macos_sandbox_warm_signals(fleet_name))
+    |> Map.merge(image_pool_signals(fleet_name, queued))
+  end
+
+  # An image pool's runner Pods each run one job's image, so the controller
+  # creates them per image: the dispatchable queued jobs counted by image,
+  # oldest first, each account up to its headroom and all of them up to the
+  # pool's dispatchable count.
+  @image_demand_limit 500
+
+  defp image_pool_signals(fleet_name, dispatchable) do
+    if Catalog.image_pool?(fleet_name) do
+      rows = Jobs.queued_images(fleet_name, @image_demand_limit)
+
+      headrooms =
+        case Catalog.resources_for_fleet(fleet_name) do
+          {:ok, resources} ->
+            rows |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Concurrency.headroom_jobs_by_account(resources)
+
+          {:error, _reason} ->
+            nil
+        end
+
+      counts = count_images(rows, headrooms, dispatchable)
+
+      images =
+        for image <- rows |> Enum.map(&elem(&1, 1)) |> Enum.uniq(), Map.has_key?(counts, image) do
+          %{image: image, queued: Map.fetch!(counts, image)}
+        end
+
+      %{images: images}
+    else
+      %{}
+    end
+  end
+
+  # Queued jobs per image, taking each account's jobs up to its headroom
+  # (nil when the pool's resources are unknown) and all of them up to
+  # `dispatchable`.
+  defp count_images(rows, headrooms, dispatchable) do
+    {counts, _headrooms, _left} =
+      Enum.reduce(rows, {%{}, headrooms, dispatchable}, fn {account_id, image}, {counts, headrooms, left} ->
+        headroom = if headrooms, do: Map.get(headrooms, account_id, 0), else: left
+
+        if left > 0 and headroom > 0 do
+          headrooms = headrooms && Map.put(headrooms, account_id, headroom - 1)
+          {Map.update(counts, image, 1, &(&1 + 1)), headrooms, left - 1}
+        else
+          {counts, headrooms, left}
+        end
+      end)
+
+    counts
   end
 
   # Warm runners beyond what the pool's accounts can claim go unused while
@@ -935,7 +985,17 @@ defmodule Tuist.Runners do
          {:ok, fleet_name} <- pool_label(sa) do
       case check_not_stale(namespace, sa_name, fleet_name) do
         {:ok, node_name} ->
-          pod = %{node_name: node_name, guest: guest, site: Sites.claim_site(fleet_name, node_name)}
+          pod = %{node_name: node_name, guest: guest, site: Sites.claim_site(fleet_name, node_name), runner_image: :any}
+          {claim_and_serve(namespace, sa_name, fleet_name, pod), fleet_name}
+
+        {:ok, node_name, runner_image} ->
+          pod = %{
+            node_name: node_name,
+            guest: guest,
+            site: Sites.claim_site(fleet_name, node_name),
+            runner_image: runner_image
+          }
+
           {claim_and_serve(namespace, sa_name, fleet_name, pod), fleet_name}
 
         {:error, reason} ->
@@ -1377,19 +1437,36 @@ defmodule Tuist.Runners do
   # "oldest queued job".
   defp pick_affine_candidate(
          fleet_name,
-         %{node_name: node_name},
+         %{node_name: node_name} = pod,
          excluded_account_ids,
          excluded_repositories,
          excluded_workflow_job_ids
        ) do
+    picked =
+      case Map.get(pod, :runner_image, :any) do
+        :any ->
+          Jobs.pick_queued_top_k(
+            fleet_name,
+            excluded_account_ids,
+            excluded_repositories,
+            excluded_workflow_job_ids,
+            volume_affinity_top_k()
+          )
+
+        # An image pool's Pod takes only jobs of the image it runs.
+        runner_image ->
+          Jobs.pick_queued_top_k(
+            fleet_name,
+            excluded_account_ids,
+            excluded_repositories,
+            excluded_workflow_job_ids,
+            volume_affinity_top_k(),
+            runner_image: runner_image
+          )
+      end
+
     result =
-      case Jobs.pick_queued_top_k(
-             fleet_name,
-             excluded_account_ids,
-             excluded_repositories,
-             excluded_workflow_job_ids,
-             volume_affinity_top_k()
-           ) do
+      case picked do
         {:ok, candidates} ->
           if volume_affinity_enabled?(fleet_name) do
             select_affine_candidate(candidates, fleet_name, node_name)
@@ -2168,6 +2245,13 @@ defmodule Tuist.Runners do
 
             {:error, :pod_committed}
 
+          Catalog.image_pool?(fleet_name) ->
+            # Each Pod of an image pool runs the image of the job it was
+            # created for, never the pool's, so it is never stale; it takes
+            # only jobs of its own image. The image is the runner container's,
+            # read from the Pod the controller created, not from the guest.
+            {:ok, node_name_of(pod), runner_image_of(pod)}
+
           true ->
             check_image_staleness(namespace, fleet_name, pod)
         end
@@ -2176,7 +2260,19 @@ defmodule Tuist.Runners do
         # Pod unreadable (transient apiserver blip / not in cluster). We can't
         # check commitment or staleness; degrade to "no preference" and let the
         # claim path proceed, same as a pool-lookup miss.
-        {:ok, nil}
+        unreadable_pod(fleet_name)
+    end
+  end
+
+  # An image pool's Pod without a readable image takes no job.
+  defp unreadable_pod(fleet_name) do
+    if Catalog.image_pool?(fleet_name), do: {:ok, nil, nil}, else: {:ok, nil}
+  end
+
+  defp runner_image_of(pod) do
+    case pod_image(pod) do
+      {:ok, image} -> image
+      :error -> nil
     end
   end
 

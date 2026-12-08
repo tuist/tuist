@@ -66,6 +66,14 @@ type RunnerPoolSpec struct {
 	// +optional
 	AgentImage string `json:"agentImage,omitempty"`
 
+	// ImagePool makes the pool run account images: each runner Pod runs the
+	// image of one queued job (the server's per-image demand,
+	// `scaling.Signals.Images`) with the agent bundle from AgentImage, and
+	// takes only jobs of that image. Image is then unused by its Pods and
+	// never makes them stale. Linux only; requires AgentImage.
+	// +optional
+	ImagePool bool `json:"imagePool,omitempty"`
+
 	// FleetSelector is the value of `tuist.dev/fleet=<name>` Pods
 	// in this pool pin to via nodeSelector. Multiple RunnerPools
 	// can share a node fleet (bin-pack different images on the

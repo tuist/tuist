@@ -384,6 +384,12 @@ environment.
             {{- end }}
             - name: TUIST_RUNNER_LINUX_SHAPES
               value: {{ $serverShapes | toJson | quote }}
+            {{- if include "tuist.runnersLinuxImagePools" $ }}
+            # Each shape renders its account-image pool (`<shape>-images`),
+            # so runner profiles may pick an account image.
+            - name: TUIST_RUNNER_LINUX_IMAGE_POOLS
+              value: "1"
+            {{- end }}
             # The Ubuntu releases the shape pools above run on, limited to
             # those with an image, so profiles only offer an OS with pools.
             {{- $serverOSVersions := list }}

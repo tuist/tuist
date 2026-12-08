@@ -5,7 +5,8 @@ defmodule Tuist.Images do
   Sources are immutable and digest-pinned. Registration validates the reference,
   not its availability, anonymous pull access, architecture or guest contract.
   Nothing fetches or executes an image here. A converted image can be selected
-  as a Linux sandbox's template (`sandbox_template/1`), not yet by a runner.
+  as a Linux sandbox's template (`sandbox_template/1`), and a Linux runner
+  profile can run one that converted (`runner_image/2`).
   Callers authorize the account before entering this context; every lookup and deletion also scopes by that account.
   """
 
@@ -15,6 +16,7 @@ defmodule Tuist.Images do
   alias Tuist.Accounts.Account
   alias Tuist.Images.Image
   alias Tuist.Repo
+  alias Tuist.Runners.Profile
 
   @max_per_account 20
 
@@ -63,6 +65,28 @@ defmodule Tuist.Images do
   end
 
   def runnable(_account, _template), do: {:error, :not_found}
+
+  # A converted image passed the guest contract; an expired one did too and
+  # only lost its sandbox artifact. Runners pull the OCI source itself, so
+  # both can run CI.
+  @runner_states ~w(converted expired)
+
+  @doc """
+  The account's image a runner profile may run: one that passed the guest
+  contract. Runners pull its OCI source, not the converted artifact.
+  """
+  def runner_image(%{id: account_id}, id) do
+    with {:ok, id} <- Ecto.UUID.cast(id),
+         %Image{} = image <-
+           Repo.one(from i in Image, where: i.id == ^id and i.account_id == ^account_id and i.state in @runner_states) do
+      {:ok, image}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  @doc "Whether a runner can run `image` (`runner_image/2`)."
+  def runner_image?(%Image{state: state}), do: state in @runner_states
 
   def list(%Account{id: account_id}) do
     Repo.all(from i in Image, where: i.account_id == ^account_id, order_by: i.name)
@@ -125,7 +149,7 @@ defmodule Tuist.Images do
             case Repo.get_by(Image, account_id: account_id, id: id) do
               nil -> Repo.rollback(:not_found)
               %Image{state: state} when state in ["queued", "building"] -> Repo.rollback(:build_in_progress)
-              image -> Repo.delete!(image)
+              image -> delete_unused!(image)
             end
           end)
 
@@ -136,6 +160,22 @@ defmodule Tuist.Images do
 
       _ ->
         {:error, :not_found}
+    end
+  end
+
+  # A runner profile that runs the image keeps it: its jobs would otherwise
+  # have no image to run. The foreign key settles a profile that selects the
+  # image concurrently with this delete.
+  defp delete_unused!(%Image{id: id} = image) do
+    if Repo.exists?(from p in Profile, where: p.account_image_id == ^id), do: Repo.rollback(:in_use)
+
+    image
+    |> Changeset.change()
+    |> Changeset.foreign_key_constraint(:id, name: :runner_profiles_account_image_id_fkey)
+    |> Repo.delete()
+    |> case do
+      {:ok, image} -> image
+      {:error, _changeset} -> Repo.rollback(:in_use)
     end
   end
 end

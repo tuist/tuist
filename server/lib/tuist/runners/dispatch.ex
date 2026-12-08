@@ -37,6 +37,7 @@ defmodule Tuist.Runners.Dispatch do
   alias Tuist.Accounts
   alias Tuist.Environment
   alias Tuist.FeatureFlags
+  alias Tuist.Images.Image
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client
   alias Tuist.Runners.Allowance
@@ -699,6 +700,7 @@ defmodule Tuist.Runners.Dispatch do
       account_id: account.id,
       fleet_name: target.pool_name,
       requested_dispatch_label: target.requested_dispatch_label,
+      runner_image: Map.get(target, :runner_image),
       platform: Atom.to_string(target.platform),
       vcpus: target.vcpus,
       memory_gb: target.memory_gb,
@@ -752,7 +754,8 @@ defmodule Tuist.Runners.Dispatch do
            requested_dispatch_label: Profile.dispatch_label(profile),
            platform: profile.platform,
            vcpus: profile.vcpus,
-           memory_gb: profile.memory_gb
+           memory_gb: profile.memory_gb,
+           runner_image: profile_runner_image(profile)
          }}
 
       {:error, :no_matching_profile} = err ->
@@ -771,6 +774,12 @@ defmodule Tuist.Runners.Dispatch do
   end
 
   defp profile_pool_name(_account, profile), do: Catalog.pool_name(profile)
+
+  # A profile that selects an account image runs its digest-pinned source on
+  # the shape's `-images` pool (`Catalog.pool_name/1`); the job row records it
+  # so dispatch hands the job only to a runner Pod of that image.
+  defp profile_runner_image(%Profile{account_image: %Image{source: source}}), do: source
+  defp profile_runner_image(_profile), do: nil
 
   # A line whose next runner image is in rollout runs it on a second rack pool
   # beside its own, `<pool>-candidate` (`runnersFleet.runnerImageCandidateDigests`),

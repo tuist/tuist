@@ -2188,7 +2188,7 @@ func TestCreateRunner_RequestsAMacosVMSlotForDarwinPools(t *testing.T) {
 			scheme := mustScheme(t)
 			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tc.pool).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
 			r := &RunnerPoolReconciler{Client: c, Scheme: scheme, DispatchURL: "http://dispatch", DindImage: "dind", MacosVMResource: true}
-			if _, err := r.createRunner(context.Background(), tc.pool, 0); err != nil {
+			if _, err := r.createRunner(context.Background(), tc.pool, 0, ""); err != nil {
 				t.Fatalf("createRunner: %v", err)
 			}
 			var pods corev1.PodList

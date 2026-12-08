@@ -158,6 +158,22 @@ and tart-kubelet call it.
   `infra/linux-runner-image/image-rollout.md`.
 - OS does not change billing: metering is per shape (`billing_multiplier/3`).
 
+## Account images on runners
+
+- A Linux profile with `account_image_id` (one of the account's own
+  `converted` or `expired` `Tuist.Images`) queues on its shape's shared
+  `-images` pool (`Catalog.pool_name/1`), and the job row records the image's
+  digest-pinned source in `runner_image`. Profiles may select one only while
+  Helm renders those pools (`TUIST_RUNNER_LINUX_IMAGE_POOLS`).
+- An `-images` Pod runs one job's image, so it claims only jobs whose
+  `runner_image` equals its runner container's image, read from the Pod the
+  controller created, never from the guest; an unreadable Pod takes nothing.
+  Its Pods are never stale against the pool's `spec.image`.
+- The scaling signals add `images` for those pools: queued jobs per image,
+  oldest first, within each account's headroom and the pool's dispatchable
+  count. The controller creates one Pod per job from it.
+- An image a profile references cannot be deleted (409).
+
 ## API jobs
 
 `Tuist.Runners.APIJobs` serves forges and orchestrators without a runner

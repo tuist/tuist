@@ -47,6 +47,50 @@ defmodule Tuist.Runners.ProfilesTest do
     %{account: account}
   end
 
+  describe "account images" do
+    setup %{account: account} do
+      digest = String.duplicate("c3", 32)
+      {:ok, image} = Tuist.Images.register(account, %{name: "custom", source: "ghcr.io/acme/ci@sha256:#{digest}"})
+      %{image: image}
+    end
+
+    defp convert!(image), do: image |> Ecto.Changeset.change(state: "converted") |> Tuist.Repo.update!()
+
+    defp image_profile(account, image),
+      do: Profiles.create(account, %{"name" => "custom", "vcpus" => 4, "memory_gb" => 16, "account_image_id" => image.id})
+
+    test "a profile runs one of the account's converted images on the shape's image pool", %{
+      account: account,
+      image: image
+    } do
+      stub(Environment, :runner_linux_image_pools?, fn -> true end)
+      image = convert!(image)
+
+      assert {:ok, %Profile{account_image_id: id} = profile} = image_profile(account, image)
+      assert id == image.id
+      assert Catalog.pool_name(profile) == "#{Environment.runners_linux_pool_name_prefix()}-4vcpu-16gb-images"
+    end
+
+    test "refuses an image that has not converted or belongs to another account", %{account: account, image: image} do
+      stub(Environment, :runner_linux_image_pools?, fn -> true end)
+      other = AccountsFixtures.user_fixture().account
+      {:ok, other_image} = Tuist.Images.register(other, %{name: "custom", source: image.source})
+      convert!(other_image)
+
+      assert {:error, changeset} = image_profile(account, image)
+      assert {"must be one of this account's converted images", _} = changeset.errors[:account_image_id]
+      assert {:error, changeset} = image_profile(account, other_image)
+      assert {"must be one of this account's converted images", _} = changeset.errors[:account_image_id]
+    end
+
+    test "refuses account images where no image pool runs them", %{account: account, image: image} do
+      stub(Environment, :runner_linux_image_pools?, fn -> false end)
+
+      assert {:error, changeset} = image_profile(account, convert!(image))
+      assert {"account images are not available on runners yet", _} = changeset.errors[:account_image_id]
+    end
+  end
+
   describe "create/2" do
     test "persists a valid profile and normalises the name", %{account: account} do
       assert {:ok, %Profile{name: "default", vcpus: 4, memory_gb: 16}} =
