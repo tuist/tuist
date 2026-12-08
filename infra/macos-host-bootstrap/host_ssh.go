@@ -577,6 +577,9 @@ exit "$status"
 // diag-*. `start` boots one from a local golden base, and only on a host
 // that runs no other VM, so the host has to be cordoned and drained first;
 // it never pulls, pushes, resizes, suspends or shares any other directory.
+// `powermode` sets the host's energy mode (automatic, low or high) and
+// records the mode it found in the VM state directory, so the guard's
+// cleanup restores it once the operator's session ends.
 // Each call and its exit code go to the host auth log, which is shipped.
 const hostSSHVMWrapperBody = `set -u
 CALLER="${SUDO_USER:-$(id -un)}"
@@ -593,7 +596,12 @@ usage() {
   refuse "usage: tuist-diag-vm start <diag-name> [--golden <tuist-golden-name>] [--cpu N] [--memory MB] [--net vmnet|bridged]
        tuist-diag-vm exec <diag-name> <command...>
        tuist-diag-vm ip|stop|delete <diag-name>
+       tuist-diag-vm powermode [automatic|low|high]
        tuist-diag-vm list|cleanup"
+}
+# The host's energy mode, as pmset numbers it: 0 automatic, 1 low, 2 high.
+current_powermode() {
+  pmset -g | awk '$1 == "powermode" { print $2; exit }'
 }
 as_admin() {
   sudo -n -u "$ADMIN_USER" -H "$TART" "$@"
@@ -728,6 +736,31 @@ case "$command" in
     as_admin delete "$1" || exit 1
     rm -f "$VM_STATE/$1" "$VM_STATE/$1.log"
     ;;
+  powermode)
+    [ $# -le 1 ] || usage
+    current="$(current_powermode)"
+    if [ $# -eq 0 ]; then
+      echo "powermode ${current:-unknown}"
+      exit 0
+    fi
+    case "$1" in
+      automatic) mode=0 ;;
+      low) mode=1 ;;
+      high) mode=2 ;;
+      *) refuse "powermode is automatic, low or high" ;;
+    esac
+    case "$current" in
+      0|1|2) ;;
+      *) refuse "this host reports no power mode" ;;
+    esac
+    mkdir -p "$VM_STATE"
+    chmod 0700 "$VM_STATE"
+    # The mode the session found, kept across later calls, so cleanup puts
+    # back what the host had before the operator changed it.
+    [ -e "$VM_STATE/powermode" ] || printf '%s\n' "$current" >"$VM_STATE/powermode"
+    pmset -a powermode "$mode" || exit 1
+    echo "powermode $(current_powermode); it returns to $(cat "$VM_STATE/powermode") when the session ends."
+    ;;
   list)
     [ $# -eq 0 ] || usage
     running="$(running_vms)"
@@ -743,6 +776,12 @@ case "$command" in
       as_admin stop "$vm" --timeout 10 >/dev/null 2>&1
       as_admin delete "$vm" || exit 1
     done
+    if [ -f "$VM_STATE/powermode" ]; then
+      restore="$(cat "$VM_STATE/powermode")"
+      case "$restore" in
+        0|1|2) pmset -a powermode "$restore" || exit 1 ;;
+      esac
+    fi
     rm -rf "$VM_STATE"
     find "$OPS_SCRATCH" -mindepth 1 -delete 2>/dev/null
     exit 0

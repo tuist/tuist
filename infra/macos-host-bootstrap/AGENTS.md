@@ -106,7 +106,9 @@ removes all but the account.
   operator's scratch directory and an empty `env`. Never give it a `tart`
   subcommand that pulls, pushes, resizes or shares another path. It records its
   VMs in `/private/var/db/tuist-diag-vm`, and the guard runs its `cleanup` once
-  no operator session is left.
+  no operator session is left. Its `powermode automatic|low|high` sets the
+  host's energy mode without a drain, records the mode it found there first,
+  and `cleanup` puts that mode back, so a session's change never outlives it.
 
 ## OS installer session
 

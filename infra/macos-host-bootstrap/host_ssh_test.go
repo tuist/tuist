@@ -573,6 +573,15 @@ exit 0
 echo "launchd /sbin/launchd"
 while read -r vm; do echo "tart /usr/local/lib/tart/2.32.0/tart.app/Contents/MacOS/tart run $vm --no-graphics"; done <"$STUB_DIR/running"
 `
+	// pmset keeps the host's power mode in $STUB_DIR/powermode, 0 when unset.
+	hostSSHVMStubPmset = `#!/bin/sh
+{ printf 'pmset'; for arg in "$@"; do printf '\037%s' "$arg"; done; printf '\n'; } >>"$STUB_LOG"
+case "$*" in
+  -g) echo "System-wide power settings:"; echo " powermode            $(cat "$STUB_DIR/powermode" 2>/dev/null || echo 0)" ;;
+  "-a powermode "[012]) echo "$3" >"$STUB_DIR/powermode" ;;
+  *) echo "pmset: unexpected $*" >&2; exit 1 ;;
+esac
+`
 	hostSSHVMStubDf = `#!/bin/sh
 echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
 echo "/dev/disk3s5 100 0 $STUB_FREE 0% /System/Volumes/Data"
@@ -597,12 +606,23 @@ func (r vmRun) tartCalls() [][]string {
 	return calls
 }
 
+// vmHost is one stubbed host the wrapper can be run on several times.
+type vmHost struct {
+	dir  string
+	free int
+}
+
 func runVMWrapper(t *testing.T, local, running []string, free int, args []string, env ...string) vmRun {
+	t.Helper()
+	return newVMHost(t, local, running, free).run(t, args, env...)
+}
+
+func newVMHost(t *testing.T, local, running []string, free int) vmHost {
 	t.Helper()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	_ = os.MkdirAll(bin, 0o755)
-	for name, body := range map[string]string{"sudo": hostSSHVMStubSudo, "ps": hostSSHVMStubPs, "df": hostSSHVMStubDf, "sleep": "#!/bin/sh\n"} {
+	for name, body := range map[string]string{"sudo": hostSSHVMStubSudo, "ps": hostSSHVMStubPs, "df": hostSSHVMStubDf, "pmset": hostSSHVMStubPmset, "sleep": "#!/bin/sh\n"} {
 		_ = os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755)
 	}
 	lines := func(vms []string) []byte {
@@ -615,7 +635,12 @@ func runVMWrapper(t *testing.T, local, running []string, free int, args []string
 	_ = os.WriteFile(filepath.Join(dir, "running"), lines(running), 0o644)
 	_ = os.MkdirAll(filepath.Join(dir, "scratch"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "scratch", "result.txt"), []byte("1 GB in 2 s\n"), 0o644)
+	return vmHost{dir: dir, free: free}
+}
 
+func (h vmHost) run(t *testing.T, args []string, env ...string) vmRun {
+	t.Helper()
+	dir, bin, free := h.dir, filepath.Join(h.dir, "bin"), h.free
 	script := fmt.Sprintf("ADMIN_USER=tuist\nTART=/usr/local/bin/tart\nOPS_SCRATCH=%s\nENV_SHARE=%s\nVM_STATE=%s\nAUTH_LOG=%s\nMAX_CPU=8\nMAX_MEMORY_MB=16384\nMIN_FREE_PERCENT=%d\n",
 		filepath.Join(dir, "scratch"), filepath.Join(dir, "env"), filepath.Join(dir, "state"), filepath.Join(dir, "auth.log"), hostSSHVMMinFreePercent) + hostSSHVMWrapperBody
 	cmd := exec.Command("/bin/sh", append([]string{"-c", script, "tuist-diag-vm"}, args...)...)
@@ -782,5 +807,41 @@ func TestHostSSH_VMWrapperCleanup(t *testing.T) {
 	list := runVMWrapper(t, []string{golden, "tuist-runner-x1", "diag-a", "diag-b"}, []string{"diag-a", "tuist-runner-x1"}, 50, []string{"list"})
 	if list.out != "diag-a running\ndiag-b stopped\n" {
 		t.Errorf("list = %q", list.out)
+	}
+}
+
+// powermode changes the host's energy mode without draining it, and cleanup
+// puts back the mode the session found, not one it set in between.
+func TestHostSSH_VMWrapperPowerMode(t *testing.T) {
+	host := newVMHost(t, []string{"tuist-golden-0a1b2c3d4e5f6a7b", "tuist-runner-x1"}, []string{"tuist-runner-x1"}, 50)
+	mode := func() string {
+		data, _ := os.ReadFile(filepath.Join(host.dir, "powermode"))
+		return strings.TrimSpace(string(data))
+	}
+	if run := host.run(t, []string{"powermode"}); run.code != 0 || run.out != "powermode 0\n" {
+		t.Fatalf("read: exit %d %q", run.code, run.out)
+	}
+	if run := host.run(t, []string{"powermode", "high"}); run.code != 0 || mode() != "2" {
+		t.Fatalf("high: exit %d, mode %q:\n%s", run.code, mode(), run.out)
+	}
+	if run := host.run(t, []string{"powermode", "low"}); run.code != 0 || mode() != "1" {
+		t.Fatalf("low: exit %d, mode %q:\n%s", run.code, mode(), run.out)
+	}
+	for _, args := range [][]string{{"powermode", "2"}, {"powermode", "high", "now"}} {
+		if run := host.run(t, args); run.code != 2 || mode() != "1" {
+			t.Errorf("%q: exit %d, mode %q", args, run.code, mode())
+		}
+	}
+	if run := host.run(t, []string{"cleanup"}); run.code != 0 {
+		t.Fatalf("cleanup: exit %d:\n%s", run.code, run.out)
+	}
+	if mode() != "0" {
+		t.Errorf("cleanup left powermode %q, want the 0 the session found", mode())
+	}
+	if _, err := os.Stat(filepath.Join(host.dir, "state")); !os.IsNotExist(err) {
+		t.Errorf("state left after cleanup: %v", err)
+	}
+	if local, _ := os.ReadFile(filepath.Join(host.dir, "local")); !strings.Contains(string(local), "tuist-runner-x1") {
+		t.Errorf("cleanup touched a runner VM: %q", local)
 	}
 }
