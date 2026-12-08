@@ -291,11 +291,13 @@ FROM debian-${DEBIAN_SUITE} AS runner-base
 # picks up the latest security patches. Deployed images pass the ISO week, so
 # the layer is rebuilt once a week (and when the runner image changes): that
 # week's deploys share it and nodes pull it once, while Debian security fixes
-# still reach production within a week.
+# still reach production within a week. When the image scan flags a fix Debian
+# published after that week's layer was built, bump `apt-layer-revision` below
+# to rebuild the layer on the next deploy.
 ARG APT_CACHE_BUST=0
 # Trixie no longer packages libncurses5; OTP links ncurses 6 (libtinfo6).
 ARG DEBIAN_SUITE
-RUN : "APT_CACHE_BUST=${APT_CACHE_BUST}" \
+RUN : "APT_CACHE_BUST=${APT_CACHE_BUST} apt-layer-revision=2" \
   && if [ "$DEBIAN_SUITE" = bookworm ]; then ncurses=libncurses5; else ncurses=libncurses6; fi \
   && apt-get update -y && \
   apt-get upgrade -y && \
