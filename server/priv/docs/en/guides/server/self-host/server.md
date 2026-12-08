@@ -584,7 +584,7 @@ A self-hosted Tuist server cannot install the GitHub App that runs on `https://t
 
 | Setting | Value |
 | --- | --- |
-| Callback URLs | `YOUR_APP_URL/users/auth/github/callback` and `YOUR_APP_URL/integrations/github/authorize` |
+| Callback URLs | `YOUR_APP_URL/users/auth/github/callback`, `YOUR_APP_URL/integrations/github/authorize` and `YOUR_APP_URL/integrations/github/connect/callback` |
 | Setup URL | `YOUR_APP_URL/integrations/github/setup` |
 | Redirect on update | Enabled |
 | Webhook URL | `YOUR_APP_URL/webhooks/github` |
@@ -604,7 +604,7 @@ Grant the **Members: read-only** organization permission as well. During github.
 
 Subscribe the App to the `Check run`, `Pull request`, and `Issue comment` events.
 
-Keep **Request user authorization (OAuth) during installation** disabled so GitHub sends installers to the Setup URL. Tuist starts a separate authorization step using the additional `/integrations/github/authorize` callback to verify installation ownership. When installation starts on GitHub, the installer then selects a Tuist organization. Installations on a GitHub organization always show this choice; installs started in Tuist retain their organization.
+Keep **Request user authorization (OAuth) during installation** disabled so GitHub sends installers to the Setup URL. Tuist starts a separate authorization step using the additional `/integrations/github/authorize` callback to verify installation ownership. Connecting a GitHub account from Luft uses the `/integrations/github/connect/callback` callback to learn which GitHub user the signed-in Tuist user is; Tuist keeps only the GitHub user ID and login, never the token. When installation starts on GitHub, the installer then selects a Tuist organization. Installations on a GitHub organization always show this choice; installs started in Tuist retain their organization.
 
 ##### Configuring the server {#platform-github-configuring-the-server}
 

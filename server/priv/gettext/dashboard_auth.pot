@@ -78,6 +78,7 @@ msgstr ""
 msgid "Confirmation failed"
 msgstr ""
 
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:38
 #: lib/tuist_web/live/connect_live.ex:16
 #: lib/tuist_web/live/connect_live.ex:20
 #, elixir-autogen, elixir-format
@@ -574,6 +575,7 @@ msgstr ""
 #: lib/tuist_web/components/user_security.ex:293
 #: lib/tuist_web/components/user_security.ex:346
 #: lib/tuist_web/controllers/device_code_html/confirm.html.heex:38
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:46
 #: lib/tuist_web/controllers/integration_installation_html/show.html.heex:38
 #: lib/tuist_web/controllers/oauth/authorize_html/consent.html.heex:57
 #: lib/tuist_web/controllers/sso_link_html/show.html.heex:46
@@ -1584,4 +1586,54 @@ msgstr ""
 #: lib/tuist_web/live/ssh_key_link_live.ex:95
 #, elixir-autogen, elixir-format
 msgid "Run ssh %{host} again to get a new one."
+msgstr ""
+
+#: lib/tuist_web/controllers/github_connect_controller.ex:177
+#, elixir-autogen, elixir-format
+msgid "Connect GitHub · Tuist"
+msgstr ""
+
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:2
+#, elixir-autogen, elixir-format
+msgid "Connect GitHub?"
+msgstr ""
+
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:57
+#, elixir-autogen, elixir-format
+msgid "Connect only if you started this from Luft and %{handle} is your Tuist account. Luft will reach the repositories @%{login} can reach in organizations that installed the Tuist GitHub App."
+msgstr ""
+
+#: lib/tuist_web/controllers/github_connect_controller.ex:169
+#, elixir-autogen, elixir-format
+msgid "Connection expired"
+msgstr ""
+
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:4
+#, elixir-autogen, elixir-format
+msgid "Let Luft check your repository access on GitHub as @%{login} for the Tuist account %{handle}."
+msgstr ""
+
+#: lib/tuist_web/controllers/github_connect_controller.ex:170
+#, elixir-autogen, elixir-format
+msgid "Start connecting GitHub from Luft again."
+msgstr ""
+
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:28
+#, elixir-autogen, elixir-format
+msgid "The GitHub account that will be connected."
+msgstr ""
+
+#: lib/tuist_web/controllers/github_connect_html/show.html.heex:17
+#, elixir-autogen, elixir-format
+msgid "Tuist account %{handle} (%{email})"
+msgstr ""
+
+#: lib/tuist_web/controllers/github_connect_controller.ex:148
+#, elixir-autogen, elixir-format
+msgid "Signed in to another account"
+msgstr ""
+
+#: lib/tuist_web/controllers/github_connect_controller.ex:150
+#, elixir-autogen, elixir-format
+msgid "This GitHub connection was started for the Tuist account %{handle}. Sign out, then sign in as %{handle} with email, Google or a passkey to connect GitHub."
 msgstr ""

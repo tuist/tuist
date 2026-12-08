@@ -229,6 +229,7 @@ defmodule Tuist do
       Accounts.OrganizationAI.Schemas,
       Accounts.ClaudeLinkedBilling,
       Accounts.User,
+      Accounts.UserGitHubConnection,
       Accounts.UserMFA,
       Accounts.UserPasskey,
       Accounts.SSHKeyRequest,

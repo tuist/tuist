@@ -876,6 +876,13 @@ defmodule TuistWeb.Router do
     get "/github/manifest/start", GitHubAppManifestController, :start
     get "/github/manifest/callback", GitHubAppManifestController, :callback
     get "/slack/callback", SlackOAuthController, :callback
+    # The browser half of a GitHub connection the Luft app started. The
+    # controller requires this browser to be signed in as the attempt's user.
+    # Queries carry the attempt and GitHub's code; keep them out of logs.
+    get "/github/connect", GitHubConnectController, :start, log: false
+    get "/github/connect/callback", GitHubConnectController, :callback, log: false
+    post "/github/connect", GitHubConnectController, :confirm
+    delete "/github/connect", GitHubConnectController, :cancel
   end
 
   scope "/.well-known", TuistWeb do
@@ -1464,6 +1471,11 @@ defmodule TuistWeb.Router do
         OrganizationsController,
         :update_member
 
+    get "/me/github-connection", GitHubConnectionController, :show
+    post "/me/github-connection/attempts", GitHubConnectionController, :start
+    # The body carries a short-lived code and its PKCE verifier.
+    post "/me/github-connection", GitHubConnectionController, :create, log: false
+    delete "/me/github-connection", GitHubConnectionController, :delete
     get "/me/push-devices", PushDevicesController, :index
     put "/me/push-devices/:installation_id", PushDevicesController, :update
     delete "/me/push-devices/:installation_id", PushDevicesController, :delete

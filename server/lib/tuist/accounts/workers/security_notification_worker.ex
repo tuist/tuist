@@ -35,6 +35,8 @@ defmodule Tuist.Accounts.Workers.SecurityNotificationWorker do
       "passkey_removed" -> UserNotifier.deliver_passkey_change_notification(user, false)
       "ssh_key_added" -> UserNotifier.deliver_ssh_key_change_notification(user, true)
       "ssh_key_removed" -> UserNotifier.deliver_ssh_key_change_notification(user, false)
+      "github_connected" -> UserNotifier.deliver_github_connection_notification(user, true)
+      "github_disconnected" -> UserNotifier.deliver_github_connection_notification(user, false)
       "recovery_used" -> UserNotifier.deliver_recovery_notification(user, :used)
       "recovery_regenerated" -> UserNotifier.deliver_recovery_notification(user, :regenerated)
     end

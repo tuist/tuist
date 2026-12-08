@@ -27,7 +27,7 @@ msgstr ""
 msgid "%{month}/%{year}"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:469
+#: lib/tuist/accounts/user_notifier.ex:494
 #: lib/tuist_web/live/accept_invitation_live.ex:184
 #, elixir-autogen, elixir-format
 msgid "Accept invitation"
@@ -417,7 +417,7 @@ msgstr ""
 msgid "Get started with no credit card required—try with no commitment."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:463
+#: lib/tuist/accounts/user_notifier.ex:488
 #, elixir-autogen, elixir-format
 msgid "Hola %{invitee_email}, you can join the organization by clicking the button below:"
 msgstr ""
@@ -438,7 +438,7 @@ msgstr ""
 msgid "Invitation not found"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:453
+#: lib/tuist/accounts/user_notifier.ex:478
 #, elixir-autogen, elixir-format
 msgid "Invitation to %{organization_name}"
 msgstr ""
@@ -938,7 +938,7 @@ msgstr ""
 msgid "You received this email because you requested a password reset for your Tuist account."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:456
+#: lib/tuist/accounts/user_notifier.ex:481
 #, elixir-autogen, elixir-format
 msgid "You were invited to join the %{organization_name} Tuist organization by %{inviter_email}"
 msgstr ""
@@ -1723,27 +1723,27 @@ msgstr ""
 msgid "Copy payload"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:499
+#: lib/tuist/accounts/user_notifier.ex:524
 #, elixir-autogen, elixir-format
 msgid "Hi %{user_email}, your account was added to %{organization_name} by your identity provider's automated user provisioning (SCIM)."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:514
+#: lib/tuist/accounts/user_notifier.ex:539
 #, elixir-autogen, elixir-format
 msgid "If this is unexpected, contact your identity provider administrator (the team that manages your single sign-on) to remove this provisioning. An organization admin in Tuist can also remove you from %{organization_name}."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:505
+#: lib/tuist/accounts/user_notifier.ex:530
 #, elixir-autogen, elixir-format
 msgid "If you expected this, no action is needed. You can open the organization here:"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:511
+#: lib/tuist/accounts/user_notifier.ex:536
 #, elixir-autogen, elixir-format
 msgid "Open %{organization_name}"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:491
+#: lib/tuist/accounts/user_notifier.ex:516
 #, elixir-autogen, elixir-format
 msgid "You were added to the %{organization_name} Tuist organization"
 msgstr ""
@@ -2580,75 +2580,75 @@ msgstr ""
 msgid "The role members get when they join through automatic enrollment."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:630
+#: lib/tuist/accounts/user_notifier.ex:655
 #, elixir-autogen, elixir-format
 msgid "Pro includes the same free allowance, with usage-based pricing beyond it."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:879
+#: lib/tuist/accounts/user_notifier.ex:904
 #, elixir-autogen, elixir-format
 msgid "Remote cache access is paused for this account. Upgrade to Pro to keep using the cache, or wait until your free allowance resets."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:627
+#: lib/tuist/accounts/user_notifier.ex:652
 #, elixir-autogen, elixir-format
 msgid "Review usage and upgrade"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:888
+#: lib/tuist/accounts/user_notifier.ex:913
 #, elixir-autogen, elixir-format
 msgid "You're approaching your Air limit"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:889
+#: lib/tuist/accounts/user_notifier.ex:914
 #, elixir-autogen, elixir-format
 msgid "You're getting close to your monthly free allowance. Upgrade to Pro before you reach the limit to keep remote cache access uninterrupted."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:633
-#: lib/tuist/accounts/user_notifier.ex:740
-#: lib/tuist/accounts/user_notifier.ex:781
-#: lib/tuist/accounts/user_notifier.ex:819
+#: lib/tuist/accounts/user_notifier.ex:658
+#: lib/tuist/accounts/user_notifier.ex:765
+#: lib/tuist/accounts/user_notifier.ex:806
+#: lib/tuist/accounts/user_notifier.ex:844
 #, elixir-autogen, elixir-format
 msgid "You're receiving this email because you administer this Tuist account."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:878
+#: lib/tuist/accounts/user_notifier.ex:903
 #, elixir-autogen, elixir-format
 msgid "You've reached your Air limit"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:620
+#: lib/tuist/accounts/user_notifier.ex:645
 #, elixir-autogen, elixir-format
 msgid "Your free allowance resets on %{date} (UTC)."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:859
+#: lib/tuist/accounts/user_notifier.ex:884
 #, elixir-autogen, elixir-format
 msgid "New runner jobs are paused for this account. Upgrade to Pro to keep running jobs, or wait until your free runner allowance resets."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:858
+#: lib/tuist/accounts/user_notifier.ex:883
 #, elixir-autogen, elixir-format
 msgid "You've reached your Air runner limit"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:869
+#: lib/tuist/accounts/user_notifier.ex:894
 #, elixir-autogen, elixir-format
 msgid "You're getting close to your monthly free runner allowance. Upgrade to Pro before you reach the limit to keep using runners."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:868
+#: lib/tuist/accounts/user_notifier.ex:893
 #, elixir-autogen, elixir-format
 msgid "You're nearing your Air runner limit"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:603
+#: lib/tuist/accounts/user_notifier.ex:628
 #, elixir-autogen, elixir-format
 msgid "%{account_name} has reached %{percentage}% of its Air limit"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:598
+#: lib/tuist/accounts/user_notifier.ex:623
 #, elixir-autogen, elixir-format
 msgid "%{account_name} has reached %{percentage}% of its Air runner limit"
 msgstr ""
@@ -2658,12 +2658,12 @@ msgstr ""
 msgid "All rights reserved."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:906
+#: lib/tuist/accounts/user_notifier.ex:931
 #, elixir-autogen, elixir-format
 msgid "Hi %{email}, you can change your email by clicking the button below:"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:911
+#: lib/tuist/accounts/user_notifier.ex:936
 #, elixir-autogen, elixir-format
 msgid "If you didn't request this change, please ignore this email."
 msgstr ""
@@ -2673,13 +2673,13 @@ msgstr ""
 msgid "This email was sent by Tuist. By using our services, you agree to our"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:902
+#: lib/tuist/accounts/user_notifier.ex:927
 #, elixir-autogen, elixir-format
 msgid "Update email instructions"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:904
-#: lib/tuist/accounts/user_notifier.ex:910
+#: lib/tuist/accounts/user_notifier.ex:929
+#: lib/tuist/accounts/user_notifier.ex:935
 #, elixir-autogen, elixir-format
 msgid "Update your email"
 msgstr ""
@@ -2729,12 +2729,12 @@ msgstr ""
 msgid "of your usage"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:842
+#: lib/tuist/accounts/user_notifier.ex:867
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{limit} cache requests used"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:835
+#: lib/tuist/accounts/user_notifier.ex:860
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{limit} of cache egress used"
 msgstr ""
@@ -2829,8 +2829,8 @@ msgstr ""
 msgid "A payment for your subscription failed"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:780
-#: lib/tuist/accounts/user_notifier.ex:818
+#: lib/tuist/accounts/user_notifier.ex:805
+#: lib/tuist/accounts/user_notifier.ex:843
 #: lib/tuist_web/live/billing_live.html.heex:28
 #, elixir-autogen, elixir-format
 msgid "Pay open invoice"
@@ -2846,47 +2846,47 @@ msgstr ""
 msgid "Your plan stays active while the payment is retried. Pay the open invoice or update your payment method to keep it."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:761
+#: lib/tuist/accounts/user_notifier.ex:786
 #, elixir-autogen, elixir-format
 msgid "A payment for the Tuist subscription of %{account_name} failed"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:778
+#: lib/tuist/accounts/user_notifier.ex:803
 #, elixir-autogen, elixir-format
 msgid "Pay the open invoice or update your payment method to keep your plan:"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:768
+#: lib/tuist/accounts/user_notifier.ex:793
 #, elixir-autogen, elixir-format
 msgid "We couldn't charge the payment method on file for the subscription of %{account_name}. The payment is retried automatically."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:766
+#: lib/tuist/accounts/user_notifier.ex:791
 #, elixir-autogen, elixir-format
 msgid "Your subscription payment failed"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:773
+#: lib/tuist/accounts/user_notifier.ex:798
 #, elixir-autogen, elixir-format
 msgid "Your plan stays active while the payment is retried. If it still hasn't gone through when the retries end, %{account_name} is limited to the free tier of the Air plan until the invoice is paid."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:800
+#: lib/tuist/accounts/user_notifier.ex:825
 #, elixir-autogen, elixir-format
 msgid "%{account_name} moved to the Air plan because its subscription payment failed"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:812
+#: lib/tuist/accounts/user_notifier.ex:837
 #, elixir-autogen, elixir-format
 msgid "Paying the open invoice restores your plan. You can also update your payment method before paying:"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:807
+#: lib/tuist/accounts/user_notifier.ex:832
 #, elixir-autogen, elixir-format
 msgid "We couldn't collect the payment for the subscription of %{account_name}, and the retries have ended. %{account_name} is now limited to the free tier of the Air plan."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:805
+#: lib/tuist/accounts/user_notifier.ex:830
 #, elixir-autogen, elixir-format
 msgid "Your account moved to the Air plan"
 msgstr ""
@@ -3091,7 +3091,8 @@ msgstr ""
 #: lib/tuist/accounts/user_notifier.ex:333
 #: lib/tuist/accounts/user_notifier.ex:355
 #: lib/tuist/accounts/user_notifier.ex:380
-#: lib/tuist/accounts/user_notifier.ex:414
+#: lib/tuist/accounts/user_notifier.ex:405
+#: lib/tuist/accounts/user_notifier.ex:439
 #, elixir-autogen, elixir-format
 msgid "If you did not make this change, contact Tuist support immediately and secure your account."
 msgstr ""
@@ -3126,7 +3127,7 @@ msgstr ""
 msgid "The passkeys that can sign in to your Tuist account were changed."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:826
+#: lib/tuist/accounts/user_notifier.ex:851
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{limit} free runner minutes used, counted in macOS minutes (%{linux} Linux minutes count as %{limit})"
 msgstr ""
@@ -3156,7 +3157,7 @@ msgstr ""
 msgid "Two-factor authentication"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:396
+#: lib/tuist/accounts/user_notifier.ex:421
 #, elixir-autogen, elixir-format
 msgid "A recovery code was used to access or change security settings on your Tuist account."
 msgstr ""
@@ -3171,7 +3172,7 @@ msgstr ""
 msgid "Enabled"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:403
+#: lib/tuist/accounts/user_notifier.ex:428
 #, elixir-autogen, elixir-format
 msgid "New recovery codes were created for your Tuist account. All previous codes are now invalid."
 msgstr ""
@@ -3186,12 +3187,12 @@ msgstr ""
 msgid "Passkeys"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:395
+#: lib/tuist/accounts/user_notifier.ex:420
 #, elixir-autogen, elixir-format
 msgid "Recovery code used"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:402
+#: lib/tuist/accounts/user_notifier.ex:427
 #, elixir-autogen, elixir-format
 msgid "Recovery codes regenerated"
 msgstr ""
@@ -3380,57 +3381,57 @@ msgstr ""
 msgid "The model ID from your provider, including any account or model prefix."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:531
+#: lib/tuist/accounts/user_notifier.ex:556
 #, elixir-autogen, elixir-format
 msgid "%{account_name}: prepaid runner credits %{threshold}% consumed"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:565
+#: lib/tuist/accounts/user_notifier.ex:590
 #, elixir-autogen, elixir-format
 msgid "%{usage} of %{budget} in runner credits consumed."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:543
+#: lib/tuist/accounts/user_notifier.ex:568
 #, elixir-autogen, elixir-format
 msgid "You have consumed 80% of your prepaid runner credits. Jobs will continue at the standard on-demand rates after the credits are exhausted."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:538
+#: lib/tuist/accounts/user_notifier.ex:563
 #, elixir-autogen, elixir-format
 msgid "Your prepaid runner credits are exhausted. Further billable runner usage continues at the standard on-demand rates; jobs are not blocked."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:716
+#: lib/tuist/accounts/user_notifier.ex:741
 #, elixir-autogen, elixir-format
 msgid "As a precaution after a security incident, we recommend rotating the credentials of %{account_name}: revoke its account and project tokens and create new ones."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:708
+#: lib/tuist/accounts/user_notifier.ex:733
 #, elixir-autogen, elixir-format
 msgid "As a precaution after a security incident, we revoked the credentials of %{account_name}: browser sessions, CLI sign-ins, account tokens, project tokens and legacy tokens. Members need to sign in again."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:726
+#: lib/tuist/accounts/user_notifier.ex:751
 #, elixir-autogen, elixir-format
 msgid "Create new tokens and update them wherever they are used, such as the TUIST_TOKEN variable of your CI. Where your CI supports it, use OpenID Connect instead, which needs no stored token."
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:739
+#: lib/tuist/accounts/user_notifier.ex:764
 #, elixir-autogen, elixir-format
 msgid "Manage tokens"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:732
+#: lib/tuist/accounts/user_notifier.ex:757
 #, elixir-autogen, elixir-format
 msgid "Read more about the incident: %{url}"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:715
+#: lib/tuist/accounts/user_notifier.ex:740
 #, elixir-autogen, elixir-format
 msgid "Rotate the Tuist credentials of %{account_name}"
 msgstr ""
 
-#: lib/tuist/accounts/user_notifier.ex:705
+#: lib/tuist/accounts/user_notifier.ex:730
 #, elixir-autogen, elixir-format
 msgid "We revoked the Tuist credentials of %{account_name}"
 msgstr ""
@@ -3781,4 +3782,19 @@ msgstr ""
 #: lib/tuist_web/live/sandbox_settings_live.html.heex:75
 #, elixir-autogen, elixir-format
 msgid "Members can't run commands in sandboxes they didn't create."
+msgstr ""
+
+#: lib/tuist/accounts/user_notifier.ex:394
+#, elixir-autogen, elixir-format
+msgid "GitHub account connected"
+msgstr ""
+
+#: lib/tuist/accounts/user_notifier.ex:395
+#, elixir-autogen, elixir-format
+msgid "GitHub account disconnected"
+msgstr ""
+
+#: lib/tuist/accounts/user_notifier.ex:401
+#, elixir-autogen, elixir-format
+msgid "The GitHub account whose repository access your Tuist account uses was changed."
 msgstr ""

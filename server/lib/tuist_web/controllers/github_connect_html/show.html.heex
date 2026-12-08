@@ -1,0 +1,65 @@
+<.link_frame
+  title={dgettext("dashboard_auth", "Connect GitHub?")}
+  subtitle={
+    dgettext(
+      "dashboard_auth",
+      "Let Luft check your repository access on GitHub as @%{login} for the Tuist account %{handle}.",
+      login: @github_login,
+      handle: @handle
+    )
+  }
+>
+  <.alert
+    type="secondary"
+    status="information"
+    size="small"
+    title={
+      dgettext("dashboard_auth", "Tuist account %{handle} (%{email})",
+        handle: @handle,
+        email: @email
+      )
+    }
+  />
+  <.alert
+    type="secondary"
+    status="information"
+    size="large"
+    title={"@" <> @github_login}
+    description={dgettext("dashboard_auth", "The GitHub account that will be connected.")}
+  />
+  <form method="post" action={~p"/integrations/github/connect"} data-part="form">
+    <input type="hidden" name="_csrf_token" value={Phoenix.Controller.get_csrf_token()} />
+    <div data-part="actions">
+      <.button
+        id="confirm-github-connection"
+        variant="primary"
+        size="large"
+        type="submit"
+        label={dgettext("dashboard_auth", "Connect")}
+      />
+      <.button
+        id="cancel-github-connection"
+        variant="secondary"
+        size="large"
+        type="submit"
+        form="cancel-github-connection-form"
+        label={dgettext("dashboard_auth", "Cancel")}
+      />
+    </div>
+  </form>
+  <form id="cancel-github-connection-form" method="post" action={~p"/integrations/github/connect"}>
+    <input type="hidden" name="_method" value="delete" />
+    <input type="hidden" name="_csrf_token" value={Phoenix.Controller.get_csrf_token()} />
+  </form>
+  <div data-part="security-note">
+    <span data-part="icon"><.lock /></span>
+    <span>
+      {dgettext(
+        "dashboard_auth",
+        "Connect only if you started this from Luft and %{handle} is your Tuist account. Luft will reach the repositories @%{login} can reach in organizations that installed the Tuist GitHub App.",
+        handle: @handle,
+        login: @github_login
+      )}
+    </span>
+  </div>
+</.link_frame>

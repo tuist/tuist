@@ -22,6 +22,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Accounts.SSOLoginDomainTrust
   alias Tuist.Accounts.SSOLoginDomainVerification
   alias Tuist.Accounts.User
+  alias Tuist.Accounts.UserGitHubConnection
   alias Tuist.Accounts.UserNotifier
   alias Tuist.Accounts.UserRole
   alias Tuist.Accounts.UserToken
@@ -2843,6 +2844,8 @@ defmodule Tuist.Accounts do
     # user can link without the provider asserting this address. Identities at
     # instance providers are linked only by the address, so they are the owner's.
     Repo.delete_all(from(i in Oauth2Identity, where: i.user_id == ^user_id and i.provider in [:okta, :oauth2]))
+    # A GitHub connection made meanwhile is as unproven as the session that made it.
+    Repo.delete_all(from(c in UserGitHubConnection, where: c.user_id == ^user_id))
     Enum.map(session_tokens, &UserToken.live_socket_id/1)
   end
 
