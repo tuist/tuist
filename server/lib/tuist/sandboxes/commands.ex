@@ -130,6 +130,7 @@ defmodule Tuist.Sandboxes.Commands do
                  """ <>
                  ~S"""
                  end=$(( $(date +%s) + TUIST_WAIT ))
+                 polls=0
                  while :; do
                    state=running
                    if [ -e "$d/exit_code" ]; then
@@ -142,7 +143,10 @@ defmodule Tuist.Sandboxes.Commands do
                    [ "$state" != running ] && break
                    [ "$so" -gt "$TUIST_STDOUT_OFFSET" ] || [ "$se" -gt "$TUIST_STDERR_OFFSET" ] && break
                    [ "$(date +%s)" -ge "$end" ] && break
-                   sleep 0.5
+                   # Every 0.1 s for the first two seconds, so a short command's
+                   # exit reaches the caller at once, then every 0.5 s.
+                   polls=$((polls + 1))
+                   if [ "$polls" -le 20 ]; then sleep 0.1; else sleep 0.5; fi
                  done
                  # Killing the session also kills the shell that writes exit_code.
                  [ "$state" = lost ] && [ -s "$d/killed" ] && state=exited
