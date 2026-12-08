@@ -1054,7 +1054,11 @@ cat >"$NEW"
 # that user so it can write VM logs / userdata / read its kubeconfig.
 sudo mkdir -p /var/log/tart-vms /var/lib/tart-userdata /var/lib/tart-vnc-control /etc/tart-kubelet
 sudo touch /var/log/tart-kubelet.log
-sudo chown -R %[1]s:staff /var/log/tart-vms /var/lib/tart-userdata /var/lib/tart-vnc-control /var/log/tart-kubelet.log
+sudo chown -R %[1]s:staff /var/log/tart-vms /var/lib/tart-vnc-control /var/log/tart-kubelet.log
+# The encrypted sandbox store is an APFS volume mounted inside
+# /var/lib/tart-userdata. tart-kubelet already owns its files, and root
+# cannot chown the volume's .Spotlight-V100, so stay on the Data volume.
+sudo find /var/lib/tart-userdata -xdev -exec chown -h %[1]s:staff {} +
 sudo chown %[1]s:staff /etc/tart-kubelet/kubeconfig
 sudo chmod 0600 /etc/tart-kubelet/kubeconfig
 # tart-kubelet replaces its own token in /etc/tart-kubelet/token (written to a

@@ -417,6 +417,21 @@ func TestRenderTartKubeletLaunchdScript_PreparesVNCControlDir(t *testing.T) {
 	}
 }
 
+// The encrypted sandbox store is a volume mounted under /var/lib/tart-userdata,
+// and a recursive chown into it fails on its .Spotlight-V100, which failed
+// every drift push to b01 once its store was encrypted.
+func TestRenderTartKubeletLaunchdScript_UserdataChownStaysOnDataVolume(t *testing.T) {
+	out := renderTartKubeletLaunchdScript(Config{SSHUser: "m1"})
+	for _, line := range strings.Split(out, "\n") {
+		if strings.Contains(line, "chown -R") && strings.Contains(line, "/var/lib/tart-userdata") {
+			t.Fatalf("recursive chown must not cross into the sandbox store volume: %s", line)
+		}
+	}
+	if !strings.Contains(out, "sudo find /var/lib/tart-userdata -xdev -exec chown -h 'm1':staff {} +") {
+		t.Fatalf("expected userdata ownership to be set without crossing mounts\n%s", out)
+	}
+}
+
 // HostKeyState is the SSH-side TOFU primitive. The first observation
 // of a host key on a fresh state is captured; later observations
 // against a state seeded with KnownHostFingerprint must match.
