@@ -138,4 +138,158 @@ struct SandboxPortForwardTests {
         #expect(last?.data == Data("f".utf8))
         #expect(last?.ended == true)
     }
+
+    @Test func a_tunnel_carries_connections_as_streams_of_one_websocket() async throws {
+        let server = FakeTunnelServer()
+        let tunnel = SandboxPortTunnel { server.connect() }
+        let url = URL(string: "wss://tuist.dev/api/accounts/a/sandboxes/b/ports/3200/connect?session=new")!
+
+        guard case let .stream(first, firstSession) = await tunnel.open(url),
+              case let .stream(second, _) = await tunnel.open(url)
+        else { Issue.record("no streams"); return }
+        #expect(server.connections == 1)
+        #expect(firstSession == "s1")
+        #expect(server.requests == [["session": "new"], ["session": "new"]])
+
+        // The server echoes each stream's bytes on that stream only.
+        try await second.send(Data("two".utf8))
+        try await first.send(Data("one".utf8))
+        #expect(try await first.receive() == Data("one".utf8))
+        #expect(try await second.receive() == Data("two".utf8))
+
+        first.close()
+        await #expect(throws: (any Error).self) { try await first.receive() }
+        try await second.send(Data("still".utf8))
+        #expect(try await second.receive() == Data("still".utf8))
+    }
+
+    @Test func a_tunnel_passes_a_reverse_connection_and_a_resumed_session() async {
+        let server = FakeTunnelServer()
+        let tunnel = SandboxPortTunnel { server.connect() }
+        let url = URL(string: "wss://tuist.dev/api/accounts/a/sandboxes/b/ports/8443/connect?connection=ab&session=cd")!
+        _ = await tunnel.open(url)
+        #expect(server.requests == [["connection": "ab", "session": "cd"]])
+    }
+
+    @Test func a_server_without_tunnels_is_asked_once() async {
+        let server = FakeTunnelServer(status: 404)
+        let tunnel = SandboxPortTunnel { server.connect() }
+        let url = URL(string: "wss://tuist.dev/x/connect?session=new")!
+        guard case .unsupported = await tunnel.open(url), case .unsupported = await tunnel.open(url)
+        else { Issue.record("expected no tunnel"); return }
+        #expect(server.connections == 1)
+    }
+
+    @Test func an_expired_tunnel_is_replaced_and_a_refused_stream_keeps_its_status() async {
+        let server = FakeTunnelServer()
+        let tunnel = SandboxPortTunnel { server.connect() }
+        let url = URL(string: "wss://tuist.dev/x/connect?session=new")!
+        _ = await tunnel.open(url)
+        server.answer = .expired
+        server.answerOnce = true
+        guard case .stream = await tunnel.open(url) else { Issue.record("expected a stream"); return }
+        #expect(server.connections == 2)
+        server.answer = .refused(404)
+        guard case .refused(404) = await tunnel.open(url) else { Issue.record("expected 404"); return }
+        #expect(server.connections == 2)
+    }
+}
+
+/// A tunnel server that opens every stream (session `s<id>`) and echoes its bytes.
+private final class FakeTunnelServer: @unchecked Sendable {
+    enum Answer: Equatable {
+        case open
+        case expired
+        case refused(Int)
+    }
+
+    private let lock = NSLock()
+    private let status: Int
+    private var _connections = 0
+    private var _requests: [[String: String]] = []
+    private var _answer = Answer.open
+    private var _answerOnce = false
+
+    init(status: Int = 101) {
+        self.status = status
+    }
+
+    var connections: Int { lock.withLock { _connections } }
+    var requests: [[String: String]] { lock.withLock { _requests } }
+    var answer: Answer {
+        get { lock.withLock { _answer } }
+        set { lock.withLock { _answer = newValue } }
+    }
+
+    /// The next answer applies to the next open only, after which streams open again.
+    var answerOnce: Bool {
+        get { lock.withLock { _answerOnce } }
+        set { lock.withLock { _answerOnce = newValue } }
+    }
+
+    func connect() -> (status: Int?, channel: SandboxForwardChannel?) {
+        lock.withLock { _connections += 1 }
+        return (status, status == 101 ? FakeTunnelChannel(server: self) : nil)
+    }
+
+    /// The server's answers to one client message.
+    func handle(_ message: Data) -> [Data] {
+        typealias Tunnel = SandboxPortTunnelConnection
+        let bytes = [UInt8](message)
+        let id = bytes[1 ... 4].reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        let payload = Data(bytes.dropFirst(5))
+        switch bytes[0] {
+        case Tunnel.open:
+            let request = (try? JSONDecoder().decode([String: String].self, from: payload)) ?? [:]
+            let answer: Answer = lock.withLock {
+                _requests.append(request)
+                let answer = _answer
+                if _answerOnce {
+                    _answer = .open
+                    _answerOnce = false
+                }
+                return answer
+            }
+            switch answer {
+            case .open:
+                return [Tunnel.message(Tunnel.opened, id, Data(#"{"session":"s\#(id)"}"#.utf8))]
+            case .expired:
+                return [Tunnel.message(Tunnel.error, id, Data(#"{"status":410,"code":"tunnel_expired"}"#.utf8))]
+            case let .refused(status):
+                return [Tunnel.message(Tunnel.error, id, Data(#"{"status":\#(status),"code":"x"}"#.utf8))]
+            }
+        case Tunnel.data:
+            return [Tunnel.message(Tunnel.data, id, payload)]
+        default:
+            return []
+        }
+    }
+}
+
+private final class FakeTunnelChannel: SandboxForwardChannel, @unchecked Sendable {
+    private let server: FakeTunnelServer
+    private let continuation: AsyncThrowingStream<Data, Error>.Continuation
+    private var iterator: AsyncThrowingStream<Data, Error>.AsyncIterator
+
+    init(server: FakeTunnelServer) {
+        self.server = server
+        let (messages, continuation) = AsyncThrowingStream.makeStream(of: Data.self)
+        self.continuation = continuation
+        iterator = messages.makeAsyncIterator()
+    }
+
+    func send(_ data: Data) async throws {
+        for answer in server.handle(data) {
+            continuation.yield(answer)
+        }
+    }
+
+    func receive() async throws -> Data {
+        guard let data = try await iterator.next() else { throw SandboxWebSocket.Closed() }
+        return data
+    }
+
+    func close() {
+        continuation.finish()
+    }
 }

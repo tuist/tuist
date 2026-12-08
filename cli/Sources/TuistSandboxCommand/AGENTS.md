@@ -94,11 +94,19 @@
   `get_sandbox_screenshot` (`Tuist.Sandboxes.Devices`) returns a scaled JPEG
   with the same checks; keep the two scripts' device matching in step.
 - `port-forward` (`SandboxPortForward`) listens on `127.0.0.1` (`PORT` or
-  `LOCAL:SANDBOX`, local `0` picks a free port) and opens one WebSocket per
-  accepted connection to `GET .../sandboxes/:id/ports/:port/connect`, whose
-  binary frames carry that connection; each takes a fresh bearer token, so a
-  long forward outlives one token. A WebSocket has no half close, so either
-  side's end of stream closes both. It refuses non-macOS sandboxes before
+  `LOCAL:SANDBOX`, local `0` picks a free port) and carries each accepted
+  connection as a stream of one shared WebSocket to
+  `GET .../sandboxes/:id/ports/:port/tunnel` (`SandboxPortTunnel`,
+  `TuistWeb.SandboxPortTunnelWebSock`): a new connection then costs one round
+  trip instead of a new WebSocket's handshakes, about 0.9 s from New Zealand
+  (2026-12-08). The server stops opening streams on a tunnel after 10 minutes
+  (`tunnel_expired`), so access changes reach new connections, and the CLI
+  opens another, with a fresh bearer token, so a long forward outlives one
+  token. A server without tunnels answers 404, and each connection then opens
+  its own WebSocket to `GET .../ports/:port/connect`, whose binary frames carry
+  that connection. Reverse forwards claim their connections the same way. A
+  stream, like a WebSocket, has no half close, so either side's end of stream
+  closes both. It refuses non-macOS sandboxes before
   listening; the server answers `ports_unsupported` for them and for hosts
   without a port relay. It runs until interrupted.
   `-R SANDBOX_PORT:HOST:PORT` forwards the other way, like `ssh -R`: one

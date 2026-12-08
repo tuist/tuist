@@ -494,7 +494,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         if let platform = sandbox.platform, platform != .darwin { throw SandboxCommandError.portsUnsupported }
         let listener = try SandboxPortForward.listen(port: localPort)
         let authentication = serverAuthenticationController
-        let forward = SandboxPortForward(
+        var forward = SandboxPortForward(
             url: SandboxPortForward.connectURL(
                 serverURL: serverURL,
                 accountHandle: accountHandle,
@@ -508,6 +508,14 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             },
             urlSession: .tuistShared,
             onNote: { Self.note($0) }
+        )
+        forward.tunnel = forward.makeTunnel(
+            SandboxPortForward.tunnelURL(
+                serverURL: serverURL,
+                accountHandle: accountHandle,
+                sandboxID: sandboxID,
+                port: sandboxPort
+            )
         )
         try output(SandboxPortForwarding(localPort: listener.port, port: sandboxPort), options: options) {
             "Forwarding 127.0.0.1:\($0.localPort) to port \($0.port) of sandbox \(sandboxID). Press Ctrl-C to stop."
@@ -527,7 +535,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         )
         if let platform = sandbox.platform, platform != .darwin { throw SandboxCommandError.portsUnsupported }
         let authentication = serverAuthenticationController
-        let forward = SandboxPortForward(
+        var forward = SandboxPortForward(
             url: SandboxPortForward.listenURL(
                 serverURL: serverURL,
                 accountHandle: accountHandle,
@@ -541,6 +549,14 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             },
             urlSession: .tuistShared,
             onNote: { Self.note($0) }
+        )
+        forward.tunnel = forward.makeTunnel(
+            SandboxPortForward.tunnelURL(
+                serverURL: serverURL,
+                accountHandle: accountHandle,
+                sandboxID: sandboxID,
+                port: sandboxPort
+            )
         )
         let json = options.json
         try await forward.serveReverse(

@@ -38,8 +38,9 @@ enum SandboxPortForwardError: LocalizedError, Equatable {
 }
 
 /// Forwards connections to a port on this machine's loopback to a port on a sandbox's own loopback. Each accepted
-/// connection opens one WebSocket to `GET .../sandboxes/:id/ports/:port/connect`, whose binary frames carry its bytes
-/// (`TuistWeb.SandboxPortWebSock`). A WebSocket has no half close, so either side's end of stream closes both.
+/// connection is a stream of a shared `SandboxPortTunnel` or, on servers without tunnels, opens one WebSocket to
+/// `GET .../sandboxes/:id/ports/:port/connect`, whose binary frames carry its bytes (`TuistWeb.SandboxPortWebSock`).
+/// A WebSocket has no half close, so either side's end of stream closes both.
 /// `serveReverse` forwards the other way, from a port the sandbox listens on to a target this machine reaches.
 struct SandboxPortForward {
     /// The local and sandbox ports of `PORT` or `LOCAL:SANDBOX`.
@@ -94,6 +95,10 @@ struct SandboxPortForward {
         )
     }
 
+    static func tunnelURL(serverURL: URL, accountHandle: String, sandboxID: String, port: Int) -> URL {
+        portURL(serverURL: serverURL, accountHandle: accountHandle, sandboxID: sandboxID, port: port, action: "tunnel")
+    }
+
     static func listenURL(serverURL: URL, accountHandle: String, sandboxID: String, port: Int) -> URL {
         portURL(serverURL: serverURL, accountHandle: accountHandle, sandboxID: sandboxID, port: port, action: "listen")
     }
@@ -119,6 +124,23 @@ struct SandboxPortForward {
     let token: @Sendable () async throws -> String
     var urlSession: URLSession = .shared
     var onNote: @Sendable (String) -> Void = { _ in }
+    /// Carries connections as streams of one WebSocket; without it, or on a server without tunnels, each connection
+    /// opens its own.
+    var tunnel: SandboxPortTunnel?
+
+    /// A tunnel through the WebSocket at `url` (`tunnelURL`), opened with this forward's token and session.
+    func makeTunnel(_ url: URL) -> SandboxPortTunnel {
+        let token = token
+        let urlSession = urlSession
+        return SandboxPortTunnel {
+            let opened = try await SandboxWebSocket.open(
+                url,
+                authorization: "Bearer \(try await token())",
+                urlSession: urlSession
+            )
+            return (opened.status, opened.socket)
+        }
+    }
 
     /// Binds 127.0.0.1:`port`, or a free port for 0, and returns the socket and the port it got.
     static func listen(port: Int) throws -> (socket: Int32, port: Int) {
@@ -423,17 +445,35 @@ extension SandboxPortForward {
         session: SandboxForwardSession,
         resuming: String?
     ) async -> Attachment {
-        let opened: SandboxWebSocket.Opened
-        do {
-            opened = try await open(url)
-        } catch {
-            onNote("Could not forward a connection: \(error.localizedDescription)")
-            return .ended
+        var channel: (task: SandboxForwardChannel, session: String?)?
+        if let tunnel {
+            switch await tunnel.open(url) {
+            case let .stream(stream, session):
+                channel = (stream, session)
+            case let .refused(status):
+                return .refused(status)
+            case let .failed(error):
+                onNote("Could not forward a connection: \(error.localizedDescription)")
+                return .ended
+            case .unsupported:
+                break
+            }
         }
-        guard let task = opened.socket else { return .refused(opened.status) }
+        if channel == nil {
+            let opened: SandboxWebSocket.Opened
+            do {
+                opened = try await open(url)
+            } catch {
+                onNote("Could not forward a connection: \(error.localizedDescription)")
+                return .ended
+            }
+            guard let socket = opened.socket else { return .refused(opened.status) }
+            // The 101 names the session.
+            channel = (socket, opened.headers["x-tuist-port-session"])
+        }
+        guard let (task, hostSession) = channel else { return .ended }
         defer { task.close() }
-        // The 101 names the session.
-        guard let sessionID = opened.headers["x-tuist-port-session"] else {
+        guard let sessionID = hostSession else {
             // A host or server without sessions.
             return resuming == nil ? await raw(task, connection: connection, session: session) : .ended
         }
@@ -441,7 +481,7 @@ extension SandboxPortForward {
     }
 
     /// A forward without a session: raw bytes both ways, as before sessions.
-    private func raw(_ task: SandboxWebSocket, connection: Int32, session: SandboxForwardSession) async -> Attachment {
+    private func raw(_ task: SandboxForwardChannel, connection: Int32, session: SandboxForwardSession) async -> Attachment {
         let stopped = SandboxForwardFlag()
         let upload = Task {
             var offset: UInt64 = 0
@@ -466,7 +506,7 @@ extension SandboxPortForward {
 
     /// A session's records over one WebSocket.
     private func carry(
-        _ task: SandboxWebSocket,
+        _ task: SandboxForwardChannel,
         connection: Int32,
         session: SandboxForwardSession,
         sessionID: String
