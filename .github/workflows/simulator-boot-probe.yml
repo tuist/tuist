@@ -1,8 +1,9 @@
 name: Simulator boot probe
 
 # Throwaway measurement on fresh job VMs, never an image mutation.
-# Compare stock and PosterBoard-only on the FIRST device boot in each VM.
-# Merge the override offline; never boot the device to configure it. Time
+# Compare the released image (PosterBoard disabled at image build, f1b86cf)
+# with a stock control that re-enables it offline, on the FIRST device boot in
+# each VM. Never boot the device to configure it. Time
 # hosted tests immediately after boot readiness, then UI tests. Both arms
 # exercise the proposed Layer 2 launchd-store ownership handoff.
 
@@ -25,7 +26,7 @@ jobs:
         runner: [tuist-macos, tuist-macos-27-1, tuist-macos-26-6]
         kind: [warm]
         attempt: [1, 2, 3]
-        variant: [stock, poster]
+        variant: [image, stock]
         mode: [unit]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -78,14 +79,14 @@ jobs:
           touch "$store/probe-owner-check"; rm "$store/probe-owner-check"
           ls -ld "$store" >"$out/store-owner-after.txt"
           plutil -convert json -o "$out/disabled-before.json" "$store/disabled.plist"
-          jq -r 'to_entries[] | select(.value == true) | .key' "$out/disabled-before.json" | sort >"$out/kept-before.txt"
-          # Stock must really be stock with respect to the candidate service.
-          jq -e '.["com.apple.PosterBoard"] != true' "$out/disabled-before.json"
-          if [ "$VARIANT" = poster ]; then
-            jq '.["com.apple.PosterBoard"] = true' "$out/disabled-before.json" >"$store/probe-disabled.json"
+          jq -r 'to_entries[] | select(.value == true and .key != "com.apple.PosterBoard") | .key' "$out/disabled-before.json" | sort >"$out/kept-before.txt"
+          # The released image must ship the disable; stock re-enables it offline.
+          jq -e '.["com.apple.PosterBoard"] == true' "$out/disabled-before.json"
+          if [ "$VARIANT" = stock ]; then
+            jq '.["com.apple.PosterBoard"] = false' "$out/disabled-before.json" >"$store/probe-disabled.json"
             plutil -convert xml1 -o "$store/disabled.plist" "$store/probe-disabled.json"
             rm "$store/probe-disabled.json"
-            test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.PosterBoard' "$store/disabled.plist")" = true
+            test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.PosterBoard' "$store/disabled.plist")" = false
           fi
           # A generic build must not sneak in a simulator boot. launchd writes
           # this log on startup; verify it stayed unchanged before the timed boot.
@@ -160,7 +161,7 @@ jobs:
             local tag=$1 label
             xcrun simctl spawn "$udid" launchctl print-disabled system >"$out/disabled-$tag.txt"
             xcrun simctl spawn "$udid" launchctl list >"$out/services-$tag.txt"
-            if [ "$VARIANT" = poster ]; then
+            if [ "$VARIANT" = image ]; then
               awk '$1 == "\"com.apple.PosterBoard\"" && ($3 == "disabled" || $3 == "true") { found=1 } END { exit !found }' "$out/disabled-$tag.txt"
               # A disabled override alone is not proof it stopped starting.
               awk '$3 == "com.apple.PosterBoard" && $1 ~ /^[0-9]+$/ { bad=1 } END { exit bad }' "$out/services-$tag.txt"
