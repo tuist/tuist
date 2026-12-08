@@ -3362,6 +3362,30 @@ defmodule Tuist.Sandboxes do
   # Execution VMs are tracked by their scheduler and lease, not node reports.
   defp reconcile_reported(%Sandbox{purpose: :remote_execution}, _node_name, _reported), do: :ok
 
+  # A delete whose node call failed, such as on a node that disconnected
+  # mid-call, left the row errored with the request on it. Its node lists it
+  # again once it is back, so the delete goes again rather than the report
+  # reviving the row: adopting a `running` report brought a deleted API
+  # sandbox back up, where it stayed paused (production, 2026-12-07).
+  defp reconcile_reported(
+         %Sandbox{state: :error, delete_requested_at: %DateTime{}, node_name: node_name, id: id},
+         node_name,
+         _reported
+       ) do
+    # Off the socket process, which `Nodes.call/4` would deadlock, and under
+    # the lock so a delete that already removed the row is not repeated.
+    Tasks.run_async(fn ->
+      with_sandbox_lock(id, fn ->
+        case get_sandbox_by_id(id) do
+          %Sandbox{state: :error, delete_requested_at: %DateTime{}} = sandbox -> delete(sandbox)
+          _ -> :ok
+        end
+      end)
+    end)
+
+    :ok
+  end
+
   # Archiving deletes the jail after the row is archived; a node that missed
   # that delete still lists it.
   defp reconcile_reported(%Sandbox{state: :archived, id: id}, node_name, _reported), do: delete_orphan(node_name, id)

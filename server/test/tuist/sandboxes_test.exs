@@ -949,6 +949,22 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{state: :paused, running_since: nil} = Repo.reload!(sandbox)
     end
 
+    test "a report from the node of a sandbox whose delete failed finishes the delete instead of reviving it" do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      sandbox_id = sandbox.id
+
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:error, :node_disconnected} end)
+      assert {:error, :node_disconnected} = Sandboxes.delete(sandbox)
+
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: ^sandbox_id}, _opts -> {:ok, %{}} end)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{"sandboxes" => [%{"id" => sandbox_id, "state" => "running"}]})
+
+      assert Repo.get(Sandbox, sandbox_id) == nil
+      assert events(sandbox) == ["failed", "deleted"]
+    end
+
     test "a delayed paused report cannot end a freshly started turn" do
       sandbox =
         sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "amp:new", residency_epoch: 7)
