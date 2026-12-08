@@ -582,7 +582,7 @@ msgstr ""
 #: lib/tuist_web/controllers/user_passkey_html/settings.html.heex:61
 #: lib/tuist_web/live/authentication_settings_live.html.heex:204
 #: lib/tuist_web/live/authentication_settings_live.html.heex:304
-#: lib/tuist_web/live/ssh_key_link_live.ex:169
+#: lib/tuist_web/live/ssh_key_link_live.ex:170
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr ""
@@ -1296,7 +1296,7 @@ msgstr ""
 #: lib/tuist_web/components/user_security.ex:171
 #: lib/tuist_web/live/authentication_settings_live.html.heex:292
 #: lib/tuist_web/live/ssh_key_link_live.ex:81
-#: lib/tuist_web/live/ssh_key_link_live.ex:152
+#: lib/tuist_web/live/ssh_key_link_live.ex:153
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr ""
@@ -1525,7 +1525,7 @@ msgstr ""
 msgid "Sign in with your organization's single sign-on and two-factor requirements before adding an SSH key."
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:164
+#: lib/tuist_web/live/ssh_key_link_live.ex:165
 #, elixir-autogen, elixir-format
 msgid "Add key"
 msgstr ""
@@ -1551,12 +1551,12 @@ msgstr ""
 msgid "SSH key added"
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:141
+#: lib/tuist_web/live/ssh_key_link_live.ex:142
 #, elixir-autogen, elixir-format
 msgid "Sign in again to add it"
 msgstr ""
 
-#: lib/tuist_web/live/ssh_key_link_live.ex:153
+#: lib/tuist_web/live/ssh_key_link_live.ex:154
 #, elixir-autogen, elixir-format
 msgid "Such as MacBook"
 msgstr ""
