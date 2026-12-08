@@ -750,32 +750,40 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   `%{test_case_id, commit_sha, status, recorded_at, test_run_id, epoch, sets,
   fileset_id}`, `sets` holding the line sets of a pass (`{epoch, line_set}`),
   and the reason each test had a confirmation refused.
+
+  `until:` leaves out what was recorded after it, so a commit folded again
+  later carries from the evidence its runs had, not from confirmations at
+  newer commits, which take the newest slots and are refused once their
+  tracked files differ.
   """
-  def matches(project_id, test_case_ids, blobs, scopes, validity)
+  def matches(project_id, test_case_ids, blobs, scopes, validity, opts \\ [])
 
-  def matches(_project_id, [], _blobs, _scopes, _validity), do: {MapSet.new(), [], %{}}
-  def matches(_project_id, _test_case_ids, _blobs, [], _validity), do: {MapSet.new(), [], %{}}
+  def matches(_project_id, [], _blobs, _scopes, _validity, _opts), do: {MapSet.new(), [], %{}}
+  def matches(_project_id, _test_case_ids, _blobs, [], _validity, _opts), do: {MapSet.new(), [], %{}}
 
-  def matches(project_id, test_case_ids, blobs, scopes, validity) do
+  def matches(project_id, test_case_ids, blobs, scopes, validity, opts) do
+    until = Keyword.get(opts, :until)
+
     check = fn shas -> Map.new(shas, &{&1, validity.(&1)}) end
 
     test_case_ids
     |> Enum.uniq()
     |> Enum.chunk_every(@match_chunk)
     |> Enum.reduce({MapSet.new(), [], %{}}, fn ids, {versioned, confirmations, refused} ->
-      {chunk_versioned, chunk_confirmations, chunk_refused} = match_chunk(project_id, ids, blobs, scopes, check)
+      {chunk_versioned, chunk_confirmations, chunk_refused} = match_chunk(project_id, ids, blobs, scopes, check, until)
 
       {MapSet.union(versioned, chunk_versioned), chunk_confirmations ++ confirmations, Map.merge(refused, chunk_refused)}
     end)
   end
 
-  defp match_chunk(project_id, ids, blobs, scopes, check) do
+  defp match_chunk(project_id, ids, blobs, scopes, check, until) do
     params = %{project_id: project_id, versions: @versions_per_test, scopes: scopes}
+    {params, until_filter} = if until, do: {Map.put(params, :until, until), true}, else: {params, false}
     {ids_sql, ids_params} = Storage.array_param("ids", "Array(UUID)", ids)
 
     {tests, paths} =
       """
-      WITH #{carry_candidates_sql(ids_sql)}
+      WITH #{carry_candidates_sql(ids_sql, until_filter)}
       SELECT 't', toString(test_case_id) FROM (SELECT DISTINCT test_case_id FROM candidates)
       UNION ALL
       SELECT 'p', p FROM (
@@ -796,7 +804,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       {ids_sql, ids_params} = Storage.array_param("ids", "Array(UUID)", ids)
 
       """
-      WITH #{carry_candidates_sql(ids_sql)},
+      WITH #{carry_candidates_sql(ids_sql, until_filter)},
       head AS (
         SELECT t.1 AS path, t.2 AS blob FROM (SELECT arrayJoin(#{head_sql}) AS t)
       ),
@@ -831,6 +839,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         WHERE project_id = {project_id:Int64} AND test_case_id IN (SELECT arrayJoin(#{ids_sql}))
           AND commit_sha NOT IN {refused:Array(String)}
           AND (test_case_id, scope, fileset_id, state_digest) IN (SELECT * FROM matched)
+          #{if until_filter, do: "AND recorded_at <= {until:DateTime64(6)}", else: ""}
         GROUP BY test_case_id, commit_sha
       )
       ORDER BY at DESC
@@ -866,12 +875,27 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     end
   end
 
-  defp carry_candidates_sql(ids_sql) do
+  # With `until`, only versions confirmed by then are candidates, so newer
+  # ones don't take their slots. Read off the confirmations rather than
+  # `created_at`, which can be later than a version's first confirmation.
+  defp carry_candidates_sql(ids_sql, until?) do
+    confirmed_by =
+      if until?,
+        do: """
+        AND (test_case_id, scope, fileset_id, state_digest) IN (
+          SELECT test_case_id, scope, fileset_id, state_digest FROM test_evidence_confirmations
+          WHERE project_id = {project_id:Int64} AND test_case_id IN (SELECT arrayJoin(#{ids_sql}))
+            AND scope IN {scopes:Array(UInt64)} AND recorded_at <= {until:DateTime64(6)}
+        )
+        """,
+        else: ""
+
     """
     candidates AS (
       SELECT test_case_id, scope, fileset_id, state_digest FROM test_evidence_versions FINAL
       WHERE project_id = {project_id:Int64} AND test_case_id IN (SELECT arrayJoin(#{ids_sql}))
         AND scope IN {scopes:Array(UInt64)}
+        #{confirmed_by}
       ORDER BY created_at DESC, fileset_id, state_digest
       LIMIT {versions:UInt32} BY test_case_id, scope
     )

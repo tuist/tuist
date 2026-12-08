@@ -1672,6 +1672,51 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     assert %{kind: "reported", carried_tests_count: 1} = Reported.compute(project, "head")
   end
 
+  # A commit folded again days later finds the skipped test confirmed at many
+  # newer commits, after a tracked-file change. Only what was recorded by the
+  # commit's own runs counts, so the newer confirmations neither take the
+  # slots of the base's nor make the test a gap.
+  test "a commit folded again later carries from the evidence its runs had", %{project: project, account: account} do
+    track_default_files()
+    now = NaiveDateTime.utc_now()
+    base_run(project, account, ran_at: NaiveDateTime.add(now, -3, :day))
+    head_run(project, account, head_files(), %{ran_at: NaiveDateTime.add(now, -2, :day)})
+
+    later = for index <- 1..13, do: "later-#{index}"
+    parents = ["head" | later]
+
+    CoverageFixtures.seed_history(
+      account,
+      for({sha, index} <- Enum.with_index(later), do: CoverageFixtures.commit(sha, [Enum.at(parents, index)], index + 2))
+    )
+
+    repository_id = CoverageFixtures.repository_id(account)
+    listing = fn blob -> [%{path: "Package.resolved", git_blob_id: blob, mode: 0o100644}] end
+
+    for {sha, blob} <- [{"base", "one"}, {"head", "one"}] ++ Enum.map(later, &{&1, "two"}),
+        do: record_listing(repository_id, sha, listing.(blob), files_count: 1)
+
+    for {sha, index} <- Enum.with_index(later),
+        do: base_run(project, account, sha: sha, ran_at: NaiveDateTime.add(now, index - 20, :minute))
+
+    assert %{kind: "reported", carried_tests_count: 1} = Reported.compute(project, "head")
+
+    # A version's `created_at` can be later than its first confirmation, as
+    # production holds: the base's pass still counts.
+    IngestRepo.query!(
+      """
+      INSERT INTO test_evidence_versions
+        (project_id, scope, test_case_id, fileset_id, state_digest, module_name, suite_name, created_at, confirmed_at)
+      SELECT project_id, scope, test_case_id, fileset_id, state_digest, module_name, suite_name,
+        {created_at:DateTime64(6)}, {confirmed_at:DateTime64(6)}
+      FROM test_evidence_versions FINAL WHERE project_id = {project_id:Int64}
+      """,
+      %{project_id: project.id, created_at: now, confirmed_at: NaiveDateTime.add(now, 1, :day)}
+    )
+
+    assert %{kind: "reported", carried_tests_count: 1} = Reported.compute(project, "head")
+  end
+
   # The tracked files a project configured are part of its configuration at a
   # commit, sent by that commit's impact runs, whatever a newer run elsewhere
   # sent.
