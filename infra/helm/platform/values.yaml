@@ -120,6 +120,13 @@ ingress-nginx:
       upstream-keepalive-timeout: "10"
       # Never replay a POST, PATCH or LOCK nginx already started sending.
       retry-non-idempotent: "false"
+      # One list without OpenSSL 3.5's `/` tuples, so nginx takes the key share
+      # a client sent: ML-KEM when it sent one, otherwise X25519. With the
+      # default groups, nginx answers Cloudflare's X25519 share with a
+      # HelloRetryRequest for ML-KEM, one more round trip on every new edge
+      # connection: about 290 ms from New Zealand on each sandbox
+      # port-forward WebSocket and each first request after idle.
+      ssl-ecdh-curve: "X25519MLKEM768:X25519:prime256v1:secp384r1"
       # Keep the client address nginx sees ($remote_addr, X-Real-IP, the
       # access log, limit-rps keys) as the address the load balancer declared
       # in the PROXY header, as it was up to controller v1.12. From v1.13,
