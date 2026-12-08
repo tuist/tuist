@@ -186,15 +186,20 @@ defmodule Tuist.Runners.ImageRolloutsTest do
 
       ImageRollouts.sync()
       assert reload(rollout).wave_started_at == nil
-      refute ImageRollouts.candidate_account?(tuist.id)
+      assert ImageRollouts.candidate_routing(tuist.id, @candidate_pool) == false
 
       {:ok, _} = ImageRollouts.record_staged(rollout, "bundle-27.stacked")
       ImageRollouts.sync()
 
       assert %ImageRollout{current_wave: 0, wave_started_at: %DateTime{}} = reload(rollout)
-      assert ImageRollouts.candidate_account?(tuist.id)
-      refute ImageRollouts.candidate_account?(customer.id)
+      assert ImageRollouts.candidate_routing(tuist.id, @candidate_pool) == true
+      assert ImageRollouts.candidate_routing(customer.id, @candidate_pool) == false
       assert ImageRollouts.wave_for_account(customer.id) == 1
+      # A pool no rollout owns is left to the caller.
+      assert ImageRollouts.candidate_routing(tuist.id, "tuist-ber1-26-6-candidate") == :none
+
+      {:ok, _} = ImageRollouts.skip_line(rollout, "bundle-27.stacked", "host image budget full")
+      assert ImageRollouts.candidate_routing(tuist.id, @candidate_pool) == false
     end
 
     test "wave 0 soaks 15 minutes of continuous health before wave 1 starts" do
@@ -313,12 +318,12 @@ defmodule Tuist.Runners.ImageRolloutsTest do
 
     test "abort is terminal and routes no account to the candidates", %{tuist: tuist} do
       rollout = running_wave(0)
-      assert ImageRollouts.candidate_account?(tuist.id)
+      assert ImageRollouts.candidate_routing(tuist.id, @candidate_pool) == true
 
       {:ok, aborted} = ImageRollouts.abort(rollout, "ops@tuist.dev", "bad image")
 
       assert aborted.status == :aborted
-      refute ImageRollouts.candidate_account?(tuist.id)
+      assert ImageRollouts.candidate_routing(tuist.id, @candidate_pool) == false
       assert {:error, {:not_resumable, :aborted}} = ImageRollouts.resume(aborted, "ops@tuist.dev", "")
       assert [%ImageRolloutLine{promoted_at: nil}] = ImageRollouts.lines(rollout)
     end

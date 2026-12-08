@@ -11,6 +11,9 @@ defmodule Tuist.Runners.DispatchTest do
   alias Tuist.Runners.Claims
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.Dispatch
+  alias Tuist.Runners.ImageRollout
+  alias Tuist.Runners.ImageRolloutLine
+  alias Tuist.Runners.ImageRolloutWaveAssignment
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.JobSteps
   alias Tuist.Runners.Profile
@@ -1216,6 +1219,78 @@ defmodule Tuist.Runners.DispatchTest do
       # A line with no candidate pool keeps its own pool, even for a flagged account.
       assert {:ok, %{pool_name: own}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
       assert own == "#{prefix}-ber1-26-6"
+    end
+
+    test "a runner image rollout that owns the candidate pool routes it by wave instead of the flag", %{
+      account: account,
+      prefix: prefix
+    } do
+      other = AccountsFixtures.organization_fixture(preload: [:account]).account
+      candidate = "#{prefix}-ber1-bundle-26-candidate"
+
+      for owner <- [account, other] do
+        Repo.insert!(%Profile{
+          account_id: owner.id,
+          name: "bundled",
+          platform: :macos,
+          xcode_version: "26.4.1",
+          vcpus: Catalog.default_shape(:macos).vcpus,
+          memory_gb: Catalog.default_shape(:macos).memory_gb
+        })
+      end
+
+      stub(Environment, :runner_macos_bundles, fn ->
+        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.4.1"]}]
+      end)
+
+      stub(Environment, :runners_site_pools, fn ->
+        %{
+          "#{prefix}-ber1-bundle-26" => %{site: "ber1", platform: :macos},
+          candidate => %{site: "ber1", platform: :macos}
+        }
+      end)
+
+      # The flag names `account` alone; the rollout puts it in wave 0 and `other` in wave 1.
+      stub(FunWithFlags, :enabled?, fn
+        :runner_image_candidate_rollout, [for: %{id: id}] -> id == account.id
+        _, _ -> false
+      end)
+
+      rollout = Repo.insert!(%ImageRollout{release: "0.84.0", mode: :progressive})
+
+      Repo.insert!(%ImageRolloutLine{
+        runner_image_rollout_id: rollout.id,
+        line: "bundle-26.stacked",
+        candidate_pool: candidate,
+        target_image: "ghcr.io/tuist/runner@sha256:" <> String.duplicate("a", 64)
+      })
+
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: account.id, wave: 0})
+      Repo.insert!(%ImageRolloutWaveAssignment{runner_image_rollout_id: rollout.id, account_id: other.id, wave: 1})
+
+      pool_of = fn owner ->
+        {:ok, %{pool_name: pool}} = Dispatch.resolve_dispatch_target(owner, ["tuist-bundled"])
+        pool
+      end
+
+      # Lines still staging: not even the flagged account takes the candidate.
+      assert pool_of.(account) == "#{prefix}-ber1-bundle-26"
+
+      rollout =
+        rollout
+        |> Ecto.Changeset.change(wave_started_at: DateTime.truncate(DateTime.utc_now(), :second))
+        |> Repo.update!()
+
+      assert pool_of.(account) == candidate
+      assert pool_of.(other) == "#{prefix}-ber1-bundle-26"
+
+      rollout = rollout |> Ecto.Changeset.change(current_wave: 1) |> Repo.update!()
+      assert pool_of.(other) == candidate
+
+      # Aborted: the candidate takes nobody's jobs, not even the flagged account's.
+      rollout |> Ecto.Changeset.change(status: :aborted) |> Repo.update!()
+      assert pool_of.(account) == "#{prefix}-ber1-bundle-26"
+      assert pool_of.(other) == "#{prefix}-ber1-bundle-26"
     end
 
     test "without a racked bundle pool a profile keeps its Xcode's pool", %{account: account, prefix: prefix} do

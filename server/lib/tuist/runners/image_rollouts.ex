@@ -101,22 +101,38 @@ defmodule Tuist.Runners.ImageRollouts do
   end
 
   @doc """
-  Whether the active rollout routes the account's jobs to the lines'
-  candidate pools: its wave has started. A paused rollout keeps routing
-  the waves it already started, as a paused Kura rollout keeps the
-  servers it already moved.
+  Whether runner image rollouts send the account's jobs to `candidate_pool`.
+  The newest rollout with a line on that pool decides: `:none` when there is
+  none (the caller decides), `false` once it ended (an aborted rollout's
+  candidate runs nobody's jobs, and a completed one already promoted the
+  line), otherwise whether the account's wave has started and the line is
+  not skipped. A paused rollout keeps routing the waves it already
+  started, as a paused Kura rollout keeps the servers it already moved.
+  One query: dispatch asks only while a line has a candidate pool.
   """
-  def candidate_account?(account_id) do
-    case active_rollout() do
-      nil ->
-        false
-
-      rollout ->
-        case assigned_wave(rollout, account_id) do
-          nil -> false
-          wave -> wave < rollout.current_wave or (wave == rollout.current_wave and not is_nil(rollout.wave_started_at))
-        end
+  def candidate_routing(account_id, candidate_pool) when is_binary(candidate_pool) do
+    ImageRollout
+    |> join(:inner, [r], l in ImageRolloutLine,
+      on: l.runner_image_rollout_id == r.id and l.candidate_pool == ^candidate_pool
+    )
+    |> join(:left, [r], a in ImageRolloutWaveAssignment,
+      on: a.runner_image_rollout_id == r.id and a.account_id == ^account_id
+    )
+    |> order_by([r], desc: r.inserted_at, desc: r.id)
+    |> limit(1)
+    |> select([r, l, a], {r, l.skipped_reason, a.wave})
+    |> Repo.one()
+    |> case do
+      nil -> :none
+      {%ImageRollout{status: status}, _skipped, _wave} when status not in [:running, :paused] -> false
+      {_rollout, skipped, _wave} when not is_nil(skipped) -> false
+      {_rollout, nil, nil} -> false
+      {rollout, nil, wave} -> wave_started?(rollout, wave)
     end
+  end
+
+  defp wave_started?(%ImageRollout{current_wave: current, wave_started_at: started_at}, wave) do
+    wave < current or (wave == current and not is_nil(started_at))
   end
 
   defp assigned_wave(%ImageRollout{id: id}, account_id) do

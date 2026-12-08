@@ -43,6 +43,7 @@ defmodule Tuist.Runners.Dispatch do
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Claims
+  alias Tuist.Runners.ImageRollouts
   alias Tuist.Runners.Jobs
   alias Tuist.Runners.JobSteps
   alias Tuist.Runners.Profile
@@ -783,17 +784,27 @@ defmodule Tuist.Runners.Dispatch do
 
   # A line whose next runner image is in rollout runs it on a second rack pool
   # beside its own, `<pool>-candidate` (`runnersFleet.runnerImageCandidateDigests`),
-  # on its default shape only. Accounts on `runner_image_candidate_rollout` take
-  # it; every other account, and every other shape, keeps the line's own pool.
-  # A runner of the line's own pool also takes the candidate's queued jobs
-  # (`Catalog.claimable_fleet_names/1`), so a flagged job never waits on the
+  # on its default shape only. Once a runner image rollout owns that pool
+  # (`ImageRollouts.candidate_routing/2`), it decides: the accounts whose wave
+  # started take it, and nobody once the rollout ended. Before any rollout
+  # owns it, the accounts on `runner_image_candidate_rollout` do. Every other account, and
+  # every other shape, keeps the line's own pool. A runner of the line's own
+  # pool also takes the candidate's queued jobs
+  # (`Catalog.claimable_fleet_names/1`), so a routed job never waits on the
   # candidate while the line has a warm runner.
   defp candidate_pool_name(account, pool) do
     with candidate when is_binary(candidate) <- Catalog.candidate_pool_name(pool),
-         true <- FeatureFlags.runner_image_candidate_rollout_enabled?(account) do
+         true <- candidate_routed?(account, candidate) do
       candidate
     else
       _ -> nil
+    end
+  end
+
+  defp candidate_routed?(account, candidate) do
+    case ImageRollouts.candidate_routing(account.id, candidate) do
+      :none -> FeatureFlags.runner_image_candidate_rollout_enabled?(account)
+      routed? -> routed?
     end
   end
 
