@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import Mockable
 import Synchronization
+import TestCoverageAttribution
 import Testing
 import TuistConfig
 import TuistConfigLoader
@@ -11,6 +12,7 @@ import TuistNooraTesting
 import TuistServer
 @testable import TuistSandboxCommand
 
+@Suite(.coverageAttribution)
 struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     private static let serverURL = URL(string: "https://sandbox-tests.tuist.dev")!
     private static let id = "a57a427c-1ffc-476f-9282-558ff3f61585"

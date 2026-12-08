@@ -1,8 +1,10 @@
 import Foundation
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistSandboxCommand
 
+@Suite(.coverageAttribution)
 struct SandboxPortForwardTests {
     @Test func ports_accept_one_port_or_local_and_sandbox_ports() throws {
         #expect(try SandboxPortForward.ports("3200") == (3200, 3200))

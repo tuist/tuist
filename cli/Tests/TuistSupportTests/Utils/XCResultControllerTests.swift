@@ -7,8 +7,10 @@ import struct TSCUtility.Version
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistSupport
 
+@Suite(.coverageAttribution)
 struct XCResultControllerTests {
     private var subject: XCResultToolController!
     private let commandRunner = MockCommandRunner()

@@ -11,9 +11,11 @@ import TuistEnvironment
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistLoader
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 class CachedManifestLoaderTests {
     private var cacheDirectory: AbsolutePath!
     private var manifestLoader = MockManifestLoading()

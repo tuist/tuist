@@ -12,8 +12,10 @@ import TuistServer
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct PreviewsUploadServiceTests {
     private let subject: PreviewsUploadService
 

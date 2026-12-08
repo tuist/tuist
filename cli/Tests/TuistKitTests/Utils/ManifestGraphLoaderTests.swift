@@ -4,6 +4,7 @@ import Foundation
 import Mockable
 import Path
 import ProjectDescription
+import TestCoverageAttribution
 import Testing
 import TuistConfigLoader
 import TuistCore
@@ -14,6 +15,7 @@ import XcodeGraph
 @testable import TuistKit
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct ManifestGraphLoaderTests {
     /// The products that the workspace's projects link decide which packages can vend SwiftPM's macOS-only prebuilts, so
     /// the package graph loader needs them all, including those of local packages that Tuist maps into projects.

@@ -3,8 +3,10 @@ import FileSystemTesting
 import Foundation
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistBazelCommand
 
+@Suite(.coverageAttribution)
 struct BazelTestFailureReaderTests {
     private struct IdentityFixture: Decodable {
         struct Identity: Decodable {

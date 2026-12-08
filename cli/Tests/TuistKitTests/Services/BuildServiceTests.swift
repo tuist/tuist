@@ -18,9 +18,11 @@ import TuistSupport
 import XcodeGraph
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistKit
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct BuildServiceErrorTests {
     @Test func description() {
         #expect(
@@ -38,6 +40,7 @@ struct BuildServiceErrorTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct BuildServiceTests {
     private var generator: MockGenerating!
     private var generatorFactory: MockGeneratorFactorying!

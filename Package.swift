@@ -670,6 +670,7 @@ var targets: [Target] = [
             processDependency,
             fileSystemDependency,
             pathDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/RosalindTests"
     ),
@@ -1192,6 +1193,7 @@ var targets: [Target] = [
             "TuistServer",
             "TuistTesting",
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistCASTests"
     ),
@@ -1201,6 +1203,7 @@ var targets: [Target] = [
             "TuistProcess",
             fileSystemDependency,
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistProcessTests"
     ),
@@ -1249,6 +1252,7 @@ var targets: [Target] = [
             "TuistEnvironmentTesting",
             fileSystemDependency,
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistHTTPTests"
     ),
@@ -1383,6 +1387,7 @@ var targets: [Target] = [
             "TuistServer",
             argumentParserDependency,
             mockableDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistRunnerCommandTests"
     ),
@@ -1400,6 +1405,7 @@ var targets: [Target] = [
             argumentParserDependency,
             mockableDependency,
             .product(name: "Crypto", package: "apple.swift-crypto", condition: .when(platforms: [.linux])),
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistSandboxCommandTests"
     ),
@@ -1599,6 +1605,7 @@ targets.append(contentsOf: [
             fileSystemDependency,
             .product(name: "FileSystemTesting", package: "tuist.FileSystem"),
             pathDependency,
+            .product(name: "TestCoverageAttribution", package: "tuist.TestCoverageAttribution"),
         ],
         path: "cli/Tests/TuistAppleArchiverTests"
     ),

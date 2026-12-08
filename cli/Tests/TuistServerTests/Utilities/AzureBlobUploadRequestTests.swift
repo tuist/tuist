@@ -4,8 +4,10 @@ import Foundation
 #endif
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct AzureBlobUploadRequestTests {
     @Test func addsBlobTypeHeaderForAzurePutBlobSASURL() throws {
         let url = try #require(URL(

@@ -11,10 +11,12 @@ import TuistSupport
 import TuistTesting
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistConfigLoader
 @testable import TuistKit
 @testable import TuistLoader
 
+@Suite(.coverageAttribution)
 struct DumpServiceProjectTests {
     @Test(.inTemporaryDirectory, .withMockedDependencies(), .withMockedLogger())
     func printsTheProjectManifest() async throws {

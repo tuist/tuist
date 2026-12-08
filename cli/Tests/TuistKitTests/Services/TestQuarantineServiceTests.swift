@@ -10,9 +10,10 @@ import TuistTesting
 import TuistXCResultService
 import XCResultParser
 
+import TestCoverageAttribution
 @testable import TuistKit
 
-@Suite
+@Suite(.coverageAttribution)
 struct TestQuarantineServiceTests {
     private let subject = TestQuarantineService()
 

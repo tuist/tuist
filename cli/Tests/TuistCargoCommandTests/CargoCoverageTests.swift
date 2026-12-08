@@ -2,11 +2,13 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistProcess
 import TuistTestSupport
 @testable import TuistCargoCommand
 
+@Suite(.coverageAttribution)
 struct CargoCoverageTests {
     @Test(arguments: [
         (["test"], false),

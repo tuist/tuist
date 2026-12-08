@@ -18,6 +18,7 @@ import TuistSupport
 import TuistTesting
 import XCTest
 
+import TestCoverageAttribution
 @testable import TuistKit
 @testable import TuistTesting
 
@@ -352,6 +353,7 @@ final class CleanServiceTests: TuistUnitTestCase {
     }
 }
 
+@Suite(.coverageAttribution)
 struct CleanServiceRemoteTests {
     private let rootDirectoryLocator = MockRootDirectoryLocating()
     private let cacheDirectoriesProvider = MockCacheDirectoriesProviding()

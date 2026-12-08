@@ -4,6 +4,7 @@ import Testing
     import CommonCrypto
 #endif
 
+import TestCoverageAttribution
 @testable import TuistRunnerCommand
 
 /// Replays fixed input and records what the handshake wrote.
@@ -27,6 +28,7 @@ private actor ScriptedStream: RunnerVNCByteStream {
     }
 }
 
+@Suite(.coverageAttribution)
 struct RunnerVNCHandshakeTests {
     private let version = Data("RFB 003.008\n".utf8)
     private let challenge = Data((0 ..< 16).map { UInt8($0) })

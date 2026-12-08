@@ -1,6 +1,7 @@
 #if canImport(FoundationNetworking)
     import Crypto
     import Foundation
+    import TestCoverageAttribution
     import Testing
 
     @testable import TuistSandboxCommand
@@ -12,6 +13,7 @@
     #endif
 
     /// The Linux WebSocket client against a loopback peer that plays the proxy and then the server on one connection.
+    @Suite(.coverageAttribution)
     struct SandboxWebSocketTests {
         @Test func opens_through_an_authenticated_proxy_and_carries_binary_messages() async throws {
             let peer = try LoopbackPeer()

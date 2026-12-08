@@ -12,9 +12,11 @@ import TuistProcess
 import TuistSupport
 import TuistTesting
 
+import TestCoverageAttribution
 @testable import TuistServer
 
 // swiftlint:disable:next type_body_length
+@Suite(.coverageAttribution)
 struct ServerAuthenticationControllerTests {
     struct TestError: Error, Equatable {}
 

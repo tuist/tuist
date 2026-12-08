@@ -3,12 +3,14 @@ import FileSystem
 import FileSystemTesting
 import Foundation
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistEnvironment
 import TuistEnvironmentTesting
 import TuistProcess
 @testable import TuistCargoCommand
 
+@Suite(.coverageAttribution)
 struct CargoTests {
     @Test func helpRecommendsNativeCargoTests() {
         let help = CargoCommand.helpMessage().split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -112,6 +114,7 @@ struct CargoTests {
     }
 }
 
+@Suite(.coverageAttribution)
 struct CargoReportingTests {
     /// A CI system Tuist doesn't detect that checks out a bare commit: `CI` makes the run a CI run, as `tuist test`
     /// reports it, without naming a provider an older server would refuse, and git's `HEAD` is not a branch.
@@ -406,7 +409,7 @@ struct CargoReportingTests {
     }
 }
 
-@Suite
+@Suite(.coverageAttribution)
 struct CargoNextestReportTests {
     @Test func separatesRustNamespaceFromName() {
         let nested = NextestReport.identity("tests::parser::unicode")

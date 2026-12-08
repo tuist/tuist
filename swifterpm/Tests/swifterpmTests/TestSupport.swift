@@ -1,6 +1,7 @@
 import FileSystem
 import Foundation
 import Path
+import Testing
 @testable import SwifterPMCore
 
 func makeTemporaryDirectory() async throws -> URL {
@@ -228,3 +229,16 @@ func trashIsPurged(_ trash: ScratchTrash, timeout: Duration = .seconds(30)) asyn
     }
     return false
 }
+
+#if !canImport(TestCoverageAttribution)
+    /// Stands in for TestCoverageAttribution's `.coverageAttribution` where the package isn't linked
+    /// (this package and the Bazel suite); Tuist's `SwifterPMCoreTests` links it and records each
+    /// test's coverage evidence.
+    struct CoverageAttributionUnavailableTrait: TestTrait, SuiteTrait {}
+
+    extension Trait where Self == CoverageAttributionUnavailableTrait {
+        static var coverageAttribution: Self {
+            Self()
+        }
+    }
+#endif

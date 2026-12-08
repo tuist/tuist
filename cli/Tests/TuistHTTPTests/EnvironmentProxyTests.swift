@@ -1,7 +1,9 @@
 import Foundation
+import TestCoverageAttribution
 import Testing
 import TuistHTTP
 
+@Suite(.coverageAttribution)
 struct EnvironmentProxyTests {
     private func proxy(
         _ variables: [String: String],

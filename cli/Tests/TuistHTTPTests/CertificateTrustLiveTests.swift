@@ -6,9 +6,10 @@
     import TuistEnvironmentTesting
     import TuistTestSupport
 
+    import TestCoverageAttribution
     @testable import TuistHTTP
 
-    @Suite(.serialized)
+    @Suite(.serialized, .coverageAttribution)
     struct CertificateTrustLiveTests {
         @Test(.withMockedEnvironment(), .enabled(if: ProcessInfo.processInfo.environment["TUIST_TRUST_LIVE"] == "1"))
         func actual_transport_rejects_public_controls_even_with_affected_additional_anchors() async throws {

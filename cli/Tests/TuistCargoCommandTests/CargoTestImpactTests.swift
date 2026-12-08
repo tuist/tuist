@@ -1,7 +1,9 @@
+import TestCoverageAttribution
 import Testing
 import TuistServer
 @testable import TuistCargoCommand
 
+@Suite(.coverageAttribution)
 struct CargoTestImpactTests {
     @Test func skipListBecomesAFiltersetOverTheRunsBinaries() {
         let skipped = [

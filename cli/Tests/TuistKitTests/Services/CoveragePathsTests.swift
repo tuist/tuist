@@ -1,8 +1,10 @@
 import Path
+import TestCoverageAttribution
 import Testing
 import XcodeGraph
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct CoveragePathsTests {
     private let repository = try! AbsolutePath(validating: "/repo")
 

@@ -11,8 +11,10 @@ import TuistSupport
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistCache
 
+@Suite(.coverageAttribution)
 struct ContentHashingIntegrationTests {
     var subject: CacheGraphContentHasher!
     var temporaryDirectoryPath: String!

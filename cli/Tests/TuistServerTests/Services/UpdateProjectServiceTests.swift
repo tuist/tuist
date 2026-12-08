@@ -4,8 +4,10 @@ import OpenAPIRuntime
 import Testing
 import TuistHTTP
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct UpdateProjectServiceTests {
     @Test(arguments: [nil, 0, 6, 24, 168] as [Int?])
     func sendsThePrebuildScheduleWithoutChangingOtherSettings(hours: Int?) async throws {

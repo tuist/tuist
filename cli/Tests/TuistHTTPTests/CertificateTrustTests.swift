@@ -4,9 +4,10 @@
     import Testing
     import TuistTestSupport
 
+    import TestCoverageAttribution
     @testable import TuistHTTP
 
-    @Suite
+    @Suite(.coverageAttribution)
     struct CertificateTrustTests {
         @Test
         func rejects_all_twelve_keys_and_hashes_the_complete_DER_SPKI() throws {

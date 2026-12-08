@@ -13,8 +13,10 @@ import Testing
     import Musl
 #endif
 
+import TestCoverageAttribution
 @testable import TuistRunnerCommand
 
+@Suite(.coverageAttribution)
 struct RunnerVNCStreamTests {
     @Test(.timeLimit(.minutes(1))) func socketReadCombinesBufferedBytesWithTheNextPacket() async throws {
         var sockets: [Int32] = [-1, -1]

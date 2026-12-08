@@ -15,9 +15,11 @@ import TuistProcess
 import TuistServer
 import TuistSupport
 
+import TestCoverageAttribution
 @testable import TuistKit
 @testable import TuistTesting
 
+@Suite(.coverageAttribution)
 struct TrackableCommandProjectPathTests {
     @Test(.withMockedEnvironment(), .inTemporaryDirectory, arguments: [false, true], [false, true])
     func analytics_uses_the_parsed_project_path_even_when_raw_arguments_disagree(

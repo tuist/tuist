@@ -1,9 +1,11 @@
 import Foundation
 import Mockable
+import TestCoverageAttribution
 import Testing
 import TuistServer
 @testable import TuistSandboxCommand
 
+@Suite(.coverageAttribution)
 struct SandboxRemoteTests {
     private static let serverURL = URL(string: "https://sandbox-tests.tuist.dev")!
     private static let sandboxID = "a57a427c-1ffc-476f-9282-558ff3f61585"

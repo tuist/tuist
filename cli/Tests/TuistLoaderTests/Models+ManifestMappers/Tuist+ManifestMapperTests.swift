@@ -3,8 +3,10 @@ import ProjectDescription
 import Testing
 import TuistConfig
 
+import TestCoverageAttribution
 @testable import TuistLoader
 
+@Suite(.coverageAttribution)
 struct TuistManifestMapperTests {
     @Test func from_mapsTheXcodeCacheStoreSizeLimitToBytes() async throws {
         // Given

@@ -1,9 +1,11 @@
 import Foundation
+import TestCoverageAttribution
 import Testing
 import TuistEnvironment
 import TuistEnvironmentTesting
 @testable import TuistSandboxCommand
 
+@Suite(.coverageAttribution)
 struct SimulatorCommandTests {
     private static let fromEnvironment = "11111111-2222-3333-4444-555555555555"
     private static let explicit = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"

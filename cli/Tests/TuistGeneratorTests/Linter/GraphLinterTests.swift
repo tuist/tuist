@@ -11,8 +11,10 @@ import TuistSupport
 import TuistTesting
 import XcodeGraph
 
+import TestCoverageAttribution
 @testable import TuistGenerator
 
+@Suite(.coverageAttribution)
 struct GraphLinterTests {
     private var subject: GraphLinter!
     private var graphTraverser: MockGraphTraversing!

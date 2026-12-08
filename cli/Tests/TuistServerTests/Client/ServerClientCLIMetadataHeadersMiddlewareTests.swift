@@ -4,8 +4,10 @@ import OpenAPIRuntime
 import Testing
 import TuistConstants
 
+import TestCoverageAttribution
 @testable import TuistServer
 
+@Suite(.coverageAttribution)
 struct ServerClientCLIMetadataHeadersMiddlewareTests {
     @Test func sends_released_cli_version() async throws {
         let subject = ServerClientCLIMetadataHeadersMiddleware()

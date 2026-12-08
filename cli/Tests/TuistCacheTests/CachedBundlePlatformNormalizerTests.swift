@@ -4,8 +4,10 @@ import Foundation
 import Path
 import Testing
 
+import TestCoverageAttribution
 @testable import TuistCache
 
+@Suite(.coverageAttribution)
 struct CachedBundlePlatformNormalizerTests {
     private let subject = CachedBundlePlatformNormalizer()
 

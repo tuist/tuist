@@ -22,10 +22,12 @@
     import TuistXcodeBuildProducts
     import XcodeGraph
 
+    import TestCoverageAttribution
     @testable import TuistCacheEE
     @testable import TuistKit
     @testable import TuistTesting
 
+    @Suite(.coverageAttribution)
     struct CacheWarmCommandServiceTests {
         private let config = Tuist.test()
         private let cacheStorage = MockCacheStoring()

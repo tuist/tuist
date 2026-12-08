@@ -1,10 +1,12 @@
 import Path
+import TestCoverageAttribution
 import Testing
 import TuistCore
 import XcodeGraph
 @testable import TuistInspectCommand
 @testable import TuistKit
 
+@Suite(.coverageAttribution)
 struct GraphImportsLinterTests {
     @Test(arguments: [
         (true, InspectType.redundant, [InspectImportsIssue]()),
