@@ -4,8 +4,10 @@ defmodule TuistWeb.TestSelection.RunTab do
   tab: the outcome, the counts and the baseline; then these
   tabs:
 
-  - Tests: every requested test with its decision, the rule that decided it,
-    the shard and the estimated duration; each opens its test case run's
+  - Tests: every requested test with its decision, the rule that decided it
+    (badged "Skipped in code" when the run reported a selected test skipped:
+    the test skipped itself, which only the run can tell), the shard and the
+    estimated duration; each opens its test case run's
     Selective Testing tab (`TuistWeb.TestSelection.TestCaseRunTab`).
     Skipped tests, by coverage or in a module skipped by hash, are derived
     from the baseline run.
@@ -449,7 +451,19 @@ defmodule TuistWeb.TestSelection.RunTab do
               <.decision_cell decision={test.decision} />
             </:col>
             <:col :let={test} label={dgettext("dashboard_tests", "Reason")}>
-              <.text_cell label={reason_label(test.reason)} />
+              <div data-part="cell" data-type="text">
+                <span data-part="label">
+                  {reason_label(test.reason)}
+                  <%!-- Only the run knows a test skipped itself: the decision selected it before it ran. --%>
+                  <.badge
+                    :if={test.decision == "selected" and test.outcome == "skipped"}
+                    label={dgettext("dashboard_tests", "Skipped in code")}
+                    color="neutral"
+                    style="light-fill"
+                    size="medium"
+                  />
+                </span>
+              </div>
             </:col>
             <:col
               :let={test}

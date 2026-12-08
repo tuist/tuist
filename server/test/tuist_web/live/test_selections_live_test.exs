@@ -57,7 +57,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
               %{test_case_id: refresh, module_name: "AuthTests", suite_name: "SessionTests", name: "test_refresh()"}
             ]
           ],
-          attrs
+          Keyword.delete(attrs, :load_status)
         )
       )
 
@@ -78,7 +78,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
         module_name: "SearchTests",
         suite_name: "SearchViewModelTests",
         name: "test_load()",
-        status: 0
+        status: Keyword.get(attrs, :load_status, 0)
       )
 
     TestSelectionFixtures.diff_fixture(
@@ -290,6 +290,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       assert first =~ "test_load()"
       assert first =~ "Selected"
       refute first =~ "Passed"
+      refute first =~ "Skipped in code"
       assert second =~ "test_refresh()"
       assert second =~ "No executed file changed"
       assert third =~ "test_total()"
@@ -305,6 +306,32 @@ defmodule TuistWeb.TestSelectionsLiveTest do
                lv,
                "#selection-tests-table a[href*='/tests/test-runs/#{test_run.id}/test-cases/#{refresh}?from=']"
              )
+    end
+
+    test "badges a selected test the run reported skipped as skipped in code", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      # The decision selected test_load(); the run reported it skipped, so the
+      # test skipped itself, and its reason stays the rule that selected it.
+      %{test_run: test_run} = selection(project, load_status: 2)
+      path = ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}"
+
+      {:ok, lv, _html} = live(conn, path <> "?tab=test-optimizations")
+
+      badged =
+        lv
+        |> element("#selection-tests-table")
+        |> render()
+        |> Floki.parse_fragment!()
+        |> Floki.find("tbody tr")
+        |> Enum.map(&Floki.text/1)
+        |> Enum.filter(&(&1 =~ "Skipped in code"))
+
+      # Only the selected test is badged, not the one coverage skipped.
+      assert [row] = badged
+      assert row =~ "test_load()"
     end
 
     test "searches the selection's tests", %{conn: conn, organization: organization, project: project} do

@@ -762,6 +762,55 @@ struct XCResultParserTests {
         #expect(statuses.passingModuleNames() == ["ListingTests"])
     }
 
+    /// The shape Xcode 27 writes when TestCoverageAttribution's skip list cancels a parameterized
+    /// Swift Testing test: the test case and every argument are "Skipped".
+    @Test
+    func parse_skipsParameterizedTestOnlyWhenEveryArgumentWasSkipped() async throws {
+        let json = """
+        {
+          "testNodes": [
+            {
+              "nodeType": "Unit test bundle",
+              "name": "ListingTests",
+              "children": [
+                {
+                  "nodeType": "Test Case",
+                  "name": "listed(value:)",
+                  "nodeIdentifier": "ListingTests/listed(value:)",
+                  "result": "Skipped",
+                  "children": [
+                    { "nodeType": "Arguments", "name": "1", "result": "Skipped" },
+                    { "nodeType": "Arguments", "name": "2", "result": "Skipped" }
+                  ]
+                },
+                {
+                  "nodeType": "Test Case",
+                  "name": "partly(value:)",
+                  "nodeIdentifier": "ListingTests/partly(value:)",
+                  "result": "Passed",
+                  "children": [
+                    { "nodeType": "Arguments", "name": "1", "result": "Skipped" },
+                    { "nodeType": "Arguments", "name": "2", "result": "Passed" }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """
+        let parser = XCResultParser(
+            execute: RoutingXCResultToolStub(testResultsJSON: json, actionLogJSON: "").callAsFunction
+        )
+
+        let summary = try #require(
+            try await parser.parse(path: try AbsolutePath(validating: "/tmp/app.xcresult"), rootDirectory: nil)
+        )
+        let statuses = try await parser.parseTestStatuses(path: try AbsolutePath(validating: "/tmp/app.xcresult"))
+
+        #expect(summary.testCases.map(\.status) == [.skipped, .passed])
+        #expect(statuses.testCases.map(\.status) == [.skipped, .passed])
+    }
+
     /// The parser shells out through `/bin/sh -c`. Without `exec` the shell
     /// forks the tool and waits, so `Process.terminate()` on cancellation
     /// signals the shell only and the tool keeps running, reparented, holding

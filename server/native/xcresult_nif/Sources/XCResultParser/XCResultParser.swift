@@ -182,7 +182,7 @@ public struct XCResultParser: Sendable {
             let status: TestStatus = if argumentNodes.isEmpty {
                 testStatus(from: node.result)
             } else {
-                argumentNodes.contains(where: { argumentStatus($0) == .failed }) ? .failed : .passed
+                parameterizedStatus(argumentNodes.map(argumentStatus))
             }
             results.append(
                 TestResultStatuses.TestCaseStatus(
@@ -566,7 +566,7 @@ public struct XCResultParser: Sendable {
         let status: TestStatus
         let duration: Int?
         if !arguments.isEmpty {
-            status = arguments.contains(where: { $0.status == .failed }) ? .failed : .passed
+            status = parameterizedStatus(arguments.map(\.status))
             duration = node.durationInSeconds.map { secondsToMilliseconds($0) }
                 ?? arguments.map(\.duration).reduce(0, +)
         } else {
@@ -598,6 +598,14 @@ public struct XCResultParser: Sendable {
             return testStatus(from: lastAttempt.result)
         }
         return repetitions.contains(where: { testStatus(from: $0.result) == .failed }) ? .failed : .passed
+    }
+
+    /// A parameterized test fails when one of its arguments failed and is skipped when all of them
+    /// were, as when a skip list cancels every argument case before it runs.
+    private func parameterizedStatus(_ argumentStatuses: [TestStatus]) -> TestStatus {
+        if argumentStatuses.contains(.failed) { return .failed }
+        if argumentStatuses.allSatisfy({ $0 == .skipped }) { return .skipped }
+        return .passed
     }
 
     private func mergeRepetitions(
