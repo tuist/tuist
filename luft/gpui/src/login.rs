@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    AnyElement, Context, EventEmitter, FocusHandle, FontWeight, IntoElement, Render, ScrollHandle,
-    SharedString, Subscription, Task, Window, div, img, prelude::*, px, svg,
+    AnyElement, Context, EventEmitter, FocusHandle, FontWeight, IntoElement, PromptLevel, Render,
+    ScrollHandle, SharedString, Subscription, Task, Window, div, img, prelude::*, px, svg,
 };
 use tuist_session::{Accounts, Provider, Session};
 
@@ -13,6 +13,8 @@ use crate::theme::Theme;
 
 pub enum LoginEvent {
     SignedIn(Arc<Session>),
+    /// Connect GitHub finished; the session is unchanged.
+    GitHubConnected,
     Accounts,
 }
 
@@ -24,6 +26,10 @@ pub struct LogIn {
     cancelled: Option<Arc<AtomicBool>>,
     error: Option<SharedString>,
     github_connection: bool,
+    /// The GitHub login connected now, once loaded (Connect GitHub only).
+    github_login: Option<Option<SharedString>>,
+    disconnecting: bool,
+    _github_load: Option<Task<()>>,
     scroll: ScrollHandle,
     primary_focus: FocusHandle,
     cancel_focus: FocusHandle,
@@ -50,6 +56,9 @@ impl LogIn {
             cancelled: None,
             error,
             github_connection: false,
+            github_login: None,
+            disconnecting: false,
+            _github_load: None,
             scroll: ScrollHandle::new(),
             primary_focus,
             cancel_focus: cx.focus_handle().tab_stop(true),
@@ -67,12 +76,71 @@ impl LogIn {
     ) -> Self {
         let mut view = Self::new(session, accounts, None, window, cx);
         view.github_connection = true;
+        view.load_github(false, window, cx);
         view
+    }
+
+    /// Asks before disconnecting the connected GitHub account.
+    fn confirm_disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Some(login)) = self.github_login.clone() else {
+            return;
+        };
+        if self.disconnecting {
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("Disconnect @{login}?"),
+            Some("Threads lose access to repositories this GitHub account reaches until you connect it again."),
+            &["Disconnect GitHub", "Cancel"],
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await == Ok(0) {
+                let _ = this.update_in(cx, |this, window, cx| this.load_github(true, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Reads the connected GitHub login, or disconnects it first.
+    fn load_github(&mut self, disconnect: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.disconnecting {
+            return;
+        }
+        self.disconnecting = disconnect;
+        if disconnect {
+            self.error = None;
+            cx.notify();
+        }
+        let session = self.session.clone();
+        self._github_load = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    if disconnect {
+                        session.disconnect_github()?;
+                    }
+                    session.github_connection()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.disconnecting = false;
+                match result {
+                    Ok(login) => this.github_login = Some(login.map(SharedString::from)),
+                    Err(error) => this.error = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
+        }));
     }
 
     fn sign_in(&mut self, provider: Provider, window: &mut Window, cx: &mut Context<Self>) {
         if self.cancelled.is_some() {
             return;
+        }
+        if self.github_connection {
+            return self.connect_github(window, cx);
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         self.cancelled = Some(cancelled.clone());
@@ -117,9 +185,56 @@ impl LogIn {
                 match result {
                     Ok(session) => cx.emit(LoginEvent::SignedIn(session)),
                     Err(error) if error.is_cancelled() => {}
-                    Err(tuist_session::Error::IdentityChanged) if this.github_connection => {
-                        this.error = Some("GitHub returned a different account, or your active account changed. Your Luft session was not replaced. Use a GitHub account with the same verified email as your Luft account.".into());
+                    Err(error) => this.error = Some(error.to_string().into()),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Connects a GitHub account to the session's person through Tuist, which
+    /// keeps it apart from sign-in, so any GitHub account the person controls
+    /// works, including one another Tuist account signs in with.
+    fn connect_github(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.cancelled = Some(cancelled.clone());
+        self.error = None;
+        window.focus(&self.cancel_focus, cx);
+        cx.notify();
+
+        let session = self.session.clone();
+        self._sign_in = Some(cx.spawn_in(window, async move |this, cx| {
+            let pending = {
+                let session = session.clone();
+                cx.background_executor()
+                    .spawn(async move { session.begin_github_connection() })
+                    .await
+            };
+            let result = match pending {
+                Ok(pending) if !cancelled.load(Ordering::Relaxed) => {
+                    let url = pending.url().to_string();
+                    let _ = cx.update(|_, cx| cx.open_url(&url));
+                    cx.background_executor()
+                        .spawn(
+                            async move { session.complete_github_connection(pending, &cancelled) },
+                        )
+                        .await
+                        .map(Some)
+                }
+                // Cancelled before the browser opened.
+                Ok(_) => Ok(None),
+                Err(error) => Err(error),
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.cancelled = None;
+                window.focus(&this.primary_focus, cx);
+                match result {
+                    Ok(Some(login)) => {
+                        this.github_login = Some(Some(login.into()));
+                        cx.emit(LoginEvent::GitHubConnected);
                     }
+                    Ok(None) => {}
+                    Err(error) if error.is_cancelled() => {}
                     Err(error) => this.error = Some(error.to_string().into()),
                 }
                 cx.notify();
@@ -251,8 +366,15 @@ impl Render for LogIn {
                     }
                 }))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(gpui::text!("Connect GitHub")))
-                .child(gpui::text!("Authorize GitHub in your browser to access repositories from Luft. Use the same verified email as your Luft account; this does not switch accounts."))
-                .child(self.provider_button(Provider::GitHub, "Continue with GitHub", github, window, cx))
+                .child(gpui::text!("Authorize GitHub in your browser so Luft can check your repository access. Any GitHub account you control works; this does not switch accounts."))
+                .when_some(self.github_login.clone().flatten(), |column, login| {
+                    column
+                        .child(gpui::text!(format!("Connected as @{login}")))
+                        .child(crate::components::Button::new("disconnect-github", "Disconnect GitHub", crate::components::Variant::Ghost)
+                            .enabled(!self.disconnecting)
+                            .render(Some(&self.scroll), window, cx, |this: &mut Self, window, cx| this.confirm_disconnect(window, cx)))
+                })
+                .child(self.provider_button(Provider::GitHub, if matches!(self.github_login, Some(Some(_))) { "Connect another GitHub account" } else { "Continue with GitHub" }, github, window, cx))
                 .when(self.cancelled.is_some(), |column| column.child(crate::accessibility::announcement("github-progress", "Continue in your browser…", false)))
                 .when_some(self.error.clone(), |column, error| column.child(crate::accessibility::announcement("github-error", error, true).text_color(theme.error)))
                 .child(crate::components::Button::new("close-github-connection", "Cancel", crate::components::Variant::Ghost)

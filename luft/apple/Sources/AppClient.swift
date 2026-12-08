@@ -498,7 +498,8 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     }
 
     /// Signs in in the browser. With `profileID`, connects `provider` to that saved
-    /// profile's account instead, and the core refuses any other account.
+    /// profile's account instead: for GitHub, the core asks Tuist to connect the
+    /// GitHub account without signing in, so the profile's session stays as it was.
     func signIn(server: String, provider: String, profileID: String? = nil) async {
         guard !signingIn else { return }
         signingIn = true

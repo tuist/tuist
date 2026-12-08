@@ -105,6 +105,8 @@ class MainActivity : Activity() {
     /** The person's AI subscriptions while Profile shows, kept live by their own socket. */
     private var subscriptions: List<JSONObject>? = null
     private var subscriptionsUnavailable = false
+    /** The GitHub login Tuist checks repository access with, or null when none is connected. */
+    private var githubLogin: String? = null
     private var subscriptionsLive: Live? = null
     private var subscriptionsLiveKey: String? = null
     /** MCP servers while Profile shows: the person's own and, keyed by handle, the selected organization's. */
@@ -360,7 +362,7 @@ class MainActivity : Activity() {
         threads = emptyList(); threadsSignInRequired = false; threadsAvailable = true; conversation = null; reply = ""; outgoing = null
         home = null; homeTicket++; homeLoading = false; homePoll?.let(handler::removeCallbacks)
         lounges = null; room = null; readSent = 0; older = emptyList(); olderBefore = null
-        subscriptions = null; subscriptionsUnavailable = false
+        subscriptions = null; subscriptionsUnavailable = false; githubLogin = null
         mcpServers = null; organizationMcpServers = null
     }
 
@@ -817,7 +819,11 @@ class MainActivity : Activity() {
             text(profile.optString("server"))
             if (profile.optBoolean("rejected")) text(getString(R.string.sign_in_required))
             else {
-                if (!browserPending) button(R.string.connect_github) { confirmConnectGitHub() }
+                githubLogin?.let { login ->
+                    text(getString(R.string.github_connected_as, login))
+                    button(R.string.disconnect_github) { confirmDisconnectGitHub(login) }
+                }
+                if (!browserPending) button(if (githubLogin == null) R.string.connect_github else R.string.connect_another_github) { confirmConnectGitHub() }
                 subscriptionsSection()
                 mcpServersSection(null, mcpServers)
                 organizationMcpServers?.let { (handle, list) -> mcpServersSection(handle, list) }
@@ -1081,6 +1087,20 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun confirmDisconnectGitHub(login: String) {
+        val profile = active()?.optString("id") ?: return
+        AlertDialog.Builder(this).setTitle(getString(R.string.disconnect_github_title, login))
+            .setMessage(R.string.disconnect_github_message)
+            .setPositiveButton(R.string.disconnect_github) { _, _ ->
+                // The dialog can outlive a profile switch: only disconnect the one it named.
+                if (profile == view.optString("active_profile_id")) {
+                    call("disconnect_github") { githubLogin = null; render() }
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
     private fun launchPendingSignIn() {
         val payload = AppCore.takePendingAuthorization() ?: return
         val uri = payload.optString("url").let(Uri::parse)
@@ -1184,6 +1204,17 @@ class MainActivity : Activity() {
         val generation = view.optLong("generation", -1)
         val profile = view.optString("active_profile_id")
         refreshMcpServers()
+        AppCore.submit("github_connection", JSONObject(), host) { result ->
+            runOnUiThread {
+                if (isDestroyed || screen != "profile" ||
+                    generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")
+                ) return@runOnUiThread
+                result.optJSONObject("data")?.let {
+                    githubLogin = if (it.optBoolean("connected")) it.optString("login") else null
+                }
+                if (!busy) render()
+            }
+        }
         AppCore.submit("ai_subscriptions", JSONObject(), host) { result ->
             runOnUiThread {
                 if (isDestroyed || screen != "profile" ||

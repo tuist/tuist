@@ -72,7 +72,12 @@
     <string name="threads_sign_in_required">"Your session is from an earlier version of Luft. Sign in again to use threads."</string>
     <string name="sign_in_again">"Sign in again"</string>
     <string name="connect_github">"Connect GitHub"</string>
-    <string name="connect_github_message">"Threads clone repositories as your GitHub account. Use the email verified on your Luft account."</string>
+    <string name="github_connected_as">GitHub: @%1$s</string>
+    <string name="disconnect_github">Disconnect GitHub</string>
+    <string name="disconnect_github_title">Disconnect @%1$s?</string>
+    <string name="disconnect_github_message">Threads lose access to repositories this GitHub account reaches until you connect it again.</string>
+    <string name="connect_another_github">Connect another GitHub account</string>
+    <string name="connect_github_message">"Threads check repository access as your GitHub account. Any GitHub account you control works, including one you sign in to another Tuist account with."</string>
     <string name="no_threads">"No conversations yet. Start one to ask a question, explore an idea, or solve a problem with Tuist."</string>
     <string name="thread_queued">"Queued"</string>
     <string name="thread_running">"Running"</string>

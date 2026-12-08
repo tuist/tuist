@@ -176,6 +176,122 @@ impl OAuthClient {
     }
 }
 
+#[cfg(feature = "network")]
+impl OAuthClient {
+    /// Starts connecting a GitHub account to the person `access` signs in as
+    /// (`POST /api/me/github-connection/attempts` on the Luft server). Only
+    /// the holder of `challenge`'s verifier can finish it. Returns the URL to
+    /// open in the browser.
+    pub fn start_github_connection(
+        &self,
+        server: &Url,
+        access: &str,
+        challenge: &str,
+        redirect_uri: &str,
+        state: &str,
+    ) -> Result<Url, Error> {
+        #[derive(Deserialize)]
+        struct Body {
+            url: String,
+        }
+        let body = serde_json::json!({"code_challenge": challenge, "redirect_uri": redirect_uri, "state": state});
+        let response = self
+            .http
+            .post(endpoint(server, "api/me/github-connection/attempts"))
+            .bearer_auth(access)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .send()
+            .map_err(transport)?;
+        let body: Body = json_body(response)?;
+        let url = Url::parse(&body.url).map_err(|_| Error::InvalidResponse)?;
+        if url.scheme() != "https" && server.scheme() == "https" {
+            return Err(Error::InvalidResponse);
+        }
+        Ok(url)
+    }
+
+    /// Saves the connection the browser's short-lived `code` carries. Returns the
+    /// connected GitHub login.
+    pub fn finish_github_connection(
+        &self,
+        server: &Url,
+        access: &str,
+        code: &str,
+        verifier: &str,
+    ) -> Result<String, Error> {
+        #[derive(Deserialize)]
+        struct Body {
+            login: String,
+        }
+        let body = serde_json::json!({"code": code, "code_verifier": verifier});
+        // The code expires within a minute; a failed request asks to connect again rather than replaying it.
+        let response = self
+            .http
+            .post(endpoint(server, "api/me/github-connection"))
+            .bearer_auth(access)
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .body(body.to_string())
+            .send()
+            .map_err(transport)?;
+        json_body::<Body>(response).map(|body| body.login)
+    }
+}
+
+#[cfg(feature = "network")]
+impl OAuthClient {
+    /// The GitHub login connected to the person `access` signs in as, if any.
+    /// With `disconnect`, removes it first.
+    pub fn github_connection(
+        &self,
+        server: &Url,
+        access: &str,
+        disconnect: bool,
+    ) -> Result<Option<String>, Error> {
+        #[derive(Deserialize)]
+        struct Body {
+            connected: bool,
+            login: Option<String>,
+        }
+        let url = endpoint(server, "api/me/github-connection");
+        let request = if disconnect {
+            self.http.delete(url)
+        } else {
+            self.http.get(url)
+        };
+        let response = request
+            .bearer_auth(access)
+            .header("Accept", "application/json")
+            .send()
+            .map_err(transport)?;
+        let body: Body = json_body(response)?;
+        Ok(body.login.filter(|_| body.connected))
+    }
+}
+
+#[cfg(feature = "network")]
+fn json_body<T: serde::de::DeserializeOwned>(response: Response) -> Result<T, Error> {
+    let status = response.status();
+    if status == StatusCode::UNAUTHORIZED {
+        return Err(Error::Rejected("Sign in again.".into()));
+    }
+    if status == StatusCode::UNPROCESSABLE_ENTITY {
+        return Err(Error::Rejected(
+            "This GitHub connection expired. Connect GitHub again.".into(),
+        ));
+    }
+    if status.is_server_error() {
+        return Err(Error::Unavailable(status.as_u16()));
+    }
+    if !status.is_success() {
+        return Err(Error::Status(status.as_u16()));
+    }
+    let bytes = response.bytes().map_err(transport)?;
+    serde_json::from_slice(&bytes).map_err(|_| Error::InvalidResponse)
+}
+
 /// Appends a path to the server URL, keeping a self-hosted base path.
 pub fn endpoint(server: &Url, path: &str) -> Url {
     let mut base = server.clone();

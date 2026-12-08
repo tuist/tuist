@@ -1004,14 +1004,7 @@ struct ProfileView: View {
             }
 
             if !account.rejected {
-                Section {
-                    Button("Connect GitHub") {
-                        Task { await client.signIn(server: account.server, provider: "github", profileID: account.id) }
-                    }
-                    .disabled(client.signingIn)
-                } footer: {
-                    Text("Threads clone repositories as your GitHub account. Use the email verified on your Luft account.")
-                }
+                GitHubConnectionSection(client: client, account: account).id(account.id)
             }
 
             // Organization-owned servers have a separate destination in the navigation list.
@@ -1056,6 +1049,81 @@ struct ProfileView: View {
     }
 }
 
+/// The GitHub account Tuist checks this profile's repository access with.
+/// Visible data stays fresh: it reloads whenever a browser flow ends.
+private struct GitHubConnectionSection: View {
+    let client: AppClient
+    let account: AppProfile
+    @State private var login: String?
+    @State private var loaded = false
+    @State private var failed = false
+    @State private var reload = 0
+    @State private var confirmingDisconnect = false
+    @State private var disconnecting = false
+
+    var body: some View {
+        Section {
+            if failed {
+                LabeledContent("GitHub", value: String(localized: "Couldn't load"))
+                Button("Retry") { reload += 1 }
+            } else {
+                if let login {
+                    LabeledContent("GitHub", value: "@\(login)")
+                    Button("Disconnect GitHub", role: .destructive) { confirmingDisconnect = true }
+                        .disabled(disconnecting)
+                }
+                Button(login == nil ? "Connect GitHub" : "Connect Another GitHub Account") {
+                    Task { await client.signIn(server: account.server, provider: "github", profileID: account.id) }
+                }
+                .disabled(client.signingIn || !loaded)
+            }
+        } footer: {
+            Text("Threads check repository access as your GitHub account. Any GitHub account you control works, including one you sign in to another Tuist account with.")
+        }
+        .confirmationDialog(
+            "Disconnect @\(login ?? "")?",
+            isPresented: $confirmingDisconnect,
+            titleVisibility: .visible
+        ) {
+            Button("Disconnect GitHub", role: .destructive) { Task { await disconnect() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Threads lose access to repositories this GitHub account reaches until you connect it again.")
+        }
+        .task(id: LoadKey(signingIn: client.signingIn, reload: reload)) {
+            guard !client.signingIn else { return }
+            await load()
+        }
+    }
+
+    private struct LoadKey: Equatable {
+        let signingIn: Bool
+        let reload: Int
+    }
+
+    private func load() async {
+        do {
+            let data = try await client.call("github_connection", profileID: account.id)
+            login = (data["connected"] as? Bool == true) ? data["login"] as? String : nil
+            failed = false
+            loaded = true
+        } catch {
+            failed = true
+        }
+    }
+
+    private func disconnect() async {
+        disconnecting = true
+        defer { disconnecting = false }
+        do {
+            _ = try await client.call("disconnect_github", profileID: account.id)
+            login = nil
+        } catch {
+            client.error = error.localizedDescription
+        }
+    }
+}
+
 /// `/profile/github`, such as an agent's link for a missing GitHub identity, asks before the
 /// browser opens, so no link starts a sign-in by itself. Dismissing it returns to Profile.
 private struct ConnectGitHubPrompt: ViewModifier {
@@ -1075,7 +1143,7 @@ private struct ConnectGitHubPrompt: ViewModifier {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Threads clone repositories as your GitHub account. Use the email verified on your Luft account.")
+            Text("Threads check repository access as your GitHub account. Any GitHub account you control works, including one you sign in to another Tuist account with.")
         }
     }
 }

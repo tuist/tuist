@@ -1317,7 +1317,7 @@ fn pkce_tamper_and_cancel_are_single_use_and_preserve_selection() {
     assert!(c.attempt.is_none());
 }
 #[test]
-fn connecting_github_keeps_the_profile_and_refuses_another_account() {
+fn connecting_github_saves_a_tuist_connection_without_signing_in() {
     let (mut c, mut h) = (MobileClient::new(), Fake::default());
     let id = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
     // A link opens Profile with Connect GitHub offered; it never starts the browser itself.
@@ -1331,9 +1331,11 @@ fn connecting_github_keeps_the_profile_and_refuses_another_account() {
     assert_eq!(opened["view"]["navigation"]["connect_github"], true);
     assert_eq!(opened["view"]["navigation"]["path"], "/profile/github");
     assert!(c.attempt.is_none());
-    let connect = |c: &mut MobileClient, h: &mut Fake, user: u64| {
-        h.responses
-            .push_back((200, json!({"luft_oauth_client_id":LUFT_CLIENT_ID})));
+    let begin = |c: &mut MobileClient, h: &mut Fake| {
+        h.responses.push_back((
+            200,
+            json!({"url":"https://tuist.test/integrations/github/connect?attempt=a"}),
+        ));
         // The profile decides the server, not the caller.
         let begun = call(
             c,
@@ -1341,36 +1343,67 @@ fn connecting_github_keeps_the_profile_and_refuses_another_account() {
             "begin_sign_in",
             json!({"provider":"github","profile_id":id,"server":"https://two.test"}),
         );
-        let url = Url::parse(begun["data"]["url"].as_str().unwrap()).unwrap();
-        assert_eq!(url.host_str(), Some("one.test"));
-        assert!(url.path().ends_with("/oauth2/github"), "{url}");
-        let state = url
-            .query_pairs()
-            .find(|(k, _)| k == "state")
-            .unwrap()
-            .1
-            .to_string();
-        h.responses.push_back((
-            200,
-            json!({"access_token":token(i64::MAX,user),"refresh_token":format!("refresh-{user}-connected")}),
-        ));
-        call(
-            c,
-            h,
-            "finish_sign_in",
-            json!({"url":format!("{CALLBACK}?code=code&state={state}")}),
+        assert_eq!(
+            begun["data"]["url"],
+            "https://tuist.test/integrations/github/connect?attempt=a"
+        );
+        let request = h.actions.last().unwrap().clone();
+        assert_eq!(request["method"], "POST");
+        assert_eq!(
+            request["url"],
+            "https://one.test/api/me/github-connection/attempts"
+        );
+        let body: Value = serde_json::from_str(request["body"].as_str().unwrap()).unwrap();
+        assert_eq!(body["redirect_uri"], CALLBACK);
+        let attempt = c.attempt.as_ref().unwrap();
+        assert_eq!(body["code_challenge"], attempt.pkce.challenge.as_str());
+        (
+            body["state"].as_str().unwrap().to_string(),
+            attempt.pkce.verifier.clone(),
         )
     };
-    let other = connect(&mut c, &mut h, 2);
-    assert_eq!(other["error"], CONNECTED_OTHER_ACCOUNT);
-    assert_eq!(other["view"]["profiles"].as_array().unwrap().len(), 1);
-    assert_eq!(other["view"]["active_profile_id"], id);
+    let (state, verifier) = begin(&mut c, &mut h);
+    h.responses
+        .push_back((200, json!({"connected":true,"login":"ana"})));
+    let finished = call(
+        &mut c,
+        &mut h,
+        "finish_sign_in",
+        json!({"url":format!("{CALLBACK}?code=one-time&state={state}")}),
+    );
+    assert_eq!(finished["data"]["github"]["login"], "ana", "{finished}");
+    let request = h.actions.last().unwrap();
+    assert_eq!(request["url"], "https://one.test/api/me/github-connection");
+    let body: Value = serde_json::from_str(request["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body, json!({"code":"one-time","code_verifier":verifier}));
+    // Connecting never adds, switches or replaces a profile's sign-in.
+    assert_eq!(finished["view"]["profiles"].as_array().unwrap().len(), 1);
+    assert_eq!(finished["view"]["active_profile_id"], id);
     assert_eq!(c.vault.profiles[0].refresh, "refresh-1");
-    let same = connect(&mut c, &mut h, 1);
-    assert!(same.get("error").is_none(), "{same}");
-    assert_eq!(same["view"]["profiles"].as_array().unwrap().len(), 1);
-    assert_eq!(same["view"]["active_profile_id"], id);
-    assert_eq!(c.vault.profiles[0].refresh, "refresh-1-connected");
+    // A code Tuist no longer accepts asks to connect again.
+    let (state, _) = begin(&mut c, &mut h);
+    h.responses.push_back((422, json!({"message":"expired"})));
+    let expired = call(
+        &mut c,
+        &mut h,
+        "finish_sign_in",
+        json!({"url":format!("{CALLBACK}?code=old&state={state}")}),
+    );
+    assert_eq!(expired["error"], GITHUB_CONNECTION_EXPIRED);
+    assert!(c.attempt.is_none());
+    // Profile shows the connection and can remove it.
+    h.responses
+        .push_back((200, json!({"connected":true,"login":"ana"})));
+    let shown = call(&mut c, &mut h, "github_connection", json!({}));
+    assert_eq!(shown["data"]["login"], "ana");
+    assert_eq!(h.actions.last().unwrap()["method"], "GET");
+    h.responses
+        .push_back((200, json!({"connected":false,"login":null})));
+    let removed = call(&mut c, &mut h, "disconnect_github", json!({}));
+    assert_eq!(removed["data"]["connected"], false);
+    let request = h.actions.last().unwrap();
+    assert_eq!(request["method"], "DELETE");
+    assert_eq!(request["url"], "https://one.test/api/me/github-connection");
 }
 #[test]
 fn callbacks_require_exact_route_and_unique_parameters() {

@@ -241,6 +241,68 @@ impl<S: AuthorizationServer> Session<S> {
         Ok(credentials)
     }
 
+    /// Prepares connecting a GitHub account to this session's person, listening
+    /// on a loopback port. Unlike a sign-in it never changes the session: Tuist
+    /// keeps the connection apart from sign-in identities, so the GitHub account
+    /// may be one another Tuist account signs in with. Open
+    /// [`PendingSignIn::url`], then call [`Session::complete_github_connection`].
+    pub fn begin_github_connection(&self) -> Result<PendingSignIn, Error> {
+        let access = self.access_token()?;
+        let callback = LoopbackCallback::bind()?;
+        let redirect_uri = callback.redirect_uri();
+        let pkce = Pkce::generate();
+        let url = self.authorization.start_github_connection(
+            &self.server,
+            &access,
+            &pkce.challenge,
+            &redirect_uri,
+            &pkce.state,
+        )?;
+        Ok(PendingSignIn {
+            callback,
+            redirect_uri,
+            client_id: String::new(),
+            pkce,
+            url,
+        })
+    }
+
+    /// Waits for the browser, then saves the connection. Returns the GitHub login.
+    pub fn complete_github_connection(
+        &self,
+        pending: PendingSignIn,
+        cancelled: &AtomicBool,
+    ) -> Result<String, Error> {
+        let code = pending
+            .callback
+            .wait(&pending.pkce.state, cancelled, SIGN_IN_TIMEOUT)?;
+        check_cancelled(cancelled)?;
+        let access = self.access_token()?;
+        Ok(self.authorization.finish_github_connection(
+            &self.server,
+            &access,
+            &code,
+            &pending.pkce.verifier,
+        )?)
+    }
+
+    /// The GitHub login connected to this session's person, if any.
+    pub fn github_connection(&self) -> Result<Option<String>, Error> {
+        let access = self.access_token()?;
+        Ok(self
+            .authorization
+            .github_connection(&self.server, &access, false)?)
+    }
+
+    /// Disconnects the person's GitHub account. Other Tuist accounts connected
+    /// to the same GitHub account, and this session, stay as they were.
+    pub fn disconnect_github(&self) -> Result<(), Error> {
+        let access = self.access_token()?;
+        self.authorization
+            .github_connection(&self.server, &access, true)?;
+        Ok(())
+    }
+
     /// Removes the credentials for this server, including legacy aliases.
     pub fn sign_out(&self) -> Result<(), Error> {
         let _locks = self.credential_locks()?;

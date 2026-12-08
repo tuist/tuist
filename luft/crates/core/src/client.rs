@@ -60,6 +60,9 @@ struct Attempt {
     pkce: Pkce,
     /// Connecting a provider to a saved profile: the identity that must come back.
     identity: Option<String>,
+    /// Connecting GitHub to this profile (its ID): the callback carries a
+    /// short-lived code Tuist saves the connection for, not a sign-in.
+    github_connection: Option<String>,
 }
 
 struct RecordContext {
@@ -672,6 +675,20 @@ impl MobileClient {
             | "poll_chatgpt_login"
             | "cancel_chatgpt_login"
             | "disconnect_ai_subscription") => self.ai_subscriptions(op, args, host),
+            op @ ("github_connection" | "disconnect_github") => {
+                let index = self.profile(args)?;
+                let server = server_url(&self.vault.profiles[index].server)?;
+                let url = endpoint(&server, "api/me/github-connection");
+                let method = if op == "github_connection" {
+                    "GET"
+                } else {
+                    "DELETE"
+                };
+                match self.send(index, method, url, None, host)? {
+                    (404, _) => Err("GitHub connections are not available on this server."),
+                    response => successful(response),
+                }
+            }
             op @ ("mcp_servers"
             | "add_mcp_server"
             | "remove_mcp_server"
@@ -1178,6 +1195,9 @@ impl MobileClient {
             "apple" => Provider::Apple,
             _ => return Err("Unknown provider"),
         };
+        if identity.is_some() && matches!(provider, Provider::GitHub) {
+            return self.begin_github_connection(args, server, host);
+        }
         // Luft is a first-party app with the same client on every server that
         // has it. Servers from before it would fail in the browser, so ask first.
         let discovery = http(
@@ -1207,8 +1227,67 @@ impl MobileClient {
             client_id,
             pkce,
             identity,
+            github_connection: None,
         });
         Ok(json!({"url":url.as_str(), "callback_scheme":"luft"}))
+    }
+
+    /// Connects a GitHub account to the profile's Tuist user, which can be the
+    /// GitHub account another Tuist user signs in with: Tuist keeps the
+    /// connection apart from sign-in identities, so it never looks an account
+    /// up by email or creates one. The profile's session starts it with this
+    /// attempt's PKCE challenge, so only this app can finish it.
+    fn begin_github_connection(
+        &mut self,
+        args: &Value,
+        server: Url,
+        host: &mut dyn Host,
+    ) -> Result<Value> {
+        let index = self.profile(args)?;
+        let pkce = Pkce::generate();
+        let body = json!({"code_challenge": pkce.challenge, "redirect_uri": CALLBACK, "state": pkce.state});
+        let attempts = endpoint(&server, "api/me/github-connection/attempts");
+        let data = successful(self.send(index, "POST", attempts, Some(body), host)?)?;
+        let url = data["url"]
+            .as_str()
+            .and_then(|url| Url::parse(url).ok())
+            .filter(|url| url.scheme() == "https" || server.scheme() == "http")
+            .ok_or("GitHub connection unavailable")?;
+        self.attempt = Some(Attempt {
+            server,
+            client_id: String::new(),
+            pkce,
+            identity: None,
+            github_connection: Some(self.vault.profiles[index].id.clone()),
+        });
+        Ok(json!({"url":url.as_str(), "callback_scheme":"luft"}))
+    }
+
+    fn finish_github_connection(
+        &mut self,
+        profile: &str,
+        code: &str,
+        verifier: &str,
+        host: &mut dyn Host,
+    ) -> Result<Value> {
+        let index = self
+            .vault
+            .profiles
+            .iter()
+            .position(|p| p.id == profile)
+            .ok_or("Unknown profile")?;
+        let server = server_url(&self.vault.profiles[index].server)?;
+        let body = json!({"code": code, "code_verifier": verifier});
+        match self.send(
+            index,
+            "POST",
+            endpoint(&server, "api/me/github-connection"),
+            Some(body),
+            host,
+        )? {
+            (422, _) => Err(GITHUB_CONNECTION_EXPIRED),
+            response => successful(response).map(|github| json!({"github": github})),
+        }
     }
 
     fn finish(&mut self, args: &Value, host: &mut dyn Host) -> Result<Value> {
@@ -1237,6 +1316,9 @@ impl MobileClient {
             return Err("Sign-in response rejected");
         }
         let code = unique("code")?;
+        if let Some(profile) = &attempt.github_connection {
+            return self.finish_github_connection(profile, &code, &attempt.pkce.verifier, host);
+        }
         let body = form(&[
             ("grant_type", "authorization_code"),
             ("code", &code),
@@ -2142,7 +2224,9 @@ fn http(
 const UNSUPPORTED_SERVER: &str =
     "This server doesn't support signing in from Luft; ask your administrator to update it";
 const RUNNER_NEEDS_NETWORK: &str = "Connect to the internet to start a thread on a runner";
-const CONNECTED_OTHER_ACCOUNT: &str = "GitHub returned a different account. Use a GitHub account with the same verified email as your Luft account.";
+const CONNECTED_OTHER_ACCOUNT: &str =
+    "Connecting returned a different account. Your Luft session was not replaced.";
+const GITHUB_CONNECTION_EXPIRED: &str = "This GitHub connection expired. Connect GitHub again.";
 
 /// Whether a queued write that failed with `error` may succeed later, so the
 /// flush stops and keeps it, rather than marking it failed. Only answers that

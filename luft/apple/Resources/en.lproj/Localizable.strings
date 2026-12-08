@@ -660,4 +660,10 @@
 "Tool details" = "Tool details";
 "Show technical activity details" = "Show technical activity details";
 "Connect GitHub" = "Connect GitHub";
-"Threads clone repositories as your GitHub account. Use the email verified on your Luft account." = "Threads clone repositories as your GitHub account. Use the email verified on your Luft account.";
+"GitHub" = "GitHub";
+"Disconnect GitHub" = "Disconnect GitHub";
+"Connect Another GitHub Account" = "Connect Another GitHub Account";
+"Couldn't load" = "Couldn't load";
+"Disconnect @%@?" = "Disconnect @%@?";
+"Threads lose access to repositories this GitHub account reaches until you connect it again." = "Threads lose access to repositories this GitHub account reaches until you connect it again.";
+"Threads check repository access as your GitHub account. Any GitHub account you control works, including one you sign in to another Tuist account with." = "Threads check repository access as your GitHub account. Any GitHub account you control works, including one you sign in to another Tuist account with.";

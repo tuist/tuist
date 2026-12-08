@@ -238,9 +238,9 @@ impl Root {
                         &view,
                         window,
                         move |this, _, event, window, cx| {
-                            if matches!(event, crate::login::LoginEvent::SignedIn(_)) {
-                                // Same-account credentials were committed by Accounts. Keep
-                                // the existing workspace, draft and selected conversation.
+                            if matches!(event, crate::login::LoginEvent::GitHubConnected) {
+                                // Connecting leaves the session as it was. Keep the
+                                // existing workspace, draft and selected conversation.
                                 let _ = handle.update(cx, |_, window, _| window.remove_window());
                                 this.github_window = None;
                                 window.activate_window();

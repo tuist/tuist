@@ -468,6 +468,8 @@ impl Root {
                     this.perform(Operation::Sync, window, cx);
                 }
                 LoginEvent::Accounts => this.perform(Operation::Accounts, window, cx),
+                // Only the Connect GitHub window, which the title bar owns, sends this.
+                LoginEvent::GitHubConnected => {}
             }
         });
         (view.into(), None, events)
