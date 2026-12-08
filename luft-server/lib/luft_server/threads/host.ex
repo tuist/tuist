@@ -707,7 +707,7 @@ defmodule LuftServer.Threads.Host do
           "luft://app/profile/github?" <> URI.encode_query(%{"server" => Config.public_url()})
 
         {:error,
-         "The thread's owner has no linked GitHub identity. The account's GitHub App installation is not a personal GitHub connection. The owner connects GitHub in Luft by opening #{connect} (give them this link as a Markdown link titled Connect GitHub) and authorizing with the same verified email as their Luft account, then retries checkout. Retrying before connecting cannot resolve this refusal."}
+         "The thread's owner has no linked GitHub identity. The account's GitHub App installation is not a personal GitHub connection. The owner connects GitHub in Luft by opening #{connect} (give them this link as a Markdown link titled Connect GitHub) and authorizing any GitHub account they control, then retries checkout. Retrying before connecting cannot resolve this refusal."}
 
       {:error, :repository_access_denied} ->
         {:error,

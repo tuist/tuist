@@ -61,6 +61,11 @@ defmodule LuftServerWeb.Router do
     delete "/me/thread-live-activity-starter", NotificationsController, :delete_starter,
       log: false
 
+    get "/me/github-connection", GitHubConnectionController, :show
+    post "/me/github-connection/attempts", GitHubConnectionController, :start
+    # The body carries a one-time code and its PKCE verifier: never log it.
+    post "/me/github-connection", GitHubConnectionController, :create, log: false
+    delete "/me/github-connection", GitHubConnectionController, :delete
     get "/me/ai-subscriptions", AISubscriptionsController, :index
     # The body carries a subscription token: never log it.
     put "/me/ai-subscriptions/claude", AISubscriptionsController, :connect_claude, log: false
