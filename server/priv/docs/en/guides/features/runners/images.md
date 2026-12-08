@@ -32,7 +32,7 @@ Each image contains **exactly one Xcode**, which is selected with `xcode-select`
 - **Path.** Xcode is at `/Applications/Xcode_<version>.app`. For a version with a patch component, `/Applications/Xcode_<major>.<minor>.app` points at the same bundle, so `Xcode_26.4.app` resolves to `Xcode_26.4.1.app`. Workflows that hardcode a GitHub-style path or call `xcode-select -s` with it keep working.
 - **Simulators.** The iOS, tvOS, watchOS and visionOS simulator runtimes that ship with that Xcode are downloaded into the image, so the first `xcodebuild test` doesn't have to fetch them.
 - **Metal toolchain.** Since Xcode 26, the Metal compiler isn't bundled with Xcode and has to be downloaded separately. Every image includes the Metal toolchain matching its Xcode, installed for the user jobs run as, so `xcrun metal` and projects with `.metal` sources build without running `xcodebuild -downloadComponent MetalToolchain`.
-- **Betas.** Beta profiles (for example `27.3-beta`) track the latest beta of that release. When Apple ships a new beta, the image is rebuilt and the profile moves to it without a change on your side.
+- **Betas and release candidates.** Pre-release profiles (for example `27.3-rc`) track the latest beta or release candidate of that release. When Apple ships a new one, the image is rebuilt and the profile moves to it without a change on your side. Each release offers one pre-release at a time: once its release candidate ships, profiles on its beta move to the release candidate.
 
 ### Pre-booted simulators {#pre-booted-simulators}
 
