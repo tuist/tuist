@@ -619,6 +619,176 @@
           "mac": "bc:74:ea:ac:5a:25"
         }
       ]
+    },
+    {
+      "name": "larch-runner-a06",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "larch-runner-a06",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "larch-tor-a",
+          "port": 6,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:bd:3f:12"
+        }
+      ]
+    },
+    {
+      "name": "larch-runner-a07",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "larch-runner-a07",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "larch-tor-a",
+          "port": 7,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:c1:b1:26"
+        }
+      ]
+    },
+    {
+      "name": "larch-runner-a08",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "larch-runner-a08",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "larch-tor-a",
+          "port": 8,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:bf:a9:1c"
+        }
+      ]
+    },
+    {
+      "name": "larch-runner-a09",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "larch-runner-a09",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "larch-tor-a",
+          "port": 9,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:bd:83:b2"
+        }
+      ]
+    },
+    {
+      "name": "larch-runner-a10",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "larch-runner-a10",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "larch-tor-a",
+          "port": 10,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:d9:bf:7a"
+        }
+      ]
+    },
+    {
+      "name": "larch-runner-b06",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "larch-runner-b06",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "larch-tor-b",
+          "port": 6,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:da:d1:c3"
+        }
+      ]
+    },
+    {
+      "name": "larch-runner-b07",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "larch-runner-b07",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "larch-tor-b",
+          "port": 7,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:b0:a6:90"
+        }
+      ]
+    },
+    {
+      "name": "larch-runner-b08",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "larch-runner-b08",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "larch-tor-b",
+          "port": 8,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:b2:19:bd"
+        }
+      ]
+    },
+    {
+      "name": "larch-runner-b09",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "larch-runner-b09",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "larch-tor-b",
+          "port": 9,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:b7:e8:34"
+        }
+      ]
+    },
+    {
+      "name": "larch-runner-b10",
+      "role": "runner",
+      "hardware": "mac-mini",
+      "rack_host": "larch-runner-b10",
+      "status": "installed",
+      "links": [
+        {
+          "switch": "larch-tor-b",
+          "port": 10,
+          "media": "copper",
+          "nic": "en0",
+          "purpose": "data",
+          "mac": "bc:74:ea:e1:cd:4a"
+        }
+      ]
     }
   ]
 }

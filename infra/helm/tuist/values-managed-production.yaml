@@ -1950,6 +1950,120 @@ rackFleet:
       power:
         pdu: larch-pdu-b
         outlet: "5"
+    # The ten minis of 9 Dec 2026, on the same scheme: a06 to a10 on
+    # larch-tor-a ports and larch-pdu-a outlets 6-10, b06 to b10 on chain B.
+    # a06 and b06 fill the free slots in mount-8 and mount-10; the rest go in
+    # the new mounts #11 to #13 under mount-10, at about U32 to U29.
+    - name: larch-runner-a06
+      site: larch
+      serial: JMHQJD4KW1
+      address: 10.20.0.106
+      rack: r1
+      shelf: mount-8
+      power:
+        pdu: larch-pdu-a
+        outlet: "6"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: larch-runner-a07
+      site: larch
+      serial: ML24F6002H
+      address: 10.20.0.107
+      rack: r1
+      shelf: mount-11
+      power:
+        pdu: larch-pdu-a
+        outlet: "7"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: larch-runner-a08
+      site: larch
+      serial: DMXY4V400R
+      address: 10.20.0.108
+      rack: r1
+      shelf: mount-11
+      power:
+        pdu: larch-pdu-a
+        outlet: "8"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: larch-runner-a09
+      site: larch
+      serial: M7H9WXJ7H7
+      address: 10.20.0.109
+      rack: r1
+      shelf: mount-11
+      power:
+        pdu: larch-pdu-a
+        outlet: "9"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: larch-runner-a10
+      site: larch
+      serial: FR7NXQ4GM7
+      address: 10.20.0.110
+      rack: r1
+      shelf: mount-12
+      power:
+        pdu: larch-pdu-a
+        outlet: "10"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: larch-runner-b06
+      site: larch
+      serial: MFWK4QX69F
+      address: 10.20.0.156
+      rack: r1
+      shelf: mount-10
+      power:
+        pdu: larch-pdu-b
+        outlet: "6"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: larch-runner-b07
+      site: larch
+      serial: J34KWNYVF1
+      address: 10.20.0.157
+      rack: r1
+      shelf: mount-12
+      power:
+        pdu: larch-pdu-b
+        outlet: "7"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: larch-runner-b08
+      site: larch
+      serial: HTMVK03CK0
+      address: 10.20.0.158
+      rack: r1
+      shelf: mount-12
+      power:
+        pdu: larch-pdu-b
+        outlet: "8"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: larch-runner-b09
+      site: larch
+      serial: F2PCQM5WHJ
+      address: 10.20.0.159
+      rack: r1
+      shelf: mount-13
+      power:
+        pdu: larch-pdu-b
+        outlet: "9"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
+    - name: larch-runner-b10
+      site: larch
+      serial: F0G422YGH6
+      address: 10.20.0.160
+      rack: r1
+      shelf: mount-13
+      power:
+        pdu: larch-pdu-b
+        outlet: "10"
+      # Off until it is racked and cabled on 9 Dec; unparked then.
+      parked: true
   machine:
     # Two 8 vCPU / 24 GB guests or one 16 vCPU / 48 GB guest (the rack's
     # `guestShapes` below), both dimensions binding at the same count, and 2 of
