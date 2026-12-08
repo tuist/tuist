@@ -98,7 +98,9 @@
 "Start conversation" = "Start conversation";
 "New conversation" = "New conversation";
 "Open sidebar" = "Open sidebar";
+"Close sidebar" = "Close sidebar";
 "Search" = "Search";
+"Search workspace" = "Search workspace";
 "What do you want to talk about?" = "What do you want to talk about?";
 "Start" = "Start";
 "Thinking…" = "Thinking…";

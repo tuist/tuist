@@ -32,7 +32,12 @@ struct AppWorkspace: View {
     @State private var conversationRequests: [AppNavigation.Tab: UUID] = [:]
     #if os(iOS)
         @State private var preferredColumn = NavigationSplitViewColumn.detail
+        @State private var showingSidebar = false
+        @State private var sidebarDragOffset: CGFloat?
+        @GestureState private var sidebarGestureActive = false
         @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+        @Environment(\.layoutDirection) private var layoutDirection
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #elseif os(macOS)
         @Environment(\.openSettings) private var openSettings
         @AppStorage("settings-pane") private var settingsPane = "app"
@@ -84,7 +89,14 @@ struct AppWorkspace: View {
                     }
                     .id(client.view.generation)
                 #else
-                    workspaceSplitView.id(client.view.generation)
+                    Group {
+                        if horizontalSizeClass == .compact {
+                            workspaceDrawer
+                        } else {
+                            workspaceSplitView
+                        }
+                    }
+                    .id(client.view.generation)
                 #endif
             }
         }
@@ -127,6 +139,11 @@ struct AppWorkspace: View {
         })
         .focusedSceneValue(\.commandPalette, client.view.active == nil ? nil : CommandPaletteAction {
             #if os(iOS)
+                if horizontalSizeClass == .compact {
+                    setSidebar(true)
+                    showingPalette = true
+                    return
+                }
                 preferredColumn = .sidebar
             #endif
             showingPalette.toggle()
@@ -340,8 +357,116 @@ struct AppWorkspace: View {
             }
         }
     #else
-        /// The system collapses the sidebar into full-screen push/back navigation on iPhone,
-        /// and keeps it alongside the destination when an iPad has room for both columns.
+        private var workspaceDrawer: some View {
+            GeometryReader { geometry in
+                let width = geometry.size.width - 64
+                let direction: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
+                let offset = sidebarDragOffset ?? (showingSidebar ? width : 0)
+                let progress = offset / width
+                let canGoBack = (tab == .lounges || tab == .dms) && openConversations[tab] != nil
+                ZStack(alignment: .leading) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Group {
+                            if showingPalette {
+                                Text("Search").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                            } else {
+                                Menu {
+                                    workspaceAccounts
+                                } label: {
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text(verbatim: client.view.accounts.first(where: \.selected)?.name ?? "Luft")
+                                            .font(.title2.bold())
+                                        Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                                    }
+                                }
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
+
+                        ThreadsView(
+                            client: client, starting: .constant(false), inbox: inboxes.threads(client.view.generation),
+                            searchPresented: $showingPalette, open: { open($0) },
+                            drawerSettings: { showingProfile = true },
+                            drawerNewConversation: {
+                                setSidebar(false)
+                                client.startConversation()
+                            }
+                        )
+                    }
+                    .frame(width: width)
+                    .accessibilityHidden(!showingSidebar)
+                    .allowsHitTesting(showingSidebar)
+                    .accessibilityAction(.escape) { setSidebar(false) }
+
+                    destinationStack(tab)
+                        .frame(width: geometry.size.width)
+                        .background(Noora.backgroundPrimary.ignoresSafeArea())
+                        .scrollDisabled(showingSidebar || sidebarDragOffset != nil)
+                        .allowsHitTesting(!showingSidebar)
+                        .accessibilityHidden(showingSidebar)
+                        .overlay {
+                            Color.black.opacity(0.08 * progress).ignoresSafeArea().allowsHitTesting(false)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 28 * progress))
+                        .shadow(color: .black.opacity(0.16 * progress), radius: 16)
+                        .offset(x: offset * direction)
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
+                .overlay(alignment: .leading) {
+                    if !showingSidebar, !canGoBack {
+                        // Reserve the edge swipe before the detail's scroll view sees the touch.
+                        Color.clear.frame(width: 24).contentShape(Rectangle())
+                            .accessibilityHidden(true)
+                    }
+                }
+                .overlay(alignment: .trailing) {
+                    if showingSidebar {
+                        Color.clear.frame(width: 64).contentShape(Rectangle())
+                            .onTapGesture { setSidebar(false) }
+                            .accessibilityLabel("Close sidebar")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { setSidebar(false) }
+                    }
+                }
+                .simultaneousGesture(DragGesture(minimumDistance: 10)
+                    .updating($sidebarGestureActive) { _, active, _ in active = true }
+                    .onChanged { gesture in
+                        let travel = gesture.translation.width * direction
+                        if sidebarDragOffset == nil {
+                            let edge = direction > 0 ? gesture.startLocation.x : geometry.size.width - gesture.startLocation.x
+                            guard abs(travel) > abs(gesture.translation.height),
+                                  showingSidebar ? travel < 0 : (!canGoBack && edge < 24 && travel > 0)
+                            else { return }
+                        }
+                        sidebarDragOffset = min(width, max(0, (showingSidebar ? width : 0) + travel))
+                    }
+                    .onEnded { gesture in
+                        guard let sidebarDragOffset else { return }
+                        let distance = abs(sidebarDragOffset - (showingSidebar ? width : 0))
+                        let projected = (showingSidebar ? width : 0) + gesture.predictedEndTranslation.width * direction
+                        setSidebar((distance >= 64 ? projected : sidebarDragOffset) > width / 2)
+                    })
+                .onChange(of: sidebarGestureActive) { _, active in
+                    if !active, sidebarDragOffset != nil { setSidebar(showingSidebar) }
+                }
+            }
+            .background(Noora.backgroundPrimary.ignoresSafeArea())
+            .onChange(of: client.view.navigation.revision) { _, _ in setSidebar(false) }
+            .onChange(of: client.view.generation) { _, _ in setSidebar(false) }
+        }
+
+        private func setSidebar(_ visible: Bool) {
+            guard showingSidebar != visible || sidebarDragOffset != nil else { return }
+            if !visible { showingPalette = false }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+                showingSidebar = visible
+                sidebarDragOffset = nil
+            }
+        }
+
+        /// Regular widths keep the system's two-column layout.
         private var workspaceSplitView: some View {
             NavigationSplitView(preferredCompactColumn: $preferredColumn) {
                 ThreadsView(
@@ -393,6 +518,13 @@ struct AppWorkspace: View {
                     default: destination(.list(tab))
                     }
                 }
+                .toolbar {
+                    if horizontalSizeClass == .compact {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Open sidebar", systemImage: "sidebar.leading") { setSidebar(true) }
+                        }
+                    }
+                }
                 .navigationDestination(for: WorkspaceRoute.self) { destination($0) }
             }
         }
@@ -415,7 +547,7 @@ struct AppWorkspace: View {
             }
         }
 
-        /// A sidebar selection reveals the detail column; the system owns its transition.
+        /// A sidebar selection reveals the detail once the core publishes the destination.
         private func open(_ route: WorkspaceRoute) {
             let url: String
             switch route {
@@ -424,8 +556,8 @@ struct AppWorkspace: View {
             // Lounges and DMs open at their list, not a conversation left open there.
             case let .list(tab): url = "/\(tab.rawValue)"
             }
-            // Reveal only after the core publishes the new destination. Revealing here
-            // pushes the previous screen, then replaces its stack halfway through the animation.
+            // Selecting the current route need not advance the core's revision.
+            if url == client.view.navigation.path { setSidebar(false) }
             Task { await client.perform("navigate", ["url": url]) }
         }
     #endif
