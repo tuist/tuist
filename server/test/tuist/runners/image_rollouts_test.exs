@@ -324,7 +324,11 @@ defmodule Tuist.Runners.ImageRolloutsTest do
         })
 
       test_pid = self()
-      stub(LineImages, :close_candidate, fn pool -> send(test_pid, {:closed, pool}) && :ok end)
+
+      stub(LineImages, :close_candidate, fn pool ->
+        send(test_pid, {:closed, pool})
+        :ok
+      end)
 
       ImageRollouts.sync()
       refute_received {:closed, _pool}
