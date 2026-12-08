@@ -696,6 +696,9 @@ defmodule Tuist.GitHistory do
 
   - The ref's own commit: an append. What the ref held above it was
     rewritten (a force-push) and is released; the new commits follow it.
+    When a merge on that chain brings the released commits in through
+    another parent (a branch that merged the ref into itself and was then
+    pushed onto it), the ref follows that parent instead and keeps them.
   - Its parent's commit: a fork, or a rebase. The ref's commits are released
     and it forks there.
   - Nothing: how the head connects to the ref is unknown (a shallow clone's
@@ -787,12 +790,16 @@ defmodule Tuist.GitHistory do
 
   For repairing the index after a bug or a change to how refs are placed,
   in a release with `bin/tuist eval "Tuist.GitHistory.rebuild_refs(<repository id>)"`.
+  A ref that kept its commits through a merge's other parent (see
+  `advance_ref/5`) is first advanced to the commit it held below each such
+  merge, oldest first, so it follows the merges again.
   """
   def rebuild_refs(repository_id, opts \\ []) do
     {:ok, result} =
       Repo.transaction(
         fn ->
           lock_refs(repository_id)
+          via = merge_followed(repository_id)
 
           Repo.update_all(from(c in Commit, where: c.repository_id == ^repository_id and not is_nil(c.ref_id)),
             set: [ref_id: nil, position: nil]
@@ -816,7 +823,9 @@ defmodule Tuist.GitHistory do
               ref = get_ref(ref_id)
 
               if known?(repository_id, ref.head_sha) do
-                advance(repository_id, ref, ref.head_sha, is_nil(ref.parent_ref_id), opts)
+                # Through the commits it held below each merge it followed, so
+                # it follows them again rather than its head's first parents.
+                replay(repository_id, ref, Map.get(via, ref_id, []) ++ [ref.head_sha], opts)
                 true
               end
             end)
@@ -833,6 +842,41 @@ defmodule Tuist.GitHistory do
       )
 
     result
+  end
+
+  defp replay(repository_id, %Ref{id: ref_id, parent_ref_id: parent_id}, heads, opts),
+    do: Enum.each(heads, &advance(repository_id, get_ref(ref_id), &1, is_nil(parent_id), opts))
+
+  # Per ref, oldest first, each commit it holds that the commit right above
+  # it on the ref reaches as a merge's other parent rather than its first:
+  # where the ref followed a merge (`follow_held/7`).
+  defp merge_followed(repository_id) do
+    %{rows: rows} =
+      Repo.query!(
+        """
+        SELECT ref_id, below_sha FROM (
+          SELECT c.ref_id, c.sha, c.position,
+                 LAG(c.sha) OVER w AS below_sha, LAG(c.position) OVER w AS below_position
+          FROM git_commits c
+          JOIN git_refs r ON r.id = c.ref_id AND NOT r.detached
+          WHERE c.repository_id = $1
+          WINDOW w AS (PARTITION BY c.ref_id ORDER BY c.position)
+        ) held
+        WHERE below_position = position - 1
+          AND EXISTS (
+            SELECT 1 FROM git_commit_parents p
+            WHERE p.repository_id = $1 AND p.child_sha = held.sha AND p.position > 0 AND p.parent_sha = held.below_sha
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM git_commit_parents p
+            WHERE p.repository_id = $1 AND p.child_sha = held.sha AND p.position = 0 AND p.parent_sha = held.below_sha
+          )
+        ORDER BY ref_id, position
+        """,
+        [repository_id]
+      )
+
+    Enum.group_by(rows, fn [ref_id, _sha] -> ref_id end, fn [_ref_id, sha] -> sha end)
   end
 
   defp lock_refs(repository_id),
@@ -1039,8 +1083,10 @@ defmodule Tuist.GitHistory do
   # released, its re-forked losers' included.
   defp advance(repository_id, %Ref{} = ref, head_sha, takeover?, opts) do
     max_depth = Keyword.get(opts, :max_depth) || settings(nil).window_commits
-    walk = walk(repository_id, head_sha, takeover?, Enum.reject([ref.id, ref.parent_ref_id], &is_nil/1), max_depth)
+    anchor_ref_ids = Enum.reject([ref.id, ref.parent_ref_id], &is_nil/1)
+    walk = walk(repository_id, head_sha, takeover?, anchor_ref_ids, max_depth)
     anchor = Enum.find(walk, &anchored?(&1, ref, takeover?))
+    {walk, anchor} = follow_held(repository_id, ref, takeover?, anchor_ref_ids, max_depth, walk, anchor)
     anchor_depth = if anchor, do: anchor.depth, else: length(walk)
 
     {base, fork, held, released} = settle(ref, anchor)
@@ -1074,6 +1120,61 @@ defmodule Tuist.GitHistory do
       end
 
     Enum.concat([released, lost, Enum.map(new, & &1.sha) | reforked])
+  end
+
+  # A head whose first parents reach the ref below commits it holds would
+  # release them, as a force-push does. When a merge on the way brings those
+  # commits in through another parent instead (a branch that merged the ref
+  # into itself and was then pushed onto it), the ref follows that parent and
+  # keeps them, as if the merge had been made on the ref. The topmost such
+  # merge whose parent reaches the highest held commit wins; a head that no
+  # longer reaches the held commits through any merge releases them as before.
+  defp follow_held(repository_id, %Ref{id: ref_id} = ref, takeover?, anchor_ref_ids, max_depth, walk, anchor) do
+    with %{ref_id: ^ref_id, position: position, depth: anchor_depth} <- anchor,
+         top when is_integer(top) and top > position <-
+           Repo.one(from(c in Commit, where: c.ref_id == ^ref_id, select: max(c.position))),
+         {merge_depth, sub, sub_anchor} <-
+           repository_id
+           |> merge_parents(Enum.filter(walk, &(&1.depth < anchor_depth)))
+           |> Enum.reduce_while(nil, fn {merge_depth, parent_sha}, best ->
+             sub = walk(repository_id, parent_sha, takeover?, anchor_ref_ids, max_depth - merge_depth - 1)
+
+             case Enum.find(sub, &anchored?(&1, ref, takeover?)) do
+               %{ref_id: ^ref_id, position: ^top} = found ->
+                 {:halt, {merge_depth, sub, found}}
+
+               %{ref_id: ^ref_id, position: p} = found when p > position ->
+                 {:cont, higher(best, {merge_depth, sub, found})}
+
+               _ ->
+                 {:cont, best}
+             end
+           end) do
+      shift = &%{&1 | depth: &1.depth + merge_depth + 1}
+      {Enum.filter(walk, &(&1.depth <= merge_depth)) ++ Enum.map(sub, shift), shift.(sub_anchor)}
+    else
+      _ -> {walk, anchor}
+    end
+  end
+
+  # The candidate reaching the higher held commit; the topmost merge on a tie.
+  defp higher({_, _, %{position: kept}} = best, {_, _, %{position: found}}) when kept >= found, do: best
+  defp higher(_best, candidate), do: candidate
+
+  # The walked merges' parents other than the first, as `{merge depth, parent
+  # sha}`, the topmost merge first.
+  defp merge_parents(_repository_id, []), do: []
+
+  defp merge_parents(repository_id, walked) do
+    depths = Map.new(walked, &{&1.sha, &1.depth})
+
+    from(p in CommitParent,
+      where: p.repository_id == ^repository_id and p.child_sha in ^Map.keys(depths) and p.position > 0,
+      select: {p.child_sha, p.position, p.parent_sha}
+    )
+    |> Repo.all()
+    |> Enum.sort_by(fn {child, position, _parent} -> {depths[child], position} end)
+    |> Enum.map(fn {child, _position, parent} -> {depths[child], parent} end)
   end
 
   # The refs forking above what the ref still holds (a force-push released

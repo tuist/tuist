@@ -579,6 +579,48 @@ defmodule Tuist.GitHistoryTest do
       assert snapshot.() == incremental
     end
 
+    test "keep the default branch's commits when a branch that merged it in is fast-forwarded onto it", %{
+      project: project,
+      repository: repository
+    } do
+      seed(repository)
+
+      # A branch off b merges main in twice, at c and then at d, and is then
+      # pushed onto main: its own commits are main's first parents now, and
+      # c and d sit behind the merges' second parents.
+      GitHistory.record_commits(repository, "sha1", [
+        commit("s1", ["b"], 10),
+        commit("x1", ["s1", "c"], 11),
+        commit("s2", ["x1"], 12),
+        commit("x2", ["s2", "d"], 13),
+        commit("s3", ["x2"], 14)
+      ])
+
+      measure(project, repository, ["c", "d", "s3"])
+
+      GitHistory.advance_ref(repository, "main", nil, "d")
+      GitHistory.advance_ref(repository, "feature", "main", "s2")
+      GitHistory.advance_ref(repository, "main", nil, "s3")
+
+      # main follows the merge that brought d in, rather than releasing c and d.
+      assert owned(repository, "main") == [{"a", 1}, {"b", 2}, {"c", 3}, {"d", 4}, {"x2", 5}, {"s3", 6}]
+      main = GitHistory.ref(repository, "main").id
+      assert coverage_places(project) == [{"c", main, 3}, {"d", main, 4}, {"s3", main, 6}]
+
+      # A rebuild follows the same merge again, rather than s3's first parents.
+      placed = fn -> Enum.map(~w(main feature), &{&1, owned(repository, &1)}) end
+      incremental = placed.()
+      GitHistory.rebuild_refs(repository)
+      assert placed.() == incremental
+      assert coverage_places(project) == [{"c", main, 3}, {"d", main, 4}, {"s3", main, 6}]
+
+      # A force-push whose new head merges in only c still releases d.
+      GitHistory.record_commits(repository, "sha1", [commit("y", ["b"], 20), commit("z", ["y", "c"], 21)])
+      GitHistory.advance_ref(repository, "main", nil, "z")
+      assert owned(repository, "main") == [{"a", 1}, {"b", 2}, {"c", 3}, {"z", 4}]
+      assert GitHistory.position(repository, "d") == nil
+    end
+
     test "take a fast-forwarded pull request's commits onto the default branch", %{repository: repository} do
       seed(repository)
       GitHistory.record_commits(repository, "sha1", [commit("p1", ["d"], 10), commit("p2", ["p1"], 11)])
