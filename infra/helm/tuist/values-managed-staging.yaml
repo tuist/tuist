@@ -1233,6 +1233,9 @@ runnersController:
 # virtio-fs.
 runnersFleetLinux:
   enabled: true
+  # Per-shape `-images` pools, so runner profiles can run account images.
+  accountImagePools:
+    enabled: true
   # Follow the controller's matching agent release, as production does.
   cacheVolumes:
     enabled: true
