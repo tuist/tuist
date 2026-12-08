@@ -144,7 +144,7 @@ final class SandboxWebSocket: @unchecked Sendable {
                 variables: variables,
                 enabled: HTTPSettings.current.useEnvironmentProxy
             )
-            let tls = try tlsConfiguration(variables: variables)
+            let tls = try sslContext(variables: variables)
 
             let channel = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
                 .connectTimeout(.seconds(30))
@@ -155,7 +155,7 @@ final class SandboxWebSocket: @unchecked Sendable {
             do {
                 if let proxy {
                     if proxy.scheme == "https", let proxyHost = proxy.host {
-                        try await addTLS(channel, configuration: tls, hostname: proxyHost)
+                        try await addTLS(channel, context: tls, hostname: proxyHost)
                     }
                     var request = "CONNECT \(host):\(port) HTTP/1.1\r\nHost: \(host):\(port)\r\n"
                     if let user = proxy.user {
@@ -165,7 +165,7 @@ final class SandboxWebSocket: @unchecked Sendable {
                     let (status, _) = try await exchange(channel, request: request + "\r\n")
                     guard status == 200 else { throw SandboxWebSocketError.proxyRefused }
                 }
-                if secure { try await addTLS(channel, configuration: tls, hostname: host) }
+                if secure { try await addTLS(channel, context: tls, hostname: host) }
 
                 let key = Data((0 ..< 16).map { _ in UInt8.random(in: .min ... .max) }).base64EncodedString()
                 var target = url.path.isEmpty ? "/" : url.path
@@ -205,8 +205,7 @@ final class SandboxWebSocket: @unchecked Sendable {
             }
         }
 
-        private static func addTLS(_ channel: Channel, configuration: TLSConfiguration, hostname: String) async throws {
-            let context = try NIOSSLContext(configuration: configuration)
+        private static func addTLS(_ channel: Channel, context: NIOSSLContext, hostname: String) async throws {
             try await channel.eventLoop.submit {
                 // TLS sits below anything reading the proxy's reply, which has nothing more to pass on.
                 let pipeline = channel.pipeline.syncOperations
@@ -254,12 +253,27 @@ final class SandboxWebSocket: @unchecked Sendable {
             return (status, headers)
         }
 
+        private static let contextsLock = NSLock()
+        private nonisolated(unsafe) static var contexts: [String: NIOSSLContext] = [:]
+
+        /// One context per CA certificate setting for the process: making one loads and parses the system's trust
+        /// roots, which took about a second per WebSocket on a one-core Linux VM (2026-12-08).
+        private static func sslContext(variables: [String: String]) throws -> NIOSSLContext {
+            let key = caCertificatePath(variables: variables) ?? ""
+            if let context = contextsLock.withLock({ contexts[key] }) { return context }
+            let context = try NIOSSLContext(configuration: tlsConfiguration(variables: variables))
+            contextsLock.withLock { contexts[key] = context }
+            return context
+        }
+
+        private static func caCertificatePath(variables: [String: String]) -> String? {
+            variables["TUIST_CA_CERTIFICATE"].flatMap { $0.isEmpty ? nil : $0 } ?? HTTPSettings.current.caCertificatePath
+        }
+
         private static func tlsConfiguration(variables: [String: String]) throws -> TLSConfiguration {
             var tls = TLSConfiguration.makeClientConfiguration()
             tls.applicationProtocols = ["http/1.1"]
-            if let path = variables["TUIST_CA_CERTIFICATE"].flatMap({ $0.isEmpty ? nil : $0 })
-                ?? HTTPSettings.current.caCertificatePath
-            {
+            if let path = caCertificatePath(variables: variables) {
                 let bytes = Array(try Data(contentsOf: URL(fileURLWithPath: path)))
                 let certificates = (try? NIOSSLCertificate.fromPEMBytes(bytes)) ?? []
                 tls.additionalTrustRoots = [.certificates(
