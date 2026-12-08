@@ -155,6 +155,9 @@ type AutoscalerReconciler struct {
 	// sandboxGrowthSeen is when each node last had a deferred sandbox
 	// growth, which keeps its growth taint through a short lull.
 	sandboxGrowthSeen map[string]time.Time
+	// sandboxFloorHosts is what steadySandboxFloorHosts remembers about
+	// each protected floor's hosts.
+	sandboxFloorHosts map[string]*floorHost
 }
 
 // +kubebuilder:rbac:groups=tuist.dev,resources=runnerpools,verbs=get;list;watch;update;patch

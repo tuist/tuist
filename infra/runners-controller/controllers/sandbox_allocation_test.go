@@ -424,6 +424,8 @@ func TestSandboxAllocationsAvoidHostsForAnUnseatedProtectedFloor(t *testing.T) {
 	r.SignalsClient = sandboxAllocationClient(t)
 	r.SignalsClient.BaseURL = server.URL
 	r.SandboxesNamespace = "tuist-sandboxes"
+	now := preemptionNow
+	r.Now = func() time.Time { return now }
 	fleet := &fleetAllocation{members: map[string]fleetMember{big.Name: {pool: big}, small.Name: {pool: small}}}
 	avoidedFor := func() map[string]string {
 		out := map[string]string{}
@@ -478,20 +480,30 @@ func TestSandboxAllocationsAvoidHostsForAnUnseatedProtectedFloor(t *testing.T) {
 		t.Fatalf("floor taints = %v, want only node-c for %s", got, big.Name)
 	}
 
-	// Queued jobs come first. Without node-c the fleet has about 26 CPUs
-	// free; 14 small jobs beyond small's one idle runner need 28, so the
-	// host's taint lifts, and 10 (20 CPUs) leave it tainted. The mark stays
-	// either way, so the floor comes back to the same host.
+	// Queued jobs come first once they have needed the host for
+	// floorYieldAfter. Without node-c the fleet has about 26 CPUs free; 14
+	// small jobs beyond small's one idle runner need 28, and 10 (20 CPUs)
+	// fit. The taint comes back once they have fit for floorRetaintAfter.
+	// The mark stays throughout, so the floor comes back to the same host.
 	for _, tc := range []struct {
+		after   time.Duration
 		queued  int32
 		tainted int
-	}{{15, 0}, {11, 1}} {
+	}{
+		{0, 15, 1},
+		{floorYieldAfter - time.Second, 15, 1},
+		{time.Second, 15, 0},
+		{0, 11, 0},
+		{floorRetaintAfter - time.Second, 11, 0},
+		{time.Second, 11, 1},
+	} {
+		now = now.Add(tc.after)
 		fleet.members[small.Name] = fleetMember{pool: small, queued: tc.queued}
 		if err := r.publishSandboxAllocations(context.Background(), big, fleet); err != nil {
 			t.Fatal(err)
 		}
 		if got, taints := avoidedFor(), floorTaints(); len(got) != 1 || got["node-c"] != big.Name || len(taints) != tc.tainted {
-			t.Fatalf("%d small jobs queued: avoided %v, tainted %v, want node-c avoided and %d tainted", tc.queued, got, taints, tc.tainted)
+			t.Fatalf("%d small jobs queued at %s: avoided %v, tainted %v, want node-c avoided and %d tainted", tc.queued, now.Sub(preemptionNow), got, taints, tc.tainted)
 		}
 	}
 	fleet.members[small.Name] = fleetMember{pool: small}
@@ -508,12 +520,22 @@ func TestSandboxAllocationsAvoidHostsForAnUnseatedProtectedFloor(t *testing.T) {
 		t.Fatalf("the floor's own runner must stay: %v", err)
 	}
 
-	// Once a second idle runner of the floor is seated, node-c reopens.
+	// A second idle runner of the floor seats on node-b. node-c stays held
+	// for floorHostHold after its last pick, so it is still empty if that
+	// runner claims a job, and then reopens.
 	second := withCPU(idleLinuxRunner("big-warm-2", big.Name, "node-b", 32, time.Hour), "30")
 	second.UID = "big-warm-2"
 	if err := c.Create(context.Background(), second); err != nil {
 		t.Fatal(err)
 	}
+	now = now.Add(floorHostHold - time.Second)
+	if err := r.publishSandboxAllocations(context.Background(), big, fleet); err != nil {
+		t.Fatal(err)
+	}
+	if got, taints := avoidedFor(), floorTaints(); len(got) != 1 || got["node-c"] != big.Name || len(taints) != 1 {
+		t.Fatalf("a seated floor keeps its host for the hold, avoided %v, tainted %v", got, taints)
+	}
+	now = now.Add(time.Second)
 	if err := r.publishSandboxAllocations(context.Background(), big, fleet); err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +560,7 @@ func TestSandboxFloorHostsPreferHostsNoOtherFloorHolds(t *testing.T) {
 	nodes := []corev1.Node{held, riseL("node-b")}
 	daemons := []sandboxDaemon{{node: "node-b", cpuMilli: 4000}}
 
-	avoided, yielded := sandboxFloorHosts(nodes, nil, daemons, map[string]*tuistv1.RunnerPool{big.Name: big}, nil)
+	avoided, _, yielded := sandboxFloorHosts(nodes, nil, daemons, map[string]*tuistv1.RunnerPool{big.Name: big}, nil, nil)
 	if len(avoided) != 1 || avoided["node-b"] != big.Name || len(yielded) != 0 {
 		t.Fatalf("avoided %v, yielded %v, want only node-b for %s", avoided, yielded, big.Name)
 	}

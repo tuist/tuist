@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
@@ -36,12 +37,18 @@ const sandboxAvoidForAnnotation = "tuist.dev/sandbox-avoid-for"
 // then the least sandbox CPU, since that host empties soonest; ties break on
 // name.
 //
+// `held` maps hosts picked on recent ticks to their pool (see
+// steadySandboxFloorHosts). One no pick takes this tick stays avoided while
+// it could still seat its floor, so a floor that was seated, or whose
+// runner landed elsewhere, finds the host still empty when it needs a seat
+// again. `picked` names the hosts picked this tick.
+//
 // Queued jobs come before the floor: `queued` is each pool's waiting jobs,
 // and while the ones no idle runner of their pool takes need more CPU than
-// the unchosen hosts have free, hosts yield, the last chosen first. A
-// yielded host keeps its mark, so the next tick picks it again, but carries
-// no floor taint; `yielded` names them.
-func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandboxDaemon, pools map[string]*tuistv1.RunnerPool, queued map[string]int32) (avoided map[string]string, yielded map[string]bool) {
+// the unchosen hosts have free, hosts yield, held ones first, then the last
+// picked. A yielded host keeps its mark, so the next tick picks it again,
+// but carries no floor taint; `yielded` names them.
+func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandboxDaemon, pools map[string]*tuistv1.RunnerPool, queued map[string]int32, held map[string]string) (avoided map[string]string, picked, yielded map[string]bool) {
 	protected := sandboxProtectedRunners(pods, pools)
 	sandboxCPU := map[string]int64{}
 	for _, d := range daemons {
@@ -84,14 +91,13 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 	sort.Strings(names)
 
 	avoided = map[string]string{}
+	picked = map[string]bool{}
 	yielded = map[string]bool{}
 	var chosen []string
+	qualifies := map[string]string{}
 	for _, name := range names {
 		pool := pools[name]
 		missing := int(pool.Spec.Autoscaling.MinWarmPoolFloorOrDefault()) - seated[name]
-		if missing <= 0 {
-			continue
-		}
 		need := unplacedFootprint(pool, byPool[name])
 		var candidates []*corev1.Node
 		for i := range nodes {
@@ -108,7 +114,13 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 			if !fitsBeside(node, others[node.Name], need) {
 				continue
 			}
+			if held[node.Name] == name {
+				qualifies[node.Name] = name
+			}
 			candidates = append(candidates, node)
+		}
+		if missing <= 0 {
+			continue
 		}
 		sort.SliceStable(candidates, func(a, b int) bool {
 			x, y := candidates[a], candidates[b]
@@ -128,11 +140,23 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 		})
 		for _, node := range candidates[:min(missing, len(candidates))] {
 			avoided[node.Name] = name
+			picked[node.Name] = true
 			chosen = append(chosen, node.Name)
 		}
 	}
+	// Held hosts no pick took again stay marked while they could still seat
+	// their floor, and yield to queued jobs before any picked host.
+	var kept []string
+	for node, name := range qualifies {
+		if avoided[node] == "" {
+			avoided[node] = name
+			kept = append(kept, node)
+		}
+	}
+	sort.Strings(kept)
+	chosen = append(chosen, kept...)
 	if len(chosen) == 0 {
-		return avoided, yielded
+		return avoided, picked, yielded
 	}
 
 	// What queued jobs can use: a host's CPU less every Pod on it except
@@ -176,6 +200,81 @@ func sandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandbox
 	for i := len(chosen) - 1; i >= 0 && demand > room; i-- {
 		yielded[chosen[i]] = true
 		room += max(free[chosen[i]], 0)
+	}
+	return avoided, picked, yielded
+}
+
+const (
+	// floorHostHold keeps a floor host marked after its last pick. A floor
+	// counts as seated once its runner binds, often on another host, and
+	// needs a seat again when that runner claims a job, so without the hold
+	// the mark dropped and returned within minutes and the host filled
+	// with sandboxes and small runners in between (2026-12-08).
+	floorHostHold = 10 * time.Minute
+	// floorYieldAfter is how long queued jobs must need a floor host before
+	// its taint lifts, so a queue spike the next tick absorbs does not open
+	// it to small runners (2026-12-08: nn6hc opened for 3 s and took four).
+	floorYieldAfter = 30 * time.Second
+	// floorRetaintAfter is how long the queue must fit elsewhere before a
+	// yielded host is tainted again.
+	floorRetaintAfter = 2 * time.Minute
+)
+
+// floorHost is what steadySandboxFloorHosts remembers about a floor host.
+type floorHost struct {
+	pool string
+	// picked is the last tick sandboxFloorHosts picked the host.
+	picked time.Time
+	// needed is when queued jobs began to need the host, zero while they
+	// fit elsewhere.
+	needed time.Time
+	// opened is the last tick the host went without its taint.
+	opened time.Time
+}
+
+// steadySandboxFloorHosts is sandboxFloorHosts held steady across ticks: a
+// host stays marked floorHostHold after its last pick, its taint lifts once
+// queued jobs have needed it for floorYieldAfter, and comes back once they
+// have fit elsewhere for floorRetaintAfter. A controller restart forgets
+// the holds, as it forgets sandboxGrowthSeen.
+func (r *AutoscalerReconciler) steadySandboxFloorHosts(nodes []corev1.Node, pods []corev1.Pod, daemons []sandboxDaemon, pools map[string]*tuistv1.RunnerPool, queued map[string]int32, now time.Time) (avoided map[string]string, yielded map[string]bool) {
+	r.sandboxMu.Lock()
+	defer r.sandboxMu.Unlock()
+	if r.sandboxFloorHosts == nil {
+		r.sandboxFloorHosts = map[string]*floorHost{}
+	}
+	held := map[string]string{}
+	for node, host := range r.sandboxFloorHosts {
+		if now.Sub(host.picked) < floorHostHold {
+			held[node] = host.pool
+		}
+	}
+	avoided, picked, needed := sandboxFloorHosts(nodes, pods, daemons, pools, queued, held)
+	for node := range r.sandboxFloorHosts {
+		if avoided[node] == "" {
+			delete(r.sandboxFloorHosts, node)
+		}
+	}
+	yielded = map[string]bool{}
+	for node, pool := range avoided {
+		host := r.sandboxFloorHosts[node]
+		if host == nil || host.pool != pool {
+			host = &floorHost{pool: pool}
+			r.sandboxFloorHosts[node] = host
+		}
+		if picked[node] {
+			host.picked = now
+		}
+		switch {
+		case !needed[node]:
+			host.needed = time.Time{}
+		case host.needed.IsZero():
+			host.needed = now
+		}
+		if !host.needed.IsZero() && now.Sub(host.needed) >= floorYieldAfter {
+			host.opened = now
+		}
+		yielded[node] = !host.opened.IsZero() && now.Sub(host.opened) < floorRetaintAfter
 	}
 	return avoided, yielded
 }

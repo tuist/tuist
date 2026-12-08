@@ -253,13 +253,19 @@ cancellable and leaves the reserve intact. See
     `tuist.dev/floor-for=<pool>:NoSchedule`, which only that pool's runners
     tolerate, and the pool's reconciler retires other pools' idle runners
     there (`retireIdlePodsOnFloorHosts`), so small shapes stop packing onto
-    it while its jobs finish. Queued jobs come first: while the jobs no idle
-    runner of their pool takes need more CPU than the other hosts have free
-    (idle unprotected runners count as free), hosts lose the taint, the last
-    chosen first, but keep the mark, so the floor returns to the same host. A
-    host marked for another floor is picked last, so the 16 vCPU floors do
-    not trade half-emptied hosts. The host's DaemonSets tolerate the taint.
-    Annotation and taint come off once the floor is seated. A node annotated
+    it while its jobs finish. Queued jobs come first: once the jobs no idle
+    runner of their pool takes have needed more CPU than the other hosts have
+    free (idle unprotected runners count as free) for 30 s, hosts lose the
+    taint, held ones first, then the last picked, but keep the mark, so the
+    floor returns to the same host; the taint comes back after the queue has
+    fit elsewhere for 2 minutes. A host marked for another floor is picked
+    last, so the 16 vCPU floors do not trade half-emptied hosts. The host's
+    DaemonSets tolerate the taint. Annotation and taint stay 10 minutes after
+    the host was last picked, while it could still seat the floor
+    (`steadySandboxFloorHosts`): a floor counts as seated once its runner
+    binds, often elsewhere, and needs the host again when that runner claims
+    a job. The holds live in the controller's memory, so a restart drops
+    them. A node annotated
     `tuist.dev/sandbox-maintenance=true` has its agent sandboxd grant
     reclaimed, never the remote execution worker's, and is not cordoned, so
     CI and remote execution keep it. The sandbox encryption rollout
