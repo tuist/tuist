@@ -5,6 +5,6 @@
     "build:labels": "node build-labels-sdk.mjs"
   },
   "dependencies": {
-    "@bradycorporation/brady-web-sdk": "3.3.3"
+    "@bradycorporation/brady-web-sdk": "3.3.4"
   }
 }
