@@ -403,8 +403,10 @@ defmodule Tuist.Application do
           # Subscribe only after PubSub is running, not while dependencies boot.
           FunWithFlags.Supervisor,
           Tuist.Sandboxes.NodePresence,
-          {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one},
+          # Tasks start before the schedulers so they stop after them: a
+          # scheduler stopping mid-rollout still starts and awaits its tasks.
           {Task.Supervisor, name: Tuist.RemoteExecution.Tasks},
+          {DynamicSupervisor, name: Tuist.RemoteExecution.Schedulers, strategy: :one_for_one},
           Tuist.KeyValueStore.Invalidator,
           {Tuist.RateLimit.InMemory, [clean_period: to_timeout(hour: 1)]},
           {Tuist.API.Pipeline, []},
