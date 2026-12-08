@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"log/slog"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -109,8 +110,13 @@ func (k *KubeCapacity) Reserve(ctx context.Context, r *Record) error {
 		wait = ciWait
 	}
 	deadline := time.Now().Add(wait)
-	for {
+	for attempt := 1; ; attempt++ {
 		if err := k.call(ctx, k.Fits); err == nil {
+			// More than one attempt means the create waited for CI to retire
+			// a runner from the slot.
+			if attempt > 1 {
+				slog.Info("macOS sandbox waited for a CI slot", "sandbox_id", r.SandboxID, "fits_attempts", attempt)
+			}
 			return nil
 		} else if !errors.Is(err, ErrCapacity) && !errors.Is(err, errAPITimeout) {
 			return err

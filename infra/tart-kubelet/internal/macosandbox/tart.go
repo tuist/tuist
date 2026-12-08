@@ -432,6 +432,12 @@ func (t *TartRuntime) selectXcode(ctx context.Context, r *Record) {
 // -403 and reported "Indexing and searching disabled". So a failed call
 // counts once the volume reports indexing disabled, and is retried for up
 // to about a minute until then.
+//
+// The fstab entry makes Disk Arbitration mount the volume at the workspace
+// itself when a snapshot or archive of this VM boots, about 2 s before login
+// completes, instead of under /Volumes; remountWorkspace then finds it in
+// place and skips the unmount, which waited about 0.4 s on APFS's purgatory
+// cleaner (production, 2026-12-08).
 func (t *TartRuntime) addWorkspace(ctx context.Context, r *Record) error {
 	replace := ""
 	if r.WorkspaceVolumeGB != 0 {
@@ -452,7 +458,8 @@ until /usr/bin/sudo -n /usr/bin/mdutil -i off /Users/runner/work; do
   /usr/bin/sudo -n /usr/bin/mdutil -s /Users/runner/work | /usr/bin/grep -q disabled && break
   i=$((i + 1)); [ "$i" -lt 10 ]; sleep 1
 done
-/usr/bin/sudo -n /usr/sbin/chown runner:staff /Users/runner/work`, replace, r.WorkspaceGB)); err != nil {
+/usr/bin/sudo -n /usr/sbin/chown runner:staff /Users/runner/work
+echo 'LABEL=TuistSandboxWorkspace /Users/runner/work apfs rw' | /usr/bin/sudo -n /usr/bin/tee /etc/fstab >/dev/null`, replace, r.WorkspaceGB)); err != nil {
 		return err
 	}
 	r.WorkspaceVolumeGB = r.WorkspaceGB
