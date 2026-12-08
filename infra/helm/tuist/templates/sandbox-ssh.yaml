@@ -36,8 +36,10 @@ spec:
     spec:
       serviceAccountName: {{ $name }}
       automountServiceAccountToken: false
-      # Open sessions end with the Pod; give them a moment on a rollout.
-      terminationGracePeriodSeconds: 30
+      # On SIGTERM the gateway stops taking connections and lets open
+      # sessions finish for up to 10 minutes (a link request's lifetime).
+      # New Pods take traffic meanwhile, so this doesn't slow a rollout.
+      terminationGracePeriodSeconds: 630
       {{- $scheduling := include "tuist.podScheduling" . | fromYaml }}
       {{- $_ := set $scheduling "nodeSelector" (mergeOverwrite (deepCopy .Values.global.nodeSelector) $ssh.nodeSelector) }}
       {{- toYaml $scheduling | nindent 6 }}

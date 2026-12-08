@@ -28,9 +28,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -59,6 +61,8 @@ type gateway struct {
 	keepalive, linkPoll           time.Duration
 	// proxyProtocol: connections start with a PROXY header (PROXY_PROTOCOL=true).
 	proxyProtocol bool
+	// conns counts open connections, which a shutdown drains.
+	conns sync.WaitGroup
 }
 
 // controlError is a refusal the control endpoint explained.
@@ -115,7 +119,42 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("ssh gateway listening on %s", addr)
-	log.Fatal(g.serve(listener, signer))
+	// A rollout sends SIGTERM: stop taking connections but let open ones
+	// finish, so a member waiting on the link or working in a sandbox is not
+	// cut off by every deploy. The chart's grace period covers drainTimeout.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
+	go func() {
+		<-stop
+		log.Printf("draining open sessions (up to %s)", drainTimeout)
+		listener.Close()
+	}()
+	if err := g.serve(listener, signer); !errors.Is(err, net.ErrClosed) {
+		log.Fatal(err)
+	}
+	if !g.drain(drainTimeout) {
+		log.Printf("drain timed out; closing the remaining sessions")
+	}
+}
+
+// drainTimeout outlasts a link request (ten minutes), so a member who started
+// the link flow just before a rollout can still finish it.
+const drainTimeout = 10 * time.Minute
+
+// drain waits for every open connection to end, at most timeout. It reports
+// whether they all did.
+func (g *gateway) drain(timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		g.conns.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 func (g *gateway) serverConfig(hostKey ssh.Signer) *ssh.ServerConfig {
@@ -185,7 +224,9 @@ func (g *gateway) serve(listener net.Listener, hostKey ssh.Signer) error {
 		if err != nil {
 			return err
 		}
+		g.conns.Add(1)
 		go func() {
+			defer g.conns.Done()
 			_ = raw.SetDeadline(time.Now().Add(30 * time.Second))
 			if g.proxyProtocol {
 				// Behind a TCP load balancer the client's address comes in
@@ -634,7 +675,9 @@ func (g *gateway) lobby(ctx context.Context, conn *ssh.ServerConn, key string, c
 				Result  string  `json:"result"`
 				Sandbox sandbox `json:"sandbox"`
 			}
-			if err := g.control(ctx, "resolve", key, map[string]string{"target": args[1]}, &resolved); err != nil || resolved.Result != "sandbox" {
+			// Take the form `new` and `ls` print for the shell too: <id>@host.
+			target, _, _ := strings.Cut(args[1], "@")
+			if err := g.control(ctx, "resolve", key, map[string]string{"target": target}, &resolved); err != nil || resolved.Result != "sandbox" {
 				fmt.Fprintf(out, "%s\n", orMessage(err, "No sandbox matches that."))
 				continue
 			}

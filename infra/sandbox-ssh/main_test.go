@@ -579,3 +579,77 @@ func TestProxyHeaderGivesTheClientAddress(t *testing.T) {
 		t.Fatal("a connection without a PROXY header got in")
 	}
 }
+
+func TestLobbySSHTakesTheIDAndHostForm(t *testing.T) {
+	member := newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, false)}
+	addr := startGateway(t, control, time.Minute)
+
+	session, err := dial(t, addr, "", member).NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if err := session.RequestPty("xterm", 24, 80, ssh.TerminalModes{}); err != nil {
+		t.Fatal(err)
+	}
+	stdin, _ := session.StdinPipe()
+	stdout, _ := session.StdoutPipe()
+	if err := session.Shell(); err != nil {
+		t.Fatal(err)
+	}
+	// What `new` prints for the shell, typed at the lobby prompt.
+	_, _ = io.WriteString(stdin, "ssh abcd@tuist.run\r")
+	// The lobby stays open when the target doesn't resolve; end the wait.
+	timer := time.AfterFunc(5*time.Second, func() { session.Close() })
+	defer timer.Stop()
+	reader := bufio.NewReader(stdout)
+	var seen string
+	for !strings.Contains(seen, "term=") {
+		line, err := reader.ReadString('\n')
+		seen += line
+		if err != nil {
+			t.Fatalf("never reached the sandbox: %q", seen)
+		}
+	}
+}
+
+func TestShutdownLetsOpenSessionsFinish(t *testing.T) {
+	member := newSigner(t)
+	control := &fakeControl{known: keyLine(member.PublicKey()), relay: fakePTY(t, false)}
+	server := httptest.NewServer(control)
+	t.Cleanup(server.Close)
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("sa-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	g := &gateway{controlURL: server.URL, tokenFile: tokenFile, appURL: "https://tuist.dev", client: server.Client(), keepalive: time.Minute, linkPoll: 20 * time.Millisecond}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- g.serve(listener, newSigner(t)) }()
+	addr := listener.Addr().String()
+	client := dial(t, addr, "abcd", member)
+
+	listener.Close()
+	if err := <-served; !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("serve returned %v", err)
+	}
+	if _, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		t.Fatal("a draining gateway still accepts connections")
+	}
+	// The connection opened before the shutdown still works...
+	if out, code := run(t, client, "exit 0", ""); code != 0 || !strings.Contains(out, "cmd=exit 0") {
+		t.Fatalf("code %d, output %q", code, out)
+	}
+	if g.drain(50 * time.Millisecond) {
+		t.Fatal("drain finished while a connection was open")
+	}
+	// ...and the drain ends once it closes.
+	client.Close()
+	if !g.drain(5 * time.Second) {
+		t.Fatal("drain did not finish after the last connection closed")
+	}
+}
