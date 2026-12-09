@@ -1045,9 +1045,10 @@ struct REAPICacheClientTests {
 
             try await client.downloadBlob(digest, to: path)
 
-            // The call's own deadline is 30 s away, so finishing this soon means the idle
-            // guard cut each stall and the read resumed from the byte it had reached.
-            #expect(start.duration(to: .now) < .seconds(10))
+            // Without the idle guard each stall would wait out the call's 30 s deadline, so
+            // finishing this soon means the guard cut each stall and the read resumed from the
+            // byte it had reached. It takes about 3 s, and up to 8 s on a stalled host.
+            #expect(start.duration(to: .now) < .seconds(20))
             #expect(try Data(contentsOf: path) == body)
             #expect(await state.readOffsets[digest] == [0, 8192, 16384])
         }
@@ -1109,22 +1110,20 @@ struct REAPICacheClientTests {
             group.addTask { try await server.serve() }
             defer { server.beginGracefulShutdown() }
             let address = try await transport.listeningAddress
-            // The first message gets 4.2 s, not 1.2 s: a new connection's first message can take
-            // longer than that on a loaded machine, and an attempt cut before its 8 KiB arrives has
-            // nothing to show for itself, so the read gave up on stalled attempts instead.
-            var guards = Self.impatientGuards(base: .milliseconds(500))
-            guards.largestExpectedMessageBytes = 2 * 1024 * 1024
             let client = try await REAPICacheClient(
                 endpoint: .init(host: "127.0.0.1", explicitPort: #require(address.ipv4?.port), isTLS: false),
                 accountHandle: "account", instanceName: "project",
-                guards: guards
+                guards: Self.impatientGuards(base: .milliseconds(500))
             ) { "token" }
             let path = directory.appending(component: "behind")
             let start = ContinuousClock.now
 
             await #expect(throws: (any Error).self) { try await client.downloadBlob(digest, to: path.url) }
 
-            #expect(start.duration(to: .now) < .seconds(8))
+            // It gives up after about 1.3 s. The bound leaves room for a stalled CI host, which took
+            // up to 12 s; a read that kept resuming takes at least 12 attempts, and the read count
+            // below catches it on its own.
+            #expect(start.duration(to: .now) < .seconds(15))
             #expect(await state.readOffsets[digest]?.count ?? 0 <= 4)
             #expect(try await !FileSystem().exists(path))
         }
