@@ -624,7 +624,8 @@ struct ConversationView: View {
                 .padding()
             }
             .scrollDismissesKeyboard(.interactively)
-            .openingAtLatest()
+            // Someone at the latest message keeps it right above the composer, as in Messages.
+            .openingAtLatest(following: atLatest)
             .overlay(alignment: .bottom) {
                 if !atLatest, thread != nil {
                     JumpToLatestButton(unseen: unseenActivity) {

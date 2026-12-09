@@ -87,7 +87,9 @@ struct ReplyComposer: View {
                     .padding(.horizontal, 12)
             }
             if #available(iOS 26, macOS 26, *) {
-                GlassEffectContainer(spacing: 8) { composerControls }
+                // Below the 6-point gap the attachment button's overhanging glass leaves beside the
+                // field, so the two stay separate shapes instead of melting into one.
+                GlassEffectContainer(spacing: 4) { composerControls }
             } else {
                 composerControls
             }
