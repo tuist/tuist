@@ -1599,6 +1599,7 @@ rackFleet:
   # installed: the render refuses a gateway on a planned node.
   vmCacheGatewayCIDRs:
     - 10.10.0.11/32
+    - 10.10.0.12/32
     - 10.20.0.11/32
   # The store of both sites' GitHub Actions cache: larch-store-a's RustFS
   # (infra/helm/shard-storage-rustfs, values-production-larch.yaml), which
@@ -1804,8 +1805,6 @@ rackFleet:
       power:
         pdu: ber1-pdu-b
         outlet: "8"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     # The five minis of 9 Dec 2026: b17 to b19 on chain A (ber1-tor-a ports
     # 10-12, ber1-pdu-a outlets 16-18), b20 and b21 on chain B (ber1-tor-b
     # ports 10-11, ber1-pdu-b outlets 16-17). b17 and b18 share b16's tray;
@@ -1818,8 +1817,6 @@ rackFleet:
       power:
         pdu: ber1-pdu-a
         outlet: "16"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: alder-runner-b18
       serial: M400J5Q4L2
       address: 10.10.0.118
@@ -1828,8 +1825,6 @@ rackFleet:
       power:
         pdu: ber1-pdu-a
         outlet: "17"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: alder-runner-b19
       serial: KH716RDW7T
       address: 10.10.0.119
@@ -1838,8 +1833,6 @@ rackFleet:
       power:
         pdu: ber1-pdu-a
         outlet: "18"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: alder-runner-b20
       serial: D42FV6R9PL
       address: 10.10.0.120
@@ -1848,8 +1841,6 @@ rackFleet:
       power:
         pdu: ber1-pdu-b
         outlet: "16"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     - name: alder-runner-b21
       serial: MXRT72CP27
       address: 10.10.0.121
@@ -1858,8 +1849,6 @@ rackFleet:
       power:
         pdu: ber1-pdu-b
         outlet: "17"
-      # Off until it is racked and cabled on 9 Dec; unparked then.
-      parked: true
     # larch's ten M5 Pro minis, five per chain: a01 to a05 on chain A
     # (larch-tor-a ports 1-5, larch-pdu-a outlets 1-5), b01 to b05 on chain B
     # (larch-tor-b and larch-pdu-b, the same ports and outlets). Serials are

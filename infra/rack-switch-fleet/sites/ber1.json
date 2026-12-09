@@ -358,15 +358,16 @@
     {
       "name": "alder-store-a",
       "role": "storage",
-      "status": "planned",
-      "note": "ASUS RS521A-E12-RS24U (2U), primeLine order B 10054287, replacing ber1-store-a, which is retired once this node carries the ber1-runners caches. Single-homed to ToR B, so it comes up beside ber1-store-a (ToR A) and the caches move without a visit. Its BMC is on ber1-mgmt port 4. Two PSUs: PSU 2 on ber1-pdu-b outlet 20 (recorded here) and PSU 1 on ber1-pdu-a outlet 20, which a node cannot record. About U21-U20, under the new mini mounts (front photo, 24 Nov). Needs its own 3 m SFP+ DAC up to ToR B. Declared without bootMAC so its install keeps / on the M.2 and gives the Kioxia to /data.",
+      "status": "installed",
+      "note": "ASUS RS521A-E12-RS24U (2U), primeLine order B 10054287, replacing ber1-store-a, which is retired once this node carries the ber1-runners caches. Single-homed to ToR B, so it comes up beside ber1-store-a (ToR A) and the caches move without a visit. Its BMC is on ber1-mgmt port 4. Two PSUs: PSU 2 on ber1-pdu-b outlet 20 (recorded here) and PSU 1 on ber1-pdu-a outlet 20, which a node cannot record. Racked on 9 Dec at the top of the rack, about U46-U45, above ber1-mgmt. Needs its own 3 m SFP+ DAC up to ToR B. Declared without bootMAC so its install keeps / on the M.2 and gives the Kioxia to /data.",
       "links": [
         {
           "switch": "ber1-tor-b",
           "port": 27,
           "media": "dac",
           "purpose": "data",
-          "nic": "n225p-1"
+          "nic": "n225p-1",
+          "mac": "84:16:0c:2d:d5:92"
         },
         {
           "switch": "ber1-mgmt",
