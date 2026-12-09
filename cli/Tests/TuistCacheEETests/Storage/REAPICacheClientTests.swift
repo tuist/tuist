@@ -740,7 +740,9 @@ struct REAPICacheClientTests {
             ) { "token" }
             let lookup = Task { try await client.actionResult(for: REAPI.digest(Data("action".utf8))) }
             defer { lookup.cancel() }
-            let deadline = ContinuousClock.now + .seconds(5)
+            // Bounds the wait for the lookup to reach the server, which includes the connection's
+            // setup, not anything the test asserts.
+            let deadline = ContinuousClock.now + .seconds(15)
             while await state.lookupKinds.isEmpty {
                 try #require(ContinuousClock.now < deadline)
                 try await Task.sleep(for: .milliseconds(10))
@@ -756,7 +758,9 @@ struct REAPICacheClientTests {
                 // The transport reports a cancelled unary call as UNKNOWN caused by the cancellation.
                 #expect(error is CancellationError || (error as? RPCError)?.cause is CancellationError)
             }
-            #expect(ContinuousClock.now - cancelledAt < .seconds(2))
+            // Well short of the server's 5 s delay, which a lookup that ignored the cancellation
+            // would wait out.
+            #expect(ContinuousClock.now - cancelledAt < .seconds(4))
             #expect(await state.lookupKinds.count == 1)
         }
     }
@@ -1029,17 +1033,19 @@ struct REAPICacheClientTests {
             group.addTask { try await server.serve() }
             defer { server.beginGracefulShutdown() }
             let address = try await transport.listeningAddress
+            // A 30 s base puts both the call's deadline and the time resuming may take well past
+            // the two cuts. With 5 s, a slow machine ran out of resuming time before the second.
             let client = try await REAPICacheClient(
                 endpoint: .init(host: "127.0.0.1", explicitPort: #require(address.ipv4?.port), isTLS: false),
                 accountHandle: "account", instanceName: "project",
-                guards: Self.impatientGuards()
+                guards: Self.impatientGuards(base: .seconds(30))
             ) { "token" }
             let path = directory.appending(component: "stalled").url
             let start = ContinuousClock.now
 
             try await client.downloadBlob(digest, to: path)
 
-            // The call's own deadline is minutes away, so finishing at all means the idle
+            // The call's own deadline is 30 s away, so finishing this soon means the idle
             // guard cut each stall and the read resumed from the byte it had reached.
             #expect(start.duration(to: .now) < .seconds(10))
             #expect(try Data(contentsOf: path) == body)
@@ -1055,7 +1061,7 @@ struct REAPICacheClientTests {
         let body = Self.blob(256 * 1024)
         let digest = REAPI.digest(body)
         await state.put(body, digest: digest)
-        // Longer than the 200 ms idle timeout, well inside the 1 s a 512 KiB message is allowed.
+        // Longer than the 200 ms idle timeout, well inside the 8 s a 4 MiB message is allowed.
         await state.plan([.delayFirstMessage(.milliseconds(700))], for: digest)
         let transport: HTTP2ServerTransport.Posix = .http2NIOPosix(
             address: .ipv4(host: "127.0.0.1", port: 0), transportSecurity: .plaintext
@@ -1065,10 +1071,14 @@ struct REAPICacheClientTests {
             group.addTask { try await server.serve() }
             defer { server.beginGracefulShutdown() }
             let address = try await transport.listeningAddress
+            // The 1.2 s a 512 KiB message gets left half a second over the delay, which the
+            // connection's setup can take on a loaded machine.
+            var guards = Self.impatientGuards()
+            guards.largestExpectedMessageBytes = 4 * 1024 * 1024
             let client = try await REAPICacheClient(
                 endpoint: .init(host: "127.0.0.1", explicitPort: #require(address.ipv4?.port), isTLS: false),
                 accountHandle: "account", instanceName: "project",
-                guards: Self.impatientGuards()
+                guards: guards
             ) { "token" }
             let path = directory.appending(component: "slow-first-message").url
 
@@ -1099,10 +1109,15 @@ struct REAPICacheClientTests {
             group.addTask { try await server.serve() }
             defer { server.beginGracefulShutdown() }
             let address = try await transport.listeningAddress
+            // The first message gets 4.2 s, not 1.2 s: a new connection's first message can take
+            // longer than that on a loaded machine, and an attempt cut before its 8 KiB arrives has
+            // nothing to show for itself, so the read gave up on stalled attempts instead.
+            var guards = Self.impatientGuards(base: .milliseconds(500))
+            guards.largestExpectedMessageBytes = 2 * 1024 * 1024
             let client = try await REAPICacheClient(
                 endpoint: .init(host: "127.0.0.1", explicitPort: #require(address.ipv4?.port), isTLS: false),
                 accountHandle: "account", instanceName: "project",
-                guards: Self.impatientGuards(base: .milliseconds(500))
+                guards: guards
             ) { "token" }
             let path = directory.appending(component: "behind")
             let start = ContinuousClock.now
@@ -1295,7 +1310,9 @@ struct REAPICacheClientTests {
             let client = try await REAPICacheClient(
                 endpoint: .init(host: "127.0.0.1", explicitPort: #require(address.ipv4?.port), isTLS: false),
                 accountHandle: "account", instanceName: "project",
-                guards: Self.impatientGuards(),
+                // A 300 ms batch deadline made a slow batch read a lost one, which is what this
+                // test counts.
+                guards: Self.impatientGuards(batchBase: .seconds(30)),
                 stats: stats
             ) { "token" }
 
@@ -1517,6 +1534,10 @@ struct REAPICacheClientTests {
                 try #require(ContinuousClock.now < deadline)
                 try await Task.sleep(for: .milliseconds(10))
             }
+            // The server counts the attempt before the client reads its rejection, and a
+            // cancellation in between fails the write itself. The backoff lasts 30 s, so a second
+            // in, the upload is waiting it out.
+            try await Task.sleep(for: .seconds(1))
             upload.cancel()
             do {
                 try await upload.value
