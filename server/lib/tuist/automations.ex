@@ -158,7 +158,7 @@ defmodule Tuist.Automations do
   end
 
   @doc """
-  The template a daily Slack digest uses for each test's line when a
+  The template a grouped Slack message uses for each test's line when a
   send_slack action has no `digest_message`.
   """
   defdelegate default_digest_message, to: Tuist.Automations.Actions.SendSlackAction
@@ -1342,7 +1342,7 @@ defmodule Tuist.Automations do
   end
 
   defp run_event_actions(alert, test_case_id, subscription_key) do
-    # The event lets a daily Slack digest say what happened to the test.
+    # The event lets a grouped Slack message say what happened to the test.
     entity = %{type: :test_case, id: test_case_id, event: subscription_key}
 
     case ActionExecutor.execute_actions(alert.trigger_actions, alert, entity, :triggered) do

@@ -1,8 +1,8 @@
 defmodule Tuist.Automations.SlackDigestEntry do
   @moduledoc """
-  A test case an automation matched whose Slack action sends a daily digest.
-  `SlackDigestWorker` turns a project's pending entries into one message per
-  channel and deletes them.
+  A test case an automation matched whose Slack action groups its messages.
+  `SlackDigestWorker` turns an automation's pending entries for a channel
+  into one message and deletes them.
   """
   use Ecto.Schema
 

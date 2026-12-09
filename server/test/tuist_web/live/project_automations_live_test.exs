@@ -597,7 +597,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
              ] = automation.trigger_actions
     end
 
-    test "switches a Slack action to the daily digest and edits its digest template", %{
+    test "switches a Slack action to grouped delivery and edits its line template", %{
       conn: conn,
       organization: organization,
       project: project
@@ -616,12 +616,12 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
 
       html =
         render_hook(lv, "update_create_automation_form_action_delivery", %{
-          "data" => "daily_digest",
+          "data" => "grouped",
           "index" => "0",
           "context" => "trigger"
         })
 
-      assert html =~ "grouped by module"
+      assert html =~ "Waits 5 minutes"
       refute html =~ "create-automation-trigger-action-message-0"
       assert html =~ "create-automation-trigger-action-digest-message-0"
 
@@ -637,7 +637,7 @@ defmodule TuistWeb.ProjectAutomationsLiveTest do
               %{
                 trigger_actions: [
                   %{
-                    "delivery" => "daily_digest",
+                    "delivery" => "grouped",
                     "channel" => "C123",
                     "digest_message" => "{{test_case.name}} · {{event}}"
                   }

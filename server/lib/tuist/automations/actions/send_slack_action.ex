@@ -1,6 +1,7 @@
 defmodule Tuist.Automations.Actions.SendSlackAction do
   @moduledoc false
   alias Tuist.Automations.SlackDigestEntry
+  alias Tuist.Automations.Workers.SlackDigestWorker
   alias Tuist.Automations.Workers.SlackNotificationWorker
   alias Tuist.Environment
   alias Tuist.Projects
@@ -12,19 +13,20 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
   @default_digest_message "<{{test_case.url}}|{{test_case.name}}>"
 
   @doc """
-  The template a daily digest uses for each test's line when the action has
+  The template a grouped message uses for each test's line when the action has
   no `digest_message`.
   """
   def default_digest_message, do: @default_digest_message
 
   @doc """
   Sends the Slack message for `test_case`, or, for an action whose `delivery`
-  is `"daily_digest"`, records the test case for `SlackDigestWorker`.
+  is `"grouped"`, records the test case and schedules `SlackDigestWorker`,
+  which sends the automation's matches for the channel in one message.
   `phase` is `:triggered` or `:recovered`.
   """
   def execute(automation, entity, action, phase \\ :triggered)
 
-  def execute(automation, %{type: :test_case, id: test_case_id} = entity, %{"delivery" => "daily_digest"} = action, phase) do
+  def execute(automation, %{type: :test_case, id: test_case_id} = entity, %{"delivery" => "grouped"} = action, phase) do
     case Tests.get_test_case_by_id(test_case_id) do
       {:ok, test_case} ->
         %SlackDigestEntry{
@@ -39,8 +41,14 @@ defmodule Tuist.Automations.Actions.SendSlackAction do
         }
         |> Repo.insert()
         |> case do
-          {:ok, _entry} -> :ok
-          {:error, reason} -> {:error, reason}
+          {:ok, _entry} ->
+            case SlackDigestWorker.schedule(automation.id, action["channel"]) do
+              {:ok, _job} -> :ok
+              {:error, reason} -> {:error, reason}
+            end
+
+          {:error, reason} ->
+            {:error, reason}
         end
 
       {:error, :not_found} ->

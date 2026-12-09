@@ -94,11 +94,11 @@ To create one, go to your project's **Settings → Automations**, click **Add au
 
 Durations are computed the same way as in the Test Cases table, over CI and local runs on every branch. A test case needs at least five runs in the window before it's measured. Each test case triggers once when it crosses the threshold; with **Recovery** enabled, the automation re-arms (and runs its recovery actions) once the test is back under the threshold for the recovery window.
 
-### Daily digest {#daily-digest}
+### Grouped messages {#grouped-messages}
 
-By default, an automation's **Send Slack notification** action posts one message per test case as soon as it matches. When many tests match at once, for example several flaky tests in the same module, set the action's **Delivery** to **Daily digest** instead.
+By default, an automation's **Send Slack notification** action posts one message per test case as soon as it matches. When many tests match at once, for example several flaky tests from the same test run, set the action's **Delivery** to **Grouped** instead.
 
-Tuist then sends one message a day at 09:00, in the timezone of the project's [Slack reports](#project-reports), or UTC if the project doesn't have one. Automations that send a digest to the same channel share one message, with a section per automation, such as flaky, quarantined, or slow tests. Each section says what happened to its test cases, such as detected as flaky, muted, or slower than the threshold, and which actions the automation applied, then groups the test cases by module and links to each one. Instead of the message template, a digest action has a **Test line template** for each test's line. It takes the same variables plus `{{event}}`, what happened to the test, and defaults to a link to the test case. A day without matches sends no message.
+Tuist then waits 5 minutes after the automation's first match and sends one message to the channel with every test case the automation matched in that time. The message says what happened to the test cases, such as detected as flaky, muted, or slower than the threshold, and which actions the automation applied, then groups the test cases by module and links to each one. Recovered test cases get their own section. Instead of the message template, a grouped action has a **Test line template** for each test's line. It takes the same variables plus `{{event}}`, what happened to the test, and defaults to a link to the test case.
 
 ## Disconnecting the integration {#disconnect}
 

@@ -21,9 +21,9 @@ defmodule Tuist.Automations.Alerts.Alert do
     state_changed_to_skipped
   )
   @window_types ~w(last_days rolling)
-  # `daily_digest` Slack actions batch their tests into `SlackDigestWorker`'s
-  # daily message instead of sending one message per test.
-  @slack_deliveries ~w(immediate daily_digest)
+  # `grouped` Slack actions collect their tests for five minutes and send them
+  # in one `SlackDigestWorker` message instead of one message per test.
+  @slack_deliveries ~w(immediate grouped)
 
   # Trigger windows are served by `test_case_runs_recent_window_per_case`, whose
   # 2000-slot state holds 1000 distinct runs even when every run in the window

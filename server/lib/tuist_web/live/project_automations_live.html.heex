@@ -609,7 +609,7 @@
                                   label={slack_delivery_label(action["delivery"])}
                                 >
                                   <.menu_item
-                                    :for={delivery <- ["immediate", "daily_digest"]}
+                                    :for={delivery <- ["immediate", "grouped"]}
                                     value={delivery}
                                     label={slack_delivery_label(delivery)}
                                     on_click="update_create_automation_form_action_delivery"
@@ -621,7 +621,7 @@
                                 </.dropdown>
                               </div>
                               <div
-                                :if={action["delivery"] == "daily_digest"}
+                                :if={action["delivery"] == "grouped"}
                                 data-part="slack-message-row"
                               >
                                 <div data-part="slack-message-label">
@@ -631,7 +631,7 @@
                                   <span data-part="sublabel">
                                     {dgettext(
                                       "dashboard_projects",
-                                      "Each test in the digest is one line under its module. Supports Slack"
+                                      "Each test in the message is one line under its module. Supports Slack"
                                     )}
                                     <a
                                       href="https://api.slack.com/reference/surfaces/formatting"
@@ -668,7 +668,7 @@
                                 </div>
                               </div>
                               <div
-                                :if={action["delivery"] != "daily_digest"}
+                                :if={action["delivery"] != "grouped"}
                                 data-part="slack-message-row"
                               >
                                 <div data-part="slack-message-label">
@@ -1141,7 +1141,7 @@
                                   label={slack_delivery_label(action["delivery"])}
                                 >
                                   <.menu_item
-                                    :for={delivery <- ["immediate", "daily_digest"]}
+                                    :for={delivery <- ["immediate", "grouped"]}
                                     value={delivery}
                                     label={slack_delivery_label(delivery)}
                                     on_click="update_create_automation_form_action_delivery"
@@ -1153,7 +1153,7 @@
                                 </.dropdown>
                               </div>
                               <div
-                                :if={action["delivery"] == "daily_digest"}
+                                :if={action["delivery"] == "grouped"}
                                 data-part="slack-message-row"
                               >
                                 <div data-part="slack-message-label">
@@ -1163,7 +1163,7 @@
                                   <span data-part="sublabel">
                                     {dgettext(
                                       "dashboard_projects",
-                                      "Each test in the digest is one line under its module. Supports Slack"
+                                      "Each test in the message is one line under its module. Supports Slack"
                                     )}
                                     <a
                                       href="https://api.slack.com/reference/surfaces/formatting"
@@ -1200,7 +1200,7 @@
                                 </div>
                               </div>
                               <div
-                                :if={action["delivery"] != "daily_digest"}
+                                :if={action["delivery"] != "grouped"}
                                 data-part="slack-message-row"
                               >
                                 <div data-part="slack-message-label">

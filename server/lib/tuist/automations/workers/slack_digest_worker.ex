@@ -1,17 +1,17 @@
 defmodule Tuist.Automations.Workers.SlackDigestWorker do
   @moduledoc """
-  Sends the daily Slack digest of automations whose Slack action has
-  `"delivery" => "daily_digest"`.
+  Sends the grouped Slack message of a send_slack action with
+  `"delivery" => "grouped"`.
 
-  Runs hourly. At 09:00 in a project's report timezone (UTC when unset), it
-  turns the project's pending `SlackDigestEntry` rows into one message per
-  channel, with a section per automation and its tests grouped by module.
-  The message is queued for `SlackNotificationWorker`, which owns delivery,
-  and the entries are deleted in the same transaction. Entries whose
-  automation is disabled or no longer sends a digest to that channel are
-  dropped.
+  `SendSlackAction` stores each matching test as a `SlackDigestEntry` and
+  schedules this worker for the automation and channel five minutes after the
+  first match. The worker turns those entries into one message with the
+  automation's tests grouped by module, queues it for
+  `SlackNotificationWorker`, which owns delivery, and deletes the entries in
+  the same transaction. Entries whose automation is disabled or no longer
+  groups messages for that channel are dropped.
   """
-  use Oban.Worker, queue: :automation_notifications, max_attempts: 3, unique: [period: 60 * 50]
+  use Oban.Worker, queue: :automation_notifications, max_attempts: 3
 
   import Ecto.Query
 
@@ -21,54 +21,63 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
   alias Tuist.Environment
   alias Tuist.Repo
 
-  @digest_hour 9
+  @group_delay_seconds 5 * 60
   # Slack rejects messages with more than 50 blocks or a section text longer
   # than 3000 characters.
   @max_blocks 50
   @max_text_length 3000
 
+  @doc """
+  Schedules the grouped message for `alert_id` and `channel`, unless one is
+  already waiting. A send that is already running doesn't count, so tests that
+  match while it runs get their own message.
+  """
+  def schedule(alert_id, channel) do
+    %{alert_id: alert_id, channel: channel}
+    |> new(
+      schedule_in: @group_delay_seconds,
+      unique: [period: :infinity, keys: [:alert_id, :channel], states: [:available, :scheduled, :retryable]]
+    )
+    |> Oban.insert()
+  end
+
   @impl Oban.Worker
-  def perform(%Oban.Job{scheduled_at: now}) do
-    from(e in SlackDigestEntry, order_by: [asc: e.inserted_at], preload: [alert: [project: :account]])
-    |> Repo.all()
-    |> Enum.group_by(& &1.alert.project_id)
-    |> Enum.each(fn {_project_id, [%{alert: %{project: project}} | _] = entries} ->
-      if due?(project, now), do: send_digests(project, entries)
-    end)
+  def perform(%Oban.Job{args: %{"alert_id" => alert_id, "channel" => channel}}) do
+    {:ok, _deleted} =
+      Repo.transaction(fn ->
+        entries =
+          Repo.all(
+            from(e in SlackDigestEntry,
+              where: e.alert_id == ^alert_id and e.channel == ^channel,
+              order_by: [asc: e.inserted_at],
+              lock: "FOR UPDATE",
+              preload: [alert: [project: :account]]
+            )
+          )
+
+        deliverable =
+          Enum.flat_map(entries, fn entry ->
+            case grouped_action(entry) do
+              nil -> []
+              action -> [{entry, action}]
+            end
+          end)
+
+        with [{%{alert: alert}, action} | _] <- deliverable do
+          blocks = build_blocks(alert, deliverable)
+          Oban.insert!(SlackNotificationWorker.new(%{alert_id: alert.id, action: action, blocks: blocks}))
+        end
+
+        ids = Enum.map(entries, & &1.id)
+        Repo.delete_all(from(e in SlackDigestEntry, where: e.id in ^ids))
+      end)
 
     :ok
   end
 
-  defp due?(project, now) do
-    case Timex.Timezone.convert(now, project.report_timezone || "Etc/UTC") do
-      %DateTime{hour: hour} -> hour == @digest_hour
-      _invalid_timezone -> now.hour == @digest_hour
-    end
-  end
+  defp grouped_action(%{alert: %{enabled: false}}), do: nil
 
-  defp send_digests(project, entries) do
-    Repo.transaction(fn ->
-      entries
-      |> Enum.flat_map(fn entry ->
-        case digest_action(entry) do
-          nil -> []
-          action -> [{entry, action}]
-        end
-      end)
-      |> Enum.group_by(fn {entry, _action} -> entry.channel end)
-      |> Enum.each(fn {_channel, [{%{alert: alert}, action} | _] = deliverable} ->
-        blocks = build_blocks(project, deliverable)
-        Oban.insert!(SlackNotificationWorker.new(%{alert_id: alert.id, action: action, blocks: blocks}))
-      end)
-
-      ids = Enum.map(entries, & &1.id)
-      Repo.delete_all(from(e in SlackDigestEntry, where: e.id in ^ids))
-    end)
-  end
-
-  defp digest_action(%{alert: %{enabled: false}}), do: nil
-
-  defp digest_action(%{alert: alert, phase: phase, channel: channel}) do
+  defp grouped_action(%{alert: alert, phase: phase, channel: channel}) do
     actions =
       case phase do
         "triggered" -> alert.trigger_actions
@@ -76,23 +85,23 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
         _ -> []
       end
 
-    Enum.find(actions, &match?(%{"type" => "send_slack", "delivery" => "daily_digest", "channel" => ^channel}, &1))
+    Enum.find(actions, &match?(%{"type" => "send_slack", "delivery" => "grouped", "channel" => ^channel}, &1))
   end
 
-  defp build_blocks(project, deliverable) do
+  defp build_blocks(%{project: project} = alert, deliverable) do
     project_url = "#{Environment.app_url()}/#{project.account.name}/#{project.name}"
 
     sections =
       deliverable
-      # Sorted by automation, with its triggered tests before its recovered ones.
-      |> Enum.group_by(fn {entry, _action} -> {entry.alert.name, entry.alert.id, entry.phase == "recovered"} end)
-      |> Enum.sort_by(fn {key, _deliverable} -> key end)
-      |> Enum.flat_map(fn {{_name, _id, recovered?}, [{%{alert: alert}, action} | _] = section} ->
+      # Triggered tests before recovered ones.
+      |> Enum.group_by(fn {entry, _action} -> entry.phase == "recovered" end)
+      |> Enum.sort_by(fn {recovered?, _deliverable} -> recovered? end)
+      |> Enum.flat_map(fn {recovered?, [{_entry, action} | _] = section} ->
         section_blocks(alert, action, recovered?, Enum.map(section, &elem(&1, 0)), project)
       end)
 
     header = [
-      {:header, %{type: "header", text: %{type: "plain_text", text: ":robot_face: Daily automation digest"}}},
+      {:header, %{type: "header", text: %{type: "plain_text", text: ":robot_face: #{alert.name}"}}},
       {:header,
        %{
          type: "context",
@@ -124,12 +133,12 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
         {:module, module_block(module_name, module_tests, line_renderer(alert, action, project, mixed?))}
       end)
 
-    title = "*#{escape(alert.name)}* · #{tests_label(length(tests))}"
-    summary = events_summary(event_counts) <> actions_summary(alert, recovered?)
+    summary =
+      "*#{tests_label(length(tests))}* · " <> events_summary(event_counts) <> actions_summary(alert, recovered?)
 
     [
       {:title, %{type: "divider"}},
-      {:title, mrkdwn_section(title <> "\n" <> summary)}
+      {:title, mrkdwn_section(summary)}
       | modules
     ]
   end
@@ -188,7 +197,7 @@ defmodule Tuist.Automations.Workers.SlackDigestWorker do
     |> Enum.map_join(" · ", fn {event, count} -> "#{count} #{event}" end)
   end
 
-  # The test changes the automation applied along with the digest, read from
+  # The test changes the automation applied along with the message, read from
   # its current actions.
   defp actions_summary(alert, recovered?) do
     actions = if recovered?, do: alert.recovery_actions, else: alert.trigger_actions

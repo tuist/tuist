@@ -794,7 +794,7 @@ defmodule Tuist.Automations.Alerts.AlertTest do
       assert changeset.valid?
     end
 
-    test "accepts immediate and daily digest delivery for send_slack actions and rejects others" do
+    test "accepts immediate and grouped delivery for send_slack actions and rejects others" do
       project = ProjectsFixtures.project_fixture()
 
       valid? = fn delivery ->
@@ -803,11 +803,11 @@ defmodule Tuist.Automations.Alerts.AlertTest do
       end
 
       assert valid?.("immediate")
-      assert valid?.("daily_digest")
-      refute valid?.("weekly_digest")
+      assert valid?.("grouped")
+      refute valid?.("daily_digest")
       refute valid?.(nil)
 
-      digest = %{"type" => "send_slack", "channel" => "C1", "message" => "hi", "delivery" => "daily_digest"}
+      digest = %{"type" => "send_slack", "channel" => "C1", "message" => "hi", "delivery" => "grouped"}
       changeset = fn action -> Alert.changeset(%Alert{}, valid_attrs(project, %{"trigger_actions" => [action]})) end
       assert changeset.(Map.put(digest, "digest_message", "{{test_case.name}} {{event}}")).valid?
       refute changeset.(Map.put(digest, "digest_message", 42)).valid?
